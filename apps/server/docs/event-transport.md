@@ -13,6 +13,11 @@ or concurrent initialization reuses the already published delivery graph,
 including its listener bus and selected transactional transport.
 The active profile is read from that graph; persisted desired state does
 not replace it during bootstrap retries.
+Outbox writer selection uses the Events database resolver, which also checks
+for an active or incomplete Iggy journal. Transactional publishers read the
+registered transport and reject writes before it is available. A registry-only
+host registers the Events database writer without starting a relay or broker
+consumer.
 
 ## Profiles
 
@@ -306,12 +311,14 @@ panicking predicate even after an earlier match. Source regressions unrun.
 
 ## Event forwarder reliability
 
-The in-process event forwarder is a bridge into the durable outbox. It retries
-the exact same envelope with bounded exponential delay until the transport
-accepts it, rather than consuming and discarding the event on a transient
-database error. Root OutboxTransport publication is idempotent by envelope ID:
-a retry is accepted only when the stored canonical envelope exactly matches
-the retry payload.
+The in-process outbound bus forwards to the same Events transport as the
+transactional publisher. It accepts publications after the selected writer is
+registered and the forwarder subscribes. It retries the exact same envelope
+with bounded exponential delay until the transport accepts it. Outbox
+deduplicates root envelopes by ID and verifies that the retry matches the stored
+envelope. Acknowledgement from the local bus means the envelope was queued in
+this process. Use a transactional publisher when a business write and its event
+must commit together.
 
 A hard admission bound is always installed at the broadcast channel capacity,
 even when `events.backpressure.enabled = false`. Disabling that option only

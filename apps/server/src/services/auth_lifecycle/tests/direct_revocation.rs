@@ -1,9 +1,10 @@
 use super::fixtures::{profile_authority, revocation_authority};
 use super::{
     ActiveModelTrait, AuthLifecycleError, AuthLifecycleService, ColumnTrait, ConnectionTrait,
-    Duration, EntityTrait, Migrator, QueryFilter, ServerRuntimeContext, Set, Utc, Uuid,
-    hash_refresh_token, serial, sessions, setup_test_db_with_migrations, tenants, users,
+    Duration, EntityTrait, Migrator, QueryFilter, Set, Utc, Uuid, hash_refresh_token, serial,
+    sessions, setup_test_db_with_migrations, tenants, users,
 };
+use crate::services::event_bus::outbox_test_context;
 
 #[tokio::test]
 async fn session_revocation_requires_live_admitted_authority_but_not_active_tenant() {
@@ -36,7 +37,7 @@ async fn session_revocation_requires_live_admitted_authority_but_not_active_tena
     .insert(&db)
     .await
     .expect("other session");
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
 
     for evidence in [
         rustok_auth::CredentialAuthority::TrustedInternal,
@@ -148,7 +149,7 @@ async fn revoke_session_returns_true_when_found_and_false_when_not() {
     .expect("create session");
 
     let authority = profile_authority(&db, &user).await;
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     assert!(
         AuthLifecycleService::revoke_session_runtime(
             &ctx,
@@ -207,7 +208,7 @@ async fn revoke_session_rejects_suppressed_or_changed_settlement() {
     .await
     .expect("target");
     let authority = profile_authority(&db, &user).await;
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     for trigger in [
         "CREATE TRIGGER revoke_settlement_fault BEFORE UPDATE ON sessions
          WHEN OLD.token_hash = 'revoke-settlement-token'
@@ -291,7 +292,7 @@ async fn revoke_session_cross_user_ownership_check() {
     .expect("create session");
 
     let authority = profile_authority(&db, &attacker).await;
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     assert!(
         !AuthLifecycleService::revoke_session_runtime(
             &ctx,

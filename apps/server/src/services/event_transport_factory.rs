@@ -36,7 +36,6 @@ use tokio::task::JoinHandle;
 
 use crate::common::settings::{EventDeliveryProfile, IggyJournalSettings, RustokSettings};
 use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
-use crate::services::event_bus::shared_event_transport;
 use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
 use crate::services::iggy_module_delivery_worker::{
     IggyJournalPublisherConfig, IggyModuleDeliveryConfig, IggyModuleDeliveryRoute,
@@ -463,7 +462,13 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             }
         }
         EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {
-            if iggy_journal_is_bound(ctx.db()).await? {
+            let outbox_transport = await_worker_startup_or_stop(
+                &stop,
+                rustok_events_module::database_transport(ctx.db()),
+            )
+            .await
+            .ok_or_else(event_runtime_shutdown_error)??;
+            if outbox_transport.reliability_level() != ReliabilityLevel::Outbox {
                 return Err(Error::BadRequest(
                     "The Iggy journal is bound. An Outbox profile requires a reverse cutover."
                         .into(),
@@ -491,15 +496,6 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                         "Failed to initialize durable artifact event projection: {error}"
                     ))
                 })?;
-            // Early publishers may already have initialized the durable outbox.
-            let outbox_transport = shared_event_transport(ctx);
-            if !outbox_transport.supports_transactional_writes()
-                || outbox_transport.reliability_level() != ReliabilityLevel::Outbox
-            {
-                return Err(Error::BadRequest(
-                    "registered event transport is not a transactional outbox".to_string(),
-                ));
-            }
             let local = MemoryTransport::with_capacity(channel_capacity);
             let listener_bus = local.event_bus();
             let (relay, iggy_mode) = if delivery_profile == EventDeliveryProfile::Outbox {
@@ -670,7 +666,6 @@ fn publish_event_runtime(
         ctx.shared_insert(config);
     }
     // Publish the graph last so its consumers also see its prerequisites.
-    ctx.shared_insert(runtime.transport.clone());
     ctx.shared_insert(Arc::new(runtime.clone()));
     true
 }
@@ -1390,7 +1385,8 @@ mod tests {
             sea_orm::DatabaseConnection::default(),
             crate::common::settings::RustokSettings::default(),
         );
-        let transport = shared_event_transport(&ctx);
+        let transport: Arc<dyn EventTransport> =
+            Arc::new(rustok_outbox::OutboxTransport::new(ctx.db_clone()));
         let published = Arc::new(EventRuntime {
             delivery_profile: EventDeliveryProfile::Outbox,
             iggy_mode: None,
@@ -1462,7 +1458,9 @@ mod tests {
 
     #[tokio::test]
     async fn failed_event_runtime_validation_does_not_leave_cache_workers_running() {
-        let db = rustok_test_utils::setup_test_db().await;
+        let db =
+            crate::services::event_delivery_settings_service::event_delivery_settings_test_db()
+                .await;
         let mut settings = crate::common::settings::RustokSettings::default();
         settings.events.delivery_profile = crate::common::settings::EventDeliveryProfile::Outbox;
         settings.events.outbox_retention.enabled = true;
@@ -1474,7 +1472,7 @@ mod tests {
             Err(error) => error,
             Ok(_) => panic!("invalid retention settings must fail event runtime bootstrap"),
         };
-        assert!(error.to_string().contains("retention_days"));
+        assert!(error.to_string().contains("retention_days"), "{error}");
         assert!(
             !ctx.shared_contains::<crate::services::tenant_cache_generation::TenantCacheGenerationListenerHandle>(),
             "tenant listener must not start before runtime validation succeeds"

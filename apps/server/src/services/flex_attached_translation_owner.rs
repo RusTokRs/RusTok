@@ -15,9 +15,10 @@ use flex::{
     validate_flex_attached_translation_resource_page,
 };
 use rustok_api::PortError;
+use rustok_core::events::TransactionalEventBus;
 use rustok_core::field_schema::{CustomFieldsSchema, FieldDefinition, FlexError};
 use rustok_events::DomainEvent;
-use rustok_outbox::{TransactionalEventBus, idempotency};
+use rustok_outbox::idempotency;
 use sea_orm::{AccessMode, DatabaseConnection, IsolationLevel, TransactionTrait};
 use serde::Serialize;
 use serde_json::{Map, Value as JsonValue};

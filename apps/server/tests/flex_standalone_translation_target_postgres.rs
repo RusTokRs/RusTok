@@ -701,7 +701,7 @@ fn registered_provider(
 ) -> TestResult<Arc<dyn TranslationTargetProvider>> {
     let registry = ModuleRegistry::new().register(FlexModule);
     let settings = RustokSettings::default();
-    let runtime_ctx = ServerRuntimeContext::new(db, settings.clone());
+    let runtime_ctx = support::outbox_test_context(db, settings.clone());
     let extensions = build_shared_runtime_extensions_with_host_providers(
         &registry,
         &settings,

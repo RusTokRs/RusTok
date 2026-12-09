@@ -2,11 +2,11 @@ use super::super::REFRESH_REUSE_GRACE_SECONDS;
 use super::fixtures::{age_history_fixture, test_auth_config};
 use super::{
     ActiveModelTrait, AuthLifecycleError, AuthLifecycleService, ColumnTrait, ConnectionTrait,
-    Duration, EntityTrait, Error, Migrator, PaginatorTrait, ProvingSessionUse, QueryFilter,
-    ServerRuntimeContext, Set, TransactionTrait, UserStatus, Utc, Uuid, hash_password,
-    hash_refresh_token, session_refresh_history, sessions, setup_test_db_with_migrations, tenants,
-    users,
+    Duration, EntityTrait, Error, Migrator, PaginatorTrait, ProvingSessionUse, QueryFilter, Set,
+    TransactionTrait, UserStatus, Utc, Uuid, hash_password, hash_refresh_token,
+    session_refresh_history, sessions, setup_test_db_with_migrations, tenants, users,
 };
+use crate::services::event_bus::outbox_test_context;
 
 #[test]
 fn refresh_recovery_rechecks_the_exclusive_window_at_completion() {
@@ -48,7 +48,7 @@ async fn refresh_retry_proof_recovers_both_cookie_outcomes_without_rotating_agai
     .expect("user");
     let config = test_auth_config("refresh-retry-secret", 600, 3600);
     let (_, first) = AuthLifecycleService::login_with_config(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         &config,
         tenant.id,
         &user.email,

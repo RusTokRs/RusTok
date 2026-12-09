@@ -356,7 +356,9 @@ mod tests {
         // that Events selected Outbox. This database has no Outbox schema.
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let runtime = ServerRuntimeContext::new(db, RustokSettings::default());
-        crate::services::event_bus::shared_event_transport(&runtime);
+        runtime.shared_insert::<std::sync::Arc<dyn rustok_core::events::EventTransport>>(
+            std::sync::Arc::new(rustok_outbox::OutboxTransport::new(runtime.db_clone())),
+        );
         let schema = Schema::build(super::SystemQuery, EmptyMutation, EmptySubscription)
             .data(runtime)
             .finish();

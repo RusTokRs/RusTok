@@ -15,3 +15,19 @@ pub fn test_auth_config() -> AuthConfig {
     .expect("prepare four independent RS256 purpose rings");
     config
 }
+
+#[allow(
+    dead_code,
+    reason = "only some integration fixtures exercise event writes"
+)]
+pub fn outbox_test_context(
+    db: sea_orm::DatabaseConnection,
+    settings: rustok_server::common::settings::RustokSettings,
+) -> rustok_server::services::server_runtime_context::ServerRuntimeContext {
+    let transport: std::sync::Arc<dyn rustok_core::events::EventTransport> =
+        std::sync::Arc::new(rustok_outbox::OutboxTransport::new(db.clone()));
+    let ctx =
+        rustok_server::services::server_runtime_context::ServerRuntimeContext::new(db, settings);
+    ctx.shared_insert(transport);
+    ctx
+}

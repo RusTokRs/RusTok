@@ -6,8 +6,8 @@ use sea_orm::DatabaseConnection;
 use std::sync::Arc;
 
 use rustok_core::EventBus;
+use rustok_core::events::TransactionalEventBus;
 use rustok_modules::SharedStaticModuleRegistryReader;
-use rustok_outbox::TransactionalEventBus;
 #[cfg(feature = "mod-profiles")]
 use rustok_profiles::ProfileSummaryLoader;
 

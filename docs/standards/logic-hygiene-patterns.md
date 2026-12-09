@@ -617,7 +617,7 @@ without evidence of a failure is recorded separately below.
 | `P-TENANT-AUTHORITY-TO-HOST-WRITE` | Tenant-scoped `mcp:manage` previously authorized scaffold apply even though the destination was one process-wide host workspace. Tenant/client binding cannot authorize a host filesystem mutation; require independent `HostAuthority::Manage` at the canonical service boundary and record the host operator separately in the audit event. | [Workspace guard](../../apps/server/src/services/mcp_scaffold_workspace.rs), [MCP management](../../crates/modules/rustok-mcp/src/persistence/service.rs), [Host authority](../../apps/server/src/host_authority.rs) |
 | `P-LOCKOUT-PASSWORD-ORACLE` | Login verified the real password hash before checking an active lockout and returned `InvalidCredentials` for a wrong password but `AccountLocked` for a correct one. Because attempts are not incremented during lockout, this exposed an unlimited password-validity oracle. Locked accounts now use the same dummy-hash verification and generic failure as unknown users; the transactional recheck returns the same generic result if a concurrent attempt activates the lock. Regression authored, unrun. | [Auth lifecycle](../../apps/server/src/services/auth_lifecycle.rs), [Server audit record](../../apps/server/docs/README.md) |
 | `P-DISPATCHER-SHUTDOWN-REGISTRATION-RACE` | Direct dispatcher and dependent workers, or the Events runtime after its bounded startup barrier expires, could publish after shutdown took the corresponding handle. Check stop and publish under the same runtime-local registration lock used to take that resource. Keep awaited work and unpublished-resource cleanup outside the lock. Product-media also uses a drop-safe reservation. Detect with `rg -n "publish_event_runtime|take_direct_worker_for_shutdown" apps/server/src/services`. Category: runtime lifecycle; dimensions: ordering and cancellation. Source regressions authored, unrun. | [Dispatcher](../../apps/server/src/services/module_event_dispatcher.rs), [Events runtime](../../apps/server/src/services/event_transport_factory.rs), [Shutdown](../../apps/server/src/services/app_lifecycle.rs) |
-| `P-EVENT-TRANSPORT-LOSING-INSERT` | Transactional EventBus fallback ignored a failed `shared_insert_if_absent` and returned a private `OutboxTransport`, diverging from the registered runtime transport. Both forwarder and transactional publishers now use the same atomic singleton resolver; tests cover contention and configured transport identity but are unrun. | [EventBus transport](../../apps/server/src/services/event_bus.rs), [Runtime singleton](../../apps/server/src/services/server_runtime_context.rs) |
+| `P-EVENT-TRANSPORT-LOSING-INSERT` | An early publisher could construct an Outbox transport before Events admitted the deployment profile. The transactional publisher and the forwarder now look up the registered writer and reject publications while it is unavailable. | [EventBus transport](../../apps/server/src/services/event_bus.rs), [Runtime singleton](../../apps/server/src/services/server_runtime_context.rs) |
 | `P-TENANT-ERROR-INPUT-REFLECTION` | Tenant resolution mapped typed errors to public HTTP messages through Display, interpolating raw Host, slug, header names and validator details. Public messages now use fixed bounded text while keeping HTTP status and machine code; a response-level regression is authored but not run. | [Tenant error mapping](../../apps/server/src/middleware/tenant_resolution.rs), [Tenant middleware](../../apps/server/src/middleware/tenant.rs) |
 | `P-HTTP-UNBOUNDED-TRACE-CONTEXT` | The outer HTTP span still logged raw client-supplied request/correlation IDs, traceparent and extension methods after URI path bounding. Root-span diagnostics now validate fixed-size UUID/trace IDs and W3C version-00 traceparent, redact other input and bucket nonstandard methods; headers are unchanged. Regression authored but unrun. | [HTTP edge](../../apps/server/src/middleware/http_stack.rs), [Server docs](../../apps/server/docs/README.md) |
 | `P-HTTP-PER-ROUTE-CONCURRENCY-QUOTA` | Axum applies Router::layer to individual route services, so Tower ConcurrencyLimitLayer allocated a separate semaphore per route rather than enforcing the configured router-wide quota. Use GlobalConcurrencyLimitLayer, sharing one semaphore across route services; exact upload classification must not discard empty path segments or invent route aliases. Category: HTTP resource management; dimensions: admission and route parity. Cross-route and malformed-path regressions authored, unrun. | [HTTP edge](../../apps/server/src/middleware/http_stack.rs), [Server docs](../../apps/server/docs/README.md) |
@@ -1171,10 +1171,10 @@ See the [static lifecycle projection](../../crates/modules/rustok-modules/src/li
   `shared_insert_if_absent`, lose the registry insert, and still use its
   own unregistered default transport, diverging from the process's
   selected forwarder transport.
-- **Remediation:** Resolve typed shared transports via the runtime's
-  atomic get-or-insert API and return only the registered winner.
-  Preserve the existing transport and lifecycle contracts. The complete
-  event delivery factory must reuse the published runtime graph too: replacing
+- **Remediation:** Resolve the writer through the published Events runtime
+  graph or the writer registered for a registry-only host. Reject transactional
+  writes and leave the outbound bus closed until a writer is registered.
+  The delivery factory must reuse the published runtime graph: replacing
   the listener bus while the dispatcher retains its prior subscription
   disconnects relay delivery. Serialize construction and return the existing
   graph before reading mutable desired deployment settings.
@@ -1182,9 +1182,10 @@ See the [static lifecycle projection](../../crates/modules/rustok-modules/src/li
   by a separate lookup must never fall back to an unregistered cache bus.
   Detect split singleton resolution with
   `rg -n 'shared_insert_if_absent|unwrap_or\(candidate\)' apps/server/src/services`.
-- **Verification:** Source-level concurrency and configured-transport
-  identity regressions authored, not run. The cache regression checks shared
-  broadcast channel identity and independent runtime isolation without Redis.
+- **Verification:** Concurrent early callers cannot register a writer.
+  Runtime tests cover the configured transport identity and local delivery.
+  The PostgreSQL fixture delivers an outbound event to a module handler via
+  Iggy on a schema without `sys_events`.
 
 ### P-TENANT-ERROR-INPUT-REFLECTION — do not echo untrusted routing facts
 

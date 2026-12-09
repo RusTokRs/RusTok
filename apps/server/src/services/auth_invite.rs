@@ -803,6 +803,7 @@ mod tests {
     use super::*;
     use crate::common::RustokSettings;
     use crate::models::tenants;
+    use crate::services::event_bus::outbox_test_context;
     use chrono::Duration;
     use sha2::{Digest, Sha256};
 
@@ -1164,7 +1165,7 @@ mod tests {
             .expect("sqlite test database");
         let mut settings = RustokSettings::default();
         settings.features.invites_enabled = false;
-        let ctx = ServerRuntimeContext::new(db, settings);
+        let ctx = outbox_test_context(db, settings);
         let config =
             crate::auth::test_auth_config("invite-feature-gate-secret-for-tests".to_string());
 
@@ -1395,7 +1396,7 @@ mod tests {
         .unwrap();
         let mut settings = RustokSettings::default();
         settings.features.invites_enabled = true;
-        let ctx = ServerRuntimeContext::new(db.clone(), settings);
+        let ctx = outbox_test_context(db.clone(), settings);
         assert!(matches!(
             AuthLifecycleService::accept_invite_once_runtime(
                 &ctx, &config, tenant.id, &token, "", None,

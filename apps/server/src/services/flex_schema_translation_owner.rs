@@ -13,8 +13,9 @@ use flex::{
     validate_flex_schema_translation_resource_page, validate_update_schema_command,
 };
 use rustok_api::{PortError, normalize_locale_tag};
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
-use rustok_outbox::{TransactionalEventBus, idempotency};
+use rustok_outbox::idempotency;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
     EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait, sea_query::ExprTrait,

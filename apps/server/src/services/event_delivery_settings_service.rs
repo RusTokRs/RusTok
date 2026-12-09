@@ -321,6 +321,25 @@ fn parse_persisted_profile(
 }
 
 #[cfg(test)]
+pub(crate) async fn event_delivery_settings_test_db() -> sea_orm::DatabaseConnection {
+    use sea_orm::{ConnectOptions, Database};
+    use sea_orm_migration::{MigratorTrait, SchemaManager};
+
+    let mut options = ConnectOptions::new("sqlite::memory:");
+    options.max_connections(1);
+    let db = Database::connect(options).await.expect("connect SQLite");
+    let migration = rustok_migrations::SqliteTestMigrator::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20260723_000001_create_event_delivery_settings")
+        .expect("event delivery settings migration");
+    migration
+        .up(&SchemaManager::new(&db))
+        .await
+        .expect("install event delivery settings schema");
+    db
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::common::settings::RustokSettings;
@@ -330,10 +349,7 @@ mod tests {
 
     #[tokio::test]
     async fn singleton_profile_saves_preserve_creation_and_replace_actor() {
-        let db = rustok_test_utils::db::setup_test_db_with_migrations::<
-            rustok_migrations::SqliteTestMigrator,
-        >()
-        .await;
+        let db = event_delivery_settings_test_db().await;
         let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
         let first_actor = Uuid::new_v4();
         let second_actor = Uuid::new_v4();
@@ -398,7 +414,7 @@ mod tests {
         ctx.shared_insert(Arc::new(EventRuntime {
             delivery_profile: EventDeliveryProfile::OutboxIggy,
             iggy_mode: None,
-            transport: crate::services::event_bus::shared_event_transport(&ctx),
+            transport: std::sync::Arc::new(rustok_outbox::OutboxTransport::new(ctx.db_clone())),
             listener_bus: MemoryTransport::with_capacity(8).event_bus(),
             relay_config: None,
             outbox_retention: None,

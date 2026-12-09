@@ -143,19 +143,18 @@ pub fn event_bus_from_context(ctx: &ServerRuntimeContext) -> EventBus {
     (*bus).clone()
 }
 
-/// Configured providers and the forwarder use the published runtime transport.
-/// Callers without a delivery runtime share one lazily constructed Outbox.
-pub(crate) fn shared_event_transport(ctx: &ServerRuntimeContext) -> Arc<dyn EventTransport> {
-    if let Some(runtime) = ctx.shared_get::<Arc<EventRuntime>>() {
-        return Arc::clone(&runtime.transport);
-    }
-    ctx.shared_get_or_insert_with(|| {
-        Arc::new(rustok_outbox::OutboxTransport::new(ctx.db_clone())) as Arc<dyn EventTransport>
-    })
+/// A full host publishes its delivery graph. A registry-only host publishes
+/// just the writer selected by Events.
+fn shared_event_transport(ctx: &ServerRuntimeContext) -> Option<Arc<dyn EventTransport>> {
+    ctx.shared_get::<Arc<EventRuntime>>()
+        .map(|runtime| Arc::clone(&runtime.transport))
+        .or_else(|| ctx.shared_get::<Arc<dyn EventTransport>>())
 }
 
 fn ensure_event_forwarder(ctx: &ServerRuntimeContext, bus: Arc<EventBus>) {
-    let shared_transport = shared_event_transport(ctx);
+    let Some(transport) = shared_event_transport(ctx) else {
+        return;
+    };
 
     let stop = StopHandle::ensure(ctx);
     if stop.is_stopping() {
@@ -172,7 +171,6 @@ fn ensure_event_forwarder(ctx: &ServerRuntimeContext, bus: Arc<EventBus>) {
         existing.abort();
     }
 
-    let transport = shared_transport;
     // The forwarder has a dedicated drain signal. The global StopHandle first
     // quiesces producers; shutdown requests this signal only after they have
     // joined, so a final in-flight publication cannot race an empty-queue exit.
@@ -567,7 +565,9 @@ async fn run_event_forwarder_with_receiver(
 
 pub fn transactional_event_bus_from_context(ctx: &ServerRuntimeContext) -> TransactionalEventBus {
     tracing::debug!("Resolving TransactionalEventBus from ServerRuntimeContext");
-    TransactionalEventBus::new(shared_event_transport(ctx))
+    shared_event_transport(ctx)
+        .map(TransactionalEventBus::new)
+        .unwrap_or_else(TransactionalEventBus::read_only)
 }
 
 fn build_event_bus(ctx: &ServerRuntimeContext, settings: Option<&RustokSettings>) -> EventBus {
@@ -577,9 +577,8 @@ fn build_event_bus(ctx: &ServerRuntimeContext, settings: Option<&RustokSettings>
     let runtime_capacity = ctx
         .shared_get::<Arc<crate::services::event_transport_factory::EventRuntime>>()
         .map(|runtime| runtime.channel_capacity);
-    // EventBus can be requested before EventRuntime is composed. Still honor the
-    // validated bootstrap capacity instead of silently falling back to the core
-    // default, and always guard the durable forwarder's broadcast ring.
+    // The local bus can be obtained before EventRuntime is composed. It keeps
+    // the configured capacity and opens publishing when the forwarder starts.
     let channel_capacity = runtime_capacity
         .or_else(|| settings.map(|settings| settings.events.channel_capacity))
         .unwrap_or(128)
@@ -638,6 +637,18 @@ fn build_event_bus(ctx: &ServerRuntimeContext, settings: Option<&RustokSettings>
             critical_threshold,
         )),
     )
+}
+
+#[cfg(test)]
+pub(crate) fn outbox_test_context(
+    db: sea_orm::DatabaseConnection,
+    settings: RustokSettings,
+) -> ServerRuntimeContext {
+    let transport: Arc<dyn EventTransport> =
+        Arc::new(rustok_outbox::OutboxTransport::new(db.clone()));
+    let ctx = ServerRuntimeContext::new(db, settings);
+    ctx.shared_insert(transport);
+    ctx
 }
 
 #[cfg(test)]
@@ -1155,6 +1166,9 @@ mod tests {
             .await
             .expect("connect sqlite");
         let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
+        ctx.shared_insert::<Arc<dyn EventTransport>>(Arc::new(
+            rustok_core::events::MemoryTransport::new(),
+        ));
 
         let bus1 = event_bus_from_context(&ctx);
         let bus2 = event_bus_from_context(&ctx);
@@ -1229,7 +1243,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn transactional_and_forwarder_transport_resolution_is_single_owner_under_contention() {
+    async fn early_callers_cannot_install_a_writer_under_contention() {
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("connect sqlite");
@@ -1241,29 +1255,45 @@ mod tests {
             let start = Arc::clone(&start);
             tasks.push(tokio::spawn(async move {
                 start.wait().await;
-                let transport = super::shared_event_transport(&ctx);
-                let _tx_bus = transactional_event_bus_from_context(&ctx);
-                transport
+                assert!(super::shared_event_transport(&ctx).is_none());
+                assert_eq!(
+                    transactional_event_bus_from_context(&ctx).reliability_level(),
+                    None
+                );
+                let bus = event_bus_from_context(&ctx);
+                let tenant_id = uuid::Uuid::new_v4();
+                let envelope = rustok_events::EventEnvelope::new(
+                    tenant_id,
+                    None,
+                    rustok_events::DomainEvent::TenantUpdated { tenant_id },
+                );
+                assert!(bus.publish_envelope(envelope).is_err());
             }));
         }
 
-        let mut selected_transports = Vec::with_capacity(tasks.len());
         for task in tasks {
-            selected_transports.push(task.await.expect("transport resolver task must join"));
+            task.await.expect("transport resolver task must join");
         }
-        let registered = ctx
-            .shared_get::<Arc<dyn EventTransport>>()
-            .expect("concurrent callers must publish a single shared transport");
-        for selected in selected_transports {
-            assert!(
-                Arc::ptr_eq(&selected, &registered),
-                "a losing initialization must use the winning shared transport"
-            );
-        }
-        assert!(Arc::ptr_eq(
-            &super::shared_event_transport(&ctx),
-            &registered
-        ));
+        assert!(ctx.shared_get::<Arc<dyn EventTransport>>().is_none());
+        assert!(ctx.shared_get::<EventForwarderHandle>().is_none());
+
+        let configured = rustok_core::events::MemoryTransport::with_capacity(8);
+        let mut delivered = configured.subscribe();
+        ctx.shared_insert::<Arc<dyn EventTransport>>(Arc::new(configured));
+        let bus = event_bus_from_context(&ctx);
+        let tenant_id = uuid::Uuid::new_v4();
+        let envelope = rustok_events::EventEnvelope::new(
+            tenant_id,
+            None,
+            rustok_events::DomainEvent::TenantUpdated { tenant_id },
+        );
+        bus.publish_envelope(envelope.clone())
+            .expect("forwarder must accept events after writer registration");
+        let received = tokio::time::timeout(Duration::from_secs(3), delivered.recv())
+            .await
+            .expect("forwarder must deliver to the registered transport")
+            .expect("registered transport must report the delivered event");
+        assert_root_delivery(&[received], &[&envelope]);
     }
 
     #[tokio::test]
@@ -1277,24 +1307,36 @@ mod tests {
         ctx.shared_insert(configured.clone());
 
         let _tx_bus = transactional_event_bus_from_context(&ctx);
-        let selected = super::shared_event_transport(&ctx);
+        let selected = super::shared_event_transport(&ctx).unwrap();
         assert!(
             Arc::ptr_eq(&selected, &configured),
-            "fallback resolver cannot replace a configured event transport"
+            "publisher resolution must reuse the configured event transport"
         );
     }
 
     #[tokio::test]
-    async fn transactional_event_bus_from_context_initializes() {
+    async fn transactional_write_without_admitted_events_is_rejected() {
+        use sea_orm::TransactionTrait;
+
         let db = Database::connect("sqlite::memory:")
             .await
             .expect("connect sqlite");
         let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
 
-        let _tx_bus = transactional_event_bus_from_context(&ctx);
-        assert!(
-            ctx.shared_get::<Arc<dyn rustok_core::events::EventTransport>>()
-                .is_some()
-        );
+        let tx_bus = transactional_event_bus_from_context(&ctx);
+        let transaction = ctx.db().begin().await.unwrap();
+        let tenant_id = uuid::Uuid::new_v4();
+        let error = tx_bus
+            .publish_in_tx(
+                &transaction,
+                tenant_id,
+                None,
+                rustok_events::DomainEvent::TenantUpdated { tenant_id },
+            )
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("host-selected writer"));
+        transaction.rollback().await.unwrap();
+        assert!(ctx.shared_get::<Arc<dyn EventTransport>>().is_none());
     }
 }

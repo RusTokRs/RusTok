@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::error::{Error, Result};
-use rustok_core::ModuleRegistry;
+use rustok_core::{ModuleRegistry, events::TransactionalEventBus};
 
 use crate::auth::AuthConfig;
 use crate::common::settings::{RuntimeHostMode, RustokSettings, SharedRustokSettings};
@@ -191,7 +191,7 @@ pub(super) async fn bootstrap_app_runtime_inner(
         super::server_bootstrap::should_initialize_default_superadmin_for_mode(
             settings.runtime.host_mode,
         );
-    if settings.runtime.is_registry_only() {
+    let event_transport = if settings.runtime.is_registry_only() {
         let Some(transport) =
             await_worker_startup_or_stop(&stop, registry_event_transport(&runtime_ctx)).await
         else {
@@ -199,7 +199,9 @@ pub(super) async fn bootstrap_app_runtime_inner(
                 "server shutdown started while resolving the registry Events writer".to_string(),
             ));
         };
-        runtime_ctx.shared_insert(transport?);
+        let transport = transport?;
+        runtime_ctx.shared_insert(transport.clone());
+        transport
     } else {
         let Some(storage_result) =
             await_worker_startup_or_stop(&stop, init_storage(&runtime_ctx)).await
@@ -218,8 +220,9 @@ pub(super) async fn bootstrap_app_runtime_inner(
             super::app_lifecycle::admit_iggy_journal_for_bootstrap(&runtime_ctx, &events, &stop)
                 .await?;
         }
-    }
-    runtime_ctx.shared_insert(transactional_event_bus_from_context(&runtime_ctx));
+        events.transport
+    };
+    runtime_ctx.shared_insert(TransactionalEventBus::new(event_transport));
 
     if stop.is_stopping() {
         return Err(Error::Message(
@@ -250,7 +253,7 @@ pub(super) async fn bootstrap_app_runtime_inner(
             ));
         }
         let writer = runtime_ctx
-            .shared_get::<rustok_core::events::TransactionalEventBus>()
+            .shared_get::<TransactionalEventBus>()
             .ok_or_else(|| {
                 Error::Message("SalesChannel Index refresh requires the Events writer".into())
             })?;
@@ -1760,10 +1763,11 @@ mod tests {
     #[tokio::test]
     async fn registry_events_refuse_outbox_when_iggy_is_selected() {
         use crate::common::settings::EventDeliveryProfile;
+        use crate::services::event_delivery_settings_service::event_delivery_settings_test_db;
         use rustok_core::events::ReliabilityLevel;
         use sea_orm::{ActiveModelTrait, Set};
 
-        let db = setup_test_db_with_migrations::<rustok_migrations::SqliteTestMigrator>().await;
+        let db = event_delivery_settings_test_db().await;
         let mut settings = RustokSettings::default();
         settings.runtime.host_mode = RuntimeHostMode::RegistryOnly;
         settings.events.delivery_profile = EventDeliveryProfile::Iggy;

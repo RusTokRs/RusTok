@@ -4,8 +4,8 @@ use sea_orm::{
 use serde_json::Value;
 use uuid::Uuid;
 
+use rustok_core::events::TransactionalEventBus;
 use rustok_events::DomainEvent;
-use rustok_outbox::TransactionalEventBus;
 
 use crate::models::platform_settings::{self, ActiveModel, Entity};
 use crate::services::server_runtime_context::ServerRuntimeContext;

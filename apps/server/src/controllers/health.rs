@@ -1838,7 +1838,9 @@ mod tests {
     async fn early_transactional_writer_does_not_make_events_ready() {
         let ctx =
             ServerRuntimeContext::new(DatabaseConnection::default(), RustokSettings::default());
-        crate::services::event_bus::shared_event_transport(&ctx);
+        ctx.shared_insert::<Arc<dyn rustok_core::events::EventTransport>>(Arc::new(
+            rustok_outbox::OutboxTransport::new(ctx.db_clone()),
+        ));
 
         assert_eq!(
             super::check_event_transport(&ctx).await,

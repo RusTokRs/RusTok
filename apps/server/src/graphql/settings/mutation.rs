@@ -1,5 +1,5 @@
 use async_graphql::{Context, FieldError, Object, Result};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use std::fmt::Display;
 
 use crate::context::{AuthContext, TenantContext};

@@ -8,7 +8,7 @@ use rustok_auth::{
     OAuthAppSecretResult, UpdateOAuthAppCommand, UserMutationRecord,
 };
 use rustok_cache::CacheService;
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter,
     QueryOrder, QuerySelect, TransactionTrait,

@@ -1,10 +1,11 @@
 use super::fixtures::{profile_authority, revocation_authority, rotated_session_fixture};
 use super::{
     ActiveModelTrait, AuthLifecycleError, AuthLifecycleService, ColumnTrait, ConnectionTrait,
-    Duration, EntityTrait, Migrator, PaginatorTrait, QueryFilter, ServerRuntimeContext, Set,
-    TransactionTrait, UserStatus, Utc, Uuid, hash_refresh_token, serial, sessions,
-    setup_test_db_with_migrations, tenants, users,
+    Duration, EntityTrait, Migrator, PaginatorTrait, QueryFilter, Set, TransactionTrait,
+    UserStatus, Utc, Uuid, hash_refresh_token, serial, sessions, setup_test_db_with_migrations,
+    tenants, users,
 };
+use crate::services::event_bus::outbox_test_context;
 
 #[tokio::test]
 async fn logout_can_find_previous_rotated_token_without_crossing_tenant() {
@@ -93,7 +94,7 @@ async fn logout_marks_session_revoked() {
     .await
     .expect("create session");
 
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     let authority = revocation_authority(&user, session.id);
     AuthLifecycleService::logout_runtime(&ctx, tenant.id, user.id, authority.clone())
         .await
@@ -144,7 +145,7 @@ async fn logout_rolls_back_if_event_write_changes_revoked_session() {
     .insert(&db)
     .await
     .unwrap();
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     let count_before = sys_events::Entity::find()
         .filter(sys_events::Column::TenantId.eq(tenant.id))
         .count(&db)
@@ -233,7 +234,7 @@ async fn logout_by_session_id_revokes_under_lock_and_is_idempotent() {
     .expect("session");
 
     AuthLifecycleService::logout_db(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         tenant.id,
         user.id,
         session.id,
@@ -254,7 +255,7 @@ async fn logout_by_session_id_revokes_under_lock_and_is_idempotent() {
     );
 
     AuthLifecycleService::logout_db(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         tenant.id,
         user.id,
         session.id,
@@ -295,7 +296,7 @@ async fn logout_binds_actor_and_remains_protective_after_admission() {
     .insert(&db)
     .await
     .expect("expired session");
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
 
     let wrong_actor = AuthLifecycleService::logout_runtime(
         &ctx,
@@ -384,7 +385,7 @@ async fn logout_with_previous_cookie_revokes_the_rotated_active_session() {
     )
     .await;
 
-    let runtime = ServerRuntimeContext::new(db.clone(), crate::common::RustokSettings::default());
+    let runtime = outbox_test_context(db.clone(), crate::common::RustokSettings::default());
     AuthLifecycleService::logout_by_refresh_token_runtime(&runtime, tenant.id, old_cookie, None)
         .await
         .expect("previous cookie still revokes the current session");
@@ -439,7 +440,7 @@ async fn token_only_logout_revalidates_preflight_digest_after_concurrent_rotatio
     next.updated_at = Set(rotated_at.into());
     let latest = next.update(&db).await.expect("concurrent rotation");
 
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     assert!(matches!(
         AuthLifecycleService::logout_by_refresh_token_runtime(&ctx, tenant.id, original, None,)
             .await,
@@ -508,7 +509,7 @@ async fn logout_by_refresh_token_revokes_expired_unrevoked_sessions() {
         .await
         .expect("absolute-expired session");
 
-    let runtime = ServerRuntimeContext::new(db.clone(), crate::common::RustokSettings::default());
+    let runtime = outbox_test_context(db.clone(), crate::common::RustokSettings::default());
     AuthLifecycleService::logout_by_refresh_token_runtime(&runtime, tenant.id, sliding_token, None)
         .await
         .expect("expired sliding session remains revocable");
@@ -615,7 +616,7 @@ async fn logout_by_refresh_token_is_tenant_scoped_and_single_transaction() {
     .await
     .expect("require user fence");
 
-    let runtime = ServerRuntimeContext::new(db.clone(), crate::common::RustokSettings::default());
+    let runtime = outbox_test_context(db.clone(), crate::common::RustokSettings::default());
 
     AuthLifecycleService::logout_by_refresh_token_runtime(
         &runtime,
@@ -863,7 +864,7 @@ async fn sqlite_session_reads_compare_offset_instants_before_limiting() {
         vec![ids[1], ids[0]]
     );
 
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     let authority = rustok_auth::CredentialAuthority::DirectSession {
         session_id: ids[1],
         expires_at: now + Duration::minutes(5),
@@ -891,7 +892,7 @@ async fn self_service_session_reads_reject_stale_or_revoked_authority() {
         .insert(&db)
         .await
         .unwrap();
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     let authority = profile_authority(&db, &user).await;
     let rustok_auth::CredentialAuthority::DirectSession {
         session_id,
@@ -1010,7 +1011,7 @@ async fn active_session_limit_reserves_the_first_slot_for_the_proving_session() 
     .insert(&db)
     .await
     .unwrap();
-    let ctx = ServerRuntimeContext::new(db, Default::default());
+    let ctx = outbox_test_context(db, Default::default());
     let authority = rustok_auth::CredentialAuthority::DirectSession {
         session_id: proving.id,
         expires_at: now + Duration::minutes(5),

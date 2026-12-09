@@ -262,8 +262,8 @@ pub fn attach_commerce_provider_registries(
             Some(runtime) => runtime,
             None => {
                 let event_bus = host
-                    .shared_get::<rustok_outbox::TransactionalEventBus>()
-                    .or_else(|| server.shared_get::<rustok_outbox::TransactionalEventBus>())
+                    .shared_get::<rustok_core::events::TransactionalEventBus>()
+                    .or_else(|| server.shared_get::<rustok_core::events::TransactionalEventBus>())
                     .ok_or_else(|| {
                         composition_unavailable("TransactionalEventBus", "CommerceOrderReadRuntime")
                     })?;
@@ -286,7 +286,7 @@ pub fn attach_commerce_provider_registries(
             .or_else(|| server.shared_get::<rustok_order::OrderAdminCommandRuntime>())
             .or_else(|| {
                 server
-                    .shared_get::<rustok_outbox::TransactionalEventBus>()
+                    .shared_get::<rustok_core::events::TransactionalEventBus>()
                     .map(|event_bus| {
                         rustok_order::OrderAdminCommandRuntime::in_process(
                             server.db_clone(),
@@ -310,7 +310,7 @@ pub fn attach_commerce_provider_registries(
             .or_else(|| server.shared_get::<rustok_order::OrderPostOrderCommandRuntime>())
             .or_else(|| {
                 server
-                    .shared_get::<rustok_outbox::TransactionalEventBus>()
+                    .shared_get::<rustok_core::events::TransactionalEventBus>()
                     .map(|event_bus| {
                         rustok_order::OrderPostOrderCommandRuntime::in_process(
                             server.db_clone(),
@@ -370,7 +370,7 @@ pub fn attach_commerce_provider_registries(
         #[cfg(feature = "mod-pricing")]
         {
             server
-                .shared_get::<rustok_outbox::TransactionalEventBus>()
+                .shared_get::<rustok_core::events::TransactionalEventBus>()
                 .map(|event_bus| {
                     rustok_pricing::in_process_product_pricing_port(server.db_clone(), event_bus)
                 })
@@ -409,7 +409,7 @@ pub fn attach_commerce_provider_registries(
             .or_else(|| server.shared_get::<rustok_product::ProductCatalogReadRuntime>())
             .or_else(|| {
                 server
-                    .shared_get::<rustok_outbox::TransactionalEventBus>()
+                    .shared_get::<rustok_core::events::TransactionalEventBus>()
                     .map(|event_bus| {
                         let field_definitions =
                             super::field_definition_registry_bootstrap::build_field_def_registry(
@@ -449,7 +449,7 @@ pub fn attach_commerce_provider_registries(
             .or_else(|| server.shared_get::<rustok_product::ProductCatalogCommandRuntime>())
             .or_else(|| {
                 server
-                    .shared_get::<rustok_outbox::TransactionalEventBus>()
+                    .shared_get::<rustok_core::events::TransactionalEventBus>()
                     .map(|event_bus| {
                         rustok_product::ProductCatalogCommandRuntime::in_process_with_collaborators(
                             server.db_clone(),
@@ -509,7 +509,7 @@ pub fn attach_commerce_provider_registries(
         {
             Some(runtime) => runtime,
             None => {
-                let event_bus = require_shared::<rustok_outbox::TransactionalEventBus>(
+                let event_bus = require_shared::<rustok_core::events::TransactionalEventBus>(
                     server,
                     "TransactionalEventBus",
                     "MarketplaceListingRuntime",
@@ -560,7 +560,8 @@ pub fn attach_commerce_provider_registries(
     };
 
     #[cfg(all(feature = "mod-ai", feature = "mod-order"))]
-    let host = if let Some(event_bus) = server.shared_get::<rustok_outbox::TransactionalEventBus>()
+    let host = if let Some(event_bus) =
+        server.shared_get::<rustok_core::events::TransactionalEventBus>()
     {
         let port = rustok_order::in_process_checkout_completion_port(server.db_clone(), event_bus);
         host.with_shared_value(rustok_ai::SharedAiOrderStatusPort(port))

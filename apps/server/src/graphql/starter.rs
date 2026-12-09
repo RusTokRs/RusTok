@@ -1,6 +1,6 @@
 use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use rustok_api::{Permission, graphql::GraphQLError, has_effective_permission};
-use rustok_outbox::TransactionalEventBus;
+use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use std::fmt::Display;
 use uuid::Uuid;

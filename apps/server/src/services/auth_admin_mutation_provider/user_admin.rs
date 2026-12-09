@@ -2327,6 +2327,7 @@ mod tests {
         parse_user_status, should_dispatch_verification_after_admin_update,
         status_change_requested,
     };
+    use crate::services::event_bus::outbox_test_context;
     use chrono::Utc;
     use rustok_auth::AuthAdminMutationError;
     use rustok_core::{UserRole, UserStatus};
@@ -2364,7 +2365,6 @@ mod tests {
         use crate::models::_entities::{roles, user_roles};
         use crate::models::{tenants, users};
         use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
-        use crate::services::server_runtime_context::ServerRuntimeContext;
         use rustok_api::Permission;
         use rustok_auth::{
             AuthAdminMutationContext, CreateUserCommand, UpdateUserCommand, UserAdminMutationPort,
@@ -2418,7 +2418,7 @@ mod tests {
         .unwrap();
         let mut settings = crate::common::settings::RustokSettings::default();
         settings.features.email_verification = true;
-        let runtime = ServerRuntimeContext::new(db.clone(), settings);
+        let runtime = outbox_test_context(db.clone(), settings);
         let provider = super::ServerAuthAdminMutationProvider::new(
             &runtime,
             crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
@@ -2727,7 +2727,6 @@ mod tests {
     async fn stale_user_admin_snapshot_cannot_create_update_or_delete() {
         use crate::models::{tenants, users};
         use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
-        use crate::services::server_runtime_context::ServerRuntimeContext;
         use rustok_api::{AuthPrincipalKind, Permission};
         use rustok_auth::{
             AuthAdminMutationContext, CreateUserCommand, UpdateUserCommand, UserAdminMutationPort,
@@ -2769,7 +2768,7 @@ mod tests {
         .unwrap();
         tx.commit().await.unwrap();
 
-        let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
+        let runtime = outbox_test_context(db.clone(), Default::default());
         let provider = super::ServerAuthAdminMutationProvider::new(
             &runtime,
             crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
@@ -3208,7 +3207,6 @@ mod tests {
     async fn stale_invite_request_authority_cannot_issue_for_missing_inactive_or_ungranted_actor() {
         use crate::models::{auth_invites, tenants, users};
         use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
-        use crate::services::server_runtime_context::ServerRuntimeContext;
         use rustok_api::Permission;
         use rustok_auth::{
             AuthAdminMutationContext, IssueUserInviteCommand, UserAdminMutationPort,
@@ -3230,7 +3228,7 @@ mod tests {
             .insert(&db)
             .await
             .expect("actor without grants");
-        let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
+        let runtime = outbox_test_context(db.clone(), Default::default());
         let provider = super::ServerAuthAdminMutationProvider::new(
             &runtime,
             crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
@@ -3751,7 +3749,6 @@ mod tests {
     async fn admin_deactivation_rolls_back_if_outbox_write_restores_session() {
         use crate::models::{sessions, tenants, users};
         use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
-        use crate::services::server_runtime_context::ServerRuntimeContext;
         use rustok_api::{AuthPrincipalKind, Permission};
         use rustok_auth::{AuthAdminMutationContext, UserAdminMutationPort};
         use rustok_migrations::SqliteTestMigrator;
@@ -3793,7 +3790,7 @@ mod tests {
         .insert(&db)
         .await
         .unwrap();
-        let runtime = ServerRuntimeContext::new(db.clone(), Default::default());
+        let runtime = outbox_test_context(db.clone(), Default::default());
         let provider = super::ServerAuthAdminMutationProvider::new(
             &runtime,
             crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),

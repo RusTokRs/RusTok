@@ -1,10 +1,10 @@
 use super::fixtures::revocation_authority;
 use super::{
     ActiveModelTrait, AuthLifecycleError, AuthLifecycleService, ColumnTrait, ConnectionTrait,
-    Duration, EntityTrait, Error, Migrator, PaginatorTrait, QueryFilter, ServerRuntimeContext, Set,
-    TransactionTrait, Utc, Uuid, hash_password, serial, sessions, setup_test_db_with_migrations,
-    tenants, users,
+    Duration, EntityTrait, Error, Migrator, PaginatorTrait, QueryFilter, Set, TransactionTrait,
+    Utc, Uuid, hash_password, serial, sessions, setup_test_db_with_migrations, tenants, users,
 };
+use crate::services::event_bus::outbox_test_context;
 
 #[tokio::test]
 async fn revoked_current_session_cannot_revoke_remaining_sessions() {
@@ -539,7 +539,7 @@ async fn password_change_rolls_back_if_event_changes_preserved_session() {
     .insert(&db)
     .await
     .unwrap();
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     let before = sys_events::Entity::find()
         .filter(sys_events::Column::TenantId.eq(tenant.id))
         .count(&db)

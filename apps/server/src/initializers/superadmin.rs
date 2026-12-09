@@ -267,6 +267,7 @@ mod env_value_tests {
 mod tests {
     use super::*;
     use crate::common::settings::RustokSettings;
+    use crate::services::event_bus::outbox_test_context;
     use rustok_core::{UserRole, UserStatus};
     use rustok_migrations::SqliteTestMigrator;
     use rustok_outbox::entity as sys_events;
@@ -275,7 +276,7 @@ mod tests {
 
     async fn test_context() -> ServerRuntimeContext {
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
-        ServerRuntimeContext::new(db, RustokSettings::default())
+        outbox_test_context(db, RustokSettings::default())
     }
 
     #[tokio::test]
@@ -401,7 +402,7 @@ mod tests {
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
         let mut settings = RustokSettings::default();
         settings.features.email_verification = true;
-        let ctx = ServerRuntimeContext::new(db, settings);
+        let ctx = outbox_test_context(db, settings);
         for _ in 0..2 {
             ensure_configured_superadmin(
                 &ctx,

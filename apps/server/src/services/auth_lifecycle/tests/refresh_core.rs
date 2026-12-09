@@ -1,10 +1,11 @@
 use super::fixtures::{age_history_fixture, rotated_session_fixture, test_auth_config};
 use super::{
     ActiveModelTrait, AuthLifecycleError, AuthLifecycleService, ColumnTrait, ConnectionTrait,
-    Duration, EntityTrait, Error, Migrator, QueryFilter, ServerRuntimeContext, Set,
-    TransactionTrait, UserStatus, Utc, Uuid, hash_password, hash_refresh_token,
-    session_refresh_history, sessions, setup_test_db_with_migrations, tenants, users,
+    Duration, EntityTrait, Error, Migrator, QueryFilter, Set, TransactionTrait, UserStatus, Utc,
+    Uuid, hash_password, hash_refresh_token, session_refresh_history, sessions,
+    setup_test_db_with_migrations, tenants, users,
 };
+use crate::services::event_bus::outbox_test_context;
 
 #[tokio::test]
 async fn inactive_tenant_blocks_refresh_but_does_not_suppress_stale_replay_revocation() {
@@ -19,7 +20,7 @@ async fn inactive_tenant_blocks_refresh_but_does_not_suppress_stale_replay_revoc
         .await
         .expect("user");
     let config = test_auth_config("refresh-fence-tenant-secret", 600, 3600);
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     let (_, first) = AuthLifecycleService::login_with_config(
         &ctx,
         &config,
@@ -177,7 +178,7 @@ async fn publication_refuses_rotated_and_revoked_session_credentials() {
         .insert(&db)
         .await
         .expect("tenant");
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     let config = test_auth_config("publication-fence", 600, 3600);
     let (user, mut original) = AuthLifecycleService::register_runtime(
         &ctx,
@@ -240,7 +241,7 @@ async fn publication_refuses_inactive_tenant_or_user() {
         .insert(&db)
         .await
         .expect("tenant");
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     let config = test_auth_config("publication-inactive", 600, 3600);
     let (user, mut tokens) = AuthLifecycleService::register_runtime(
         &ctx,
@@ -298,7 +299,7 @@ async fn refresh_cookie_lifetime_never_exceeds_the_issued_session_deadline() {
         .expect("user");
     let config = test_auth_config("cookie-lifetime-secret", 600, 365 * 24 * 3600);
     let (_user, login_tokens) = AuthLifecycleService::login_with_config(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         &config,
         tenant.id,
         &user.email,
@@ -503,7 +504,7 @@ async fn expected_lineage_refuses_foreign_current_and_historical_credentials_bef
     )
     .await;
     let config = test_auth_config("lineage-secret", 600, 3600);
-    let runtime = ServerRuntimeContext::new(db.clone(), crate::common::RustokSettings::default());
+    let runtime = outbox_test_context(db.clone(), crate::common::RustokSettings::default());
     for token in [&current, &previous] {
         let result = AuthLifecycleService::refresh_with_config_db(
             &db,
@@ -805,7 +806,7 @@ async fn replay_of_an_older_generation_revokes_only_its_session() {
     .expect("user");
     let config = test_auth_config("refresh-history-secret", 600, 3600);
     let (_, first) = AuthLifecycleService::login_with_config(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         &config,
         tenant.id,
         &user.email,

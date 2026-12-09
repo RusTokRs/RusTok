@@ -51,7 +51,7 @@ pub fn spawn_marketplace_financial_worker(
     };
     runtime_ctx.require_runtime_worker::<MarketplaceFinancialWorkerHandle>();
     let event_bus = runtime_ctx
-        .shared_get::<rustok_outbox::TransactionalEventBus>()
+        .shared_get::<rustok_core::events::TransactionalEventBus>()
         .unwrap_or_else(|| {
             crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx)
         });

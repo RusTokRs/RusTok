@@ -2,10 +2,10 @@ use super::fixtures::{profile_authority, test_auth_config, unleased_test_auth_co
 use super::{
     ActiveModelTrait, AuthLifecycleError, AuthLifecycleService, ColumnTrait, ConnectionTrait,
     Duration, EntityTrait, MAX_PASSWORD_LENGTH_BYTES, Migrator, PaginatorTrait, ProvingSessionUse,
-    QueryFilter, ServerRuntimeContext, Set, TimeZone, TransactionTrait, UserStatus, Utc, Uuid,
-    hash_password, hash_refresh_token, serial, sessions, setup_test_db_with_migrations, tenants,
-    users,
+    QueryFilter, Set, TimeZone, TransactionTrait, UserStatus, Utc, Uuid, hash_password,
+    hash_refresh_token, serial, sessions, setup_test_db_with_migrations, tenants, users,
 };
+use crate::services::event_bus::outbox_test_context;
 
 #[test]
 fn failed_login_timing_mask_covers_short_circuits_and_legacy_hashes() {
@@ -57,7 +57,7 @@ async fn unknown_login_still_returns_invalid_credentials_after_dummy_verificatio
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let config = test_auth_config("unknown-account-secret", 3600, 86400);
     let result = AuthLifecycleService::login_with_config(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         &config,
         uuid::Uuid::new_v4(),
         "unknown@example.com",
@@ -95,7 +95,7 @@ async fn locked_login_does_not_disclose_password_validity() {
 
     for candidate in [password, "WrongPassword123!"] {
         let result = AuthLifecycleService::login_with_config(
-            &ServerRuntimeContext::new(db.clone(), Default::default()),
+            &outbox_test_context(db.clone(), Default::default()),
             &config,
             tenant.id,
             "locked-login@example.com",
@@ -295,7 +295,7 @@ async fn login_rejects_inactive_user_and_increments_metric() {
 
     let metrics_before = AuthLifecycleService::metrics_snapshot();
     let result = AuthLifecycleService::login_with_config(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         &config,
         tenant.id,
         "inactive@example.com",
@@ -321,7 +321,7 @@ async fn register_rolls_back_user_and_session_when_token_issuance_fails() {
         .insert(&db)
         .await
         .expect("failed to create tenant");
-    let ctx = ServerRuntimeContext::new(
+    let ctx = outbox_test_context(
         db.clone(),
         crate::common::settings::RustokSettings::default(),
     );
@@ -363,7 +363,7 @@ async fn login_and_register_reject_unexpected_session_birth_or_event_effects() {
         .insert(&db)
         .await
         .unwrap();
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     let config = test_auth_config("issuance-settlement-secret", 600, 3600);
     let hash = hash_password("Password123!").unwrap();
     let original = users::ActiveModel::new(tenant.id, "login-settlement@example.com", &hash)
@@ -471,7 +471,7 @@ async fn login_rolls_back_last_login_and_session_when_token_issuance_fails() {
     let config = unleased_test_auth_config("login-atomic-secret-key-for-tests-32b!");
 
     let result = AuthLifecycleService::login_with_config(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         &config,
         tenant.id,
         "atomic-login@example.com",
@@ -569,7 +569,7 @@ async fn change_password_rejects_expired_current_session() {
     .expect("expired session");
 
     let result = AuthLifecycleService::change_password_db(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         tenant.id,
         user.id,
         rustok_auth::CredentialAuthority::DirectSession {
@@ -629,7 +629,7 @@ async fn change_password_rejects_revoked_current_session() {
         .expect("failed to revoke current session");
 
     let result = AuthLifecycleService::change_password_db(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         tenant.id,
         user.id,
         rustok_auth::CredentialAuthority::DirectSession {
@@ -670,7 +670,7 @@ async fn password_change_rolls_back_if_the_password_write_is_rewritten() {
     .insert(&db)
     .await
     .unwrap();
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     db.execute_unprepared(
         "CREATE TRIGGER rewrite_password_change AFTER UPDATE OF password_hash ON users
          WHEN NEW.password_hash <> 'unexpected-fixture-hash'
@@ -754,7 +754,7 @@ async fn change_password_requires_original_access_authority_and_active_tenant() 
     .insert(&db)
     .await
     .expect("other session");
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
 
     let expired = AuthLifecycleService::change_password_db(
         &ctx,

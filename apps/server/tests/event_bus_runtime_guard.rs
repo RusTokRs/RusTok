@@ -13,6 +13,9 @@ use rustok_server::common::settings::{EventDeliveryProfile, RustokSettings};
 use rustok_server::services::app_lifecycle::{
     OutboxRelayWorkerHandle, connect_runtime_workers_with_runtime, shutdown_runtime_workers,
 };
+use rustok_server::services::event_bus::{
+    event_bus_from_context, transactional_event_bus_from_context,
+};
 use rustok_server::services::event_transport_factory::{
     EventRuntime, RelayRuntimeConfig, build_event_runtime,
 };
@@ -435,6 +438,17 @@ async fn iggy_profile_refuses_sqlite_without_starting_outbox_or_iggy() {
     });
     let ctx = ServerRuntimeContext::new(db, settings);
     ctx.shared_insert(rustok_cache::CacheService::from_url(None));
+    let outbound = event_bus_from_context(&ctx);
+    let tenant_id = Uuid::new_v4();
+    assert!(
+        outbound
+            .publish_envelope(EventEnvelope::new(
+                tenant_id,
+                None,
+                DomainEvent::TenantUpdated { tenant_id },
+            ))
+            .is_err()
+    );
     let error = build_event_runtime(&ctx)
         .await
         .err()
@@ -443,6 +457,10 @@ async fn iggy_profile_refuses_sqlite_without_starting_outbox_or_iggy() {
     assert!(!ctx.shared_contains::<Arc<EventRuntime>>());
     assert!(!ctx.shared_contains::<Arc<rustok_iggy::IggyTransport>>());
     assert!(!ctx.shared_contains::<OutboxRelayWorkerHandle>());
+    assert_eq!(
+        transactional_event_bus_from_context(&ctx).reliability_level(),
+        None
+    );
 }
 
 #[cfg(feature = "mod-notifications")]
@@ -551,6 +569,7 @@ async fn check_configured_iggy_profile(
     let ctx = ServerRuntimeContext::new(db.clone(), settings);
     ctx.shared_insert(rustok_cache::CacheService::from_url(None));
     ctx.shared_insert(rustok_storage::StorageRuntime::in_memory());
+    let outbound = event_bus_from_context(&ctx);
 
     let operator = Uuid::new_v4();
     let before = EventDeliverySettingsService::configuration(&ctx)
@@ -595,6 +614,16 @@ async fn check_configured_iggy_profile(
     txn.rollback().await?;
     assert!(write_error.to_string().contains(unavailable));
 
+    let runtime_error = build_event_runtime(&ctx)
+        .await
+        .err()
+        .ok_or("server started Outbox with an unadmitted Iggy checkpoint")?;
+    assert!(runtime_error.to_string().contains(unavailable));
+    assert_eq!(
+        transactional_event_bus_from_context(&ctx).reliability_level(),
+        None
+    );
+
     EventDeliverySettingsService::save_profile(&ctx, EventDeliveryProfile::Iggy, operator)
         .await
         .map_err(|error| error.to_string())?;
@@ -610,6 +639,10 @@ async fn check_configured_iggy_profile(
     assert_eq!(
         runtime.transport.reliability_level(),
         ReliabilityLevel::Streaming
+    );
+    assert_eq!(
+        transactional_event_bus_from_context(&ctx).reliability_level(),
+        Some(ReliabilityLevel::Streaming)
     );
     assert!(runtime.relay_config.is_none() && runtime.outbox_retention.is_none());
     assert!(runtime.owner_receipt_retention.is_some());
@@ -678,6 +711,21 @@ async fn check_configured_iggy_profile(
         let topic = event_topic(event.event.event_type());
         let (delivery, publisher) = database_publisher(&db).await?;
         assert_eq!(delivery, ReliabilityLevel::Streaming);
+
+        if !reverse && !check_sales_channel {
+            drop(event_bus_from_context(&ctx));
+            let notification = EventEnvelope::new(
+                Uuid::new_v4(),
+                None,
+                DomainEvent::UserLoggedIn { user_id: Uuid::new_v4() },
+            );
+            let notification_id = notification.id;
+            outbound.publish_envelope(notification)?;
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(10), received.recv()).await?,
+                Some(notification_id),
+            );
+        }
 
         let txn = db.begin().await?;
         publisher.write_event(&txn, event.clone()).await?;
@@ -1069,8 +1117,10 @@ async fn local_outbox_delivers_a_committed_event_to_its_module_handler() {
             user_id: Uuid::new_v4(),
         },
     );
-    let (delivery, publisher) = database_publisher(&db).await.unwrap();
+    let (delivery, _) = database_publisher(&db).await.unwrap();
     assert_eq!(delivery, ReliabilityLevel::Outbox);
+    let publisher = transactional_event_bus_from_context(&ctx);
+    assert_eq!(publisher.reliability_level(), Some(delivery));
     let writer = DatabaseEventWriter::new(db.clone());
     let transaction = db.begin().await.unwrap();
     writer

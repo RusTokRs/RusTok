@@ -8,6 +8,7 @@ use super::{
     UserStatus, Utc, Uuid, hash_password, serial, sessions, setup_test_db_with_migrations, tenants,
     user_roles, users,
 };
+use crate::services::event_bus::outbox_test_context;
 
 #[test]
 fn unconfirmed_commit_never_escapes_as_a_precommit_database_error() {
@@ -100,7 +101,7 @@ async fn inactive_tenant_blocks_registration_and_login_session_issuance() {
         .await
         .expect("deactivate tenant");
 
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
     let config = test_auth_config("inactive-auth-tenant-secret", 600, 3600);
     let register = AuthLifecycleService::register_runtime(
         &ctx,
@@ -561,7 +562,7 @@ async fn update_profile_trims_name_and_allows_clearing_with_blank_value() {
 
     let authority = profile_authority(&db, &user).await;
     let updated = AuthLifecycleService::update_profile_db(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         tenant.id,
         user.id,
         authority.clone(),
@@ -573,7 +574,7 @@ async fn update_profile_trims_name_and_allows_clearing_with_blank_value() {
     assert_eq!(updated.name.as_deref(), Some("Updated Name"));
 
     let cleared = AuthLifecycleService::update_profile_db(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         tenant.id,
         user.id,
         authority.clone(),
@@ -584,7 +585,7 @@ async fn update_profile_trims_name_and_allows_clearing_with_blank_value() {
 
     assert_eq!(cleared.name, None);
     let unchanged = AuthLifecycleService::update_profile_db(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         tenant.id,
         user.id,
         authority,
@@ -623,7 +624,7 @@ async fn profile_update_rejects_stale_direct_authority_without_mutation() {
     else {
         panic!("direct session fixture")
     };
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
 
     for evidence in [
         rustok_auth::CredentialAuthority::TrustedInternal,
@@ -712,7 +713,7 @@ async fn profile_update_rolls_back_if_name_or_credential_state_does_not_settle()
         .await
         .unwrap()
         .unwrap();
-    let ctx = ServerRuntimeContext::new(db.clone(), Default::default());
+    let ctx = outbox_test_context(db.clone(), Default::default());
 
     for effect in [
         "UPDATE users SET name = OLD.name WHERE id = NEW.id;",
@@ -950,7 +951,7 @@ async fn update_profile_rejects_user_from_another_tenant() {
     .expect("failed to create user in tenant A");
 
     let result = AuthLifecycleService::update_profile_db(
-        &ServerRuntimeContext::new(db.clone(), Default::default()),
+        &outbox_test_context(db.clone(), Default::default()),
         tenant_b.id,
         user.id,
         profile_authority(&db, &user).await,
