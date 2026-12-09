@@ -1137,8 +1137,9 @@ UPDATE product_attribute_values SET value_boolean = FALSE
         vec![CATEGORY_SIBLING, CATEGORY_CHILD],
     );
 
-    // Force the second owner predicate to block, after category resolution succeeds.
-    let blocker = database.source.begin().await?;
+    // Force the second owner predicate to block after category resolution.
+    // The source pool hosts Taxonomy, so the blocker must use another pool.
+    let blocker = database.mutation.begin().await?;
     blocker
         .execute_unprepared("LOCK TABLE product_attributes IN ACCESS EXCLUSIVE MODE")
         .await?;
