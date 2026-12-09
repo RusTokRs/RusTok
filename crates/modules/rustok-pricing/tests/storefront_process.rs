@@ -57,6 +57,7 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
         .kill_on_drop(true)
         .stdout(Stdio::null())
         .env("RUSTOK_PRODUCT_CATALOG_DATABASE_URL", url)
+        .env("RUSTOK_PRODUCT_CATALOG_DATABASE_MAX_CONNECTIONS", "1")
         .env("RUSTOK_PRODUCT_CATALOG_SERVICE_BIND", &product_address)
         .env(
             "RUSTOK_PRODUCT_CATALOG_SERVICE_ALLOW_INSECURE_LOOPBACK",

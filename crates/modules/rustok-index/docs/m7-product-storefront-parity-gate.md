@@ -445,6 +445,22 @@ distinct outcomes. No Product snapshot is held across this RPC, and no
 distributed snapshot, remote price writes, traffic change or production
 serving admission is implied. See the [Pricing service configuration](../../rustok-pricing/README.md#standalone-storefront-price-reads).
 
+The separate-process regression requires a disposable PostgreSQL admin URL,
+builds the two owner binaries and uses a minimal read schema in an isolated
+database (not a platform migration rehearsal):
+
+```sh
+cargo build --locked -p rustok-product -p rustok-pricing \
+  --features rustok-product/service,rustok-pricing/service --bins
+export RUSTOK_PRICING_EVIDENCE_PRODUCT_BIN="$PWD/target/debug/rustok-product-catalog-service"
+: "${RUSTOK_PRICING_EVIDENCE_DATABASE_URL:?set a disposable PostgreSQL admin URL}"
+export RUSTOK_PRICING_EVIDENCE_DATABASE_URL
+cargo test --locked -p rustok-pricing --features service,rustok-product/service \
+  --test storefront_process -- --ignored --nocapture
+```
+
+When `CARGO_TARGET_DIR` is overridden, use its `debug` directory for the binary.
+
 ## Product media and native Pricing SQL deadlines
 
 The bounded post-page card read uses the remaining phase budget in its existing
