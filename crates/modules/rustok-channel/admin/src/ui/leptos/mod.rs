@@ -629,6 +629,19 @@ pub(crate) struct PolicyRuleFormSignals {
 }
 
 impl PolicyRuleFormSignals {
+    pub fn snapshot(&self) -> PolicyRuleFormState {
+        PolicyRuleFormState {
+            priority: self.priority.get(),
+            is_active: self.is_active.get(),
+            action_channel_id: self.action_channel_id.get(),
+            host_equals: self.host_equals.get(),
+            host_suffix: self.host_suffix.get(),
+            locale: self.locale.get(),
+            surface: self.surface.get(),
+            oauth_app_id: self.oauth_app_id.get(),
+        }
+    }
+
     pub fn apply(&self, state: &PolicyRuleFormState) {
         self.priority.set(state.priority);
         self.is_active.set(state.is_active);

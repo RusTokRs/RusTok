@@ -38,7 +38,7 @@ pub(crate) fn channel_policy_selection_cleanup() -> ChannelPolicySelectionCleanu
 pub(crate) struct PolicyRuleFormState;
 impl PolicyRuleFormState {
     pub(crate) fn create_payload(&self) {}
-    pub(crate) fn update_payload(&self) {}
+    pub(crate) fn update_payload(&self, before: &Self) {}
 }
 pub(crate) fn policy_rule_create_form_state() -> PolicyRuleFormState { PolicyRuleFormState }
 pub(crate) fn policy_rule_edit_form_state() -> PolicyRuleFormState { PolicyRuleFormState }
@@ -82,7 +82,7 @@ pub fn ChannelAdmin() {
     let _badge = channel_status_badge(true);
     let state = PolicyRuleFormState;
     state.create_payload();
-    state.update_payload();
+    state.update_payload(&before);
     let _facade = transport::fetch_bootstrap;
     ${rawTransport ? "let _native = native_server_adapter::channel_bootstrap_native;" : ""}
     ${includeApiCall ? "api::fetch_bootstrap().await;" : ""}

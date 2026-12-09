@@ -101,7 +101,7 @@ function assertChannelAdminBoundary() {
   assertContains(core, "policy_rule_edit_form_state", `${corePath}: core must own policy-rule edit mapping`);
   assertContains(core, "policy_rule_reorder_payload", `${corePath}: core must own policy-rule reorder boundary policy`);
   assertContains(core, "fn create_payload(&self)", `${corePath}: core form state must build create payloads`);
-  assertContains(core, "fn update_payload(&self)", `${corePath}: core form state must build update payloads`);
+  assertContains(core, "fn update_payload(&self, before: &Self)", `${corePath}: core must derive a policy-rule patch from its original snapshot`);
   assertContains(core, "policy_rule_active_update_payload", `${corePath}: core must build active toggle payloads`);
   assertContains(core, "ChannelLifecycleToggle", `${corePath}: core must own the channel lifecycle transition`);
   assertContains(core, "channel_lifecycle_toggle", `${corePath}: core must derive the channel lifecycle command`);
@@ -119,7 +119,7 @@ function assertChannelAdminBoundary() {
   assertContains(ui, "policy_rule_edit_form_state", `${uiModPath}: Leptos adapter must consume core-owned policy-rule form mapping`);
   assertContains(ui, "policy_rule_reorder_payload", `${uiModPath}: Leptos adapter must consume core-owned reorder policy`);
   assertContains(ui, ".create_payload()", `${uiModPath}: Leptos adapter must consume core-owned create payload preparation`);
-  assertContains(ui, ".update_payload()", `${uiModPath}: Leptos adapter must consume core-owned update payload preparation`);
+  assertContains(ui, ".update_payload(&before)", `${uiModPath}: Leptos adapter must submit the core patch against the edit snapshot`);
   assertContains(ui, "policy_rule_active_update_payload", `${uiModPath}: Leptos adapter must consume core-owned active payload preparation`);
   assertContains(ui, "channel_lifecycle_toggle", `${uiModPath}: Leptos adapter must consume core-owned lifecycle transition`);
   assertContains(ui, "channel_rename_command", `${uiModPath}: Leptos adapter must consume core-owned rename command`);

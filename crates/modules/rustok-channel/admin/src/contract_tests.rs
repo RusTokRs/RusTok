@@ -280,6 +280,14 @@ fn payload_dto_serde_roundtrips() {
     let s = serde_json::to_string(&update_rule_payload).unwrap();
     let d: UpdateResolutionRulePayload = serde_json::from_str(&s).unwrap();
     assert_eq!(update_rule_payload, d);
+    assert_eq!(
+        serde_json::to_value(UpdateResolutionRulePayload {
+            host_equals: Some(String::new()),
+            ..Default::default()
+        })
+        .unwrap(),
+        serde_json::json!({"host_equals": ""})
+    );
 
     let observed = vec!["r-1".to_string(), "r-2".to_string(), "r-3".to_string()];
     let reorder_payload = policy_rule_reorder_payload(&observed, 0, false).unwrap();

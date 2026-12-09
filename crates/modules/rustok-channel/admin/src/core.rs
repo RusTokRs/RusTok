@@ -213,17 +213,25 @@ impl PolicyRuleFormState {
         }
     }
 
-    pub(crate) fn update_payload(&self) -> UpdateResolutionRulePayload {
-        UpdateResolutionRulePayload {
-            priority: Some(self.priority),
-            is_active: Some(self.is_active),
-            action_channel_id: Some(self.action_channel_id.clone()),
-            host_equals: Some(self.host_equals.clone()),
-            host_suffix: Some(self.host_suffix.clone()),
-            oauth_app_id: Some(self.oauth_app_id.clone()),
-            surface: Some(self.surface.clone()),
-            locale: Some(self.locale.clone()),
+    pub(crate) fn update_payload(&self, before: &Self) -> Option<UpdateResolutionRulePayload> {
+        fn changed_text(before: &str, after: &str) -> Option<String> {
+            let after = after.trim();
+            // The wire contract distinguishes leaving a predicate untouched
+            // (None) from clearing it (Some with an empty string).
+            (before.trim() != after).then(|| after.to_owned())
         }
+
+        let patch = UpdateResolutionRulePayload {
+            priority: (self.priority != before.priority).then_some(self.priority),
+            is_active: (self.is_active != before.is_active).then_some(self.is_active),
+            action_channel_id: changed_text(&before.action_channel_id, &self.action_channel_id),
+            host_equals: changed_text(&before.host_equals, &self.host_equals),
+            host_suffix: changed_text(&before.host_suffix, &self.host_suffix),
+            oauth_app_id: changed_text(&before.oauth_app_id, &self.oauth_app_id),
+            surface: changed_text(&before.surface, &self.surface),
+            locale: changed_text(&before.locale, &self.locale),
+        };
+        (patch != UpdateResolutionRulePayload::default()).then_some(patch)
     }
 }
 
@@ -348,14 +356,8 @@ pub(crate) fn channel_rename_command(
 
 pub(crate) fn policy_rule_active_update_payload(is_active: bool) -> UpdateResolutionRulePayload {
     UpdateResolutionRulePayload {
-        priority: None,
         is_active: Some(is_active),
-        action_channel_id: None,
-        host_equals: None,
-        host_suffix: None,
-        oauth_app_id: None,
-        surface: None,
-        locale: None,
+        ..Default::default()
     }
 }
 
@@ -704,9 +706,36 @@ mod tests {
         assert_eq!(create.surface.as_deref(), Some("http"));
         assert_eq!(create.locale.as_deref(), Some("ru-by"));
 
-        let update = state.update_payload();
-        assert_eq!(update.priority, Some(20));
-        assert_eq!(update.host_equals.as_deref(), Some(" shop.example.test "));
+        assert_eq!(state.update_payload(&state), None);
+        let changed_host = PolicyRuleFormState {
+            host_equals: "other.example.test".into(),
+            ..state.clone()
+        };
+        assert_eq!(
+            changed_host.update_payload(&state),
+            Some(UpdateResolutionRulePayload {
+                host_equals: Some("other.example.test".into()),
+                ..Default::default()
+            })
+        );
+        let mut edited = state.clone();
+        edited.priority = 50;
+        edited.host_equals = "new.example.test ".into();
+        edited.locale = " ".into();
+        edited.surface = "http".into();
+        let update = edited.update_payload(&state).unwrap();
+        assert_eq!(
+            update,
+            UpdateResolutionRulePayload {
+                priority: Some(50),
+                host_equals: Some("new.example.test".into()),
+                locale: Some(String::new()),
+                ..Default::default()
+            }
+        );
+        edited = state.clone();
+        edited.host_equals = "shop.example.test".into();
+        assert_eq!(edited.update_payload(&state), None);
 
         let active = policy_rule_active_update_payload(false);
         assert_eq!(active.is_active, Some(false));

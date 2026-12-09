@@ -6,6 +6,9 @@
 - `channel_selection_exists`: Verifies if a selected channel ID is present in bootstrap data.
 - `channel_policy_selection_cleanup`: Normalizes query parameters for policy sets and rules.
 - `PolicyRuleFormState`: State management for channel policy rule forms.
+- `PolicyRuleFormState::update_payload`: Diffs the submitted form against the
+  state observed when the rule editor opened. No changes produce no command.
+  A changed blank predicate clears it; unchanged predicates are omitted.
 - `policy_rule_reorder_payload`: Builds a move with the observed and proposed order; a concurrent change requires reloading the policy set.
 
 ### Models

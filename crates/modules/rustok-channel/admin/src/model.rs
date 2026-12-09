@@ -289,15 +289,23 @@ pub struct CreateResolutionRulePayload {
     pub locale: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct UpdateResolutionRulePayload {
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub is_active: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub action_channel_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub host_equals: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub host_suffix: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub oauth_app_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub surface: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub locale: Option<String>,
 }
 
