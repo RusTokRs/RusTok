@@ -99,7 +99,7 @@ forbidMarkers(harnessPath, harness, [
 ]);
 
 requireMarkers('crates/modules/rustok-index/docs/m7-product-channel-identity-transitions-postgres-harness.md', [
-  'Status: `source_ready_execution_pending`',
+  'Status: `isolated_postgres_16_14_passed_serving_admission_pending`',
   'Channel create',
   'Channel delete',
   'tenant move',
@@ -107,7 +107,7 @@ requireMarkers('crates/modules/rustok-index/docs/m7-product-channel-identity-tra
   'both tenant generations',
   'same materialized Product row',
   '`relation_epoch` does not advance',
-  'not been executed',
+  '#isolated-postgresql-1614-execution',
 ]);
 requireMarkers('scripts/verify/verify-index-query-contract.mjs', [
   "'verify-index-product-channel-identity-transitions-postgres-harness.mjs'",
