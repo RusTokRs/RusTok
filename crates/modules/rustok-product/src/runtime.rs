@@ -3,7 +3,10 @@ use std::sync::Arc;
 use rustok_api::{PortContext, PortError};
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_core::events::TransactionalEventBus;
-use rustok_product_ports::{ProductAttachedValuesReadPort, ProductAttachedValuesWritePort};
+use rustok_product_ports::{
+    ProductAttachedValuesReadPort, ProductAttachedValuesWritePort,
+    ProductStorefrontAttributeFilterReadPort,
+};
 use rustok_translation_targets::{
     TranslationTargetRegistryError, register_translation_target_provider,
 };
@@ -81,6 +84,8 @@ pub struct ProductCatalogReadRuntime {
     read_port: Arc<dyn ProductCatalogReadPort>,
     variant_identity_read_port: Option<Arc<dyn ProductVariantIdentityReadPort>>,
     schema_read_port: Option<Arc<dyn ProductCatalogSchemaReadPort>>,
+    storefront_attribute_filter_read_port:
+        Option<Arc<dyn ProductStorefrontAttributeFilterReadPort>>,
     storefront_http_read_port: Option<Arc<dyn ProductStorefrontHttpReadPort>>,
     storefront_tag_read_port: Option<Arc<dyn ProductStorefrontTagReadPort>>,
     attached_values_read_port: Option<Arc<dyn ProductAttachedValuesReadPort>>,
@@ -96,6 +101,7 @@ impl ProductCatalogReadRuntime {
             read_port,
             variant_identity_read_port: None,
             schema_read_port: None,
+            storefront_attribute_filter_read_port: None,
             storefront_http_read_port: None,
             storefront_tag_read_port: None,
             attached_values_read_port: None,
@@ -206,6 +212,20 @@ impl ProductCatalogReadRuntime {
 
     pub fn read_port(&self) -> Arc<dyn ProductCatalogReadPort> {
         self.read_port.clone()
+    }
+
+    pub fn with_storefront_attribute_filter_read_port(
+        mut self,
+        port: Arc<dyn ProductStorefrontAttributeFilterReadPort>,
+    ) -> Self {
+        self.storefront_attribute_filter_read_port = Some(port);
+        self
+    }
+
+    pub fn storefront_attribute_filter_read_port(
+        &self,
+    ) -> Option<Arc<dyn ProductStorefrontAttributeFilterReadPort>> {
+        self.storefront_attribute_filter_read_port.clone()
     }
 
     pub fn schema_read_port(&self) -> Option<Arc<dyn ProductCatalogSchemaReadPort>> {

@@ -6,6 +6,7 @@ pub mod attached_values;
 pub mod dto;
 pub mod locale_replay;
 pub mod ports;
+pub mod storefront_filters;
 pub mod storefront_tags;
 pub mod types;
 pub mod variant_replay;
@@ -17,6 +18,7 @@ pub use attached_values::{ProductAttachedValuesReadPort, ProductAttachedValuesWr
 pub use dto::*;
 pub use locale_replay::*;
 pub use ports::*;
+pub use storefront_filters::*;
 pub use storefront_tags::*;
 pub use types::*;
 pub use variant_replay::*;

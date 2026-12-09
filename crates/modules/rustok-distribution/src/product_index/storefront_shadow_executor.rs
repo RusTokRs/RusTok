@@ -368,6 +368,22 @@ impl ProductStorefrontIndexShadowExecutor {
             && query.attribute_filters.is_empty()
         {
             (None, Vec::new())
+        } else if query.category_id.is_none()
+            && let Some(filters) = self.product.storefront_attribute_filter_read_port()
+        {
+            let mut filter_context = context.clone();
+            filter_context.channel = public_channel_slug.clone();
+            let resolved = filters
+                .resolve_storefront_attribute_filters(
+                    filter_context,
+                    ProductStorefrontAttributeFilterResolutionRequest {
+                        fallback_locale: fallback_locale.clone(),
+                        filters: query.attribute_filters.clone(),
+                    },
+                )
+                .await
+                .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?;
+            (None, resolved)
         } else {
             let schema_read = self
                 .product

@@ -1,7 +1,6 @@
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use rustok_api::normalize_locale_tag;
-use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -56,21 +55,7 @@ pub(crate) fn parse_product_attribute_filter_value(
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum ProductAttributeTermExpr {
-    Term(String),
-    And(Vec<ProductAttributeTermExpr>),
-    Or(Vec<ProductAttributeTermExpr>),
-    Not(Box<ProductAttributeTermExpr>),
-    Never,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ProductResolvedAttributeFilter {
-    pub code: String,
-    pub predicate: ProductAttributeTermExpr,
-}
+pub use rustok_product_ports::{ProductAttributeTermExpr, ProductResolvedAttributeFilter};
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum ProductAttributeTermError {

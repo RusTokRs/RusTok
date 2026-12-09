@@ -39,7 +39,7 @@ use super::types::MAX_ATTRIBUTE_FILTERS;
 /// Maximum number of facets one request may ask for; mirrors the attribute-filter limit.
 pub const MAX_CATALOG_FACETS: usize = MAX_ATTRIBUTE_FILTERS;
 /// Maximum number of bucket values one enumerable facet returns.
-pub const MAX_CATALOG_FACET_VALUES: usize = 20;
+pub const MAX_CATALOG_FACET_VALUES: usize = rustok_product_ports::MAX_STOREFRONT_FACET_VALUES;
 
 pub use rustok_product_ports::{StorefrontCatalogFacet, StorefrontCatalogFacetValue};
 

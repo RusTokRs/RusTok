@@ -8,6 +8,7 @@ pub mod payloads;
 #[cfg(feature = "grpc-server")]
 pub mod server;
 mod storefront_batch;
+mod storefront_filters;
 
 pub mod proto {
     tonic::include_proto!("rustok.product");
