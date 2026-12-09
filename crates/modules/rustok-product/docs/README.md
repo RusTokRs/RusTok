@@ -41,6 +41,11 @@ storage and API migration; translation does not convert it to HTML.
 Variant titles and Image alt text are optional and limited to 255 Unicode
 characters after trimming. A whitespace-only patch clears the exact value;
 coverage counts it as absent while the change feed records the update.
+Category SEO distinguishes an empty target from an overlong title or
+description. Product and Variant attribute-value preflight checks the same
+effective category rules as the writer, including overrides. The writer
+rechecks those rules under lock. These text targets reject embedded NUL
+characters before writing.
 
 ## Scope
 

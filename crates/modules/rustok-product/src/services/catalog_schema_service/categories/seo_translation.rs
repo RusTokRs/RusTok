@@ -12,7 +12,8 @@ use rustok_translation_targets::{
     FieldKey, ListTranslationResourcesRequest, OpaqueCursor, OpaqueRevision, OwnerSlug,
     ReadTranslationResourceRequest, ResourceId, ResourceKind, TranslationApplicationReceipt,
     TranslationDataClassification, TranslationFieldDescriptor, TranslationFieldPatch,
-    TranslationFieldSnapshot, TranslationPatchRequest, TranslationPatchValidation,
+    TranslationFieldSnapshot, TranslationPatchIssue, TranslationPatchIssueSeverity,
+    TranslationPatchRequest, TranslationPatchValidation,
     TranslationResourceIdentity, TranslationResourceLifecycle, TranslationResourcePage,
     TranslationResourceSnapshot, TranslationResourceSummary, TranslationStrategy,
     TranslationTargetCapability, TranslationTargetChange, TranslationTargetChangePage,
@@ -48,6 +49,8 @@ const TRANSLATION_OWNER_SLUG: &str = "product";
 const TRANSLATION_RESOURCE_KIND: &str = "category_seo";
 const META_TITLE_FIELD: &str = "meta_title";
 const META_DESCRIPTION_FIELD: &str = "meta_description";
+const META_TITLE_MAX: u32 = 255;
+const META_DESCRIPTION_MAX: u32 = 500;
 const OPERATION_APPLY_PATCH: &str = "translation_target_apply_category_seo_patch";
 const COMMIT_CURSOR_PREFIX: &str = "product-category-seo-2:";
 const MAX_CHANGE_PAGE: u16 = 200;
@@ -924,22 +927,13 @@ impl TranslationTargetProvider for ProductCategorySeoTranslationTargetProvider {
         let read_request = read_request_from_patch(&request);
         let owner = load_owner_snapshot(&self.service, tenant_id, &read_request).await?;
         let snapshot = snapshot_from_owner(&owner, &read_request)?;
-        let mut validation = validate_patch_against_snapshot(&request, &snapshot);
-        if validation.accepted {
-            let target_result = merged_target(&request, &snapshot);
-            if let Err(error) = target_result {
-                validation.accepted = false;
-                validation
-                    .issues
-                    .push(rustok_translation_targets::TranslationPatchIssue {
-                        code: "product.category_seo_translation_target_empty".to_string(),
-                        message: error.message,
-                        severity: rustok_translation_targets::TranslationPatchIssueSeverity::Error,
-                        field: None,
-                    });
-            }
-        }
-        Ok(validation)
+        Ok(match prepare_seo_patch(&request, &snapshot) {
+            Ok(_) => TranslationPatchValidation {
+                accepted: true,
+                issues: Vec::new(),
+            },
+            Err(validation) => validation,
+        })
     }
 
     async fn apply_patch(
@@ -977,11 +971,8 @@ impl TranslationTargetProvider for ProductCategorySeoTranslationTargetProvider {
             let read_request = read_request_from_patch(&request);
             let owner = load_owner_snapshot(&self.service, tenant_id, &read_request).await?;
             let snapshot = snapshot_from_owner(&owner, &read_request)?;
-            let validation = validate_patch_against_snapshot(&request, &snapshot);
-            if !validation.accepted {
-                return Err(validation_to_port_error(&validation));
-            }
-            let target = merged_target(&request, &snapshot)?;
+            let target = prepare_seo_patch(&request, &snapshot)
+                .map_err(|validation| validation_to_port_error(&validation))?;
             let applied = with_product_operation_receipt(
                 lease,
                 self.service.apply_category_seo_translation_exact_locale(
@@ -1301,13 +1292,13 @@ fn snapshot_from_owner(
             META_TITLE_FIELD,
             owner.source.meta_title.as_deref().unwrap_or_default(),
             target.and_then(|copy| copy.meta_title.clone()),
-            Some(255),
+            Some(META_TITLE_MAX),
         )?,
         seo_field(
             META_DESCRIPTION_FIELD,
             owner.source.meta_description.as_deref().unwrap_or_default(),
             target.and_then(|copy| copy.meta_description.clone()),
-            Some(500),
+            Some(META_DESCRIPTION_MAX),
         )?,
     ];
     let snapshot = TranslationResourceSnapshot {
@@ -1356,10 +1347,14 @@ fn seo_field(
     })
 }
 
-fn merged_target(
+fn prepare_seo_patch(
     request: &TranslationPatchRequest,
     snapshot: &TranslationResourceSnapshot,
-) -> Result<ExactLocaleApply, PortError> {
+) -> Result<ExactLocaleApply, TranslationPatchValidation> {
+    let validation = validate_patch_against_snapshot(request, snapshot);
+    if !validation.accepted {
+        return Err(validation);
+    }
     let mut values = merged_patch_values(request, snapshot);
     let meta_title = values
         .remove(META_TITLE_FIELD)
@@ -1369,17 +1364,26 @@ fn merged_target(
         .remove(META_DESCRIPTION_FIELD)
         .flatten()
         .and_then(normalize_optional_target_value);
-    if !values.is_empty() {
-        return Err(PortError::validation(
-            "product.category_seo_translation_patch_field_unknown",
-            "Product Category SEO translation patch contains an unknown field",
-        ));
-    }
     let copy = SeoCopy {
         meta_title: meta_title.clone(),
         meta_description: meta_description.clone(),
     };
-    validate_copy_port(&copy)?;
+    if let Some((key, code, message)) = seo_copy_issue(&copy) {
+        let field = snapshot
+            .fields
+            .iter()
+            .find(|field| Some(field.descriptor.key.as_str()) == key)
+            .map(|field| field.descriptor.key.clone());
+        return Err(TranslationPatchValidation {
+            accepted: false,
+            issues: vec![TranslationPatchIssue {
+                field,
+                severity: TranslationPatchIssueSeverity::Error,
+                code: code.to_string(),
+                message: message.to_string(),
+            }],
+        });
+    }
     Ok(ExactLocaleApply {
         source_locale: request.source_locale.as_str().to_string(),
         target_locale: request.target_locale.as_str().to_string(),
@@ -1651,39 +1655,51 @@ fn validate_stored_translation(translation: &StoredTranslation) -> OwnerResult<(
     Ok(())
 }
 
-fn validate_copy(copy: &SeoCopy) -> OwnerResult<()> {
+fn seo_copy_issue(
+    copy: &SeoCopy,
+) -> Option<(Option<&'static str>, &'static str, &'static str)> {
     if !copy.has_copy() {
-        return Err(CommerceError::Validation(
-            "Product Category SEO target locale must contain meta_title or meta_description"
-                .to_string(),
-        )
-        .into());
+        return Some((
+            None,
+            "product.category_seo_translation_target_empty",
+            "Product Category SEO target locale must contain a title or a description",
+        ));
     }
-    if copy
-        .meta_title
-        .as_deref()
-        .is_some_and(|value| value.chars().count() > 255)
-    {
-        return Err(CommerceError::Validation(
-            "Product Category SEO meta_title must not exceed 255 characters".to_string(),
-        )
-        .into());
+    for (field, value, max, length_message) in [
+        (
+            META_TITLE_FIELD,
+            copy.meta_title.as_deref(),
+            META_TITLE_MAX,
+            "Product Category SEO title must not exceed 255 characters",
+        ),
+        (
+            META_DESCRIPTION_FIELD,
+            copy.meta_description.as_deref(),
+            META_DESCRIPTION_MAX,
+            "Product Category SEO description must not exceed 500 characters",
+        ),
+    ] {
+        if let Some(value) = value {
+            if value.contains('\0') {
+                return Some((
+                    Some(field),
+                    "target_value_invalid_character",
+                    "Product Category SEO text cannot contain a NUL character",
+                ));
+            }
+            if value.chars().count() > max as usize {
+                return Some((Some(field), "target_value_too_long", length_message));
+            }
+        }
     }
-    if copy
-        .meta_description
-        .as_deref()
-        .is_some_and(|value| value.chars().count() > 500)
-    {
-        return Err(CommerceError::Validation(
-            "Product Category SEO meta_description must not exceed 500 characters".to_string(),
-        )
-        .into());
-    }
-    Ok(())
+    None
 }
 
-fn validate_copy_port(copy: &SeoCopy) -> Result<(), PortError> {
-    validate_copy(copy).map_err(owner_error_to_port_error)
+fn validate_copy(copy: &SeoCopy) -> OwnerResult<()> {
+    if let Some((_, _, message)) = seo_copy_issue(copy) {
+        return Err(CommerceError::Validation(message.to_string()).into());
+    }
+    Ok(())
 }
 
 fn validate_uuid(value: Uuid, field: &str) -> OwnerResult<()> {
