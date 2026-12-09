@@ -61,9 +61,10 @@ mismatch.
 `LocalizedQueryPlanFingerprint` likewise binds `identity_order_direction` in addition to ordinary plan
 fingerprint, fallback, any-locale predicate and localized projection roles. The explicit
 last-resort policy is bound in both plan and cursor fingerprints; the default
-retains its existing identity. Product selects the first admitted locale after the
-preferred pair. The physical root row already provides that binary-lexical anchor:
-no new joins, bind parameters, filters, schema revision or owner lookup are needed.
+retains its existing identity. Product uses the default null policy: the public
+title and handle use the requested locale or the current site default, never the
+binary-lexical anchor. The generic opt-in policy stays available to other callers.
+No new joins, bind parameters, filters, schema revision or owner lookup are needed.
 
 ## PostgreSQL fold ordering
 

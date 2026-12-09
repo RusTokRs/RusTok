@@ -45,8 +45,11 @@ const packet = requireMarkers(packetPath, [
   'assert_eq!(projected_string(index_a, "title")?, Some("Requested A"));',
   'assert_eq!(owner_b.title, "NeedleXFR");',
   'assert_eq!(projected_string(index_b, "title")?, Some("NeedleXFR"));',
-  'assert_eq!(owner_c.title, "NeedleZZ");',
-  'assert_eq!(projected_string(index_c, "title")?, Some("NeedleZZ"));',
+  'assert_eq!(owner_c.title, "Default C");',
+  'assert_eq!(projected_string(index_c, "title")?, Some("Default C"));',
+  'assert_eq!(projected_string(remaining, "title")?, None);',
+  'assert_eq!(projected_string(remaining, "handle")?, None);',
+  'ProductStorefrontIndexPublicProjectionError::TranslationNotCovered',
   'product_storefront_localized_postgres_retains_owner_shadow_identity_and_projection_evidence',
   'product_storefront_localized_postgres_retains_literal_search_and_equal_timestamp_paging_evidence',
   'product_storefront_list_keeps_count_page_and_translations_in_one_owner_snapshot',
@@ -98,7 +101,8 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_
 ]);
 
 requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-parity-gate.md', [
-  'FirstAdmittedLocale',
+  'requested locale, then the current site default',
+  'TranslationNotCovered',
   'routing key `4`',
 ]);
 

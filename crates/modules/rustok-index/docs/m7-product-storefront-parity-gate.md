@@ -215,18 +215,23 @@ Taxonomy requested->fallback/canonical-key semantics via the Product-owned tag a
 These layers remain separate; post-page errors cannot replace the authoritative owner result or mutate the raw
 Index page.
 
-The Product shadow explicitly opts into `FirstAdmittedLocale` for title and handle:
-requested locale, configured fallback, then the deterministic first admitted locale
-in binary lexical order. It uses the same owner-freshness admission as the existing
-Index fold, without a second query or Product runtime lookup. The generic default still returns
-null when neither preferred row is admitted. `TranslationNotCovered` still rejects
-unresolved/null public fields rather than manufacturing placeholders.
+Product title and handle use the requested locale, then the current site default.
+The Product shadow uses the generic null policy for missing requested/default values:
+`TranslationNotCovered` leaves the page owner-native rather than substituting an
+unrelated locale or manufacturing a title or handle. It keeps exactly the same raw
+identity, ordering, count and freshness admission.
 
 The retained fixture compares all covered scalar card fields and Product-owned tag
-hydration against the authoritative page. It exercises two non-preferred locales,
-the unchanged generic default, and delayed removal of the previously selected locale.
+hydration against the authoritative page. It exercises two unrelated locales and
+delayed deletion of the site-default locale while an obsolete Index row remains.
 The updated Storefront core, EAV, collation and materialized-freshness packets passed
 on isolated PostgreSQL 16.13.
+On 2026-12-09, after aligning the public locale policy, the Distribution library suite
+on isolated PostgreSQL 16.14 (`C.UTF-8`, UTF8) passed with 92 tests and two ignored
+by default. The separately selected embedded cancellation fixture and collation
+matrix also passed. The Index SQL lock probe returned at 225 ms and did not leave
+a backend waiting on the still-held lock. This does not qualify standalone owners
+or authorize serving traffic.
 The unbudgeted shadow also sends just the selected page IDs to the embedded Product
 card-details port. Product checks current tenant, publication and channel visibility
 and reads media and prices in one read-only PostgreSQL snapshot. It reuses the mounted
