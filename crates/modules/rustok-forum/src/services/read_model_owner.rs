@@ -102,6 +102,7 @@ impl ForumReadModelService {
 
         let categories = forum_category::Entity::find()
             .filter(forum_category::Column::TenantId.eq(tenant_id))
+            .order_by_asc(forum_category::Column::Id)
             .limit(MAX_FORUM_CATEGORY_TREE_NODES + 1)
             .all(&self.db)
             .await?;
@@ -175,24 +176,23 @@ impl ForumReadModelService {
         }
         let has_more = admitted.len() > limit;
         let admitted_ids = admitted.iter().map(|row| row.owner.id).collect::<Vec<_>>();
-        let mut rows = admitted;
-        rows.truncate(limit);
-        let page_ids = rows.iter().map(|row| row.owner.id).collect::<Vec<_>>();
+        let page_ids = admitted.iter().take(limit).map(|row| row.owner.id).collect::<Vec<_>>();
         let subscriptions = SubscriptionService::new(self.db.clone())
             .category_subscription_flags(tenant_id, &page_ids, security.user_id)
             .await?;
         let next_cursor = if has_more {
-            rows.last()
+            admitted.get(limit - 1)
                 .map(|row| encode_category_cursor(row.canonical.position, row.owner.id))
         } else {
             None
         };
 
         // A category move can change its inherited policy and parent metadata.
-        // Re-read the exact projected identities, including the lookahead.
+        // Re-read the same bounded input set: provider positions can depend on
+        // the requested scope. Compare every selected row, including lookahead.
         if !admitted_ids.is_empty() {
             let current = self.taxonomy_port.load_scoped_categories(
-                (&self.db).into(), tenant_id, Some(&admitted_ids),
+                (&self.db).into(), tenant_id, Some(&category_ids),
                 &requested_locale, fallback_locale.as_deref(),
             ).await?;
             let current_by_id = current.into_iter()
@@ -206,15 +206,16 @@ impl ForumReadModelService {
                     });
                 }
             }
-            if current_by_id.len() != admitted_ids.len()
-                || rows.iter().any(|row| current_by_id.get(&row.owner.id) != Some(&row.canonical))
+            if current_by_id.len() != category_ids.len()
+                || admitted.iter().any(|row| current_by_id.get(&row.owner.id) != Some(&row.canonical))
             {
                 return Err(ForumError::Validation("Forum category projection changed during read".into()));
             }
         }
 
-        let items = rows
+        let items = admitted
             .into_iter()
+            .take(limit)
             .map(|row| CategoryReadModel {
                 id: row.owner.id,
                 parent_id: row.parent_id,
