@@ -7,6 +7,7 @@ use rustok_core::{UserRole, i18n::Locale};
 use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
+use crate::control_plane::role_metadata_snapshot;
 use crate::presentation::{RoleCopyPatch, SeaOrmRbacPresentationStore};
 use crate::services::relation_permission_resolver::decode_permission;
 
@@ -697,6 +698,7 @@ impl RbacMutation {
                 role: Some(RoleInfo {
                     id: Some(role_id.to_string()),
                     grant_snapshot,
+                    metadata_snapshot: role_metadata_snapshot(role_id, name, normalized_description.as_deref()),
                     slug,
                     display_name: name.to_string(),
                     description: normalized_description,
@@ -816,6 +818,31 @@ impl RbacMutation {
             }
         };
 
+        let edits_metadata = input.name.is_some() || !input.description.is_undefined();
+        let metadata_snapshot = match (edits_metadata, input.expected_metadata_snapshot.as_deref()) {
+            (false, None) => None,
+            (true, Some(snapshot)) if snapshot.len() == 64
+                && snapshot.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) =>
+            {
+                Some(snapshot)
+            }
+            (true, Some(_)) => {
+                return Err(<FieldError as GraphQLError>::bad_user_input(
+                    "expectedMetadataSnapshot is not a valid RBAC metadata snapshot",
+                ));
+            }
+            (true, None) => {
+                return Err(<FieldError as GraphQLError>::bad_user_input(
+                    "expectedMetadataSnapshot is required when editing role metadata",
+                ));
+            }
+            (false, Some(_)) => {
+                return Err(<FieldError as GraphQLError>::bad_user_input(
+                    "expectedMetadataSnapshot can only accompany a role metadata edit",
+                ));
+            }
+        };
+
         // Dormant grants already on the role are preserved across saves;
         // adding a *new* grant of a disabled module is refused. The existing
         // grants are read under the role row lock below to avoid a concurrent
@@ -876,6 +903,7 @@ impl RbacMutation {
                 Option<String>,
                 bool,
                 Vec<String>,
+                String,
                 String,
                 Option<u64>,
             ), RoleAttemptError> = async {
@@ -952,6 +980,13 @@ impl RbacMutation {
                     if current_grants == desired {
                         unchanged_grants = Some(current_grants);
                     }
+                }
+                if let Some(expected) = metadata_snapshot
+                    && role_metadata_snapshot(role_id, &current_name, current_desc.as_deref()) != expected
+                {
+                    return Err(<FieldError as GraphQLError>::conflict(
+                        "Role metadata changed. Reload the page and reconcile your draft before saving again.",
+                    ).into());
                 }
                 let permissions_updated = grant_replacement.is_some() && unchanged_grants.is_none();
 
@@ -1054,12 +1089,15 @@ impl RbacMutation {
                     None
                 };
 
+                let metadata_snapshot =
+                    role_metadata_snapshot(role_id, &new_name, new_desc.as_deref());
                 Ok((
                     response_display_name,
                     new_desc,
                     is_system,
                     final_permissions,
                     grant_snapshot,
+                    metadata_snapshot,
                     committed_generation,
                 ))
             }
@@ -1071,6 +1109,7 @@ impl RbacMutation {
                 is_system,
                 mut final_permissions,
                 grant_snapshot,
+                metadata_snapshot,
                 committed_generation,
             ) = match tx_outcome {
                 Ok(values) => values,
@@ -1136,6 +1175,7 @@ impl RbacMutation {
                 role: Some(RoleInfo {
                     id: Some(role_id.to_string()),
                     grant_snapshot,
+                    metadata_snapshot,
                     slug,
                     display_name: response_display_name,
                     description: new_desc,

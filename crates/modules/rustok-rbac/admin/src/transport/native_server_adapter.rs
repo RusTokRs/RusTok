@@ -167,6 +167,7 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
             .map(|record| RbacRoleInfo {
                 id: record.id.map(|id| id.to_string()),
                 grant_snapshot: record.grant_snapshot,
+                metadata_snapshot: record.metadata_snapshot,
                 slug: record.slug,
                 display_name: record.display_name,
                 description: record.description,
@@ -279,6 +280,7 @@ async fn execute_owner_mutation(
 struct OwnerRoleInfo {
     id: Option<String>,
     grant_snapshot: String,
+    metadata_snapshot: String,
     slug: String,
     display_name: String,
     description: Option<String>,
@@ -294,6 +296,7 @@ impl From<OwnerRoleInfo> for RbacRoleInfo {
         Self {
             id: role.id,
             grant_snapshot: role.grant_snapshot,
+            metadata_snapshot: role.metadata_snapshot,
             slug: role.slug,
             display_name: role.display_name,
             description: role.description,

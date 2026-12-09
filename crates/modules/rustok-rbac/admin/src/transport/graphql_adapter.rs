@@ -19,6 +19,7 @@ use super::documents::{
 struct GraphqlRoleInfo {
     id: Option<String>,
     grant_snapshot: String,
+    metadata_snapshot: String,
     slug: String,
     display_name: String,
     description: Option<String>,
@@ -33,6 +34,7 @@ impl From<GraphqlRoleInfo> for RbacRoleInfo {
         Self {
             id: role.id,
             grant_snapshot: role.grant_snapshot,
+            metadata_snapshot: role.metadata_snapshot,
             slug: role.slug,
             display_name: role.display_name,
             description: role.description,
@@ -244,6 +246,7 @@ mod tests {
         let role: GraphqlRoleInfo = serde_json::from_value(serde_json::json!({
             "id": "role-1",
             "grantSnapshot": "role-1:0",
+            "metadataSnapshot": "role-1-metadata",
             "slug": "support",
             "displayName": "Support",
             "description": "Support operators",

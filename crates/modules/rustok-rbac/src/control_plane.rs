@@ -69,6 +69,7 @@ pub struct TenantPermissionCatalogRecord {
 pub struct TenantRoleOverviewRecord {
     pub id: Option<Uuid>,
     pub grant_snapshot: String,
+    pub metadata_snapshot: String,
     pub slug: String,
     pub display_name: String,
     pub description: Option<String>,
@@ -196,9 +197,26 @@ pub async fn load_tenant_permission_catalog_on<C: ConnectionTrait>(
 
 pub(crate) fn role_grant_snapshot(id: Uuid, revision: i64) -> Result<String, sea_orm::DbErr> {
     if id.is_nil() || revision < 0 {
-        return Err(sea_orm::DbErr::Custom("invalid RBAC grant snapshot".to_string()));
+        return Err(sea_orm::DbErr::Custom(
+            "invalid RBAC grant snapshot".to_string(),
+        ));
     }
     Ok(format!("{id}:{revision}"))
+}
+
+/// Compare-and-set witness for the persisted role definition, independently of
+/// grants and localized presentation copies. Lengths and presence are explicit
+/// so distinct field values cannot share the same digest input.
+pub(crate) fn role_metadata_snapshot(id: Uuid, name: &str, description: Option<&str>) -> String {
+    let description_value = description.unwrap_or_default();
+    hex::encode(rustok_api::digest::sha256_digest(&[
+        b"rustok/rbac/role-metadata/v1",
+        id.as_bytes(),
+        &(name.len() as u64).to_be_bytes(),
+        name.as_bytes(),
+        &[u8::from(description.is_some())],
+        description_value.as_bytes(),
+    ]))
 }
 
 /// Read persisted tenant roles, permission grants, and localized built-in display
@@ -253,6 +271,9 @@ pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
                 let slug: String = row.try_get("", "slug")?;
                 let persisted_name: String = row.try_get("", "name")?;
                 let is_system: bool = row.try_get("", "is_system")?;
+                let description: Option<String> = row.try_get("", "description")?;
+                let metadata_snapshot =
+                    role_metadata_snapshot(id, &persisted_name, description.as_deref());
                 let display_name = if is_system {
                     if let Ok(builtin) = slug.parse::<UserRole>() {
                         let exact_name: Option<String> = row.try_get("", "exact_name")?;
@@ -274,9 +295,10 @@ pub async fn load_tenant_roles_overview_on<C: ConnectionTrait>(
                 entry.insert(TenantRoleOverviewRecord {
                     id: Some(id),
                     grant_snapshot: role_grant_snapshot(id, row.try_get("", "grant_revision")?)?,
+                    metadata_snapshot,
                     slug,
                     display_name,
-                    description: row.try_get("", "description")?,
+                    description,
                     is_system,
                     permissions: Vec::new(),
                     inactive_permissions: Vec::new(),

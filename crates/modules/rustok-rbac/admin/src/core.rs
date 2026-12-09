@@ -124,9 +124,14 @@ pub fn build_role_update(
             permissions: permissions.to_vec(),
             expected_snapshot: role.grant_snapshot.clone(),
         });
+    let name = (name != role.display_name.trim()).then(|| name.to_owned());
+    let expected_metadata_snapshot = (name.is_some()
+        || !matches!(description, RbacRoleDescriptionPatch::Keep))
+    .then(|| role.metadata_snapshot.clone());
     Some(RbacRoleUpdate {
         target,
-        name: (name != role.display_name.trim()).then(|| name.to_owned()),
+        name,
+        expected_metadata_snapshot,
         description,
         grants,
     })
@@ -317,6 +322,7 @@ mod tests {
                 roles: vec![RbacRoleInfo {
                     id: None,
                     grant_snapshot: "fixture:0".to_string(),
+                    metadata_snapshot: "fixture-metadata".to_string(),
                     slug: "admin".to_string(),
                     display_name: "Admin".to_string(),
                     description: None,
@@ -386,6 +392,7 @@ mod tests {
         let role = RbacRoleInfo {
             id: None,
             grant_snapshot: "fixture:0".to_string(),
+            metadata_snapshot: "fixture-metadata".to_string(),
             slug: "editor".to_string(),
             display_name: "Editor".to_string(),
             description: None,
@@ -410,6 +417,7 @@ mod tests {
             RbacRoleInfo {
                 id: None,
                 grant_snapshot: "fixture:0".to_string(),
+                metadata_snapshot: "fixture-metadata".to_string(),
                 slug: "admin".to_string(),
                 display_name: "Admin".to_string(),
                 description: None,
@@ -420,6 +428,7 @@ mod tests {
             RbacRoleInfo {
                 id: None,
                 grant_snapshot: "fixture:0".to_string(),
+                metadata_snapshot: "fixture-metadata".to_string(),
                 slug: "customer".to_string(),
                 display_name: "Customer".to_string(),
                 description: None,
@@ -453,6 +462,7 @@ mod tests {
         let roles = vec![RbacRoleInfo {
             id: None,
             grant_snapshot: "fixture:0".to_string(),
+            metadata_snapshot: "fixture-metadata".to_string(),
             slug: "admin".to_string(),
             display_name: "Admin".to_string(),
             description: None,

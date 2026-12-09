@@ -70,6 +70,7 @@ impl RbacQuery {
             .map(|role| RoleInfo {
                 id: role.id.map(|id| id.to_string()),
                 grant_snapshot: role.grant_snapshot,
+                metadata_snapshot: role.metadata_snapshot,
                 slug: role.slug,
                 display_name: role.display_name,
                 description: role.description,

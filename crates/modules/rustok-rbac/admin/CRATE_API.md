@@ -28,7 +28,7 @@
 
 ### Errors / Failure Codes
 - Native/GraphQL transport errors are preserved through `UiTransportError`; owner errors are surfaced through the role editor's error signal.
-- Both transports forward the editor's original grant snapshot with a changed grant set. A conflict keeps the editor open for manual reconciliation.
+- Both transports forward the editor's original metadata snapshot with changed names or descriptions, and original grant snapshot with a changed grant set. A conflict keeps the editor open for manual reconciliation.
 - Editing requires the selected role UUID and slug; either transport checks the update receipt. Both Leptos transports omit unchanged metadata. A removed description is explicit null and leaving a form unchanged sends no mutation.
 - Deletion sends the confirmed role UUID and slug through either transport and requires a matching owner receipt.
 - Mutations are at-most-once and never retry through the other adapter after an uncertain result.

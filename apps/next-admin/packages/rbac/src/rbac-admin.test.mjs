@@ -187,6 +187,7 @@ test('updateRole validates slug and preserves super_admin permission immutabilit
     slug: 'super_admin',
     roleId: '11111111-1111-4111-8111-111111111111',
     name: 'Root Administrator',
+    expectedMetadataSnapshot: 'opened-metadata',
     permissions: [] // Attempting to clear permissions
   });
   assert.equal(capturedVars.input.permissions, undefined);
@@ -197,6 +198,7 @@ test('updateRole validates slug and preserves super_admin permission immutabilit
     slug: 'moderator',
     roleId: '11111111-1111-4111-8111-111111111111',
     name: 'Lead Moderator',
+    expectedMetadataSnapshot: 'opened-metadata',
     permissions: ['content:delete'],
     expectedGrantSnapshot: '11111111-1111-4111-8111-111111111111:9223372036854775807'
   });
@@ -228,6 +230,7 @@ test('updateRole rejects blank name and preserves explicit null description clea
     slug: 'editor',
     roleId: '11111111-1111-4111-8111-111111111111',
     name: '  Content Editor  ',
+    expectedMetadataSnapshot: 'opened-metadata',
     description: '   ',
   });
   assert.deepEqual(capturedVars?.input, {
@@ -236,7 +239,15 @@ test('updateRole rejects blank name and preserves explicit null description clea
     name: 'Content Editor',
     description: null,
     permissions: undefined,
+    expectedMetadataSnapshot: 'opened-metadata',
   });
+});
+
+test('updateRole requires the opened metadata snapshot when clearing a description', async () => {
+  const roleId = '123e4567-e89b-12d3-a456-426614174000';
+  const api = createApiModule(async () => assert.fail('must not send an unbound edit'));
+  await assert.rejects(() => api.updateRole({ slug: 'editor', roleId, description: null }),
+    /Reopen the role/);
 });
 
 test('updateRole rejects missing identity or a receipt for a different role', async () => {
@@ -249,7 +260,7 @@ test('updateRole rejects missing identity or a receipt for a different role', as
   await assert.rejects(() => api.updateRole({ slug: 'editor', name: 'Updated' }), /Role ID must be/);
   assert.equal(calls, 0);
   await assert.rejects(
-    () => api.updateRole({ slug: 'editor', roleId, name: 'Updated' }), /not confirmed/
+    () => api.updateRole({ slug: 'editor', roleId, name: 'Updated', expectedMetadataSnapshot: 'opened-metadata' }), /not confirmed/
   );
   assert.equal(calls, 1);
 });
@@ -487,7 +498,7 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
   await api.listRoles(opts);
   await api.listPlatformPermissions(opts);
   await api.createRole({ name: 'Editor', slug: 'editor', permissions: [] }, opts);
-  await api.updateRole({ slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111', name: 'Editor' }, opts);
+  await api.updateRole({ slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111', name: 'Editor', expectedMetadataSnapshot: 'opened-metadata' }, opts);
   await api.deleteRole('editor', '11111111-1111-4111-8111-111111111111', opts);
   await api.assignUserRole({ userId: '11111111-1111-4111-8111-111111111111', roleId: '11111111-1111-4111-8111-111111111111', roleSlug: 'editor' }, opts);
   assert.equal(calls.length, 7);

@@ -74,6 +74,20 @@ A replacement role cannot receive the earlier draft. An update containing
 `permissions` still also requires `expectedGrantSnapshot`. Admin clients
 apply the update receipt only to the same UUID in their local lists.
 
+## Optimistic role metadata editing
+
+`roles`, `createRole`, and `updateRole` return `metadataSnapshot`, an
+opaque witness to the persisted role UUID, name, and description. Both
+editors retain it when opening the form and send `expectedMetadataSnapshot`
+only with name or description edits (including explicit description clearing).
+The owner compares the witness while holding the same tenant role lock used
+for the update. A stale witness rejects the entire mutation before changing
+metadata or permissions. Editing both fields still uses a single metadata
+snapshot: reload and reconcile even if the other editor changed a different
+metadata field. Grant-only changes remain independently guarded. The witness
+compares persisted values, not the history of edits or separate localization
+copy revisions; localization has its own compare-and-set contract.
+
 ## Role deletion identity
 
 `deleteRole` requires the confirmed role's `roleId` and `slug`. The owner

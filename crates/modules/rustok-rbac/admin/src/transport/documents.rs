@@ -3,6 +3,7 @@ query RbacAdminBootstrap {
   roles {
     id
     grantSnapshot
+    metadataSnapshot
     slug
     displayName
     description
@@ -28,6 +29,7 @@ mutation RbacAdminCreateRole($input: CreateRoleInput!) {
     role {
       id
       grantSnapshot
+      metadataSnapshot
       slug
       displayName
       description
@@ -46,6 +48,7 @@ mutation RbacAdminUpdateRole($input: UpdateRoleInput!) {
     role {
       id
       grantSnapshot
+      metadataSnapshot
       slug
       displayName
       description
@@ -77,6 +80,9 @@ pub(super) fn role_update_variables(update: &crate::model::RbacRoleUpdate) -> se
         RbacRoleDescriptionPatch::Set(description) => {
             input.insert("description".into(), json!(description));
         }
+    }
+    if let Some(snapshot) = &update.expected_metadata_snapshot {
+        input.insert("expectedMetadataSnapshot".into(), json!(snapshot));
     }
     if let Some(grants) = &update.grants {
         input.insert("permissions".into(), json!(grants.permissions));
@@ -136,6 +142,7 @@ mod tests {
             id: Some("11111111-1111-4111-8111-111111111111".to_string()),
             slug: "manager".to_string(),
             grant_snapshot: "11111111-1111-4111-8111-111111111111:7".to_string(),
+            metadata_snapshot: "opened-metadata".to_string(),
             display_name: "Менеджер".to_string(),
             description: Some("Operations".to_string()),
             is_system: true,
@@ -155,15 +162,15 @@ mod tests {
             ),
             (
                 build("Операции", Some("Operations"), &role.permissions),
-                json!({"name": "Операции"}),
+                json!({"name": "Операции", "expectedMetadataSnapshot": "opened-metadata"}),
             ),
             (
                 build("Менеджер", None, &role.permissions),
-                json!({"description": null}),
+                json!({"description": null, "expectedMetadataSnapshot": "opened-metadata"}),
             ),
             (
                 build("Менеджер", Some("New copy"), &role.permissions),
-                json!({"description": "New copy"}),
+                json!({"description": "New copy", "expectedMetadataSnapshot": "opened-metadata"}),
             ),
         ] {
             assert!(command.has_changes());

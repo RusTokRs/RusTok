@@ -23,6 +23,7 @@ pub struct RbacRoleInfo {
     #[serde(default)]
     pub id: Option<String>,
     pub grant_snapshot: String,
+    pub metadata_snapshot: String,
     pub slug: String,
     pub display_name: String,
     #[serde(default)]
@@ -81,6 +82,7 @@ pub struct RbacRoleUpdate {
     pub target: RbacRoleTarget,
     pub name: Option<String>,
     pub description: RbacRoleDescriptionPatch,
+    pub expected_metadata_snapshot: Option<String>,
     pub grants: Option<RbacGrantReplacement>,
 }
 
