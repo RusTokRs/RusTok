@@ -8,7 +8,7 @@ use rustok_taxonomy_ports::{
     ProductCategoryParentsReadPort, authorize_product_category_parents_read,
     validate_product_category_parent_ids,
 };
-use sea_orm::{AccessMode, ConnectionTrait, DbBackend, IsolationLevel, TransactionTrait};
+use sea_orm::{AccessMode, DbBackend, IsolationLevel, TransactionTrait};
 use uuid::Uuid;
 
 use crate::{
