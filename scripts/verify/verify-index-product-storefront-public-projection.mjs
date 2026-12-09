@@ -28,12 +28,14 @@ requireMarkers(ownerPath, [
 
 const rawPacketPath = 'crates/modules/rustok-distribution/src/product_index/storefront_shadow_postgres_tests.rs';
 requireMarkers(rawPacketPath, [
-  'assert_eq!(owner_c.title, "NeedleZZ");',
-  'assert_eq!(owner_c.handle, "third-c");',
-  'assert_eq!(projected_string(index_c, "title")?, Some("NeedleZZ"));',
-  'assert_eq!(projected_string(index_c, "handle")?, Some("third-c"));',
-  'LocalizedProjectionFallback::Null',
-  'assert_eq!(expected.title, "Later C");',
+  'assert_eq!(owner_c.title, "Default C");',
+  'assert_eq!(owner_c.handle, "default-c");',
+  'assert_eq!(projected_string(index_c, "title")?, Some("Default C"));',
+  'assert_eq!(projected_string(index_c, "handle")?, Some("default-c"));',
+  'assert_eq!(projected_string(remaining, "title")?, None);',
+  'assert_eq!(projected_string(remaining, "handle")?, None);',
+  'assert_eq!(expected.title, "Untitled product");',
+  'ProductStorefrontIndexPublicProjectionError::TranslationNotCovered',
 ]);
 
 const projectionPath = 'crates/modules/rustok-distribution/src/product_index/storefront_projection.rs';
@@ -66,8 +68,10 @@ for (const forbidden of [
 }
 
 const builderPath = 'crates/modules/rustok-distribution/src/product_index/storefront_shadow.rs';
-const builder = read(builderPath);
-for (const forbidden of ['Untitled product', 'project_product_storefront_index_page']) {
+const builder = requireMarkers(builderPath, [
+  '.with_localized_projection_fallback(LocalizedProjectionFallback::Null)',
+]);
+for (const forbidden of ['Untitled product', 'project_product_storefront_index_page', 'FirstAdmittedLocale']) {
   if (builder.includes(forbidden)) {
     fail(`${builderPath} must not feed owner public placeholders into query construction: ${forbidden}`);
   }
