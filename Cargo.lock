@@ -17933,6 +17933,7 @@ dependencies = [
 name = "rustok-pricing"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "async-trait",
  "chrono",
  "rust_decimal",
@@ -17942,8 +17943,11 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-outbox-storage",
+ "rustok-pricing-ports",
  "rustok-product",
+ "rustok-product-ports",
  "rustok-region",
+ "rustok-test-utils",
  "rustok-translation-targets",
  "sea-orm",
  "sea-orm-migration",
@@ -17951,7 +17955,10 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
+ "tonic",
  "tracing",
+ "url",
  "uuid",
 ]
 
@@ -17997,6 +18004,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-pricing-ports"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "prost",
+ "protoc-bin-vendored",
+ "rust_decimal",
+ "rustok-api",
+ "sha2 0.11.3",
+ "subtle",
+ "tokio",
+ "tokio-stream",
+ "tonic",
+ "tonic-prost",
+ "tonic-prost-build",
+ "url",
+ "uuid",
+]
+
+[[package]]
 name = "rustok-pricing-storefront"
 version = "0.1.0"
 dependencies = [
@@ -18037,6 +18064,7 @@ dependencies = [
  "rustok-events-module",
  "rustok-outbox",
  "rustok-outbox-storage",
+ "rustok-pricing-ports",
  "rustok-product-ports",
  "rustok-seo-targets",
  "rustok-taxonomy",

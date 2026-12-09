@@ -41,6 +41,7 @@ use uuid::Uuid;
 mod channel_convergence;
 mod flex_schema_refresh;
 mod index_refresh;
+mod pricing;
 mod taxonomy;
 
 const DEFAULT_BIND: &str = "127.0.0.1:7443";
@@ -254,6 +255,7 @@ async fn run() -> Result<()> {
     let index_refresh = index_refresh::IndexRefresh::from_environment()?;
     let channel_convergence = channel_convergence::ChannelConvergence::from_environment()?;
     let taxonomy = taxonomy::provider_from_environment()?;
+    let pricing = pricing::provider_from_environment()?;
     tracing::info!(
         bind = %config.bind,
         database_target = %config.database_target,
@@ -323,6 +325,10 @@ async fn run() -> Result<()> {
     let index_db = database.clone();
     let channel_db = database.clone();
     let provider = CatalogService::new(database, event_bus);
+    let provider = match pricing {
+        Some(pricing) => provider.with_storefront_card_price_port(Arc::new(pricing)),
+        None => provider,
+    };
     let provider = match taxonomy {
         Some(taxonomy) => provider.with_taxonomy_term_names_port(Arc::new(taxonomy)),
         None => provider,

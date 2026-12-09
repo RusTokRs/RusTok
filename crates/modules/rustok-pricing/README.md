@@ -4,6 +4,38 @@
 
 `rustok-pricing` is the default pricing submodule of the `Ecommerce` family.
 
+## Standalone storefront price reads
+
+`cargo run --locked -p rustok-pricing --features service --bin rustok-pricing-service`
+serves the read-only, typed `StorefrontCardPriceReadPort`. It accepts a bounded
+page of already selected Product IDs, checks an active tenant Channel and resolves
+the complete SKU identities through the selected Product gRPC owner. Pricing
+queries its own rows and applies the same per-SKU, per-currency storefront rules
+as the embedded provider. Every Product gets one ordered result; an explicitly
+unpriced Product is different from an unavailable Pricing service.
+
+This profile uses the current shared PostgreSQL schema. It does not move Pricing
+tables, install migrations at service startup or implement transaction-bound
+remote price writes. Product and Pricing are separate processes; the two RPCs do
+not share a storage snapshot. Configure:
+
+- `RUSTOK_PRICING_DATABASE_URL`: migrated PostgreSQL database for Pricing and Channel.
+- `RUSTOK_PRICING_SERVICE_BIND`: listener address, default `127.0.0.1:7447`.
+- `RUSTOK_PRICING_SERVICE_TLS_CERT_PATH` and `RUSTOK_PRICING_SERVICE_TLS_KEY_PATH`.
+  IP loopback plaintext is test-only and must explicitly enable
+  `RUSTOK_PRICING_SERVICE_ALLOW_INSECURE_LOOPBACK=true`.
+- `RUSTOK_PRICING_STOREFRONT_GRPC_BEARER_TOKEN` and
+  `RUSTOK_PRICING_STOREFRONT_GRPC_TENANTS`: dedicated Product caller credential
+  and a comma-separated allowlist of one to 128 distinct tenant UUIDs.
+- `RUSTOK_PRICING_PRODUCT_GRPC_ENDPOINT` and
+  `RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN`: selected Product SKU identity
+  authority and its catalog credential. Optional private CA at
+  `RUSTOK_PRICING_PRODUCT_GRPC_CA_CERT_PATH`. Test-only IP loopback requires
+  `RUSTOK_PRICING_PRODUCT_GRPC_ALLOW_INSECURE_LOOPBACK=true`.
+
+See the [Product profile](../rustok-product/README.md#standalone-catalog-profile)
+for the reverse connection. Use distinct secrets for the two directions.
+
 ## Responsibilities
 
 - Own the pricing service, price-related migrations, and pricing runtime metadata.

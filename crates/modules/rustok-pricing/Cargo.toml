@@ -6,6 +6,22 @@ rust-version.workspace = true
 license.workspace = true
 description = "Pricing domain module extracted from rustok-commerce"
 
+[[bin]]
+name = "rustok-pricing-service"
+path = "src/bin/service.rs"
+required-features = ["service"]
+
+[features]
+default = []
+service = [
+    "dep:anyhow",
+    "dep:rustok-product-ports",
+    "dep:tonic",
+    "dep:tokio-stream",
+    "dep:url",
+    "rustok-pricing-ports/grpc-server",
+]
+
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
@@ -14,6 +30,11 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [dependencies]
+anyhow = { workspace = true, optional = true }
+rustok-product-ports = { workspace = true, optional = true, features = ["grpc-client"] }
+tonic = { workspace = true, optional = true, features = ["tls-ring", "tls-webpki-roots"] }
+tokio-stream = { version = "0.1", optional = true, features = ["net"] }
+url = { workspace = true, optional = true }
 async-trait.workspace = true
 chrono.workspace = true
 rust_decimal.workspace = true
@@ -24,6 +45,7 @@ rustok-events.workspace = true
 rustok-outbox-storage.workspace = true
 rustok-commerce-foundation.workspace = true
 rustok-product.workspace = true
+rustok-pricing-ports.workspace = true
 rustok-region.workspace = true
 rustok-translation-targets.workspace = true
 serde.workspace = true
@@ -34,3 +56,7 @@ thiserror.workspace = true
 tracing.workspace = true
 uuid.workspace = true
 tokio.workspace = true
+
+[dev-dependencies]
+rustok-test-utils.workspace = true
+rustok-pricing-ports = { workspace = true, features = ["grpc-client"] }

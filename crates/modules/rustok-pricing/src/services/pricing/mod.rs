@@ -10,6 +10,7 @@ pub mod projections;
 pub mod queries;
 pub mod resolution;
 pub mod scope;
+mod storefront_card_prices;
 pub mod types;
 
 pub(crate) use resolution::ResolutionError;
@@ -27,6 +28,15 @@ impl PricingService {
         // already selected Product runtime before use; failures never select this baseline.
         let product_catalog_read_runtime =
             rustok_product::ProductCatalogReadRuntime::in_process(db.clone(), event_bus.clone());
+        Self::new_with_product_catalog_read_runtime(db, event_bus, product_catalog_read_runtime)
+    }
+
+    /// Compose Pricing directly with the selected Product authority, without a local fallback.
+    pub fn new_with_product_catalog_read_runtime(
+        db: DatabaseConnection,
+        event_bus: TransactionalEventBus,
+        product_catalog_read_runtime: rustok_product::ProductCatalogReadRuntime,
+    ) -> Self {
         Self {
             db,
             event_bus,

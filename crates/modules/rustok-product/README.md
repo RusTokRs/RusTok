@@ -34,6 +34,18 @@ The current separate-process profile uses the platform-migrated schema. A Produc
 database still requires separating the historical Tenant and Taxonomy migration
 boundaries and providing the remaining owner capabilities.
 
+For bounded storefront cards and filtered catalog pages, optionally configure
+`RUSTOK_PRODUCT_PRICING_GRPC_ENDPOINT` and the dedicated
+`RUSTOK_PRICING_STOREFRONT_GRPC_BEARER_TOKEN`. Use HTTPS, with optional
+`RUSTOK_PRODUCT_PRICING_GRPC_CA_CERT_PATH`; test-only IP loopback plaintext
+requires `RUSTOK_PRODUCT_PRICING_GRPC_ALLOW_INSECURE_LOOPBACK=true`.
+A selected Pricing provider is authoritative: Product sends the verified public
+channel and the selected Product IDs after committing its read snapshot. An
+unavailable remote provider does not become an unpriced response or trigger an
+embedded fallback. This read-only binding does not configure price writes,
+Product detail pricing, or legacy list pricing. See
+[Pricing service configuration](../rustok-pricing/README.md#standalone-storefront-price-reads).
+
 ## Known Limitations / Pending Implementation
 
 The host defaults to embedded Product for both reads and commands. Set

@@ -434,6 +434,17 @@ compare-at), base EUR, media, and public fields matched; a category filter witho
 a remote schema resolver was rejected. This is not a standalone Pricing
 deployment or serving admission.
 
+## Separate Product and Pricing read profile
+
+The standalone Product catalog and Pricing service can be configured as two
+processes on the current migrated PostgreSQL schema. Product selects or checks
+the page before making one typed Pricing batch call. Pricing resolves the active
+Channel and selected Product SKU identities, performs its own bounded SQL read,
+and returns exact decimal prices. Price absence and provider failure are
+distinct outcomes. No Product snapshot is held across this RPC, and no
+distributed snapshot, remote price writes, traffic change or production
+serving admission is implied. See the [Pricing service configuration](../../rustok-pricing/README.md#standalone-storefront-price-reads).
+
 ## Product media and native Pricing SQL deadlines
 
 The bounded post-page card read uses the remaining phase budget in its existing

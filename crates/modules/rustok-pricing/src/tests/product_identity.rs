@@ -905,3 +905,5 @@ async fn storefront_pricing_refuses_a_different_product_returned_for_a_uuid() {
         }
     }
 }
+
+mod storefront_card_prices;
