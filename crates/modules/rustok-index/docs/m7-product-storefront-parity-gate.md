@@ -461,6 +461,15 @@ cargo test --locked -p rustok-pricing --features service,rustok-product/service 
 
 When `CARGO_TARGET_DIR` is overridden, use its `debug` directory for the binary.
 
+On 2026-12-09 the two binaries passed on PostgreSQL 16.14 (`C.UTF-8`, UTF8).
+With one Product database connection the card batch preserved order and an
+unpriced Product, matched the Direct catalog price in USD (including compare-at),
+and resolved EUR. A real PostgreSQL lock wait ended before lock release, the
+request returned a timeout and the next read recovered. Stopping Pricing returned
+unavailable instead of dropping prices. This isolated profile did not exercise a
+browser, production traffic, or a full migration/rollout.
+
+
 ## Product media and native Pricing SQL deadlines
 
 The bounded post-page card read uses the remaining phase budget in its existing

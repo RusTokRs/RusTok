@@ -1,6 +1,6 @@
 #![cfg(feature = "service")]
 
-use std::{process::Stdio, time::Duration};
+use std::{process::Stdio, sync::Arc, time::Duration};
 
 use anyhow::{Context, Result, ensure};
 use rust_decimal::Decimal;
@@ -39,7 +39,7 @@ async fn standalone_product_reads_owned_prices_over_grpc_and_fails_closed() -> R
     create_postgres_database(&root, &name).await?;
     let url = postgres_database_url(&source, &name);
     let result = exercise_processes(&url, &product_binary).await;
-    drop_postgres_database_if_exists(&root, &name, true).await?;
+    drop_postgres_database_if_exists(&root, &name).await?;
     result
 }
 
@@ -92,9 +92,11 @@ async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
     let mut pricing = pricing.spawn()?;
     await_listener(&mut product, &product_address).await?;
     await_listener(&mut pricing, &pricing_address).await?;
-    let provider = GrpcProductCatalogReadProvider::connect(Endpoint::from_shared(product_url)?)
-        .await?
-        .with_bearer_token(PRODUCT_TOKEN)?;
+    let provider = Arc::new(
+        GrpcProductCatalogReadProvider::connect(Endpoint::from_shared(product_url)?)
+            .await?
+            .with_bearer_token(PRODUCT_TOKEN)?,
+    );
 
     let request = StorefrontProductCardDetailsRequest {
         product_ids: vec![unpriced, card],
