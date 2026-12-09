@@ -34,7 +34,10 @@ evolves in its owning crates.
   policy types and resolves their execution configuration, while the host
   retains its existing serialized configuration envelope. Events owns the
   runtime value, journal transport and module-route construction, and local
-  and historical broker-only relay construction. The host orchestrates
+  and historical broker-only relay construction. The standalone route
+  constructors are exposed under their respective publisher/worker features;
+  only the combined runtime value and historical route require both backends.
+  The host orchestrates
   preparation and fenced publication. Source changes are not runtime verification.
 - Canonical schemas and validation remain in `rustok-events`. Outbox owns its
   transactional queue and Iggy owns its PostgreSQL logical journal.

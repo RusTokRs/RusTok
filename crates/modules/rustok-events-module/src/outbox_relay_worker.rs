@@ -1,9 +1,12 @@
 //! Supervision of the Events Outbox delivery route.
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use futures_util::FutureExt;
 use rustok_api::{PortActor, PortContext};
+use rustok_core::events::EventTransport;
+use sea_orm::DatabaseConnection;
 use rustok_outbox::{OutboxRelay, OutboxRelayPort, OutboxRelayRunOnceRequest};
 use rustok_runtime::{may_admit_next_worker_operation, wait_for_worker_retry_or_stop};
 use tokio::task::JoinHandle;
@@ -25,6 +28,14 @@ pub fn outbox_relay_supervisor_metrics_snapshot() -> OutboxRelaySupervisorMetric
     OutboxRelaySupervisorMetricsSnapshot {
         restart_total: OUTBOX_RELAY_SUPERVISOR_RESTART_TOTAL.load(Ordering::Relaxed),
     }
+}
+
+/// Preserve the established local delivery identity across restarts.
+pub fn local_outbox_relay(
+    db: &DatabaseConnection,
+    target: Arc<dyn EventTransport>,
+) -> OutboxRelay {
+    OutboxRelay::new(db.clone(), target).with_delivery_route("server-local")
 }
 
 pub fn spawn_outbox_relay_worker(
@@ -245,7 +256,7 @@ mod outbox_relay_shutdown_tests {
             started: Mutex::new(Some(started_tx)),
             complete: Mutex::new(Some(complete_rx)),
         });
-        let relay = OutboxRelay::new(db.clone(), transport).with_config(RelayConfig {
+        let relay = local_outbox_relay(&db, transport).with_config(RelayConfig {
             worker_id: "graceful-outbox-relay".to_string(),
             ..RelayConfig::default()
         });

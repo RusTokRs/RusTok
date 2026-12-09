@@ -33,6 +33,18 @@ use rustok_iggy::{
     },
 };
 
+/// Construct the journal writer; broker admission remains a separate step.
+#[cfg(feature = "iggy-publisher")]
+pub fn journal_transport(
+    db: &sea_orm::DatabaseConnection,
+    settings: &IggyJournalSettings,
+) -> Result<std::sync::Arc<PostgresJournalTransport>> {
+    Ok(std::sync::Arc::new(PostgresJournalTransport::new(
+        db.clone(),
+        PostgresEventJournal::new(&settings.slot)?,
+    )?))
+}
+
 /// Resolve the configured PostgreSQL replication connection without exposing
 /// credentials in validation errors.
 #[cfg(feature = "iggy-publisher")]
@@ -197,6 +209,15 @@ mod tests {
         assert!(iggy_journal_replication(&settings).is_err());
         settings.tls_ca_file = None;
         assert!(iggy_journal_replication(&settings).is_ok());
+    }
+
+    #[tokio::test]
+    async fn journal_writer_constructor_rejects_sqlite() {
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let error = journal_transport(&db, &settings())
+            .err()
+            .expect("journal transport requires PostgreSQL");
+        assert!(error.to_string().contains("requires PostgreSQL"));
     }
 
     #[tokio::test]

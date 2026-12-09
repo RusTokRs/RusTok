@@ -82,7 +82,10 @@ SQL relays and historical broker-only relays with their matching module
 consumer routes. The host supplies the database, admitted broker and effect
 decorators; stable route identities remain unchanged. The host still
 orchestrates preparation, shutdown fencing and publication of the runtime.
-This composition currently requires `profile-control` (both backends).
+`journal_transport` is available with `iggy-publisher`, the canonical
+`journal_module_delivery` constructor with `iggy-worker`, and
+`local_outbox_relay` with `outbox-worker`. Only the combined `EventRuntime`
+value and historical `legacy_iggy_relay` currently require `profile-control`.
 
 ### Optional publisher composition
 

@@ -1,12 +1,12 @@
 //! Delivery runtime value and canonical route composition.
 use std::sync::Arc;
 
-use rustok_core::{Result, events::{EventBus, EventTransport}};
-use rustok_iggy::{IggyTransport, postgres_journal::{JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport}};
+use rustok_core::events::{EventBus, EventTransport};
+use rustok_iggy::IggyTransport;
 use rustok_outbox::{IggyBrokerDelivery, OutboxRelay};
 use sea_orm::DatabaseConnection;
 
-use crate::{EventDeliveryProfile, IggyJournalSettings};
+use crate::EventDeliveryProfile;
 use crate::iggy_module_delivery_worker::{IggyJournalPublisherConfig, IggyModuleDeliveryConfig, IggyModuleDeliveryRoute};
 use crate::outbox_relay_worker::RelayRuntimeConfig;
 use crate::outbox_retention_worker::{OutboxRetentionRuntimeConfig, OwnerReceiptRetentionRuntimeConfig};
@@ -57,43 +57,6 @@ impl EventRuntime {
         )
         .await
     }
-}
-
-/// Construct the journal writer; broker admission remains a separate step.
-pub fn journal_transport(
-    db: &DatabaseConnection,
-    settings: &IggyJournalSettings,
-) -> Result<Arc<PostgresJournalTransport>> {
-    Ok(Arc::new(PostgresJournalTransport::new(
-        db.clone(),
-        PostgresEventJournal::new(&settings.slot)?,
-    )?))
-}
-
-/// Compose the canonical module consumer route for standalone Iggy.
-pub fn journal_module_delivery(
-    db: &DatabaseConnection,
-    broker: Arc<IggyTransport>,
-    listeners: EventBus,
-    decorate: impl Fn(Arc<dyn EventTransport>) -> Arc<dyn EventTransport> + Send + Sync + 'static,
-) -> IggyModuleDeliveryConfig {
-    IggyModuleDeliveryConfig {
-        db: db.clone(),
-        route: IggyModuleDeliveryRoute::Journal {
-            broker,
-            group: JOURNAL_MODULE_GROUP.into(),
-        },
-        listeners,
-        decorate: Arc::new(decorate),
-    }
-}
-
-/// Preserve the established local delivery identity across restarts.
-pub fn local_outbox_relay(
-    db: &DatabaseConnection,
-    target: Arc<dyn EventTransport>,
-) -> OutboxRelay {
-    OutboxRelay::new(db.clone(), target).with_delivery_route("server-local")
 }
 
 /// Compose the historical broker-only drain and its matching consumer from

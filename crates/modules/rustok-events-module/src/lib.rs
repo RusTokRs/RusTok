@@ -15,7 +15,7 @@ pub use journal_settings::IggyJournalSettings;
 #[cfg(feature = "iggy-publisher")]
 pub use journal_settings::{
     admit_iggy_publisher_route, check_iggy_publisher_readiness, iggy_journal_replication,
-    verify_iggy_journal,
+    journal_transport, verify_iggy_journal,
 };
 
 #[cfg(feature = "profile-read")]
@@ -35,14 +35,18 @@ pub use module::EventsModule;
 
 #[cfg(feature = "iggy-worker")]
 pub mod iggy_module_delivery_worker;
+#[cfg(feature = "iggy-worker")]
+pub use iggy_module_delivery_worker::journal_module_delivery;
 #[cfg(feature = "outbox-worker")]
 pub mod outbox_relay_worker;
+#[cfg(feature = "outbox-worker")]
+pub use outbox_relay_worker::local_outbox_relay;
 #[cfg(feature = "outbox-worker")]
 pub mod outbox_retention_worker;
 #[cfg(feature = "profile-control")]
 mod event_runtime;
 #[cfg(feature = "profile-control")]
-pub use event_runtime::{EventRuntime, journal_transport, journal_module_delivery, legacy_iggy_relay, local_outbox_relay};
+pub use event_runtime::{EventRuntime, legacy_iggy_relay};
 #[cfg(feature = "outbox-worker")]
 mod outbox_settings;
 #[cfg(feature = "outbox-worker")]

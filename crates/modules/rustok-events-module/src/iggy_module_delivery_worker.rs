@@ -9,7 +9,7 @@ use rustok_core::events::{EventBus, EventTransport};
 use rustok_events::event_schemas;
 use rustok_iggy::IggyTransport;
 use rustok_iggy::module_consumer::IggyModuleConsumer;
-use rustok_iggy::postgres_journal::{PostgresJournalTransport, ReplicationConfig};
+use rustok_iggy::postgres_journal::{JOURNAL_MODULE_GROUP, PostgresJournalTransport, ReplicationConfig};
 use rustok_iggy::producer::event_topic;
 #[cfg(feature = "profile-control")]
 use rustok_outbox::{IggyBrokerDelivery, IggyCutover, IggyModuleDelivery};
@@ -63,6 +63,24 @@ pub struct IggyModuleDeliveryConfig {
     pub route: IggyModuleDeliveryRoute,
     pub listeners: EventBus,
     pub decorate: Arc<DeliveryDecorator>,
+}
+
+/// Compose the canonical module consumer route for standalone Iggy.
+pub fn journal_module_delivery(
+    db: &DatabaseConnection,
+    broker: Arc<IggyTransport>,
+    listeners: EventBus,
+    decorate: impl Fn(Arc<dyn EventTransport>) -> Arc<dyn EventTransport> + Send + Sync + 'static,
+) -> IggyModuleDeliveryConfig {
+    IggyModuleDeliveryConfig {
+        db: db.clone(),
+        route: IggyModuleDeliveryRoute::Journal {
+            broker,
+            group: JOURNAL_MODULE_GROUP.into(),
+        },
+        listeners,
+        decorate: Arc::new(decorate),
+    }
 }
 
 /// Opens the host's module cursors for a PostgreSQL journal broker route.
