@@ -6,8 +6,8 @@
 use crate::model::{
     ChannelAdminBootstrap, ChannelAdminBootstrapRequest, ChannelAdminOption, ChannelAdminPage,
     ChannelResolutionPolicySetDetail, ChannelResolutionPredicateRecord,
-    ChannelResolutionRuleRecord, CreateResolutionRulePayload, ReorderResolutionRulesPayload,
-    UpdateChannelPayload, UpdateResolutionRulePayload,
+    ChannelResolutionRuleRecord, CreateResolutionRulePayload, PolicyRuleFieldEdit,
+    ReorderResolutionRulesPayload, UpdateChannelPayload, UpdateResolutionRulePayload,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -214,16 +214,19 @@ impl PolicyRuleFormState {
     }
 
     pub(crate) fn update_payload(&self, before: &Self) -> Option<UpdateResolutionRulePayload> {
-        fn changed_text(before: &str, after: &str) -> Option<String> {
+        fn changed_text(before: &str, after: &str) -> Option<PolicyRuleFieldEdit<String>> {
+            let before = before.trim();
             let after = after.trim();
             // The wire contract distinguishes leaving a predicate untouched
             // (None) from clearing it (Some with an empty string).
-            (before.trim() != after).then(|| after.to_owned())
+            (before != after).then(|| PolicyRuleFieldEdit::new(before.to_owned(), after.to_owned()))
         }
 
         let patch = UpdateResolutionRulePayload {
-            priority: (self.priority != before.priority).then_some(self.priority),
-            is_active: (self.is_active != before.is_active).then_some(self.is_active),
+            priority: (self.priority != before.priority)
+                .then_some(PolicyRuleFieldEdit::new(before.priority, self.priority)),
+            is_active: (self.is_active != before.is_active)
+                .then_some(PolicyRuleFieldEdit::new(before.is_active, self.is_active)),
             action_channel_id: changed_text(&before.action_channel_id, &self.action_channel_id),
             host_equals: changed_text(&before.host_equals, &self.host_equals),
             host_suffix: changed_text(&before.host_suffix, &self.host_suffix),
@@ -356,7 +359,7 @@ pub(crate) fn channel_rename_command(
 
 pub(crate) fn policy_rule_active_update_payload(is_active: bool) -> UpdateResolutionRulePayload {
     UpdateResolutionRulePayload {
-        is_active: Some(is_active),
+        is_active: Some(PolicyRuleFieldEdit::new(!is_active, is_active)),
         ..Default::default()
     }
 }
@@ -714,7 +717,10 @@ mod tests {
         assert_eq!(
             changed_host.update_payload(&state),
             Some(UpdateResolutionRulePayload {
-                host_equals: Some("other.example.test".into()),
+                host_equals: Some(PolicyRuleFieldEdit::new(
+                    "shop.example.test".into(),
+                    "other.example.test".into()
+                )),
                 ..Default::default()
             })
         );
@@ -727,9 +733,12 @@ mod tests {
         assert_eq!(
             update,
             UpdateResolutionRulePayload {
-                priority: Some(50),
-                host_equals: Some("new.example.test".into()),
-                locale: Some(String::new()),
+                priority: Some(PolicyRuleFieldEdit::new(20, 50)),
+                host_equals: Some(PolicyRuleFieldEdit::new(
+                    "shop.example.test".into(),
+                    "new.example.test".into()
+                )),
+                locale: Some(PolicyRuleFieldEdit::new("ru-by".into(), String::new())),
                 ..Default::default()
             }
         );
@@ -738,7 +747,10 @@ mod tests {
         assert_eq!(edited.update_payload(&state), None);
 
         let active = policy_rule_active_update_payload(false);
-        assert_eq!(active.is_active, Some(false));
+        assert_eq!(
+            active.is_active,
+            Some(PolicyRuleFieldEdit::new(true, false))
+        );
         assert_eq!(active.priority, None);
     }
 

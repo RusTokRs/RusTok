@@ -38,6 +38,19 @@ pub enum ChannelError {
 }
 
 impl ChannelError {
+    const STALE_RULE_FIELD_PREFIX: &str = "The rule field ";
+
+    pub(crate) fn stale_rule_field(field: &'static str) -> Self {
+        Self::Conflict(format!(
+            "{}`{field}` changed. Reload the policy set before saving.",
+            Self::STALE_RULE_FIELD_PREFIX
+        ))
+    }
+
+    pub fn is_stale_rule_field(&self) -> bool {
+        matches!(self, Self::Conflict(message) if message.starts_with(Self::STALE_RULE_FIELD_PREFIX))
+    }
+
     const STALE_RULE_ORDER: &str =
         "The rule order changed. Reload the policy set before reordering.";
 

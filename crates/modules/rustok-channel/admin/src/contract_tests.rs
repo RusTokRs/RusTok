@@ -10,8 +10,8 @@ use crate::model::{
     ChannelResolutionPolicySetRecord, ChannelResolutionPredicateRecord,
     ChannelResolutionRuleDefinitionRecord, ChannelResolutionRuleRecord, ChannelTargetRecord,
     CreateChannelPayload, CreateChannelTargetPayload, CreateResolutionPolicySetPayload,
-    CreateResolutionRulePayload, ReorderResolutionRulesPayload, ResolvedChannelContext,
-    UpdateResolutionRulePayload,
+    CreateResolutionRulePayload, PolicyRuleFieldEdit, ReorderResolutionRulesPayload,
+    ResolvedChannelContext, UpdateResolutionRulePayload,
 };
 use crate::transport::ApiError;
 
@@ -268,11 +268,11 @@ fn payload_dto_serde_roundtrips() {
     assert_eq!(create_rule_payload, d);
 
     let update_rule_payload = UpdateResolutionRulePayload {
-        priority: Some(25),
-        is_active: Some(false),
+        priority: Some(PolicyRuleFieldEdit::new(15, 25)),
+        is_active: Some(PolicyRuleFieldEdit::new(true, false)),
         action_channel_id: None,
         host_equals: None,
-        host_suffix: Some(".mobile.com".to_string()),
+        host_suffix: Some(PolicyRuleFieldEdit::new(String::new(), "mobile.com".into())),
         oauth_app_id: None,
         surface: None,
         locale: None,
@@ -282,11 +282,14 @@ fn payload_dto_serde_roundtrips() {
     assert_eq!(update_rule_payload, d);
     assert_eq!(
         serde_json::to_value(UpdateResolutionRulePayload {
-            host_equals: Some(String::new()),
+            host_equals: Some(PolicyRuleFieldEdit::new(
+                "m.example.com".into(),
+                String::new()
+            )),
             ..Default::default()
         })
         .unwrap(),
-        serde_json::json!({"host_equals": ""})
+        serde_json::json!({"host_equals": {"expected":"m.example.com", "value":""}})
     );
 
     let observed = vec!["r-1".to_string(), "r-2".to_string(), "r-3".to_string()];

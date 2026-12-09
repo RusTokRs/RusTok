@@ -7,8 +7,10 @@
 - `channel_policy_selection_cleanup`: Normalizes query parameters for policy sets and rules.
 - `PolicyRuleFormState`: State management for channel policy rule forms.
 - `PolicyRuleFormState::update_payload`: Diffs the submitted form against the
-  state observed when the rule editor opened. No changes produce no command.
-  A changed blank predicate clears it; unchanged predicates are omitted.
+  state observed when the rule editor opened. Each changed field sends its
+  observed value and the proposed one. No changes produce no command. A changed
+  blank predicate clears it; unchanged predicates are omitted. On a conflict,
+  reload the rule before reapplying the edit.
 - `policy_rule_reorder_payload`: Builds a move with the observed and proposed order; a concurrent change requires reloading the policy set.
 
 ### Models

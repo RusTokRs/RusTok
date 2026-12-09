@@ -221,6 +221,9 @@ before taking the translation journal clock, without changing locale selection
 or publication semantics.
 
 The owner applies partial rule patches to the latest committed definition.
+Each submitted field contains its observed and desired values. The owner
+compares the observed value under lock: a stale field rejects the whole edit,
+while changes to omitted fields are preserved.
 Rule creation, edits, removal and reorder share transaction admission with
 channel deletion, which can remove rules through a cascade. Reorder takes the
 observed order and proposed order. Both must list the same rules exactly once;

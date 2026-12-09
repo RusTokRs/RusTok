@@ -308,6 +308,11 @@ for (const [command, readOrWrite] of [
     `${command} admits the transaction before reading or writing rule state`,
   );
 }
+const patchRule = functionBody(service, "pub async fn update_resolution_rule(");
+requireOrder(patchRule, "Self::load_rule_for_write", 'require_rule_field("priority"', "rule edits check the submitted before-value against the locked row");
+requireOrder(patchRule, 'apply_rule_text_edit("locale"', "active.update(&txn)", "predicate conflicts reject the whole write before updating the row");
+requireText(read("apps/server/src/controllers/channel.rs"), '"channel_policy_rule_field_stale"', "REST reports a distinct conflict for a stale field");
+requireText(read("crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs"), "update_resolution_rule_input(UpdateResolutionRuleRequest", "native admin shares REST rule edit normalization");
 const reorderRules = functionBody(service, "pub async fn reorder_resolution_rules(");
 requireOrder(reorderRules, "validate_rule_permutation(&input.expected_rule_ids, &input.rule_ids)", "self.begin_policy_rule_write(policy_set_id)", "reorder validates both submitted sequences");
 requireOrder(reorderRules, "Self::lock_rule_selection", ".eq(input.expected_rule_ids)", "reorder compares the observed order against the locked rules");

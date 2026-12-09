@@ -86,7 +86,10 @@ evidence before it can be called verified:
   patch, reorder and remove reuse the tenant fence taken by channel deletion.
   Partial patches merge into the live definition. The admin now submits only
   fields changed since opening the editor, so a stale form does not restore an
-  old priority or overwrite another editor's changes to untouched fields. Reorder locks all participating
+  old priority or overwrite another editor's changes to untouched fields.
+  Each edited field carries its original value, checked under the same row
+  lock. Competing edits to the same field conflict atomically; independent
+  fields can still be saved from separate editors. Reorder locks all participating
   rows before the first generation-advancing write and compares the observed
   permutation against the locked order, rejecting both membership and priority
   changes that affect the order. The response is built before commit. Remove locks and deletes within the

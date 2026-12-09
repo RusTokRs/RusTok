@@ -32,7 +32,7 @@ pub use dto::{
     ChannelModuleBindingResponse, ChannelNameDisplaySource, ChannelNameEdit,
     ChannelOauthAppResponse, ChannelResolutionPolicySetDetailResponse,
     ChannelResolutionPolicySetResponse, ChannelResolutionRuleResponse, ChannelResponse,
-    ChannelTargetResponse, CreateChannelInput, CreateChannelRequest,
+    ChannelRuleFieldEdit, ChannelTargetResponse, CreateChannelInput, CreateChannelRequest,
     CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
     CreateChannelTargetInput, CreateResolutionPolicySetRequest, CreateResolutionRuleRequest,
     RenameResolutionPolicySetRequest, ReorderChannelResolutionRulesInput,

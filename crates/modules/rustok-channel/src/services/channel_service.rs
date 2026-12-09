@@ -20,9 +20,10 @@ use crate::dto::{
     ChannelDetailResponse, ChannelModuleBindingResponse, ChannelNameDisplaySource, ChannelNameEdit,
     ChannelOauthAppResponse, ChannelResolutionPolicySetDetailResponse,
     ChannelResolutionPolicySetResponse, ChannelResolutionRuleResponse, ChannelResponse,
-    ChannelTargetResponse, CreateChannelInput, CreateChannelResolutionPolicySetInput,
-    CreateChannelResolutionRuleInput, CreateChannelTargetInput, ReorderChannelResolutionRulesInput,
-    UpdateChannelInput, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
+    ChannelRuleFieldEdit, ChannelTargetResponse, CreateChannelInput,
+    CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
+    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, UpdateChannelInput,
+    UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
 };
 use crate::entities::channel::{self, ActiveModel as ChannelActiveModel};
 use crate::entities::channel_module_binding::{
@@ -1926,6 +1927,22 @@ impl ChannelService {
 
         let (txn, tenant_id) = self.begin_policy_rule_write(policy_set_id).await?;
         let rule = Self::load_rule_for_write(&txn, policy_set_id, rule_id).await?;
+        // Compare only the fields in this edit against the locked row. A
+        // change to an unrelated field does not invalidate this command.
+        let priority = input
+            .priority
+            .map(|edit| {
+                require_rule_field("priority", &rule.priority, &edit.expected)?;
+                Ok::<_, ChannelError>(edit.value)
+            })
+            .transpose()?;
+        let is_active = input
+            .is_active
+            .map(|edit| {
+                require_rule_field("is_active", &rule.is_active, &edit.expected)?;
+                Ok::<_, ChannelError>(edit.value)
+            })
+            .transpose()?;
 
         let mut next_definition =
             serde_json::from_value::<ChannelResolutionRuleDefinition>(rule.definition.clone())?
@@ -1973,7 +1990,13 @@ impl ChannelService {
                         _ => None,
                     });
 
-            if let Some(channel_id) = input.action_channel_id {
+            if let Some(edit) = input.action_channel_id {
+                require_rule_field(
+                    "action_channel_id",
+                    &next_definition.action_channel_id(),
+                    &edit.expected,
+                )?;
+                let channel_id = edit.value;
                 if channel_id.is_nil() {
                     return Err(ChannelError::InvalidPolicyDefinition(
                         "action_channel_id must not be nil".to_string(),
@@ -1992,37 +2015,31 @@ impl ChannelService {
                 next_definition.action = ResolutionAction::ResolveToChannel { channel_id };
             }
 
-            if let Some(host_value) = input.host_equals {
-                host_equals = normalize_optional_patch_text(host_value);
+            if let Some(edit) = input.host_equals {
+                host_equals = apply_rule_text_edit("host_equals", host_equals.as_deref(), edit)?;
             }
-            if let Some(host_suffix_value) = input.host_suffix {
-                host_suffix = normalize_optional_patch_text(host_suffix_value);
+            if let Some(edit) = input.host_suffix {
+                host_suffix = apply_rule_text_edit("host_suffix", host_suffix.as_deref(), edit)?;
             }
-            if let Some(oauth_app_value) = input.oauth_app_id {
-                oauth_app_id = normalize_optional_patch_text(oauth_app_value)
-                    .map(|value| {
-                        let parsed = Uuid::parse_str(value.as_str()).map_err(|e| {
-                            ChannelError::InvalidPolicyDefinition(format!(
-                                "oauth_app_id must be a valid UUID: {}",
-                                e
-                            ))
-                        })?;
-                        if parsed.is_nil() {
-                            return Err(ChannelError::InvalidPolicyDefinition(
-                                "oauth_app_id must not be a nil UUID".to_string(),
-                            ));
-                        }
-                        Ok(parsed)
-                    })
+            if let Some(edit) = input.oauth_app_id {
+                require_rule_field(
+                    "oauth_app_id",
+                    &oauth_app_id,
+                    &parse_optional_rule_oauth_app(edit.expected)?,
+                )?;
+                oauth_app_id = parse_optional_rule_oauth_app(edit.value)?;
+            }
+            if let Some(edit) = input.surface {
+                let expected = normalize_optional_patch_text(edit.expected)
+                    .map(|value| parse_target_surface(value.as_str()))
                     .transpose()?;
-            }
-            if let Some(surface_value) = input.surface {
-                surface = normalize_optional_patch_text(surface_value)
+                require_rule_field("surface", &surface, &expected)?;
+                surface = normalize_optional_patch_text(edit.value)
                     .map(|value| parse_target_surface(value.as_str()))
                     .transpose()?;
             }
-            if let Some(locale_value) = input.locale {
-                locale = normalize_optional_patch_text(locale_value);
+            if let Some(edit) = input.locale {
+                locale = apply_rule_text_edit("locale", locale.as_deref(), edit)?;
             }
 
             let mut predicates = Vec::new();
@@ -2056,10 +2073,10 @@ impl ChannelService {
 
         let now = chrono::Utc::now().into();
         let mut active: channel_resolution_policy_rule::ActiveModel = rule.into();
-        if let Some(priority) = input.priority {
+        if let Some(priority) = priority {
             active.priority = Set(priority);
         }
-        if let Some(is_active) = input.is_active {
+        if let Some(is_active) = is_active {
             active.is_active = Set(is_active);
         }
         if has_definition_patch {
@@ -3202,6 +3219,44 @@ fn validate_rule_permutation(expected: &[Uuid], desired: &[Uuid]) -> ChannelResu
     Ok(())
 }
 
+fn require_rule_field<T: PartialEq>(
+    field: &'static str,
+    current: &T,
+    expected: &T,
+) -> ChannelResult<()> {
+    if current != expected {
+        return Err(ChannelError::stale_rule_field(field));
+    }
+    Ok(())
+}
+
+fn apply_rule_text_edit(
+    field: &'static str,
+    current: Option<&str>,
+    edit: ChannelRuleFieldEdit<String>,
+) -> ChannelResult<Option<String>> {
+    require_rule_field(field, &current.unwrap_or_default(), &edit.expected.trim())?;
+    Ok(normalize_optional_patch_text(edit.value))
+}
+
+fn parse_optional_rule_oauth_app(raw: String) -> ChannelResult<Option<Uuid>> {
+    normalize_optional_patch_text(raw)
+        .map(|value| {
+            let parsed = Uuid::parse_str(&value).map_err(|error| {
+                ChannelError::InvalidPolicyDefinition(format!(
+                    "oauth_app_id must be a valid UUID: {error}"
+                ))
+            })?;
+            if parsed.is_nil() {
+                return Err(ChannelError::InvalidPolicyDefinition(
+                    "oauth_app_id must not be a nil UUID".into(),
+                ));
+            }
+            Ok(parsed)
+        })
+        .transpose()
+}
+
 fn normalize_optional_patch_text(raw: String) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -3224,10 +3279,10 @@ fn parse_target_surface(raw: &str) -> ChannelResult<TargetSurface> {
 mod tests {
     use super::ChannelService;
     use crate::dto::{
-        BindChannelOauthAppInput, CreateChannelInput, CreateChannelResolutionPolicySetInput,
-        CreateChannelResolutionRuleInput, CreateChannelTargetInput,
-        ReorderChannelResolutionRulesInput, UpdateChannelResolutionRuleInput,
-        UpdateChannelTargetInput,
+        BindChannelOauthAppInput, ChannelRuleFieldEdit, CreateChannelInput,
+        CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
+        CreateChannelTargetInput, ReorderChannelResolutionRulesInput,
+        UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
     };
     use crate::migrations;
     use crate::{
@@ -3912,8 +3967,8 @@ mod tests {
                 policy_set.id,
                 rule.id,
                 UpdateChannelResolutionRuleInput {
-                    priority: Some(40),
-                    is_active: Some(false),
+                    priority: Some(ChannelRuleFieldEdit::new(10, 40)),
+                    is_active: Some(ChannelRuleFieldEdit::new(true, false)),
                     action_channel_id: None,
                     host_equals: None,
                     host_suffix: None,
@@ -3932,6 +3987,35 @@ mod tests {
         assert_eq!(updated.priority, 40);
         assert!(!updated.is_active);
         assert!(active_rules.is_empty());
+
+        let generation = crate::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap();
+        let stale = service
+            .update_resolution_rule(
+                policy_set.id,
+                rule.id,
+                UpdateChannelResolutionRuleInput {
+                    priority: Some(ChannelRuleFieldEdit::new(40, 50)),
+                    is_active: Some(ChannelRuleFieldEdit::new(true, false)),
+                    action_channel_id: None,
+                    host_equals: None,
+                    host_suffix: None,
+                    oauth_app_id: None,
+                    surface: None,
+                    locale: None,
+                },
+            )
+            .await
+            .unwrap_err();
+        assert!(stale.is_stale_rule_field());
+        assert!(stale.to_string().contains("is_active"));
+        assert_eq!(
+            crate::read_resolution_invalidation_generation(&db)
+                .await
+                .unwrap(),
+            generation
+        );
     }
 
     #[tokio::test]
@@ -3980,7 +4064,10 @@ mod tests {
                 UpdateChannelResolutionRuleInput {
                     priority: None,
                     is_active: None,
-                    action_channel_id: Some(second_channel_id),
+                    action_channel_id: Some(ChannelRuleFieldEdit::new(
+                        first_channel_id,
+                        second_channel_id,
+                    )),
                     host_equals: None,
                     host_suffix: None,
                     oauth_app_id: None,
@@ -4002,13 +4089,19 @@ mod tests {
                 rule.id,
                 UpdateChannelResolutionRuleInput {
                     priority: None,
-                    is_active: Some(false),
-                    action_channel_id: Some(second_channel_id),
-                    host_equals: Some(" SHOP.EXAMPLE.TEST ".to_string()),
-                    host_suffix: Some(" ".to_string()),
-                    oauth_app_id: Some(oauth_app_id.to_string()),
-                    surface: Some(" HTTP ".to_string()),
-                    locale: Some(" EN_US ".to_string()),
+                    is_active: Some(ChannelRuleFieldEdit::new(true, false)),
+                    action_channel_id: None,
+                    host_equals: Some(ChannelRuleFieldEdit::new(
+                        String::new(),
+                        " SHOP.EXAMPLE.TEST ".into(),
+                    )),
+                    host_suffix: Some(ChannelRuleFieldEdit::new("example.test".into(), " ".into())),
+                    oauth_app_id: Some(ChannelRuleFieldEdit::new(
+                        String::new(),
+                        oauth_app_id.to_string(),
+                    )),
+                    surface: Some(ChannelRuleFieldEdit::new(String::new(), " HTTP ".into())),
+                    locale: Some(ChannelRuleFieldEdit::new("ru-by".into(), " EN_US ".into())),
                 },
             )
             .await
@@ -4071,7 +4164,10 @@ mod tests {
                 UpdateChannelResolutionRuleInput {
                     priority: None,
                     is_active: None,
-                    action_channel_id: Some(foreign_channel_id),
+                    action_channel_id: Some(ChannelRuleFieldEdit::new(
+                        channel_id,
+                        foreign_channel_id,
+                    )),
                     host_equals: None,
                     host_suffix: None,
                     oauth_app_id: None,
@@ -4130,7 +4226,7 @@ mod tests {
                     host_equals: None,
                     host_suffix: None,
                     oauth_app_id: None,
-                    surface: Some("grpc".to_string()),
+                    surface: Some(ChannelRuleFieldEdit::new("http".into(), "grpc".into())),
                     locale: None,
                 },
             )

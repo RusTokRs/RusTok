@@ -27,8 +27,8 @@ use std::{env, error::Error, time::Duration};
 
 use rustok_channel::{
     BindChannelModuleInput, BindChannelOauthAppInput, ChannelError, ChannelResolutionOrigin,
-    ChannelResolutionRuleDefinition, ChannelResolver, ChannelService, CreateChannelInput,
-    CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
+    ChannelResolutionRuleDefinition, ChannelResolver, ChannelRuleFieldEdit, ChannelService,
+    CreateChannelInput, CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
     CreateChannelTargetInput, ReorderChannelResolutionRulesInput, RequestFacts, ResolutionAction,
     ResolutionPredicate, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
 };
@@ -578,6 +578,17 @@ async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
         ],
     );
 
+    let stale = service
+        .update_resolution_rule(
+            set_id,
+            kept_rule,
+            patch_rule(Some("stale.example.test"), None),
+        )
+        .await
+        .unwrap_err();
+    assert!(stale.is_stale_rule_field());
+    assert!(stale.to_string().contains("host_equals"));
+
     // A channel deletion cascades to its rules. Reorder must validate its
     // submitted permutation after that deletion, without updating survivors.
     let gate = db.begin().await?;
@@ -620,11 +631,12 @@ fn patch_rule(host: Option<&str>, locale: Option<&str>) -> UpdateChannelResoluti
         priority: None,
         is_active: None,
         action_channel_id: None,
-        host_equals: host.map(str::to_owned),
+        host_equals: host
+            .map(|value| ChannelRuleFieldEdit::new("initial.example.test".into(), value.into())),
         host_suffix: None,
         oauth_app_id: None,
         surface: None,
-        locale: locale.map(str::to_owned),
+        locale: locale.map(|value| ChannelRuleFieldEdit::new(String::new(), value.into())),
     }
 }
 
