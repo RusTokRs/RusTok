@@ -1,0 +1,68 @@
+name: Product Flex write admission
+
+on:
+  pull_request:
+    paths:
+      - "crates/modules/rustok-product/**"
+      - "crates/modules/flex/**"
+      - "Cargo.lock"
+      - ".github/workflows/product-flex-write-ci.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "crates/modules/rustok-product/**"
+      - "crates/modules/flex/**"
+      - "Cargo.lock"
+      - ".github/workflows/product-flex-write-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
+  SQLX_OFFLINE: true
+
+jobs:
+  product-flex:
+    name: Product unit, SQLite and standalone PostgreSQL tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      RUSTOK_MIGRATION_SMOKE_ADMIN_URL: postgres://postgres:postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Run Product unit and SQLite integration tests
+        run: cargo test --locked -p rustok-product --features service --lib --test flex_schema_projection
+      - name: Run real standalone Product and PostgreSQL regression
+        run: >-
+          cargo test --locked -p rustok-product --features service --test flex_schema_projection
+          postgres_imports_versioned_flex_schemas_across_databases -- --ignored --exact
