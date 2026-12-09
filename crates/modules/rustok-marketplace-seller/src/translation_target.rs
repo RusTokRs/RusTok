@@ -40,7 +40,7 @@ use crate::{
 const TRANSLATION_OWNER_SLUG: &str = "marketplace_seller";
 const TRANSLATION_RESOURCE_KIND: &str = "seller_presentation";
 const OPERATION_APPLY_PATCH: &str = "translation_target_apply_seller_presentation_patch";
-const CHANGE_CURSOR_VERSION: &str = "v1";
+const CHANGE_CURSOR_VERSION: &str = "seller-2";
 const PROGRESS_STABILITY_ATTEMPTS: usize = 3;
 
 fn owner_slug_or_invariant() -> Result<OwnerSlug, PortError> {
@@ -666,7 +666,8 @@ fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<(u64, u64), PortError> {
     let version = parts.next();
     let through = parts.next().and_then(|value| value.parse::<u64>().ok());
     let after = parts.next().and_then(|value| value.parse::<u64>().ok());
-    if version != Some(CHANGE_CURSOR_VERSION)
+    let legacy = version == Some("v1");
+    if (!legacy && version != Some(CHANGE_CURSOR_VERSION))
         || parts.next().is_some()
         || through.is_none()
         || after.is_none()
@@ -684,7 +685,8 @@ fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<(u64, u64), PortError> {
             "Marketplace Seller translation change cursor bounds are invalid",
         ));
     }
-    Ok((through, after))
+    // Replay legacy checkpoints that could have missed a late PostgreSQL commit.
+    Ok(if legacy { (0, 0) } else { (through, after) })
 }
 
 fn opaque_revision(value: String, field: &'static str) -> Result<OpaqueRevision, PortError> {

@@ -31,12 +31,16 @@ use rustok_test_utils::{
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
 };
 use rustok_translation_targets::{
-    ListTranslationResourcesRequest, OwnerSlug, ReadTranslationResourceRequest, ResourceKind,
+    ListTranslationResourcesRequest, OpaqueCursor, OwnerSlug, ReadTranslationResourceRequest,
+    ResourceKind,
     TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, TranslationTargetProvider,
     translation_target_registry,
 };
-use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseConnection, DbBackend, Set, Statement,
+    TransactionTrait,
+};
 use sea_orm_migration::{MigratorTrait, SchemaManager};
 use serde_json::json;
 use uuid::Uuid;
@@ -633,6 +637,69 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         .into());
     }
 
+    let insert = |revision: &str| {
+        Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO marketplace_seller_translation_change_journal
+             (tenant_id, seller_id, resource_revision, lifecycle)
+             VALUES ($1, $2, $3, 'active')",
+            [
+                tenant_id.into(),
+                Uuid::new_v4().into(),
+                revision.to_string().into(),
+            ],
+        )
+    };
+    let slow = first_connection.begin().await?;
+    slow.execute_raw(insert("late-commit")).await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let fast = second_connection.begin().await?;
+        fast.execute_raw(insert("early-commit")).await?;
+        fast.commit().await
+    })
+    .await??;
+
+    let first = seed_provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-first"),
+            TranslationTargetChangesRequest {
+                after: Some(late_changes.next_cursor.expect("Seller terminal cursor")),
+                limit: 1,
+            },
+        )
+        .await?;
+    assert_eq!(first.changes.len(), 1);
+    assert_eq!(first.changes[0].resource_revision.as_str(), "early-commit");
+    slow.commit().await?;
+    let second = seed_provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-second"),
+            TranslationTargetChangesRequest {
+                after: Some(first.next_cursor.expect("first Seller commit cursor")),
+                limit: 1,
+            },
+        )
+        .await?;
+    assert_eq!(second.changes.len(), 1);
+    assert_eq!(second.changes[0].resource_revision.as_str(), "late-commit");
+
+    let legacy = seed_provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-legacy-replay"),
+            TranslationTargetChangesRequest {
+                after: Some(OpaqueCursor::new("v1:999:999")?),
+                limit: 100,
+            },
+        )
+        .await?;
+    assert!(
+        legacy
+            .changes
+            .iter()
+            .any(|change| change.resource_revision.as_str() == "late-commit")
+    );
+    assert_eq!(legacy.next_cursor, second.next_cursor);
+
     drop(seed_provider);
     drop(first_provider);
     drop(second_provider);
@@ -649,10 +716,14 @@ async fn verify_translation_journal_backfill(
 ) -> TestResult<()> {
     let auth_config = test_auth_config();
     let mut migrations = rustok_marketplace_seller::migrations::migrations();
+    let positions = migrations
+        .pop()
+        .ok_or_else(|| test_error("Marketplace Seller commit position migration is missing"))?;
     let migration = migrations
         .pop()
         .ok_or_else(|| test_error("Marketplace Seller Translation migration is missing"))?;
     let manager = SchemaManager::new(database);
+    positions.down(&manager).await?;
     migration.down(&manager).await?;
 
     let seller_id = Uuid::new_v4();
@@ -685,6 +756,7 @@ async fn verify_translation_journal_backfill(
     .await?;
 
     migration.up(&manager).await?;
+    positions.up(&manager).await?;
     let provider = registered_provider(database.clone(), auth_config.clone())?;
     let changes = provider
         .read_changes(
@@ -793,7 +865,6 @@ async fn seed_tenant(
     tenant_id: Uuid,
     slug_prefix: &str,
 ) -> TestResult<()> {
-    use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
     database
         .execute_raw(Statement::from_sql_and_values(

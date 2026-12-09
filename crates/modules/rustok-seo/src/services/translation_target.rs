@@ -46,6 +46,7 @@ const LOCALE_STATE_TABLE: &str = "seo_translation_locale_state";
 const CHANGE_JOURNAL_TABLE: &str = "seo_translation_change_journal";
 const APPLY_RECEIPTS_TABLE: &str = "seo_translation_apply_receipts";
 const PROGRESS_STABILITY_ATTEMPTS: usize = 3;
+const CHANGE_CURSOR_VERSION: &str = "seo-2";
 
 static DESCRIPTOR: LazyLock<TranslationTargetProviderDescriptor> = LazyLock::new(|| {
     TranslationTargetProviderDescriptor {
@@ -428,7 +429,7 @@ impl TranslationTargetProvider for SeoTranslationTargetProvider {
         let tenant_id = tenant_id(&context)?;
 
         for _ in 0..PROGRESS_STABILITY_ATTEMPTS {
-            let before = latest_change_seq(&self.db, tenant_id).await?;
+            let before = latest_change_position(&self.db, tenant_id).await?;
             let rows = progress_rows(
                 &self.db,
                 tenant_id,
@@ -436,7 +437,7 @@ impl TranslationTargetProvider for SeoTranslationTargetProvider {
                 request.target_locale.as_str(),
             )
             .await?;
-            let after = latest_change_seq(&self.db, tenant_id).await?;
+            let after = latest_change_position(&self.db, tenant_id).await?;
             if before == after {
                 let facts = progress_facts(rows, after)?;
                 facts
@@ -464,13 +465,19 @@ impl TranslationTargetProvider for SeoTranslationTargetProvider {
             .map_err(|error| contract_validation_error(error.to_string()))?;
         ensure_postgres(&self.db)?;
         let tenant_id = tenant_id(&context)?;
-        let after = request
+        let parsed = request
             .after
             .as_ref()
             .map(parse_change_cursor)
-            .transpose()?
-            .unwrap_or(0);
-        let through = latest_change_seq(&self.db, tenant_id).await?.unwrap_or(0);
+            .transpose()?;
+        let (through, after) = match parsed {
+            Some((through, after)) if through != after => (through, after),
+            checkpoint => {
+                let after = checkpoint.map_or(0, |(_, after)| after);
+                let current = latest_change_position(&self.db, tenant_id).await?.unwrap_or(0);
+                (current, after)
+            }
+        };
         if through <= after {
             return Ok(TranslationTargetChangePage {
                 changes: Vec::new(),
@@ -483,19 +490,21 @@ impl TranslationTargetProvider for SeoTranslationTargetProvider {
             tenant_id,
             after,
             through,
-            request.limit.saturating_add(1),
+            request.limit,
         )
         .await?;
-        let has_more = rows.len() > usize::from(request.limit);
-        let visible = rows
-            .into_iter()
-            .take(usize::from(request.limit))
-            .collect::<Vec<_>>();
-        let mut changes = Vec::with_capacity(visible.len());
-        for row in &visible {
+        let position = rows
+            .last()
+            .map(|row| positive_u64(row.commit_position, "change position"))
+            .transpose()?
+            .unwrap_or(through);
+        // Translation Inventory must be able to persist a terminal page, too.
+        let next_cursor = Some(change_cursor(through, position)?);
+        let mut changes = Vec::with_capacity(rows.len());
+        for row in rows {
             changes.push(TranslationTargetChange {
                 identity: resource_identity(&row.target_kind, row.target_id)?,
-                resource_revision: OpaqueRevision::new(row.resource_revision.clone()).map_err(
+                resource_revision: OpaqueRevision::new(row.resource_revision).map_err(
                     |error| {
                         PortError::invariant_violation(
                             "seo.translation_change_revision_invalid",
@@ -506,15 +515,6 @@ impl TranslationTargetProvider for SeoTranslationTargetProvider {
                 lifecycle: parse_resource_lifecycle(&row.lifecycle)?,
             });
         }
-        let next_cursor = if has_more {
-            visible
-                .last()
-                .map(|row| OpaqueCursor::new(row.change_seq.to_string()))
-                .transpose()
-                .map_err(|error| contract_validation_error(error.to_string()))?
-        } else {
-            None
-        };
         Ok(TranslationTargetChangePage {
             changes,
             next_cursor,
@@ -607,7 +607,7 @@ struct ProgressRow {
 
 #[derive(Debug, FromQueryResult)]
 struct ChangeRow {
-    change_seq: i64,
+    commit_position: i64,
     target_kind: String,
     target_id: Uuid,
     resource_revision: String,
@@ -1166,14 +1166,14 @@ fn receipt_to_application(
     })
 }
 
-async fn latest_change_seq<C>(db: &C, tenant_id: Uuid) -> Result<Option<u64>, PortError>
+async fn latest_change_position<C>(db: &C, tenant_id: Uuid) -> Result<Option<u64>, PortError>
 where
     C: ConnectionTrait,
 {
     let row = HighwaterRow::find_by_statement(Statement::from_sql_and_values(
         DatabaseBackend::Postgres,
         format!(
-            "SELECT MAX(change_seq) AS highwater FROM {CHANGE_JOURNAL_TABLE} WHERE tenant_id = $1"
+            "SELECT MAX(commit_position) AS highwater FROM {CHANGE_JOURNAL_TABLE} WHERE tenant_id = $1"
         ),
         vec![tenant_id.into()],
     ))
@@ -1205,12 +1205,12 @@ where
         DatabaseBackend::Postgres,
         format!(
             r#"
-SELECT change_seq, target_kind, target_id, resource_revision, lifecycle
+SELECT commit_position, target_kind, target_id, resource_revision, lifecycle
 FROM {CHANGE_JOURNAL_TABLE}
 WHERE tenant_id = $1
-  AND change_seq > $2
-  AND change_seq <= $3
-ORDER BY change_seq ASC
+  AND commit_position > $2
+  AND commit_position <= $3
+ORDER BY commit_position ASC
 LIMIT $4
 "#
         ),
@@ -1325,9 +1325,8 @@ fn progress_facts(
         })?,
         complete_resources,
         owner_change_cursor: highwater
-            .map(|value| OpaqueCursor::new(value.to_string()))
-            .transpose()
-            .map_err(|error| contract_validation_error(error.to_string()))?,
+            .map(|value| change_cursor(value, value))
+            .transpose()?,
     })
 }
 
@@ -1455,18 +1454,42 @@ fn parse_resource_cursor(cursor: &OpaqueCursor) -> Result<(SeoTargetSlug, Uuid),
     Ok((kind, id))
 }
 
-fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<u64, PortError> {
-    cursor
-        .as_str()
-        .parse::<u64>()
-        .ok()
-        .filter(|value| *value > 0)
-        .ok_or_else(|| {
-            PortError::validation(
-                "seo.translation_change_cursor_invalid",
-                "SEO Translation change cursor must be a positive sequence",
-            )
-        })
+fn change_cursor(through: u64, after: u64) -> Result<OpaqueCursor, PortError> {
+    OpaqueCursor::new(format!("{CHANGE_CURSOR_VERSION}:{through}:{after}"))
+        .map_err(|error| contract_validation_error(error.to_string()))
+}
+
+fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<(u64, u64), PortError> {
+    fn parse_position(value: &str) -> Option<u64> {
+        value
+            .parse::<i64>()
+            .ok()
+            .filter(|value| *value > 0)
+            .and_then(|value| u64::try_from(value).ok())
+    }
+
+    let mut parts = cursor.as_str().split(':');
+    let version = parts.next();
+    let through = parts.next();
+    let after = parts.next();
+    match (version, through, after, parts.next()) {
+        (Some(CHANGE_CURSOR_VERSION), Some(through), Some(after), None) => {
+            if let (Some(through), Some(after)) = (parse_position(through), parse_position(after)) {
+                if after <= through {
+                    return Ok((through, after));
+                }
+            }
+        }
+        // A legacy pre-commit identity may have skipped evidence; replay from zero.
+        (Some(legacy), None, None, None) if legacy.parse::<u64>().is_ok_and(|value| value > 0) => {
+            return Ok((0, 0));
+        }
+        _ => {}
+    }
+    Err(PortError::validation(
+        "seo.translation_change_cursor_invalid",
+        "SEO Translation change cursor is invalid",
+    ))
 }
 
 fn request_fingerprint(request: &TranslationPatchRequest) -> Result<String, PortError> {

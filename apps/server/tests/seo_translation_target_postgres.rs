@@ -22,12 +22,13 @@ use rustok_test_utils::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
 };
+use rustok_translation::TranslationInventoryService;
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OpaqueCursor, OwnerSlug, ReadTranslationResourceRequest,
     ResourceKind, TranslationFieldPatch, TranslationFieldSnapshot, TranslationPatchRequest,
     TranslationResourceLifecycle, TranslationResourceSnapshot, TranslationTargetCapability,
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, TranslationTargetProvider,
-    translation_target_registry,
+    TranslationTargetRegistry, translation_target_registry,
 };
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::MigratorTrait;
@@ -80,7 +81,11 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     )
     .await?;
 
-    let provider = registered_provider(seed_connection.clone(), auth_config.clone());
+    let targets = registered_targets(seed_connection.clone(), auth_config.clone());
+    let provider = targets
+        .get(&OwnerSlug::new(OWNER_SLUG)?, &ResourceKind::new(RESOURCE_KIND)?)
+        .expect("seo/seo_copy provider");
+    let inventory = TranslationInventoryService::new(seed_connection.clone(), targets);
     let descriptor = provider.descriptor();
     assert_eq!(descriptor.owner_slug.as_str(), OWNER_SLUG);
     assert_eq!(descriptor.resource_kind.as_str(), RESOURCE_KIND);
@@ -159,7 +164,17 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         )
         .await?;
     assert_eq!(initial_changes.changes.len(), 1);
-    assert!(initial_changes.next_cursor.is_none());
+    assert!(initial_changes.next_cursor.is_some());
+    let synced = inventory
+        .sync_provider_changes(
+            read_context(tenant_id, "initial-inventory"),
+            OwnerSlug::new(OWNER_SLUG)?,
+            ResourceKind::new(RESOURCE_KIND)?,
+            10,
+        )
+        .await?;
+    assert_eq!(synced.observed_resources, 1);
+    assert_eq!(synced.checkpoint, initial_changes.next_cursor);
     assert_eq!(initial_changes.changes[0].identity, identity);
     assert_eq!(
         initial_changes.changes[0].resource_revision,
@@ -388,9 +403,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         second_window.changes[0].resource_revision,
         winner.resource_revision
     );
+    assert_eq!(second_window.next_cursor, before_noncopy.owner_change_cursor);
     let late_cursor = second_window
         .next_cursor
-        .expect("late write must keep pagination open");
+        .expect("completed window checkpoint");
 
     let terminal_window = provider
         .read_changes(
@@ -410,7 +426,7 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         terminal_window.changes[0].lifecycle,
         TranslationResourceLifecycle::Active
     );
-    assert!(terminal_window.next_cursor.is_none());
+    assert!(terminal_window.next_cursor.is_some());
 
     let pre_delete_progress = provider
         .read_progress(
@@ -439,7 +455,7 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         )
         .await?;
     assert_eq!(deleted.changes.len(), 1);
-    assert!(deleted.next_cursor.is_none());
+    assert!(deleted.next_cursor.is_some());
     assert_eq!(deleted.changes[0].identity, identity);
     assert_eq!(
         deleted.changes[0].lifecycle,
@@ -500,6 +516,82 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         other_target_id.to_string()
     );
 
+    let checkpoint = deleted.next_cursor.expect("deleted SEO cursor");
+    assert_eq!(
+        deleted_progress.owner_change_cursor.as_ref(),
+        Some(&checkpoint)
+    );
+    let drained = provider
+        .read_changes(
+            read_context(tenant_id, "drained"),
+            TranslationTargetChangesRequest {
+                after: Some(checkpoint.clone()),
+                limit: 10,
+            },
+        )
+        .await?;
+    assert!(drained.changes.is_empty());
+    assert!(drained.next_cursor.is_none());
+
+    // Use real SEO source writes so the existing resource/locale triggers also run.
+    let slow_target = Uuid::new_v4();
+    let fast_target = Uuid::new_v4();
+    let slow = first_connection.begin().await?;
+    insert_seo_source(&slow, tenant_id, slow_target, "Slow SEO source").await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let fast = second_connection.begin().await?;
+        insert_seo_source(&fast, tenant_id, fast_target, "Fast SEO source").await?;
+        fast.commit().await?;
+        Ok::<(), Box<dyn Error + Send + Sync>>(())
+    })
+    .await??;
+
+    let first = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-first"),
+            TranslationTargetChangesRequest {
+                after: Some(checkpoint),
+                limit: 1,
+            },
+        )
+        .await?;
+    assert_eq!(first.changes.len(), 1);
+    assert_eq!(
+        first.changes[0].identity.resource_id.as_str(),
+        fast_target.to_string()
+    );
+    slow.commit().await?;
+    let second = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-second"),
+            TranslationTargetChangesRequest {
+                after: Some(first.next_cursor.expect("first SEO commit cursor")),
+                limit: 1,
+            },
+        )
+        .await?;
+    assert_eq!(second.changes.len(), 1);
+    let slow_target = slow_target.to_string();
+    assert_eq!(second.changes[0].identity.resource_id.as_str(), slow_target);
+
+    let legacy = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-legacy-replay"),
+            TranslationTargetChangesRequest {
+                after: Some(OpaqueCursor::new("999")?),
+                limit: 100,
+            },
+        )
+        .await?;
+    assert!(
+        legacy
+            .changes
+            .iter()
+            .any(|change| change.identity.resource_id.as_str() == slow_target)
+    );
+    assert_eq!(legacy.next_cursor, second.next_cursor);
+
+    drop(inventory);
     drop(provider);
     drop(first_provider);
     drop(second_provider);
@@ -513,6 +605,18 @@ fn registered_provider(
     db: DatabaseConnection,
     auth_config: AuthConfig,
 ) -> Arc<dyn TranslationTargetProvider> {
+    registered_targets(db, auth_config)
+        .get(
+            &OwnerSlug::new(OWNER_SLUG).expect("owner slug"),
+            &ResourceKind::new(RESOURCE_KIND).expect("resource kind"),
+        )
+        .expect("seo/seo_copy provider")
+}
+
+fn registered_targets(
+    db: DatabaseConnection,
+    auth_config: AuthConfig,
+) -> Arc<TranslationTargetRegistry> {
     let registry = ModuleRegistry::new()
         .register(ContentModule)
         .register(SeoModule);
@@ -525,13 +629,7 @@ fn registered_provider(
         auth_config,
     )
     .expect("host composition must succeed");
-    let targets = translation_target_registry(&extensions).expect("Translation registry");
-    targets
-        .get(
-            &OwnerSlug::new(OWNER_SLUG).expect("owner slug"),
-            &ResourceKind::new(RESOURCE_KIND).expect("resource kind"),
-        )
-        .expect("seo/seo_copy provider")
+    translation_target_registry(&extensions).expect("Translation registry")
 }
 
 fn patch(
@@ -602,7 +700,10 @@ fn apply_context(tenant_id: Uuid, actor_id: Uuid, suffix: &str, key: &str) -> Po
 fn cursor_seq(cursor: &OpaqueCursor) -> u64 {
     cursor
         .as_str()
-        .parse()
+        .strip_prefix("seo-2:")
+        .and_then(|bounds| bounds.split_once(':'))
+        .filter(|(through, after)| through == after)
+        .and_then(|(_, after)| after.parse().ok())
         .expect("SEO owner change cursor must be a positive sequence")
 }
 
@@ -631,9 +732,20 @@ async fn seed_seo_source(
     target_id: Uuid,
     title: &str,
 ) -> TestResult<Uuid> {
-    let meta_id = Uuid::new_v4();
     let txn = database.begin().await?;
-    txn.execute_raw(Statement::from_sql_and_values(
+    let meta_id = insert_seo_source(&txn, tenant_id, target_id, title).await?;
+    txn.commit().await?;
+    Ok(meta_id)
+}
+
+async fn insert_seo_source(
+    database: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    target_id: Uuid,
+    title: &str,
+) -> TestResult<Uuid> {
+    let meta_id = Uuid::new_v4();
+    database.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "INSERT INTO meta (
             id, tenant_id, target_type, target_id,
@@ -647,7 +759,7 @@ async fn seed_seo_source(
         ],
     ))
     .await?;
-    txn.execute_raw(Statement::from_sql_and_values(
+    database.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
         "INSERT INTO meta_translations (
             id, meta_id, locale, title, description, keywords,
@@ -664,7 +776,6 @@ async fn seed_seo_source(
         ],
     ))
     .await?;
-    txn.commit().await?;
     Ok(meta_id)
 }
 
