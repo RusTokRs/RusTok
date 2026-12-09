@@ -169,24 +169,31 @@ const defaultPromotionPattern =
 const defaultPromotion = functionBody(service, "async fn replace_default_channel(");
 const oldestPromotion = functionBody(service, "async fn promote_oldest_active_channel(");
 const activation = functionBody(service, "pub async fn set_channel_active(");
-const missingDefault = "is_active && !Self::default_channel_exists_for_tenant(&txn, tenant_id)";
+const creation = functionBody(service, "pub async fn create_channel_with_name_locale(");
+const missingDefault = functionBody(service, "async fn claim_missing_default_after_write(");
+for (const [operation, body, firstWrite] of [
+  ["creation", creation, "model.insert(&txn)"],
+  ["reactivation", activation, "active.update(&txn).await?"],
+]) {
+  requireOrder(
+    body, firstWrite, "Self::claim_missing_default_after_write(&txn,",
+    `${operation} checks for a default only after the transactional write`,
+  );
+  requireOrder(
+    body, "Self::claim_missing_default_after_write(&txn,", "self.publish_index_refresh(&txn,",
+    `${operation} publishes the final default state`,
+  );
+}
+requireText(creation, "is_default: Set(false)", "creation must not claim the default before writing");
 requireOrder(
-  activation,
-  "active.update(&txn).await?",
-  missingDefault,
-  "reactivation checks for a default only after the transactional write",
-);
-requireOrder(
-  activation,
-  "promoted.update(&txn)",
-  "self.publish_index_refresh(&txn, tenant_id, channel_id, false)",
-  "the published revision includes the restored default",
+  missingDefault, ".one(txn)", "promoted.is_default = Set(true)",
+  "a missing default is claimed only after checking in the same transaction",
 );
 
 for (const [name, body] of [
   ["replace_default_channel", defaultPromotion],
   ["promote_oldest_active_channel", oldestPromotion],
-  ["set_channel_active", activation],
+  ["claim_missing_default_after_write", missingDefault],
 ]) {
   requirePattern(body, defaultPromotionPattern, `default promotion must map conflicts in ${name}`);
 }

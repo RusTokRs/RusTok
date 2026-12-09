@@ -92,12 +92,14 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
     let b = service.create_channel(create("beta")).await?;
     assert!(indexed(&db, tenant, a.id).await?.is_none());
     assert_eq!(relay.process_pending_once(Some(10)).await?, 2);
-    assert_eq!(indexed(&db, tenant, a.id).await?, Some((1, false)));
+    // Initial default promotion advances alpha's owner revision before the
+    // single create event is appended.
+    assert_eq!(indexed(&db, tenant, a.id).await?, Some((2, false)));
     assert_eq!(indexed(&db, tenant, b.id).await?, Some((1, false)));
 
     service.set_default_channel_for_tenant(tenant, b.id).await?;
     assert_eq!(relay.process_pending_once(Some(10)).await?, 2);
-    assert_eq!(indexed(&db, tenant, a.id).await?, Some((2, false)));
+    assert_eq!(indexed(&db, tenant, a.id).await?, Some((3, false)));
     assert_eq!(indexed(&db, tenant, b.id).await?, Some((2, false)));
 
     // Identical edits and a repeated default command do not advance the owner
@@ -155,12 +157,12 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
 
     service.set_channel_active(tenant, b.id, false).await?;
     assert_eq!(relay.process_pending_once(Some(10)).await?, 2);
-    assert_eq!(indexed(&db, tenant, a.id).await?, Some((3, false)));
+    assert_eq!(indexed(&db, tenant, a.id).await?, Some((4, false)));
     assert_eq!(indexed(&db, tenant, b.id).await?, Some((4, false)));
 
     service.delete_channel(tenant, a.id).await?;
     assert_eq!(relay.process_pending_once(Some(10)).await?, 1);
-    assert_eq!(indexed(&db, tenant, a.id).await?, Some((4, true)));
+    assert_eq!(indexed(&db, tenant, a.id).await?, Some((5, true)));
 
     let refresh = |tenant, channel_id, source_version| {
         ContractEventEnvelope::new(
@@ -176,12 +178,12 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
     // tombstone; neither a stale upsert nor a second mutation is committed.
     let before_retry = inbox_count(&db).await?;
     target.publish_contract(refresh(tenant, a.id, 1)?).await?;
-    assert_eq!(indexed(&db, tenant, a.id).await?, Some((4, true)));
+    assert_eq!(indexed(&db, tenant, a.id).await?, Some((5, true)));
     assert_eq!(inbox_count(&db).await?, before_retry);
     // No acknowledgement for a source that is behind, or for the wrong tenant.
     assert!(
         target
-            .publish_contract(refresh(tenant, a.id, 5)?)
+            .publish_contract(refresh(tenant, a.id, 6)?)
             .await
             .is_err()
     );

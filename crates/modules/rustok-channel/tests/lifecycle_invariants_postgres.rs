@@ -23,14 +23,16 @@
 //!   --test lifecycle_invariants_postgres -- --ignored
 //! ```
 
-use std::{env, error::Error};
+use std::{env, error::Error, time::Duration};
 
 use rustok_channel::{ChannelService, CreateChannelInput};
 use rustok_test_utils::{
     connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
     postgres_database_url, unique_postgres_database_name,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, sea_query::Value};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait, sea_query::Value,
+};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -52,6 +54,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         install_owner_schema(&db).await?;
         verify_initial_channel_provisioning(&db).await?;
         verify_concurrent_reactivation(&db).await?;
+        verify_creation_waiting_on_default_deactivation(&db).await?;
         verify_up_invariants(&db).await?;
         verify_down_restores_the_retired_column(&db).await
     }
@@ -154,6 +157,83 @@ async fn verify_concurrent_reactivation(db: &DatabaseConnection) -> TestResult {
         default.channel.id,
         if left.is_default { left.id } else { right.id }
     );
+    Ok(())
+}
+
+async fn verify_creation_waiting_on_default_deactivation(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "create-during-deactivation").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let old = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("test needs an initial default")?;
+
+    // Hold the final write of deactivating the only active channel open so
+    // normal creation starts while the old default is still visible to readers.
+    let deactivation = db.begin().await?;
+    let pid: i32 = deactivation
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await?
+        .ok_or("missing PostgreSQL backend pid")?
+        .try_get("", "pid")?;
+    deactivation
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE channels SET is_active = FALSE, is_default = FALSE WHERE tenant_id = $1 AND id = $2",
+            [tenant.into(), old.channel.id.into()],
+        ))
+        .await?;
+
+    let commit_when_insert_waits = async move {
+        // Observe the actual lock wait rather than relying on a sleep to make
+        // the insert overlap the deactivation; the disposable DB is isolated.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let waiting: bool = db
+                    .query_one_raw(Statement::from_sql_and_values(
+                        DbBackend::Postgres,
+                        "SELECT EXISTS (SELECT 1 FROM pg_stat_activity \
+                         WHERE datname = current_database() \
+                           AND CAST($1 AS INTEGER) = ANY(pg_blocking_pids(pid))) AS waiting",
+                        [pid.into()],
+                    ))
+                    .await?
+                    .ok_or("missing PostgreSQL lock observation")?
+                    .try_get("", "waiting")?;
+                if waiting {
+                    return Ok::<(), Box<dyn Error>>(());
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .map_err(|_| "channel insert did not wait for the pending deactivation")??;
+        deactivation.commit().await?;
+        Ok::<(), Box<dyn Error>>(())
+    };
+
+    let (created, committed) = tokio::join!(
+        service.create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "replacement".into(),
+            name: "Replacement".into(),
+            settings: None,
+        }),
+        commit_when_insert_waits,
+    );
+    committed?;
+    let created = created?;
+    assert!(created.is_active && created.is_default);
+    let default = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("default was lost")?;
+    assert_eq!(default.channel.id, created.id);
     Ok(())
 }
 

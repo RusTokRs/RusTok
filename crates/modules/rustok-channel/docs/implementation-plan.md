@@ -49,7 +49,8 @@ evidence before it can be called verified:
   values and keeps only view state. The admin DTOs carry no `status` field.
 - **Concurrency outcomes are typed, not `500`.** Every write that can lose a race
   against the 000013 partial unique indexes (default promotion, policy-set
-  activation, create-as-default) maps the unique violation to
+  activation, restoring a missing default after creation or reactivation)
+  maps the unique violation to
   `ChannelError::Conflict`; the REST controller answers `409` and the Commerce
   GraphQL shim answers `CHANNEL_CONCURRENT_CONFLICT` with `retryable: true`.
 - **Owner reads are set-based, including policy sets.** `build_channel_details`

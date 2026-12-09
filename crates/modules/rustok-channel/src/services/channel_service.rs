@@ -361,59 +361,38 @@ impl ChannelService {
         if let Some(locale) = &self.locale {
             check_expected_name_locale(locale, expected_name_locale)?;
         }
-        // The default flag and the slug are both unique per tenant, so the insert
-        // is the conflict test: a pre-flight `SELECT` would still race, and the
-        // database is the only authority that can decide the winner.
         let now = chrono::Utc::now().into();
         let settings =
             normalize_channel_settings(input.settings.unwrap_or_else(|| serde_json::json!({})))?;
+        let model = ChannelActiveModel {
+            id: Set(generate_id()),
+            tenant_id: Set(input.tenant_id),
+            slug: Set(slug.clone()),
+            is_active: Set(true),
+            is_default: Set(false),
+            settings: Set(settings),
+            created_at: Set(now),
+            updated_at: Set(now),
+        };
 
-        for attempt in 0..2 {
-            let is_default = attempt == 0
-                && !Self::default_channel_exists_for_tenant(&self.db, input.tenant_id).await?;
-            let model = ChannelActiveModel {
-                id: Set(generate_id()),
-                tenant_id: Set(input.tenant_id),
-                slug: Set(slug.clone()),
-                is_active: Set(true),
-                is_default: Set(is_default),
-                settings: Set(settings.clone()),
-                created_at: Set(now),
-                updated_at: Set(now),
-            };
-
-            let txn = self.db.begin().await?;
-            match model.insert(&txn).await {
-                Ok(model) => {
-                    let locale = self.write_locale(&txn, model.tenant_id).await?;
-                    check_expected_name_locale(&locale, expected_name_locale)?;
-                    set_channel_name(&txn, model.tenant_id, model.id, &locale, name.clone())
-                        .await?;
-                    self.publish_index_refresh(&txn, model.tenant_id, model.id, false)
-                        .await?;
-                    txn.commit().await?;
-                    return Ok(to_channel_response(model, Some(name)));
-                }
-                Err(error) if is_unique_violation(&error) => {
-                    txn.rollback().await?;
-                    if is_channel_slug_conflict(&error) {
-                        return Err(ChannelError::SlugAlreadyExists(slug));
-                    }
-                    // A concurrent create claimed the tenant default between the
-                    // check and the insert: retry once as a non-default channel.
-                    if is_default {
-                        continue;
-                    }
-                    return Err(ChannelError::Database(error));
-                }
-                Err(error) => return Err(ChannelError::Database(error)),
+        // Choose the default after the insert, not against a snapshot taken
+        // before a concurrent deactivation or deletion can finish.
+        let txn = self.db.begin().await?;
+        let model = model.insert(&txn).await.map_err(|error| {
+            if is_unique_violation(&error) && is_channel_slug_conflict(&error) {
+                ChannelError::SlugAlreadyExists(slug)
+            } else {
+                ChannelError::Database(error)
             }
-        }
-
-        Err(ChannelError::Conflict(
-            "a concurrent channel create claimed the tenant default channel; retry the operation"
-                .to_string(),
-        ))
+        })?;
+        let model = Self::claim_missing_default_after_write(&txn, model).await?;
+        let locale = self.write_locale(&txn, model.tenant_id).await?;
+        check_expected_name_locale(&locale, expected_name_locale)?;
+        set_channel_name(&txn, model.tenant_id, model.id, &locale, name.clone()).await?;
+        self.publish_index_refresh(&txn, model.tenant_id, model.id, false)
+            .await?;
+        txn.commit().await?;
+        Ok(to_channel_response(model, Some(name)))
     }
 
     /// Applies a name/settings patch to an existing channel of the caller's tenant.
@@ -530,18 +509,12 @@ impl ChannelService {
             active.is_default = Set(false);
         }
         active.updated_at = Set(now);
-        let mut updated = active.update(&txn).await?;
-        // Check after the first write: on PostgreSQL the invalidation trigger
-        // has locked the generation row, and SQLite already holds the write lock.
-        // Concurrent reactivations then see the winner's default before trying
-        // to claim it, and we only need to write the row we already hold.
-        if is_active && !Self::default_channel_exists_for_tenant(&txn, tenant_id).await? {
-            let mut promoted: channel::ActiveModel = updated.into();
-            promoted.is_default = Set(true);
-            updated = promoted.update(&txn).await.map_err(|error| {
-                map_unique_violation(error, "promote the tenant default channel")
-            })?;
-        }
+        let updated = active.update(&txn).await?;
+        let updated = if is_active {
+            Self::claim_missing_default_after_write(&txn, updated).await?
+        } else {
+            updated
+        };
         self.publish_index_refresh(&txn, tenant_id, channel_id, false)
             .await?;
         if !is_active && channel.is_default {
@@ -2193,20 +2166,33 @@ impl ChannelService {
             .ok_or(ChannelError::NotFound(channel_id))
     }
 
-    async fn default_channel_exists_for_tenant(
-        db: &impl ConnectionTrait,
-        tenant_id: Uuid,
-    ) -> ChannelResult<bool> {
+    /// Call only after writing the supplied active row in this transaction.
+    /// PostgreSQL's invalidation trigger already holds the generation row;
+    /// SQLite already holds the write lock. Decide after that serialization
+    /// point, and only update the channel row already held by the writer.
+    async fn claim_missing_default_after_write(
+        txn: &DatabaseTransaction,
+        channel: channel::Model,
+    ) -> ChannelResult<channel::Model> {
         let existing = channel::Entity::find()
-            .filter(channel::Column::TenantId.eq(tenant_id))
+            .filter(channel::Column::TenantId.eq(channel.tenant_id))
             .filter(channel::Column::IsActive.eq(true))
             .filter(channel::Column::IsDefault.eq(true))
             .select_only()
             .column(channel::Column::Id)
             .into_tuple::<Uuid>()
-            .one(db)
+            .one(txn)
             .await?;
-        Ok(existing.is_some())
+        if existing.is_some() {
+            return Ok(channel);
+        }
+
+        let mut promoted: channel::ActiveModel = channel.into();
+        promoted.is_default = Set(true);
+        promoted
+            .update(txn)
+            .await
+            .map_err(|error| map_unique_violation(error, "promote the tenant default channel"))
     }
 
     async fn promote_oldest_active_channel(
