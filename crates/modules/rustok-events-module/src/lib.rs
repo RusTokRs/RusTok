@@ -11,6 +11,16 @@ pub mod module;
 mod profile;
 pub use profile::EventDeliveryProfile;
 
+#[cfg(feature = "profile-control")]
+pub mod event_delivery_settings;
+#[cfg(feature = "profile-control")]
+mod profile_control;
+#[cfg(feature = "profile-control")]
+pub use profile_control::{
+    EventDeliverySettingsError, ProfileChange, desired_profile, save_profile,
+    verify_outbox_drain_for_iggy,
+};
+
 pub use module::EventsModule;
 
 #[cfg(feature = "outbox-publisher")]

@@ -260,42 +260,6 @@ async fn verify_empty_journal_stream(broker: &IggyTransport) -> rustok_core::Res
     Ok(())
 }
 
-/// A bound journal can contain committed events that are absent from Outbox.
-/// Starting an Outbox profile after that point requires a reverse cutover.
-pub(crate) async fn iggy_journal_is_bound<'db, C>(db: &'db C) -> Result<bool>
-where
-    C: sea_orm::ConnectionTrait,
-    &'db C: sea_orm_migration::connection::IntoSchemaManagerConnection<'db>,
-{
-    use sea_orm::{DbBackend, Statement};
-
-    if db.get_database_backend() != DbBackend::Postgres
-        || PostgresEventJournal::is_retired(db).await?
-        || !sea_orm_migration::SchemaManager::new(db)
-            .has_table("iggy_journal_checkpoint")
-            .await?
-    {
-        return Ok(false);
-    }
-    Ok(db
-        .query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT 1 FROM iggy_journal_checkpoint WHERE broker_route IS NOT NULL LIMIT 1",
-        ))
-        .await?
-        .is_some())
-}
-
-pub(crate) async fn verify_outbox_drain_for_iggy(db: &sea_orm::DatabaseConnection) -> Result<()> {
-    if sea_orm_migration::SchemaManager::new(db)
-        .has_table("sys_events")
-        .await?
-    {
-        IggyCutover::verify_standalone_drain(db).await?;
-    }
-    Ok(())
-}
-
 pub(crate) fn outbox_relay_config(settings: &RustokSettings) -> RelayConfig {
     let events = &settings.events;
     let retry = &events.relay_retry_policy;
@@ -374,7 +338,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             let owner_receipt_retention =
                 resolve_owner_receipt_retention(ctx, &settings.events.outbox_retention)?;
             if settings.runtime.runs_background_workers() {
-                verify_outbox_drain_for_iggy(ctx.db())
+                rustok_events_module::verify_outbox_drain_for_iggy(ctx.db())
                     .await
                     .map_err(iggy_start_error)?;
             }

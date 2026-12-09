@@ -21,6 +21,19 @@ runtime. Neither starts workers or silently switches an explicit Iggy
 selection to Outbox. The host still admits the configured standalone Iggy
 journal and composes workers; full backend build isolation remains open.
 
+### Profile persistence and cutover
+
+The `profile-control` feature owns the `event_delivery_settings` model,
+`desired_profile`, and `save_profile`. Events selects and executes the required
+preflight and owns the private commit step. It preserves the
+relay-policy/profile/journal/Outbox transaction fences and commits journal
+retirement with the profile singleton, including the operator actor. Host
+composition still supplies connector/journal preflight, consumer-group
+requirements and the retirement proof through lazy host callbacks. Existing migration ownership is
+unchanged. This feature intentionally includes both delivery implementations
+for cross-backend cutover; independent publisher features do not enable it.
+The server model path re-exports the owner entity for existing callers.
+
 ### Optional publisher composition
 
 Select `outbox-publisher` or `iggy-publisher` to compile the corresponding

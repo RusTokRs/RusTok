@@ -16,16 +16,22 @@ workspace = true
 [features]
 outbox-publisher = ["dep:rustok-outbox-storage", "dep:rustok-runtime", "dep:sea-orm"]
 iggy-publisher = ["dep:rustok-iggy", "dep:rustok-runtime", "dep:sea-orm"]
+# Full host profile switching, including the historical cross-backend cutover.
+profile-control = ["outbox-publisher", "iggy-publisher", "dep:rustok-outbox", "dep:chrono", "dep:tracing", "dep:uuid"]
 
 [dependencies]
 async-trait.workspace = true
+chrono = { workspace = true, optional = true }
 rustok-core.workspace = true
 rustok-iggy = { workspace = true, optional = true }
+rustok-outbox = { workspace = true, optional = true, features = ["iggy"] }
 rustok-outbox-storage = { workspace = true, optional = true }
 rustok-runtime = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration.workspace = true
 serde.workspace = true
+tracing = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio.workspace = true
