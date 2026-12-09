@@ -272,7 +272,7 @@ VALUES ('{alt}', '{image}', 'en', 'Card photo');
             PortActor::service("m7-evidence"),
         )?,
     );
-    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let (stop, shutdown) = tokio::sync::oneshot::channel::<()>();
     let server = tokio::spawn(async move {
         Server::builder()
             .add_service(service)
@@ -366,7 +366,7 @@ VALUES ('{alt}', '{image}', 'en', 'Card photo');
         blocked,
         Err(super::storefront_shadow_executor::ProductStorefrontIndexShadowProjectionError::SchemaReadPortUnavailable)
     ));
-    drop(stop);
+    let _ = stop.send(());
     server.await??;
 
     verify_product_card_sql_deadlines(database, &owner, executor).await?;
