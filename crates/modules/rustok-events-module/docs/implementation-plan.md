@@ -32,8 +32,9 @@ evolves in its owning crates.
   Events owns the local SQL delivery target, its error accounting and relay
   runtime configuration/readiness/metrics access. Root events carried in a
   contract envelope use acknowledged delivery, not the memory broadcast path.
-  Server admin/DLQ operations and broker-specific cursor workers still require
-  separate owner-boundary work.
+  Outbox operator listing and audited replay now delegate to the Outbox owner
+  through Events; the server retains route admission, authentication, and HTTP
+  projection. Broker-specific cursor workers still require owner-boundary work.
   Notifications now receives its SQL event source through a shared port;
   Events owns the source entity, page selection, row locking and consumer
   acknowledgement adapter. The host still composes the historical SQL intake

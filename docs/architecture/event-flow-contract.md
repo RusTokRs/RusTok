@@ -56,6 +56,8 @@ See the [adapter implementation plan](../../crates/modules/rustok-events-module/
 - Events selects one delivery profile for the deployment. Domain modules own
   their business facts and publish through the shared transaction boundary.
 - Outbox owns `sys_events`, retry and local delivery state in its profile.
+  The tenant-scoped DLQ listing and audited replay command are also Outbox-owned;
+  the server calls them through Events and supplies live operator authority.
 - Iggy Connector owns broker selection and readiness. The Iggy profile owns
   its broker stream, offsets and the PostgreSQL handoff used before broker
   acceptance. Effect owners retain their durable completion evidence.

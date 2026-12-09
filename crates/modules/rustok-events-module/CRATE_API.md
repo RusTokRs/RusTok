@@ -46,6 +46,13 @@ separate `check_iggy_publisher_readiness` requires a bound route and never
 initializes it. Neither API starts delivery workers or owns connector
 shutdown. `iggy-publisher` exposes these checks without enabling Outbox.
 
+### Outbox operator boundary
+
+The `outbox_dlq` facade under `outbox-worker` exposes only the owner DTOs,
+listing and audited replay command, with the trusted `DlqReplayAuthority` seam.
+The host admits the active route and supplies credential authority; it never
+updates Outbox rows or settles replay receipts directly.
+
 ### SQL intake boundary
 
 `OutboxIntakeSource` is available under `outbox-publisher`. It implements

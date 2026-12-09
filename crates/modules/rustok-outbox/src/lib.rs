@@ -32,6 +32,7 @@
 pub mod admission;
 mod attempts;
 mod checkpoints;
+pub mod dlq;
 #[cfg(feature = "iggy")]
 mod iggy_cutover;
 #[cfg(feature = "iggy")]

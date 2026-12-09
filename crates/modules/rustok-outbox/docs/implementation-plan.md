@@ -1009,7 +1009,7 @@ reinstallation and successful retry; execution evidence remains pending.
 
 ### DLQ replay refusal versus persistence failure (source only)
 
-Under the tenant-scoped source lock, the HTTP replay helper explicitly checks
+Under the tenant-scoped source lock, the Outbox replay helper explicitly checks
 for an unresolved dispatch attempt before its conditional FAILED-to-PENDING
 write. Only confirmed missing, stale-generation or ineligible source evidence
 is a terminal command refusal. The UPDATE retains its eligibility predicates;
@@ -1064,6 +1064,22 @@ No migration or HTTP wire change. SQLite regression source injects otherwise
 legal ACK writes at both mutation boundaries. PostgreSQL fixture regression
 source covers nonempty histories, multiple pages and same-count rewrites.
 Compilation and runtime verification remain pending.
+
+### DLQ owner boundary (2026-12-09; source only)
+
+The HTTP controller delegates listing and replay to the Outbox owner through
+`rustok_events_module::outbox_dlq`. Outbox owns the tenant-qualified query,
+generation fence, source and history readback, command receipt, and append-only
+audit. The host supplies `DlqReplayAuthority`, which binds tenant, actor and
+OAuth client to the live credential, locks the existing authority chain before
+source/receipt locks and rechecks it before settlement. An unavailable or
+denied authority cannot return a retained successful command. REST fields,
+status codes, audit/receipt identity and migrations are unchanged.
+
+Storage regressions (including the opt-in PostgreSQL temporary-table fixture)
+now live in `rustok-outbox/src/dlq/tests.rs`; the server retains the real
+credential-revocation integration regression. Source and regression changes
+are authored but runtime verification is pending.
 
 ### Live operator authority at DLQ replay settlement (source only)
 

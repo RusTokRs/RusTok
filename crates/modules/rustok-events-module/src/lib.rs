@@ -72,6 +72,16 @@ mod outbox_intake;
 #[cfg(feature = "outbox-publisher")]
 pub use outbox_intake::OutboxIntakeSource;
 
+/// Operator API for the Outbox backend; callers admit the active Events
+/// route and provide trusted request authority. No Outbox entity is exposed.
+#[cfg(feature = "outbox-worker")]
+pub mod outbox_dlq {
+    pub use rustok_outbox::dlq::{
+        DlqEvent, DlqFilter, DlqPage, DlqReplayAuthority, DlqReplayRequest,
+        list_failed_events, replay_dlq,
+    };
+}
+
 #[cfg(feature = "outbox-worker")]
 mod outbox_metrics;
 #[cfg(feature = "outbox-worker")]
