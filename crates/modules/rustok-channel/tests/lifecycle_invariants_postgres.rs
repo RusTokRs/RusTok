@@ -26,8 +26,10 @@
 use std::{env, error::Error, time::Duration};
 
 use rustok_channel::{
-    ChannelError, ChannelService, CreateChannelInput, CreateChannelTargetInput,
-    UpdateChannelTargetInput,
+    ChannelError, ChannelResolutionRuleDefinition, ChannelService, CreateChannelInput,
+    CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
+    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, ResolutionAction,
+    ResolutionPredicate, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
 };
 use rustok_test_utils::{
     connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
@@ -62,6 +64,7 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_manual_default_order(&db, true).await?;
         verify_primary_target_write_order(&db).await?;
         verify_target_write_after_parent_delete(&db).await?;
+        verify_policy_rule_write_order(&db).await?;
         verify_up_invariants(&db).await?;
         verify_down_restores_the_retired_column(&db).await
     }
@@ -407,6 +410,139 @@ fn web_target(host: &str, is_primary: bool) -> CreateChannelTargetInput {
         value: host.into(),
         is_primary,
         settings: None,
+    }
+}
+
+async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(db, tenant_id, "rule-write-order").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant_id).await?;
+    let retained = service
+        .get_default_channel(tenant_id)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+    let retired = service
+        .create_channel(CreateChannelInput {
+            tenant_id,
+            slug: "retired".into(),
+            name: "Retired".into(),
+            settings: None,
+        })
+        .await?
+        .id;
+    let set_id = service
+        .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+            tenant_id,
+            slug: "routes".into(),
+            name: "Routes".into(),
+            is_active: true,
+        })
+        .await?
+        .id;
+
+    let create_rule = |channel_id, host: &str, priority| CreateChannelResolutionRuleInput {
+        priority,
+        is_active: true,
+        definition: ChannelResolutionRuleDefinition {
+            predicates: vec![ResolutionPredicate::HostEquals(host.into())],
+            action: ResolutionAction::ResolveToChannel { channel_id },
+        },
+    };
+    let kept_rule = service
+        .create_resolution_rule(set_id, create_rule(retained, "initial.example.test", 70))
+        .await?
+        .id;
+    let dropped_rule = service
+        .create_resolution_rule(set_id, create_rule(retired, "retired.example.test", 80))
+        .await?
+        .id;
+
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_backend_pid() AS pid FROM channel_resolution_policy_rules WHERE id = $1 FOR UPDATE",
+        [kept_rule.into()],
+    )).await?.ok_or("missing policy rule")?.try_get("", "pid")?;
+    let host_editor = service.clone();
+    let host_patch = tokio::spawn(async move {
+        host_editor
+            .update_resolution_rule(
+                set_id,
+                kept_rule,
+                patch_rule(Some("renamed.example.test"), None),
+            )
+            .await
+    });
+    let host_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
+    let locale_editor = service.clone();
+    let locale_patch = tokio::spawn(async move {
+        locale_editor
+            .update_resolution_rule(set_id, kept_rule, patch_rule(None, Some("fr")))
+            .await
+    });
+    wait_for_blocked_backend(db, host_pid, Some("advisory")).await?;
+    gate.commit().await?;
+    host_patch.await??;
+    assert_eq!(
+        locale_patch.await??.definition.predicates,
+        vec![
+            ResolutionPredicate::HostEquals("renamed.example.test".into()),
+            ResolutionPredicate::LocaleEquals("fr".into()),
+        ],
+    );
+
+    // A channel deletion cascades to its rules. Reorder must validate its
+    // submitted permutation after that deletion, without updating survivors.
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid FROM channels WHERE id = $1 FOR UPDATE",
+            [retired.into()],
+        ))
+        .await?
+        .ok_or("missing retiring channel")?
+        .try_get("", "pid")?;
+    let deleter = service.clone();
+    let delete = tokio::spawn(async move { deleter.delete_channel(tenant_id, retired).await });
+    let deleter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
+    let reorderer = service.clone();
+    let reorder = tokio::spawn(async move {
+        reorderer
+            .reorder_resolution_rules(
+                set_id,
+                ReorderChannelResolutionRulesInput {
+                    rule_ids: vec![kept_rule, dropped_rule],
+                },
+            )
+            .await
+    });
+    wait_for_blocked_backend(db, deleter_pid, Some("advisory")).await?;
+    gate.commit().await?;
+    delete.await??;
+    assert!(matches!(
+        reorder.await?,
+        Err(ChannelError::InvalidPolicyOperation(_))
+    ));
+    let rules = service.list_active_resolution_rules(tenant_id).await?;
+    assert_eq!(rules.len(), 1);
+    assert_eq!((rules[0].id, rules[0].priority), (kept_rule, 70));
+    Ok(())
+}
+
+fn patch_rule(host: Option<&str>, locale: Option<&str>) -> UpdateChannelResolutionRuleInput {
+    UpdateChannelResolutionRuleInput {
+        priority: None,
+        is_active: None,
+        action_channel_id: None,
+        host_equals: host.map(str::to_owned),
+        host_suffix: None,
+        oauth_app_id: None,
+        surface: None,
+        locale: locale.map(str::to_owned),
     }
 }
 

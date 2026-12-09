@@ -64,10 +64,15 @@ evidence before it can be called verified:
   repair-before-index order, the clear-before-set order of the default and
   policy-set pointers, the conflict mapping of every racy write, and the absence
   of any reader of the retired `channels.status`.
-- **Lost races answer `404`, never `500`.** `remove_resolution_rule` deletes with
-  one `policy_set_id`-scoped `delete_many()` and reports a zero row count as
-  `NotFound`; `ActiveModel::delete()` (whose `DbErr::RecordNotDeleted` surfaced
-  as a `500`) is no longer used anywhere in the owner.
+- **Rule mutations read and write under shared lifecycle admission.** Create,
+  patch, reorder and remove reuse the tenant fence taken by channel deletion.
+  Partial patches merge into the live definition. Reorder locks all participating
+  rows before the first generation-advancing write, rejects stale membership
+  and builds the response before commit. Remove locks and deletes within the
+  same policy set and still answers `NotFound` if the rule is gone. PostgreSQL
+  regression scenarios cover concurrent partial patches and reorder after a
+  channel cascade; SQLite covers a stale order after the last rule is removed.
+  Runtime execution remains with the maintainer.
 - **Target writes share lifecycle admission.** PostgreSQL takes the tenant
   lifecycle lock before rechecking and locking the channel. Updates lock the
   candidate before demoting the old primary, since demotion also locks the

@@ -271,6 +271,25 @@ requireOrder(
   "promotion locks its candidate before demotion takes the resolution-generation row",
 );
 
+const beginRuleWrite = functionBody(service, "async fn begin_policy_rule_write(");
+requireOrder(
+  beginRuleWrite, "self.begin_lifecycle_tx(tenant_id)", ".one(&txn)",
+  "policy-rule writes recheck the set after taking the shared tenant lifecycle lock",
+);
+for (const [command, readOrWrite] of [
+  ["create_resolution_rule", ".one(&txn)"],
+  ["update_resolution_rule", "Self::load_rule_for_write"],
+  ["reorder_resolution_rules", "Self::lock_rule_selection"],
+  ["remove_resolution_rule", "Self::load_rule_for_write"],
+]) {
+  requireOrder(
+    functionBody(service, `pub async fn ${command}(`), "self.begin_policy_rule_write(policy_set_id)", readOrWrite,
+    `${command} admits the transaction before reading or writing rule state`,
+  );
+}
+const reorderRules = functionBody(service, "pub async fn reorder_resolution_rules(");
+requireOrder(reorderRules, "rules.len() != input.rule_ids.len()", "active.update(&txn)", "reorder validates the live membership before modifying priorities");
+requireOrder(reorderRules, "response.push(", "txn.commit()", "reorder returns the permutation applied by its own transaction");
 const removeRule = functionBody(service, "pub async fn remove_resolution_rule(");
 requireText(removeRule, "delete_many()", "remove_resolution_rule deletes by filter, not by model");
 requireText(removeRule, "Column::PolicySetId.eq(policy_set_id)", "remove_resolution_rule is policy-set scoped");
@@ -438,6 +457,7 @@ requireText(
   "postgres suite must apply the real migrations",
 );
 requireText(postgresTest, "verify_up_invariants(", "postgres suite must assert the up() invariants");
+requireText(postgresTest, "verify_policy_rule_write_order(&db).await?", "postgres suite exercises concurrent rule patches and reorder racing a channel cascade");
 requireText(postgresTest, "verify_primary_target_write_order(&db).await?", "postgres suite exercises target promotion racing another edit");
 requireText(postgresTest, "verify_target_write_after_parent_delete(&db).await?", "postgres suite exercises target admission after a cascading delete");
 requireText(

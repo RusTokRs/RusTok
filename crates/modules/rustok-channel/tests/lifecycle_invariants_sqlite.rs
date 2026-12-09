@@ -22,8 +22,8 @@
 use rustok_channel::{
     ChannelError, ChannelResolutionRuleDefinition, ChannelResponse, ChannelService,
     CreateChannelInput, CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
-    CreateChannelTargetInput, ResolutionAction, ResolutionPredicate, UpdateChannelInput,
-    UpdateChannelTargetInput, migrations,
+    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, ResolutionAction,
+    ResolutionPredicate, UpdateChannelInput, UpdateChannelTargetInput, migrations,
 };
 use rustok_test_utils::setup_test_db;
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
@@ -869,6 +869,19 @@ async fn removing_a_resolution_rule_twice_answers_not_found() {
     assert!(
         matches!(second, Err(ChannelError::NotFound(id)) if id == rule.id),
         "a rule that is already gone must answer NotFound, not a storage error"
+    );
+
+    let stale_reorder = service
+        .reorder_resolution_rules(
+            policy_set.id,
+            ReorderChannelResolutionRulesInput {
+                rule_ids: vec![rule.id],
+            },
+        )
+        .await;
+    assert!(
+        matches!(stale_reorder, Err(ChannelError::InvalidPolicyOperation(_))),
+        "a stale permutation is invalid even when the policy set has no rules left"
     );
 }
 

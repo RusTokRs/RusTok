@@ -261,9 +261,9 @@ impl ChannelService {
             .map_err(|_| DbErr::Custom("SalesChannel Index publication failed".into()).into())
     }
 
-    /// Order default election, parent deletion and target mutations for a tenant
-    /// before taking any row locks. On SQLite reserve the writer before the first
-    /// read instead of trying to upgrade a stale deferred read snapshot.
+    /// Order default election, channel deletion, target and policy-rule writes
+    /// for a tenant before taking any row locks. SQLite reserves the writer
+    /// before the first read instead of upgrading a stale deferred snapshot.
     async fn begin_lifecycle_tx(&self, tenant_id: Uuid) -> ChannelResult<DatabaseTransaction> {
         let txn = self
             .db
@@ -1703,6 +1703,58 @@ impl ChannelService {
         ))
     }
 
+    async fn begin_policy_rule_write(
+        &self,
+        policy_set_id: Uuid,
+    ) -> ChannelResult<(DatabaseTransaction, Uuid)> {
+        let find_set = || channel_resolution_policy_set::Entity::find_by_id(policy_set_id);
+        let tenant_id = find_set()
+            .select_only()
+            .column(channel_resolution_policy_set::Column::TenantId)
+            .into_tuple::<Uuid>()
+            .one(&self.db)
+            .await?
+            .ok_or(ChannelError::NotFound(policy_set_id))?;
+        // Use the same admission as channel deletion, which cascades to its
+        // rules. Neither a patch nor a reorder can race against that cascade
+        // or another owner command between its reads and writes.
+        let txn = self.begin_lifecycle_tx(tenant_id).await?;
+        if find_set()
+            .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
+            .one(&txn)
+            .await?
+            .is_none()
+        {
+            return Err(ChannelError::NotFound(policy_set_id));
+        }
+        Ok((txn, tenant_id))
+    }
+
+    fn lock_rule_selection(
+        txn: &DatabaseTransaction,
+        query: sea_orm::Select<channel_resolution_policy_rule::Entity>,
+    ) -> sea_orm::Select<channel_resolution_policy_rule::Entity> {
+        if txn.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            // INVARIANT: SQLite transaction uses BEGIN IMMEDIATE.
+            query
+        }
+    }
+
+    async fn load_rule_for_write(
+        txn: &DatabaseTransaction,
+        policy_set_id: Uuid,
+        rule_id: Uuid,
+    ) -> ChannelResult<channel_resolution_policy_rule::Model> {
+        let query = channel_resolution_policy_rule::Entity::find_by_id(rule_id)
+            .filter(channel_resolution_policy_rule::Column::PolicySetId.eq(policy_set_id));
+        Self::lock_rule_selection(txn, query)
+            .one(txn)
+            .await?
+            .ok_or(ChannelError::NotFound(rule_id))
+    }
+
     #[instrument(skip(self, input), fields(policy_set_id = %policy_set_id, priority = input.priority))]
     pub async fn create_resolution_rule(
         &self,
@@ -1712,21 +1764,18 @@ impl ChannelService {
         if policy_set_id.is_nil() {
             return Err(ChannelError::NotFound(policy_set_id));
         }
-        let policy_set = channel_resolution_policy_set::Entity::find_by_id(policy_set_id)
-            .one(&self.db)
-            .await?
-            .ok_or(ChannelError::NotFound(policy_set_id))?;
+        let (txn, tenant_id) = self.begin_policy_rule_write(policy_set_id).await?;
         let definition = input.definition.validated()?;
         let action_channel_id = definition.action_channel_id();
         let action_channel = channel::Entity::find_by_id(action_channel_id)
-            .one(&self.db)
+            .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(action_channel_id))?;
 
-        if action_channel.tenant_id != policy_set.tenant_id {
+        if action_channel.tenant_id != tenant_id {
             return Err(ChannelError::InvalidPolicyDefinition(format!(
                 "policy action channel '{action_channel_id}' does not belong to tenant '{}'",
-                policy_set.tenant_id
+                tenant_id
             )));
         }
 
@@ -1741,10 +1790,12 @@ impl ChannelService {
             created_at: Set(now),
             updated_at: Set(now),
         }
-        .insert(&self.db)
+        .insert(&txn)
         .await?;
 
-        to_channel_resolution_rule_response(model)
+        let response = to_channel_resolution_rule_response(model)?;
+        txn.commit().await?;
+        Ok(response)
     }
 
     #[instrument(skip(self, input), fields(policy_set_id = %policy_set_id, rule_id = %rule_id))]
@@ -1773,17 +1824,8 @@ impl ChannelService {
             ));
         }
 
-        let policy_set = channel_resolution_policy_set::Entity::find_by_id(policy_set_id)
-            .one(&self.db)
-            .await?
-            .ok_or(ChannelError::NotFound(policy_set_id))?;
-        let rule = channel_resolution_policy_rule::Entity::find_by_id(rule_id)
-            .one(&self.db)
-            .await?
-            .ok_or(ChannelError::NotFound(rule_id))?;
-        if rule.policy_set_id != policy_set_id {
-            return Err(ChannelError::NotFound(rule_id));
-        }
+        let (txn, tenant_id) = self.begin_policy_rule_write(policy_set_id).await?;
+        let rule = Self::load_rule_for_write(&txn, policy_set_id, rule_id).await?;
 
         let mut next_definition =
             serde_json::from_value::<ChannelResolutionRuleDefinition>(rule.definition.clone())?
@@ -1838,13 +1880,13 @@ impl ChannelService {
                     ));
                 }
                 let action_channel = channel::Entity::find_by_id(channel_id)
-                    .one(&self.db)
+                    .one(&txn)
                     .await?
                     .ok_or(ChannelError::NotFound(channel_id))?;
-                if action_channel.tenant_id != policy_set.tenant_id {
+                if action_channel.tenant_id != tenant_id {
                     return Err(ChannelError::InvalidPolicyDefinition(format!(
                         "policy action channel '{channel_id}' does not belong to tenant '{}'",
-                        policy_set.tenant_id
+                        tenant_id
                     )));
                 }
                 next_definition.action = ResolutionAction::ResolveToChannel { channel_id };
@@ -1926,7 +1968,9 @@ impl ChannelService {
         }
         active.updated_at = Set(now);
 
-        to_channel_resolution_rule_response(active.update(&self.db).await?)
+        let response = to_channel_resolution_rule_response(active.update(&txn).await?)?;
+        txn.commit().await?;
+        Ok(response)
     }
 
     #[instrument(skip(self, input), fields(policy_set_id = %policy_set_id))]
@@ -1951,17 +1995,14 @@ impl ChannelService {
             }
         }
 
-        let rules = channel_resolution_policy_rule::Entity::find()
+        let (txn, _) = self.begin_policy_rule_write(policy_set_id).await?;
+        let query = channel_resolution_policy_rule::Entity::find()
             .filter(channel_resolution_policy_rule::Column::PolicySetId.eq(policy_set_id))
-            .order_by_asc(channel_resolution_policy_rule::Column::Priority)
-            .order_by_asc(channel_resolution_policy_rule::Column::CreatedAt)
-            .order_by_asc(channel_resolution_policy_rule::Column::Id)
-            .all(&self.db)
-            .await?;
-        if rules.is_empty() {
-            return Err(ChannelError::NotFound(policy_set_id));
-        }
-
+            .order_by_asc(channel_resolution_policy_rule::Column::Id);
+        // Lock the whole permutation before the first UPDATE can take the
+        // resolution-generation row. Keep validation and the response inside
+        // the transaction that applies the order.
+        let rules = Self::lock_rule_selection(&txn, query).all(&txn).await?;
         if rules.len() != input.rule_ids.len() {
             return Err(ChannelError::InvalidPolicyOperation(format!(
                 "rule_ids length ({}) does not match policy-set rule count ({})",
@@ -1970,61 +2011,39 @@ impl ChannelService {
             )));
         }
 
-        let existing_ids = rules
-            .iter()
-            .map(|rule| rule.id)
-            .collect::<std::collections::HashSet<_>>();
-        let mut seen = std::collections::HashSet::new();
-        for rule_id in &input.rule_ids {
-            if !existing_ids.contains(rule_id) {
-                return Err(ChannelError::InvalidPolicyOperation(format!(
-                    "rule '{rule_id}' does not belong to policy set '{policy_set_id}'"
-                )));
-            }
-            if !seen.insert(*rule_id) {
-                return Err(ChannelError::InvalidPolicyOperation(format!(
-                    "rule '{rule_id}' is duplicated in reorder payload"
-                )));
-            }
+        let mut rules_by_id = rules
+            .into_iter()
+            .map(|rule| (rule.id, rule))
+            .collect::<HashMap<_, _>>();
+        let mut ordered = Vec::with_capacity(input.rule_ids.len());
+        let mut priority = 0i32;
+        for rule_id in input.rule_ids {
+            let rule = rules_by_id.remove(&rule_id).ok_or_else(|| {
+                ChannelError::InvalidPolicyOperation(format!(
+                    "rule '{rule_id}' is duplicated or does not belong to policy set '{policy_set_id}'"
+                ))
+            })?;
+            priority = priority.checked_add(10).ok_or_else(|| {
+                ChannelError::InvalidPolicyOperation("too many rules to assign priorities".into())
+            })?;
+            ordered.push((rule, priority));
         }
 
         let now = chrono::Utc::now().into();
-        let mut order_by_id = std::collections::HashMap::with_capacity(input.rule_ids.len());
-        for (index, rule_id) in input.rule_ids.iter().enumerate() {
-            order_by_id.insert(*rule_id, index as i32);
-        }
-
-        let txn = self.db.begin().await?;
-        for rule in rules {
-            let Some(position) = order_by_id.get(&rule.id).copied() else {
-                return Err(ChannelError::InvalidPolicyOperation(format!(
-                    "rule '{}' is missing from reorder payload",
-                    rule.id
-                )));
+        let mut response = Vec::with_capacity(ordered.len());
+        for (rule, priority) in ordered {
+            let rule = if rule.priority == priority {
+                rule
+            } else {
+                let mut active = ChannelResolutionPolicyRuleActiveModel::from(rule);
+                active.priority = Set(priority);
+                active.updated_at = Set(now);
+                active.update(&txn).await?
             };
-
-            let new_priority = (position + 1) * 10;
-            if rule.priority == new_priority {
-                continue;
-            }
-
-            let mut active: channel_resolution_policy_rule::ActiveModel = rule.into();
-            active.priority = Set(new_priority);
-            active.updated_at = Set(now);
-            active.update(&txn).await?;
+            response.push(to_channel_resolution_rule_response(rule)?);
         }
         txn.commit().await?;
-
-        channel_resolution_policy_rule::Entity::find()
-            .filter(channel_resolution_policy_rule::Column::PolicySetId.eq(policy_set_id))
-            .order_by_asc(channel_resolution_policy_rule::Column::Priority)
-            .order_by_asc(channel_resolution_policy_rule::Column::CreatedAt)
-            .order_by_asc(channel_resolution_policy_rule::Column::Id)
-            .all(&self.db)
-            .await?
-            .into_iter()
-            .map(to_channel_resolution_rule_response)
-            .collect()
+        Ok(response)
     }
 
     #[instrument(skip(self), fields(policy_set_id = %policy_set_id))]
@@ -2149,30 +2168,22 @@ impl ChannelService {
         if rule_id.is_nil() {
             return Err(ChannelError::NotFound(rule_id));
         }
-        let rule = channel_resolution_policy_rule::Entity::find_by_id(rule_id)
-            .one(&self.db)
-            .await?
-            .ok_or(ChannelError::NotFound(rule_id))?;
-        if rule.policy_set_id != policy_set_id {
-            return Err(ChannelError::NotFound(rule_id));
-        }
+        let (txn, _) = self.begin_policy_rule_write(policy_set_id).await?;
+        let rule = Self::load_rule_for_write(&txn, policy_set_id, rule_id).await?;
 
         let response = to_channel_resolution_rule_response(rule)?;
 
-        // The delete is scoped by the policy set as well as the rule id, and a
-        // zero row count means a concurrent writer removed the rule between the
-        // read and this statement. `ActiveModel::delete()` reported that race as
-        // `DbErr::RecordNotDeleted`, which surfaced as a `500`; a lost race is a
-        // `404`, the same answer as a rule that never existed.
+        // Scope deletion to the validated parent, just like the locked read.
         let deleted = channel_resolution_policy_rule::Entity::delete_many()
             .filter(channel_resolution_policy_rule::Column::Id.eq(rule_id))
             .filter(channel_resolution_policy_rule::Column::PolicySetId.eq(policy_set_id))
-            .exec(&self.db)
+            .exec(&txn)
             .await?;
         if deleted.rows_affected == 0 {
             return Err(ChannelError::NotFound(rule_id));
         }
 
+        txn.commit().await?;
         Ok(response)
     }
 

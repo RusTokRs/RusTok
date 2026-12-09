@@ -197,6 +197,13 @@ only when the exact host equals the suffix or is its subdomain on a label
 boundary. A partial update preserves the relative order of existing predicate
 kinds; new kinds are appended.
 
+The owner applies partial rule patches to the latest committed definition.
+Rule creation, edits, removal and reorder share transaction admission with
+channel deletion, which can remove rules through a cascade. Reorder validates
+the submitted order against the current rule IDs and returns the priorities
+it applied. If membership changed, the stale order is rejected without changing
+priorities.
+
 ## Entry points
 
 - `ChannelModule`
