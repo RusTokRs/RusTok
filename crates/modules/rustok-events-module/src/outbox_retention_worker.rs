@@ -2,12 +2,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rustok_core::{Error, Result};
-use rustok_outbox::{OutboxPruneReport, OutboxRetention, idempotency};
+#[cfg(feature = "outbox-worker")]
+use rustok_outbox::OutboxRetention;
+use rustok_outbox_storage::idempotency;
 use sea_orm::DatabaseConnection;
 use tokio::task::JoinHandle;
 
 use rustok_runtime::may_admit_next_worker_operation;
 
+#[cfg(feature = "outbox-worker")]
 static OUTBOX_RETENTION_FAILURE_TOTAL: AtomicU64 = AtomicU64::new(0);
 static OWNER_RECEIPT_RETENTION_FAILURE_TOTAL: AtomicU64 = AtomicU64::new(0);
 const OUTBOX_RETENTION_FAILURE_RETRY_DELAY: Duration = Duration::from_secs(60);
@@ -38,6 +41,7 @@ pub struct OutboxRetentionSupervisorMetricsSnapshot {
     pub failure_total: u64,
 }
 
+#[cfg(feature = "outbox-worker")]
 pub fn outbox_retention_supervisor_metrics_snapshot() -> OutboxRetentionSupervisorMetricsSnapshot {
     OutboxRetentionSupervisorMetricsSnapshot {
         failure_total: OUTBOX_RETENTION_FAILURE_TOTAL.load(Ordering::Relaxed),
@@ -50,6 +54,7 @@ pub fn owner_receipt_retention_failure_total() -> u64 {
 
 /// Runtime shape of the retention worker: how often to prune and the bounded
 /// window/batch the owner applies.
+#[cfg(feature = "outbox-worker")]
 #[derive(Clone)]
 pub struct OutboxRetentionRuntimeConfig {
     pub interval: Duration,
@@ -65,15 +70,33 @@ pub struct OwnerReceiptRetentionRuntimeConfig {
     pub batch_size: u64,
 }
 
+#[derive(Default)]
+struct RetentionReport {
+    pruned: u64,
+    pruned_failed: u64,
+    pruned_receipts: u64,
+    batch_exhausted: bool,
+}
+
 enum RetentionTarget {
+    #[cfg(feature = "outbox-worker")]
     Outbox(OutboxRetention),
     OwnerReceipts(OwnerReceiptRetentionRuntimeConfig),
 }
 
 impl RetentionTarget {
-    async fn prune_once(&self) -> Result<OutboxPruneReport> {
+    async fn prune_once(&self) -> Result<RetentionReport> {
         let config = match self {
-            Self::Outbox(retention) => return retention.prune_once().await,
+            #[cfg(feature = "outbox-worker")]
+            Self::Outbox(retention) => {
+                let report = retention.prune_once().await?;
+                return Ok(RetentionReport {
+                    pruned: report.pruned,
+                    pruned_failed: report.pruned_failed,
+                    pruned_receipts: report.pruned_receipts,
+                    batch_exhausted: report.batch_exhausted,
+                });
+            }
             Self::OwnerReceipts(config) => config,
         };
         let pruned_receipts = match config.window {
@@ -89,7 +112,7 @@ impl RetentionTarget {
                 0
             }
         };
-        Ok(OutboxPruneReport {
+        Ok(RetentionReport {
             pruned_receipts,
             batch_exhausted: pruned_receipts >= config.batch_size,
             ..Default::default()
@@ -97,6 +120,7 @@ impl RetentionTarget {
     }
 }
 
+#[cfg(feature = "outbox-worker")]
 pub fn spawn_outbox_retention_worker(
     config: OutboxRetentionRuntimeConfig,
     stop_rx: tokio::sync::watch::Receiver<bool>,
@@ -211,7 +235,7 @@ async fn supervise_retention(
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "outbox-worker"))]
 mod tests {
     use super::{
         OutboxRetentionRuntimeConfig, outbox_retention_supervisor_metrics_snapshot,
@@ -335,5 +359,34 @@ mod tests {
             .await
             .expect("zero-interval retention worker must exit immediately")
             .expect("worker task should exit cleanly");
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::*;
+    use sea_orm::Database;
+    use sea_orm_migration::SchemaManager;
+
+    #[tokio::test]
+    async fn receipt_retention_works_without_the_event_queue_schema() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let schema = SchemaManager::new(&db);
+        rustok_outbox_storage::migration::prepare_owner_operation_receipt_schema(&schema)
+            .await
+            .unwrap();
+        assert!(!schema.has_table("sys_events").await.unwrap());
+        let target = RetentionTarget::OwnerReceipts(OwnerReceiptRetentionRuntimeConfig {
+            db: db.clone(),
+            interval: Duration::from_secs(60),
+            window: Some(chrono::Duration::days(90)),
+            batch_size: 10,
+        });
+        let report = target.prune_once().await.unwrap();
+        assert_eq!(report.pruned_receipts, 0);
+        assert!(!report.batch_exhausted);
+        assert!(!schema.has_table("sys_events").await.unwrap());
+        // The shared receipt policy remains authoritative after a sweep.
+        assert!(idempotency::verify_receipt_retention_policy(&db, None).await.is_err());
     }
 }

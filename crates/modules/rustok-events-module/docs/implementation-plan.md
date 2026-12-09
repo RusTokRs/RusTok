@@ -27,6 +27,9 @@ evolves in its owning crates.
   migrations of its own. Iggy publisher and module delivery supervisors,
   Outbox relay, Outbox and owner receipt retention workers now live in Events.
   `outbox-worker` and `iggy-worker` expose the independent worker implementations;
+  both reuse `receipt-retention`, which uses existing owner receipt storage
+  and clock fences without linking the full SQL relay for Iggy. The shared
+  storage dependency and existing receipt schema names remain intentional.
   `profile-control` enables both plus historical cross-backend cutover.
   `profile-read` exposes persisted profile lookup without either backend. The host registers their handles, supplies the stop
   watch and joins them before connector shutdown. Shared stop admission

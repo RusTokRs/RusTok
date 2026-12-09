@@ -50,7 +50,9 @@ shutdown. `iggy-publisher` exposes these checks without enabling Outbox.
 
 `iggy-worker` enables standalone Iggy journal publisher supervision and
 per-topic module delivery without Outbox. `outbox-worker` enables SQL relay,
-Outbox retention and owner-operation receipt retention without Iggy.
+Outbox retention without Iggy. Both worker features enable shared
+`receipt-retention`, which uses the existing receipt persistence library
+without requiring the full SQL relay crate or a broker.
 `profile-control` enables both worker features and the historical
 Outbox-to-Iggy route. The host supplies
 concrete configuration, decorated listeners and a stop watch, then owns
@@ -67,11 +69,14 @@ The independent feature graph and its tests are not yet build-verified.
 ### SQL delivery policy
 
 `RelayRetryPolicy`, `DlqSettings` and `OutboxRetentionSettings` are owned by
-Events under `outbox-worker`. The host's existing settings paths re-export
+Events under `receipt-retention`. SQL-specific resolution requires
+`outbox-worker`. The host's existing settings paths re-export
 these types without changing their serialized field names or defaults.
 Events resolves the relay execution configuration and validates bounded
 retention separately for SQL delivery and for owner-operation receipts in
 standalone Iggy. Receipt retention remains independent of event-row retention.
+The shared storage crate is still linked for receipt persistence and its clock
+fences; this does not install or prune `sys_events` on an Iggy-only database.
 
 ### Delivery runtime composition
 

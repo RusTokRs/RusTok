@@ -3,13 +3,15 @@
 use std::time::Duration;
 
 use rustok_core::{Error, Result};
-use rustok_outbox::{MAX_OUTBOX_RETENTION_BATCH_SIZE, RelayConfig};
+#[cfg(feature = "outbox-worker")]
+use rustok_outbox::RelayConfig;
+use rustok_outbox_storage::MAX_RETENTION_BATCH_SIZE as MAX_OUTBOX_RETENTION_BATCH_SIZE;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 
-use crate::outbox_retention_worker::{
-    OutboxRetentionRuntimeConfig, OwnerReceiptRetentionRuntimeConfig,
-};
+#[cfg(feature = "outbox-worker")]
+use crate::outbox_retention_worker::OutboxRetentionRuntimeConfig;
+use crate::outbox_retention_worker::OwnerReceiptRetentionRuntimeConfig;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RelayRetryPolicy {
@@ -117,7 +119,7 @@ fn default_outbox_retention_days() -> u64 {
 }
 
 fn default_outbox_retention_batch_size() -> u64 {
-    rustok_outbox::DEFAULT_OUTBOX_RETENTION_BATCH_SIZE
+    rustok_outbox_storage::DEFAULT_RETENTION_BATCH_SIZE
 }
 
 fn default_outbox_retention_interval_seconds() -> u64 {
@@ -140,6 +142,7 @@ fn default_outbox_receipt_retention_days() -> u64 {
 const MAX_OUTBOX_RETENTION_DAYS: u64 = 3_650;
 const MAX_OUTBOX_RETENTION_INTERVAL_SECONDS: u64 = 86_400;
 /// Convert the selected Events retry/DLQ policy into an admitted relay configuration.
+#[cfg(feature = "outbox-worker")]
 pub fn resolve_outbox_relay_config(
     batch_size: u64,
     max_concurrency: usize,
@@ -168,6 +171,7 @@ pub fn resolve_outbox_relay_config(
 ///
 /// Returns `None` when retention is disabled: the outbox then keeps every
 /// delivered row and readiness does not report a missing retention worker.
+#[cfg(feature = "outbox-worker")]
 pub fn resolve_outbox_retention(
     db: &DatabaseConnection,
     settings: &OutboxRetentionSettings,
@@ -242,6 +246,7 @@ pub fn resolve_owner_receipt_retention(
 mod tests {
     use super::*;
 
+    #[cfg(feature = "outbox-worker")]
     #[test]
     fn outbox_retention_batch_limit_matches_storage_contract() {
         let db = DatabaseConnection::default();
@@ -261,6 +266,7 @@ mod tests {
         )));
     }
 
+    #[cfg(feature = "outbox-worker")]
     #[test]
     fn outbox_retention_rejects_intervals_that_can_disable_pruning() {
         let db = DatabaseConnection::default();
@@ -282,6 +288,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "outbox-worker")]
     #[test]
     fn relay_policy_keeps_settlement_time_and_respects_dlq_selection() {
         let retry = RelayRetryPolicy::default();
@@ -308,6 +315,7 @@ mod tests {
             .expect("valid receipt policy")
             .expect("enabled");
         assert!(receipts.window.is_none());
+        #[cfg(feature = "outbox-worker")]
         assert!(resolve_outbox_retention(&db, &settings).is_err());
     }
 }

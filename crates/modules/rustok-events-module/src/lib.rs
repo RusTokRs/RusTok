@@ -41,19 +41,18 @@ pub use iggy_module_delivery_worker::journal_module_delivery;
 pub mod outbox_relay_worker;
 #[cfg(feature = "outbox-worker")]
 pub use outbox_relay_worker::local_outbox_relay;
-#[cfg(feature = "outbox-worker")]
+#[cfg(feature = "receipt-retention")]
 pub mod outbox_retention_worker;
 #[cfg(feature = "profile-control")]
 mod event_runtime;
 #[cfg(feature = "profile-control")]
 pub use event_runtime::{EventRuntime, legacy_iggy_relay};
-#[cfg(feature = "outbox-worker")]
+#[cfg(feature = "receipt-retention")]
 mod outbox_settings;
+#[cfg(feature = "receipt-retention")]
+pub use outbox_settings::{DlqSettings, OutboxRetentionSettings, RelayRetryPolicy, resolve_owner_receipt_retention};
 #[cfg(feature = "outbox-worker")]
-pub use outbox_settings::{
-    DlqSettings, OutboxRetentionSettings, RelayRetryPolicy, resolve_outbox_relay_config,
-    resolve_outbox_retention, resolve_owner_receipt_retention,
-};
+pub use outbox_settings::{resolve_outbox_relay_config, resolve_outbox_retention};
 
 #[cfg(feature = "outbox-publisher")]
 mod observation;

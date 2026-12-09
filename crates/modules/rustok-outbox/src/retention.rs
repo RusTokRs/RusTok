@@ -14,7 +14,7 @@ use crate::entity::SysEventStatus;
 ///
 /// Retention deletes delivered rows in bounded batches so a large backlog is
 /// trimmed over several runs instead of holding one long write transaction.
-pub const DEFAULT_OUTBOX_RETENTION_BATCH_SIZE: u64 = 500;
+pub use rustok_outbox_storage::DEFAULT_RETENTION_BATCH_SIZE as DEFAULT_OUTBOX_RETENTION_BATCH_SIZE;
 
 /// Retention window and batch size of the delivered-event pruner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
