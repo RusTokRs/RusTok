@@ -35,7 +35,10 @@ Authorization header. Each POST requires a stable `Idempotency-Key`.
    `account_code`, `direction` (`debit` or `credit`), positive integer
    `amount_minor` and `currency_code`. Storno uses `POST /journal/{id}/reverse`
    with optional `reason`.
-4. With `accounting:read`, inspect a recorded entry at `GET /journal/{id}`.
+4. With `accounting:read`, find a recorded entry at `GET /journal` by
+   `transaction_number` or source `document_id`. Use the returned `id`
+   to inspect its postings at `GET /journal/{id}` or configure its
+   [Flex annotations](../CRATE_API.md#document-custom-fields).
    Use `GET /trial-balance?currency_code=USD` for all posted debit and credit
    turnovers. For a monthly report, add `from=2026-11-01T00:00:00Z` and
    `until=2026-12-01T00:00:00Z`. The report shows the opening balance, period

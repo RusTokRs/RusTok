@@ -453,6 +453,90 @@ async fn trial_balance_reports_opening_and_turnover_for_an_exact_period() {
     verify_period_balance(&service, tenant).await;
 }
 
+async fn verify_journal_search(service: &AccountingJournalService, tenant: Uuid, other: Uuid) {
+    provision_chart(service, tenant).await;
+    let source = Uuid::new_v4();
+    let mut ids = Vec::new();
+    for (number, document_id) in [
+        ("search-one", source),
+        ("search-two", source),
+        ("other", Uuid::new_v4()),
+    ] {
+        let mut input = journal();
+        input.transaction_number = Some(number.into());
+        input.document_id = Some(document_id);
+        input.posted_at = chrono::DateTime::from_timestamp(1_767_225_600, 0);
+        ids.push(
+            service
+                .post_transaction(context(tenant, number), input)
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    let page = service
+        .list_transactions(
+            context(tenant, "search"),
+            JournalListQuery {
+                document_id: Some(source),
+                limit: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.entries.len(), 1);
+    let first = page.entries[0].id;
+    assert_eq!(page.next_before_id, Some(first));
+    let second = service
+        .list_transactions(
+            context(tenant, "search"),
+            JournalListQuery {
+                document_id: Some(source),
+                before_id: Some(first),
+                limit: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.entries.len(), 1);
+    assert_eq!(second.next_before_id, None);
+    assert_eq!(
+        BTreeSet::from([first, second.entries[0].id]),
+        BTreeSet::from([ids[0], ids[1]])
+    );
+    let by_number = service
+        .list_transactions(
+            context(tenant, "search"),
+            JournalListQuery {
+                transaction_number: Some("search-two".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(by_number.entries[0].id, ids[1]);
+    let foreign = service
+        .list_transactions(
+            context(other, "search"),
+            JournalListQuery {
+                document_id: Some(source),
+                before_id: Some(first),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(foreign.entries.is_empty());
+}
+
+#[tokio::test]
+async fn journal_search_pages_tied_dates_and_keeps_source_identity() {
+    let (_, tenant, other, service) = setup().await;
+    verify_journal_search(&service, tenant, other).await;
+}
+
 #[tokio::test]
 async fn retained_history_rejects_sqlite_replace_and_reuses_rolled_back_numbers() {
     let (db, tenant, _, service) = setup().await;
@@ -553,6 +637,7 @@ async fn postgres_replays_concurrent_posts_and_retains_storno() {
             .all(|line| line.closing_balance_minor == 0)
     );
     verify_period_balance(&service, other).await;
+    verify_journal_search(&service, other, tenant).await;
     assert!(
         db.execute_unprepared("TRUNCATE accounting_journal_postings")
             .await

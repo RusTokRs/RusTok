@@ -223,6 +223,30 @@ pub struct JournalTransactionResponse {
     pub postings: Vec<JournalPostingResponse>,
 }
 
+#[derive(Debug, Serialize, ToSchema)]
+pub struct JournalSummary {
+    pub id: Uuid,
+    pub transaction_number: String,
+    pub document_type: String,
+    pub document_id: Option<Uuid>,
+    pub posted_at: DateTime<Utc>,
+    pub is_storno: bool,
+}
+
+#[derive(Debug, Default, Deserialize, ToSchema)]
+pub struct JournalListQuery {
+    pub transaction_number: Option<String>,
+    pub document_id: Option<Uuid>,
+    pub before_id: Option<Uuid>,
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct JournalPage {
+    pub entries: Vec<JournalSummary>,
+    pub next_before_id: Option<Uuid>,
+}
+
 impl JournalTransactionResponse {
     /// Creates a reverse storno transaction input from this transaction response.
     /// Inverts all posting directions (Debit <-> Credit) while preserving amounts, currencies, and subcontos.

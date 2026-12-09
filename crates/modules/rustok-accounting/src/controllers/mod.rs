@@ -18,8 +18,8 @@ use uuid::Uuid;
 
 use crate::{
     AccountResponse, AccountingBalanceReadPort, AccountingJournalPort, AccountingJournalService,
-    CreateAccountInput, JournalTransactionResponse, PostJournalTransactionInput, PostingRule,
-    TrialBalanceQuery, TrialBalanceResponse,
+    CreateAccountInput, JournalListQuery, JournalPage, JournalTransactionResponse,
+    PostJournalTransactionInput, PostingRule, TrialBalanceQuery, TrialBalanceResponse,
 };
 
 const MAX_REQUEST_BYTES: usize = 1024 * 1024;
@@ -36,7 +36,10 @@ pub fn axum_router(runtime: &HostRuntimeContext) -> Result<Router, Infallible> {
     Ok(Router::new()
         .route("/api/accounting/accounts", post(create_account))
         .route("/api/accounting/posting-rules", post(create_rule))
-        .route("/api/accounting/journal", post(post_journal))
+        .route(
+            "/api/accounting/journal",
+            get(list_journal).post(post_journal),
+        )
         .route("/api/accounting/journal/{id}", get(read_journal))
         .route(
             "/api/accounting/journal/{id}/reverse",
@@ -204,6 +207,20 @@ async fn read_journal(
     state
         .service
         .read_transaction(context, id)
+        .await
+        .map(Json)
+        .map_err(port_error)
+}
+
+async fn list_journal(
+    State(state): State<AccountingState>,
+    operator: OperatorContext,
+    Query(query): Query<JournalListQuery>,
+) -> HttpResult<Json<JournalPage>> {
+    let context = state.admit(operator, Permission::ACCOUNTING_READ).await?;
+    state
+        .service
+        .list_transactions(context, query)
         .await
         .map(Json)
         .map_err(port_error)

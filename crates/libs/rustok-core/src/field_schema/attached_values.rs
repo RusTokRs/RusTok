@@ -287,9 +287,22 @@ fn prepare_write(
 
     let payload_map = object_map(payload.as_ref());
     let (shared_patch, localized_patch) = split_by_locale(payload_map, &localized_keys);
-    let (mut shared_values, _) =
+    let (mut shared_values, legacy_localized) =
         split_by_locale(object_map(Some(&existing_metadata)), &localized_keys);
     let mut localized_values = object_map(Some(&existing_localized));
+
+    // A definition can change storage scope. Keep its previous value when
+    // writing the exact locale, giving the existing target value precedence.
+    for (key, value) in &localized_values {
+        if !localized_keys.contains(key) {
+            shared_values
+                .entry(key.clone())
+                .or_insert_with(|| value.clone());
+        }
+    }
+    for (key, value) in legacy_localized {
+        localized_values.entry(key).or_insert(value);
+    }
 
     merge_patch(&mut shared_values, shared_patch);
     merge_patch(&mut localized_values, localized_patch);
@@ -454,7 +467,7 @@ mod tests {
     }
 
     #[test]
-    fn reads_and_updates_do_not_promote_values_from_another_storage_scope() {
+    fn reads_do_not_project_values_from_another_storage_scope() {
         let schema =
             CustomFieldsSchema::new(vec![definition("nickname", false), definition("bio", true)]);
         let metadata = json!({"bio": "old inline copy", "source": "order"});
@@ -467,16 +480,5 @@ mod tests {
                 .expect("resolve"),
             Some(json!({"source": "order"}))
         );
-
-        let write = prepare_attached_values_update_from_values(
-            schema,
-            "de",
-            &metadata,
-            json!(stored["de"]),
-            None,
-        )
-        .expect("prepare exact locale");
-        assert_eq!(write.metadata, Some(json!({})));
-        assert_eq!(write.localized_values, Some(json!({})));
     }
 }

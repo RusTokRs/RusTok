@@ -10,14 +10,15 @@
 
 The embedded journal supports configurable postings, storno, exact replay and
 bounded trial-balance reads with period, opening and closing balances, and
-dimension filters. Operator routes can provision a chart and rules,
-record and inspect a journal, reverse a posting and request trial balance.
+dimension filters. Operator routes can provision a chart and rules, record,
+find and inspect a journal, reverse a posting and request trial balance.
 
 ## Release and Data Rollback Readiness
 
 - Rollback unit: Component.
-- Native migrations: `m20261209_000010_create_accounting_journal` and
-  `m20261209_000011_create_accounting_document_fields`.
+- Native migrations: `m20261209_000010_create_accounting_journal`,
+  `m20261209_000011_create_accounting_document_fields`, and
+  `m20261209_000012_index_accounting_journal`.
 - Supported migration policy: additive pre-activation.
 - Recovery invariants: restore chart, rules, journal, posting lines, sequence
   and request receipts together with the separate document annotations.

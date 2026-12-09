@@ -12,9 +12,9 @@ use uuid::Uuid;
 
 use crate::{
     AccountResponse, AccountingError, AccountingJournalPort, AccountingResult, CreateAccountInput,
-    JournalPostingItem, JournalPostingResponse, JournalTransactionResponse,
-    PostJournalTransactionInput, PostingDirection, PostingRule, PostingRuleRequest,
-    domain::MAX_TRANSACTION_LINES,
+    JournalListQuery, JournalPage, JournalPostingItem, JournalPostingResponse, JournalSummary,
+    JournalTransactionResponse, PostJournalTransactionInput, PostingDirection, PostingRule,
+    PostingRuleRequest, domain::MAX_TRANSACTION_LINES,
 };
 
 use super::storage::{
@@ -30,6 +30,82 @@ pub struct AccountingJournalService {
 impl AccountingJournalService {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
+    }
+
+    /// List immutable journal headers by posting time and journal ID.
+    pub async fn list_transactions(
+        &self,
+        context: PortContext,
+        query: JournalListQuery,
+    ) -> Result<JournalPage, PortError> {
+        let tenant_id = admit(&context, false)?;
+        let limit = query.limit.unwrap_or(50);
+        let number = query.transaction_number.as_deref().map(str::trim);
+        if !(1..=100).contains(&limit)
+            || number.is_some_and(|number| number.is_empty() || number.len() > 64)
+            || query.document_id.is_some_and(|id| id.is_nil())
+            || query.before_id.is_some_and(|id| id.is_nil())
+        {
+            return Err(
+                AccountingError::Validation("Invalid journal search parameters".into()).into(),
+            );
+        }
+        with_deadline(&context, async {
+            let mut sql = "SELECT j.id, j.transaction_number, j.document_type, j.document_id,
+                                  j.posted_at, j.reverses_id
+                           FROM accounting_journal_transactions j WHERE j.tenant_id = $1"
+                .to_owned();
+            let mut parameters: Vec<Value> = vec![tenant_id.into()];
+            for (column, value) in [
+                ("j.transaction_number", number.map(Value::from)),
+                ("j.document_id", query.document_id.map(Value::from)),
+            ] {
+                if let Some(value) = value {
+                    parameters.push(value);
+                    sql.push_str(&format!(" AND {column} = ${}", parameters.len()));
+                }
+            }
+            if let Some(before) = query.before_id {
+                parameters.push(before.into());
+                sql.push_str(&format!(
+                    " AND (j.posted_at, j.id) < (
+                        SELECT c.posted_at, c.id FROM accounting_journal_transactions c
+                        WHERE c.tenant_id = $1 AND c.id = ${}
+                    )",
+                    parameters.len()
+                ));
+            }
+            parameters.push((i64::from(limit) + 1).into());
+            sql.push_str(&format!(
+                " ORDER BY j.posted_at DESC, j.id DESC LIMIT ${}",
+                parameters.len()
+            ));
+            let rows = self
+                .db
+                .query_all_raw(statement(&self.db, &sql, parameters))
+                .await?;
+            let has_more = rows.len() > limit as usize;
+            let entries: Vec<JournalSummary> = rows
+                .into_iter()
+                .take(limit as usize)
+                .map(|row| {
+                    Ok(JournalSummary {
+                        id: row.try_get_by("id")?,
+                        transaction_number: row.try_get_by("transaction_number")?,
+                        document_type: row.try_get_by("document_type")?,
+                        document_id: row.try_get_by("document_id")?,
+                        posted_at: row.try_get_by("posted_at")?,
+                        is_storno: row.try_get_by::<Option<Uuid>, _>("reverses_id")?.is_some(),
+                    })
+                })
+                .collect::<AccountingResult<_>>()?;
+            let next_before_id = entries.last().filter(|_| has_more).map(|entry| entry.id);
+            Ok(JournalPage {
+                entries,
+                next_before_id,
+            })
+        })
+        .await
     }
 
     /// Create a tenant account or replay an equal natural identity.

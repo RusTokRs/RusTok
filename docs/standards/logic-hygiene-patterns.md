@@ -1169,6 +1169,21 @@ See the [static lifecycle projection](../../crates/modules/rustok-modules/src/li
 - **Verification:** Unit source tests cover gap, changed/unchanged
   reconciliation, unrelated tenant policies and malformed keys; unrun.
 
+### P-FLEX-LOCALE-STORAGE-SCOPE — Keep authoring in the exact storage scope
+
+- **Category:** Localized owner data. **Logic dimensions:** Preconditions, state transitions and side effects.
+- **Failure mode:** The shared Flex resolver displayed historical inline metadata as localized copy. The Accounting mutation also applied display fallback to its response after writing an empty target locale. A caller could receive one locale's value while editing another.
+- **Owner contract:** Resolve display fallback from eligible persisted locale rows. Base authoring and its response on the exact locale. A write that reconciles a field's previous storage scope preserves the already-authored target value and applies the explicit patch last.
+
+```rust
+let localized = values.localized.get(&locale).cloned().unwrap_or_default();
+let prepared = prepare_attached_values_update_from_values(
+    schema, &locale, &Value::Object(values.shared), Value::Object(localized), payload,
+)?;
+```
+
+Find scope crossings with `rg -n 'prepare_attached_values_update_from_values|resolve_attached_payload_from_values' crates`. Check the merge input and mutation readback separately from the display query.
+
 ### P-LOCALE-GENERATION-TRANSITION-RACE — serialize effects with checkpoints
 
 - **Category:** Concurrent cache invalidation, durable generation offsets,

@@ -33,9 +33,9 @@ pub use domain::{
     validate_transaction_balance,
 };
 pub use dto::{
-    AccountResponse, CreateAccountInput, JournalPostingItem, JournalPostingResponse,
-    JournalTransactionResponse, PostJournalTransactionInput, TrialBalanceLine, TrialBalanceQuery,
-    TrialBalanceResponse,
+    AccountResponse, CreateAccountInput, JournalListQuery, JournalPage, JournalPostingItem,
+    JournalPostingResponse, JournalSummary, JournalTransactionResponse,
+    PostJournalTransactionInput, TrialBalanceLine, TrialBalanceQuery, TrialBalanceResponse,
 };
 pub use error::{AccountingError, AccountingResult};
 pub use events::{

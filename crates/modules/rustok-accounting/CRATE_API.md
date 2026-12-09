@@ -26,6 +26,8 @@ provided and applies the chart's dimension requirements.
 - `AccountingJournalPort::{post_transaction,post_storno_reversal}`
 - `AccountingBalanceReadPort::{read_trial_balance,read_account_balance}`
 - `AccountingJournalService::{create_account,create_posting_rule,post_document,read_transaction}`
+- `AccountingJournalService::list_transactions` returns tenant-scoped journal
+  headers ordered by posting time and journal ID, both descending.
 - `PostingRuleRequest`, `PostingRuleAmount`, `PostingRule`
 - `CreateAccountInput`, `PostJournalTransactionInput`, `JournalPostingItem`,
   `JournalTransactionResponse`, `TrialBalanceQuery`, `TrialBalanceResponse`
@@ -75,6 +77,15 @@ It publishes no external event.
 `PortError` distinguishes unauthorized access, validation errors, missing
 records, conflicting requests, database unavailability, deadlines and
 integrity failures. Database internals stay in the owner boundary.
+
+## Journal search
+
+`GET /api/accounting/journal` requires `accounting:read`. It accepts exact
+`transaction_number` and `document_id` filters. Supply a page size with
+`limit` (1–100, default 50). Reuse the same filters and pass the previous
+response's `next_before_id` as `before_id` to fetch the next page. A null
+cursor marks the end. Use an entry's `id` to read its postings from
+`GET /api/accounting/journal/{id}` or to address its Flex fields.
 
 ## Document custom fields
 

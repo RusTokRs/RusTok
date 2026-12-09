@@ -139,7 +139,7 @@ async fn chart_creation_requires_operator_permission_enabled_module_and_replay_k
             StatusCode::BAD_REQUEST,
         ),
         (
-            enabled,
+            enabled.clone(),
             Permission::ACCOUNTING_MANAGE,
             AuthPrincipalKind::DirectUser,
             Some("create"),
@@ -151,5 +151,29 @@ async fn chart_creation_requires_operator_permission_enabled_module_and_replay_k
             .await
             .unwrap();
         assert_eq!(response.status(), expected);
+    }
+
+    for (permission, limit, expected) in [
+        (Permission::FLEX_ENTRIES_READ, 1, StatusCode::FORBIDDEN),
+        (Permission::ACCOUNTING_READ, 0, StatusCode::BAD_REQUEST),
+        (Permission::ACCOUNTING_READ, 1, StatusCode::OK),
+    ] {
+        let mut request = account_request(tenant, permission, AuthPrincipalKind::DirectUser, None);
+        *request.method_mut() = axum::http::Method::GET;
+        *request.uri_mut() = format!("/api/accounting/journal?limit={limit}")
+            .parse()
+            .unwrap();
+        let response = enabled.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), expected);
+        if expected == StatusCode::OK {
+            let bytes = axum::body::to_bytes(response.into_body(), 1024)
+                .await
+                .unwrap();
+            let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(
+                json,
+                serde_json::json!({"entries": [], "next_before_id": null})
+            );
+        }
     }
 }
