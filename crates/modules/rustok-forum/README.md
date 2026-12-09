@@ -226,6 +226,11 @@ Both merge and reply-range move append above the persisted destination
 Previously vacated positions must not be reused because read-state high-water
 marks and cursors refer to allocated positions. Both paths reject an inconsistent
 watermark or an allocation that cannot reserve its successor before mutating replies.
+New merges check redirect capacity under the tenant merge lock before
+mutating owner rows: adding an edge must not extend any incoming source chain
+past the canonical reader's shared hop limit. A deep destination alone is not a
+reason to reject independent fan-in, and existing receipt replay is unchanged.
+Both SQL dialects fence reverse traversal at the reader's limit.
 Regressions are authored, not executed.
 
 See the canonical settings contract in

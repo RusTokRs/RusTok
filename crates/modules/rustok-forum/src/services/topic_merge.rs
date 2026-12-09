@@ -32,6 +32,7 @@ use super::projection_invalidation::{
 };
 use super::rbac::enforce_scope;
 use super::topic_audience::load_policy_for_topic_with_port;
+use super::topic_canonical_resolution::ensure_merge_redirect_capacity_in;
 use super::topic_merge_follow_up_reconciliation::reconcile_topic_merge_follow_up_relations_in_tx;
 use super::topic_route::ForumTopicRouteService;
 use super::user_stats::UserStatsService;
@@ -239,6 +240,7 @@ impl ForumTopicMergeService {
             ));
         }
         source.status.validate_transition(&TopicStatus::Archived)?;
+        ensure_merge_redirect_capacity_in(&txn, tenant_id, source.id, target.id).await?;
         let source_category_id = source.category_id;
         let target_category_id = target.category_id;
         let source_author_id = source.author_id;
