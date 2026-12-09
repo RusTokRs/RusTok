@@ -28,7 +28,7 @@ pub use profile_read::{EventDeliverySettingsError, desired_profile};
 mod profile_control;
 #[cfg(feature = "profile-control")]
 pub use profile_control::{
-    ProfileChange, save_profile, prepare_iggy_retirement, verify_outbox_drain_for_iggy,
+    ProfileChange, save_profile, prepare_iggy_retirement,
 };
 
 pub use module::EventsModule;
@@ -37,6 +37,8 @@ pub use module::EventsModule;
 pub mod iggy_module_delivery_worker;
 #[cfg(feature = "iggy-worker")]
 pub use iggy_module_delivery_worker::journal_module_delivery;
+#[cfg(feature = "iggy-worker")]
+pub use journal_settings::verify_outbox_drain_for_iggy;
 #[cfg(feature = "outbox-worker")]
 pub mod outbox_relay_worker;
 #[cfg(feature = "outbox-worker")]

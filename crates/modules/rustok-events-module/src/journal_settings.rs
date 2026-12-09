@@ -45,6 +45,19 @@ pub fn journal_transport(
     )?))
 }
 
+/// Admit standalone journal delivery only after any existing SQL queue has
+/// settled. A fresh journal installation need not create that queue at all.
+#[cfg(feature = "iggy-worker")]
+pub async fn verify_outbox_drain_for_iggy(db: &sea_orm::DatabaseConnection) -> rustok_core::Result<()> {
+    if sea_orm_migration::SchemaManager::new(db)
+        .has_table("sys_events")
+        .await?
+    {
+        rustok_outbox_storage::drain::verify_standalone_drain(db).await?;
+    }
+    Ok(())
+}
+
 /// Resolve the configured PostgreSQL replication connection without exposing
 /// credentials in validation errors.
 #[cfg(feature = "iggy-publisher")]
@@ -209,6 +222,32 @@ mod tests {
         assert!(iggy_journal_replication(&settings).is_err());
         settings.tls_ca_file = None;
         assert!(iggy_journal_replication(&settings).is_ok());
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn standalone_iggy_drain_admission_checks_existing_queue_without_relay() {
+        use rustok_core::events::EventTransport;
+        use rustok_outbox_storage::{OutboxTransport, SysEventsMigration};
+        use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
+
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        verify_outbox_drain_for_iggy(&db).await.unwrap();
+        SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        verify_outbox_drain_for_iggy(&db).await.unwrap();
+
+        let event = rustok_core::events::EventEnvelope::new(
+            rustok_core::generate_id(),
+            None,
+            rustok_events::DomainEvent::UserLoggedIn {
+                user_id: rustok_core::generate_id(),
+            },
+        );
+        let id = event.id;
+        OutboxTransport::new(db.clone()).publish(event).await.unwrap();
+        let error = verify_outbox_drain_for_iggy(&db).await.unwrap_err();
+        assert!(error.to_string().contains(&id.to_string()));
+        assert!(error.to_string().contains("pending status"));
     }
 
     #[tokio::test]

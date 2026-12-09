@@ -97,7 +97,12 @@ orchestrates preparation, shutdown fencing and publication of the runtime.
 `local_outbox_relay` and `verify_local_outbox_resume` with `outbox-worker`.
 The local resume check shares the storage-level consumer-obligation query
 with the historical Iggy cutover implementation; an Outbox-only worker can
-reject outstanding obligations on another route without linking Iggy. Historical `legacy_iggy_relay`
+reject outstanding obligations on another route without linking Iggy.
+Conversely, `verify_outbox_drain_for_iggy` is available under `iggy-worker`
+without linking the full SQL relay. It accepts a fresh database without an
+Outbox queue, or verifies its actual drain using the shared storage-level
+transaction fences, dispatch-attempt and consumer-acknowledgement predicates.
+Existing reverse-cutover and retention paths reuse those predicates. Historical `legacy_iggy_relay`
 requires `profile-control`, which also provides profile switching. The
 current server still uses that combined feature.
 

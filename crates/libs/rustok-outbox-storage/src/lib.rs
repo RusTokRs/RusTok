@@ -7,6 +7,7 @@ pub const MAX_RETENTION_BATCH_SIZE: u64 = 10_000;
 pub const DEFAULT_RETENTION_BATCH_SIZE: u64 = 500;
 
 pub mod consumers;
+pub mod drain;
 pub mod entity;
 pub mod idempotency;
 pub mod migration;

@@ -16,6 +16,7 @@ use crate::{EventDeliveryProfile, IggyJournalSettings};
 use crate::event_delivery_settings::{self, Entity};
 
 use crate::profile_read::{SINGLETON_ID, EventDeliverySettingsError, desired_profile};
+use crate::verify_outbox_drain_for_iggy;
 
 /// Host-provided values for one requested profile change.
 pub struct ProfileChange {
@@ -207,16 +208,6 @@ where
         ))
         .await?
         .is_some())
-}
-
-pub async fn verify_outbox_drain_for_iggy(db: &sea_orm::DatabaseConnection) -> rustok_core::Result<()> {
-    if sea_orm_migration::SchemaManager::new(db)
-        .has_table("sys_events")
-        .await?
-    {
-        IggyCutover::verify_standalone_drain(db).await?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

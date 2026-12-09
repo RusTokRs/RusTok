@@ -5,16 +5,15 @@ use rustok_events::event_schemas;
 use rustok_iggy::{IggyCutoverBoundary, producer::event_topic};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, ExprTrait, IsolationLevel, QueryFilter, QuerySelect, Set, Statement,
+    EntityTrait, ExprTrait, QueryFilter, Set, Statement,
     TransactionTrait,
 };
 use uuid::Uuid;
 
-use crate::retention::{
-    no_open_dispatch_attempt_predicate, required_consumers_acknowledged_predicate,
-};
-use crate::{IggyBrokerDelivery, entity};
+use crate::IggyBrokerDelivery;
 
+#[cfg(test)]
+use sea_orm::IsolationLevel;
 #[cfg(test)]
 mod tests;
 
@@ -152,99 +151,14 @@ impl<'a> IggyCutover<'a> {
         rustok_outbox_storage::OutboxConsumer::verify_local_resume(db).await
     }
 
-    /// Checks whether the existing Outbox can stop delivering. The caller owns
-    /// cross-process quiescence before and after this read-only preflight.
+    /// Checks whether the existing Outbox can stop delivering.
     pub async fn verify_standalone_drain(db: &DatabaseConnection) -> Result<()> {
-        let backend = db.get_database_backend();
-        let txn = match backend {
-            DatabaseBackend::Postgres => {
-                db.begin_with_config(Some(IsolationLevel::ReadCommitted), None)
-                    .await?
-            }
-            DatabaseBackend::Sqlite => db.begin().await?,
-            _ => {
-                return Err(Error::Validation(
-                    "unsupported Outbox drain database".into(),
-                ));
-            }
-        };
-        Self::verify_standalone_drain_in_tx(&txn).await?;
-        txn.commit().await?;
-        Ok(())
+        rustok_outbox_storage::drain::verify_standalone_drain(db).await
     }
 
-    /// Rechecks the drain at the caller's commit boundary. On PostgreSQL, use
-    /// READ COMMITTED and hold this transaction through the profile change.
+    /// Rechecks the drain under the caller's commit-time fences.
     pub async fn verify_standalone_drain_in_tx(txn: &DatabaseTransaction) -> Result<()> {
-        let backend = txn.get_database_backend();
-        match backend {
-            DatabaseBackend::Postgres => {
-                txn.execute_unprepared(
-                    "LOCK TABLE sys_event_consumers, sys_events, outbox_delivery_checkpoints,
-                                outbox_dispatch_attempts, sys_event_consumer_receipts,
-                                outbox_consumer_positions IN SHARE MODE NOWAIT",
-                )
-                .await?;
-                txn.execute_unprepared(
-                    "LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT",
-                )
-                .await?;
-            }
-            DatabaseBackend::Sqlite => {}
-            _ => {
-                return Err(Error::Validation(
-                    "unsupported Outbox drain database".into(),
-                ));
-            }
-        }
-
-        // A fresh, unrouted pending row may remain when changing the relay
-        // target, but it would be stranded when the relay itself stops.
-        let unresolved = txn
-            .query_one_raw(Statement::from_string(
-                backend,
-                "SELECT id, status FROM sys_events WHERE status IN ('pending', 'failed') LIMIT 1",
-            ))
-            .await?;
-        if let Some(row) = unresolved {
-            let id = row.try_get::<Uuid>("", "id")?;
-            let status = row.try_get::<String>("", "status")?;
-            return Err(Error::Validation(format!(
-                "Outbox drain blocked by event {id} in {status} status"
-            )));
-        }
-
-        let unsettled = txn
-            .query_one_raw(Statement::from_string(
-                backend,
-                "SELECT outbox_event_id FROM outbox_consumer_positions LIMIT 1",
-            ))
-            .await?;
-        if let Some(row) = unsettled {
-            let id = row.try_get::<Uuid>("", "outbox_event_id")?;
-            return Err(Error::Validation(format!(
-                "Outbox drain blocked by unsettled Iggy cursor for event {id}"
-            )));
-        }
-
-        let now = rustok_outbox_storage::database_now(txn).await?;
-        let blocked = entity::Entity::find()
-            .select_only()
-            .column(entity::Column::Id)
-            .filter(
-                no_open_dispatch_attempt_predicate()
-                    .not()
-                    .or(required_consumers_acknowledged_predicate(backend, now).not()),
-            )
-            .into_tuple::<Uuid>()
-            .one(txn)
-            .await?;
-        if let Some(id) = blocked {
-            return Err(Error::Validation(format!(
-                "Outbox drain blocked by an open dispatch attempt or missing required consumer acknowledgement for event {id}"
-            )));
-        }
-        Ok(())
+        rustok_outbox_storage::drain::verify_standalone_drain_in_tx(txn).await
     }
 
     /// Saves the reviewed broker boundaries after verifying the Outbox drain.
