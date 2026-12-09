@@ -7,10 +7,9 @@ use crate::error::{Error, Result};
 use async_trait::async_trait;
 use rustok_cache::CacheService;
 #[cfg(test)]
-use rustok_core::events::ContractEventWriteOnceError;
+use rustok_core::events::{ContractEventWriteOnceError, EventBus};
 use rustok_core::events::{
-    EventBus, EventEnvelope, EventTransport, MemoryTransport, ReliabilityLevel,
-    TransactionalEventBus,
+    EventEnvelope, EventTransport, MemoryTransport, ReliabilityLevel, TransactionalEventBus,
 };
 use rustok_events::ContractEventEnvelope;
 #[cfg(test)]

@@ -17,17 +17,15 @@ const paths = {
   owner: "crates/modules/rustok-forum/src/services/topic_route_tombstone_visibility.rs",
   model: "crates/modules/rustok-forum/storefront/src/model.rs",
   graphqlAdapter:
-    "crates/modules/rustok-forum/storefront/src/transport/topic_route_graphql_adapter.rs",
+    "crates/modules/rustok-forum/storefront/src/transport/graphql_adapter.rs",
   nativeAdapter:
-    "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter_topic_route.rs",
-  nativeSharedAdapter:
     "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs",
   host: "apps/storefront/src/forum_topic_route.rs",
   hostLib: "apps/storefront/src/lib.rs",
   contract:
     "crates/modules/rustok-forum/contracts/forum-topic-route-authorized-gone-transport.json",
   test: "crates/modules/rustok-forum/tests/topic_route_authorized_gone_transport_contract.rs",
-  docs: "crates/modules/rustok-forum/docs/forum-24k-topic-route-authorized-gone.md",
+  docs: "crates/modules/rustok-forum/docs/README.md",
 };
 
 function read(relativePath) {
@@ -69,8 +67,8 @@ for (const marker of [
   "ForumTopicRouteTombstoneVisibilityService::new(db.clone())",
   ".can_disclose_public_gone(",
   "public_channel_slug(ctx).as_deref()",
-  "let channel_enabled = forum_channel_enabled(ctx).await?;",
-  "if !channel_enabled",
+  "validate_forum_read_context(",
+  "if !forum_channel_enabled(ctx).await?",
 ]) {
   requireText(source.graphql, marker, paths.graphql);
 }
@@ -110,11 +108,12 @@ for (const marker of [
   "request.channel_slug.as_deref()",
   "StorefrontForumTopicRouteDisposition::Gone",
   "(StorefrontForumTopicRouteDisposition::Gone, None)",
-  "forum_channel_enabled(&runtime_ctx, tenant.id, &request).await?",
+  "validate_forum_read_context(",
+  "super::native_server_adapter::forum_channel_enabled(&runtime_ctx, tenant.id, &request)",
 ]) {
   requireText(source.nativeAdapter, marker, paths.nativeAdapter);
 }
-requireText(source.nativeSharedAdapter, ".is_module_enabled_for_tenant(tenant_id, channel_id, \"forum\")", paths.nativeSharedAdapter);
+requireText(source.nativeAdapter, ".is_module_enabled_for_tenant(tenant_id, channel_id, \"forum\")", paths.nativeAdapter);
 for (const marker of [
   "ForumTopicHostAction::Gone",
   "StatusCode::GONE",
@@ -131,9 +130,15 @@ for (const marker of [
   requireText(source.hostLib, marker, paths.hostLib);
 }
 
+const nativeRouteStart = source.nativeAdapter.indexOf("async fn storefront_topic_route_native(");
+const nativeRouteEnd = source.nativeAdapter.indexOf("fn map_native_topic_route_resolution(", nativeRouteStart);
+if (nativeRouteStart < 0 || nativeRouteEnd < nativeRouteStart) {
+  failures.push("native topic route owner region missing");
+}
+const nativeRoute = source.nativeAdapter.slice(nativeRouteStart, nativeRouteEnd);
 for (const [label, content] of [
   [paths.graphql, source.graphql],
-  [paths.nativeAdapter, source.nativeAdapter],
+  [paths.nativeAdapter, nativeRoute],
   [paths.host, source.host],
 ]) {
   for (const marker of [
@@ -160,11 +165,10 @@ for (const marker of [
 }
 
 for (const marker of [
-  "legacy",
-  "forumStorefrontTopicRouteDecision",
-  "private HTTP `410 Gone`",
+  "FORUM-24K",
+  "private no-store `410 Gone`",
+  "restoration invalidates current disclosure",
   "Authentication never broadens",
-  "No tests, verifiers, formatting, Cargo commands",
 ]) {
   requireText(source.docs, marker, paths.docs);
 }
@@ -172,6 +176,7 @@ for (const marker of [
   "legacy_field_changed",
   "decision_field_additive",
   "gone_requires_deletion_time_public_snapshot",
+  "gone_requires_latest_generation_of_currently_deleted_topic",
   "authenticated_requests_do_not_broaden_public_snapshot",
   "authorized_gone_status",
   "malformed_shapes_fail_closed",
@@ -195,6 +200,9 @@ if (contract) {
   }
   if (contract.graphql?.decision_field_additive !== true) {
     failures.push(`${paths.contract}: decision field must be additive`);
+  }
+  if (contract.authorization?.gone_requires_latest_generation_of_currently_deleted_topic !== true) {
+    failures.push(`${paths.contract}: gone disclosure requires the latest active deletion generation`);
   }
   if (contract.authorization?.authenticated_requests_do_not_broaden_public_snapshot !== true) {
     failures.push(`${paths.contract}: authentication must not broaden tombstone disclosure`);

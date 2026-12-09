@@ -33,6 +33,8 @@
   "resolution": {
     "deleted_topic_is_excluded_from_current_routes": true,
     "old_route_resolves_to_gone": true,
+    "gone_requires_no_live_canonical_target": true,
+    "restoration_or_later_merge": "resolve_current_canonical_identity",
     "canonical_target": null,
     "authorization_before_disclosure_required": true
   },

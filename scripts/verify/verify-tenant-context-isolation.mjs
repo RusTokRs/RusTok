@@ -71,14 +71,14 @@ requireText(channelResolution, 'pub struct RequestFacts {', 'rustok-channel Requ
 requireText(channelResolution, 'pub tenant_id: Uuid,', 'RequestFacts mandatory tenant_id');
 requireText(channelResolution, 'if facts.tenant_id.is_nil() {', 'channel resolution rejects nil tenant');
 const channelOwner = read('crates/modules/rustok-channel/src/services/channel_service.rs');
-requirePattern(channelOwner, /pub async fn ensure_channel_for_tenant\([\s\S]*?channel::Entity::find_by_id\(channel_id\)\s*\.filter\(channel::Column::TenantId.eq\(tenant_id\)\)/, 'Channel owner scopes the base ID read by tenant');
-requirePattern(channelOwner, /ChannelLookupSelector::Id\(id\)[\s\S]*?ensure_channel_for_tenant\(tenant_id, id\)[\s\S]*?ChannelError::NotFound\(_\)\) => None/, 'foreign IDs are treated as missing before detail hydration');
-requirePattern(channelOwner, /Some\(model\) if !include_inactive && !model\.is_active => Ok\(ChannelLookup::Inactive\)[\s\S]*?self\.build_channel_detail\(model\)/, 'inactive lookup short-circuits before detail hydration');
+requirePattern(channelOwner, /async fn ensure_channel_for_tenant_on\([\s\S]*?channel::Entity::find_by_id\(channel_id\)\s*\.filter\(channel::Column::TenantId.eq\(tenant_id\)\)/, 'Channel owner scopes the base ID read by tenant');
+requirePattern(channelOwner, /ChannelLookupSelector::Id\(id\)[\s\S]*?ensure_channel_for_tenant_on\(db, tenant_id, id\)[\s\S]*?ChannelError::NotFound\(_\)\) => None/, 'foreign IDs are treated as missing before detail hydration');
+requirePattern(channelOwner, /Some\(model\) if !include_inactive && !model\.is_active => Ok\(ChannelLookup::Inactive\)[\s\S]*?self\.build_channel_detail\(db, model\)/, 'inactive lookup short-circuits before detail hydration');
 const channelReadPort = read('crates/modules/rustok-channel/src/ports.rs');
 requirePattern(channelReadPort, /\.lookup_channel_detail\(\s*tenant_id,\s*ChannelLookupSelector::Id\(channel_id\),\s*request.include_inactive/, 'Channel read port scopes ID lookup before loading detail');
-requirePattern(channelResolution, /\.lookup_channel_detail\(\s*facts\.tenant_id,\s*ChannelLookupSelector::Slug\(slug\),\s*false/, 'channel slug lookup tenant scoped');
-requirePattern(channelResolution, /\.lookup_channel_detail\(\s*facts\.tenant_id,\s*ChannelLookupSelector::Id\(channel_id\),\s*false/, 'channel ID lookup tenant scoped');
-requirePattern(channelResolution, /\.lookup_channel_detail\(\s*facts\.tenant_id,\s*ChannelLookupSelector::Id\(rule\.action_channel_id\),\s*false/, 'policy result lookup tenant scoped');
+requirePattern(channelResolution, /\.lookup_channel_detail_on\(\s*db,\s*facts\.tenant_id,\s*ChannelLookupSelector::Slug\(slug\),\s*false/, 'channel slug lookup tenant scoped');
+requirePattern(channelResolution, /\.lookup_channel_detail_on\(\s*db,\s*facts\.tenant_id,\s*ChannelLookupSelector::Id\(channel_id\),\s*false/, 'channel ID lookup tenant scoped');
+requirePattern(channelResolution, /\.lookup_channel_detail_on\(\s*db,\s*facts\.tenant_id,\s*ChannelLookupSelector::Id\(rule\.action_channel_id\),\s*false/, 'policy result lookup tenant scoped');
 
 requireText(commentsService, 'if let Some(parent_comment_id) = input.parent_comment_id {', 'parent comment check');
 requirePattern(commentsService, /\.find_comment_in_tx\(txn,\s*tenant_id,\s*parent_comment_id,\s*true\)/, 'parent comment lookup tenant scoped');

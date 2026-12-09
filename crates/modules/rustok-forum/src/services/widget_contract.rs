@@ -622,10 +622,11 @@ fn reply_stream_catalog_item() -> ForumWidgetCatalogItem {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use uuid::Uuid;
 
     use super::{
         FORUM_WIDGET_TYPE_REPLY_STREAM, FORUM_WIDGET_TYPE_TOPIC_DETAIL,
-        FORUM_WIDGET_TYPE_TOPIC_LIST, ForumWidgetContractService,
+        FORUM_WIDGET_TYPE_TOPIC_LIST, ForumWidgetContractService, ReplyCursor,
     };
     use crate::ValidateForumWidgetPropsInput;
 

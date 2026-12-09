@@ -60,6 +60,10 @@ fn auth_runtime(ctx: &Context<'_>) -> Result<AuthLifecycleRuntime> {
 }
 
 fn mutation_context(ctx: &Context<'_>, auth: &AuthContext) -> Result<AuthAdminMutationContext> {
+    let tenant = ctx
+        .data::<TenantContext>()
+        .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
+    crate::require_auth_admin_tenant_match(auth.tenant_id, tenant.id).map_err(map_error)?;
     let locale = ctx.data::<Locale>().copied().unwrap_or_default();
     let principal_kind = ctx
         .data::<AuthPrincipalContext>()

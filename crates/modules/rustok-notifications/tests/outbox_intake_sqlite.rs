@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use rustok_core::MigrationSource;
+use rustok_core::{MigrationSource, events::SqlEventIntakeSource};
+use rustok_events_module::OutboxIntakeSource;
 use rustok_notifications::api::{
     NotificationSourceEventRef, NotificationSourceSlug, NotificationTypeKey,
 };
@@ -129,7 +130,7 @@ async fn terminal_intake_receipt_and_outbox_ack_commit_atomically() {
         1,
     )
     .await;
-    let worker = NotificationOutboxIntakeWorker::new(db.clone(), Arc::new(FakeDecoder), 8)
+    let worker = intake_worker(db.clone(), 8)
         .expect("worker")
         .with_receipt_port(
             "test.notifications",
@@ -165,7 +166,7 @@ async fn terminal_intake_receipt_and_outbox_ack_commit_atomically() {
         2,
     )
     .await;
-    let failing_worker = NotificationOutboxIntakeWorker::new(db.clone(), Arc::new(FakeDecoder), 8)
+    let failing_worker = intake_worker(db.clone(), 8)
         .expect("worker")
         .with_receipt_port(
             "test.notifications",
@@ -209,7 +210,7 @@ async fn decoder_cannot_acknowledge_a_different_event_type() {
         1,
     )
     .await;
-    let worker = NotificationOutboxIntakeWorker::new(db.clone(), Arc::new(FakeDecoder), 8)
+    let worker = intake_worker(db.clone(), 8)
         .unwrap()
         .with_receipt_port(
             "test.notifications",
@@ -254,7 +255,7 @@ async fn terminal_outcome_replay_is_serialized_and_conflicting_legacy_pair_fails
         1,
     )
     .await;
-    let worker = NotificationOutboxIntakeWorker::new(db.clone(), Arc::new(FakeDecoder), 8).unwrap();
+    let worker = intake_worker(db.clone(), 8).unwrap();
     let (first, second) = tokio::join!(
         worker.process_outbox_event(event_id),
         worker.process_outbox_event(event_id),
@@ -290,7 +291,7 @@ async fn delivered_events_share_owner_receipts_without_an_outbox_table() {
     let db = setup().await;
     let tenant_id = Uuid::new_v4();
     insert_tenant(&db, tenant_id).await;
-    let worker = NotificationOutboxIntakeWorker::new(db.clone(), Arc::new(FakeDecoder), 8).unwrap();
+    let worker = intake_worker(db.clone(), 8).unwrap();
     let intake = NotificationEventIntake::new(db.clone());
     let event_id = Uuid::new_v4();
     let source_event_id = Uuid::new_v4();
@@ -353,7 +354,7 @@ async fn changed_source_key_reuses_exact_historical_receipts_and_accepts_new_rev
     let db = setup().await;
     let tenant = Uuid::new_v4();
     insert_tenant(&db, tenant).await;
-    let worker = NotificationOutboxIntakeWorker::new(db.clone(), Arc::new(FakeDecoder), 8).unwrap();
+    let worker = intake_worker(db.clone(), 8).unwrap();
     let intake = NotificationEventIntake::new(db.clone());
     let old_key = Uuid::new_v4();
     let old_delivery = Uuid::new_v4();
@@ -502,7 +503,7 @@ async fn accepted_and_permanent_invalid_envelopes_leave_no_head_of_line_blocker(
         valid.push((outbox_event_id, source_event_id, sequence));
     }
 
-    let worker = NotificationOutboxIntakeWorker::new(db.clone(), Arc::new(FakeDecoder), 32)
+    let worker = intake_worker(db.clone(), 32)
         .expect("bounded intake worker should compose");
     let first = worker
         .process_next_batch()
@@ -607,11 +608,7 @@ async fn accepted_and_permanent_invalid_envelopes_leave_no_head_of_line_blocker(
         vec![retryable_id]
     );
 
-    let oversized = NotificationOutboxIntakeWorker::new(
-        db,
-        Arc::new(FakeDecoder),
-        MAX_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE + 1,
-    )
+    let oversized = intake_worker(db, MAX_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE + 1)
     .expect_err("intake batches above the hard maximum must fail");
     assert_eq!(oversized.stable_code(), "NOTIFICATION_VALIDATION_ERROR");
 }
@@ -646,7 +643,7 @@ async fn retryable_prefix_does_not_starve_later_pages_and_is_revisited() {
         .await;
     }
     let worker =
-        NotificationOutboxIntakeWorker::new(db.clone(), Arc::new(FakeDecoder), 2).expect("worker");
+        intake_worker(db.clone(), 2).expect("worker");
     let page = worker
         .pending_outbox_page_after(None)
         .await
@@ -695,6 +692,51 @@ async fn retryable_prefix_does_not_starve_later_pages_and_is_revisited() {
             .expect("accepted source count"),
         2
     );
+}
+
+#[tokio::test]
+async fn events_source_filters_claims_and_checks_page_bounds() {
+    let db = setup().await;
+    let claimed = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    insert_outbox_event(&db, foreign, 1, serde_json::json!({}), 1).await;
+    insert_outbox_event(&db, claimed, 1, serde_json::json!({}), 2).await;
+    db.execute_unprepared(&format!(
+        "UPDATE sys_events SET event_type = 'foreign.event' WHERE id = X'{}'",
+        foreign.simple(),
+    ))
+    .await
+    .unwrap();
+
+    let source = OutboxIntakeSource::new(db);
+    let page = source
+        .pending_page(vec![EVENT_TYPE.to_owned()], Vec::new(), None, 1)
+        .await
+        .unwrap();
+    assert_eq!(page.event_ids, vec![claimed]);
+    let end = source
+        .pending_page(
+            vec![EVENT_TYPE.to_owned()],
+            Vec::new(),
+            page.next_cursor.as_ref(),
+            1,
+        )
+        .await
+        .unwrap();
+    assert!(end.event_ids.is_empty());
+    assert!(end.next_cursor.is_none());
+
+    for limit in [0, MAX_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE + 1] {
+        assert!(source.pending_page(Vec::new(), Vec::new(), None, limit).await.is_err());
+    }
+}
+
+fn intake_worker(
+    db: DatabaseConnection,
+    batch_size: usize,
+) -> NotificationResult<NotificationOutboxIntakeWorker> {
+    let source = Arc::new(OutboxIntakeSource::new(db.clone()));
+    NotificationOutboxIntakeWorker::new(db, source, Arc::new(FakeDecoder), batch_size)
 }
 
 async fn setup() -> DatabaseConnection {

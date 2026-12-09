@@ -1,13 +1,18 @@
 use std::sync::Arc;
 
 use crate::NotificationSourceEventRef;
+use rustok_core::events::{MAX_SQL_EVENT_INTAKE_BATCH_SIZE, SqlEventIntakeSource};
+pub use rustok_core::events::{
+    SqlEventIntakeCursor as NotificationOutboxIntakeCursor,
+    SqlEventIntakePage as NotificationOutboxIntakePage,
+};
 use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{
     ActiveValue::Set,
-    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Statement,
-    TransactionTrait, Value,
-    sea_query::{LockBehavior, LockType, OnConflict},
+    TransactionTrait,
+    sea_query::OnConflict,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -17,28 +22,7 @@ use crate::error::{NotificationError, NotificationResult};
 use crate::model::NotificationSourceInboxStatus;
 
 pub const DEFAULT_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE: usize = 32;
-pub const MAX_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE: usize = 64;
-
-mod outbox_event {
-    use chrono::{DateTime, Utc};
-    use sea_orm::entity::prelude::*;
-
-    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
-    #[sea_orm(table_name = "sys_events")]
-    pub struct Model {
-        #[sea_orm(primary_key, auto_increment = false)]
-        pub id: Uuid,
-        pub event_type: String,
-        pub schema_version: i16,
-        pub payload: Json,
-        pub created_at: DateTime<Utc>,
-    }
-
-    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
-    pub enum Relation {}
-
-    impl ActiveModelBehavior for ActiveModel {}
-}
+pub const MAX_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE: usize = MAX_SQL_EVENT_INTAKE_BATCH_SIZE;
 
 mod intake_receipt {
     use sea_orm::entity::prelude::*;
@@ -220,24 +204,10 @@ pub struct NotificationOutboxIntakeBatchResult {
     pub failures: Vec<NotificationOutboxIntakeFailure>,
 }
 
-/// Exclusive, process-local scan position. Keep the exact database ordering
-/// value so a terminal cursor row can disappear without losing the position.
-#[derive(Clone, Debug)]
-pub struct NotificationOutboxIntakeCursor {
-    created_at: Value,
-    id: Uuid,
-}
-
-#[derive(Clone, Debug)]
-pub struct NotificationOutboxIntakePage {
-    pub event_ids: Vec<Uuid>,
-    /// None means the end of this pass; restart from the oldest pending row.
-    pub next_cursor: Option<NotificationOutboxIntakeCursor>,
-}
-
 #[derive(Clone)]
 pub struct NotificationOutboxIntakeWorker {
     intake: NotificationEventIntake,
+    source: Arc<dyn SqlEventIntakeSource>,
     decoder: Arc<dyn NotificationOutboxEnvelopeDecoder>,
     batch_size: usize,
     receipt_port: Option<ReceiptPortBinding>,
@@ -259,6 +229,7 @@ impl std::fmt::Debug for NotificationOutboxIntakeWorker {
 impl NotificationOutboxIntakeWorker {
     pub fn new(
         db: DatabaseConnection,
+        source: Arc<dyn SqlEventIntakeSource>,
         decoder: Arc<dyn NotificationOutboxEnvelopeDecoder>,
         batch_size: usize,
     ) -> NotificationResult<Self> {
@@ -269,6 +240,7 @@ impl NotificationOutboxIntakeWorker {
         }
         Ok(Self {
             intake: NotificationEventIntake::new(db),
+            source,
             decoder,
             batch_size,
             receipt_port: None,
@@ -318,66 +290,15 @@ impl NotificationOutboxIntakeWorker {
             .select_only()
             .column(intake_rejection::Column::OutboxEventId)
             .into_query();
-        let mut select = outbox_event::Entity::find();
-        let accepted = self.decoder.accepted_event_types();
-        if !accepted.is_empty() {
-            select = select.filter(outbox_event::Column::EventType.is_in(accepted));
-        }
-        if let Some(cursor) = after {
-            select = select.filter(
-                Condition::any()
-                    .add(outbox_event::Column::CreatedAt.gt(cursor.created_at.clone()))
-                    .add(
-                        Condition::all()
-                            .add(outbox_event::Column::CreatedAt.eq(cursor.created_at.clone()))
-                            .add(outbox_event::Column::Id.gt(cursor.id)),
-                    ),
-            );
-        }
-        let select = select
-            .filter(outbox_event::Column::Id.not_in_subquery(receipts))
-            .filter(outbox_event::Column::Id.not_in_subquery(rejections))
-            .select_only()
-            .column(outbox_event::Column::Id)
-            .column(outbox_event::Column::CreatedAt)
-            .order_by_asc(outbox_event::Column::CreatedAt)
-            .order_by_asc(outbox_event::Column::Id)
-            .limit(self.batch_size as u64);
-
-        // SQLite orders its stored timestamp text. Do not round-trip it
-        // through chrono, which can change the offset/format and skip ties.
-        // PostgreSQL uses the native timestamp value for its comparison.
-        let rows: Vec<(Uuid, Value)> =
-            if self.intake.db.get_database_backend() == DatabaseBackend::Sqlite {
-                select
-                    .into_tuple::<(Uuid, String)>()
-                    .all(&self.intake.db)
-                    .await?
-                    .into_iter()
-                    .map(|(id, created_at)| (id, created_at.into()))
-                    .collect()
-            } else {
-                select
-                    .into_tuple::<(Uuid, DateTime<Utc>)>()
-                    .all(&self.intake.db)
-                    .await?
-                    .into_iter()
-                    .map(|(id, created_at)| (id, created_at.into()))
-                    .collect()
-            };
-        let next_cursor = if rows.len() == self.batch_size {
-            rows.last()
-                .map(|(id, created_at)| NotificationOutboxIntakeCursor {
-                    created_at: created_at.clone(),
-                    id: *id,
-                })
-        } else {
-            None
-        };
-        Ok(NotificationOutboxIntakePage {
-            event_ids: rows.into_iter().map(|(id, _)| id).collect(),
-            next_cursor,
-        })
+        self.source
+            .pending_page(
+                self.decoder.accepted_event_types(),
+                vec![receipts, rejections],
+                after,
+                self.batch_size,
+            )
+            .await
+            .map_err(NotificationError::Database)
     }
 
     /// Returns a stable keyset page of already-terminal owner receipts. The
@@ -433,18 +354,22 @@ impl NotificationOutboxIntakeWorker {
             ));
         }
         let txn = self.intake.begin_event(outbox_event_id).await?;
-        let query = outbox_event::Entity::find_by_id(outbox_event_id);
-        // Retention and Outbox acknowledgement still share this source-row fence.
-        let row = if txn.get_database_backend() == DatabaseBackend::Postgres {
-            query
-                .lock_with_behavior(LockType::Update, LockBehavior::Nowait)
-                .one(&txn)
-                .await?
-        } else {
-            query.one(&txn).await?
+        // The Events source adapter holds the original source-row fence in
+        // this transaction; Notifications owns the terminal outcome fence.
+        let row = self
+            .source
+            .lock_committed_event(&txn, outbox_event_id)
+            .await?
+            .ok_or(NotificationError::InvalidEvent)?;
+        if row.id != outbox_event_id {
+            return Err(NotificationError::SourceIdentityConflict);
         }
-        .ok_or(NotificationError::InvalidEvent)?;
-        let envelope = envelope_record(&row);
+        let envelope = NotificationOutboxEnvelopeRecord {
+            outbox_event_id: row.id,
+            event_type: row.event_type.clone(),
+            schema_version: row.schema_version,
+            payload: row.payload,
+        };
         let claims = self.decoder.accepted_event_types();
         if !claims.is_empty() && !claims.contains(&row.event_type) {
             return Err(NotificationError::SourceIdentityConflict);
@@ -807,15 +732,6 @@ impl NotificationEventIntake {
         Ok(NotificationOutboxIntakeOutcome::Rejected(rejection_result(
             rejection, false,
         )))
-    }
-}
-
-fn envelope_record(row: &outbox_event::Model) -> NotificationOutboxEnvelopeRecord {
-    NotificationOutboxEnvelopeRecord {
-        outbox_event_id: row.id,
-        event_type: row.event_type.clone(),
-        schema_version: row.schema_version,
-        payload: row.payload.clone(),
     }
 }
 

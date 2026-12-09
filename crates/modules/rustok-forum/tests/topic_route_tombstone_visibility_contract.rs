@@ -71,8 +71,10 @@ fn snapshot_reuses_visibility_and_lock_owners_and_seals_exact_channel_scope() {
         "SecurityContext::public_read()",
         "topic.status == TopicStatus::Open",
         "route_channel_digest(&channel_slugs)",
-        "Some(existing)",
-        "None =>",
+        "Some(previous) => previous.deletion_generation.checked_add(1)",
+        "None => 1",
+        "snapshot.deletion_generation",
+        "topic.deleted_at IS NOT NULL",
         "stored_channels != channel_slugs",
         "validate_sealed_channel_scope",
         "can_disclose_public_gone",
@@ -119,4 +121,19 @@ fn this_slice_does_not_publish_gone_transport_or_http_policy() {
             );
         }
     }
+}
+
+#[test]
+fn deletion_generation_migration_retains_history_and_refuses_lossy_downgrade() {
+    let source = include_str!("../src/migrations/m20261209_000049_version_forum_route_delete_visibility.rs");
+    for marker in [
+        "PRIMARY KEY (tenant_id, topic_id, deletion_generation)",
+        "FOREIGN KEY (tenant_id, topic_id, deletion_generation)",
+        "WHERE deletion_generation > 1",
+        "forum topic route tombstone visibility is append-only",
+        "SELECT tenant_id, topic_id, channel_slug, 1",
+    ] {
+        assert!(source.contains(marker), "missing generation marker {marker}");
+    }
+    assert!(MIGRATIONS_MOD.contains("m20261209_000049_version_forum_route_delete_visibility"));
 }

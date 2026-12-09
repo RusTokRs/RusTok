@@ -361,9 +361,11 @@ registered consumer for that type acknowledges the canonical event ID. The
 generic Outbox owner stores registrations and acknowledgements and never reads
 consumer-owned receipt tables.
 
-Notifications registers before retention starts and commits its Outbox
-acknowledgement in the same transaction as its accepted intake receipt or
-permanent rejection. Retryable intake failures leave the event unacknowledged.
+Notifications registers through the Events intake adapter before retention
+starts and commits its Outbox acknowledgement in the same transaction as its
+accepted intake receipt or permanent rejection. The injected Events SQL source
+owns `sys_events` selection and source locking; Notifications supplies its own
+terminal-ID exclusion subqueries and never reads the source table directly. Retryable intake failures leave the event unacknowledged.
 This protects an existing row through a prolonged consumer outage; it cannot
 reconstruct historical rows already pruned before the consumer was registered.
 See the [consumer-retention decision](../../DECISIONS/2026-11-18-outbox-consumer-retention-acknowledgements.md).

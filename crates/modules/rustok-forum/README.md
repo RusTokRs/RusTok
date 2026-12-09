@@ -70,6 +70,17 @@
   historical alias must also bind its short identity to its source UUID.
   Ambiguous or inconsistent ownership fails closed instead of silently routing
   an old URL to another topic. Existing history is not rewritten.
+- Delete/restore and rename-back do not reserve a second incompatible alias
+  for the same topic and route key. A prior gone or self-rename alias remains
+  immutable; a restored or subsequently merged topic resolves through current
+  canonical identity, including historical gone routes. Different owners or
+  conflicting merge destinations remain conflicts.
+- Every successful delete captures a new immutable route-disclosure generation.
+  A restored topic cannot disclose its prior gone snapshot; only the latest
+  generation of a currently deleted topic may authorize a gone response.
+  Generation-local channel scope remains sealed. Migration 49 preserves
+  existing rows as generation one, requires stopped older writers, and rejects
+  a downgrade if more than one generation exists.
 - `mergeForumTopicResolvingSolution` composes the same owner transaction for two
   valid competing accepted solutions. The manager selects one exact accepted
   reply ID; the winning marker metadata is preserved, the losing author receives
@@ -498,7 +509,11 @@ wrappers. Each one has an owner decision or a follow-up task in
   to Normal; it decides absence under the category-tree and topic subscription
   writer scopes, so a concurrent auto-subscribe is not missed and a merged-away
   source row is not recreated. SQLite takes its writer lock without inserting
-  a scope row for a missing topic. GraphQL category set/clear and topic
+  a scope row for a missing topic. Migration 50 admits only the exact
+  same-row Normal reset on an archived subscription; inserts, identity
+  changes and other archived preference mutations remain forbidden.
+  Explicit Normal survives topic restore and later automatic subscription.
+  GraphQL category set/clear and topic
   set, and REST category set/clear, pre-read their owner-authorized response
   before writing and overlay the resulting `isSubscribed` / `is_subscribed` flag.
 - Widget previews (`forum.topic_list`, `forum.topic_detail`, `forum.reply_stream`)
@@ -661,6 +676,12 @@ wrappers. Each one has an owner decision or a follow-up task in
   topic-level preferences suppress every candidate in a category page. The continuation
   remains available until the raw category scan is exhausted; the SQLite regression is
   authored but has not been executed.
+- Subscription fanout rechecks current source placement and the selected delivery
+  preference after asynchronous recipient authorization, in one database
+  statement. A category-stage reply candidate cannot bypass a newly inserted
+  topic override, and a moved reply cannot use a stale parent subscription.
+  Raw cursor progress remains unchanged. This is a final Forum fanout check,
+  not a cross-owner delivery reservation.
 - Direct mention delivery honors the current recipient's explicit topic subscription, then
   category subscription, then the Normal default. Muted or `notify_mentions = false`
   suppresses description, audience and delivery eligibility; a disabled reply digest alone

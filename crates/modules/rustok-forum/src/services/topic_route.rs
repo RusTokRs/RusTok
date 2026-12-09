@@ -245,15 +245,37 @@ impl ForumTopicRouteService {
         };
 
         match alias.disposition {
-            StoredRouteDisposition::Gone => Ok(ForumTopicRouteResolution {
-                requested_locale: locale,
-                requested_short_id: short_id,
-                requested_slug: slug,
-                requested_topic_id: Some(alias.topic_id),
-                disposition: ForumTopicRouteDisposition::Gone,
-                canonical: None,
-                alias_id: Some(alias.alias_id),
-            }),
+            StoredRouteDisposition::Gone => {
+                // A deletion alias is immutable history, not a permanent ban
+                // on the topic's restoration or subsequent merge. Derive the
+                // current destination from the canonical merge owner.
+                match self
+                    .canonical_descriptor_with_locale_fallback(tenant_id, alias.topic_id, &locale)
+                    .await
+                {
+                    Ok(canonical) => Ok(ForumTopicRouteResolution {
+                        requested_locale: locale,
+                        requested_short_id: short_id,
+                        requested_slug: slug,
+                        requested_topic_id: Some(alias.topic_id),
+                        disposition: ForumTopicRouteDisposition::Redirect,
+                        canonical: Some(canonical),
+                        alias_id: Some(alias.alias_id),
+                    }),
+                    Err(ForumError::TopicNotFound(_)) | Err(ForumError::TopicDeleted) => {
+                        Ok(ForumTopicRouteResolution {
+                            requested_locale: locale,
+                            requested_short_id: short_id,
+                            requested_slug: slug,
+                            requested_topic_id: Some(alias.topic_id),
+                            disposition: ForumTopicRouteDisposition::Gone,
+                            canonical: None,
+                            alias_id: Some(alias.alias_id),
+                        })
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             StoredRouteDisposition::Redirect => {
                 let target_topic_id = alias
                     .target_topic_id
@@ -1256,6 +1278,25 @@ async fn record_alias_in_tx(
         [alias] => alias,
         _ => return Err(ForumError::TopicRouteResolutionConflict),
     };
+    // A prior delete/restore or a rename back to an old slug can leave
+    // an immutable alias owned by this same topic. The canonical merge ledger
+    // supplies any later destination, so preserve the original history rather
+    // than requiring a second incompatible record for the same route key.
+    let preserves_source_history = existing.topic_id == params.topic_id
+        && params.disposition == StoredRouteDisposition::Redirect
+        && match existing.disposition {
+            StoredRouteDisposition::Gone => {
+                existing.target_topic_id.is_none() && existing.target_locale.is_none()
+            }
+            StoredRouteDisposition::Redirect => {
+                existing.target_topic_id == Some(params.topic_id)
+                    && existing.target_locale.as_deref() == Some(locale.as_str())
+                    && existing.reason == FORUM_TOPIC_RENAMED_ROUTE_REASON
+            }
+        };
+    if preserves_source_history {
+        return Ok(existing.alias_id);
+    }
     if existing.topic_id != params.topic_id
         || existing.disposition != params.disposition
         || existing.target_topic_id != params.target_topic_id

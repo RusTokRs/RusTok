@@ -34,6 +34,8 @@ pub use profile_control::{
 pub use module::EventsModule;
 
 #[cfg(feature = "iggy-worker")]
+pub mod event_dlq_duplicate_alert_observer;
+#[cfg(feature = "iggy-worker")]
 pub mod iggy_module_delivery_worker;
 #[cfg(feature = "iggy-worker")]
 pub use iggy_module_delivery_worker::journal_module_delivery;
@@ -57,6 +59,11 @@ mod outbox_settings;
 pub use outbox_settings::{DlqSettings, OutboxRetentionSettings, RelayRetryPolicy, resolve_owner_receipt_retention};
 #[cfg(feature = "outbox-worker")]
 pub use outbox_settings::{resolve_outbox_relay_config, resolve_outbox_retention};
+
+#[cfg(feature = "outbox-publisher")]
+mod outbox_intake;
+#[cfg(feature = "outbox-publisher")]
+pub use outbox_intake::OutboxIntakeSource;
 
 #[cfg(feature = "outbox-publisher")]
 mod observation;

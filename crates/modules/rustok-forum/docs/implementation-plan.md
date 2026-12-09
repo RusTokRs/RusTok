@@ -241,6 +241,35 @@ is pending, and external authorization is not a distributed serializable snapsho
 publication and remaining moderation concurrency validation are not closed by this
 packet.
 
+## Archived topic subscription clear — 2026-12-09
+
+**Status: in_progress (source-ready, verification pending).** The blind-clear
+owner already allowed a reset after archival, but the database guard rejected
+every update on archived targets. Migration 50 changes only that guard on
+PostgreSQL and SQLite: an existing row can reset to exact Normal defaults,
+with unchanged identity, creation and last-notified state and one revision
+advance. Inserts and other updates targeting an archived topic remain denied;
+the existing shared scope and revision rules are retained. The migration is
+maintenance-window scoped and down restores the strict previous guard without
+changing data. SQLite regression covers delete -> clear -> restore, absent
+row clear and forbidden identity changes. The merge regression now checks the
+automatic reconciliation receipt, not a second manual reconciliation.
+Execution pending.
+
+## Subscription fanout preference recheck — 2026-12-09
+
+**Status: in_progress (source-ready, verification pending).** The bounded
+candidate scan is not current subscription authority after a recipient/facts
+capability await. Forum now rechecks active topic, exact category, approved
+reply placement, and selected preference in one SQL statement before returning
+a recipient. Topic and category reply stages retain their own membership rules;
+a new explicit topic override suppresses a category candidate. Mention
+precedence uses the same statement and retains the post-authorization relation
+recheck. Raw cursor progress is unchanged. The SQLite recipient fixture commits
+a clear from inside the recipient capability and asserts an empty advancing
+page. Cross-page snapshot completeness and atomicity with Notifications-owned
+external delivery are not claimed. Source regression authored, not executed.
+
 ## Mention subscription delivery admission — 2026-12-09
 
 **Status: in_progress (source-ready, verification pending).** The Forum provider
@@ -3675,3 +3704,13 @@ The runner `apps/next-admin/tests/forum-category-taxonomy/browser-evidence.spec.
 - forum.topic.merged / schema version 1
 - FORUM_TOPIC_MERGE_OPERATION_CONFLICT
 - [FORUM-21L competing solution resolution]
+
+## Restored topic route history — 2026-12-09
+
+A historical gone or self-rename alias can be reused by its original topic when a later rename or merge needs the same route key. The stored alias is never rewritten; current canonical resolution governs restored and merged topics. Different owner or merge target claims fail closed. Regression source covers delete/restore, rename-back and merge; execution pending. The per-deletion disclosure snapshot lifecycle is corrected by migration 49:
+each deletion appends a generation under the topic lifecycle lock, while gone
+reads require the latest generation of a currently deleted topic. PostgreSQL
+and SQLite retain existing rows as generation one, and down refuses a lossy
+collapse. Maintenance-window migration; stop older writers before upgrade.
+Source regressions cover public -> private -> public repeated deletes and
+cleanup after a restored source is merged. Execution pending.

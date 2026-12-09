@@ -14,7 +14,7 @@ const sourcePath = "crates/modules/rustok-iggy/src/dlq_duplicate_moving_window_s
 const rollingPath = "crates/modules/rustok-iggy/src/dlq_duplicate_rolling_window.rs";
 const classifierPath = "crates/modules/rustok-iggy/src/dlq_duplicate_inspection.rs";
 const iggyObserverPath = "crates/modules/rustok-iggy/src/dlq_duplicate_alert_observer.rs";
-const serverPath = "apps/server/src/services/event_dlq_duplicate_alert_observer.rs";
+const serverPath = "crates/modules/rustok-events-module/src/event_dlq_duplicate_alert_observer.rs";
 const libPath = "crates/modules/rustok-iggy/src/lib.rs";
 const documentationPath =
   "crates/modules/rustok-iggy/docs/dlq-duplicate-moving-window-scan.md";

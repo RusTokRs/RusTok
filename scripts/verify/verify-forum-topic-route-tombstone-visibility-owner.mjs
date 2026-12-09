@@ -14,6 +14,8 @@ const failures = [];
 const paths = {
   migration:
     "crates/modules/rustok-forum/src/migrations/m20260806_000025_add_forum_topic_route_tombstone_visibility.rs",
+  generationMigration:
+    "crates/modules/rustok-forum/src/migrations/m20261209_000049_version_forum_route_delete_visibility.rs",
   migrationsMod: "crates/modules/rustok-forum/src/migrations/mod.rs",
   topicOwner: "crates/modules/rustok-forum/src/services/topic_owner.rs",
   servicesMod: "crates/modules/rustok-forum/src/services/mod.rs",
@@ -91,6 +93,16 @@ requireText(
   paths.migrationsMod,
 );
 
+for (const marker of [
+  "PRIMARY KEY (tenant_id, topic_id, deletion_generation)",
+  "FOREIGN KEY (tenant_id, topic_id, deletion_generation)",
+  "WHERE deletion_generation > 1",
+  "forum topic route tombstone visibility is append-only",
+]) {
+  requireText(source.generationMigration, marker, paths.generationMigration);
+}
+requireText(source.migrationsMod, "m20261209_000049_version_forum_route_delete_visibility", paths.migrationsMod);
+
 requireOrder(
   source.topicOwner,
   [
@@ -134,6 +146,10 @@ for (const marker of [
   "route_channel_count",
   "route_channel_digest",
   "stored_channels != channel_slugs",
+  "previous.deletion_generation.checked_add(1)",
+  "topic.deleted_at IS NOT NULL",
+  "snapshot.deletion_generation",
+  "load_snapshot(&self.db, tenant_id, topic_id, true).await? == Some(snapshot)",
   "validate_sealed_channel_scope",
   "pub async fn can_disclose_public_gone(",
 ]) {
@@ -199,6 +215,7 @@ for (const marker of [
   "delete_matches_canonical_policy_lock_order_before_snapshot",
   "snapshot_reuses_visibility_and_lock_owners_and_seals_exact_channel_scope",
   "this_slice_does_not_publish_gone_transport_or_http_policy",
+  "deletion_generation_migration_retains_history_and_refuses_lossy_downgrade",
 ]) {
   requireText(source.test, marker, paths.test);
 }
@@ -218,6 +235,15 @@ if (contract) {
   }
   if (contract.storage?.route_channel_sha256_digest_sealed !== true) {
     failures.push(`${paths.contract}: channel digest must be sealed`);
+  }
+  if (contract.storage?.parent_primary_key?.join(",") !== "tenant_id,topic_id,deletion_generation" ||
+      contract.storage?.channel_primary_key?.join(",") !== "tenant_id,topic_id,deletion_generation,channel_slug") {
+    failures.push(`${paths.contract}: snapshot and channel identities must include deletion generation`);
+  }
+  if (contract.disclosure_reader?.currently_deleted_topic_required !== true ||
+      contract.disclosure_reader?.latest_generation_only !== true ||
+      contract.replay?.each_successful_delete_appends_generation !== true) {
+    failures.push(`${paths.contract}: disclosure must follow the current deletion generation`);
   }
   if (contract.replay?.existing_channels_appended !== false) {
     failures.push(`${paths.contract}: replay must never append channels`);

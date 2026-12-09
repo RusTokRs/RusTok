@@ -5,6 +5,7 @@
   "status": "source_complete_runtime_execution_pending",
   "owners": [
     "rustok-server",
+    "rustok-events-module",
     "rustok-iggy"
   ],
   "iggy_source": "crates/modules/rustok-iggy/src/dlq_duplicate_alert_observer.rs",
@@ -21,6 +22,7 @@
   ],
   "delivery_profiles": {
     "outbox": "not_applicable",
+    "iggy": "disabled",
     "outbox_iggy": "iggy_observer"
   },
   "iggy_modes": {
@@ -183,11 +185,14 @@
   "required_server_tests": [
     "every_event_delivery_profile_has_an_explicit_observer_mode",
     "startup_unavailable_state_has_no_task_or_snapshot",
-    "exited_dlq_scan_task_is_not_replaced_by_repeat_startup",
+    "registered_dlq_observer_is_not_replaced_by_repeat_startup",
     "dlq_scan_does_not_register_after_shutdown",
     "scan_mode_parser_preserves_global_default_and_explicit_opt_in_modes",
     "moving_window_configuration_is_explicit_and_fail_closed",
-    "boolean_parser_is_bounded"
+    "boolean_parser_is_bounded",
+    "exited_dlq_scan_task_retains_original_join_handle",
+    "inactive_profiles_never_resolve_the_broker",
+    "stopped_observer_clears_the_last_available_snapshot"
   ],
   "verifier": "scripts/verify/verify-event-dlq-duplicate-alert-server-observer.mjs",
   "documentation": "crates/modules/rustok-iggy/docs/dlq-duplicate-alert-server-observer.md",
@@ -203,5 +208,6 @@
     "notification_delivery_and_suppression",
     "retained_server_observer_execution_evidence",
     "authorized_destructive_reconciliation"
-  ]
+  ],
+  "events_source": "crates/modules/rustok-events-module/src/event_dlq_duplicate_alert_observer.rs"
 }

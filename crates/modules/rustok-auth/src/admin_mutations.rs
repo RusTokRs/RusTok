@@ -336,6 +336,18 @@ pub struct UserRoleChoice {
     pub display_name: String,
 }
 
+/// Bind an authenticated Auth admin transport to the independently resolved
+/// tenant before binding credentials or invoking an administration operation.
+pub fn require_auth_admin_tenant_match(
+    authenticated_tenant_id: Uuid,
+    resolved_tenant_id: Uuid,
+) -> Result<(), AuthAdminMutationError> {
+    if authenticated_tenant_id.is_nil() || authenticated_tenant_id != resolved_tenant_id {
+        return Err(AuthAdminMutationError::Unauthorized);
+    }
+    Ok(())
+}
+
 #[async_trait]
 pub trait UserAdminMutationPort: Send + Sync {
     async fn list_user_role_choices(
@@ -473,6 +485,24 @@ impl OAuthAdminRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auth_admin_requires_the_same_non_nil_resolved_tenant() {
+        let tenant = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        assert_eq!(require_auth_admin_tenant_match(tenant, tenant), Ok(()));
+        for (authenticated, resolved) in [
+            (tenant, other_tenant),
+            (tenant, Uuid::nil()),
+            (Uuid::nil(), tenant),
+            (Uuid::nil(), Uuid::nil()),
+        ] {
+            assert_eq!(
+                require_auth_admin_tenant_match(authenticated, resolved),
+                Err(AuthAdminMutationError::Unauthorized)
+            );
+        }
+    }
 
     #[test]
     fn credential_debug_never_exposes_registration_digest() {

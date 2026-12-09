@@ -15,6 +15,8 @@ one admitted route, not parallel publication pipelines.
 - Preserve the dependency direction when `rustok-core` consumes event
   contracts.
 - Resolve the admitted transactional publisher and expose route-specific diagnostics.
+- Expose committed SQL intake and durable consumer acknowledgement through the selected delivery backend.
+- Own physical DLQ observer configuration, profile admission and read-only scanning for the historical Iggy route.
 - Delegate concrete runtime readiness and worker lifecycle to host composition.
 
 ## Interactions

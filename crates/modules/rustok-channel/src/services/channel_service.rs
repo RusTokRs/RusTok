@@ -1,9 +1,10 @@
 use std::collections::HashMap;
 
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    DbBackend, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    SqliteTransactionMode, Statement, TransactionOptions, TransactionTrait,
+    AccessMode, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, DbBackend, DbErr, EntityTrait, IsolationLevel, PaginatorTrait,
+    QueryFilter, QueryOrder, QuerySelect, Set, SqliteTransactionMode, Statement,
+    TransactionOptions, TransactionTrait,
     sea_query::{Expr, OnConflict},
 };
 use tracing::instrument;
@@ -261,6 +262,22 @@ impl ChannelService {
             )
             .await
             .map_err(|_| DbErr::Custom("SalesChannel Index publication failed".into()).into())
+    }
+
+    /// One committed snapshot for channel selection and all related details.
+    pub(crate) async fn begin_resolution_snapshot(&self) -> ChannelResult<DatabaseTransaction> {
+        Ok(match self.db.get_database_backend() {
+            DbBackend::Postgres => {
+                self.db
+                    .begin_with_config(
+                        Some(IsolationLevel::RepeatableRead),
+                        Some(AccessMode::ReadOnly),
+                    )
+                    .await?
+            }
+            // SQLite holds the snapshot from the transaction's first read.
+            _ => self.db.begin().await?,
+        })
     }
 
     pub(crate) async fn begin_write_tx(&self) -> ChannelResult<DatabaseTransaction> {
@@ -636,12 +653,20 @@ impl ChannelService {
         tenant_id: Uuid,
         channel_id: Uuid,
     ) -> ChannelResult<channel::Model> {
+        Self::ensure_channel_for_tenant_on(&self.db, tenant_id, channel_id).await
+    }
+
+    async fn ensure_channel_for_tenant_on(
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        channel_id: Uuid,
+    ) -> ChannelResult<channel::Model> {
         if tenant_id.is_nil() || channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
         }
         channel::Entity::find_by_id(channel_id)
             .filter(channel::Column::TenantId.eq(tenant_id))
-            .one(&self.db)
+            .one(db)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))
     }
@@ -666,11 +691,14 @@ impl ChannelService {
         if channel_id.is_nil() {
             return Err(ChannelError::NotFound(channel_id));
         }
+        let txn = self.begin_resolution_snapshot().await?;
         let model = channel::Entity::find_by_id(channel_id)
-            .one(&self.db)
+            .one(&txn)
             .await?
             .ok_or(ChannelError::NotFound(channel_id))?;
-        self.build_channel_detail(model).await
+        let detail = self.build_channel_detail(&txn, model).await?;
+        txn.commit().await?;
+        Ok(detail)
     }
 
     pub async fn get_channel_by_slug(
@@ -678,7 +706,7 @@ impl ChannelService {
         tenant_id: Uuid,
         slug: &str,
     ) -> ChannelResult<Option<ChannelResponse>> {
-        match self.find_channel_by_slug(tenant_id, slug).await? {
+        match Self::find_channel_by_slug(&self.db, tenant_id, slug).await? {
             Some(model) => Ok(Some(self.project_channel(&self.db, model).await?)),
             None => Ok(None),
         }
@@ -696,7 +724,7 @@ impl ChannelService {
     }
 
     async fn find_channel_by_slug(
-        &self,
+        db: &impl ConnectionTrait,
         tenant_id: Uuid,
         slug: &str,
     ) -> ChannelResult<Option<channel::Model>> {
@@ -707,7 +735,7 @@ impl ChannelService {
         Ok(channel::Entity::find()
             .filter(channel::Column::TenantId.eq(tenant_id))
             .filter(channel::Column::Slug.eq(&slug))
-            .one(&self.db)
+            .one(db)
             .await?)
     }
 
@@ -719,20 +747,40 @@ impl ChannelService {
         selector: ChannelLookupSelector<'_>,
         include_inactive: bool,
     ) -> ChannelResult<ChannelLookup> {
+        if tenant_id.is_nil() {
+            return Ok(ChannelLookup::Missing);
+        }
+        let txn = self.begin_resolution_snapshot().await?;
+        let detail = self
+            .lookup_channel_detail_on(&txn, tenant_id, selector, include_inactive)
+            .await?;
+        txn.commit().await?;
+        Ok(detail)
+    }
+
+    pub(crate) async fn lookup_channel_detail_on(
+        &self,
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        selector: ChannelLookupSelector<'_>,
+        include_inactive: bool,
+    ) -> ChannelResult<ChannelLookup> {
         let model = match selector {
             ChannelLookupSelector::Id(id) => {
-                match self.ensure_channel_for_tenant(tenant_id, id).await {
+                match Self::ensure_channel_for_tenant_on(db, tenant_id, id).await {
                     Ok(model) => Some(model),
                     Err(ChannelError::NotFound(_)) => None,
                     Err(error) => return Err(error),
                 }
             }
-            ChannelLookupSelector::Slug(slug) => self.find_channel_by_slug(tenant_id, slug).await?,
+            ChannelLookupSelector::Slug(slug) => {
+                Self::find_channel_by_slug(db, tenant_id, slug).await?
+            }
         };
         match model {
             Some(model) if !include_inactive && !model.is_active => Ok(ChannelLookup::Inactive),
             Some(model) => Ok(ChannelLookup::Found(Box::new(
-                self.build_channel_detail(model).await?,
+                self.build_channel_detail(db, model).await?,
             ))),
             None => Ok(ChannelLookup::Missing),
         }
@@ -750,29 +798,34 @@ impl ChannelService {
             Some(value) => value,
             None => return Ok(None),
         };
+        let txn = self.begin_resolution_snapshot().await?;
+        let detail = self
+            .get_channel_by_canonical_host_on(&txn, tenant_id, &normalized)
+            .await?;
+        txn.commit().await?;
+        Ok(detail)
+    }
+
+    pub(crate) async fn get_channel_by_canonical_host_on(
+        &self,
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        canonical_host: &str,
+    ) -> ChannelResult<Option<ChannelDetailResponse>> {
         let target = channel_target::Entity::find()
+            .filter(channel_target::Column::TenantId.eq(tenant_id))
             .filter(channel_target::Column::TargetType.eq(ChannelTargetType::WebDomain.as_str()))
-            .filter(channel_target::Column::Value.eq(&normalized))
+            .filter(channel_target::Column::Value.eq(canonical_host))
             .find_also_related(channel::Entity)
             .filter(channel::Column::TenantId.eq(tenant_id))
             .filter(channel::Column::IsActive.eq(true))
-            .one(&self.db)
+            .one(db)
             .await?;
 
-        let Some((target, Some(channel_model))) = target else {
-            return Ok(None);
-        };
-
-        let mut detail = self.build_channel_detail(channel_model).await?;
-        if let Some(existing) = detail
-            .targets
-            .iter_mut()
-            .find(|item| item.id == target.id && item.channel_id == target.channel_id)
-        {
-            existing.target_type = target.target_type;
-            existing.value = target.value;
+        match target {
+            Some((_, Some(model))) => Ok(Some(self.build_channel_detail(db, model).await?)),
+            _ => Ok(None),
         }
-        Ok(Some(detail))
     }
 
     pub async fn get_default_channel(
@@ -782,15 +835,26 @@ impl ChannelService {
         if tenant_id.is_nil() {
             return Ok(None);
         }
+        let txn = self.begin_resolution_snapshot().await?;
+        let detail = self.get_default_channel_on(&txn, tenant_id).await?;
+        txn.commit().await?;
+        Ok(detail)
+    }
+
+    pub(crate) async fn get_default_channel_on(
+        &self,
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+    ) -> ChannelResult<Option<ChannelDetailResponse>> {
         let model = channel::Entity::find()
             .filter(channel::Column::TenantId.eq(tenant_id))
             .filter(channel::Column::IsActive.eq(true))
             .filter(channel::Column::IsDefault.eq(true))
-            .one(&self.db)
+            .one(db)
             .await?;
 
         match model {
-            Some(model) => Ok(Some(self.build_channel_detail(model).await?)),
+            Some(model) => Ok(Some(self.build_channel_detail(db, model).await?)),
             None => Ok(None),
         }
     }
@@ -891,7 +955,7 @@ impl ChannelService {
         let total = paginator.num_items().await?;
         let models = paginator.fetch_page(page - 1).await?;
 
-        let items = self.build_channel_details(models).await?;
+        let items = self.build_channel_details(&self.db, models).await?;
         Ok((items, total))
     }
 
@@ -926,7 +990,7 @@ impl ChannelService {
             channel_models.push(model);
         }
         let channel_ids: Vec<_> = channel_models.iter().map(|channel| channel.id).collect();
-        let channels = self.build_channel_details(channel_models).await?;
+        let channels = self.build_channel_details(&self.db, channel_models).await?;
 
         let policy_sets = channel_resolution_policy_set::Entity::find()
             .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
@@ -2246,6 +2310,15 @@ impl ChannelService {
         if tenant_id.is_nil() {
             return Ok(Vec::new());
         }
+        self.list_active_resolution_rules_on(&self.db, tenant_id)
+            .await
+    }
+
+    pub(crate) async fn list_active_resolution_rules_on(
+        &self,
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+    ) -> ChannelResult<Vec<StoredChannelResolutionRule>> {
         let rows = channel_resolution_policy_rule::Entity::find()
             .filter(channel_resolution_policy_rule::Column::IsActive.eq(true))
             .find_also_related(channel_resolution_policy_set::Entity)
@@ -2254,7 +2327,7 @@ impl ChannelService {
             .order_by_asc(channel_resolution_policy_rule::Column::Priority)
             .order_by_asc(channel_resolution_policy_rule::Column::CreatedAt)
             .order_by_asc(channel_resolution_policy_rule::Column::Id)
-            .all(&self.db)
+            .all(db)
             .await?;
 
         rows.into_iter()
@@ -2458,6 +2531,7 @@ impl ChannelService {
     /// instead of 3N+1.
     async fn build_channel_details(
         &self,
+        db: &impl ConnectionTrait,
         channels: Vec<channel::Model>,
     ) -> ChannelResult<Vec<ChannelDetailResponse>> {
         if channels.is_empty() {
@@ -2470,17 +2544,17 @@ impl ChannelService {
             .filter(channel_target::Column::ChannelId.is_in(channel_ids.clone()))
             .order_by_desc(channel_target::Column::IsPrimary)
             .order_by_asc(channel_target::Column::CreatedAt)
-            .all(&self.db)
+            .all(db)
             .await?;
         let module_bindings = channel_module_binding::Entity::find()
             .filter(channel_module_binding::Column::ChannelId.is_in(channel_ids.clone()))
             .order_by_asc(channel_module_binding::Column::ModuleSlug)
-            .all(&self.db)
+            .all(db)
             .await?;
         let oauth_apps = channel_oauth_app::Entity::find()
             .filter(channel_oauth_app::Column::ChannelId.is_in(channel_ids))
             .order_by_asc(channel_oauth_app::Column::CreatedAt)
-            .all(&self.db)
+            .all(db)
             .await?;
 
         let mut targets_by_channel: HashMap<Uuid, Vec<ChannelTargetResponse>> = HashMap::new();
@@ -2507,7 +2581,7 @@ impl ChannelService {
         }
 
         let mut names = channel_names(
-            &self.db,
+            db,
             channels[0].tenant_id,
             &channel_ids_for_names,
             self.locale.as_ref(),
@@ -2538,10 +2612,11 @@ impl ChannelService {
 
     async fn build_channel_detail(
         &self,
+        db: &impl ConnectionTrait,
         channel_model: channel::Model,
     ) -> ChannelResult<ChannelDetailResponse> {
         let channel_id = channel_model.id;
-        self.build_channel_details(vec![channel_model])
+        self.build_channel_details(db, vec![channel_model])
             .await?
             .pop()
             .ok_or(ChannelError::NotFound(channel_id))

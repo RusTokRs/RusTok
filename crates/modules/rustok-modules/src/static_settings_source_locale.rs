@@ -701,13 +701,8 @@ mod tests {
 
     #[tokio::test]
     async fn uncertain_claim_preserves_source_locale_receipt_identity() {
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        rustok_outbox::migration::create_owner_operation_receipts_table(
-            &sea_orm_migration::SchemaManager::new(&db),
-        )
-        .await
-        .unwrap();
         let tenant = Uuid::new_v4();
+        let db = crate::settings_claim::sqlite_settings_receipt_fixture(&[tenant]).await;
         let registry = StaticSettingsLocalizationRegistry::new(
             "storefront",
             Default::default(),
@@ -733,7 +728,8 @@ mod tests {
             service
                 .assign_source_locale(&registry, command.clone())
                 .await,
-            Err(StaticSettingsSourceLocaleError::Database(_))
+            Err(StaticSettingsSourceLocaleError::Database(message))
+                if message.contains("no such table: module_static_tenant_lifecycle")
         ));
         assert!(
             matches!(service.assign_source_locale(&registry, command.clone()).await,
@@ -750,13 +746,8 @@ mod tests {
 
     #[tokio::test]
     async fn source_locale_cleanup_failure_does_not_finalize_receipt() {
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        rustok_outbox::migration::create_owner_operation_receipts_table(
-            &sea_orm_migration::SchemaManager::new(&db),
-        )
-        .await
-        .unwrap();
         let tenant = Uuid::new_v4();
+        let db = crate::settings_claim::sqlite_settings_receipt_fixture(&[tenant]).await;
         let command = StaticSettingsSourceLocaleAssignCommand {
             tenant_id: tenant,
             locale: "en".into(),

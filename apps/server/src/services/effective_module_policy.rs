@@ -746,10 +746,11 @@ impl EffectiveModulePolicyService {
     ) -> Result<Vec<rustok_api::StaticTenantModuleView>, PlatformCompositionError> {
         let manifest = PlatformCompositionService::active_manifest(db).await?;
         let co_requisites = ManifestManager::module_policy_corequisites(&manifest)?;
+        let installed_module_slugs = manifest.modules.into_keys().collect();
         ModuleControlPlane::new(db.clone())
             .lifecycle(registry, manifest.settings.default_enabled)
             .with_corequisites(co_requisites)
-            .static_tenant_module_views(tenant_id, limit)
+            .static_tenant_module_views(tenant_id, limit, &installed_module_slugs)
             .await
             .map_err(map_effective_policy_error)
     }

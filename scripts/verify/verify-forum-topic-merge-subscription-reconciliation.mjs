@@ -16,6 +16,8 @@ const paths = {
   migration:
     "crates/modules/rustok-forum/src/migrations/m20260801_000011_add_forum_topic_merge_subscription_reconciliations.rs",
   migrationsMod: "crates/modules/rustok-forum/src/migrations/mod.rs",
+  archivedClearMigration: "crates/modules/rustok-forum/src/migrations/m20261209_000050_allow_archived_subscription_clear.rs",
+  archivedClearTest: "crates/modules/rustok-forum/tests/subscription_levels_sqlite.rs",
   postgresEvents:
     "crates/modules/rustok-forum/src/migrations/m20260713_000013_add_forum_subscription_levels/postgres_up/events.rs",
   sqliteEvents:
@@ -105,6 +107,11 @@ assert.equal(contract.semantic_event.shared_rustok_events_contract_changed, fals
 assert.equal(contract.transactional_invariants.length, 16);
 assert.equal(contract.ordinary_write_hardening.length, 4);
 assert.equal(contract.database_guards.length, 8);
+assert.equal(contract.archived_clear?.migration, "m20261209_000050_allow_archived_subscription_clear");
+assert.equal(contract.archived_clear?.existing_row_only, true);
+assert.equal(contract.archived_clear?.same_identity_and_delivery_history, true);
+assert.equal(contract.archived_clear?.exact_normal_defaults, true);
+assert.equal(contract.archived_clear?.revision_advances_once, true);
 assert.equal(contract.test, paths.test);
 assert.equal(contract.verifier, paths.verifier);
 assert.equal(contract.documentation, paths.docs);
@@ -176,6 +183,22 @@ includesAll(
   ],
   "reconciliation migration",
 );
+includesAll(source.migrationsMod, ["m20261209_000050_allow_archived_subscription_clear"], "archived clear migration registration");
+includesAll(source.archivedClearMigration, [
+  "IF TG_OP = 'UPDATE' THEN",
+  "NEW.user_id = OLD.user_id",
+  "NEW.topic_id = OLD.topic_id",
+  "NEW.last_notified_at IS NOT DISTINCT FROM OLD.last_notified_at",
+  "NEW.last_notified_at IS OLD.last_notified_at",
+  "NEW.level = 'normal'",
+  "NEW.revision = OLD.revision + 1",
+], "exact archived clear guard");
+includesAll(source.archivedClearTest, [
+  "blind_clear_of_deleted_topic_preserves_explicit_normal_after_restore",
+  "archived non-clear update must fail",
+  "assert_eq!(restored.revision, before.revision + 1)",
+], "archived clear regression");
+
 includesAll(
   source.postgresEvents,
   [
@@ -331,6 +354,7 @@ includesAll(
   [
     "merge_subscription_reconciliation_is_atomic_idempotent_and_target_authoritative",
     "merge_subscription_reconciliation_requires_a_real_merge_receipt",
+    "automatic merge reconciliation receipt missing",
     "source_subscription_count, 4",
     "moved_source_only_count, 1",
     "deduplicated_equal_count, 2",

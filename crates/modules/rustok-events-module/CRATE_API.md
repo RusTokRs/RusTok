@@ -46,6 +46,16 @@ separate `check_iggy_publisher_readiness` requires a bound route and never
 initializes it. Neither API starts delivery workers or owns connector
 shutdown. `iggy-publisher` exposes these checks without enabling Outbox.
 
+### SQL intake boundary
+
+`OutboxIntakeSource` is available under `outbox-publisher`. It implements
+`rustok_core::events::SqlEventIntakeSource`, selecting bounded committed rows
+with caller-owned terminal-ID exclusions and retaining the source row lock in
+the caller's transaction. It also exposes registration, historical receipt
+backfill and transactional acknowledgement through the canonical Outbox ledger.
+No Notifications schema or decoder is embedded in Events. Streaming delivery
+uses the existing acknowledged envelope contract rather than SQL polling.
+
 ### Delivery worker supervision
 
 `iggy-worker` enables standalone Iggy journal publisher supervision and
@@ -77,6 +87,11 @@ retention separately for SQL delivery and for owner-operation receipts in
 standalone Iggy. Receipt retention remains independent of event-row retention.
 The shared storage crate is still linked for receipt persistence and its clock
 fences; this does not install or prune `sys_events` on an Iggy-only database.
+
+The `iggy-worker` feature exposes `event_dlq_duplicate_alert_observer::start`.
+The host passes the admitted runtime, a lazy connector resolver and shutdown
+watch, retains the returned handle and joins its task. Outbox and standalone
+Iggy never resolve the connector for this historical physical DLQ observer.
 
 ### Delivery runtime composition
 

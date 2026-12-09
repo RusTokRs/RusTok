@@ -359,7 +359,7 @@ mod tests {
         saved_quote_references_in,
     };
     use crate::mentions::ForumContentTargetKind;
-    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
+    use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
     use uuid::Uuid;
 
     #[tokio::test]
