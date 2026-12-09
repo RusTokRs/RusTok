@@ -195,10 +195,11 @@ impl ChannelService {
 
     async fn project_policy_set(
         &self,
+        db: &impl ConnectionTrait,
         model: channel_resolution_policy_set::Model,
     ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
         let mut names = policy_names(
-            &self.db,
+            db,
             model.tenant_id,
             &[model.id],
             self.locale.as_ref(),
@@ -261,17 +262,22 @@ impl ChannelService {
             .map_err(|_| DbErr::Custom("SalesChannel Index publication failed".into()).into())
     }
 
-    /// Order default election, channel deletion, target and policy-rule writes
-    /// for a tenant before taking any row locks. SQLite reserves the writer
-    /// before the first read instead of upgrading a stale deferred snapshot.
-    async fn begin_lifecycle_tx(&self, tenant_id: Uuid) -> ChannelResult<DatabaseTransaction> {
-        let txn = self
+    pub(crate) async fn begin_write_tx(&self) -> ChannelResult<DatabaseTransaction> {
+        // Reserve the SQLite writer before the first transaction read, rather
+        // than upgrading a potentially stale deferred snapshot.
+        Ok(self
             .db
             .begin_with_options(TransactionOptions {
                 sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
                 ..Default::default()
             })
-            .await?;
+            .await?)
+    }
+
+    /// Order default election, channel deletion, target writes, and policy
+    /// mutations for a tenant before taking any row locks.
+    async fn begin_lifecycle_tx(&self, tenant_id: Uuid) -> ChannelResult<DatabaseTransaction> {
+        let txn = self.begin_write_tx().await?;
         if txn.get_database_backend() == DbBackend::Postgres {
             txn.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -465,7 +471,7 @@ impl ChannelService {
             ));
         }
 
-        let txn = self.db.begin().await?;
+        let txn = self.begin_write_tx().await?;
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         let name_change = if let Some(name) = name {
             let locale = self.write_locale(&txn, tenant_id).await?;
@@ -478,17 +484,12 @@ impl ChannelService {
                 edit,
             )
             .await?;
-            if current.as_deref() == Some(name.as_str()) {
-                false
-            } else {
-                set_channel_name(&txn, tenant_id, channel_id, &locale, name).await?;
-                true
-            }
+            (current.as_deref() != Some(name.as_str())).then_some((locale, name))
         } else {
-            false
+            None
         };
         let settings = settings.filter(|settings| *settings != channel.settings);
-        if !name_change && settings.is_none() {
+        if name_change.is_none() && settings.is_none() {
             let response = self.project_channel(&txn, channel).await?;
             txn.commit().await?;
             return Ok(response);
@@ -500,6 +501,11 @@ impl ChannelService {
         }
         active.updated_at = Set(chrono::Utc::now().into());
         let updated = active.update(&txn).await?;
+        // The owner update takes the resolution-generation row before the name
+        // writer takes the translation clock, as in create and delete.
+        if let Some((locale, name)) = name_change {
+            set_channel_name(&txn, tenant_id, channel_id, &locale, name).await?;
+        }
         self.publish_index_refresh(&txn, tenant_id, channel_id, false)
             .await?;
         let response = self.project_channel(&txn, updated).await?;
@@ -1599,53 +1605,46 @@ impl ChannelService {
         }
         let name = normalize_policy_set_name(&input.name)?;
 
-        // Creating an already-active set and activating it must be one atomic
-        // step: with two transactions a concurrent activation could leave the
-        // tenant with no active set (or with the wrong one) in between.
         if let Some(locale) = &self.locale {
             check_expected_name_locale(locale, expected_name_locale)?;
         }
+        let txn = self.begin_lifecycle_tx(input.tenant_id).await?;
+        let locale = self.write_locale(&txn, input.tenant_id).await?;
+        check_expected_name_locale(&locale, expected_name_locale)?;
+
+        // Lock the current active set before any write can acquire the shared
+        // resolution generation. A rename may already hold this set's row.
+        let previous = if input.is_active {
+            Self::lock_active_policy_set(&txn, input.tenant_id).await?
+        } else {
+            None
+        };
         let now = chrono::Utc::now().into();
-        let txn = self.db.begin().await?;
+        Self::demote_active_policy_set(&txn, previous, now).await?;
         let inserted = ChannelResolutionPolicySetActiveModel {
             id: Set(generate_id()),
             tenant_id: Set(input.tenant_id),
             slug: Set(slug.clone()),
             schema_version: Set(CHANNEL_RESOLUTION_POLICY_SCHEMA_VERSION),
-            is_active: Set(false),
+            is_active: Set(input.is_active),
             created_at: Set(now),
             updated_at: Set(now),
         }
         .insert(&txn)
-        .await;
-
-        let inserted = match inserted {
-            Ok(model) => model,
-            Err(error) if is_unique_violation(&error) => {
-                txn.rollback().await?;
-                return Err(ChannelError::PolicySetSlugAlreadyExists(slug));
+        .await
+        .map_err(|error| {
+            if is_unique_violation(&error) && is_policy_set_slug_conflict(&error) {
+                ChannelError::PolicySetSlugAlreadyExists(slug)
+            } else {
+                map_unique_violation(error, "create the tenant resolution policy set")
             }
-            Err(error) => {
-                txn.rollback().await?;
-                return Err(ChannelError::Database(error));
-            }
-        };
-
-        let locale = self.write_locale(&txn, inserted.tenant_id).await?;
-        check_expected_name_locale(&locale, expected_name_locale)?;
-        set_policy_name(&txn, inserted.tenant_id, inserted.id, &locale, name).await?;
-
-        if input.is_active
-            && let Err(error) = self
-                .replace_active_policy_set_in_tx(&txn, inserted.tenant_id, inserted.id)
-                .await
-        {
-            txn.rollback().await?;
-            return Err(error);
-        }
-
+        })?;
+        set_policy_name(&txn, inserted.tenant_id, inserted.id, &locale, name.clone()).await?;
         txn.commit().await?;
-        self.get_resolution_policy_set(inserted.id).await
+        Ok(to_channel_resolution_policy_set_response(
+            inserted,
+            Some(name),
+        ))
     }
 
     pub async fn rename_resolution_policy_set(
@@ -1666,18 +1665,8 @@ impl ChannelService {
         edit: Option<&ChannelNameEdit>,
     ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
         let name = normalize_policy_set_name(name)?;
-        let txn = self.db.begin().await?;
-        let query = channel_resolution_policy_set::Entity::find_by_id(policy_set_id)
-            .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id));
-        let query = if txn.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
-        } else {
-            query
-        };
-        let model = query
-            .one(&txn)
-            .await?
-            .ok_or(ChannelError::NotFound(policy_set_id))?;
+        let txn = self.begin_write_tx().await?;
+        let model = Self::load_policy_for_write(&txn, tenant_id, policy_set_id).await?;
         let locale = self.write_locale(&txn, tenant_id).await?;
         let exact = current_name_for_edit(
             &txn,
@@ -1692,10 +1681,10 @@ impl ChannelService {
             txn.commit().await?;
             return Ok(to_channel_resolution_policy_set_response(model, Some(name)));
         }
-        set_policy_name(&txn, tenant_id, policy_set_id, &locale, name.clone()).await?;
         let mut active: channel_resolution_policy_set::ActiveModel = model.into();
         active.updated_at = Set(chrono::Utc::now().into());
         let updated = active.update(&txn).await?;
+        set_policy_name(&txn, tenant_id, policy_set_id, &locale, name.clone()).await?;
         txn.commit().await?;
         Ok(to_channel_resolution_policy_set_response(
             updated,
@@ -2058,9 +2047,25 @@ impl ChannelService {
             .one(&self.db)
             .await?
             .ok_or(ChannelError::NotFound(policy_set_id))?;
-        self.replace_active_policy_set(policy_set.tenant_id, policy_set_id)
-            .await?;
-        self.get_resolution_policy_set(policy_set_id).await
+        let tenant_id = policy_set.tenant_id;
+        let txn = self.begin_lifecycle_tx(tenant_id).await?;
+        let target = Self::load_policy_for_write(&txn, tenant_id, policy_set_id).await?;
+        let target = if target.is_active {
+            target
+        } else {
+            let previous = Self::lock_active_policy_set(&txn, tenant_id).await?;
+            let now = chrono::Utc::now().into();
+            Self::demote_active_policy_set(&txn, previous, now).await?;
+            let mut active: channel_resolution_policy_set::ActiveModel = target.into();
+            active.is_active = Set(true);
+            active.updated_at = Set(now);
+            active.update(&txn).await.map_err(|error| {
+                map_unique_violation(error, "activate the tenant resolution policy set")
+            })?
+        };
+        let response = self.project_policy_set(&txn, target).await?;
+        txn.commit().await?;
+        Ok(response)
     }
 
     pub async fn get_resolution_policy_set(
@@ -2074,7 +2079,7 @@ impl ChannelService {
             .one(&self.db)
             .await?
             .ok_or(ChannelError::NotFound(policy_set_id))?;
-        self.project_policy_set(model).await
+        self.project_policy_set(&self.db, model).await
     }
 
     #[instrument(skip(self), fields(tenant_id = %tenant_id, policy_set_id = %policy_set_id))]
@@ -2091,7 +2096,7 @@ impl ChannelService {
             .one(&self.db)
             .await?
             .ok_or(ChannelError::NotFound(policy_set_id))?;
-        self.project_policy_set(model).await
+        self.project_policy_set(&self.db, model).await
     }
 
     async fn build_policy_set_details(
@@ -2349,67 +2354,52 @@ impl ChannelService {
         Ok(())
     }
 
-    /// Moves the tenant's active policy-set pointer in one transaction.
-    ///
-    /// `uq_channel_resolution_policy_sets_tenant_active` allows exactly one active
-    /// set per tenant, so the clear step must complete before the set step.
-    async fn replace_active_policy_set(
-        &self,
-        tenant_id: Uuid,
-        policy_set_id: Uuid,
-    ) -> ChannelResult<()> {
-        let txn = self.db.begin().await?;
-        self.replace_active_policy_set_in_tx(&txn, tenant_id, policy_set_id)
-            .await?;
-        txn.commit().await?;
-        Ok(())
+    fn lock_policy_selection(
+        txn: &DatabaseTransaction,
+        query: sea_orm::Select<channel_resolution_policy_set::Entity>,
+    ) -> sea_orm::Select<channel_resolution_policy_set::Entity> {
+        if txn.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            // INVARIANT: SQLite transaction uses BEGIN IMMEDIATE.
+            query
+        }
     }
 
-    async fn replace_active_policy_set_in_tx(
-        &self,
+    pub(crate) async fn load_policy_for_write(
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         policy_set_id: Uuid,
+    ) -> ChannelResult<channel_resolution_policy_set::Model> {
+        let query = channel_resolution_policy_set::Entity::find_by_id(policy_set_id)
+            .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id));
+        Self::lock_policy_selection(txn, query)
+            .one(txn)
+            .await?
+            .ok_or(ChannelError::NotFound(policy_set_id))
+    }
+
+    async fn lock_active_policy_set(
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> ChannelResult<Option<channel_resolution_policy_set::Model>> {
+        let query = channel_resolution_policy_set::Entity::find()
+            .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
+            .filter(channel_resolution_policy_set::Column::IsActive.eq(true));
+        Ok(Self::lock_policy_selection(txn, query).one(txn).await?)
+    }
+
+    async fn demote_active_policy_set(
+        txn: &DatabaseTransaction,
+        previous: Option<channel_resolution_policy_set::Model>,
+        now: sea_orm::prelude::DateTimeWithTimeZone,
     ) -> ChannelResult<()> {
-        let now = chrono::Utc::now().fixed_offset();
-
-        channel_resolution_policy_set::Entity::update_many()
-            .col_expr(
-                channel_resolution_policy_set::Column::IsActive,
-                Expr::value(false),
-            )
-            .col_expr(
-                channel_resolution_policy_set::Column::UpdatedAt,
-                Expr::value(now),
-            )
-            .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
-            .filter(channel_resolution_policy_set::Column::Id.ne(policy_set_id))
-            .filter(channel_resolution_policy_set::Column::IsActive.eq(true))
-            .exec(txn)
-            .await?;
-
-        let updated = channel_resolution_policy_set::Entity::update_many()
-            .col_expr(
-                channel_resolution_policy_set::Column::IsActive,
-                Expr::value(true),
-            )
-            .col_expr(
-                channel_resolution_policy_set::Column::UpdatedAt,
-                Expr::value(now),
-            )
-            .filter(channel_resolution_policy_set::Column::TenantId.eq(tenant_id))
-            .filter(channel_resolution_policy_set::Column::Id.eq(policy_set_id))
-            .exec(txn)
-            .await
-            // `uq_channel_resolution_policy_sets_tenant_active` decides the winner
-            // when two activations race: the loser is retryable, not a server fault.
-            .map_err(|error| {
-                map_unique_violation(error, "activate the tenant resolution policy set")
-            })?;
-        if updated.rows_affected == 0 {
-            return Err(ChannelError::NotFound(policy_set_id));
+        if let Some(previous) = previous {
+            let mut demoted: channel_resolution_policy_set::ActiveModel = previous.into();
+            demoted.is_active = Set(false);
+            demoted.updated_at = Set(now);
+            demoted.update(txn).await?;
         }
-
         Ok(())
     }
 
@@ -3002,6 +2992,12 @@ fn is_channel_slug_conflict(error: &DbErr) -> bool {
     let message = error.to_string().to_ascii_lowercase();
     message.contains("idx_channels_tenant_slug")
         || (message.contains("slug") && message.contains("channels"))
+}
+
+fn is_policy_set_slug_conflict(error: &DbErr) -> bool {
+    let message = error.to_string().to_ascii_lowercase();
+    message.contains("idx_channel_resolution_policy_sets_tenant_slug")
+        || message.contains("channel_resolution_policy_sets.slug")
 }
 
 /// Classifies a unique violation on a target write by inspecting the state the

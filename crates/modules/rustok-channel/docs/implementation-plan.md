@@ -64,6 +64,15 @@ evidence before it can be called verified:
   repair-before-index order, the clear-before-set order of the default and
   policy-set pointers, the conflict mapping of every racy write, and the absence
   of any reader of the retired `channels.status`.
+- **Policy-set activation takes row locks before the resolution generation.**
+  Creating an active set locks the current one before the first write.
+  Switching locks both existing rows, demotes before promoting, and returns
+  the new state from the same transaction. Repeating an activation does not
+  dirty its row or the generation. Name edits through either admin or the
+  Translation provider acquire the resolution generation before the name
+  journal clock, matching creation and deletion. Regression scenarios pin
+  the PostgreSQL lock ordering and SQLite rollback and retry semantics;
+  runtime execution remains with the maintainer.
 - **Rule mutations read and write under shared lifecycle admission.** Create,
   patch, reorder and remove reuse the tenant fence taken by channel deletion.
   Partial patches merge into the live definition. Reorder locks all participating

@@ -239,17 +239,38 @@ requireOrder(
   "manual default replacement demotes the old default before promoting the new one",
 );
 
-const policyPromotion = functionBody(service, "async fn replace_active_policy_set_in_tx(");
-requireOrder(
-  policyPromotion,
-  "Expr::value(false)",
-  "Expr::value(true)",
-  "replace_active_policy_set_in_tx deactivates the previous set before activating the new one",
-);
+const policyPromotion = functionBody(service, "pub async fn set_active_resolution_policy_set(");
+const createPolicy = functionBody(service, "pub async fn create_resolution_policy_set_with_name_locale(");
+requireText(policyPromotion, "self.begin_lifecycle_tx(tenant_id)", "policy-set switches share tenant lifecycle admission");
+requireText(createPolicy, "self.begin_lifecycle_tx(input.tenant_id)", "policy-set creation shares tenant lifecycle admission");
+requireOrder(policyPromotion, "Self::load_policy_for_write", "Self::demote_active_policy_set", "policy-set activation locks its target before touching the old set");
+requireOrder(policyPromotion, "Self::lock_active_policy_set", "Self::demote_active_policy_set", "policy-set activation locks the old set before writing");
+requireOrder(policyPromotion, "Self::demote_active_policy_set", "active.is_active = Set(true)", "policy-set activation demotes the previous set before activating the target");
+requireOrder(policyPromotion, "self.project_policy_set(&txn, target)", "txn.commit()", "activation reports the state it committed");
+requireOrder(createPolicy, "Self::lock_active_policy_set", "Self::demote_active_policy_set", "active policy-set creation locks the old set before writing");
+requireOrder(createPolicy, "Self::demote_active_policy_set", ".insert(&txn)", "an active policy set is inserted after prior demotion");
+for (const [command, journalWriter] of [
+  ["update_channel_with_name_edit", "set_channel_name"],
+  ["rename_resolution_policy_set_with_name_edit", "set_policy_name"],
+]) {
+  requireOrder(
+    functionBody(service, `pub async fn ${command}(`), "active.update(&txn)", journalWriter,
+    `${command} must acquire resolution generation before the translation clock`,
+  );
+}
+const translationTarget = read("crates/modules/rustok-channel/src/translation_target.rs");
+for (const [branch, writer] of [
+  ["if let Some(channel) = channel", "set_channel_name("],
+  ["if let Some(policy) = policy", "set_policy_name("],
+]) {
+  requireOrder(functionBody(translationTarget, branch), "active.update(&txn)", writer,
+    `Translation's ${writer} must follow the same lock order as admin`);
+}
 
 requireText(service, "clear_primary_target(&txn, channel_id, None, now)", "add_target demotes the previous primary");
 requireText(service, "clear_primary_target(&txn, channel_id, Some(target_id), now)", "update_target demotes the previous primary");
-requireText(lifecycleTransaction, "SqliteTransactionMode::Immediate", "SQLite reserves the writer before lifecycle reads");
+requireText(lifecycleTransaction, "self.begin_write_tx()", "lifecycle admission uses the shared writer transaction");
+requireText(functionBody(service, "pub(crate) async fn begin_write_tx("), "SqliteTransactionMode::Immediate", "SQLite reserves the writer before transaction reads");
 const beginTargetWrite = functionBody(service, "async fn begin_target_write(");
 requireOrder(
   beginTargetWrite, "self.begin_lifecycle_tx(tenant_id)", "Self::load_channel_for_write",
@@ -428,6 +449,7 @@ const lifecycleTest = read(
 for (const caseName of [
   "only_one_default_channel_per_tenant",
   "only_one_active_policy_set_per_tenant",
+  "rejected_active_policy_creation_preserves_the_active_set_and_retry_is_a_noop",
   "deactivating_the_default_promotes_the_oldest_active_channel",
   "deactivating_the_last_active_channel_clears_the_default",
   "deleting_the_default_promotes_the_oldest_active_channel",
@@ -457,6 +479,9 @@ requireText(
   "postgres suite must apply the real migrations",
 );
 requireText(postgresTest, "verify_up_invariants(", "postgres suite must assert the up() invariants");
+requireText(postgresTest, "verify_policy_activation_locks_before_generation(&db, false)", "postgres suite covers lock ordering during policy activation");
+requireText(postgresTest, "verify_policy_activation_locks_before_generation(&db, true)", "postgres suite covers lock ordering during active policy creation");
+requireText(postgresTest, "verify_policy_rename_takes_generation_before_translation_clock(&db)", "postgres suite covers the policy rename journal lock order");
 requireText(postgresTest, "verify_policy_rule_write_order(&db).await?", "postgres suite exercises concurrent rule patches and reorder racing a channel cascade");
 requireText(postgresTest, "verify_primary_target_write_order(&db).await?", "postgres suite exercises target promotion racing another edit");
 requireText(postgresTest, "verify_target_write_after_parent_delete(&db).await?", "postgres suite exercises target admission after a cascading delete");

@@ -23,10 +23,7 @@ use rustok_translation_targets::{
     register_translation_target_provider, validate_translation_apply_context,
     validate_translation_read_context,
 };
-use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseTransaction, DbBackend, DbErr,
-    EntityTrait, QueryFilter, QuerySelect, Set, TransactionTrait,
-};
+use sea_orm::{ActiveModelTrait, ConnectionTrait, DbErr, Set};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -370,24 +367,6 @@ impl TranslationTargetProvider for ChannelTranslationTargetProvider {
 }
 
 impl ChannelTranslationTargetProvider {
-    async fn lock_policy(
-        txn: &DatabaseTransaction,
-        tenant: Uuid,
-        id: Uuid,
-    ) -> Result<policy::Model, PortError> {
-        let query = policy::Entity::find_by_id(id).filter(policy::Column::TenantId.eq(tenant));
-        let query = if txn.get_database_backend() == DbBackend::Postgres {
-            query.lock_exclusive()
-        } else {
-            query
-        };
-        query
-            .one(txn)
-            .await
-            .map_err(database)?
-            .ok_or_else(no_source)
-    }
-
     async fn apply(
         &self,
         tenant: Uuid,
@@ -396,7 +375,7 @@ impl ChannelTranslationTargetProvider {
         request: &TranslationPatchRequest,
         lease: Lease,
     ) -> Result<TranslationApplicationReceipt, PortError> {
-        let txn = self.0.db.begin().await.map_err(database)?;
+        let txn = self.0.begin_write_tx().await.map_err(owner_error)?;
         // Use the same owner locks as the ordinary Channel and policy commands.
         let (channel, policy) = match id.0 {
             NameKind::Channel => (
@@ -407,7 +386,14 @@ impl ChannelTranslationTargetProvider {
                 ),
                 None,
             ),
-            NameKind::Policy => (None, Some(Self::lock_policy(&txn, tenant, id.1).await?)),
+            NameKind::Policy => (
+                None,
+                Some(
+                    ChannelService::load_policy_for_write(&txn, tenant, id.1)
+                        .await
+                        .map_err(owner_error)?,
+                ),
+            ),
         };
         let snapshot = self
             .snapshot(
@@ -440,23 +426,23 @@ impl ChannelTranslationTargetProvider {
                 RuntimeLocale::new(request.target_locale.as_str()).map_err(invalid_contract)?;
             let now = chrono::Utc::now().into();
             if let Some(channel) = channel {
-                set_channel_name(&txn, tenant, id.1, &locale, name)
-                    .await
-                    .map_err(owner_error)?;
                 let mut active: crate::entities::channel::ActiveModel = channel.into();
                 active.updated_at = Set(now);
                 active.update(&txn).await.map_err(database)?;
+                set_channel_name(&txn, tenant, id.1, &locale, name)
+                    .await
+                    .map_err(owner_error)?;
                 self.0
                     .publish_index_refresh(&txn, tenant, id.1, false)
                     .await
                     .map_err(owner_error)?;
             } else if let Some(policy) = policy {
-                set_policy_name(&txn, tenant, id.1, &locale, name)
-                    .await
-                    .map_err(owner_error)?;
                 let mut active: policy::ActiveModel = policy.into();
                 active.updated_at = Set(now);
                 active.update(&txn).await.map_err(database)?;
+                set_policy_name(&txn, tenant, id.1, &locale, name)
+                    .await
+                    .map_err(owner_error)?;
             }
             after = self
                 .snapshot(

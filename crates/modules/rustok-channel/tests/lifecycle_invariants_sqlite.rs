@@ -519,6 +519,74 @@ async fn only_one_active_policy_set_per_tenant() {
 }
 
 #[tokio::test]
+async fn rejected_active_policy_creation_preserves_the_active_set_and_retry_is_a_noop() {
+    let db = setup_channel_db().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id, "policy-rollback").await;
+    let service = ChannelService::new(db.clone());
+    let input = |slug: &str, name: &str, is_active| CreateChannelResolutionPolicySetInput {
+        tenant_id,
+        slug: slug.into(),
+        name: name.into(),
+        is_active,
+    };
+    let original = service
+        .create_resolution_policy_set(input("active", "Original", true))
+        .await
+        .unwrap();
+    let draft = service
+        .create_resolution_policy_set(input("draft", "Draft", false))
+        .await
+        .unwrap();
+    let before = rustok_channel::read_resolution_invalidation_generation(&db)
+        .await
+        .unwrap();
+    let error = service
+        .create_resolution_policy_set(input("draft", "Conflict", true))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ChannelError::PolicySetSlugAlreadyExists(slug) if slug == "draft"));
+    assert!(
+        service
+            .get_resolution_policy_set(original.id)
+            .await
+            .unwrap()
+            .is_active
+    );
+    assert!(
+        !service
+            .get_resolution_policy_set(draft.id)
+            .await
+            .unwrap()
+            .is_active
+    );
+    let unchanged = service
+        .set_active_resolution_policy_set(original.id)
+        .await
+        .unwrap();
+    assert_eq!(unchanged.updated_at, original.updated_at);
+    assert_eq!(
+        rustok_channel::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        before
+    );
+
+    let switched = service
+        .set_active_resolution_policy_set(draft.id)
+        .await
+        .unwrap();
+    assert!(switched.is_active);
+    assert!(
+        !service
+            .get_resolution_policy_set(original.id)
+            .await
+            .unwrap()
+            .is_active
+    );
+}
+
+#[tokio::test]
 async fn deactivating_the_default_promotes_the_oldest_active_channel() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();

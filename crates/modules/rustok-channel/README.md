@@ -197,6 +197,13 @@ only when the exact host equals the suffix or is its subdomain on a label
 boundary. A partial update preserves the relative order of existing predicate
 kinds; new kinds are appended.
 
+Policy-set activation and creation of an active set serialize per tenant.
+The owner locks existing policy rows before any write, then demotes the old
+set and promotes or inserts its replacement atomically. Activating the
+already-active set is a no-op. Name edits advance the resolution generation
+before taking the translation journal clock, without changing locale selection
+or publication semantics.
+
 The owner applies partial rule patches to the latest committed definition.
 Rule creation, edits, removal and reorder share transaction admission with
 channel deletion, which can remove rules through a cascade. Reorder validates

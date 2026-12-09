@@ -65,6 +65,9 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_primary_target_write_order(&db).await?;
         verify_target_write_after_parent_delete(&db).await?;
         verify_policy_rule_write_order(&db).await?;
+        verify_policy_activation_locks_before_generation(&db, false).await?;
+        verify_policy_activation_locks_before_generation(&db, true).await?;
+        verify_policy_rename_takes_generation_before_translation_clock(&db).await?;
         verify_up_invariants(&db).await?;
         verify_down_restores_the_retired_column(&db).await
     }
@@ -543,6 +546,118 @@ fn patch_rule(host: Option<&str>, locale: Option<&str>) -> UpdateChannelResoluti
         oauth_app_id: None,
         surface: None,
         locale: locale.map(str::to_owned),
+    }
+}
+
+async fn verify_policy_activation_locks_before_generation(
+    db: &DatabaseConnection,
+    create: bool,
+) -> TestResult {
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(
+        db,
+        tenant_id,
+        if create {
+            "policy-create-order"
+        } else {
+            "policy-activation-order"
+        },
+    )
+    .await?;
+    let service = ChannelService::new(db.clone());
+    let previous = service
+        .create_resolution_policy_set(policy_set(tenant_id, "previous", true))
+        .await?;
+    let target = service
+        .create_resolution_policy_set(policy_set(tenant_id, "target", false))
+        .await?;
+
+    // A rename holds a policy row before it can advance the resolution
+    // generation. Pause activation on that row and verify it has not already
+    // taken the generation lock in the opposite order.
+    let gate = db.begin().await?;
+    let blocked_id = if create { previous.id } else { target.id };
+    let gate_pid: i32 = gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_backend_pid() AS pid FROM channel_resolution_policy_sets WHERE id = $1 FOR UPDATE",
+        [blocked_id.into()],
+    )).await?.ok_or("missing policy set")?.try_get("", "pid")?;
+    let activator = service.clone();
+    let activation = tokio::spawn(async move {
+        if create {
+            activator
+                .create_resolution_policy_set(policy_set(tenant_id, "new", true))
+                .await
+        } else {
+            activator.set_active_resolution_policy_set(target.id).await
+        }
+    });
+    wait_for_blocked_backend(db, gate_pid, None).await?;
+    let generation = gate.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT generation FROM channel_resolution_invalidation_state WHERE scope = 'resolution' FOR UPDATE NOWAIT",
+    )).await?;
+    assert!(generation.is_some());
+    gate.commit().await?;
+
+    let activated = activation.await??;
+    assert!(activated.is_active);
+    assert_eq!(activated.slug, if create { "new" } else { "target" });
+    assert!(
+        !service
+            .get_resolution_policy_set(previous.id)
+            .await?
+            .is_active
+    );
+    Ok(())
+}
+
+async fn verify_policy_rename_takes_generation_before_translation_clock(
+    db: &DatabaseConnection,
+) -> TestResult {
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(db, tenant_id, "policy-rename-order").await?;
+    let service = ChannelService::new(db.clone());
+    let set = service
+        .create_resolution_policy_set(policy_set(tenant_id, "routes", true))
+        .await?;
+
+    // Creation locks the generation before writing the localized name. A
+    // concurrent rename waiting on the generation must not own the clock.
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT pg_backend_pid() AS pid FROM channel_resolution_invalidation_state WHERE scope = 'resolution' FOR UPDATE",
+    )).await?.ok_or("missing resolution generation")?.try_get("", "pid")?;
+    let rename = tokio::spawn(async move {
+        service
+            .rename_resolution_policy_set(tenant_id, set.id, "Renamed")
+            .await
+    });
+    wait_for_blocked_backend(db, gate_pid, None).await?;
+    let clock = gate
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT position FROM channel_translation_clock WHERE tenant_id = $1 FOR UPDATE NOWAIT",
+            [tenant_id.into()],
+        ))
+        .await?;
+    assert!(clock.is_some());
+    gate.commit().await?;
+    assert_eq!(rename.await??.name, "Renamed");
+    Ok(())
+}
+
+fn policy_set(
+    tenant_id: Uuid,
+    slug: &str,
+    is_active: bool,
+) -> CreateChannelResolutionPolicySetInput {
+    CreateChannelResolutionPolicySetInput {
+        tenant_id,
+        slug: slug.into(),
+        name: slug.into(),
+        is_active,
     }
 }
 
