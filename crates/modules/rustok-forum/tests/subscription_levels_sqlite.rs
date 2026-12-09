@@ -14,8 +14,8 @@ use rustok_forum::{
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{
-    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, EntityTrait,
-    QueryFilter, QueryOrder,
+    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend,
+    EntityTrait, QueryFilter, QueryOrder, Statement,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -327,4 +327,89 @@ fn write_context(tenant_id: Uuid, security: &SecurityContext) -> PortContext {
         "en",
         "test-audience-write",
     )
+}
+
+#[tokio::test]
+async fn blind_clear_of_deleted_topic_preserves_explicit_normal_after_restore() {
+    let (db, event_bus, tenant_id) = setup().await;
+    let author_id = Uuid::new_v4();
+    let other_id = Uuid::new_v4();
+    for user_id in [author_id, other_id] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
+            vec![user_id.into(), tenant_id.into()],
+        )).await.expect("user fixture");
+    }
+    let admin = SecurityContext::new(UserRole::Admin, Some(author_id));
+    let category = CategoryService::new(db.clone()).create(
+        tenant_id, admin.clone(), CreateCategoryInput {
+            locale: "en".into(),
+            name: "Archived clear".into(),
+            slug: "archived-clear".into(),
+            description: None,
+            icon: None,
+            color: None,
+            parent_id: None,
+            position: Some(0),
+            moderated: false,
+        },
+    ).await.expect("category");
+    let topics = TopicService::new(db.clone(), event_bus)
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let topic = topics.create(tenant_id, admin.clone(), CreateTopicInput {
+        locale: "en".into(),
+        category_id: category.id,
+        title: "Archived subscription".into(),
+        slug: Some("archived-subscription".into()),
+        body: rustok_api::RichTextDocument::single_paragraph("Subscription remains explicit"),
+        metadata: serde_json::json!({}),
+        tags: vec![],
+        channel_slugs: None,
+    }).await.expect("topic");
+    let subscriptions = SubscriptionService::new(db.clone());
+    let before = subscriptions.get_topic_subscription(
+        tenant_id, topic.id, admin.clone(), write_context(tenant_id, &admin),
+    ).await.expect("initial subscription");
+    assert_eq!(before.level, ForumSubscriptionLevel::Watching);
+    topics.delete(tenant_id, topic.id, admin.clone()).await.expect("delete topic");
+
+    // An ordinary update is still prohibited, as is moving a subscription
+    // identity to a different user, even if the new preferences are Normal.
+    for sql in [
+        "UPDATE forum_topic_subscriptions SET level = 'watching', revision = revision + 1 WHERE tenant_id = ?1 AND topic_id = ?2 AND user_id = ?3",
+        "UPDATE forum_topic_subscriptions SET user_id = ?4, level = 'normal', notify_mentions = 1, notify_replies = 0, notify_new_topics = 0, digest_mode = 'disabled', revision = revision + 1 WHERE tenant_id = ?1 AND topic_id = ?2 AND user_id = ?3",
+    ] {
+        let mut values = vec![tenant_id.into(), topic.id.into(), author_id.into()];
+        if sql.contains("?4") {
+            values.push(other_id.into());
+        }
+        assert!(db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite, sql, values,
+        )).await.is_err(), "archived non-clear update must fail");
+    }
+    subscriptions.clear_topic_subscription(
+        tenant_id, topic.id, SecurityContext::new(UserRole::Customer, Some(other_id)),
+    ).await.expect("absent row clear is a no-op");
+    subscriptions.clear_topic_subscription(tenant_id, topic.id, admin.clone())
+        .await.expect("existing archived subscription must clear without reading the topic");
+    topics.restore(tenant_id, topic.id, admin.clone()).await.expect("restore topic");
+
+    let restored = subscriptions.get_topic_subscription(
+        tenant_id, topic.id, admin.clone(), write_context(tenant_id, &admin),
+    ).await.expect("restored subscription");
+    assert!(restored.explicit);
+    assert_eq!(restored.level, ForumSubscriptionLevel::Normal);
+    assert_eq!(restored.revision, before.revision + 1);
+    assert_eq!(restored.created_at, before.created_at);
+    assert_eq!(restored.last_notified_at, before.last_notified_at);
+    assert!(restored.notify_mentions);
+    assert!(!restored.notify_replies);
+    assert!(!restored.notify_new_topics);
+    assert_eq!(restored.digest_mode, ForumDigestMode::Disabled);
+    let other = SecurityContext::new(UserRole::Customer, Some(other_id));
+    let missing = subscriptions.get_topic_subscription(
+        tenant_id, topic.id, other.clone(), write_context(tenant_id, &other),
+    ).await.expect("no row should have been created by clear");
+    assert!(!missing.explicit);
 }

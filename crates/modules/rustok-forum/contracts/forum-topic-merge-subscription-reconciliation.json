@@ -66,6 +66,13 @@
     "PostgreSQL service and database mutation paths share deterministic advisory subscription scopes while SQLite uses durable lock rows plus writer serialization",
     "service writes auto-subscribe triggers and direct PostgreSQL mutations cannot race source-only movement into the same target user key"
   ],
+  "archived_clear": {
+    "migration": "m20261209_000050_allow_archived_subscription_clear",
+    "existing_row_only": true,
+    "same_identity_and_delivery_history": true,
+    "exact_normal_defaults": true,
+    "revision_advances_once": true
+  },
   "database_guards": [
     "tenant-composite foreign keys bind reconciliation to merge receipt source target and actor",
     "one tenant merge operation has at most one reconciliation receipt",
@@ -73,7 +80,7 @@
     "source and target topics differ and event_id equals operation_id",
     "reason and all classified counts are bounded",
     "source count equals moved plus equal-deduplicated plus target-authority-conflict counts",
-    "topic subscription inserts and updates targeting archived topics are rejected for PostgreSQL and SQLite",
+    "topic subscription inserts and updates targeting archived topics are rejected for PostgreSQL and SQLite except an exact same-row Normal clear with one revision advance",
     "reconciliation receipt updates and deletes are rejected for PostgreSQL and SQLite"
   ],
   "test": "crates/modules/rustok-forum/tests/topic_merge_subscription_reconciliation_sqlite.rs",

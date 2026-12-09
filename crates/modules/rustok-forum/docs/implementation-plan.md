@@ -241,6 +241,21 @@ is pending, and external authorization is not a distributed serializable snapsho
 publication and remaining moderation concurrency validation are not closed by this
 packet.
 
+## Archived topic subscription clear — 2026-12-09
+
+**Status: in_progress (source-ready, verification pending).** The blind-clear
+owner already allowed a reset after archival, but the database guard rejected
+every update on archived targets. Migration 50 changes only that guard on
+PostgreSQL and SQLite: an existing row can reset to exact Normal defaults,
+with unchanged identity, creation and last-notified state and one revision
+advance. Inserts and other updates targeting an archived topic remain denied;
+the existing shared scope and revision rules are retained. The migration is
+maintenance-window scoped and down restores the strict previous guard without
+changing data. SQLite regression covers delete -> clear -> restore, absent
+row clear and forbidden identity changes. The merge regression now checks the
+automatic reconciliation receipt, not a second manual reconciliation.
+Execution pending.
+
 ## Subscription fanout preference recheck — 2026-12-09
 
 **Status: in_progress (source-ready, verification pending).** The bounded

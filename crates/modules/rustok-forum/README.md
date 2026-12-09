@@ -509,7 +509,11 @@ wrappers. Each one has an owner decision or a follow-up task in
   to Normal; it decides absence under the category-tree and topic subscription
   writer scopes, so a concurrent auto-subscribe is not missed and a merged-away
   source row is not recreated. SQLite takes its writer lock without inserting
-  a scope row for a missing topic. GraphQL category set/clear and topic
+  a scope row for a missing topic. Migration 50 admits only the exact
+  same-row Normal reset on an archived subscription; inserts, identity
+  changes and other archived preference mutations remain forbidden.
+  Explicit Normal survives topic restore and later automatic subscription.
+  GraphQL category set/clear and topic
   set, and REST category set/clear, pre-read their owner-authorized response
   before writing and overlay the resulting `isSubscribed` / `is_subscribed` flag.
 - Widget previews (`forum.topic_list`, `forum.topic_detail`, `forum.reply_stream`)

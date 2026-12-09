@@ -124,6 +124,21 @@ automatic diagnostic or requires evidence from the owner.
   [ADR](../../DECISIONS/2026-12-09-forum-route-deletion-generations.md).
   Source regressions authored, not executed.
 
+### P-FORUM-SUBSCRIPTION-ARCHIVE-CLEAR — Preserve explicit opt-out at the lifecycle boundary
+
+- **Category / dimensions:** authorization, lifecycle and storage parity.
+- **Failure:** a blind actor-scoped clear reset an existing subscription to
+  Normal, but the archived-topic storage guard rejected every update. Deleting
+  the row would also discard the explicit override needed after restoration.
+- **Canonical correction:** retain the active-only ordinary writer and allow
+  exactly the same-row Normal reset on archived targets in the storage guard.
+  Preserve identity, creation and delivery history; advance revision once.
+  No archived insert or other preference mutation is admitted.
+- **Detection:** `rg -n 'clear_topic_subscription|forum_reject_archived_topic_subscription_write' crates/modules/rustok-forum`.
+- **Evidence:** [migration](../../crates/modules/rustok-forum/src/migrations/m20261209_000050_allow_archived_subscription_clear.rs),
+  [regression](../../crates/modules/rustok-forum/tests/subscription_levels_sqlite.rs).
+  Source regression authored, not executed.
+
 ### P-READ-STATE-AUDIENCE-TOCTOU — Recheck visibility inside the read-state write transaction
 
 - **Failure:** selected-topic and bulk storefront read-state paths evaluated the
