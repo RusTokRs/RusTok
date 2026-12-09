@@ -286,3 +286,5 @@ asset against deletion.
 - [forum-24a-topic-route-identity-owner.md](./forum-24a-topic-route-identity-owner.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 - [forum-24d-topic-slug-rename-owner.md](./forum-24d-topic-slug-rename-owner.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 - [forum-24f-topic-slug-rename-graphql-transport.md](./forum-24f-topic-slug-rename-graphql-transport.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
+
+Storefront topic and category route transports bind the trusted tenant, actor and channel pair before any route lookup, including anonymous and `GONE` decisions. The same envelope validator backs quote reads. A disabled routed channel returns absence in both GraphQL and native route reads; transport or context errors are not converted into successful decisions. Source regressions are authored, not executed.

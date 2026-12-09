@@ -90,6 +90,23 @@ automatic diagnostic or requires evidence from the owner.
   [owner admission regression](../../crates/modules/rustok-forum/src/services/create_audience_authorization_tests.rs).
   Source regression authored, not executed.
 
+### P-FORUM-ROUTE-CONTEXT-BINDING — Authenticate the route envelope before terminal decisions
+
+- **Category / dimensions:** authorization; identity and branch completeness.
+- **Failure:** topic and category route transports could resolve an anonymous or
+  terminal gone decision before validating the trusted request tenant, actor or
+  channel pair. Authenticated canonical content checks alone do not fence these
+  earlier branches.
+- **Canonical correction:** share the exact envelope validator with quote reads
+  and run `validate_forum_read_context(tenant_id, auth, request)?` before
+  route lookup and channel-policy admission in every transport. An absent GraphQL
+  HTTP context is distinct from a contradictory supplied context.
+- **Detection:** `rg -n 'validate_forum_read_context|can_disclose_public_gone' crates/modules/rustok-forum`.
+- **Evidence:** [validator](../../crates/modules/rustok-forum/src/topic_read_transport.rs),
+  [GraphQL](../../crates/modules/rustok-forum/src/graphql/topic_route_query.rs),
+  [native](../../crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs).
+  Source regressions authored, not executed.
+
 ### P-READ-STATE-AUDIENCE-TOCTOU — Recheck visibility inside the read-state write transaction
 
 - **Failure:** selected-topic and bulk storefront read-state paths evaluated the

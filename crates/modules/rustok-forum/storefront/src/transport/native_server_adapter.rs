@@ -1181,6 +1181,12 @@ async fn storefront_category_route_native(
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
+        rustok_forum::topic_read_transport::validate_forum_read_context(
+            tenant.id,
+            auth.as_ref(),
+            Some(&request),
+        )
+        .map_err(server_error)?;
         let db = runtime_ctx.db_clone();
         let settings_providers =
             super::native_server_adapter::forum_settings_providers(&runtime_ctx);
@@ -1339,6 +1345,12 @@ async fn storefront_topic_route_native(
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
+        rustok_forum::topic_read_transport::validate_forum_read_context(
+            tenant.id,
+            auth.as_ref(),
+            Some(&request),
+        )
+        .map_err(server_error)?;
         let db = runtime_ctx.db_clone();
         let settings_providers =
             super::native_server_adapter::forum_settings_providers(&runtime_ctx);
