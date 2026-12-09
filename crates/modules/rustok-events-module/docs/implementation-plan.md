@@ -16,8 +16,10 @@ evolves in its owning crates.
 
 ## Current State
 
-- `EventsModule` registers the required core module. The host selects the
-  delivery transport.
+- `EventsModule` registers the required delivery capability. Events owns the
+  deployment-wide profile and publisher resolver; the host composes and
+  supervises the admitted implementation. Outbox and Iggy are alternatives
+  behind Events, not independent event entry points.
 - The adapter intentionally owns no migrations and delegates concrete runtime
   readiness to the server event runtime.
 - Canonical schemas and validation remain in `rustok-events`. Outbox owns its
@@ -38,7 +40,10 @@ a configured transport that the binary does not support. Historical work
 must drain on its pinned route; it must not trigger a fallback.
 
 The target dependency direction is from platform owners, server, installer,
-and storefront to Events only. Outbox and Iggy are supplied at deployment
+and storefront to the transport-neutral Events capability only. Future
+implementations (e.g. RabbitMQ) must preserve atomic publication,
+acknowledgement, retry/replay, readiness and cutover. No additional broker is
+currently implemented or selectable. Outbox and Iggy are supplied at deployment
 through the Events contract, not exposed as platform dependencies. Removing
 a direct import does not prove that the linked transport is gone: inspect
 transitive dependencies and the native installation path as well.

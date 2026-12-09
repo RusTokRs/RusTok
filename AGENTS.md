@@ -284,7 +284,7 @@ This policy is normative; see the accepted [Owner-Local Operations and Justified
 | Relational lookup/sort/pagination | An evidence-backed database index for the exact query shape | One index per column, foreign key, filter or sort field by habit |
 | Full-text/discovery search | The canonical Search/Index capability and its owner projection contract | Ad-hoc search tables or confusing a B-tree index with a search document |
 
-#### Event and Outbox admission
+#### Events admission and delivery ownership
 
 An event is justified only when all of the following are true:
 
@@ -314,7 +314,14 @@ synchronous HTTP/RPC chain stand in for that delivery.
 Domain modules MUST NOT create module-specific Outbox tables, relay workers,
 retry queues, parallel transport-delivery ledgers or direct `sys_events` readers
 when the canonical Events runtime already owns delivery. Inject and use the
-neutral transactional Events capability; deployment selects Outbox or Iggy.
+neutral transactional Events capability. Events selects one deployment-wide
+profile; Outbox and Iggy are backend implementations, not independent entry
+points. The host MUST only compose and supervise the admitted route. New
+backends (e.g. RabbitMQ) MUST integrate behind Events and preserve atomic
+publication, stable identity, acknowledgement, retry/replay and cutover.
+Unimplemented backends MUST NOT be selectable. Remaining direct host backend
+dependencies and mandatory Outbox installation are composition debt, not the
+target architecture. See [Event Flow Contract](docs/architecture/event-flow-contract.md).
 A consumer-owned projection receipt/frontier ledger is allowed only when it is
 necessary for idempotent projection/replay or causal state, has named current
 consumers, and does not duplicate broker transport-delivery state. Command
@@ -512,7 +519,7 @@ Every domain module in RusToK MUST reuse the canonical platform libraries, core 
   *Invariants:* MUST NOT create local token or password verification logic.
 - **`rustok-rbac`**: Role-based access control, permissions, and policy checks.
   *Invariants:* MUST NOT hardcode role checks (`if role == "admin"`) or local permission tables.
-- **`rustok-outbox` & `rustok-events-module`**: Reliable transactional outbox dispatching and system event wiring.
+- **`rustok-events-module` (Events)**: Required platform delivery capability, deployment-wide profile authority and publisher resolver. Outbox and Iggy are alternative delivery implementations behind Events; `rustok-events` owns transport-neutral event contracts.
   *Invariants:* MUST NOT use synchronous cross-module HTTP/RPC chains to emulate asynchronous side-effects. Durable asynchronous cross-module effects MUST use the host-selected transactional Events writer. Owner-local CRUD, reads, counters, revisions and validation MUST remain owner-local; cross-owner reads and request/response commands use owner ports. Events are not a generic history of every SQL mutation, and domain modules MUST NOT select or instantiate a concrete Outbox/Iggy transport.
 - **`rustok-cache`**: Multi-tier caching (L1 in-memory + L2 distributed) with tag-based invalidation.
   *Invariants:* MUST NOT directly instantiate Redis or in-memory cache clients inside domain modules.

@@ -2,9 +2,22 @@
 
 ## Purpose
 
-The server uses one global event-delivery profile for the whole process. It is
-not a tenant setting: events and the outbox cross tenant boundaries, so a
-tenant must never select its own broker or delivery semantics.
+Events is the single required platform delivery capability. Domain publishers
+use the injected transactional Events writer; independent writers resolve it
+through `rustok-events-module`. Outbox and Iggy are alternative delivery
+backends behind Events, not parallel publication paths. The host composes,
+starts and drains the admitted route. Business consumers own their effects;
+`rustok-events` owns typed contracts, not delivery. Future backends such as
+RabbitMQ must integrate behind Events and satisfy its atomic publication,
+acknowledgement, retry/replay, readiness and cutover contracts. RabbitMQ is
+not currently implemented or selectable.
+
+Current server builds still compile both backends and assemble their workers
+in `event_transport_factory.rs`; mandatory Outbox installation and direct
+host dependencies remain open native composition work. One active route is
+not evidence of single-backend build isolation.
+The profile is deployment-wide, never a tenant setting. See the
+[Events adapter plan](../../../crates/modules/rustok-events-module/docs/implementation-plan.md).
 
 The profile is persisted in `event_delivery_settings` and takes effect only at
 the next controlled server restart. This deliberately prevents a live swap of
@@ -13,8 +26,8 @@ or concurrent initialization reuses the already published delivery graph,
 including its listener bus and selected transactional transport.
 The active profile is read from that graph; persisted desired state does
 not replace it during bootstrap retries.
-Outbox writer selection uses the Events database resolver, which also checks
-for an active or incomplete Iggy journal. Transactional publishers read the
+Independent database writer selection uses the Events resolver, which checks
+for an admitted or incomplete Iggy journal before admitting Outbox. Transactional publishers read the
 registered transport and reject writes before it is available. A registry-only
 host registers the Events database writer without starting a relay or broker
 consumer.

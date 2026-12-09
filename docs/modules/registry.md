@@ -285,6 +285,11 @@ because this composition slice is not full parity verification.
 
 ## Architecture Map
 
+Logical capability map, not a Cargo dependency graph. Events is the required
+delivery boundary; Outbox and Iggy are alternative backends. Current server
+builds still link both and the shipped manifest still requires Outbox; native
+composition isolation remains open. See [Event Flow Contract](../architecture/event-flow-contract.md).
+
 ```mermaid
 graph TD
     subgraph Applications["Applications"]
@@ -302,7 +307,7 @@ graph TD
         EMAIL["rustok-email"]
         INDEX["rustok-index"]
         SEARCH["rustok-search"]
-        OUTBOX["rustok-outbox"]
+        EVENT_MODULE["Events (rustok-events-module)"]
         TENANT["rustok-tenant"]
         RBAC["rustok-rbac"]
     end
@@ -339,7 +344,8 @@ graph TD
         COMMERCE_FOUNDATION["rustok-commerce-foundation"]
         STORAGE["rustok-storage"]
         TEST_UTILS["rustok-test-utils"]
-        IGGY["rustok-iggy + connector"]
+        OUTBOX["Outbox delivery backend"]
+        IGGY["Iggy delivery backend + connector"]
         TELEMETRY["rustok-telemetry"]
         MCP["rustok-mcp"]
         AI["rustok-ai"]
@@ -352,7 +358,7 @@ graph TD
     SERVER --> EMAIL
     SERVER --> INDEX
     SERVER --> SEARCH
-    SERVER --> OUTBOX
+    SERVER --> EVENT_MODULE
     SERVER --> TENANT
     SERVER --> RBAC
     SERVER --> CONTENT
@@ -396,8 +402,9 @@ graph TD
     PRICING --> COMMERCE_FOUNDATION
     INVENTORY --> COMMERCE_FOUNDATION
     MEDIA --> STORAGE
-    OUTBOX --> EVENTS
-    OUTBOX --> IGGY
+    EVENT_MODULE --> EVENTS
+    EVENT_MODULE -->|Outbox profile| OUTBOX
+    EVENT_MODULE -->|Iggy profile| IGGY
     SERVER --> API
     SERVER --> CORE
     SERVER --> TELEMETRY
@@ -422,8 +429,8 @@ Synchronization with `modules.toml`: updated per manifest composition as of 2026
 | `email`   | `rustok-email`         | —            | Email transport, templates, delivery lifecycle                                                                                                                                                                                                                                          |
 | `index`   | `rustok-index`         | —            | Indexed read-model substrate and cross-module filtering                                                                                                                                                                                                                                 |
 | `search`  | `rustok-search`        | —            | Product-facing search, ranking, dictionaries, query rules                                                                                                                                                                                                                               |
-| `outbox`  | `rustok-outbox`        | —            | Transactional events, relay, retry, DLQ                                                                                                                                                                                                                                                 |
-| `events`  | `rustok-events-module` | —            | Deployment-wide delivery profiles and admin configuration. The host selects Outbox or Iggy.                                                                                                                                                                          |
+| `outbox`  | `rustok-outbox`        | —            | SQL delivery backend behind Events: transactional queue, relay, retry, DLQ; currently required by the shipped manifest                                                                                                                                                                                                                                                 |
+| `events`  | `rustok-events-module` | —            | Required delivery capability: publisher resolution and deployment-wide profile; host composes the admitted Outbox or Iggy implementation.                                                                                                                                                                          |
 | `tenant`  | `rustok-tenant`        | —            | Tenant lifecycle and tenant module enablement                                                                                                                                                                                                                                           |
 | `rbac`    | `rustok-rbac`          | —            | Permission runtime, authorization, policy layer                                                                                                                                                                                                                                         |
 

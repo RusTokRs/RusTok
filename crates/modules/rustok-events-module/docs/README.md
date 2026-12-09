@@ -8,12 +8,17 @@ creating a dependency cycle between `rustok-core` and `rustok-events`.
 ## Responsibility Zone
 
 The adapter owns the `events` module identity, manifest metadata, core-module
-registration, dependency declaration, and module-owned admin package
+registration, dependency declaration, profile selection, transactional publisher
+resolution and module-owned admin package
 placement. It does not own event schemas, outbox persistence, Iggy transport,
 or host runtime readiness. The optional `outbox-publisher` and
 `iggy-publisher` Cargo features compile each backend separately. Either
 feature provides the resolver for CLI and independent writers; the server
-still builds both transports.
+still builds both transports and assembles their workers. Events is the single
+required delivery capability, with Outbox and Iggy as alternative backends.
+Domain modules do not select a backend. Full single-backend host/installer
+composition remains open. Future brokers must integrate behind Events;
+RabbitMQ is not currently implemented.
 
 ## Integration
 

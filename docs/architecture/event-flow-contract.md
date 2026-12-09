@@ -32,6 +32,24 @@ typed owner port for cross-owner reads and commands that need an immediate
 response. Publish a fact through Events when a named external consumer needs a
 durable asynchronous effect. [Owner-local operations ADR](../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md)
 
+## Architecture boundary: Events first
+
+Events is the single required platform delivery capability. Domain publishers
+use the injected transactional Events writer; independent writers resolve it
+through `rustok-events-module`. Outbox and Iggy are alternative delivery
+backends behind Events, not parallel publication paths. The host composes,
+starts and drains the admitted route. Business consumers own their effects;
+`rustok-events` owns typed contracts, not delivery. Future backends such as
+RabbitMQ must integrate behind Events and satisfy its atomic publication,
+acknowledgement, retry/replay, readiness and cutover contracts. RabbitMQ is
+not currently implemented or selectable.
+
+Current server builds still compile both backends and assemble their workers
+in `event_transport_factory.rs`; mandatory Outbox installation and direct
+host dependencies remain open native composition work. One active route is
+not evidence of single-backend build isolation.
+See the [adapter implementation plan](../../crates/modules/rustok-events-module/docs/implementation-plan.md).
+
 ## Sources of truth
 
 - `rustok-events` owns typed envelopes, payload schemas and validation.
@@ -45,7 +63,9 @@ durable asynchronous effect. [Owner-local operations ADR](../../DECISIONS/2026-1
 ## Delivery profiles
 
 The [accepted architecture](../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
-defines two independent routes.
+defines two alternative routes behind Events. Only one is admitted for new
+publication; the historical Outbox-to-Iggy drain is not a third steady-state
+choice.
 
 ```mermaid
 flowchart LR
