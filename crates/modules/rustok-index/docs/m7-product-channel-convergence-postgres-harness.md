@@ -1,6 +1,6 @@
 # M7 Product visibility / Channel identity convergence PostgreSQL harness
 
-Status: `source_ready_execution_pending`.
+Status: `isolated_postgres_16_14_passed_serving_admission_pending`.
 
 ## Purpose
 
@@ -10,7 +10,7 @@ chains, Product-owned convergence storage, the selected distribution worker regi
 generic ModuleWork runtime, the real Product replay source, generic Index mutation storage, persisted
 schema readiness, and the canonical shared query runtime.
 
-The packet is source-ready but has not been executed or admitted by the implementation agent.
+The packet passed the [isolated PostgreSQL 16.14 execution](m7-product-sales-channel-convergence.md#isolated-postgresql-1614-execution).
 
 ## Production runtime path
 
@@ -131,15 +131,14 @@ It does not claim:
 
 - production event-contract digest admission or typed Product Index events;
 - linked ProductVariant/SalesChannel target materialization equivalence;
-- Storefront traffic cutover;
-- successful execution of this retained source packet.
+- Storefront traffic cutover.
 
 Those remain separate admission gates. No new Product schema, relation copy, or freshness clock is
 introduced by this packet.
 
 ## Maintainer verification
 
-Suggested commands, intentionally not run by the implementation agent:
+Repeat the focused check on disposable PostgreSQL; broader checks are listed for maintainers:
 
 ```bash
 cargo test -p rustok-distribution --features mod-product --test product_channel_convergence_postgres -- --nocapture
@@ -153,6 +152,3 @@ cargo check -p rustok-product --all-targets
 cargo check -p rustok-distribution --features mod-product --all-targets
 git diff --check
 ```
-
-No tests, Node verifiers, Cargo checks, formatting, migrations, PostgreSQL scenarios, workflows, CI, or
-`git diff --check` were executed by the implementation agent.

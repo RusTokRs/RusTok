@@ -97,13 +97,13 @@ forbidMarkers(harnessPath, harness, [
 ]);
 
 requireMarkers('crates/modules/rustok-index/docs/m7-product-materialized-query-freshness-postgres-harness.md', [
-  'Status: `source_ready_execution_pending`',
+  'Status: `isolated_postgres_16_14_passed_serving_admission_pending`',
   'delayed scalar mutation',
   'physically present in `index_entities`',
   'filter/order/cursor/limit/exact-count',
   'corrective current mutation',
   'locale deletion',
-  'not been executed',
+  '#isolated-postgresql-1614-execution',
   'Channel-generation and visibility convergence races',
 ]);
 

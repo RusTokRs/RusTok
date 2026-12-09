@@ -163,6 +163,7 @@ rustok-digital-key = { workspace = true, optional = true, features = ["server"] 
 
 [dev-dependencies]
 async-graphql.workspace = true
+flex.workspace = true
 rustok-core = { workspace = true, features = ["server"] }
 rustok-migrations.workspace = true
 rustok-product-ports = { workspace = true, features = ["grpc-client", "grpc-server"] }
