@@ -38,7 +38,7 @@ use crate::services::iggy_module_delivery_worker::{
     IggyJournalPublisherConfig, IggyModuleDeliveryConfig,
 };
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
-use crate::services::server_runtime_context::ServerRuntimeContext;
+use crate::services::server_runtime_context::{ServerRuntimeContext, ServerRuntimeContextLink};
 use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
 use crate::services::tenant_cache_generation::{
     TenantCacheGenerationTransport, start_tenant_cache_generation_listener,
@@ -204,8 +204,10 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 return Err(iggy_start_error(error));
             }
             let listener_bus = MemoryTransport::with_capacity(channel_capacity).event_bus();
-            let delivery_ctx = ctx.clone();
+            let delivery_runtime = ServerRuntimeContextLink::attached(ctx);
             let delivery_cache = cache.clone();
+            #[cfg(feature = "mod-notifications")]
+            let delivery_db = ctx.db_clone();
             #[cfg(feature = "mod-notifications")]
             let intake = crate::services::notification_outbox_intake_worker::outbox_intake_enabled_from_environment();
             iggy_module_delivery = Some(rustok_events_module::journal_module_delivery(
@@ -214,7 +216,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 listener_bus.clone(),
                 move |downstream| {
                     let downstream = with_delivery_effects(
-                        &delivery_ctx,
+                        delivery_runtime.clone(),
                         &delivery_cache,
                         projector.clone(),
                         downstream,
@@ -223,7 +225,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     #[cfg(feature = "mod-notifications")]
                     if intake {
                         return crate::services::notification_outbox_intake_worker::with_notification_event_intake(
-                            delivery_ctx.db_clone(), downstream,
+                            delivery_db.clone(), downstream,
                         );
                     }
                     downstream
@@ -287,7 +289,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                         .map_err(|error| Error::BadRequest(error.to_string()))?;
                 }
                 let target = with_delivery_effects(
-                    ctx,
+                    ServerRuntimeContextLink::attached(ctx),
                     &cache,
                     artifact_projector,
                     Arc::new(LocalEventDeliveryTransport { local }),
@@ -306,7 +308,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 // after the rest of event-runtime construction succeeds.
                 iggy_transport_handle = Some(Arc::clone(&iggy_transport));
 
-                let delivery_ctx = ctx.clone();
+                let delivery_runtime = ServerRuntimeContextLink::attached(ctx);
                 let delivery_cache = cache.clone();
                 let (relay, delivery) = rustok_events_module::legacy_iggy_relay(
                     ctx.db(),
@@ -314,7 +316,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     listener_bus.clone(),
                     move |downstream| {
                         with_delivery_effects(
-                            &delivery_ctx,
+                            delivery_runtime.clone(),
                             &delivery_cache,
                             artifact_projector.clone(),
                             downstream,
@@ -456,7 +458,7 @@ async fn shutdown_unpublished_iggy(transport: Option<&Arc<IggyTransport>>) {
 }
 
 fn with_delivery_effects(
-    ctx: &ServerRuntimeContext,
+    runtime: ServerRuntimeContextLink,
     cache: &CacheService,
     projector: SeaOrmArtifactEventSubscriptionProjector,
     downstream: Arc<dyn EventTransport>,
@@ -465,7 +467,7 @@ fn with_delivery_effects(
     // Keep cache fencing and artifact projection on the side whose acknowledgement
     // represents completed local delivery. Root and sealed events use the same chain.
     let projected = Arc::new(ArtifactEventProjectionTransport::new(projector, downstream));
-    let gate = TenantGenerationDeliveryGate::new(projected, ctx.clone(), cache.clone());
+    let gate = TenantGenerationDeliveryGate::with_runtime_link(projected, runtime, cache.clone());
     #[cfg(feature = "mod-pages")]
     let gate = if _profile == EventDeliveryProfile::OutboxIggy {
         gate.with_pages_drain()

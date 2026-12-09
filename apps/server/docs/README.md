@@ -351,6 +351,11 @@ runtime services resolve one strong reference before work starts and retain
 it through settlement and post-commit email dispatch. An expired runtime is
 an error, never a new service registry. Standalone adapter constructors
 retain their existing ownership contract. Ownership regressions are unrun.
+The Events delivery graph also uses non-owning links for its runtime-owned
+cache generation gate and Iggy delivery decorators; notification intake
+captures only the database. An admitted root or contract delivery retains
+its runtime generation while in flight; an expired owner fails closed.
+The standalone gate constructor still owns its supplied runtime.
 The static module registry reader retains the composed catalog, database and
 module registry, not the owning server context. GraphQL and native Admin
 reuse one published reader and the same marketplace projection implementation.
