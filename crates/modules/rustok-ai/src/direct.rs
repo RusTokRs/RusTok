@@ -1694,6 +1694,7 @@ mod tests {
         AiError, AiHostRuntime, AiOperatorContext, AiProviderTargetCatalog, ProviderEgressPolicy,
         ProviderSlug, ProviderTargetAuth,
         engine::InferenceEngine,
+        generated_image_sink::GeneratedImageActor,
         model::{
             AiImageAssetTaskInput, AiOrderAnalyticsTaskInput, AiOrderOpsAssistantTaskInput,
             AiProductAttributesTaskInput, AiProductCopyTaskInput, AiProviderConfig, ChatMessage,
