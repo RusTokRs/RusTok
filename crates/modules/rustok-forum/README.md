@@ -65,6 +65,11 @@
   available locale. A later merge into a topic without that preferred translation
   does not break the original URL. The immutable alias is not rewritten; the
   existing storefront audience authorization still governs the terminal target.
+- Active localized topic routes reject a foreign historical claim on the same
+  tenant/locale short identity, even when the requested slug differs. An exact
+  historical alias must also bind its short identity to its source UUID.
+  Ambiguous or inconsistent ownership fails closed instead of silently routing
+  an old URL to another topic. Existing history is not rewritten.
 - `mergeForumTopicResolvingSolution` composes the same owner transaction for two
   valid competing accepted solutions. The manager selects one exact accepted
   reply ID; the winning marker metadata is preserved, the losing author receives

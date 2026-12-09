@@ -97,7 +97,8 @@ struct StoredTopicRouteAlias {
 ///
 /// The short identity is the first 64 bits of the topic UUID rendered as sixteen
 /// lowercase hexadecimal characters. A route is canonical only when exactly one
-/// topic in the tenant/locale owns that short identity. Collisions fail closed.
+/// topic in the tenant/locale owns that short identity and no foreign topic
+/// has a historical claim on it. Collisions fail closed.
 ///
 /// This service is intentionally transport-neutral. Callers must perform the
 /// same visibility/read authorization required for the canonical topic before
@@ -238,7 +239,7 @@ impl ForumTopicRouteService {
 
         let aliases = load_route_aliases(&self.db, tenant_id, &locale, &short_id, &slug).await?;
         let alias = match aliases.as_slice() {
-            [alias] => alias,
+            [alias] if Self::short_identity(alias.topic_id) == short_id => alias,
             [] => return Err(ForumError::TopicRouteNotFound),
             _ => return Err(ForumError::TopicRouteResolutionConflict),
         };
@@ -948,7 +949,14 @@ where
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             r#"
-            SELECT topic.id AS topic_id, translation.slug
+            SELECT topic.id AS topic_id, translation.slug,
+                   EXISTS (
+                       SELECT 1 FROM forum_topic_route_aliases AS history
+                       WHERE history.tenant_id = topic.tenant_id
+                         AND history.locale = translation.locale
+                         AND history.short_id = $3
+                         AND history.topic_id <> topic.id
+                   ) AS historical_conflict
             FROM forum_topics topic
             JOIN forum_topic_translations translation
               ON translation.tenant_id = topic.tenant_id
@@ -967,17 +975,24 @@ where
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             r#"
-            SELECT topic.id AS topic_id, translation.slug
+            SELECT topic.id AS topic_id, translation.slug,
+                   EXISTS (
+                       SELECT 1 FROM forum_topic_route_aliases AS history
+                       WHERE history.tenant_id = topic.tenant_id
+                         AND history.locale = translation.locale
+                         AND history.short_id = ?3
+                         AND history.topic_id <> topic.id
+                   ) AS historical_conflict
             FROM forum_topics topic
             JOIN forum_topic_translations translation
               ON translation.tenant_id = topic.tenant_id
              AND translation.topic_id = topic.id
-            WHERE topic.tenant_id = ?
+            WHERE topic.tenant_id = ?1
               AND topic.deleted_at IS NULL
-              AND translation.locale = ?
+              AND translation.locale = ?2
               AND translation.slug IS NOT NULL
               AND length(translation.slug) > 0
-              AND substr(lower(hex(topic.id)), 1, 16) = ?
+              AND substr(lower(hex(topic.id)), 1, 16) = ?3
             ORDER BY topic.id
             LIMIT 2
             "#,
@@ -988,7 +1003,15 @@ where
     db.query_all_raw(statement)
         .await?
         .into_iter()
-        .map(current_route_from_row)
+        .map(|row| {
+            // The slug is not the identity of a live topic. A foreign
+            // historical claim on the same short identity must therefore
+            // prevent every live-path redirect, not only an exact slug match.
+            if row.try_get::<bool>("", "historical_conflict")? {
+                return Err(ForumError::TopicRouteResolutionConflict);
+            }
+            current_route_from_row(row)
+        })
         .collect()
 }
 
