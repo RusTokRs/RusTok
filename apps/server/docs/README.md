@@ -326,6 +326,14 @@ retain owner recovery rules. Readiness reports an observed incomplete or
 failed bootstrap as critical. Contexts constructed by lower-level callers
 without a bootstrap claim retain their existing readiness contract.
 
+The runtime-owned Build Control and Marketplace adapters retain only their
+actual dependencies (database, selected catalog providers and module registry
+as applicable), not a strong reference back to their owning runtime. This
+removes two reference-counting cycles without changing domain ownership or
+provider selection. Marketplace fallback lookup atomically reuses the runtime
+catalog; bootstrap configures the provider chain before publishing the adapter.
+The focused ownership and concurrent lookup regressions have not been run.
+
 Manifest validation runs before configuring Product and Profile Media
 deployment providers, publishing application service identities, or opening
 storage. Standalone runtime and full router bootstrap execute the same
