@@ -93,11 +93,19 @@ for (const marker of [
   "AuthPrincipalContext::new(current_user.principal_kind)",
 ]) requireText(sources.middleware, marker, `${files.middleware}: HTTP/native propagation`);
 
+// HTTP uses the typed principal from middleware admission. WebSocket
+// initializes its own admitted connection context.
+const httpGraphql = sources.graphqlHost.replace(/\s+/g, " ");
+for (const marker of [
+  "if let Some((mut auth, principal, scope)) = admission",
+  "request = request .data(auth) .data(principal) .data(scope)",
+  "ensure_http_graphql_scope_binding(&scope, &auth, principal.kind)",
+]) requireText(httpGraphql, marker, `${files.graphqlHost}: HTTP GraphQL propagation`);
+
 for (const marker of [
   "AuthPrincipalContext::new(current_user.principal_kind)",
-  "request = request.data(auth_ctx).data(principal_context);",
   "data.insert(principal_context);",
-]) requireText(sources.graphqlHost, marker, `${files.graphqlHost}: GraphQL propagation`);
+]) requireText(sources.graphqlHost, marker, `${files.graphqlHost}: WebSocket GraphQL propagation`);
 
 for (const [name, source] of [
   ["middleware", sources.middleware],

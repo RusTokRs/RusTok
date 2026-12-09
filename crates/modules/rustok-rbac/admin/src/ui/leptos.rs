@@ -8,12 +8,12 @@ use rustok_ui_leptos::{Button, ButtonVariant, Input, Label, Select, SelectOption
 
 use crate::core::{
     RbacPermissionRowViewModel, build_rbac_admin_overview_view_model, build_rbac_permission_rows,
-    filter_rbac_permission_rows, filter_rbac_roles, format_rbac_admin_bootstrap_error,
-    parse_role_permission_text, rbac_permission_grid_columns, rbac_role_grid_columns,
-    role_permissions_for_edit,
+    build_role_update, filter_rbac_permission_rows, filter_rbac_roles,
+    format_rbac_admin_bootstrap_error, parse_role_permission_text, rbac_permission_grid_columns,
+    rbac_role_grid_columns, role_permissions_for_edit,
 };
 use crate::i18n::t;
-use crate::model::{RbacGrantReplacement, RbacRoleTarget, RbacRoleInfo};
+use crate::model::{RbacRoleInfo, RbacRoleTarget};
 use crate::transport;
 
 fn loaded_resource<S, Fut, T>(
@@ -284,13 +284,6 @@ fn RbacRolesGridSection(
             return;
         }
         let editing = editing_role.get_untracked();
-        let edit_target = match &editing {
-            Some(role) => {
-                let Some(role_id) = role.id.clone() else { return };
-                Some(RbacRoleTarget { slug: role.slug.clone(), role_id })
-            }
-            None => None,
-        };
         let name_value = name.get_untracked().trim().to_string();
         let slug_value = slug.get_untracked().trim().to_lowercase();
         if name_value.is_empty() {
@@ -313,13 +306,26 @@ fn RbacRolesGridSection(
         let description_value = description.get_untracked().trim().to_string();
         let description_value = (!description_value.is_empty()).then_some(description_value);
         let permission_values = parse_role_permission_text(&permissions_text.get_untracked());
-        let grant_replacement = editing.as_ref().and_then(|role| {
-            (role.slug != "super_admin" && role_permissions_for_edit(role) != permission_values)
-                .then(|| RbacGrantReplacement {
-                    permissions: permission_values.clone(),
-                    expected_snapshot: role.grant_snapshot.clone(),
-                })
-        });
+        let update = match &editing {
+            Some(role) => {
+                let Some(update) = build_role_update(
+                    role,
+                    &name_value,
+                    description_value.as_deref(),
+                    &permission_values,
+                ) else {
+                    return;
+                };
+                if !update.has_changes() {
+                    set_editor_open.set(false);
+                    set_editing_role.set(None);
+                    set_error.set(None);
+                    return;
+                }
+                Some(update)
+            }
+            None => None,
+        };
 
         let token = token_for_save.clone();
         let tenant = tenant_for_save.clone();
@@ -329,19 +335,8 @@ fn RbacRolesGridSection(
         let on_mutated = on_mutated_after_save;
 
         spawn_local(async move {
-            let result = match edit_target {
-                Some(target) => {
-                    transport::update_role(
-                        token,
-                        tenant,
-                        locale,
-                        target,
-                        name_value,
-                        description_value,
-                        grant_replacement,
-                    )
-                    .await
-                }
+            let result = match update {
+                Some(update) => transport::update_role(token, tenant, locale, update).await,
                 None => {
                     transport::create_role(
                         token,

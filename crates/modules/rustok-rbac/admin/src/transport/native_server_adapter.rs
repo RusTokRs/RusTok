@@ -2,7 +2,7 @@ use leptos::prelude::*;
 
 #[cfg(feature = "ssr")]
 use crate::model::RbacModulePermissionGroup;
-use crate::model::{RbacAdminBootstrap, RbacGrantReplacement, RbacRoleInfo, RbacRoleTarget};
+use crate::model::{RbacAdminBootstrap, RbacRoleInfo, RbacRoleTarget, RbacRoleUpdate};
 
 #[cfg(feature = "ssr")]
 const RBAC_ADMIN_BOUNDARY: &str = "rbac_admin_native_transport";
@@ -366,36 +366,22 @@ pub async fn create_role_native(
 }
 
 #[server(prefix = "/api/fn", endpoint = "rbac/update-role")]
-pub async fn update_role_native(
-    target: RbacRoleTarget,
-    name: String,
-    description: Option<String>,
-    grant_replacement: Option<RbacGrantReplacement>,
-) -> Result<RbacRoleInfo, ServerFnError> {
+pub async fn update_role_native(update: RbacRoleUpdate) -> Result<RbacRoleInfo, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use super::documents::UPDATE_ROLE_MUTATION;
+        use super::documents::{UPDATE_ROLE_MUTATION, role_update_variables};
 
-        let data = execute_owner_mutation(
-            UPDATE_ROLE_MUTATION,
-            serde_json::json!({
-                "input": {
-                    "slug": target.slug,
-                    "roleId": target.role_id,
-                    "name": name,
-                    "description": description,
-                    "permissions": grant_replacement.as_ref().map(|patch| &patch.permissions),
-                    "expectedGrantSnapshot": grant_replacement.as_ref().map(|patch| &patch.expected_snapshot),
-                }
-            }),
-        )
-        .await?;
+        let data =
+            execute_owner_mutation(UPDATE_ROLE_MUTATION, role_update_variables(&update)).await?;
         let role = decode_owner_role_mutation(data, "updateRole")?;
-        target.confirm_update(role).map_err(ServerFnError::new)
+        update
+            .target
+            .confirm_update(role)
+            .map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (target, name, description, grant_replacement);
+        let _ = update;
         Err(ServerFnError::new(
             "Native RBAC mutations require the SSR adapter",
         ))

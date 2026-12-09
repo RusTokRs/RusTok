@@ -66,6 +66,10 @@ continue to apply.
 `updateRole` requires `roleId` and `slug` even for name and description
 edits. The owner verifies the selection in the routed tenant and uses that
 same identity through live authority re-admission, locking, and retries.
+Both admin implementations compare metadata to the opened role. They omit
+unchanged names and descriptions, including on grant-only edits; explicitly
+clearing a description is encoded as null. The two Leptos paths use the same
+GraphQL patch encoder.
 A replacement role cannot receive the earlier draft. An update containing
 `permissions` still also requires `expectedGrantSnapshot`. Admin clients
 apply the update receipt only to the same UUID in their local lists.

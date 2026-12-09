@@ -6,8 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::{
-    RbacAdminBootstrap, RbacGrantReplacement, RbacModulePermissionGroup, RbacRoleInfo,
-    RbacRoleTarget,
+    RbacAdminBootstrap, RbacModulePermissionGroup, RbacRoleInfo, RbacRoleTarget, RbacRoleUpdate,
 };
 
 use super::documents::{
@@ -197,23 +196,11 @@ pub async fn update_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    target: RbacRoleTarget,
-    name: String,
-    description: Option<String>,
-    grant_replacement: Option<RbacGrantReplacement>,
+    update: RbacRoleUpdate,
 ) -> Result<RbacRoleInfo, String> {
     let response: GraphqlUpdateRoleData = execute_graphql(
         UPDATE_ROLE_MUTATION,
-        Some(json!({
-            "input": {
-                "slug": target.slug,
-                    "roleId": target.role_id,
-                "name": name,
-                "description": description,
-                "permissions": grant_replacement.as_ref().map(|patch| &patch.permissions),
-                "expectedGrantSnapshot": grant_replacement.as_ref().map(|patch| &patch.expected_snapshot),
-            }
-        })),
+        Some(super::documents::role_update_variables(&update)),
         token,
         tenant_slug,
         locale,
@@ -227,7 +214,7 @@ pub async fn update_role(
         .role
         .map(Into::into)
         .ok_or_else(|| "RBAC owner returned no updated role payload".to_string())?;
-    target.confirm_update(role)
+    update.target.confirm_update(role)
 }
 
 pub async fn delete_role(

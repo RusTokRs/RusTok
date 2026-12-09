@@ -3,7 +3,10 @@ use std::collections::BTreeSet;
 use rustok_grid::{ColumnAlign, GridColumnDef};
 
 use crate::i18n::t;
-use crate::model::{RbacAdminBootstrap, RbacModulePermissionGroup, RbacRoleInfo};
+use crate::model::{
+    RbacAdminBootstrap, RbacGrantReplacement, RbacModulePermissionGroup, RbacRoleDescriptionPatch,
+    RbacRoleInfo, RbacRoleTarget, RbacRoleUpdate,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RbacInfoCardViewModel {
@@ -93,6 +96,40 @@ pub fn role_permissions_for_edit(role: &RbacRoleInfo) -> Vec<String> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+/// Compare with the opened role, not the current role list or default values.
+pub fn build_role_update(
+    role: &RbacRoleInfo,
+    name: &str,
+    description: Option<&str>,
+    permissions: &[String],
+) -> Option<RbacRoleUpdate> {
+    let target = RbacRoleTarget {
+        slug: role.slug.clone(),
+        role_id: role.id.clone()?,
+    };
+    let current_description = role
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let description = match description {
+        value if value == current_description => RbacRoleDescriptionPatch::Keep,
+        Some(value) => RbacRoleDescriptionPatch::Set(value.to_owned()),
+        None => RbacRoleDescriptionPatch::Clear,
+    };
+    let grants = (role.slug != "super_admin" && role_permissions_for_edit(role) != permissions)
+        .then(|| RbacGrantReplacement {
+            permissions: permissions.to_vec(),
+            expected_snapshot: role.grant_snapshot.clone(),
+        });
+    Some(RbacRoleUpdate {
+        target,
+        name: (name != role.display_name.trim()).then(|| name.to_owned()),
+        description,
+        grants,
+    })
 }
 
 pub fn rbac_permission_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
