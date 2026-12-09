@@ -164,6 +164,31 @@ Each binary ran one passing test, with no ignored tests or database skips. This 
 embedded owner readers and a disposable database, not mounted Storefront traffic, broker
 acknowledgement, production load, or the standalone gRPC release profile.
 
+## Separate gRPC owner execution
+
+On 2026-12-09, commit `135b5a0c48ff21f77593ade4550a31cdb1adeca8` also ran the
+retained owner fixtures on disposable PostgreSQL 16.14, UTF8, libc `C.UTF-8`.
+The test profile ran actual Product, Channel, and Taxonomy processes on loopback,
+with separate owner databases. This packet did not mount a Storefront router.
+
+| Fixture | Observed result |
+| --- | --- |
+| [`index_identity_postgres`](../../rustok-channel/tests/index_identity_postgres.rs) | Internal and gRPC identity observations agreed on generation and membership. |
+| [`channel_convergence_service_postgres`](../../rustok-product/tests/channel_convergence_service_postgres.rs) | Product did not advance while Channel was unavailable, resumed its saved sweep across restarts, and used the bounded locale replay port. |
+| [`flex_schema_projection`](../../rustok-product/tests/flex_schema_projection.rs) | Catalog list scope and projection passed, including Product SQL cancellation under a held lock. Product read tags via standalone Taxonomy and returned an explicit dependency failure after it was stopped. |
+| [`owner_read`](../../rustok-taxonomy/tests/owner_read.rs) | Passed the cross-owner read and credential checks. The cancellation fixture observed the real PostgreSQL wait end before the lock was released and verified connection recovery. |
+
+Together these four binaries reported 11 passing tests, including their ordinary
+non-PostgreSQL cases. Run them with each owner's `service` feature and
+`--include-ignored --test-threads=1`. Set `RUSTOK_MIGRATION_SMOKE_ADMIN_URL` to an
+isolated PostgreSQL admin URL and `RUSTOK_TAXONOMY_GRPC_CANCELLATION_DATABASE_URL`
+to a separate clean database on that instance. Pass the built service binaries via
+`RUSTOK_PRODUCT_CHANNEL_TEST_CHANNEL_BINARY` and `RUSTOK_TAXONOMY_TEST_SERVICE_BIN`.
+They qualify the listed operations, not a fully materialized Storefront page. The Product gRPC contract still does not expose bounded tag and
+card-detail enrichment for a page already selected by Index. In particular, do
+not synthesize values, make another root list read, or reconstruct an embedded
+provider to fill those fields. Complete parity and release admission remain open.
+
 ## Remaining M7 admission
 
 - review/admit the isolated execution evidence under the release process;
