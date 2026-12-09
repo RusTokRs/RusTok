@@ -362,6 +362,26 @@ fn invalidated_request_scope_blocks_unscoped_fallbacks() {
 }
 
 #[test]
+fn authenticated_graphql_http_reads_revalidate_before_delivering_response_data() {
+    let handler = source("apps/server/src/controllers/graphql.rs");
+    let security = source("apps/server/src/graphql/security.rs");
+    let execute = security
+        .split("    async fn execute(")
+        .nth(1)
+        .unwrap()
+        .split("#[cfg(test)]")
+        .next()
+        .unwrap();
+    assert!(handler.contains(".data(AuthenticatedHttpQueryDelivery)"));
+    assert!(execute.contains("data_opt::<SelectedQueryOperation>()"));
+    assert!(
+        execute.find("next.run(ctx, operation_name).await").unwrap()
+            < execute.find("revalidate_graphql_scope(").unwrap()
+    );
+    assert!(execute.contains("return Response::from_errors"));
+}
+
+#[test]
 fn graphql_root_authority_gate_precedes_followup_resolvers_and_membership_lookup() {
     let security = source("apps/server/src/graphql/security.rs");
     let schema = source("apps/server/src/graphql/schema.rs");

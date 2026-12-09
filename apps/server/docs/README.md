@@ -3191,8 +3191,11 @@ The common extractor retains its original coherent static actor revision.
 Scope-aware permission and role decisions and GraphQL root admission now
 compare it with the owner read, failing closed on drift or unavailable evidence.
 WebSocket revalidation compares the revision as well as effective grants.
-The original ceiling is never refreshed. Service OAuth, module availability,
-non-scope consumers and in-flight effects are separate; source regressions unrun.
+After execution, an authenticated HTTP GraphQL query revalidates the original
+scope before returning data or resolver headers. A failed observation discards
+the query response. It does not erase receipts from committed mutations or
+fence changes after the observation. The original ceiling is never refreshed.
+Non-scope consumers and in-flight effects are separate; source regressions unrun.
 
 Direct-session rechecks observe the tenant, account and session with one
 joined read. OAuth request-scope rechecks observe client policy, registration

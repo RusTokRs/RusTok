@@ -10,6 +10,9 @@ use async_graphql::{FieldError, PathSegment, Pos, Request, Response, ServerResul
 use rustok_api::Permission;
 
 use crate::context::AuthContext;
+use crate::services::rbac_request_scope::{
+    RbacRequestScope, ensure_graphql_scope_binding, ensure_scope_authority,
+};
 use rustok_api::graphql::GraphQLError;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -85,6 +88,12 @@ struct SensitiveGraphqlDocumentPolicy(Vec<SensitiveGraphqlField>);
 /// Only the selected mutation retains the admitted receipt exception.
 struct SelectedMutationOperation;
 
+struct SelectedQueryOperation;
+
+/// Set only by authenticated HTTP admission. WebSocket delivery has its own
+/// authority lease and response fence.
+pub(crate) struct AuthenticatedHttpQueryDelivery;
+
 fn collect_sensitive_fields_from_selection_set(
     operation_type: OperationType,
     selection_set: &SelectionSet,
@@ -123,13 +132,15 @@ fn classify_sensitive_graphql_document(request: &mut Request) -> ServerResult<()
     let operation_name = request.operation_name.clone();
     let document = request.parsed_query()?;
     let selected = super::selected_operations(document, operation_name.as_deref());
-    let is_mutation = matches!(
-        selected.as_slice(),
-        [operation] if operation.node.ty == OperationType::Mutation
-    );
+    let selected_type = match selected.as_slice() {
+        [operation] => Some(operation.node.ty),
+        _ => None,
+    };
     let sensitive_fields = sensitive_graphql_fields(document, operation_name.as_deref());
-    if is_mutation {
-        request.data.insert(SelectedMutationOperation);
+    match selected_type {
+        Some(OperationType::Mutation) => request.data.insert(SelectedMutationOperation),
+        Some(OperationType::Query) => request.data.insert(SelectedQueryOperation),
+        _ => {}
     }
     if !sensitive_fields.is_empty() {
         request
@@ -187,31 +198,34 @@ pub(crate) struct HostGraphqlReadAuthority;
 #[async_trait::async_trait]
 impl rustok_api::graphql::GraphqlReadAuthority for HostGraphqlReadAuthority {
     async fn revalidate(&self, ctx: &async_graphql::Context<'_>) -> async_graphql::Result<()> {
-        use crate::services::rbac_request_scope::{
-            RbacRequestScope, ensure_graphql_scope_binding, ensure_scope_authority,
-        };
-
-        let unavailable = || {
-            <FieldError as GraphQLError>::internal_error(
-                "Request authority is temporarily unavailable",
-            )
-        };
-        let auth = ctx.data::<AuthContext>().map_err(|_| unavailable())?;
-        let expected = ctx.data::<RbacRequestScope>().map_err(|_| unavailable())?;
-        let principal = ctx
-            .data_opt::<rustok_api::AuthPrincipalContext>()
-            .map(|context| context.kind);
-        ensure_graphql_scope_binding(expected, Some(auth), principal).map_err(|_| unavailable())?;
-        ensure_scope_authority(
+        revalidate_graphql_scope(
+            ctx.data_opt::<AuthContext>(),
+            ctx.data_opt::<RbacRequestScope>(),
+            ctx.data_opt::<rustok_api::AuthPrincipalContext>(),
             ctx.data_opt::<sea_orm::DatabaseConnection>(),
-            &auth.tenant_id,
-            &auth.user_id,
         )
         .await
-        .map_err(|_| unavailable())?;
-        ensure_graphql_scope_binding(expected, Some(auth), principal).map_err(|_| unavailable())?;
-        Ok(())
     }
+}
+
+async fn revalidate_graphql_scope(
+    auth: Option<&AuthContext>,
+    expected: Option<&RbacRequestScope>,
+    principal: Option<&rustok_api::AuthPrincipalContext>,
+    db: Option<&sea_orm::DatabaseConnection>,
+) -> async_graphql::Result<()> {
+    let unavailable = || {
+        <FieldError as GraphQLError>::internal_error("Request authority is temporarily unavailable")
+    };
+    let auth = auth.ok_or_else(unavailable)?;
+    let expected = expected.ok_or_else(unavailable)?;
+    let principal = principal.map(|context| context.kind);
+    ensure_graphql_scope_binding(expected, Some(auth), principal).map_err(|_| unavailable())?;
+    ensure_scope_authority(db, &auth.tenant_id, &auth.user_id)
+        .await
+        .map_err(|_| unavailable())?;
+    ensure_graphql_scope_binding(expected, Some(auth), principal).map_err(|_| unavailable())?;
+    Ok(())
 }
 
 #[async_trait::async_trait]
@@ -222,10 +236,7 @@ impl Extension for GraphqlSecurityPolicyExtension {
         info: ResolveInfo<'_>,
         next: NextResolve<'_>,
     ) -> ServerResult<Option<Value>> {
-        use crate::services::rbac_request_scope::{
-            RbacRequestScope, ensure_graphql_scope_binding, ensure_scope_authority,
-            ensure_scope_not_invalidated,
-        };
+        use crate::services::rbac_request_scope::ensure_scope_not_invalidated;
 
         let root = info.path_node.parent.is_none();
         // Preserve the receipt of an already admitted mutation. Nested query
@@ -314,15 +325,31 @@ impl Extension for GraphqlSecurityPolicyExtension {
             }
         }
 
-        next.run(ctx, operation_name).await
+        let response = next.run(ctx, operation_name).await;
+        // A read started under valid authority may finish after another host
+        // revokes it. Revalidate before returning any materialized data or
+        // resolver headers. Never erase the receipt of a committed mutation.
+        if ctx.data_opt::<AuthenticatedHttpQueryDelivery>().is_some()
+            && ctx.data_opt::<SelectedQueryOperation>().is_some()
+            && let Err(error) = revalidate_graphql_scope(
+                ctx.data_opt::<AuthContext>(),
+                ctx.data_opt::<RbacRequestScope>(),
+                ctx.data_opt::<rustok_api::AuthPrincipalContext>(),
+                ctx.data_opt::<sea_orm::DatabaseConnection>(),
+            )
+            .await
+        {
+            return Response::from_errors(vec![error.into_server_error(Pos::default())]);
+        }
+        response
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        GraphqlSecurityPolicy, SensitiveGraphqlDocumentPolicy, SensitiveGraphqlField,
-        classify_sensitive_graphql_document, sensitive_graphql_fields,
+        AuthenticatedHttpQueryDelivery, GraphqlSecurityPolicy, SensitiveGraphqlDocumentPolicy,
+        SensitiveGraphqlField, classify_sensitive_graphql_document, sensitive_graphql_fields,
     };
     use crate::context::AuthContext;
     use crate::services::rbac_request_scope::{
@@ -367,6 +394,13 @@ mod tests {
 
         async fn recent_activity(&self) -> Vec<i32> {
             vec![1, 2]
+        }
+
+        async fn invalidate_before_returning(&self, ctx: &Context<'_>) -> &str {
+            let auth = ctx.data_unchecked::<AuthContext>();
+            ctx.insert_http_header("x-test-delivery", "pending");
+            invalidate_current_rbac_request_scope(&auth.tenant_id, &auth.user_id);
+            "captured value"
         }
 
         async fn invalidate_then_read(&self, ctx: &Context<'_>) -> NestedRead {
@@ -547,7 +581,7 @@ mod tests {
         let calls = Arc::new(AtomicUsize::new(0));
         let request = Request::new(
             "mutation { first: changeOwnAuthority { committed } ...Next } fragment Next on MutationRoot { second: useOriginalAuthority }",
-        ).data(auth).data(scope.clone()).data(calls.clone());
+        ).data(auth).data(scope.clone()).data(calls.clone()).data(AuthenticatedHttpQueryDelivery);
         let response = with_rbac_request_scope(Some(scope), schema.execute(request)).await;
 
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -653,6 +687,48 @@ mod tests {
         let response =
             with_rbac_request_scope(Some(scope.clone()), schema.execute(request())).await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
+    }
+
+    #[tokio::test]
+    async fn authenticated_http_queries_recheck_authority_after_root_resolution() {
+        let schema = Schema::build(QueryRoot, MutationRoot, EmptySubscription)
+            .extension(GraphqlSecurityPolicy)
+            .finish();
+        let auth = auth_context(vec![]);
+        let scope = RbacRequestScope::new(
+            auth.tenant_id,
+            auth.user_id,
+            auth.permissions.clone(),
+            UserRole::Admin,
+        );
+        let request = |document: &str| {
+            Request::new(document)
+                .data(auth.clone())
+                .data(scope.clone())
+                .data(AuthenticatedHttpQueryDelivery)
+        };
+        let valid =
+            with_rbac_request_scope(Some(scope.clone()), schema.execute(request("{ ping }"))).await;
+        assert!(valid.errors.is_empty());
+        assert_eq!(valid.data.into_json().unwrap(), json!({"ping": "pong"}));
+
+        let denied = with_rbac_request_scope(
+            Some(scope.clone()),
+            schema.execute(
+                request(
+                    "query Read { invalidateBeforeReturning } mutation Unselected { createUser }",
+                )
+                .operation_name("Read"),
+            ),
+        )
+        .await;
+        assert_eq!(denied.data, async_graphql::Value::Null);
+        assert!(denied.http_headers.get("x-test-delivery").is_none());
+        assert_eq!(denied.errors.len(), 1);
+        assert_eq!(
+            denied.errors[0].message,
+            "Request authority is temporarily unavailable"
+        );
     }
 
     #[tokio::test]
