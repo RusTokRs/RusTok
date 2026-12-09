@@ -34,7 +34,13 @@ evolves in its owning crates.
   contract envelope use acknowledged delivery, not the memory broadcast path.
   Outbox operator listing and audited replay now delegate to the Outbox owner
   through Events; the server retains route admission, authentication, and HTTP
-  projection. Broker-specific cursor workers still require owner-boundary work.
+  projection. Events supervises Iggy module cursors for both the standalone
+  journal and historical Outbox drain routes; the owner consumers retain
+  durable completion and exact cursor ACK. Both routes stop admission during
+  idle receive, recheck stop before starting effects, and finish admitted
+  effects before cursor close. Source regressions for historical-route receive
+  admission are authored, not executed. Other broker-specific consumers and
+  the remaining host transport dependencies still require boundary review.
   Notifications now receives its SQL event source through a shared port;
   Events owns the source entity, page selection, row locking and consumer
   acknowledgement adapter. The host still composes the historical SQL intake

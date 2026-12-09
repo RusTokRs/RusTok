@@ -13,6 +13,7 @@ use rustok_iggy::{
 use rustok_outbox_storage::consumers::ConsumerPositionScope;
 use rustok_telemetry::metrics::{OutboxIggyStage, measure_outbox_iggy_stage, record_event_error};
 use sea_orm::{DatabaseConnection, EntityTrait};
+use tokio::sync::watch;
 
 use crate::relay::RelayEnvelope;
 use crate::{IggyBrokerDelivery, OutboxConsumer, OutboxRelay, SysEvent, SysEvents};
@@ -116,6 +117,19 @@ impl IggyModuleDelivery {
             return Ok(false);
         };
         self.process_delivery(delivery?).await
+    }
+
+    /// Stop admission while idle, including a delivery arriving concurrently
+    /// with shutdown. Once admitted, effects and cursor commit run to completion.
+    /// A received but unadmitted message remains unacknowledged for redelivery.
+    pub async fn poll_next_until_stop(
+        &mut self,
+        receive_timeout: Duration,
+        stop: &mut watch::Receiver<bool>,
+    ) -> Result<bool> {
+        let delivery =
+            receive_until_stop(receive_timeout, stop, self.group.receive_delivery()).await?;
+        self.process_delivery(delivery).await
     }
 
     async fn process_delivery(
@@ -321,6 +335,31 @@ fn verify_source(
     Ok(())
 }
 
+/// Race only the idle receive, never a business effect or cursor commit.
+async fn receive_until_stop<T>(
+    timeout: Duration,
+    stop: &mut watch::Receiver<bool>,
+    receive: impl Future<Output = Result<Option<T>>>,
+) -> Result<Option<T>> {
+    if *stop.borrow() || stop.has_changed().is_err() {
+        return Ok(None);
+    }
+    let received = tokio::select! {
+        biased;
+        _ = stop.wait_for(|stopped| *stopped) => return Ok(None),
+        received = tokio::time::timeout(timeout, receive) => received,
+    };
+    let delivery = match received {
+        Ok(result) => result?,
+        Err(_) => return Ok(None),
+    };
+    // A receive can become ready in the same poll that stop is requested.
+    if *stop.borrow() || stop.has_changed().is_err() {
+        return Ok(None);
+    }
+    Ok(delivery)
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
@@ -334,6 +373,60 @@ mod tests {
 
     use super::*;
     use crate::{OutboxRetention, OutboxRetentionConfig, OutboxTransport, SysEventsMigration};
+
+    #[tokio::test]
+    async fn stop_before_receive_does_not_poll_the_broker() {
+        let (_signal, mut stop) = watch::channel(true);
+        let received: Option<()> =
+            receive_until_stop(Duration::from_secs(1), &mut stop, async {
+                panic!("stopped worker must not poll the broker")
+            })
+            .await
+            .unwrap();
+        assert_eq!(received, None);
+    }
+
+    #[tokio::test]
+    async fn stop_during_receive_leaves_message_unadmitted() {
+        let (signal, mut stop) = watch::channel(false);
+        let received = receive_until_stop(Duration::from_secs(1), &mut stop, async {
+            signal.send(true).unwrap();
+            Ok(Some(42))
+        })
+        .await
+        .unwrap();
+        assert_eq!(received, None);
+    }
+
+    #[tokio::test]
+    async fn active_receive_admits_message_and_preserves_errors() {
+        let (_signal, mut stop) = watch::channel(false);
+        let received = receive_until_stop(Duration::from_secs(1), &mut stop, async {
+            Ok(Some(42))
+        })
+        .await
+        .unwrap();
+        assert_eq!(received, Some(42));
+        let result: Result<Option<()>> =
+            receive_until_stop(Duration::from_secs(1), &mut stop, async {
+                Err(Error::External("broker receive failed".into()))
+            })
+            .await;
+        assert!(result.unwrap_err().to_string().contains("broker receive failed"));
+    }
+
+    #[tokio::test]
+    async fn closed_stop_channel_does_not_admit_delivery() {
+        let (signal, mut stop) = watch::channel(false);
+        drop(signal);
+        let received: Option<()> =
+            receive_until_stop(Duration::from_secs(1), &mut stop, async {
+                panic!("closed stop channel must not poll the broker")
+            })
+            .await
+            .unwrap();
+        assert_eq!(received, None);
+    }
 
     const GROUP: &str = "module-delivery-test";
     const ROUTE: &str = "test-route";
