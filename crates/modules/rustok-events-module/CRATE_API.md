@@ -94,7 +94,10 @@ decorators; stable route identities remain unchanged. The host still
 orchestrates preparation, shutdown fencing and publication of the runtime.
 `journal_transport` is available with `iggy-publisher`, the canonical
 `journal_module_delivery` constructor with `iggy-worker`, and
-`local_outbox_relay` with `outbox-worker`. Historical `legacy_iggy_relay`
+`local_outbox_relay` and `verify_local_outbox_resume` with `outbox-worker`.
+The local resume check shares the storage-level consumer-obligation query
+with the historical Iggy cutover implementation; an Outbox-only worker can
+reject outstanding obligations on another route without linking Iggy. Historical `legacy_iggy_relay`
 requires `profile-control`, which also provides profile switching. The
 current server still uses that combined feature.
 

@@ -30,6 +30,14 @@ pub fn outbox_relay_supervisor_metrics_snapshot() -> OutboxRelaySupervisorMetric
     }
 }
 
+/// Admit local delivery without abandoning durable legacy route obligations.
+/// This check is available even when no Iggy client is linked.
+pub async fn verify_local_outbox_resume(
+    db: &impl sea_orm::ConnectionTrait,
+) -> rustok_core::Result<()> {
+    rustok_outbox_storage::OutboxConsumer::verify_local_resume(db).await
+}
+
 /// Preserve the established local delivery identity across restarts.
 pub fn local_outbox_relay(
     db: &DatabaseConnection,

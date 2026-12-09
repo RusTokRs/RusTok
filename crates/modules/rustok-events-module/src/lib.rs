@@ -40,7 +40,7 @@ pub use iggy_module_delivery_worker::journal_module_delivery;
 #[cfg(feature = "outbox-worker")]
 pub mod outbox_relay_worker;
 #[cfg(feature = "outbox-worker")]
-pub use outbox_relay_worker::local_outbox_relay;
+pub use outbox_relay_worker::{local_outbox_relay, verify_local_outbox_resume};
 #[cfg(feature = "receipt-retention")]
 pub mod outbox_retention_worker;
 #[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]

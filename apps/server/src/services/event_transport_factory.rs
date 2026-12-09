@@ -21,7 +21,7 @@ use rustok_modules::{
     ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ControlPlaneInfrastructure,
     ModuleControlPlane, SeaOrmArtifactEventSubscriptionProjector,
 };
-use rustok_outbox::{IggyCutover, RelayConfig};
+use rustok_outbox::RelayConfig;
 #[cfg(test)]
 use rustok_outbox::OutboxRelay;
 #[cfg(test)]
@@ -281,7 +281,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             let listener_bus = local.event_bus();
             let (relay, iggy_mode) = if delivery_profile == EventDeliveryProfile::Outbox {
                 if settings.runtime.runs_background_workers() {
-                    await_worker_startup_or_stop(&stop, IggyCutover::verify_local_resume(ctx.db()))
+                    await_worker_startup_or_stop(&stop, rustok_events_module::verify_local_outbox_resume(ctx.db()))
                         .await
                         .ok_or_else(event_runtime_shutdown_error)?
                         .map_err(|error| Error::BadRequest(error.to_string()))?;

@@ -101,7 +101,7 @@ impl<'a> IggyCutover<'a> {
     /// previous publishers. Subsequent starts verify the initialized group
     /// and use its current offsets while the route remains live.
     pub async fn ensure_initialized(&self) -> Result<()> {
-        Self::verify_other_consumer_routes_drained(self.db, Some(self.target.delivery_route()))
+        rustok_outbox_storage::OutboxConsumer::verify_other_consumer_routes_drained(self.db, Some(self.target.delivery_route()))
             .await?;
         let records = record::Entity::find()
             .filter(
@@ -149,8 +149,7 @@ impl<'a> IggyCutover<'a> {
     /// Checks that switching away from the independent route leaves no
     /// broker deliveries whose required effects still depend on its group.
     pub async fn verify_local_resume(db: &impl ConnectionTrait) -> Result<()> {
-        rustok_outbox_storage::OutboxConsumer::verify_completion_schema(db).await?;
-        Self::verify_other_consumer_routes_drained(db, None).await
+        rustok_outbox_storage::OutboxConsumer::verify_local_resume(db).await
     }
 
     /// Checks whether the existing Outbox can stop delivering. The caller owns
@@ -243,48 +242,6 @@ impl<'a> IggyCutover<'a> {
         if let Some(id) = blocked {
             return Err(Error::Validation(format!(
                 "Outbox drain blocked by an open dispatch attempt or missing required consumer acknowledgement for event {id}"
-            )));
-        }
-        Ok(())
-    }
-
-    async fn verify_other_consumer_routes_drained(
-        db: &impl ConnectionTrait,
-        retained_route: Option<&str>,
-    ) -> Result<()> {
-        let backend = db.get_database_backend();
-        let route_filter = match (retained_route, backend) {
-            (None, _) => "",
-            (Some(_), DatabaseBackend::Postgres) => "AND cutover.target_route <> $1",
-            (Some(_), _) => "AND cutover.target_route <> ?",
-        };
-        let blocker = db
-            .query_one_raw(Statement::from_sql_and_values(
-                backend,
-                format!(
-                    "SELECT source.id
-             FROM sys_events source
-             JOIN outbox_delivery_checkpoints checkpoint ON checkpoint.event_id = source.id
-             JOIN outbox_iggy_cutovers cutover ON cutover.target_route = checkpoint.route_key
-             JOIN sys_event_consumers obligation ON obligation.event_type = source.event_type
-                  AND obligation.route_key = cutover.target_route
-             WHERE cutover.initialized = true
-               {route_filter}
-               AND NOT EXISTS (
-                   SELECT 1 FROM sys_event_consumer_receipts receipt
-                   WHERE receipt.outbox_event_id = source.id
-                     AND receipt.event_type = obligation.event_type
-                     AND receipt.consumer_key = obligation.consumer_key
-               )
-             LIMIT 1"
-                ),
-                retained_route.into_iter().map(Into::into),
-            ))
-            .await?;
-        if let Some(blocker) = blocker {
-            let id = blocker.try_get::<Uuid>("", "id")?;
-            return Err(Error::Validation(format!(
-                "Iggy module delivery is still pending for event {id}; drain its route before changing delivery"
             )));
         }
         Ok(())
@@ -463,7 +420,7 @@ impl<'a> IggyCutover<'a> {
             }
         }
         Self::verify_drained(&txn).await?;
-        Self::verify_other_consumer_routes_drained(&txn, Some(self.target.delivery_route()))
+        rustok_outbox_storage::OutboxConsumer::verify_other_consumer_routes_drained(&txn, Some(self.target.delivery_route()))
             .await?;
         Ok(txn)
     }

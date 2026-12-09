@@ -106,6 +106,58 @@ enum ReceiptAction {
 }
 
 impl OutboxConsumer {
+    /// Verify that switching to local delivery cannot abandon consumer work
+    /// already bound to another historical route. This is a storage invariant,
+    /// not a broker operation, and does not require the Iggy client.
+    pub async fn verify_local_resume(db: &impl ConnectionTrait) -> Result<()> {
+        Self::verify_completion_schema(db).await?;
+        Self::verify_other_consumer_routes_drained(db, None).await
+    }
+
+    /// Check outstanding durable obligations on every initialized route
+    /// except the explicitly retained route, when supplied.
+    pub async fn verify_other_consumer_routes_drained(
+        db: &impl ConnectionTrait,
+        retained_route: Option<&str>,
+    ) -> Result<()> {
+        let backend = db.get_database_backend();
+        let route_filter = match (retained_route, backend) {
+            (None, _) => "",
+            (Some(_), DatabaseBackend::Postgres) => "AND cutover.target_route <> $1",
+            (Some(_), _) => "AND cutover.target_route <> ?",
+        };
+        let blocker = db
+            .query_one_raw(Statement::from_sql_and_values(
+                backend,
+                format!(
+                    "SELECT source.id
+             FROM sys_events source
+             JOIN outbox_delivery_checkpoints checkpoint ON checkpoint.event_id = source.id
+             JOIN outbox_iggy_cutovers cutover ON cutover.target_route = checkpoint.route_key
+             JOIN sys_event_consumers obligation ON obligation.event_type = source.event_type
+                  AND obligation.route_key = cutover.target_route
+             WHERE cutover.initialized = true
+               {route_filter}
+               AND NOT EXISTS (
+                   SELECT 1 FROM sys_event_consumer_receipts receipt
+                   WHERE receipt.outbox_event_id = source.id
+                     AND receipt.event_type = obligation.event_type
+                     AND receipt.consumer_key = obligation.consumer_key
+               )
+             LIMIT 1"
+                ),
+                retained_route.into_iter().map(Into::into),
+            ))
+            .await?;
+        if let Some(blocker) = blocker {
+            let id = blocker.try_get::<Uuid>("", "id")?;
+            return Err(Error::Validation(format!(
+                "Iggy module delivery is still pending for event {id}; drain its route before changing delivery"
+            )));
+        }
+        Ok(())
+    }
+
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
     }
