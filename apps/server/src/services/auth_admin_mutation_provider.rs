@@ -25,7 +25,7 @@ use crate::services::rbac_request_scope::{
     bind_admin_context, credential_for_admin, permissions_for,
 };
 use crate::services::rbac_service::RbacService;
-use crate::services::server_runtime_context::ServerRuntimeContext;
+use crate::services::server_runtime_context::{ServerRuntimeContext, ServerRuntimeContextLink};
 
 mod super_admin_guard;
 mod user_admin;
@@ -166,7 +166,7 @@ where
 
 #[derive(Clone)]
 pub struct ServerAuthAdminMutationProvider {
-    runtime_ctx: ServerRuntimeContext,
+    runtime_ctx: ServerRuntimeContextLink,
     db: DatabaseConnection,
     auth_config: crate::auth::AuthConfig,
     cache_service: CacheService,
@@ -176,14 +176,41 @@ pub struct ServerAuthAdminMutationProvider {
 
 impl ServerAuthAdminMutationProvider {
     pub fn new(runtime_ctx: &ServerRuntimeContext, auth_config: crate::auth::AuthConfig) -> Self {
+        Self::with_runtime_link(
+            runtime_ctx,
+            auth_config,
+            ServerRuntimeContextLink::standalone(runtime_ctx.clone()),
+        )
+    }
+
+    pub(crate) fn attached(
+        runtime_ctx: &ServerRuntimeContext,
+        auth_config: crate::auth::AuthConfig,
+    ) -> Self {
+        Self::with_runtime_link(
+            runtime_ctx,
+            auth_config,
+            ServerRuntimeContextLink::attached(runtime_ctx),
+        )
+    }
+
+    fn with_runtime_link(
+        runtime_ctx: &ServerRuntimeContext,
+        auth_config: crate::auth::AuthConfig,
+        link: ServerRuntimeContextLink,
+    ) -> Self {
         Self {
-            runtime_ctx: runtime_ctx.clone(),
+            runtime_ctx: link,
             db: runtime_ctx.db_clone(),
             auth_config,
             cache_service: ensure_cache_service(runtime_ctx),
             event_bus: transactional_event_bus_from_context(runtime_ctx),
             invite_registry: runtime_ctx.shared_get::<rustok_core::ModuleRegistry>(),
         }
+    }
+
+    fn runtime(&self) -> Result<ServerRuntimeContext, AuthAdminMutationError> {
+        self.runtime_ctx.resolve().map_err(internal_admin_error)
     }
 
     pub(crate) fn with_invite_module_registry(
@@ -1183,6 +1210,32 @@ mod tests {
     use rustok_core::UserRole;
     use serde_json::json;
     use uuid::Uuid;
+
+    #[test]
+    fn attached_admin_provider_does_not_keep_runtime_alive() {
+        use std::sync::Arc;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            Default::default(),
+        );
+        let marker = Arc::new(());
+        let weak = Arc::downgrade(&marker);
+        ctx.shared_insert(marker);
+        let provider = Arc::new(ServerAuthAdminMutationProvider::attached(
+            &ctx,
+            crate::auth::test_auth_config("test-secret-key-for-unit-tests-only-32bytes!".into()),
+        ));
+        let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
+        extensions.insert(provider.clone());
+        ctx.shared_insert(Arc::new(extensions));
+        assert!(provider.runtime().unwrap().same_runtime(&ctx));
+
+        drop(ctx);
+        assert!(weak.upgrade().is_none());
+        assert!(matches!(provider.runtime(), Err(AuthAdminMutationError::Internal(_))));
+    }
 
     #[test]
     fn oauth_service_conflicts_remain_retryable_admin_conflicts() {

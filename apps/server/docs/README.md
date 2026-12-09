@@ -345,6 +345,12 @@ The Forum notification-recipient adapter uses the same composed registry,
 permission ownership and revision-bound policy cache without owning the
 server context. It requires ownership resolution at composition and does
 not treat a missing registry as unrestricted recipient permissions.
+Auth lifecycle and administrative adapters published by host composition
+hold a non-owning link to the same runtime generation. Operations requiring
+runtime services resolve one strong reference before work starts and retain
+it through settlement and post-commit email dispatch. An expired runtime is
+an error, never a new service registry. Standalone adapter constructors
+retain their existing ownership contract. Ownership regressions are unrun.
 
 Manifest validation runs before configuring Product and Profile Media
 deployment providers, publishing application service identities, or opening

@@ -2,7 +2,7 @@ use std::{
     any::{Any, TypeId},
     collections::{HashMap, hash_map::Entry},
     marker::PhantomData,
-    sync::{Arc, RwLock},
+    sync::{Arc, RwLock, Weak},
 };
 
 use axum::extract::FromRef;
@@ -132,9 +132,47 @@ impl ServerSharedValues {
 
 #[derive(Clone)]
 pub struct ServerRuntimeContext {
+    inner: Arc<ServerRuntimeContextInner>,
+}
+
+struct ServerRuntimeContextInner {
     db: DatabaseConnection,
     settings: Arc<RustokSettings>,
     shared_values: ServerSharedValues,
+}
+
+/// Auth adapters can be used standalone or published inside a runtime's
+/// own extension registry. In the latter case the parent must not be
+/// retained by its children. Resolve a strong reference for each operation.
+#[derive(Clone)]
+pub(crate) struct ServerRuntimeContextLink(RuntimeContextOwnership);
+
+#[derive(Clone)]
+enum RuntimeContextOwnership {
+    Standalone(ServerRuntimeContext),
+    Attached(Weak<ServerRuntimeContextInner>),
+}
+
+impl ServerRuntimeContextLink {
+    pub(crate) fn standalone(ctx: ServerRuntimeContext) -> Self {
+        Self(RuntimeContextOwnership::Standalone(ctx))
+    }
+
+    pub(crate) fn attached(ctx: &ServerRuntimeContext) -> Self {
+        Self(RuntimeContextOwnership::Attached(Arc::downgrade(&ctx.inner)))
+    }
+
+    pub(crate) fn resolve(&self) -> crate::error::Result<ServerRuntimeContext> {
+        match &self.0 {
+            RuntimeContextOwnership::Standalone(ctx) => Ok(ctx.clone()),
+            RuntimeContextOwnership::Attached(inner) => inner
+                .upgrade()
+                .map(|inner| ServerRuntimeContext { inner })
+                .ok_or_else(|| {
+                    crate::error::Error::Message("Owning server runtime is unavailable".into())
+                }),
+        }
+    }
 }
 
 /// The raw host document contains additional adapter configuration (such as
@@ -223,30 +261,32 @@ where
 impl ServerRuntimeContext {
     pub fn new(db: DatabaseConnection, settings: RustokSettings) -> Self {
         Self {
-            db,
-            settings: Arc::new(settings),
-            shared_values: ServerSharedValues::default(),
+            inner: Arc::new(ServerRuntimeContextInner {
+                db,
+                settings: Arc::new(settings),
+                shared_values: ServerSharedValues::default(),
+            }),
         }
     }
 
     pub fn db(&self) -> &DatabaseConnection {
-        &self.db
+        &self.inner.db
     }
 
     pub fn db_clone(&self) -> DatabaseConnection {
-        self.db.clone()
+        self.inner.db.clone()
     }
 
     pub fn settings(&self) -> &RustokSettings {
-        &self.settings
+        &self.inner.settings
     }
 
     pub(crate) fn settings_arc(&self) -> Arc<RustokSettings> {
-        Arc::clone(&self.settings)
+        Arc::clone(&self.inner.settings)
     }
 
     pub(crate) fn same_runtime(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.shared_values.values, &other.shared_values.values)
+        Arc::ptr_eq(&self.inner, &other.inner)
     }
 
     /// Keep the legacy explicit settings argument as a consistency assertion,
@@ -300,7 +340,7 @@ impl ServerRuntimeContext {
     where
         T: 'static + Send + Sync + Clone,
     {
-        self.shared_values.get::<T>()
+        self.inner.shared_values.get::<T>()
     }
 
     /// Atomically resolve a shared runtime singleton without a check-then-insert race.
@@ -308,7 +348,7 @@ impl ServerRuntimeContext {
     where
         T: 'static + Send + Sync + Clone,
     {
-        self.shared_values.get_or_insert_with(make)
+        self.inner.shared_values.get_or_insert_with(make)
     }
 
     /// Atomically resolve or insert a shared runtime singleton value.
@@ -316,14 +356,14 @@ impl ServerRuntimeContext {
     where
         T: 'static + Send + Sync + Clone,
     {
-        self.shared_values.get_or_insert_with(move || value)
+        self.inner.shared_values.get_or_insert_with(move || value)
     }
 
     pub fn shared_insert<T>(&self, value: T)
     where
         T: 'static + Send + Sync,
     {
-        self.shared_values.insert(value);
+        self.inner.shared_values.insert(value);
     }
 
     /// Atomically insert a typed runtime value only when no value of that type exists.
@@ -334,14 +374,14 @@ impl ServerRuntimeContext {
     where
         T: 'static + Send + Sync,
     {
-        self.shared_values.insert_if_absent(value)
+        self.inner.shared_values.insert_if_absent(value)
     }
 
     pub fn shared_take<T>(&self) -> Option<T>
     where
         T: 'static + Send + Sync,
     {
-        self.shared_values.take::<T>()
+        self.inner.shared_values.take::<T>()
     }
 
     /// Unconditionally removes a shared typed value from the context, returning whether it was present.
@@ -349,21 +389,21 @@ impl ServerRuntimeContext {
     where
         T: 'static + Send + Sync,
     {
-        self.shared_values.remove::<T>()
+        self.inner.shared_values.remove::<T>()
     }
 
     pub fn shared_contains<T>(&self) -> bool
     where
         T: 'static + Send + Sync,
     {
-        self.shared_values.contains::<T>()
+        self.inner.shared_values.contains::<T>()
     }
 
     pub fn shared_map<T, R>(&self, map: impl FnOnce(&T) -> R) -> Option<R>
     where
         T: 'static + Send + Sync,
     {
-        self.shared_values
+        self.inner.shared_values
             .read_lock()
             .get(&TypeId::of::<T>())
             .and_then(|value| value.downcast_ref::<T>())
@@ -371,7 +411,7 @@ impl ServerRuntimeContext {
     }
 
     pub fn effective_policy_cache(&self) -> rustok_modules::ModuleEffectivePolicyCache {
-        self.shared_values
+        self.inner.shared_values
             .get_or_insert_with(rustok_modules::ModuleEffectivePolicyCache::new)
     }
 
@@ -444,13 +484,13 @@ impl FromRef<ServerRuntimeContext> for DatabaseConnection {
 
 impl FromRef<ServerRuntimeContext> for Arc<RustokSettings> {
     fn from_ref(input: &ServerRuntimeContext) -> Self {
-        input.settings.clone()
+        input.settings_arc()
     }
 }
 
 impl FromRef<ServerAuthRuntime> for Arc<RustokSettings> {
     fn from_ref(input: &ServerAuthRuntime) -> Self {
-        input.runtime_ctx.settings.clone()
+        input.runtime_ctx.settings_arc()
     }
 }
 
@@ -459,6 +499,25 @@ mod tests {
     use super::{ServerRuntimeContext, ServerSharedValues};
     use crate::common::settings::RustokSettings;
     use sea_orm::DatabaseConnection;
+
+    #[test]
+    fn attached_runtime_link_preserves_identity_without_owning_registry() {
+        let ctx =
+            ServerRuntimeContext::new(DatabaseConnection::default(), RustokSettings::default());
+        let link = super::ServerRuntimeContextLink::attached(&ctx);
+        let marker = std::sync::Arc::new(());
+        let weak = std::sync::Arc::downgrade(&marker);
+        ctx.shared_insert(marker);
+        ctx.shared_insert(link.clone());
+
+        let operation = link.resolve().unwrap();
+        assert!(operation.same_runtime(&ctx));
+        drop(ctx);
+        assert!(weak.upgrade().is_some(), "in-flight operation owns the runtime");
+        drop(operation);
+        assert!(weak.upgrade().is_none());
+        assert!(link.resolve().is_err(), "expired parent must not be reconstructed");
+    }
 
     #[test]
     fn worker_published_but_finished_is_not_successful_bootstrap() {

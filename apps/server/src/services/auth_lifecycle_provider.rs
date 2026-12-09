@@ -14,7 +14,7 @@ use crate::models::users;
 use crate::services::auth_invite::InviteAcceptanceError;
 use crate::services::auth_lifecycle::{AuthLifecycleError, AuthLifecycleService, AuthTokens};
 use crate::services::email::spawn_email_verification;
-use crate::services::server_runtime_context::ServerRuntimeContext;
+use crate::services::server_runtime_context::{ServerRuntimeContext, ServerRuntimeContextLink};
 
 fn internal_lifecycle_error<E>(error: E) -> AuthLifecycleMutationError
 where
@@ -77,16 +77,27 @@ fn map_invite_error(error: InviteAcceptanceError) -> AuthLifecycleMutationError 
 }
 
 pub struct ServerAuthLifecycleProvider {
-    runtime_ctx: ServerRuntimeContext,
+    runtime_ctx: ServerRuntimeContextLink,
     auth_config: AuthConfig,
 }
 
 impl ServerAuthLifecycleProvider {
     pub fn new(runtime_ctx: ServerRuntimeContext, auth_config: AuthConfig) -> Self {
         Self {
-            runtime_ctx,
+            runtime_ctx: ServerRuntimeContextLink::standalone(runtime_ctx),
             auth_config,
         }
+    }
+
+    pub(crate) fn attached(runtime_ctx: &ServerRuntimeContext, auth_config: AuthConfig) -> Self {
+        Self {
+            runtime_ctx: ServerRuntimeContextLink::attached(runtime_ctx),
+            auth_config,
+        }
+    }
+
+    fn runtime(&self) -> Result<ServerRuntimeContext, AuthLifecycleMutationError> {
+        self.runtime_ctx.resolve().map_err(internal_lifecycle_error)
     }
 
     fn ensure_registration_enabled(
@@ -107,6 +118,7 @@ impl ServerAuthLifecycleProvider {
 
     async fn token_record(
         &self,
+        runtime: &ServerRuntimeContext,
         user: users::Model,
         mut tokens: AuthTokens,
     ) -> Result<AuthTokenRecord, AuthLifecycleMutationError> {
@@ -117,7 +129,7 @@ impl ServerAuthLifecycleProvider {
         // post-issuance compensation is needed here. Observe the current
         // committed session before disclosing the prepared credentials.
         tokens
-            .revalidate_persisted_for_publication(self.runtime_ctx.db(), &self.auth_config, &user)
+            .revalidate_persisted_for_publication(runtime.db(), &self.auth_config, &user)
             .await
             .map_err(map_lifecycle_error)?;
         Ok(AuthTokenRecord {
@@ -196,16 +208,17 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         &self,
         context: &AuthLifecycleContext,
     ) -> Result<AuthUserRecord, AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         let user_id = Self::require_direct_user_id(context)?;
         let user = users::Entity::find_by_id(user_id)
             .filter(users::Column::TenantId.eq(context.tenant_id))
-            .one(self.runtime_ctx.db())
+            .one(runtime.db())
             .await
             .map_err(internal_lifecycle_error)?
             .ok_or(AuthLifecycleMutationError::Unauthorized)?;
 
         let role = AuthLifecycleService::resolve_effective_role(
-            self.runtime_ctx.db(),
+            runtime.db(),
             context.tenant_id,
             user.id,
         )
@@ -228,9 +241,10 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         limit: u64,
         after: Option<uuid::Uuid>,
     ) -> Result<Vec<AuthSessionRecord>, AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::list_sessions_runtime(
-            &self.runtime_ctx,
+            &runtime,
             context.tenant_id,
             user_id,
             authority,
@@ -262,19 +276,20 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         email: String,
         password: String,
     ) -> Result<AuthTokenRecord, AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         let (user, tokens) = AuthLifecycleService::login_runtime(
-            &self.runtime_ctx,
+            &runtime,
             &self.auth_config,
             context.tenant_id,
             &email,
             &password,
             None,
             None,
-            self.runtime_ctx.settings().features.email_verification,
+            runtime.settings().features.email_verification,
         )
         .await
         .map_err(map_lifecycle_error)?;
-        self.token_record(user, tokens).await
+        self.token_record(&runtime, user, tokens).await
     }
 
     async fn sign_up(
@@ -284,9 +299,10 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         password: String,
         name: Option<String>,
     ) -> Result<AuthTokenRecord, AuthLifecycleMutationError> {
-        Self::ensure_registration_enabled(self.runtime_ctx.settings())?;
+        let runtime = self.runtime()?;
+        Self::ensure_registration_enabled(runtime.settings())?;
         let (user, tokens) = AuthLifecycleService::register_runtime(
-            &self.runtime_ctx,
+            &runtime,
             &self.auth_config,
             context.tenant_id,
             &email,
@@ -295,15 +311,15 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         )
         .await
         .map_err(map_lifecycle_error)?;
-        if self.runtime_ctx.settings().features.email_verification {
+        if runtime.settings().features.email_verification {
             spawn_email_verification(
-                &self.runtime_ctx,
+                &runtime,
                 &self.auth_config,
                 &user,
                 context.locale.as_str(),
             );
         }
-        self.token_record(user, tokens).await
+        self.token_record(&runtime, user, tokens).await
     }
 
     async fn refresh_token(
@@ -313,18 +329,19 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         retry_key: Option<AuthRefreshRetryKey>,
         expected_session_id: Option<uuid::Uuid>,
     ) -> Result<AuthTokenRecord, AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         let (user, tokens) = AuthLifecycleService::refresh_runtime(
-            &self.runtime_ctx,
+            &runtime,
             &self.auth_config,
             context.tenant_id,
             &refresh_token,
-            self.runtime_ctx.settings().features.email_verification,
+            runtime.settings().features.email_verification,
             retry_key.as_ref(),
             expected_session_id,
         )
         .await
         .map_err(map_lifecycle_error)?;
-        self.token_record(user, tokens).await
+        self.token_record(&runtime, user, tokens).await
     }
 
     async fn forgot_password(
@@ -332,8 +349,9 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         context: &AuthLifecycleContext,
         email: String,
     ) -> Result<(), AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         AuthLifecycleService::request_password_reset_runtime(
-            &self.runtime_ctx,
+            &runtime,
             &self.auth_config,
             context.tenant_id,
             &email,
@@ -348,9 +366,10 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         context: &AuthLifecycleContext,
         name: Option<String>,
     ) -> Result<AuthUserRecord, AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         let (user_id, authority) = Self::require_direct_authority(context)?;
         let updated = AuthLifecycleService::update_profile_runtime(
-            &self.runtime_ctx,
+            &runtime,
             context.tenant_id,
             user_id,
             authority,
@@ -360,7 +379,7 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         .map_err(map_lifecycle_error)?;
 
         let role = AuthLifecycleService::resolve_effective_role(
-            self.runtime_ctx.db(),
+            runtime.db(),
             context.tenant_id,
             updated.id,
         )
@@ -383,9 +402,10 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         new_email: String,
         current_password: String,
     ) -> Result<(), AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::request_email_change_runtime(
-            &self.runtime_ctx,
+            &runtime,
             context.tenant_id,
             user_id,
             authority,
@@ -402,6 +422,7 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         context: &AuthLifecycleContext,
         token: String,
     ) -> Result<String, AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         let authenticated = match context.principal_kind.as_ref() {
             Some(&AuthPrincipalKind::DirectUser) => Some(Self::require_direct_authority(context)?),
             Some(_) => return Err(AuthLifecycleMutationError::Unauthorized),
@@ -410,7 +431,7 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         };
 
         AuthLifecycleService::confirm_email_change_runtime(
-            &self.runtime_ctx,
+            &runtime,
             context.tenant_id,
             &token,
             authenticated,
@@ -426,9 +447,10 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         current_password: String,
         new_password: String,
     ) -> Result<(), AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::change_password_runtime(
-            &self.runtime_ctx,
+            &runtime,
             context.tenant_id,
             user_id,
             authority,
@@ -446,8 +468,9 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         token: String,
         new_password: String,
     ) -> Result<(), AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         AuthLifecycleService::confirm_bound_password_reset_runtime(
-            &self.runtime_ctx,
+            &runtime,
             &self.auth_config,
             context.tenant_id,
             &token,
@@ -461,9 +484,10 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         &self,
         context: &AuthLifecycleContext,
     ) -> Result<(), AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::logout_runtime(
-            &self.runtime_ctx,
+            &runtime,
             context.tenant_id,
             user_id,
             authority,
@@ -477,9 +501,10 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         context: &AuthLifecycleContext,
         session_id: uuid::Uuid,
     ) -> Result<bool, AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::revoke_session_runtime(
-            &self.runtime_ctx,
+            &runtime,
             context.tenant_id,
             user_id,
             authority,
@@ -493,9 +518,10 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         &self,
         context: &AuthLifecycleContext,
     ) -> Result<u64, AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         let (user_id, authority) = Self::require_direct_authority(context)?;
         AuthLifecycleService::revoke_all_other_sessions_runtime(
-            &self.runtime_ctx,
+            &runtime,
             context.tenant_id,
             user_id,
             authority,
@@ -511,8 +537,9 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         password: String,
         name: Option<String>,
     ) -> Result<AcceptInviteRecord, AuthLifecycleMutationError> {
+        let runtime = self.runtime()?;
         let accepted = AuthLifecycleService::accept_invite_once_runtime_with_locale(
-            &self.runtime_ctx,
+            &runtime,
             &self.auth_config,
             context.tenant_id,
             &token,
@@ -536,7 +563,8 @@ impl AuthUserBackfillReadPort for ServerAuthLifecycleProvider {
         &self,
         request: AuthUserBackfillReadRequest,
     ) -> Result<Vec<AuthUserBackfillRecord>, AuthLifecycleMutationError> {
-        AuthUserBackfillDbReader::new(self.runtime_ctx.db().clone())
+        let runtime = self.runtime()?;
+        AuthUserBackfillDbReader::new(runtime.db().clone())
             .list_users_for_profile_backfill(request)
             .await
     }
@@ -558,6 +586,30 @@ mod tests {
             permissions: Vec::new(),
             locale: rustok_core::Locale::default(),
         }
+    }
+
+    #[test]
+    fn attached_auth_lifecycle_provider_does_not_keep_runtime_alive() {
+        use std::sync::Arc;
+        use crate::services::server_runtime_context::ServerRuntimeContext;
+
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            Default::default(),
+        );
+        let marker = Arc::new(());
+        let weak = Arc::downgrade(&marker);
+        ctx.shared_insert(marker);
+        let provider = Arc::new(ServerAuthLifecycleProvider::attached(
+            &ctx,
+            crate::auth::test_auth_config("test-secret-key-for-unit-tests-only-32bytes!".into()),
+        ));
+        ctx.shared_insert(rustok_auth::AuthLifecycleRuntime::new(provider.clone()));
+        assert!(provider.runtime().unwrap().same_runtime(&ctx));
+
+        drop(ctx);
+        assert!(weak.upgrade().is_none());
+        assert!(matches!(provider.runtime(), Err(AuthLifecycleMutationError::Internal(_))));
     }
 
     #[test]

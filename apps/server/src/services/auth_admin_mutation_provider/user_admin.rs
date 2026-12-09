@@ -976,6 +976,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         context: &AuthAdminMutationContext,
         command: CreateUserCommand,
     ) -> Result<UserMutationRecord, AuthAdminMutationError> {
+        let runtime = self.runtime()?;
         self.authorize_user(
             context,
             &[Permission::USERS_CREATE, Permission::USERS_MANAGE],
@@ -1200,8 +1201,8 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user")
                 .await
                 .map_err(super::internal_admin_error)?;
-            if self.runtime_ctx.settings().features.email_verification {
-                spawn_email_verification(&self.runtime_ctx, &self.auth_config, &user, locale);
+            if runtime.settings().features.email_verification {
+                spawn_email_verification(&runtime, &self.auth_config, &user, locale);
             }
             return Ok(ServerAuthAdminMutationProvider::user_record(
                 user,
@@ -1216,6 +1217,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         context: &AuthAdminMutationContext,
         command: UpdateUserCommand,
     ) -> Result<UserMutationRecord, AuthAdminMutationError> {
+        let runtime = self.runtime()?;
         let (required, denied): (&[Permission], _) =
             if command.role.is_some() || command.status.is_some() {
                 (
@@ -1791,17 +1793,17 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             }
             if should_dispatch_verification_after_admin_update(
                 &user,
-                self.runtime_ctx.settings().features.email_verification,
+                runtime.settings().features.email_verification,
                 email_changed,
                 status_changed,
             ) {
-                spawn_email_verification(&self.runtime_ctx, &self.auth_config, &user, locale);
+                spawn_email_verification(&runtime, &self.auth_config, &user, locale);
             }
             if email_changed && previous_email_was_verified {
-                match email_service_from_ctx(&self.runtime_ctx, locale) {
+                match email_service_from_ctx(&runtime, locale) {
                     Ok(email_service) => {
                         let _task = spawn_email_change_notification_send(
-                            &self.runtime_ctx,
+                            &runtime,
                             email_service,
                             previous_email,
                             user.email.clone(),
@@ -1968,7 +1970,8 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         context: &AuthAdminMutationContext,
         command: IssueUserInviteCommand,
     ) -> Result<IssuedUserInviteResult, AuthAdminMutationError> {
-        if !self.runtime_ctx.settings().features.invites_enabled {
+        let runtime = self.runtime()?;
+        if !runtime.settings().features.invites_enabled {
             return Err(AuthAdminMutationError::Forbidden(
                 "User invitations are disabled".to_string(),
             ));
@@ -2006,7 +2009,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .filter(|user| {
                 user.is_active()
                     && user.recovery_revision >= 0
-                    && (!self.runtime_ctx.settings().features.email_verification
+                    && (!runtime.settings().features.email_verification
                         || user.is_email_verified())
             })
             .ok_or_else(|| {
