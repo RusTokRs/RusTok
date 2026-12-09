@@ -25,7 +25,10 @@
 
 use std::{env, error::Error, time::Duration};
 
-use rustok_channel::{ChannelService, CreateChannelInput};
+use rustok_channel::{
+    ChannelError, ChannelService, CreateChannelInput, CreateChannelTargetInput,
+    UpdateChannelTargetInput,
+};
 use rustok_test_utils::{
     connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
     postgres_database_url, unique_postgres_database_name,
@@ -57,6 +60,8 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_creation_waiting_on_default_deactivation(&db).await?;
         verify_manual_default_order(&db, false).await?;
         verify_manual_default_order(&db, true).await?;
+        verify_primary_target_write_order(&db).await?;
+        verify_target_write_after_parent_delete(&db).await?;
         verify_up_invariants(&db).await?;
         verify_down_restores_the_retired_column(&db).await
     }
@@ -278,6 +283,131 @@ async fn verify_manual_default_order(db: &DatabaseConnection, delete: bool) -> T
     assert_eq!(default.channel.id, target_id);
     assert!(default.channel.is_active);
     Ok(())
+}
+
+async fn verify_primary_target_write_order(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "primary-target-order").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+    let previous = service
+        .add_target(channel_id, web_target("old.example.test", true))
+        .await?;
+    let candidate = service
+        .add_target(channel_id, web_target("new.example.test", false))
+        .await?;
+
+    // Pause promotion before it acquires the candidate row. An edit of the
+    // old primary must queue on admission rather than taking an overlapping row.
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid FROM channel_targets WHERE id = $1 FOR UPDATE",
+            [candidate.id.into()],
+        ))
+        .await?
+        .ok_or("missing target row")?
+        .try_get("", "pid")?;
+    let promoter = service.clone();
+    let promote = tokio::spawn(async move {
+        promoter
+            .update_target(
+                channel_id,
+                candidate.id,
+                UpdateChannelTargetInput {
+                    target_type: "web_domain".into(),
+                    value: "new.example.test".into(),
+                    is_primary: true,
+                    settings: None,
+                },
+            )
+            .await
+    });
+    let promoter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
+    let editor = service.clone();
+    let edit = tokio::spawn(async move {
+        editor
+            .update_target(
+                channel_id,
+                previous.id,
+                UpdateChannelTargetInput {
+                    target_type: "web_domain".into(),
+                    value: "renamed.example.test".into(),
+                    is_primary: false,
+                    settings: None,
+                },
+            )
+            .await
+    });
+    wait_for_blocked_backend(db, promoter_pid, Some("advisory")).await?;
+    gate.commit().await?;
+    assert!(promote.await??.is_primary);
+    assert!(!edit.await??.is_primary);
+    let detail = service.get_channel_detail(channel_id).await?;
+    assert_eq!(detail.targets.len(), 2);
+    assert!(
+        detail
+            .targets
+            .iter()
+            .any(|target| target.id == candidate.id && target.is_primary)
+    );
+    assert!(detail.targets.iter().any(|target| target.id == previous.id
+        && target.value == "renamed.example.test"
+        && !target.is_primary));
+    Ok(())
+}
+
+async fn verify_target_write_after_parent_delete(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "target-after-delete").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid FROM channels WHERE id = $1 FOR UPDATE",
+            [channel_id.into()],
+        ))
+        .await?
+        .ok_or("missing channel row")?
+        .try_get("", "pid")?;
+    let deleter = service.clone();
+    let delete = tokio::spawn(async move { deleter.delete_channel(tenant, channel_id).await });
+    let deleter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
+    let add = tokio::spawn(async move {
+        service
+            .add_target(channel_id, web_target("deleted.example.test", true))
+            .await
+    });
+    wait_for_blocked_backend(db, deleter_pid, Some("advisory")).await?;
+    gate.commit().await?;
+    delete.await??;
+    assert!(matches!(add.await?, Err(ChannelError::NotFound(id)) if id == channel_id));
+    Ok(())
+}
+
+fn web_target(host: &str, is_primary: bool) -> CreateChannelTargetInput {
+    CreateChannelTargetInput {
+        target_type: "web_domain".into(),
+        value: host.into(),
+        is_primary,
+        settings: None,
+    }
 }
 
 async fn wait_for_blocked_backend(

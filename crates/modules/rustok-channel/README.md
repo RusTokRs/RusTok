@@ -99,6 +99,13 @@ from a missing ID; unavailable explicit selections and policy targets continue
 through the original resolution order. Inactive candidates are not hydrated
 unless the read explicitly includes them.
 
+Target creation, editing and deletion share the tenant lifecycle transaction
+with channel deletion. PostgreSQL takes the tenant advisory lock, then locks
+the parent and the edited target before changing the primary pointer. SQLite
+reserves the writer before the first transaction read. If channel deletion wins,
+a queued target write reports the missing channel; a duplicate web-host claim
+rolls back any primary demotion.
+
 ## Interactions
 
 - `apps/server` registers the module as a core module, starts the supervised channel-cache invalidation runtime, and exposes its terminal state through critical runtime guardrails.

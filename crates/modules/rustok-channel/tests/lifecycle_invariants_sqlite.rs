@@ -23,7 +23,7 @@ use rustok_channel::{
     ChannelError, ChannelResolutionRuleDefinition, ChannelResponse, ChannelService,
     CreateChannelInput, CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
     CreateChannelTargetInput, ResolutionAction, ResolutionPredicate, UpdateChannelInput,
-    migrations,
+    UpdateChannelTargetInput, migrations,
 };
 use rustok_test_utils::setup_test_db;
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
@@ -724,6 +724,54 @@ async fn adding_a_second_primary_target_demotes_the_previous_one() {
         "uq_channel_targets_channel_primary allows one primary"
     );
     assert_eq!(primaries[0].value, "second.example.test");
+}
+
+#[tokio::test]
+async fn rejected_primary_target_update_keeps_the_old_primary_and_host() {
+    let db = setup_channel_db().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id, "target-update").await;
+    let service = ChannelService::new(db.clone());
+    let channel = create_channel(&db, tenant_id, "channel").await;
+    let other = create_channel(&db, tenant_id, "other").await;
+    add_web_target(&db, channel.id, "old.example.test", true).await;
+    add_web_target(&db, channel.id, "candidate.example.test", false).await;
+    add_web_target(&db, other.id, "claimed.example.test", true).await;
+
+    let detail = service.get_channel_detail(channel.id).await.unwrap();
+    let candidate = detail
+        .targets
+        .iter()
+        .find(|target| target.value == "candidate.example.test")
+        .unwrap();
+    let error = service
+        .update_target(
+            channel.id,
+            candidate.id,
+            UpdateChannelTargetInput {
+                target_type: "web_domain".into(),
+                value: "claimed.example.test".into(),
+                is_primary: true,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, ChannelError::TargetAlreadyExists(_, value) if value == "claimed.example.test")
+    );
+
+    let detail = service.get_channel_detail(channel.id).await.unwrap();
+    assert_eq!(detail.targets.len(), 2);
+    assert!(
+        detail
+            .targets
+            .iter()
+            .any(|target| target.is_primary && target.value == "old.example.test")
+    );
+    assert!(detail.targets.iter().any(|target| target.id == candidate.id
+        && !target.is_primary
+        && target.value == "candidate.example.test"));
 }
 
 #[tokio::test]

@@ -249,6 +249,27 @@ requireOrder(
 
 requireText(service, "clear_primary_target(&txn, channel_id, None, now)", "add_target demotes the previous primary");
 requireText(service, "clear_primary_target(&txn, channel_id, Some(target_id), now)", "update_target demotes the previous primary");
+requireText(lifecycleTransaction, "SqliteTransactionMode::Immediate", "SQLite reserves the writer before lifecycle reads");
+const beginTargetWrite = functionBody(service, "async fn begin_target_write(");
+requireOrder(
+  beginTargetWrite, "self.begin_lifecycle_tx(tenant_id)", "Self::load_channel_for_write",
+  "target writes share lifecycle admission and revalidate the parent under lock",
+);
+for (const [name, firstAction] of [
+  ["add_target", "clear_primary_target"],
+  ["update_target", "Self::load_target_for_write"],
+  ["delete_target", "Self::load_target_for_write"],
+]) {
+  requireOrder(
+    functionBody(service, `pub async fn ${name}(`), "self.begin_target_write(channel_id)", firstAction,
+    `${name} admits the parent before touching targets`,
+  );
+}
+requireOrder(
+  functionBody(service, "pub async fn update_target("),
+  "Self::load_target_for_write", "clear_primary_target",
+  "promotion locks its candidate before demotion takes the resolution-generation row",
+);
 
 const removeRule = functionBody(service, "pub async fn remove_resolution_rule(");
 requireText(removeRule, "delete_many()", "remove_resolution_rule deletes by filter, not by model");
@@ -394,6 +415,7 @@ for (const caseName of [
   "a_web_host_can_only_be_claimed_once_per_tenant",
   "the_same_web_host_is_allowed_in_another_tenant",
   "adding_a_second_primary_target_demotes_the_previous_one",
+  "rejected_primary_target_update_keeps_the_old_primary_and_host",
   "channel_settings_must_be_a_json_object",
   "removing_a_resolution_rule_twice_answers_not_found",
 ]) {
@@ -416,6 +438,8 @@ requireText(
   "postgres suite must apply the real migrations",
 );
 requireText(postgresTest, "verify_up_invariants(", "postgres suite must assert the up() invariants");
+requireText(postgresTest, "verify_primary_target_write_order(&db).await?", "postgres suite exercises target promotion racing another edit");
+requireText(postgresTest, "verify_target_write_after_parent_delete(&db).await?", "postgres suite exercises target admission after a cascading delete");
 requireText(
   postgresTest,
   "channel_targets.tenant_id must be NOT NULL",

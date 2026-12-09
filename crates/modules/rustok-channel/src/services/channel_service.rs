@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
     DbBackend, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    Statement, TransactionTrait,
+    SqliteTransactionMode, Statement, TransactionOptions, TransactionTrait,
     sea_query::{Expr, OnConflict},
 };
 use tracing::instrument;
@@ -261,11 +261,17 @@ impl ChannelService {
             .map_err(|_| DbErr::Custom("SalesChannel Index publication failed".into()).into())
     }
 
-    /// Serialize only changes that can elect or remove the default for this
-    /// tenant. Take the advisory lock before any row locks or writes so two
-    /// lifecycle commands cannot lock the old and new default in opposite order.
+    /// Order default election, parent deletion and target mutations for a tenant
+    /// before taking any row locks. On SQLite reserve the writer before the first
+    /// read instead of trying to upgrade a stale deferred read snapshot.
     async fn begin_lifecycle_tx(&self, tenant_id: Uuid) -> ChannelResult<DatabaseTransaction> {
-        let txn = self.db.begin().await?;
+        let txn = self
+            .db
+            .begin_with_options(TransactionOptions {
+                sqlite_transaction_mode: Some(SqliteTransactionMode::Immediate),
+                ..Default::default()
+            })
+            .await?;
         if txn.get_database_backend() == DbBackend::Postgres {
             txn.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -1217,10 +1223,8 @@ impl ChannelService {
         };
         let target_value = normalize_target_value(target_type, &input.value)
             .ok_or_else(|| ChannelError::InvalidTargetValue(input.value.clone()))?;
-        let channel = self.ensure_channel_exists(channel_id).await?;
-
+        let (txn, tenant_id) = self.begin_target_write(channel_id).await?;
         let now = chrono::Utc::now().into();
-        let txn = self.db.begin().await?;
         if input.is_primary {
             clear_primary_target(&txn, channel_id, None, now).await?;
         }
@@ -1228,7 +1232,7 @@ impl ChannelService {
         let inserted = ChannelTargetActiveModel {
             id: Set(generate_id()),
             channel_id: Set(channel_id),
-            tenant_id: Set(channel.tenant_id),
+            tenant_id: Set(tenant_id),
             target_type: Set(target_type.as_str().to_string()),
             value: Set(target_value.clone()),
             is_primary: Set(input.is_primary),
@@ -1245,9 +1249,10 @@ impl ChannelService {
                 txn.rollback().await?;
                 return Err(classify_target_conflict(
                     &self.db,
-                    channel.tenant_id,
+                    tenant_id,
                     target_type,
                     target_value.as_str(),
+                    None,
                     input.is_primary,
                 )
                 .await);
@@ -1281,15 +1286,9 @@ impl ChannelService {
         let target_value = normalize_target_value(target_type, &input.value)
             .ok_or_else(|| ChannelError::InvalidTargetValue(input.value.clone()))?;
 
-        let channel = self.ensure_channel_exists(channel_id).await?;
-        let existing_target = channel_target::Entity::find_by_id(target_id)
-            .filter(channel_target::Column::ChannelId.eq(channel_id))
-            .one(&self.db)
-            .await?
-            .ok_or(ChannelError::NotFound(target_id))?;
-
+        let (txn, tenant_id) = self.begin_target_write(channel_id).await?;
+        let existing_target = Self::load_target_for_write(&txn, channel_id, target_id).await?;
         let now = chrono::Utc::now().into();
-        let txn = self.db.begin().await?;
         if input.is_primary {
             clear_primary_target(&txn, channel_id, Some(target_id), now).await?;
         }
@@ -1307,9 +1306,10 @@ impl ChannelService {
                 txn.rollback().await?;
                 return Err(classify_target_conflict(
                     &self.db,
-                    channel.tenant_id,
+                    tenant_id,
                     target_type,
                     target_value.as_str(),
+                    Some(target_id),
                     input.is_primary,
                 )
                 .await);
@@ -1336,22 +1336,53 @@ impl ChannelService {
         if target_id.is_nil() {
             return Err(ChannelError::NotFound(target_id));
         }
-        let target = channel_target::Entity::find_by_id(target_id)
-            .filter(channel_target::Column::ChannelId.eq(channel_id))
-            .one(&self.db)
-            .await?
-            .ok_or(ChannelError::NotFound(target_id))?;
+        let (txn, _) = self.begin_target_write(channel_id).await?;
+        let target = Self::load_target_for_write(&txn, channel_id, target_id).await?;
 
         let response = to_channel_target_response(target);
         let deleted = channel_target::Entity::delete_many()
             .filter(channel_target::Column::Id.eq(target_id))
             .filter(channel_target::Column::ChannelId.eq(channel_id))
-            .exec(&self.db)
+            .exec(&txn)
             .await?;
         if deleted.rows_affected == 0 {
             return Err(ChannelError::NotFound(target_id));
         }
+        txn.commit().await?;
         Ok(response)
+    }
+
+    async fn begin_target_write(
+        &self,
+        channel_id: Uuid,
+    ) -> ChannelResult<(DatabaseTransaction, Uuid)> {
+        // The preflight lookup supplies only the lock key. Re-admit the parent
+        // inside the transaction so a completed cascade returns NotFound,
+        // not an FK error. Take its lock before the target write can acquire
+        // the resolution-generation row, including when a new target needs a FK lock.
+        let tenant_id = self.ensure_channel_exists(channel_id).await?.tenant_id;
+        let txn = self.begin_lifecycle_tx(tenant_id).await?;
+        Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
+        Ok((txn, tenant_id))
+    }
+
+    async fn load_target_for_write(
+        txn: &DatabaseTransaction,
+        channel_id: Uuid,
+        target_id: Uuid,
+    ) -> ChannelResult<channel_target::Model> {
+        let query = channel_target::Entity::find_by_id(target_id)
+            .filter(channel_target::Column::ChannelId.eq(channel_id));
+        let query = if txn.get_database_backend() == DbBackend::Postgres {
+            query.lock_exclusive()
+        } else {
+            // INVARIANT: SQLite transaction uses BEGIN IMMEDIATE.
+            query
+        };
+        query
+            .one(txn)
+            .await?
+            .ok_or(ChannelError::NotFound(target_id))
     }
 
     #[instrument(skip(self, input), fields(channel_id = %channel_id, module_slug = %input.module_slug))]
@@ -2976,15 +3007,17 @@ async fn classify_target_conflict(
     tenant_id: Uuid,
     target_type: ChannelTargetType,
     target_value: &str,
+    updated_target_id: Option<Uuid>,
     requested_primary: bool,
 ) -> ChannelError {
-    match channel_target::Entity::find()
+    let mut claim = channel_target::Entity::find()
         .filter(channel_target::Column::TenantId.eq(tenant_id))
         .filter(channel_target::Column::TargetType.eq(target_type.as_str()))
-        .filter(channel_target::Column::Value.eq(target_value))
-        .one(db)
-        .await
-    {
+        .filter(channel_target::Column::Value.eq(target_value));
+    if let Some(target_id) = updated_target_id {
+        claim = claim.filter(channel_target::Column::Id.ne(target_id));
+    }
+    match claim.one(db).await {
         // Only `uq_channel_targets_tenant_host` enforces value uniqueness, and only
         // for web hosts: every other target type may legitimately repeat a value on
         // another channel of the tenant, so a collision there can only be the

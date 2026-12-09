@@ -68,11 +68,19 @@ evidence before it can be called verified:
   one `policy_set_id`-scoped `delete_many()` and reports a zero row count as
   `NotFound`; `ActiveModel::delete()` (whose `DbErr::RecordNotDeleted` surfaced
   as a `500`) is no longer used anywhere in the owner.
+- **Target writes share lifecycle admission.** PostgreSQL takes the tenant
+  lifecycle lock before rechecking and locking the channel. Updates lock the
+  candidate before demoting the old primary, since demotion also locks the
+  durable resolution-generation row. SQLite begins the lifecycle transaction
+  in immediate write mode. The PostgreSQL suite covers promotion against an
+  edit and creation after parent deletion; SQLite covers rollback on a duplicate
+  web-host claim. These scenarios require maintainer execution.
 - **A target conflict is classified from state, not from the driver message.**
   `classify_target_conflict` decides between a real duplicate
   (`uq_channel_targets_tenant_host` → `TargetAlreadyExists`) and a lost primary
   slot (`uq_channel_targets_channel_primary` → retryable `Conflict`) by querying
-  the tenant-scoped state after the rollback, because SQLite names columns while
+  the tenant-scoped state after the rollback (excluding the row being edited),
+  because SQLite names columns while
   PostgreSQL names the index in its unique-violation message.
 - **Bind upserts and their read-back are one transaction.** `bind_module` and
   `bind_oauth_app` read the row they just upserted through the same transaction,
