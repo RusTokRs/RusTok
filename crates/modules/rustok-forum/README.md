@@ -188,6 +188,13 @@ returning content or a cursor. Anonymous requests use the public storefront gate
 without a channel; denied pages are empty, and missing external audience facts
 never grant contextless owner access. Reply previews use the canonical RichText
 plain-text projection rather than raw stored JSON.
+The contextless topic cursor and unread cursor use the canonical topic moderation
+condition, exact parent/category/topic audience admission and admitted lookahead
+before deriving a continuation. They retain the existing default open/own-pending
+non-moderator selection while explicit statuses are exact. Anonymous requests
+require the tenant public settings capability and no-channel storefront visibility.
+The bounded admitted sequence (including lookahead) is revalidated after hydration;
+contextless reads cannot grant access using absent trust or membership facts.
 Regressions are authored, not executed.
 
 See the canonical settings contract in

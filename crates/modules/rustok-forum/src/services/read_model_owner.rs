@@ -11,7 +11,7 @@ use rustok_api::{Action, PLATFORM_FALLBACK_LOCALE, Resource};
 use rustok_content::{
     available_locales_from, normalize_locale_code, resolve_by_locale_with_fallback,
 };
-use rustok_core::{SecurityActorKind, SecurityContext};
+use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
 
 use crate::dto::{
     CategoryCursorPage, CategoryCursorQuery, CategoryReadModel, MAX_FORUM_CATEGORY_TREE_NODES,
@@ -30,14 +30,14 @@ use crate::ports::taxonomy::{
 };
 use crate::richtext::project_stored_discussion;
 use crate::services::engagement_mode::ForumSettingsProviders;
-use crate::services::pending_visibility::reply_owner_read_condition;
+use crate::services::pending_visibility::{reply_owner_read_condition, topic_owner_read_condition};
 use crate::services::rbac::enforce_scope;
 use crate::services::subscription::SubscriptionService;
 use crate::services::topic::{order_topic_list, topic_list_after_condition, topic_list_cursor};
 use crate::services::topic_audience_visibility::{
-    ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
+    ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService, TopicReadAdmission,
 };
-use crate::services::topic_visibility::ForumTopicVisibilityScope;
+use crate::services::topic_visibility::{ForumTopicVisibilityScope, apply_storefront_visibility};
 use crate::services::vote::VoteService;
 use crate::state_machine::TopicStatus;
 
@@ -198,9 +198,8 @@ impl ForumReadModelService {
         enforce_scope(&security, Resource::ForumTopics, Action::List)?;
         let locale = normalized_locale(query.locale.as_deref())?;
         let fallback_locale = normalized_optional_locale(query.fallback_locale.as_deref())?;
-        let (topics, next_cursor, has_more) = self
-            .load_topic_rows(tenant_id, &security, &query, None)
-            .await?;
+        let selection = self.load_topic_rows(tenant_id, &security, &query, None).await?;
+        let AdmittedTopicRows { topics, admissions, next_cursor, has_more } = selection;
         let items = self
             .materialize_topic_read_models(
                 tenant_id,
@@ -211,6 +210,7 @@ impl ForumReadModelService {
             )
             .await?;
 
+        self.recheck_topic_admissions(tenant_id, &security, &admissions).await?;
         Ok(TopicCursorPage {
             items,
             next_cursor,
@@ -234,9 +234,10 @@ impl ForumReadModelService {
         let fallback_locale = normalized_optional_locale(query.fallback_locale.as_deref())?;
         let topic_query = query.topic_query();
         let unread_filter = query.unread_only.then(|| unread_topic_condition(user_id));
-        let (topics, next_cursor, has_more) = self
+        let selection = self
             .load_topic_rows(tenant_id, &security, &topic_query, unread_filter)
             .await?;
+        let AdmittedTopicRows { topics, admissions, next_cursor, has_more } = selection;
         let topic_ids = topics.iter().map(|topic| topic.id).collect::<Vec<_>>();
         let topic_models = self
             .materialize_topic_read_models(
@@ -268,6 +269,7 @@ impl ForumReadModelService {
             })
             .collect::<ForumResult<Vec<_>>>()?;
 
+        self.recheck_topic_admissions(tenant_id, &security, &admissions).await?;
         Ok(TopicUnreadCursorPage {
             items,
             next_cursor,
@@ -552,104 +554,138 @@ impl ForumReadModelService {
         })
     }
 
+    /// Contextless cursor selection is deliberately fail-closed for richer
+    /// selectors that need external facts. Request-bound transports must use
+    /// the audience-aware list owner.
     async fn load_topic_rows(
         &self,
         tenant_id: Uuid,
         security: &SecurityContext,
         query: &TopicCursorQuery,
         extra_filter: Option<Condition>,
-    ) -> ForumResult<(Vec<forum_topic::Model>, Option<String>, bool)> {
-        let limit = bounded_forum_read_limit(query.limit);
-        let mut select = forum_topic::Entity::find()
-            .filter(forum_topic::Column::TenantId.eq(tenant_id))
-            .filter(Expr::cust("deleted_at IS NULL"));
+    ) -> ForumResult<AdmittedTopicRows> {
+        let requested = bounded_forum_read_limit(query.limit) as usize;
+        let mut after = query.cursor.as_deref().map(TopicListCursor::decode).transpose()?;
+        if after.as_ref().is_some_and(|cursor| {
+            cursor.order != crate::ForumTopicListOrder::Latest || cursor.selection_scope.is_some()
+        }) {
+            return Err(ForumError::Validation(
+                "Cursor does not belong to the topic read model".into(),
+            ));
+        }
 
+        let (viewer, scope) = topic_read_model_viewer(security)?;
+        let visibility = ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
+            .with_taxonomy_port(self.taxonomy_port.clone())
+            .with_settings_providers(self.settings.clone());
+        if scope.is_some() && !visibility.anonymous_reading_allowed(tenant_id).await? {
+            return Ok(AdmittedTopicRows::default());
+        }
         let hidden_category_ids =
             crate::services::category_visibility::ForumCategoryVisibilityPolicyService::new(
                 self.db.clone(),
             )
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .hidden_category_ids_for_viewer(tenant_id, !security.is_public_read())
+            .hidden_category_ids_for_viewer(tenant_id, viewer.is_authenticated())
             .await?;
-        if !hidden_category_ids.is_empty() {
-            select = select.filter(forum_topic::Column::CategoryId.is_not_in(hidden_category_ids));
+
+        let mut base = forum_topic::Entity::find()
+            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+            .filter(Expr::cust("deleted_at IS NULL"))
+            .filter(topic_owner_read_condition(security));
+        if let Some(scope) = scope.as_ref() {
+            base = apply_storefront_visibility(base, tenant_id, scope, &hidden_category_ids);
+            if !self.settings.module_settings(tenant_id).await?.show_locked_topics_in_lists {
+                base = base.filter(forum_topic::Column::IsLocked.eq(false));
+            }
+        } else if !hidden_category_ids.is_empty() {
+            base = base.filter(forum_topic::Column::CategoryId.is_not_in(hidden_category_ids));
         }
 
-        let is_operator = security.role == rustok_core::UserRole::SuperAdmin
-            || security.role == rustok_core::UserRole::Admin
-            || security.get_scope(Resource::ForumTopics, Action::Update)
-                == rustok_core::PermissionScope::All
-            || security.get_scope(Resource::ForumTopics, Action::Manage)
-                == rustok_core::PermissionScope::All
-            || security.get_scope(Resource::ModerationCases, Action::Manage)
-                == rustok_core::PermissionScope::All;
-
-        if is_operator {
-            if let Some(status) = query.status {
-                select = select.filter(forum_topic::Column::Status.eq(status));
-            }
-        } else {
-            match query.status {
-                Some(TopicStatus::Open) | None => {
-                    if let Some(user_id) = security.user_id {
-                        select = select.filter(
-                            Condition::any()
-                                .add(forum_topic::Column::Status.eq(TopicStatus::Open))
-                                .add(
-                                    Condition::all()
-                                        .add(forum_topic::Column::Status.eq(TopicStatus::Pending))
-                                        .add(forum_topic::Column::AuthorId.eq(user_id)),
-                                ),
-                        );
-                    } else {
-                        select = select.filter(forum_topic::Column::Status.eq(TopicStatus::Open));
-                    }
-                }
-                Some(TopicStatus::Pending) => {
-                    if let Some(user_id) = security.user_id {
-                        select = select
-                            .filter(forum_topic::Column::Status.eq(TopicStatus::Pending))
-                            .filter(forum_topic::Column::AuthorId.eq(user_id));
-                    } else {
-                        return Ok((Vec::new(), None, false));
-                    }
-                }
-                Some(TopicStatus::Closed) => {
-                    select = select.filter(forum_topic::Column::Status.eq(TopicStatus::Closed));
-                }
-                Some(TopicStatus::Archived) => {
-                    return Ok((Vec::new(), None, false));
-                }
-            }
+        // Explicit status requests are exact. Preserve the existing default
+        // open + own pending owner view for non-moderators, but never confuse
+        // update or unrelated case-management authority with moderation.
+        if let Some(status) = query.status {
+            base = base.filter(forum_topic::Column::Status.eq(status));
+        } else if scope.is_none()
+            && security.get_scope(Resource::ForumTopics, Action::Moderate) != PermissionScope::All
+        {
+            let open = Condition::any().add(forum_topic::Column::Status.eq(TopicStatus::Open));
+            base = base.filter(match security.user_id {
+                Some(user_id) => open.add(
+                    Condition::all()
+                        .add(forum_topic::Column::Status.eq(TopicStatus::Pending))
+                        .add(forum_topic::Column::AuthorId.eq(user_id)),
+                ),
+                None => open,
+            });
         }
-
         if let Some(category_id) = query.category_id {
-            select = select.filter(forum_topic::Column::CategoryId.eq(category_id));
+            base = base.filter(forum_topic::Column::CategoryId.eq(category_id));
         }
         if let Some(extra_filter) = extra_filter {
-            select = select.filter(extra_filter);
-        }
-        if let Some(raw) = query.cursor.as_deref() {
-            let after = TopicListCursor::decode(raw)?;
-            if after.order != crate::ForumTopicListOrder::Latest || after.selection_scope.is_some()
-            {
-                return Err(crate::ForumError::Validation(
-                    "Cursor does not belong to the topic read model".into(),
-                ));
-            }
-            select = select.filter(topic_list_after_condition(&after));
+            base = base.filter(extra_filter);
         }
 
-        let mut topics = order_topic_list(select)
-            .limit(limit + 1)
-            .all(&self.db)
-            .await?;
-        let has_more = topics.len() > limit as usize;
-        topics.truncate(limit as usize);
-        let next_cursor = has_more
-            .then(|| topics.last().map(|topic| topic_list_cursor(topic).encode()))
-            .flatten();
-        Ok((topics, next_cursor, has_more))
+        let mut selection = AdmittedTopicRows::default();
+        let limit = MAX_FORUM_READ_LIMIT;
+        'scan: loop {
+            let mut select = base.clone();
+            if let Some(after) = after.as_ref() {
+                select = select.filter(topic_list_after_condition(&after));
+            }
+            let candidates = order_topic_list(select)
+                .limit(limit + 1)
+                .all(&self.db)
+                .await?;
+            let more_candidates = candidates.len() > limit as usize;
+            for topic in candidates.into_iter().take(limit as usize) {
+                after = Some(topic_list_cursor(&topic));
+                let Some(admission) = visibility
+                    .admit_exact_read(tenant_id, topic.id, scope.as_ref(), &viewer)
+                    .await?
+                else {
+                    continue;
+                };
+                if !admission.matches_model(&topic)
+                    || selection.topics.iter().any(|selected| selected.id == topic.id)
+                {
+                    return Err(ForumError::TopicNotFound(topic.id));
+                }
+                selection.admissions.push(admission);
+                if selection.topics.len() == requested {
+                    // Only an admitted lookahead proves that another page exists.
+                    selection.has_more = true;
+                    selection.next_cursor = selection.topics.last()
+                        .map(|topic| topic_list_cursor(topic).encode());
+                    break 'scan;
+                }
+                selection.topics.push(topic);
+            }
+            if !more_candidates {
+                break;
+            }
+        }
+
+        Ok(selection)
+    }
+
+    async fn recheck_topic_admissions(
+        &self,
+        tenant_id: Uuid,
+        security: &SecurityContext,
+        admissions: &[TopicReadAdmission],
+    ) -> ForumResult<()> {
+        let (viewer, scope) = topic_read_model_viewer(security)?;
+        let visibility = ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
+            .with_taxonomy_port(self.taxonomy_port.clone())
+            .with_settings_providers(self.settings.clone());
+        for admission in admissions {
+            if !visibility.exact_read_still_current(tenant_id, admission, scope.as_ref(), &viewer).await? {
+                return Err(ForumError::TopicNotFound(admission.topic_id()));
+            }
+        }
+        Ok(())
     }
 
     async fn materialize_topic_read_models(
@@ -714,6 +750,31 @@ impl ForumReadModelService {
             })
             .collect())
     }
+}
+
+#[derive(Default)]
+struct AdmittedTopicRows {
+    topics: Vec<forum_topic::Model>,
+    admissions: Vec<TopicReadAdmission>,
+    next_cursor: Option<String>,
+    has_more: bool,
+}
+
+fn topic_read_model_viewer(
+    security: &SecurityContext,
+) -> ForumResult<(ForumTopicAudienceViewer, Option<ForumTopicVisibilityScope>)> {
+    if security.is_public_read() {
+        return Ok((
+            ForumTopicAudienceViewer::public(),
+            Some(ForumTopicVisibilityScope::storefront(None)?),
+        ));
+    }
+    if security.actor_kind == SecurityActorKind::User
+        && security.user_id.is_none_or(|id| id.is_nil())
+    {
+        return Err(ForumError::forbidden("Forum topic read requires an authenticated user"));
+    }
+    Ok((ForumTopicAudienceViewer::for_owner_command(security.clone(), None)?, None))
 }
 
 struct BoundCategoryReadModel {

@@ -106,6 +106,17 @@ pub(super) struct TopicReadAdmission {
 }
 
 impl TopicReadAdmission {
+    pub(super) fn topic_id(&self) -> Uuid {
+        self.topic_id
+    }
+
+    pub(super) fn matches_model(&self, topic: &forum_topic::Model) -> bool {
+        topic.id == self.topic_id
+            && topic.category_id == self.category_id
+            && topic.author_id == self.author_id
+            && topic.status == self.status
+    }
+
     pub(super) fn matches_response(&self, topic: &crate::dto::TopicResponse) -> bool {
         !topic.is_deleted
             && topic.id == self.topic_id
