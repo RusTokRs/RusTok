@@ -441,13 +441,12 @@ impl ForumNotificationSourceProvider {
             )
             .await?
         };
-        if let ForumTargetAvailability::Visible(target) = &availability {
-            if !self
+        if let ForumTargetAvailability::Visible(target) = &availability
+            && !self
                 .mention_subscription_allows(event.tenant_id, target, payload.mentioned_user_id)
                 .await?
-            {
-                return Ok(ForumTargetAvailability::Unavailable);
-            }
+        {
+            return Ok(ForumTargetAvailability::Unavailable);
         }
         Ok(availability)
     }

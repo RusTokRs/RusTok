@@ -36,11 +36,14 @@ impl EventDeliveryControl for ServerEventDeliveryControl {
             .as_ref()
             .map(|runtime| runtime.delivery_profile)
             .unwrap_or(configuration.active_profile);
+        let publisher = self
+            .runtime
+            .shared_get::<rustok_events_module::iggy_module_delivery_worker::IggyJournalPublisherConfig>();
         let active_route_ready = match event_runtime {
             Some(runtime) => Some(
                 tokio::time::timeout(
                     Duration::from_secs(2),
-                    runtime.check_transport_readiness(&self.runtime),
+                    runtime.check_transport_readiness(publisher.as_ref()),
                 )
                 .await
                 .is_ok_and(|result| result.is_ok()),
