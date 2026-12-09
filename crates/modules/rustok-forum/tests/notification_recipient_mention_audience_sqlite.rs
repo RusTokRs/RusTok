@@ -16,7 +16,9 @@ use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput,
     ForumAudienceConstraints, ForumModule, ForumNotificationRecipientContextPort,
     ForumNotificationRecipientContextRequest, ForumTopicAudiencePolicyService, ReplyService,
-    SetForumTopicAudiencePolicyInput, SharedForumNotificationRecipientContextPort, TopicService,
+    ForumSubscriptionLevel, SetForumTopicAudiencePolicyInput,
+    SharedForumNotificationRecipientContextPort, SubscriptionService, TopicService,
+    UpdateForumSubscriptionInput,
 };
 use rustok_notifications::NotificationsModule;
 use rustok_notifications::{
@@ -252,6 +254,126 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     assert_eq!(reply_page.recipients().len(), 1);
     assert_eq!(reply_page.recipients()[0].recipient_id, customer_id);
     assert!(reply_page.is_complete());
+
+    let subscriptions = SubscriptionService::new(db.clone());
+    let customer = SecurityContext::new(UserRole::Customer, Some(customer_id));
+    let context = || {
+        PortContext::new(
+            tenant_id.to_string(),
+            PortActor::user(customer_id.to_string()),
+            "en",
+            "forum-mention-subscription-test",
+        )
+    };
+    let input = |level, notify_mentions, revision| UpdateForumSubscriptionInput {
+        level,
+        notify_mentions,
+        notify_replies: None,
+        notify_new_topics: None,
+        digest_mode: None,
+        expected_revision: Some(revision),
+    };
+    subscriptions
+        .update_category_subscription(
+            tenant_id,
+            category.id,
+            customer.clone(),
+            context(),
+            input(ForumSubscriptionLevel::Muted, None, 0),
+        )
+        .await
+        .expect("category mute should be stored");
+
+    assert!(
+        provider
+            .describe_event(DescribeNotificationRequest {
+                event: topic_customer_ref.clone(),
+            })
+            .await
+            .expect("muted mention description")
+            .is_none()
+    );
+    let muted_page = provider
+        .resolve_audience(ResolveNotificationAudienceRequest {
+            event: reply_customer_ref.clone(),
+            descriptor: reply_descriptor.clone(),
+            cursor: None,
+            limit: 1,
+        })
+        .await
+        .expect("stale descriptor should recheck category mute");
+    assert!(muted_page.recipients().is_empty());
+    assert!(muted_page.is_complete());
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(reply_customer_ref.clone(), customer_id)
+            .await
+            .expect("delivery should recheck category mute"),
+        None,
+    );
+
+    let tracking = subscriptions
+        .update_topic_subscription(
+            tenant_id,
+            topic.id,
+            customer.clone(),
+            context(),
+            input(ForumSubscriptionLevel::Tracking, None, 0),
+        )
+        .await
+        .expect("explicit topic preference should override category");
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(reply_customer_ref.clone(), customer_id)
+            .await
+            .expect("tracking should allow direct mentions despite disabled digest"),
+        Some(reply_customer_event.created_at.timestamp_micros()),
+    );
+
+    let disabled = subscriptions
+        .update_topic_subscription(
+            tenant_id,
+            topic.id,
+            customer.clone(),
+            context(),
+            input(ForumSubscriptionLevel::Normal, Some(false), tracking.revision),
+        )
+        .await
+        .expect("explicit mention opt-out should be stored");
+    for (event, descriptor) in [
+        (topic_customer_ref.clone(), topic_descriptor.clone()),
+        (reply_customer_ref.clone(), reply_descriptor.clone()),
+    ] {
+        let page = provider
+            .resolve_audience(ResolveNotificationAudienceRequest {
+                event: event.clone(),
+                descriptor,
+                cursor: None,
+                limit: 1,
+            })
+            .await
+            .expect("mention audience must recheck the topic opt-out");
+        assert!(page.recipients().is_empty());
+        assert!(page.is_complete());
+        assert_eq!(
+            provider
+                .visible_mention_occurred_at(event, customer_id)
+                .await
+                .expect("delivery must recheck the topic opt-out"),
+            None,
+        );
+    }
+
+    subscriptions
+        .update_topic_subscription(
+            tenant_id,
+            topic.id,
+            customer,
+            context(),
+            input(ForumSubscriptionLevel::Normal, Some(true), disabled.revision),
+        )
+        .await
+        .expect("mention opt-in should restore delivery eligibility");
 
     reply_read.store(false, Ordering::SeqCst);
     assert!(

@@ -241,6 +241,19 @@ is pending, and external authorization is not a distributed serializable snapsho
 publication and remaining moderation concurrency validation are not closed by this
 packet.
 
+## Mention subscription delivery admission — 2026-12-09
+
+**Status: in_progress (source-ready, verification pending).** The Forum provider
+now checks current topic/category mention preferences on description, audience
+resolution and final mention delivery eligibility. Explicit topic preferences
+override category preferences; absent rows use the Normal default. Muted and
+`notify_mentions = false` suppress new mentions, independently of digest mode.
+Previously materialized notifications retain their access-based open contract.
+No schema or event changes. The SQLite recipient regression covers category
+mute, topic override, explicit opt-out and opt-in alongside revoked read access.
+Execution remains maintainer-owned; these reads do not constitute a cross-owner
+serializable delivery transaction.
+
 ## Reply notification audience pagination — 2026-12-08
 
 **Status: in_progress (source-ready, verification pending).** The category subscription

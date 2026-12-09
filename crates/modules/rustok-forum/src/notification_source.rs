@@ -411,34 +411,74 @@ impl ForumNotificationSourceProvider {
         payload: &ForumUserMentionPayload,
         actor: &'static str,
     ) -> NotificationProviderResult<ForumTargetAvailability> {
-        if self.recipient_context_port.is_none() {
-            return self
-                .load_public_target(event.tenant_id, &payload.source_kind, payload.source_id)
-                .await;
-        }
-
-        let Some(viewer) = self
-            .resolve_recipient_viewer(
-                recipient_operation_context(
+        let availability = if self.recipient_context_port.is_none() {
+            self.load_public_target(event.tenant_id, &payload.source_kind, payload.source_id)
+                .await?
+        } else {
+            let Some(viewer) = self
+                .resolve_recipient_viewer(
+                    recipient_operation_context(
+                        event.tenant_id,
+                        payload.mentioned_user_id,
+                        payload.source_id,
+                        actor,
+                    ),
                     event.tenant_id,
                     payload.mentioned_user_id,
-                    payload.source_id,
-                    actor,
-                ),
+                )
+                .await?
+            else {
+                return Ok(ForumTargetAvailability::Unavailable);
+            };
+            self.load_target_for_viewer(
                 event.tenant_id,
-                payload.mentioned_user_id,
+                &payload.source_kind,
+                payload.source_id,
+                &viewer,
             )
             .await?
-        else {
-            return Ok(ForumTargetAvailability::Unavailable);
         };
-        self.load_target_for_viewer(
-            event.tenant_id,
-            &payload.source_kind,
-            payload.source_id,
-            &viewer,
-        )
-        .await
+        if let ForumTargetAvailability::Visible(target) = &availability {
+            if !self
+                .mention_subscription_allows(event.tenant_id, target, payload.mentioned_user_id)
+                .await?
+            {
+                return Ok(ForumTargetAvailability::Unavailable);
+            }
+        }
+        Ok(availability)
+    }
+
+    /// A topic override wins over the category default, as for reply delivery.
+    /// Mentions are direct notifications: a disabled reply digest does not mute them.
+    async fn mention_subscription_allows(
+        &self,
+        tenant_id: Uuid,
+        target: &ForumTargetContext,
+        recipient_id: Uuid,
+    ) -> NotificationProviderResult<bool> {
+        let topic = forum_topic_subscription::Entity::find()
+            .filter(forum_topic_subscription::Column::TenantId.eq(tenant_id))
+            .filter(forum_topic_subscription::Column::TopicId.eq(target.topic_id))
+            .filter(forum_topic_subscription::Column::UserId.eq(recipient_id))
+            .one(&self.db)
+            .await
+            .map_err(retryable_database_error)?;
+        if let Some(topic) = topic {
+            return Ok(topic.level != ForumSubscriptionLevel::Muted && topic.notify_mentions);
+        }
+
+        let category = forum_category_subscription::Entity::find()
+            .filter(forum_category_subscription::Column::TenantId.eq(tenant_id))
+            .filter(forum_category_subscription::Column::CategoryId.eq(target.category_id))
+            .filter(forum_category_subscription::Column::UserId.eq(recipient_id))
+            .one(&self.db)
+            .await
+            .map_err(retryable_database_error)?;
+        Ok(category.map_or(
+            ForumSubscriptionLevel::Normal.default_preferences().notify_mentions,
+            |category| category.level != ForumSubscriptionLevel::Muted && category.notify_mentions,
+        ))
     }
 
     async fn topic_subscription_recipient_visible(

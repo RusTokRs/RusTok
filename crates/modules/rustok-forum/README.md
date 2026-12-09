@@ -656,6 +656,10 @@ wrappers. Each one has an owner decision or a follow-up task in
   topic-level preferences suppress every candidate in a category page. The continuation
   remains available until the raw category scan is exhausted; the SQLite regression is
   authored but has not been executed.
+- Direct mention delivery honors the current recipient's explicit topic subscription, then
+  category subscription, then the Normal default. Muted or `notify_mentions = false`
+  suppresses description, audience and delivery eligibility; a disabled reply digest alone
+  does not suppress mentions. Opening an existing notification still depends on target access.
 - Reply notifications are delivered. `forum.topic.replied` is claimed by the host outbox
   intake decoder, described against the approved reply, and fanned out to topic-level
   watchers first and to the owning category's watchers second: an explicit topic-level row
