@@ -257,7 +257,6 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
                 instance_id,
                 _handle: tokio::spawn(social_graph_index_worker_loop(
                     consumer,
-                    transport,
                     poison_receipts,
                     poison_publisher_id,
                     config,
@@ -280,7 +279,6 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
 
 async fn social_graph_index_worker_loop(
     consumer: SocialGraphIndexConsumer,
-    transport: Arc<IggyTransport>,
     poison_receipts: ConsumerPoisonReceiptStore,
     poison_publisher_id: Uuid,
     config: SocialGraphIndexWorkerConfig,
@@ -293,35 +291,19 @@ async fn social_graph_index_worker_loop(
             break;
         }
 
-        let received = tokio::select! {
-            result = consumer.receive_delivery() => Some(result),
-            changed = stop_rx.changed() => {
-                if changed.is_err() || *stop_rx.borrow() {
-                    None
-                } else {
-                    continue;
-                }
-            }
-        };
-        let Some(received) = received else {
+        let Some(received) = rustok_events_module::receive_delivery_until_stop(
+            &mut stop_rx,
+            consumer.receive_delivery(),
+        )
+        .await
+        else {
             record_worker_termination("shutdown");
             tracing::info!(
                 worker = METRICS_CONSUMER,
-                "Worker stopped before next receive"
+                "Worker stopped before admitting the next broker delivery"
             );
             break;
         };
-        // The broker receive and shutdown notification may become ready
-        // simultaneously. Never admit a new projection/DLQ side effect after
-        // stop, even if select returned the delivery branch.
-        if !may_admit_next_worker_operation(&stop_rx) {
-            record_worker_termination("shutdown");
-            tracing::info!(
-                worker = METRICS_CONSUMER,
-                "Broker delivery arrived during shutdown; leaving its source offset uncommitted"
-            );
-            break;
-        }
 
         match received {
             Ok(Some(PersistentContractDelivery::Event(consumed))) => {
@@ -333,7 +315,6 @@ async fn social_graph_index_worker_loop(
             Ok(Some(PersistentContractDelivery::DecodeFailure(failure))) => {
                 if !handle_decode_failure(
                     &consumer,
-                    &transport,
                     &poison_receipts,
                     poison_publisher_id,
                     &config,
@@ -422,7 +403,6 @@ async fn handle_event_delivery(
 
 async fn handle_decode_failure(
     consumer: &SocialGraphIndexConsumer,
-    transport: &Arc<IggyTransport>,
     poison_receipts: &ConsumerPoisonReceiptStore,
     poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
@@ -433,7 +413,6 @@ async fn handle_decode_failure(
     runtime_consumer_metrics::begin_delivery(METRICS_CONSUMER, Some(failure.offset()));
     match process_decode_failure(
         consumer,
-        transport,
         poison_receipts,
         poison_publisher_id,
         config,
@@ -653,7 +632,6 @@ async fn publish_dead_lettered_result(
 
 async fn process_decode_failure(
     consumer: &SocialGraphIndexConsumer,
-    transport: &Arc<IggyTransport>,
     poison_receipts: &ConsumerPoisonReceiptStore,
     poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
@@ -775,7 +753,7 @@ async fn process_decode_failure(
                 );
             }
             Ok(ConsumerPoisonPublishClaim::Claimed) => {
-                match transport.move_to_dlq(failure.to_dlq_entry(1)).await {
+                match consumer.publish_decode_failure_to_dlq(failure).await {
                     Ok(()) => {
                         runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, "published");
                         mark_raw_poison_published(
