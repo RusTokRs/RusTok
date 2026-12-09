@@ -439,7 +439,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         .set(
             tenant_id,
             topic.id,
-            admin,
+            admin.clone(),
             SetForumTopicAudiencePolicyInput {
                 constraints: role_only(UserRole::Manager),
             },
@@ -449,7 +449,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     let stale_page = provider
         .resolve_audience(ResolveNotificationAudienceRequest {
             event: topic_customer_ref.clone(),
-            descriptor: topic_descriptor,
+            descriptor: topic_descriptor.clone(),
             cursor: None,
             limit: 1,
         })
@@ -459,11 +459,114 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     assert!(stale_page.is_complete());
     assert_eq!(
         provider
-            .visible_mention_occurred_at(topic_customer_ref, customer_id)
+            .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
             .await
             .expect("delivery must recheck the current audience"),
         None,
     );
+
+    ForumTopicAudiencePolicyService::new(db.clone())
+        .set(
+            tenant_id,
+            topic.id,
+            admin,
+            SetForumTopicAudiencePolicyInput {
+                constraints: role_only(UserRole::Customer),
+            },
+        )
+        .await
+        .expect("restore the customer's audience");
+
+    // An ordinary content revision can inherit the previous projection.
+    // The historical event remains eligible when the mention is retained.
+    append_mention_revision(&db, tenant_id, topic.id, "unmaterialized".to_string()).await;
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
+            .await
+            .expect("retained mention remains eligible"),
+        Some(topic_customer_event.created_at.timestamp_micros()),
+    );
+
+    // A materialized empty projection represents removal of all mentions.
+    append_mention_revision(&db, tenant_id, topic.id, "1".repeat(64)).await;
+    assert!(
+        provider
+            .describe_event(DescribeNotificationRequest {
+                event: topic_customer_ref.clone(),
+            })
+            .await
+            .expect("historical mention still has valid provenance")
+            .is_none()
+    );
+    let removed = provider
+        .resolve_audience(ResolveNotificationAudienceRequest {
+            event: topic_customer_ref.clone(),
+            descriptor: topic_descriptor.clone(),
+            cursor: None,
+            limit: 1,
+        })
+        .await
+        .expect("removed mention settles without delivery");
+    assert!(removed.recipients().is_empty());
+    assert!(removed.is_complete());
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
+            .await
+            .expect("removed mention delivery eligibility"),
+        None,
+    );
+
+    append_mention_revision(&db, tenant_id, topic.id, "2".repeat(64)).await;
+    let readded = seed_user_mention_event(
+        &db, tenant_id, author_id, "topic", topic.id, customer_id,
+    ).await;
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(source_event_ref(&readded), customer_id)
+            .await
+            .expect("new mention is independently eligible"),
+        Some(readded.created_at.timestamp_micros()),
+    );
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
+            .await
+            .expect("old mention must not revive after re-addition"),
+        None,
+    );
+    let old_page = provider
+        .resolve_audience(ResolveNotificationAudienceRequest {
+            event: topic_customer_ref,
+            descriptor: topic_descriptor,
+            cursor: None,
+            limit: 1,
+        })
+        .await
+        .expect("old fanout must not revive");
+    assert!(old_page.recipients().is_empty());
+    assert!(old_page.is_complete());
+}
+
+async fn append_mention_revision(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    topic_id: Uuid,
+    fingerprint: String,
+) {
+    forum_relation_revision::ActiveModel {
+        revision_id: NotSet,
+        tenant_id: Set(tenant_id),
+        target_kind: Set("topic".to_string()),
+        target_id: Set(topic_id),
+        locale: Set("en".to_string()),
+        projection_fingerprint: Set(fingerprint),
+        created_at: Set(Utc::now().into()),
+    }
+    .insert(db)
+    .await
+    .expect("append exact topic relation revision");
 }
 
 fn role_only(role: UserRole) -> ForumAudienceConstraints {

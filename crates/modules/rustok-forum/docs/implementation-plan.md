@@ -254,6 +254,19 @@ mute, topic override, explicit opt-out and opt-in alongside revoked read access.
 Execution remains maintainer-owned; these reads do not constitute a cross-owner
 serializable delivery transaction.
 
+## Current mention relation admission — 2026-12-09
+
+**Status: in_progress (source-ready, verification pending).** The immutable
+event revision proves historical mention provenance, but is not current
+delivery authority. Description, fanout and final delivery eligibility now
+require the exact source locale to exist and continuous recipient membership
+in every subsequent relation revision. Removal followed by re-addition never
+reactivates an older event. The query reuses the existing indexed stream and
+mention primary key, with no new persistence or event contract. The SQLite
+recipient regression covers inherited, removed and re-added relations.
+Cross-owner delivery admission remains non-serializable; tests and query-plan
+verification are maintainer-owned and were not executed here.
+
 ## Reply notification audience pagination — 2026-12-08
 
 **Status: in_progress (source-ready, verification pending).** The category subscription

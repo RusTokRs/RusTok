@@ -664,7 +664,12 @@ wrappers. Each one has an owner decision or a follow-up task in
 - Direct mention delivery honors the current recipient's explicit topic subscription, then
   category subscription, then the Normal default. Muted or `notify_mentions = false`
   suppresses description, audience and delivery eligibility; a disabled reply digest alone
-  does not suppress mentions. Opening an existing notification still depends on target access.
+  does not suppress mentions. Historical relation provenance alone is not delivery
+  eligibility: the exact source locale must still exist and the recipient must
+  remain present throughout the later relation revisions. Removal settles the
+  old event without delivery; re-adding the recipient creates a new eligible
+  event rather than reviving the old one. Opening an existing notification
+  still depends on target access.
 - Reply notifications are delivered. `forum.topic.replied` is claimed by the host outbox
   intake decoder, described against the approved reply, and fanned out to topic-level
   watchers first and to the owning category's watchers second: an explicit topic-level row

@@ -411,6 +411,9 @@ impl ForumNotificationSourceProvider {
         payload: &ForumUserMentionPayload,
         actor: &'static str,
     ) -> NotificationProviderResult<ForumTargetAvailability> {
+        if !self.mention_remains_current(event.tenant_id, payload).await? {
+            return Ok(ForumTargetAvailability::Unavailable);
+        }
         let availability = if self.recipient_context_port.is_none() {
             self.load_public_target(event.tenant_id, &payload.source_kind, payload.source_id)
                 .await?
@@ -744,6 +747,73 @@ impl ForumNotificationSourceProvider {
             .filter(forum_user_mention::Column::SourceRevisionId.eq(payload.source_revision_id))
             .filter(forum_user_mention::Column::MentionedUserId.eq(payload.mentioned_user_id))
             .one(&self.db)
+            .await
+            .map(|row| row.is_some())
+            .map_err(retryable_database_error)
+    }
+
+    /// A historical relation proves the event happened, not that it is still
+    /// eligible for delivery. Every later projection in this exact locale
+    /// must retain the recipient. Removal followed by re-addition starts a
+    /// new mention event; it must not resurrect the earlier delivery.
+    async fn mention_remains_current(
+        &self,
+        tenant_id: Uuid,
+        payload: &ForumUserMentionPayload,
+    ) -> NotificationProviderResult<bool> {
+        let (table, target_column) = match payload.source_kind.as_str() {
+            "topic" => ("forum_topic_translations", "topic_id"),
+            "reply" => ("forum_reply_bodies", "reply_id"),
+            _ => return Err(NotificationProviderError::InvalidEvent),
+        };
+        let backend = self.db.get_database_backend();
+        let [tenant, kind, source, locale, revision, recipient] = match backend {
+            DatabaseBackend::Postgres => ["$1", "$2", "$3", "$4", "$5", "$6"],
+            DatabaseBackend::Sqlite => ["?1", "?2", "?3", "?4", "?5", "?6"],
+            _ => return Err(NotificationProviderError::InvalidEvent),
+        };
+        // One database statement observes locale presence and the continuous
+        // relation stream together. The existing stream index and mention
+        // primary key support the range and the exact anti-join respectively.
+        let statement = Statement::from_sql_and_values(
+            backend,
+            format!(
+                r#"SELECT 1 AS eligible
+                   WHERE EXISTS (
+                       SELECT 1 FROM {table}
+                       WHERE tenant_id = {tenant}
+                         AND {target_column} = {source}
+                         AND locale = {locale}
+                   )
+                   AND NOT EXISTS (
+                       SELECT 1 FROM forum_relation_revisions AS revision
+                       WHERE revision.tenant_id = {tenant}
+                         AND revision.target_kind = {kind}
+                         AND revision.target_id = {source}
+                         AND revision.locale = {locale}
+                         AND revision.revision_id > {revision}
+                         AND NOT EXISTS (
+                             SELECT 1 FROM forum_user_mentions AS mention
+                             WHERE mention.tenant_id = revision.tenant_id
+                               AND mention.source_kind = revision.target_kind
+                               AND mention.source_id = revision.target_id
+                               AND mention.source_locale = revision.locale
+                               AND mention.source_revision_id = revision.revision_id
+                               AND mention.mentioned_user_id = {recipient}
+                         )
+                   )"#
+            ),
+            vec![
+                tenant_id.into(),
+                payload.source_kind.clone().into(),
+                payload.source_id.into(),
+                payload.source_locale.clone().into(),
+                payload.source_revision_id.into(),
+                payload.mentioned_user_id.into(),
+            ],
+        );
+        self.db
+            .query_one_raw(statement)
             .await
             .map(|row| row.is_some())
             .map_err(retryable_database_error)
