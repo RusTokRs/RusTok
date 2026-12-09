@@ -334,6 +334,14 @@ provider selection. Marketplace fallback lookup atomically reuses the runtime
 catalog; bootstrap configures the provider chain before publishing the adapter.
 The focused ownership and concurrent lookup regressions have not been run.
 
+The RBAC module-availability adapter likewise retains the composed module
+registry, permission ownership, database and shared revision-bound policy
+cache rather than its parent server context. Tenant availability is still
+resolved per call; missing ownership for a composed registry denies all
+permissions, and policy resolution failure keeps known module permissions
+dormant. A failed immutable ownership catalog requires a fresh composition.
+The focused ownership and fail-closed regressions are authored but unrun.
+
 Manifest validation runs before configuring Product and Profile Media
 deployment providers, publishing application service identities, or opening
 storage. Standalone runtime and full router bootstrap execute the same
