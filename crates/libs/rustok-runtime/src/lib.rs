@@ -24,6 +24,8 @@ use tokio::sync::RwLock;
 mod deployment;
 mod layout;
 mod module_cache;
+mod worker_stop;
+pub use worker_stop::{may_admit_next_worker_operation, wait_for_worker_retry_or_stop};
 
 #[cfg(test)]
 mod contract_tests;

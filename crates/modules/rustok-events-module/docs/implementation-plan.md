@@ -24,7 +24,11 @@ evolves in its owning crates.
   initial Iggy stream checks, journal configuration and reverse-cutover proof
   construction. The host supplies the connector, runtime worker authority and
   consumer composition, and owns task/connector lifecycle. Events has no
-  migrations of its own. Source changes are not runtime verification.
+  migrations of its own. Iggy publisher and module delivery supervisors,
+  Outbox and owner receipt retention workers now live in Events under
+  `profile-control`. The host registers their handles, supplies the stop
+  watch and joins them before connector shutdown. Shared stop admission
+  remains in `rustok-runtime`. Source changes are not runtime verification.
 - Canonical schemas and validation remain in `rustok-events`. Outbox owns its
   transactional queue and Iggy owns its PostgreSQL logical journal.
 - Leptos and Next admin packages are present, while live transport parity and

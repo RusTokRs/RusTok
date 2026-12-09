@@ -867,7 +867,7 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
                     stop.stop().await;
                     drain_iggy_journal_publisher(ctx, worker).await;
                 }
-                return Err(error);
+                return Err(error.into());
             }
         }
     } else {

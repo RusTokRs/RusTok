@@ -45,6 +45,19 @@ separate `check_iggy_publisher_readiness` requires a bound route and never
 initializes it. Neither API starts delivery workers or owns connector
 shutdown. `iggy-publisher` exposes these checks without enabling Outbox.
 
+### Delivery worker supervision
+
+With `profile-control`, Events owns Iggy journal publisher supervision,
+per-topic module delivery (including the historical Outbox-to-Iggy route),
+Outbox retention and owner-operation receipt retention. The host supplies
+concrete configuration, decorated listeners and a stop watch, then owns
+registration, joins and connector shutdown. Existing server module paths
+re-export the same owner types. Workers use the shared `rustok-runtime`
+shutdown admission/retry functions, and topic failure tests exercise the
+same join observer as production. No transport-specific worker is enabled
+by publisher-only features. The current combined host still requires both
+backends; single-backend worker and installation composition remain open.
+
 ### Optional publisher composition
 
 Select `outbox-publisher` or `iggy-publisher` to compile the corresponding

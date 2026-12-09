@@ -30,6 +30,11 @@ pub use profile_control::{
 
 pub use module::EventsModule;
 
+#[cfg(feature = "profile-control")]
+pub mod iggy_module_delivery_worker;
+#[cfg(feature = "profile-control")]
+pub mod outbox_retention_worker;
+
 #[cfg(feature = "outbox-publisher")]
 mod observation;
 #[cfg(feature = "outbox-publisher")]
