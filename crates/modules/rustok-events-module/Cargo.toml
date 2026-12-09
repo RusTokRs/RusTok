@@ -15,7 +15,7 @@ workspace = true
 
 [features]
 outbox-publisher = ["dep:rustok-outbox-storage", "dep:rustok-runtime", "dep:sea-orm"]
-iggy-publisher = ["dep:rustok-iggy", "dep:rustok-runtime", "dep:sea-orm"]
+iggy-publisher = ["dep:rustok-events", "dep:rustok-iggy", "dep:rustok-runtime", "dep:sea-orm", "dep:tracing"]
 # Full host profile switching, including the historical cross-backend cutover.
 profile-control = ["outbox-publisher", "iggy-publisher", "dep:rustok-outbox", "dep:chrono", "dep:tracing", "dep:uuid"]
 
@@ -23,6 +23,7 @@ profile-control = ["outbox-publisher", "iggy-publisher", "dep:rustok-outbox", "d
 async-trait.workspace = true
 chrono = { workspace = true, optional = true }
 rustok-core.workspace = true
+rustok-events = { workspace = true, optional = true }
 rustok-iggy = { workspace = true, optional = true }
 rustok-outbox = { workspace = true, optional = true, features = ["iggy"] }
 rustok-outbox-storage = { workspace = true, optional = true }

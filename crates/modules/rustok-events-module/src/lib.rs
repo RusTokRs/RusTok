@@ -13,7 +13,10 @@ pub use profile::EventDeliveryProfile;
 mod journal_settings;
 pub use journal_settings::IggyJournalSettings;
 #[cfg(feature = "iggy-publisher")]
-pub use journal_settings::{iggy_journal_replication, verify_iggy_journal};
+pub use journal_settings::{
+    admit_iggy_publisher_route, check_iggy_publisher_readiness, iggy_journal_replication,
+    verify_iggy_journal,
+};
 
 #[cfg(feature = "profile-control")]
 pub mod event_delivery_settings;

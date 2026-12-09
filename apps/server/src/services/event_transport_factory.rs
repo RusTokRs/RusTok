@@ -95,20 +95,12 @@ impl EventRuntime {
         let publisher = ctx
             .shared_get::<IggyJournalPublisherConfig>()
             .ok_or_else(|| "Iggy journal is not initialized".to_string())?;
-        let [publication] = publisher.replication.publication.names() else {
-            return Err("Iggy journal publication is invalid".to_string());
-        };
-        let bound = publisher
-            .transport
-            .verify_publisher_route(publication, &publisher.broker)
-            .await
-            .map_err(|error| {
-                tracing::debug!(%error, "Iggy journal readiness check failed");
-                "Iggy journal or broker route is unavailable".to_string()
-            })?;
-        bound
-            .then_some(())
-            .ok_or_else(|| "Iggy journal has no admitted broker".to_string())
+        rustok_events_module::check_iggy_publisher_readiness(
+            &publisher.transport,
+            &publisher.replication,
+            &publisher.broker,
+        )
+        .await
     }
 }
 
@@ -201,29 +193,6 @@ async fn open_configured_iggy(
     Ok(broker)
 }
 
-async fn verify_empty_journal_stream(broker: &IggyTransport) -> rustok_core::Result<()> {
-    use rustok_iggy::producer::event_topic;
-    let topics: std::collections::BTreeSet<_> = rustok_events::event_schemas()
-        .map(|schema| event_topic(schema.event_type))
-        .collect();
-    for topic in topics {
-        broker
-            .open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic)
-            .await?
-            .shutdown()
-            .await?;
-        let boundary = broker
-            .capture_cutover_boundary(JOURNAL_MODULE_GROUP, topic)
-            .await?;
-        if boundary.offsets().values().any(Option::is_some) {
-            return Err(rustok_core::Error::Validation(
-                "First journal activation requires an empty dedicated Iggy stream".into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
 pub(crate) fn outbox_relay_config(settings: &RustokSettings) -> RelayConfig {
     let events = &settings.events;
     let retry = &events.relay_retry_policy;
@@ -314,20 +283,12 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 .artifact_event_projector(ArtifactEventDeliveryConfig::default())
                 .map_err(iggy_start_error)?;
             let broker = open_configured_iggy(ctx, &stop).await?;
-            let admission = async {
-                let bound = transport
-                    .verify_publisher_route(&journal.publication, &broker)
-                    .await?;
-                if !bound {
-                    if !settings.runtime.runs_background_workers() {
-                        return Err(rustok_core::Error::Validation(
-                            "Start the Iggy journal worker before serving traffic".into(),
-                        ));
-                    }
-                    verify_empty_journal_stream(&broker).await?;
-                }
-                Ok(())
-            }
+            let admission = rustok_events_module::admit_iggy_publisher_route(
+                &transport,
+                &journal.publication,
+                &broker,
+                settings.runtime.runs_background_workers(),
+            )
             .await;
             if let Err(error) = admission {
                 shutdown_unpublished_iggy(Some(&broker)).await;

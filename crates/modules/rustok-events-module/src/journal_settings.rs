@@ -25,7 +25,13 @@ fn default_postgres_port() -> u16 {
 #[cfg(feature = "iggy-publisher")]
 use rustok_core::{Error, Result};
 #[cfg(feature = "iggy-publisher")]
-use rustok_iggy::postgres_journal::{PostgresEventJournal, ReplicationConfig, TlsConfig};
+use rustok_iggy::{
+    IggyTransport,
+    postgres_journal::{
+        JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport, ReplicationConfig,
+        TlsConfig,
+    },
+};
 
 /// Resolve the configured PostgreSQL replication connection without exposing
 /// credentials in validation errors.
@@ -85,6 +91,77 @@ pub async fn verify_iggy_journal(
     PostgresEventJournal::new(&settings.slot)?
         .verify_initialized_checkpoint(db, &settings.publication)
         .await?;
+    Ok(())
+}
+
+/// Admit an existing journal/broker route, or allow the designated worker
+/// host to initialize an empty dedicated stream. This does not start workers
+/// or bind the journal; the host retains connector lifecycle ownership.
+#[cfg(feature = "iggy-publisher")]
+pub async fn admit_iggy_publisher_route(
+    transport: &PostgresJournalTransport,
+    publication: &str,
+    broker: &IggyTransport,
+    can_initialize: bool,
+) -> Result<()> {
+    let bound = transport
+        .verify_publisher_route(publication, broker)
+        .await?;
+    if !bound {
+        if !can_initialize {
+            return Err(rustok_core::Error::Validation(
+                "Start the Iggy journal worker before serving traffic".into(),
+            ));
+        }
+        verify_empty_journal_stream(broker).await?;
+    }
+    Ok(())
+}
+
+/// Read-only readiness of the currently admitted publisher route. A configured
+/// but unbound journal is not ready, even on a host that may initialize it.
+#[cfg(feature = "iggy-publisher")]
+pub async fn check_iggy_publisher_readiness(
+    transport: &PostgresJournalTransport,
+    replication: &ReplicationConfig,
+    broker: &IggyTransport,
+) -> std::result::Result<(), String> {
+    let [publication] = replication.publication.names() else {
+        return Err("Iggy journal publication is invalid".to_string());
+    };
+    let bound = transport
+        .verify_publisher_route(publication, broker)
+        .await
+        .map_err(|error| {
+            tracing::debug!(%error, "Iggy journal readiness check failed");
+            "Iggy journal or broker route is unavailable".to_string()
+        })?;
+    bound
+        .then_some(())
+        .ok_or_else(|| "Iggy journal has no admitted broker".to_string())
+}
+
+#[cfg(feature = "iggy-publisher")]
+async fn verify_empty_journal_stream(broker: &IggyTransport) -> rustok_core::Result<()> {
+    use rustok_iggy::producer::event_topic;
+    let topics: std::collections::BTreeSet<_> = rustok_events::event_schemas()
+        .map(|schema| event_topic(schema.event_type))
+        .collect();
+    for topic in topics {
+        broker
+            .open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic)
+            .await?
+            .shutdown()
+            .await?;
+        let boundary = broker
+            .capture_cutover_boundary(JOURNAL_MODULE_GROUP, topic)
+            .await?;
+        if boundary.offsets().values().any(Option::is_some) {
+            return Err(rustok_core::Error::Validation(
+                "First journal activation requires an empty dedicated Iggy stream".into(),
+            ));
+        }
+    }
     Ok(())
 }
 

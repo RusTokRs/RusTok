@@ -20,8 +20,11 @@ evolves in its owning crates.
   deployment-wide profile and publisher resolver; the host composes and
   supervises the admitted implementation. Outbox and Iggy are alternatives
   behind Events, not independent event entry points.
-- The adapter intentionally owns no migrations and delegates concrete runtime
-  readiness to the server event runtime.
+- Events owns publisher route admission and readiness verification, including
+  initial Iggy stream checks, journal configuration and reverse-cutover proof
+  construction. The host supplies the connector, runtime worker authority and
+  consumer composition, and owns task/connector lifecycle. Events has no
+  migrations of its own. Source changes are not runtime verification.
 - Canonical schemas and validation remain in `rustok-events`. Outbox owns its
   transactional queue and Iggy owns its PostgreSQL logical journal.
 - Leptos and Next admin packages are present, while live transport parity and

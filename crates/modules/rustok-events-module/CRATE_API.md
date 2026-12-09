@@ -36,6 +36,15 @@ unchanged. This feature intentionally includes both delivery implementations
 for cross-backend cutover; independent publisher features do not enable it.
 The server model path re-exports the owner entity for existing callers.
 
+### Iggy publisher route admission
+
+`admit_iggy_publisher_route` validates the exact configured journal/broker
+route. Only a designated worker host may admit an unbound route, and only
+with an empty dedicated stream across all canonical event topics. The
+separate `check_iggy_publisher_readiness` requires a bound route and never
+initializes it. Neither API starts delivery workers or owns connector
+shutdown. `iggy-publisher` exposes these checks without enabling Outbox.
+
 ### Optional publisher composition
 
 Select `outbox-publisher` or `iggy-publisher` to compile the corresponding

@@ -16113,6 +16113,7 @@ dependencies = [
  "async-trait",
  "chrono",
  "rustok-core",
+ "rustok-events",
  "rustok-iggy",
  "rustok-outbox",
  "rustok-outbox-storage",
