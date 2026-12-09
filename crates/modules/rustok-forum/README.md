@@ -211,6 +211,12 @@ Storefront unread composition retains the same sibling-only admissions through
 aggregate hydration, including its legacy contextless route. Sparse unread scans
 retain the selected admissions across candidate batches and recheck both the
 returned sequence and the unread lookahead, rejecting duplicate selected IDs.
+Topic move, merge and reply-range move share category-before-topic counter
+scope acquisition before owner row locks. Moving a selected accepted solution
+removes its exact source relation before reply ownership changes, then restores
+the same reply, marking actor and timestamp on the target in one transaction.
+This avoids PostgreSQL's composite foreign-key cascade followed by a duplicate
+solution insert; SQLite follows the same explicit transfer path.
 Regressions are authored, not executed.
 
 See the canonical settings contract in

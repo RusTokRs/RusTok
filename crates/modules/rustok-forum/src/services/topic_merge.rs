@@ -23,6 +23,7 @@ use crate::error::{ForumError, ForumResult};
 use crate::state_machine::{ReplyStatus, TopicStatus};
 
 use super::category_audience::lock_category_tree_in_tx;
+use super::counter_lock::lock_counter_scopes_in_tx;
 use super::category_lifecycle::ensure_category_tree_target_is_active_in_tx;
 use super::category_owner::CategoryService;
 use super::projection_invalidation::{
@@ -213,15 +214,11 @@ impl ForumTopicMergeService {
         lock_category_tree_in_tx(&txn, tenant_id).await?;
         let preliminary_source = find_topic_in_tx(&txn, tenant_id, input.source_topic_id).await?;
         let preliminary_target = find_topic_in_tx(&txn, tenant_id, target_topic_id).await?;
-        lock_merge_counter_scopes_in_tx(
+        lock_counter_scopes_in_tx(
             &txn,
             tenant_id,
-            &[
-                preliminary_source.category_id,
-                preliminary_target.category_id,
-            ],
-            input.source_topic_id,
-            target_topic_id,
+            &[preliminary_source.category_id, preliminary_target.category_id],
+            &[input.source_topic_id, target_topic_id],
         )
         .await?;
         lock_topics_in_tx(&txn, tenant_id, input.source_topic_id, target_topic_id).await?;
@@ -692,47 +689,6 @@ pub(super) async fn lock_topic_merge_tenant_in_tx(
             ))
             .await?;
         }
-        backend => {
-            return Err(ForumError::Validation(format!(
-                "Forum topic merge does not support database backend {backend:?}"
-            )));
-        }
-    }
-    Ok(())
-}
-
-async fn lock_merge_counter_scopes_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    category_ids: &[Uuid],
-    source_topic_id: Uuid,
-    target_topic_id: Uuid,
-) -> ForumResult<()> {
-    match txn.get_database_backend() {
-        DatabaseBackend::Postgres => {
-            let mut categories = category_ids.to_vec();
-            categories.sort();
-            categories.dedup();
-            let mut topic_ids = [source_topic_id, target_topic_id];
-            topic_ids.sort();
-            let mut scopes = categories
-                .into_iter()
-                .map(|category_id| format!("forum:category:{tenant_id}:{category_id}"))
-                .collect::<Vec<_>>();
-            scopes.extend([
-                format!("forum:topic:{tenant_id}:{}", topic_ids[0]),
-                format!("forum:topic:{tenant_id}:{}", topic_ids[1]),
-            ]);
-            for scope in scopes {
-                txn.execute_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Postgres,
-                    "SELECT forum_counter_lock($1)",
-                    vec![scope.into()],
-                ))
-                .await?;
-            }
-        }
-        DatabaseBackend::Sqlite => {}
         backend => {
             return Err(ForumError::Validation(format!(
                 "Forum topic merge does not support database backend {backend:?}"

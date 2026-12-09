@@ -19,6 +19,7 @@ mod category_search_scope;
 mod category_topic_create_audience;
 mod category_visibility;
 mod content_limits;
+mod counter_lock;
 mod counter_reconciliation;
 mod edit_window;
 mod engagement_mode;
