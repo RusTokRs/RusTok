@@ -99,12 +99,15 @@ from a missing ID; unavailable explicit selections and policy targets continue
 through the original resolution order. Inactive candidates are not hydrated
 unless the read explicitly includes them.
 
-Target creation, editing and deletion share the tenant lifecycle transaction
-with channel deletion. PostgreSQL takes the tenant advisory lock, then locks
+Target and binding mutations share the tenant lifecycle transaction with
+channel deletion. PostgreSQL takes the tenant advisory lock, then locks
 the parent and the edited target before changing the primary pointer. SQLite
 reserves the writer before the first transaction read. If channel deletion wins,
 a queued target write reports the missing channel; a duplicate web-host claim
-rolls back any primary demotion.
+rolls back any primary demotion. A new or updated OAuth binding requires an
+active app in the channel's tenant. The owner checks that FK parent inside
+the write transaction, so an unavailable, inactive or foreign app is treated
+as not found. Unbinding remains available even after app deactivation.
 
 ## Interactions
 

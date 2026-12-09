@@ -26,7 +26,8 @@
 use std::{env, error::Error, time::Duration};
 
 use rustok_channel::{
-    ChannelError, ChannelResolutionRuleDefinition, ChannelService, CreateChannelInput,
+    BindChannelModuleInput, BindChannelOauthAppInput, ChannelError,
+    ChannelResolutionRuleDefinition, ChannelService, CreateChannelInput,
     CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
     CreateChannelTargetInput, ReorderChannelResolutionRulesInput, ResolutionAction,
     ResolutionPredicate, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
@@ -63,7 +64,9 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         verify_manual_default_order(&db, false).await?;
         verify_manual_default_order(&db, true).await?;
         verify_primary_target_write_order(&db).await?;
-        verify_target_write_after_parent_delete(&db).await?;
+        verify_child_write_after_parent_delete(&db, false).await?;
+        verify_child_write_after_parent_delete(&db, true).await?;
+        verify_oauth_bind_rechecks_app_after_deactivation(&db).await?;
         verify_policy_rule_write_order(&db).await?;
         verify_policy_activation_locks_before_generation(&db, false).await?;
         verify_policy_activation_locks_before_generation(&db, true).await?;
@@ -370,9 +373,21 @@ async fn verify_primary_target_write_order(db: &DatabaseConnection) -> TestResul
     Ok(())
 }
 
-async fn verify_target_write_after_parent_delete(db: &DatabaseConnection) -> TestResult {
+async fn verify_child_write_after_parent_delete(
+    db: &DatabaseConnection,
+    bind_module: bool,
+) -> TestResult {
     let tenant = Uuid::new_v4();
-    seed_tenant(db, tenant, "target-after-delete").await?;
+    seed_tenant(
+        db,
+        tenant,
+        if bind_module {
+            "module-after-delete"
+        } else {
+            "target-after-delete"
+        },
+    )
+    .await?;
     let service = ChannelService::new(db.clone());
     service.ensure_initial_default_channel(tenant).await?;
     let channel_id = service
@@ -396,14 +411,79 @@ async fn verify_target_write_after_parent_delete(db: &DatabaseConnection) -> Tes
     let delete = tokio::spawn(async move { deleter.delete_channel(tenant, channel_id).await });
     let deleter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
     let add = tokio::spawn(async move {
-        service
-            .add_target(channel_id, web_target("deleted.example.test", true))
-            .await
+        if bind_module {
+            service
+                .bind_module(
+                    channel_id,
+                    BindChannelModuleInput {
+                        module_slug: "blog".into(),
+                        is_enabled: true,
+                        settings: None,
+                    },
+                )
+                .await
+                .map(|_| ())
+        } else {
+            service
+                .add_target(channel_id, web_target("deleted.example.test", true))
+                .await
+                .map(|_| ())
+        }
     });
     wait_for_blocked_backend(db, deleter_pid, Some("advisory")).await?;
     gate.commit().await?;
     delete.await??;
     assert!(matches!(add.await?, Err(ChannelError::NotFound(id)) if id == channel_id));
+    Ok(())
+}
+
+async fn verify_oauth_bind_rechecks_app_after_deactivation(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "oauth-after-deactivation").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+    let app_id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO oauth_apps (id, tenant_id, name, slug) VALUES ($1, $2, 'App', 'app')",
+        [app_id.into(), tenant.into()],
+    ))
+    .await?;
+
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE oauth_apps SET is_active = FALSE WHERE id = $1 RETURNING pg_backend_pid() AS pid",
+        [app_id.into()],
+    )).await?.ok_or("missing OAuth app")?.try_get("", "pid")?;
+    let binder = service.clone();
+    let bind = tokio::spawn(async move {
+        binder
+            .bind_oauth_app(
+                channel_id,
+                BindChannelOauthAppInput {
+                    oauth_app_id: app_id,
+                    role: None,
+                },
+            )
+            .await
+    });
+    wait_for_blocked_backend(db, gate_pid, None).await?;
+    gate.commit().await?;
+    assert!(matches!(bind.await?, Err(ChannelError::NotFound(id)) if id == app_id));
+    assert!(
+        service
+            .get_channel_detail(channel_id)
+            .await?
+            .oauth_apps
+            .is_empty()
+    );
     Ok(())
 }
 

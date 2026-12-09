@@ -271,9 +271,9 @@ requireText(service, "clear_primary_target(&txn, channel_id, None, now)", "add_t
 requireText(service, "clear_primary_target(&txn, channel_id, Some(target_id), now)", "update_target demotes the previous primary");
 requireText(lifecycleTransaction, "self.begin_write_tx()", "lifecycle admission uses the shared writer transaction");
 requireText(functionBody(service, "pub(crate) async fn begin_write_tx("), "SqliteTransactionMode::Immediate", "SQLite reserves the writer before transaction reads");
-const beginTargetWrite = functionBody(service, "async fn begin_target_write(");
+const beginChannelChildWrite = functionBody(service, "async fn begin_channel_child_write(");
 requireOrder(
-  beginTargetWrite, "self.begin_lifecycle_tx(tenant_id)", "Self::load_channel_for_write",
+  beginChannelChildWrite, "self.begin_lifecycle_tx(tenant_id)", "Self::load_channel_for_write",
   "target writes share lifecycle admission and revalidate the parent under lock",
 );
 for (const [name, firstAction] of [
@@ -282,7 +282,7 @@ for (const [name, firstAction] of [
   ["delete_target", "Self::load_target_for_write"],
 ]) {
   requireOrder(
-    functionBody(service, `pub async fn ${name}(`), "self.begin_target_write(channel_id)", firstAction,
+    functionBody(service, `pub async fn ${name}(`), "self.begin_channel_child_write(channel_id)", firstAction,
     `${name} admits the parent before touching targets`,
   );
 }
@@ -360,14 +360,26 @@ for (const [name, signature, readBack] of [
   ["bind_oauth_app", "pub async fn bind_oauth_app(", "Column::OauthAppId.eq(input.oauth_app_id))\n            .one(&txn)"],
 ]) {
   const body = functionBody(service, signature);
-  if (!body.includes("let txn = self.db.begin().await?;"))
-    problems.push(`${name} must run the upsert inside a transaction`);
+  requireOrder(body, "self.begin_channel_child_write(channel_id)", "exec_without_returning(&txn)",
+    `${name} rechecks its channel before the binding upsert`);
   if (!body.includes("exec_without_returning(&txn)"))
     problems.push(`${name} must upsert through the transaction`);
   if (!body.includes(readBack))
     problems.push(`${name} must read the row back from the same transaction`);
   if (!body.includes("txn.commit().await?;"))
     problems.push(`${name} must commit the transaction`);
+}
+
+const oauthBind = functionBody(service, "pub async fn bind_oauth_app(");
+const oauthAppLock = functionBody(service, "async fn lock_active_oauth_app(");
+requireOrder(oauthBind, "Self::lock_active_oauth_app", "exec_without_returning(&txn)",
+  "OAuth binding locks the admitted app before the binding upsert");
+requireText(oauthAppLock, "id = $1 AND tenant_id = $2 AND is_active = TRUE", "OAuth app admission is active and tenant-scoped");
+requireText(oauthAppLock, "FOR SHARE", "OAuth app admission blocks concurrent deactivation");
+for (const name of ["remove_module_binding", "revoke_oauth_app_binding"]) {
+  const body = functionBody(service, `pub async fn ${name}(`);
+  requireOrder(body, "self.begin_channel_child_write(channel_id)", "Self::lock_channel_child_selection", `${name} rechecks the channel and locks the response row`);
+  requireOrder(body, ".exec(&txn)", "txn.commit()", `${name} deletes through the transaction that observed the row`);
 }
 
 // ---------------------------------------------------------------------------
@@ -484,7 +496,10 @@ requireText(postgresTest, "verify_policy_activation_locks_before_generation(&db,
 requireText(postgresTest, "verify_policy_rename_takes_generation_before_translation_clock(&db)", "postgres suite covers the policy rename journal lock order");
 requireText(postgresTest, "verify_policy_rule_write_order(&db).await?", "postgres suite exercises concurrent rule patches and reorder racing a channel cascade");
 requireText(postgresTest, "verify_primary_target_write_order(&db).await?", "postgres suite exercises target promotion racing another edit");
-requireText(postgresTest, "verify_target_write_after_parent_delete(&db).await?", "postgres suite exercises target admission after a cascading delete");
+requireText(postgresTest, "verify_child_write_after_parent_delete(&db, false)", "postgres suite exercises target admission after a cascading delete");
+requireText(postgresTest, "verify_child_write_after_parent_delete(&db, true)", "postgres suite exercises module binding admission after a cascading delete");
+requireText(postgresTest, "verify_oauth_bind_rechecks_app_after_deactivation(&db)", "postgres suite exercises OAuth binding admission after app deactivation");
+requireText(service, "async fn oauth_binding_requires_an_active_app_of_the_same_tenant(", "SQLite owner test covers OAuth binding admission and role bounds");
 requireText(
   postgresTest,
   "channel_targets.tenant_id must be NOT NULL",

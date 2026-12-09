@@ -458,7 +458,6 @@ async fn bind_oauth_app(
 
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
-    ensure_oauth_app_belongs_to_tenant(&ctx, tenant.id, input.oauth_app_id).await?;
 
     let service = ChannelService::new(ctx.db_clone());
     let binding = service

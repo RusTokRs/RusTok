@@ -96,9 +96,14 @@ evidence before it can be called verified:
   the tenant-scoped state after the rollback (excluding the row being edited),
   because SQLite names columns while
   PostgreSQL names the index in its unique-violation message.
-- **Bind upserts and their read-back are one transaction.** `bind_module` and
-  `bind_oauth_app` read the row they just upserted through the same transaction,
-  so a concurrent unbind cannot turn a successful bind into a `500`.
+- **Binding writes recheck the channel under lifecycle admission.** Bind and
+  unbind serialize with channel deletion; removals lock the row used in the
+  response. Both upserts keep their read-back inside the write transaction.
+  OAuth binding also stabilizes the existing Auth FK parent and admits only
+  an active app in the channel's tenant. This is a persistence relationship
+  check, not an OAuth app or token lifecycle; the transaction-aware Auth port
+  remains follow-up work. PostgreSQL scenarios cover bind after a cascade and
+  deactivation racing a bind; the SQLite owner test covers scope and role bounds.
 - **A foreign identifier answers `404` everywhere.** The controller's OAuth-app
   guard now matches the channel and policy-set guards: a `400` for "belongs to
   another tenant" told the caller that the app exists elsewhere.

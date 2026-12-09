@@ -1132,7 +1132,6 @@ pub(super) async fn channel_bind_oauth_app_native(
         let oauth_app_uuid = parse_uuid(&payload.oauth_app_id, "oauth_app_id")?;
         let service = ChannelService::new(db.clone());
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
-        ensure_oauth_app_belongs_to_tenant(&db, tenant.id, oauth_app_uuid).await?;
 
         let binding = service
             .bind_oauth_app(
