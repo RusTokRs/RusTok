@@ -341,6 +341,10 @@ resolved per call; missing ownership for a composed registry denies all
 permissions, and policy resolution failure keeps known module permissions
 dormant. A failed immutable ownership catalog requires a fresh composition.
 The focused ownership and fail-closed regressions are authored but unrun.
+The Forum notification-recipient adapter uses the same composed registry,
+permission ownership and revision-bound policy cache without owning the
+server context. It requires ownership resolution at composition and does
+not treat a missing registry as unrestricted recipient permissions.
 
 Manifest validation runs before configuring Product and Profile Media
 deployment providers, publishing application service identities, or opening

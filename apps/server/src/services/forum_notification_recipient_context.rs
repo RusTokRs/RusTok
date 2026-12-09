@@ -1,15 +1,16 @@
-use std::sync::Arc;
+use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use rustok_api::{Permission, PortActor, PortActorKind, PortCallPolicy, PortContext, PortError};
-use rustok_core::{UserRole, UserStatus};
+use rustok_core::{ModuleRegistry, UserRole, UserStatus};
 use rustok_forum::{
     ForumNotificationRecipientContextPort, ForumNotificationRecipientContextRequest,
     SharedForumNotificationRecipientContextPort,
 };
-use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
 use crate::models::_entities::users;
+use crate::services::rbac_module_availability::{permission_ownership, resolve_permission_availability};
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
@@ -23,18 +24,25 @@ const RECIPIENT_DEPENDENCY_CODE: &str =
 /// only one validated, tenant-bound `PortContext` snapshot.
 #[derive(Clone)]
 pub(crate) struct ServerForumNotificationRecipientContextPort {
-    runtime_ctx: ServerRuntimeContext,
+    db: DatabaseConnection,
+    registry: ModuleRegistry,
+    policy_cache: rustok_modules::ModuleEffectivePolicyCache,
+    permission_owners: Arc<BTreeMap<String, String>>,
 }
 
 impl ServerForumNotificationRecipientContextPort {
-    pub(crate) fn new(runtime_ctx: ServerRuntimeContext) -> Self {
-        Self { runtime_ctx }
-    }
-
     pub(crate) fn shared(
-        runtime_ctx: ServerRuntimeContext,
-    ) -> SharedForumNotificationRecipientContextPort {
-        Arc::new(Self::new(runtime_ctx))
+        runtime_ctx: &ServerRuntimeContext,
+        registry: &ModuleRegistry,
+    ) -> crate::error::Result<SharedForumNotificationRecipientContextPort> {
+        // The extension registry owns this adapter. Use the actual composed
+        // registry even before it is published into the server context.
+        Ok(Arc::new(Self {
+            db: runtime_ctx.db_clone(),
+            registry: registry.clone(),
+            policy_cache: runtime_ctx.effective_policy_cache(),
+            permission_owners: permission_ownership(runtime_ctx, registry)?,
+        }))
     }
 }
 
@@ -47,7 +55,7 @@ impl ForumNotificationRecipientContextPort for ServerForumNotificationRecipientC
     ) -> Result<PortContext, PortError> {
         validate_request(&caller_context, &request)?;
 
-        let db = self.runtime_ctx.db();
+        let db = &self.db;
         let active_recipient = users::Entity::find()
             .filter(users::Column::TenantId.eq(request.tenant_id))
             .filter(users::Column::Id.eq(request.recipient_id))
@@ -66,8 +74,11 @@ impl ForumNotificationRecipientContextPort for ServerForumNotificationRecipientC
         )
         .await
         .map_err(|_| dependency_unavailable())?;
-        let availability = crate::services::rbac_module_availability::permission_availability_for(
-            &self.runtime_ctx,
+        let availability = resolve_permission_availability(
+            db,
+            &self.registry,
+            &self.policy_cache,
+            &self.permission_owners,
             request.tenant_id,
         )
         .await
@@ -80,7 +91,7 @@ impl ForumNotificationRecipientContextPort for ServerForumNotificationRecipientC
             );
             dependency_unavailable()
         })?;
-        let permissions = filter_active_permissions(permissions, availability);
+        let permissions = filter_active_permissions(permissions, Some(availability));
         let role =
             RbacService::get_user_role_authoritative(db, &request.tenant_id, &request.recipient_id)
                 .await
@@ -197,6 +208,26 @@ mod tests {
         .with_causation_id("source-event")
         .with_traceparent("00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01")
         .with_deadline(Duration::from_secs(3))
+    }
+
+    #[test]
+    fn published_recipient_provider_does_not_keep_runtime_alive() {
+        let runtime = ServerRuntimeContext::new(
+            DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let marker = Arc::new(());
+        let weak = Arc::downgrade(&marker);
+        runtime.shared_insert(marker);
+        let registry = ModuleRegistry::new();
+        let provider = ServerForumNotificationRecipientContextPort::shared(&runtime, &registry)
+            .expect("compose recipient provider");
+        let mut extensions = rustok_core::ModuleRuntimeExtensions::default();
+        extensions.insert(provider);
+        runtime.shared_insert(Arc::new(extensions));
+
+        drop(runtime);
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]

@@ -942,8 +942,9 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     #[cfg(feature = "mod-forum")]
     {
         let recipient_context = crate::services::forum_notification_recipient_context::ServerForumNotificationRecipientContextPort::shared(
-            runtime_ctx.clone(),
-        );
+            &runtime_ctx,
+            registry,
+        )?;
         extensions.insert(recipient_context);
     }
 
