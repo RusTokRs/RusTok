@@ -70,6 +70,7 @@ Key responsibilities:
 
 - `BuildCandidateReleaseInput` is created from a validated durable build and
   exposes the binding, exact manifest bytes, and raw-byte SHA-256 read-only.
+  It also retains the exact execution plan covered by the candidate request hash.
 - `publish_native_candidate_overlay` writes one deterministic data-only source
   object with the manifest and its binding to the supplied platform code
   digest. The code archive is not read or approved by this operation.

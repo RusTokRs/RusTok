@@ -509,7 +509,11 @@ wrappers. Each one has an owner decision or a follow-up task in
   to Normal; it decides absence under the category-tree and topic subscription
   writer scopes, so a concurrent auto-subscribe is not missed and a merged-away
   source row is not recreated. SQLite takes its writer lock without inserting
-  a scope row for a missing topic. GraphQL category set/clear and topic
+  a scope row for a missing topic. Migration 50 admits only the exact
+  same-row Normal reset on an archived subscription; inserts, identity
+  changes and other archived preference mutations remain forbidden.
+  Explicit Normal survives topic restore and later automatic subscription.
+  GraphQL category set/clear and topic
   set, and REST category set/clear, pre-read their owner-authorized response
   before writing and overlay the resulting `isSubscribed` / `is_subscribed` flag.
 - Widget previews (`forum.topic_list`, `forum.topic_detail`, `forum.reply_stream`)
@@ -672,6 +676,12 @@ wrappers. Each one has an owner decision or a follow-up task in
   topic-level preferences suppress every candidate in a category page. The continuation
   remains available until the raw category scan is exhausted; the SQLite regression is
   authored but has not been executed.
+- Subscription fanout rechecks current source placement and the selected delivery
+  preference after asynchronous recipient authorization, in one database
+  statement. A category-stage reply candidate cannot bypass a newly inserted
+  topic override, and a moved reply cannot use a stale parent subscription.
+  Raw cursor progress remains unchanged. This is a final Forum fanout check,
+  not a cross-owner delivery reservation.
 - Direct mention delivery honors the current recipient's explicit topic subscription, then
   category subscription, then the Normal default. Muted or `notify_mentions = false`
   suppresses description, audience and delivery eligibility; a disabled reply digest alone
@@ -1081,3 +1091,5 @@ new reply identities, copy the current localized relation projection without
 notifications, and retain original quote targets and historical source revisions.
 Split and merge retain reply identities and their quote history. This is initial-schema work: no
 deployed project database exists, and no historical data backfill is performed.
+
+Final in-app candidate admission revalidates the exact Forum event and current recipient eligibility. Removed mentions and disabled effective subscriptions suppress queued candidates even if the target remains readable. Opening an existing inbox item is a separate access decision. Cross-owner atomicity after source admission is not claimed.

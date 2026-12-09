@@ -1,7 +1,4 @@
-use std::{
-    future::Future,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use thiserror::Error;
 use uuid::Uuid;
@@ -75,8 +72,8 @@ pub(crate) enum ProductStorefrontIndexPageScopeDecision {
 
 #[derive(Debug, Error)]
 pub(crate) enum ProductStorefrontIndexShadowProjectionError {
-    #[error("Product Storefront shadow schema-read capability is unavailable")]
-    SchemaReadPortUnavailable,
+    #[error("Product Storefront shadow attribute-filter capability is unavailable")]
+    AttributeFilterReadPortUnavailable,
     #[error("Product Storefront shadow category-read capability is unavailable")]
     CategoryReadPortUnavailable,
     #[error("Product Storefront shadow request tenant identity is invalid")]
@@ -400,12 +397,9 @@ impl ProductStorefrontIndexShadowExecutor {
                 .require_read_semantics()
                 .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?;
             Some(
-                resolve_owner_predicate_before(
-                    predicate_deadline,
-                    port.resolve_storefront_category_subtree(scoped, root),
-                )
-                .await
-                .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?,
+                port.resolve_storefront_category_subtree(scoped, root)
+                    .await
+                    .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?,
             )
         } else {
             None
@@ -413,26 +407,21 @@ impl ProductStorefrontIndexShadowExecutor {
         let resolved = if query.attribute_filters.is_empty() {
             Vec::new()
         } else {
-            let schema_read = self
-                .product
-                .schema_read_port()
-                .ok_or(ProductStorefrontIndexShadowProjectionError::SchemaReadPortUnavailable)?;
-            let scoped = owner_context();
+            let mut scoped = owner_context();
+            scoped.channel = public_channel_slug.clone();
             scoped
                 .require_read_semantics()
                 .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?;
-            resolve_owner_predicate_before(
-                predicate_deadline,
-                schema_read.resolve_storefront_attribute_filters(
-                    scoped,
-                    ProductStorefrontAttributeFilterResolutionRequest {
-                        fallback_locale: fallback_locale.clone(),
-                        filters: query.attribute_filters.clone(),
-                    },
-                ),
-            )
-            .await
-            .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?
+            let request = ProductStorefrontAttributeFilterResolutionRequest {
+                fallback_locale: fallback_locale.clone(),
+                filters: query.attribute_filters.clone(),
+            };
+            let port = self.product.storefront_attribute_filter_read_port().ok_or(
+                ProductStorefrontIndexShadowProjectionError::AttributeFilterReadPortUnavailable,
+            )?;
+            port.resolve_storefront_attribute_filters(scoped, request)
+                .await
+                .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?
         };
         let index_query = build_product_storefront_index_shadow_query(
             tenant_id,
@@ -457,23 +446,6 @@ impl ProductStorefrontIndexShadowExecutor {
             None => self.index.execute_localized_query(index_query).await,
         };
         page.map_err(ProductStorefrontIndexShadowProjectionError::Index)
-    }
-}
-
-async fn resolve_owner_predicate_before<T>(
-    deadline: Option<Instant>,
-    call: impl Future<Output = Result<T, PortError>>,
-) -> Result<T, PortError> {
-    match deadline {
-        Some(deadline) => tokio::time::timeout_at(deadline.into(), call)
-            .await
-            .map_err(|_| {
-                PortError::timeout(
-                    "product.storefront_index_predicate_deadline",
-                    "Product did not resolve the Storefront predicate before the Index deadline",
-                )
-            })?,
-        None => call.await,
     }
 }
 

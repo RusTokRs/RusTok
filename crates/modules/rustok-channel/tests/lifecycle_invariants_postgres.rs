@@ -27,8 +27,8 @@ use std::{env, error::Error, time::Duration};
 
 use rustok_channel::{
     BindChannelModuleInput, BindChannelOauthAppInput, ChannelError, ChannelResolutionOrigin,
-    ChannelResolutionRuleDefinition, ChannelResolver, ChannelService, CreateChannelInput,
-    CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
+    ChannelResolutionRuleDefinition, ChannelResolver, ChannelRuleFieldEdit, ChannelService,
+    CreateChannelInput, CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
     CreateChannelTargetInput, ReorderChannelResolutionRulesInput, RequestFacts, ResolutionAction,
     ResolutionPredicate, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
 };
@@ -578,6 +578,17 @@ async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
         ],
     );
 
+    let stale = service
+        .update_resolution_rule(
+            set_id,
+            kept_rule,
+            patch_rule(Some("stale.example.test"), None),
+        )
+        .await
+        .unwrap_err();
+    assert!(stale.is_stale_rule_field());
+    assert!(stale.to_string().contains("host_equals"));
+
     // A channel deletion cascades to its rules. Reorder must validate its
     // submitted permutation after that deletion, without updating survivors.
     let gate = db.begin().await?;
@@ -599,7 +610,8 @@ async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
             .reorder_resolution_rules(
                 set_id,
                 ReorderChannelResolutionRulesInput {
-                    rule_ids: vec![kept_rule, dropped_rule],
+                    expected_rule_ids: vec![kept_rule, dropped_rule],
+                    rule_ids: vec![dropped_rule, kept_rule],
                 },
             )
             .await
@@ -607,10 +619,7 @@ async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
     wait_for_blocked_backend(db, deleter_pid, Some("advisory")).await?;
     gate.commit().await?;
     delete.await??;
-    assert!(matches!(
-        reorder.await?,
-        Err(ChannelError::InvalidPolicyOperation(_))
-    ));
+    assert!(reorder.await?.unwrap_err().is_stale_rule_order());
     let rules = service.list_active_resolution_rules(tenant_id).await?;
     assert_eq!(rules.len(), 1);
     assert_eq!((rules[0].id, rules[0].priority), (kept_rule, 70));
@@ -622,11 +631,12 @@ fn patch_rule(host: Option<&str>, locale: Option<&str>) -> UpdateChannelResoluti
         priority: None,
         is_active: None,
         action_channel_id: None,
-        host_equals: host.map(str::to_owned),
+        host_equals: host
+            .map(|value| ChannelRuleFieldEdit::new("initial.example.test".into(), value.into())),
         host_suffix: None,
         oauth_app_id: None,
         surface: None,
-        locale: locale.map(str::to_owned),
+        locale: locale.map(|value| ChannelRuleFieldEdit::new(String::new(), value.into())),
     }
 }
 

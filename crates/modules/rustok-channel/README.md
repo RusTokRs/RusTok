@@ -105,6 +105,11 @@ and bindings cannot mix data from opposite sides of a concurrent commit.
 An in-flight read can finish against the old snapshot; cache generation
 checks and cross-replica reconciliation still govern cache freshness.
 
+The host cache partitions decisions by all admitted request facts. Valid host
+aliases share a canonical key; rejected hosts are keyed separately by their
+exact input because the resolution trace reports it. When a non-host route
+has no primary target, ties in target creation time are resolved by ID.
+
 Target and binding mutations share the tenant lifecycle transaction with
 channel deletion. PostgreSQL takes the tenant advisory lock, then locks
 the parent and the edited target before changing the primary pointer. SQLite
@@ -123,6 +128,8 @@ as not found. Unbinding remains available even after app deactivation.
   A newer notification is reconciled with the owner before the listener can
   serve cached results again. After readiness loss, recovery clears previously
   cached decisions even if the durable generation number is unchanged.
+  A hung reconciliation cannot keep the cache eligible indefinitely: the
+  last successful database observation expires independently of the workers.
 - `rustok-api` hosts the shared `ChannelContext` and request-level contracts.
 - `rustok-auth` remains the source of truth for OAuth applications and tokens.
 - `rustok-distribution` consumes the neutral selection marker and Channel-owned live/tombstone/identity-generation table contracts to publish generic SalesChannel Index capabilities and Product-to-SalesChannel freshness composition; Index core and server remain Channel-agnostic.
@@ -214,11 +221,15 @@ before taking the translation journal clock, without changing locale selection
 or publication semantics.
 
 The owner applies partial rule patches to the latest committed definition.
+Each submitted field contains its observed and desired values. The owner
+compares the observed value under lock: a stale field rejects the whole edit,
+while changes to omitted fields are preserved.
 Rule creation, edits, removal and reorder share transaction admission with
-channel deletion, which can remove rules through a cascade. Reorder validates
-the submitted order against the current rule IDs and returns the priorities
-it applied. If membership changed, the stale order is rejected without changing
-priorities.
+channel deletion, which can remove rules through a cascade. Reorder takes the
+observed order and proposed order. Both must list the same rules exactly once;
+if the locked order no longer matches the observed order, the command returns a
+conflict without changing priorities. This catches moves from another admin
+even when the rule IDs have not changed.
 
 ## Entry points
 

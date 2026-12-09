@@ -51,6 +51,14 @@ and permanent rejections atomically acknowledge the corresponding Outbox
 event. Existing terminal intake receipts are backfilled before retention is
 started.
 
+## Events boundary implementation (2026-12-09)
+
+The server now supplies the existing receipt port through the Events
+`OutboxIntakeSource` adapter for registration, backfill and transactional ACK.
+Events delegates these operations to the same canonical Outbox consumer ledger.
+Notifications owns the terminal outcome and the transaction; the retention
+predicate and storage schema are unchanged.
+
 ## Sources of truth and ownership
 
 - `rustok-outbox` owns `sys_event_consumers` and

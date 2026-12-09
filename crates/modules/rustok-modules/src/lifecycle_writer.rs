@@ -2643,9 +2643,6 @@ mod tests {
             .up(&manager)
             .await
             .unwrap();
-        rustok_outbox::migration::create_owner_operation_receipts_table(&manager)
-            .await
-            .unwrap();
         let native = Uuid::new_v4();
         let text = Uuid::new_v4();
         for parent in [native.into(), text.to_string().into()] {
@@ -2720,17 +2717,14 @@ mod tests {
     async fn unresolved_predecessor_blocks_settings_only_in_matching_scope() {
         use sea_orm_migration::MigrationTrait;
 
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let tenant = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        let db =
+            crate::settings_claim::sqlite_settings_receipt_fixture(&[tenant, other_tenant]).await;
         db.execute_unprepared("CREATE TABLE module_artifact_activation_locks (scope_kind TEXT NOT NULL, scope_tenant_key TEXT NOT NULL, slug TEXT NOT NULL, PRIMARY KEY (scope_kind, scope_tenant_key, slug))").await.unwrap();
         let manager = sea_orm_migration::SchemaManager::new(&db);
         crate::migrations::m20260902_000046_module_transition_and_retention_tables::Migration
             .up(&manager)
-            .await
-            .unwrap();
-        rustok_outbox::migration::create_owner_operation_receipts_table(&manager)
-            .await
-            .unwrap();
-        db.execute_unprepared("CREATE TABLE tenants (id BLOB PRIMARY KEY NOT NULL); CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants")
             .await
             .unwrap();
         db.execute_unprepared(
@@ -2739,7 +2733,7 @@ mod tests {
              active_idempotency_key TEXT, active_claimed_at TEXT, \
              created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, \
              updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, \
-             PRIMARY KEY (tenant_id, module_slug))",
+             PRIMARY KEY (tenant_id, module_slug), FOREIGN KEY (tenant_id) REFERENCES tenants(id))",
         )
         .await
         .unwrap();
@@ -2747,21 +2741,8 @@ mod tests {
             .up(&manager)
             .await
             .unwrap();
-        db.execute_unprepared(
-            "CREATE TRIGGER fixture_lifecycle_tenant AFTER INSERT ON module_static_tenant_lifecycle BEGIN \
-             INSERT OR IGNORE INTO tenants (id) VALUES (NEW.tenant_id); END",
-        ).await.unwrap();
         let registry = ModuleRegistry::new().register(SettingsTestModule);
         let writer = ModuleLifecycleDbWriter::new(db.clone(), &registry, vec![]);
-        let tenant = Uuid::new_v4();
-        let other_tenant = Uuid::new_v4();
-        db.execute_raw(Statement::from_sql_and_values(
-            sea_orm::DbBackend::Sqlite,
-            "INSERT INTO tenants (id) VALUES (?1)",
-            vec![other_tenant.to_string().into()],
-        ))
-        .await
-        .unwrap();
         let now = chrono::Utc::now();
         let mut checkpoint = crate::ModuleTransitionCheckpoint {
             operation_id: Uuid::new_v4(),
@@ -3053,17 +3034,12 @@ mod tests {
 
     #[tokio::test]
     async fn uncertain_claim_keeps_request_fingerprint() {
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        rustok_outbox::migration::create_owner_operation_receipts_table(
-            &sea_orm_migration::SchemaManager::new(&db),
-        )
-        .await
-        .unwrap();
+        let tenant_id = Uuid::new_v4();
+        let db = crate::settings_claim::sqlite_settings_receipt_fixture(&[tenant_id]).await;
         // Deliberately omit the lifecycle aggregate table: the claim fails
         // after receipt admission, while its outcome is treated as uncertain.
         let registry = ModuleRegistry::new().register(SettingsTestModule);
         let writer = ModuleLifecycleDbWriter::new(db, &registry, vec![]);
-        let tenant_id = Uuid::new_v4();
         let mut command = ModuleLifecycleSettingsCommand {
             tenant_id,
             module_slug: "forum".into(),
@@ -3083,7 +3059,13 @@ mod tests {
             writer
                 .update_static_normalized_settings(command.clone())
                 .await,
-            Err(ModuleLifecycleDbWriterError::Database(_))
+            Err(ModuleLifecycleDbWriterError::Database(message))
+                if message.contains("no such table: module_static_tenant_lifecycle")
+        ));
+        assert!(matches!(
+            writer.update_static_normalized_settings(command.clone()).await,
+            Err(ModuleLifecycleDbWriterError::OperationReceipt(error))
+                if error.code == "outbox.operation_receipt_in_progress"
         ));
         command.settings = serde_json::json!({"value": 2});
         assert!(
@@ -3093,15 +3075,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn retryable_settings_failure_retains_fingerprint_until_exact_retry() {
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let manager = sea_orm_migration::SchemaManager::new(&db);
-        rustok_outbox::migration::create_owner_operation_receipts_table(&manager)
-            .await
-            .unwrap();
+    async fn retryable_settings_failure_keeps_receipt_processing_and_preserves_fingerprint() {
+        let tenant = Uuid::new_v4();
+        let db = crate::settings_claim::sqlite_settings_receipt_fixture(&[tenant]).await;
         let registry = ModuleRegistry::new();
         let writer = ModuleLifecycleDbWriter::new(db.clone(), &registry, vec![]);
-        let scope = idempotency::OwnerOperationScope::Tenant(Uuid::new_v4());
+        let scope = idempotency::OwnerOperationScope::Tenant(tenant);
         let request = serde_json::json!({"module": "forum"});
         let lease = match idempotency::admit(
             &db,
@@ -3139,44 +3118,14 @@ mod tests {
             ).await,
             Err(error) if error.code == "outbox.operation_receipt_conflict"
         ));
-        db.execute_unprepared(
-            "UPDATE owner_operation_receipts SET updated_at = '2000-01-01T00:00:00+00:00'",
-        )
-        .await
-        .unwrap();
-        assert!(matches!(
-            idempotency::admit(
-                &db, scope, STATIC_LIFECYCLE_OWNER_SLUG, "same-key",
-                STATIC_LIFECYCLE_SETTINGS_OPERATION, &different_request,
-            ).await,
-            Err(error) if error.code == "outbox.operation_receipt_conflict"
-        ));
-        assert!(matches!(
-            idempotency::admit(
-                &db,
-                scope,
-                STATIC_LIFECYCLE_OWNER_SLUG,
-                "same-key",
-                STATIC_LIFECYCLE_SETTINGS_OPERATION,
-                &request,
-            )
-            .await
-            .unwrap(),
-            Admission::Run(_)
-        ));
     }
 
     #[tokio::test]
     async fn settings_cleanup_failure_keeps_receipt_and_both_errors() {
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        rustok_outbox::migration::create_owner_operation_receipts_table(
-            &sea_orm_migration::SchemaManager::new(&db),
-        )
-        .await
-        .unwrap();
+        let tenant = Uuid::new_v4();
+        let db = crate::settings_claim::sqlite_settings_receipt_fixture(&[tenant]).await;
         let registry = ModuleRegistry::new();
         let writer = ModuleLifecycleDbWriter::new(db.clone(), &registry, vec![]);
-        let tenant = Uuid::new_v4();
         let scope = idempotency::OwnerOperationScope::Tenant(tenant);
         let request = serde_json::json!({"module": "forum"});
         let lease = match idempotency::admit(

@@ -56,6 +56,15 @@ authority on whether an event type is supported, exactly as
 `ForumNotificationFanoutWorker` already checks `provider.supported_types()` instead
 of duplicating the list.
 
+## Events boundary implementation (2026-12-09)
+
+The original decoder-claim decision and bounded anti-join semantics remain.
+`NotificationOutboxIntakeWorker` now supplies the claim list and its own
+terminal-ID subqueries to `SqlEventIntakeSource`. The Events adapter executes
+selection and acquires the original source row lock using the canonical Outbox
+entity. Notifications no longer models or reads `sys_events` directly. No
+schema, claim vocabulary, cursor ordering or terminal outcome changes.
+
 ## Sources of truth and ownership
 
 - `rustok-forum`: the notification event vocabulary and every audience, privacy, and

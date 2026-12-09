@@ -49,7 +49,12 @@ use super::proto::JsonRequest;
 use super::proto::product_catalog_command_service_client::ProductCatalogCommandServiceClient;
 use super::proto::product_catalog_read_service_client::ProductCatalogReadServiceClient;
 use super::{ProductCatalogGrpcAuthenticationError, ProductCatalogGrpcBearerToken};
+use super::{proto, storefront_filters};
 use super::{proto::StorefrontBatchError, storefront_batch, storefront_category};
+use crate::{
+    ProductResolvedAttributeFilter, ProductStorefrontAttributeFilterReadPort,
+    ProductStorefrontAttributeFilterResolutionRequest,
+};
 use crate::{
     ProductStorefrontTagHydration, ProductStorefrontTagHydrationItem,
     ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort,
@@ -172,6 +177,78 @@ impl crate::ProductStorefrontCategoryReadPort for GrpcProductCatalogReadProvider
             .map_err(storefront_batch_status)?
             .into_inner();
         storefront_category::decode_subtree(root, response.category_ids)
+    }
+}
+
+#[async_trait]
+impl ProductStorefrontAttributeFilterReadPort for GrpcProductCatalogReadProvider {
+    async fn resolve_storefront_attribute_filters(
+        &self,
+        mut context: PortContext,
+        input: ProductStorefrontAttributeFilterResolutionRequest,
+    ) -> Result<Vec<ProductResolvedAttributeFilter>, PortError> {
+        storefront_filters::validate_input(&input.filters)?;
+        storefront_batch::clamp_deadline(&mut context);
+        let wire_context =
+            storefront_batch::request(&context, &[], Some(input.fallback_locale), None)?;
+        let mut codes: Vec<&str> = Vec::new();
+        for entry in &input.filters {
+            if !codes
+                .iter()
+                .any(|code| code.eq_ignore_ascii_case(&entry.code))
+            {
+                codes.push(&entry.code);
+            }
+        }
+        let wire = proto::StorefrontAttributeFiltersRequest {
+            context: Some(wire_context),
+            filters: input
+                .filters
+                .iter()
+                .cloned()
+                .map(|entry| proto::StorefrontAttributeSelection {
+                    code: entry.code,
+                    value: entry.value,
+                })
+                .collect(),
+        };
+        let response = self
+            .client
+            .clone()
+            .resolve_storefront_attribute_filters(grpc_request(
+                wire,
+                &context,
+                self.authentication.as_ref(),
+            )?)
+            .await
+            .map_err(storefront_batch_status)?
+            .into_inner();
+        if !response
+            .filters
+            .iter()
+            .map(|entry| entry.code.as_str())
+            .eq(codes)
+        {
+            return Err(storefront_filters::invalid_response());
+        }
+        let mut remaining = 1024;
+        response
+            .filters
+            .into_iter()
+            .map(|entry| {
+                let expression = entry
+                    .expression
+                    .ok_or_else(storefront_filters::invalid_response)?;
+                Ok(ProductResolvedAttributeFilter {
+                    code: entry.code,
+                    predicate: storefront_filters::decode_expression(
+                        expression,
+                        0,
+                        &mut remaining,
+                    )?,
+                })
+            })
+            .collect()
     }
 }
 

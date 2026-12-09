@@ -78,8 +78,17 @@ requireMarkers('crates/modules/rustok-product/src/services/catalog_schema_servic
   'pub(crate) async fn storefront_category_subtree(',
   'super::catalog::helpers::load_category_filter_subtree(',
 ]);
+requireMarkers('crates/modules/rustok-product/ports/src/ports.rs', [
+  'pub trait ProductStorefrontCategoryReadPort',
+  'async fn resolve_storefront_category_subtree(',
+]);
+requireMarkers('crates/modules/rustok-product/src/ports/catalog_read.rs', [
+  'impl rustok_product_ports::ProductStorefrontCategoryReadPort for crate::CatalogService',
+  '.storefront_category_subtree_on(',
+]);
 requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_shadow_executor.rs', [
-  '.resolve_storefront_category_subtree(context.clone(), category_id)',
+  '.storefront_category_read_port()',
+  '.resolve_storefront_category_subtree(scoped, root)',
   'ProductStorefrontIndexShadowProjectionError::CategoryResolution',
 ]);
 requireMarkers('crates/modules/rustok-distribution/src/product_index/mod.rs', [

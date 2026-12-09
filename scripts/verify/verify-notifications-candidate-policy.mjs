@@ -63,7 +63,7 @@ if (contract.recipient_privacy_policy?.injected_trait_required !== true
 if (contract.preference_policy?.rechecked_inside_final_transaction !== true) {
   failures.push("preference must be rechecked in the final notification transaction");
 }
-if (contract.source_authorization?.authorize_target_open_before_creation !== true) {
+if (contract.source_authorization?.authorize_candidate_before_creation !== true) {
   failures.push("source authorization must run before notification creation");
 }
 if (contract.final_notification?.creates_delivery_attempts !== false
@@ -125,7 +125,7 @@ for (const marker of [
   "NotificationTenantCapabilityCommitDecision::RevisionChanged",
   "preference_specificity",
   "NotificationRecipientPolicyDecision::Suppress",
-  "authorize_target_open",
+  "authorize_candidate",
   "preference_allows_in_app(&txn",
   "notification::Entity::insert",
   "OnConflict::columns",
@@ -142,7 +142,7 @@ requireOrder(
   [
     "preference_allows_in_app(&self.db",
     "self.policy.evaluate",
-    "authorize_target_open",
+    "authorize_candidate",
     "persist_final_notification",
   ],
   "candidate checks must remain preference, privacy, source authorization, then persistence",

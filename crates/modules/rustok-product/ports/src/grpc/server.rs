@@ -37,6 +37,7 @@ use crate::{
     ProductVariantReplayScan,
 };
 
+use super::{proto, storefront_filters};
 use super::{
     proto::{
         StorefrontBatchError, StorefrontBatchRequest, StorefrontCardDetailsResponse,
@@ -44,6 +45,7 @@ use super::{
     },
     storefront_batch, storefront_category,
 };
+use crate::ProductStorefrontAttributeFilterReadPort;
 use crate::{
     ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort,
     StorefrontProductCardDetailsRequest,
@@ -53,6 +55,8 @@ use prost::Message;
 /// Provider-side adapter. The wrapped Product owner port retains catalog policy and persistence.
 pub struct ProductCatalogGrpcService<P> {
     provider: Arc<P>,
+    storefront_attribute_filter_read_port:
+        Option<Arc<dyn ProductStorefrontAttributeFilterReadPort>>,
     storefront_tag_read_port: Option<Arc<dyn ProductStorefrontTagReadPort>>,
     storefront_category_read_port: Option<Arc<dyn crate::ProductStorefrontCategoryReadPort>>,
     storefront_http_read_port: Option<Arc<dyn ProductStorefrontHttpReadPort>>,
@@ -88,6 +92,7 @@ pub enum ProductCatalogGrpcOperation {
     LoadStorefrontCardDetails,
     HydrateStorefrontTags,
     ResolveStorefrontCategorySubtree,
+    ResolveStorefrontAttributeFilters,
     LoadStorefrontCatalogFacets,
     ReadStorefrontProductProjection,
     ListLegacyStorefrontProducts,
@@ -121,7 +126,7 @@ impl ProductCatalogGrpcOperation {
 
     pub const VARIANT_REPLAY: [Self; 2] = [Self::ScanVariantReplay, Self::LoadVariantReplay];
 
-    pub const READ: [Self; 14] = [
+    pub const READ: [Self; 15] = [
         Self::ReadProductProjection,
         Self::ReadVariantProductProjection,
         Self::ListPublishedProducts,
@@ -132,6 +137,7 @@ impl ProductCatalogGrpcOperation {
         Self::LoadStorefrontCardDetails,
         Self::HydrateStorefrontTags,
         Self::ResolveStorefrontCategorySubtree,
+        Self::ResolveStorefrontAttributeFilters,
         Self::LoadStorefrontCatalogFacets,
         Self::ReadStorefrontProductProjection,
         Self::ListLegacyStorefrontProducts,
@@ -349,6 +355,7 @@ impl<P> ProductCatalogGrpcService<P> {
             provider,
             storefront_tag_read_port: None,
             storefront_category_read_port: None,
+            storefront_attribute_filter_read_port: None,
             storefront_http_read_port: None,
             variant_identity_read_port: None,
             attached_values_read_port: None,
@@ -362,6 +369,14 @@ impl<P> ProductCatalogGrpcService<P> {
         provider: Arc<dyn crate::ProductStorefrontCategoryReadPort>,
     ) -> Self {
         self.storefront_category_read_port = Some(provider);
+        self
+    }
+
+    pub fn with_storefront_attribute_filter_read_port(
+        mut self,
+        provider: Arc<dyn ProductStorefrontAttributeFilterReadPort>,
+    ) -> Self {
+        self.storefront_attribute_filter_read_port = Some(provider);
         self
     }
 
@@ -708,6 +723,71 @@ where
                 category_ids: ids.into_iter().map(|id| id.as_bytes().to_vec()).collect(),
             },
         ))
+    }
+
+    async fn resolve_storefront_attribute_filters(
+        &self,
+        request: Request<proto::StorefrontAttributeFiltersRequest>,
+    ) -> Result<Response<proto::StorefrontAttributeFiltersResponse>, Status> {
+        let wire_context = request
+            .get_ref()
+            .context
+            .as_ref()
+            .ok_or_else(|| storefront_batch_error(storefront_filters::invalid_request()))?;
+        let context = trusted_context(
+            &request,
+            storefront_batch::context(wire_context),
+            ProductCatalogGrpcOperation::ResolveStorefrontAttributeFilters,
+        )?;
+        context
+            .require_read_semantics()
+            .map_err(storefront_batch_error)?;
+        let fallback_locale = wire_context
+            .fallback_locale
+            .clone()
+            .filter(|value| !value.is_empty() && value.len() <= 32)
+            .ok_or_else(|| storefront_batch_error(storefront_filters::invalid_request()))?;
+        if wire_context.channel.trim().is_empty()
+            || wire_context.currency_code.is_some()
+            || !wire_context.product_ids.is_empty()
+        {
+            return Err(storefront_batch_error(storefront_filters::invalid_request()));
+        }
+        let filters = request
+            .into_inner()
+            .filters
+            .into_iter()
+            .map(|value| crate::ProductAttributeFilter {
+                code: value.code,
+                value: value.value,
+            })
+            .collect::<Vec<_>>();
+        storefront_filters::validate_input(&filters).map_err(storefront_batch_error)?;
+        let provider = self
+            .storefront_attribute_filter_read_port
+            .as_ref()
+            .ok_or_else(|| {
+                Status::unimplemented("Product Storefront attribute filter read is not configured")
+            })?;
+        let result = provider
+            .resolve_storefront_attribute_filters(
+                context,
+                crate::ProductStorefrontAttributeFilterResolutionRequest {
+                    fallback_locale,
+                    filters,
+                },
+            )
+            .await
+            .map_err(storefront_batch_error)?;
+        Ok(Response::new(proto::StorefrontAttributeFiltersResponse {
+            filters: result
+                .into_iter()
+                .map(|entry| proto::StorefrontAttributePredicate {
+                    code: entry.code,
+                    expression: Some(storefront_filters::encode_expression(entry.predicate)),
+                })
+                .collect(),
+        }))
     }
 
     async fn hydrate_storefront_tags(

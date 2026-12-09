@@ -135,7 +135,7 @@ for (const [operation, handler, safety, fallback, document] of [
 
 assertContains(nativeAdapter, "#[server", `${nativeAdapterPath}: native adapter must contain server-function endpoint`);
 assertContains(nativeAdapter, "fetch_bootstrap_native", `${nativeAdapterPath}: native adapter must own bootstrap server-function endpoint`);
-assertContains(nativeAdapter, "ModuleRegistry", `${nativeAdapterPath}: native adapter must build module permission catalog from host registry`);
+assertContains(nativeAdapter, ".permission_availability(&tenant.id)", `${nativeAdapterPath}: native bootstrap must resolve the routed tenant through the shared policy provider`);
 assertContains(nativeAdapter, "infer_user_role_from_permissions", `${nativeAdapterPath}: native adapter must derive role snapshot from auth permissions`);
 
 assertContains(localPlan, "selected native/GraphQL", `${localPlanPath}: local plan must document selected native/GraphQL transport`);

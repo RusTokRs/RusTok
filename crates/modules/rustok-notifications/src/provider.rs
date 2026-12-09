@@ -97,6 +97,17 @@ impl AuthorizeNotificationTargetRequest {
     }
 }
 
+/// Exact queued candidate identity, separate from opening an already-created
+/// notification. Notification type need not be the underlying journal type.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct AuthorizeNotificationCandidateRequest {
+    pub tenant_id: Uuid,
+    pub recipient_id: Uuid,
+    pub source_event_id: Uuid,
+    pub source_revision: u64,
+    pub descriptor: NotificationSemanticDescriptor,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct NotificationSourceRegistryEntry {
     pub slug: NotificationSourceSlug,
@@ -126,6 +137,24 @@ pub trait NotificationSourceProvider: Send + Sync {
         &self,
         request: AuthorizeNotificationTargetRequest,
     ) -> NotificationProviderResult<NotificationOpenAuthorization>;
+
+    /// Source-owned final admission before creating an in-app notification.
+    /// Existing providers retain target-open authorization as the default.
+    async fn authorize_candidate(
+        &self,
+        request: AuthorizeNotificationCandidateRequest,
+    ) -> NotificationProviderResult<bool> {
+        if request.source_event_id.is_nil() || request.source_revision == 0 {
+            return Err(NotificationProviderError::InvalidEvent);
+        }
+        let target = AuthorizeNotificationTargetRequest {
+            tenant_id: request.tenant_id,
+            recipient_id: request.recipient_id,
+            target: request.descriptor.target,
+        };
+        target.validate()?;
+        Ok(self.authorize_target_open(target).await? != NotificationOpenAuthorization::Unavailable)
+    }
 
     /// Returns the persisted occurrence time in Unix microseconds for an exact
     /// mention that still exists and is visible to the specified recipient.

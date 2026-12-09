@@ -8,9 +8,8 @@ pub use rustok_product_ports::{
     StorefrontProductSortDirection,
 };
 
-pub(crate) const MAX_ATTRIBUTE_FILTERS: usize = 8;
-const MAX_ATTRIBUTE_FILTER_CODE_LENGTH: usize = 128;
-const MAX_ATTRIBUTE_FILTER_VALUE_LENGTH: usize = 512;
+use rustok_product_ports::{MAX_ATTRIBUTE_FILTER_CODE_LENGTH, MAX_ATTRIBUTE_FILTER_VALUE_LENGTH};
+pub(crate) use rustok_product_ports::{MAX_ATTRIBUTE_FILTER_ENTRIES, MAX_ATTRIBUTE_FILTERS};
 
 /// Maximum effective Storefront Product title-search input in UTF-8 bytes.
 pub const MAX_STOREFRONT_PRODUCT_SEARCH_BYTES: usize = 1022;
@@ -81,10 +80,6 @@ fn validate_attribute_filter(filter: &ProductAttributeFilter) -> CommerceResult<
     }
     Ok(())
 }
-
-/// Maximum number of `code=value` entries one list query may carry.
-pub(crate) const MAX_ATTRIBUTE_FILTER_ENTRIES: usize =
-    MAX_ATTRIBUTE_FILTERS * super::facets::MAX_CATALOG_FACET_VALUES;
 
 /// One attribute of a list query together with every value the caller selected for it.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -75,10 +75,12 @@ ${options.serverInFacade ? "#[server] async fn bad() {}" : ""}
     operations.map(([, , , , doc]) => `pub const ${doc}: &str = "";`).join("\n"));
   writeFixtureFile(root, "crates/modules/rustok-rbac/admin/src/transport/native_server_adapter.rs", `
 use leptos::prelude::*;
-use rustok_core::ModuleRegistry;
 use rustok_api::infer_user_role_from_permissions;
 #[server]
-pub async fn fetch_bootstrap_native() -> Result<(), ServerFnError> { Ok(()) }
+pub async fn fetch_bootstrap_native() -> Result<(), ServerFnError> {
+  ${options.missingTenantPolicy ? "" : "provider.0.permission_availability(&tenant.id).await?;"}
+  Ok(())
+}
 `);
   writeFixtureFile(root, "crates/modules/rustok-rbac/docs/implementation-plan.md", "selected native/GraphQL\nverify-rbac-admin-boundary.mjs\n");
   writeFixtureFile(root, "docs/modules/registry.md", "verify-rbac-admin-boundary.mjs\n");
@@ -144,4 +146,9 @@ test("RBAC admin boundary verifier rejects fallback for role mutations", () => {
 
 test("RBAC admin boundary verifier rejects a missing GraphQL mutation hook", () => {
   expectFailure({ missingGraphql: true }, /delete_role must wire the GraphQL adapter/);
+});
+
+
+test("RBAC admin boundary verifier rejects native bootstrap without shared tenant policy", () => {
+  expectFailure({ missingTenantPolicy: true }, /native bootstrap must resolve the routed tenant/);
 });

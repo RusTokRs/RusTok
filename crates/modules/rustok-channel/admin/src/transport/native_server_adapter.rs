@@ -1484,10 +1484,14 @@ pub(super) async fn channel_update_resolution_rule_native(
 ) -> Result<ChannelResolutionRuleRecord, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
+        use crate::model::PolicyRuleFieldEdit;
         use leptos::prelude::expect_context;
         use rustok_api::HostRuntimeContext;
         use rustok_api::{AuthContext, TenantContext};
-        use rustok_channel::{ChannelService, UpdateChannelResolutionRuleInput};
+        use rustok_channel::{
+            ChannelRuleFieldEdit, ChannelService, UpdateResolutionRuleRequest,
+            update_resolution_rule_input,
+        };
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
         let db = runtime_ctx.db_clone();
@@ -1505,16 +1509,25 @@ pub(super) async fn channel_update_resolution_rule_native(
         let rule_uuid = parse_uuid(&rule_id, "rule_id")?;
         ensure_policy_set_belongs_to_tenant(&service, tenant.id, policy_set_uuid).await?;
 
+        fn wire_edit<T>(edit: Option<PolicyRuleFieldEdit<T>>) -> Option<ChannelRuleFieldEdit<T>> {
+            edit.map(|edit| ChannelRuleFieldEdit::new(edit.expected, edit.value))
+        }
+
         let action_channel_id = payload
             .action_channel_id
-            .as_deref()
-            .map(|value| parse_uuid(value, "action_channel_id"))
+            .as_ref()
+            .map(|edit| {
+                Ok::<_, ServerFnError>(ChannelRuleFieldEdit::new(
+                    parse_uuid(&edit.expected, "expected_action_channel_id")?,
+                    parse_uuid(&edit.value, "action_channel_id")?,
+                ))
+            })
             .transpose()?;
-        if let Some(action_channel_id) = action_channel_id {
-            ensure_channel_belongs_to_tenant(&service, tenant.id, action_channel_id).await?;
+        if let Some(edit) = &action_channel_id {
+            ensure_channel_belongs_to_tenant(&service, tenant.id, edit.value).await?;
         }
-        if let Some(oauth_app_value) = payload.oauth_app_id.as_deref() {
-            let trimmed = oauth_app_value.trim();
+        if let Some(edit) = &payload.oauth_app_id {
+            let trimmed = edit.value.trim();
             if !trimmed.is_empty() {
                 let oauth_app_uuid = parse_uuid(trimmed, "oauth_app_id")?;
                 ensure_oauth_app_belongs_to_tenant(&db, tenant.id, oauth_app_uuid).await?;
@@ -1525,16 +1538,16 @@ pub(super) async fn channel_update_resolution_rule_native(
             .update_resolution_rule(
                 policy_set_uuid,
                 rule_uuid,
-                UpdateChannelResolutionRuleInput {
-                    priority: payload.priority,
-                    is_active: payload.is_active,
+                update_resolution_rule_input(UpdateResolutionRuleRequest {
+                    priority: wire_edit(payload.priority),
+                    is_active: wire_edit(payload.is_active),
                     action_channel_id,
-                    host_equals: payload.host_equals,
-                    host_suffix: payload.host_suffix,
-                    oauth_app_id: payload.oauth_app_id,
-                    surface: payload.surface,
-                    locale: payload.locale,
-                },
+                    host_equals: wire_edit(payload.host_equals),
+                    host_suffix: wire_edit(payload.host_suffix),
+                    oauth_app_id: wire_edit(payload.oauth_app_id),
+                    surface: wire_edit(payload.surface),
+                    locale: wire_edit(payload.locale),
+                }),
             )
             .await
             .map_err(ServerFnError::new)?;
@@ -1576,6 +1589,11 @@ pub(super) async fn channel_reorder_resolution_rules_native(
         let service = ChannelService::new(db.clone());
         let policy_set_uuid = parse_uuid(&policy_set_id, "policy_set_id")?;
         ensure_policy_set_belongs_to_tenant(&service, tenant.id, policy_set_uuid).await?;
+        let expected_rule_ids = payload
+            .expected_rule_ids
+            .iter()
+            .map(|rule_id| parse_uuid(rule_id, "expected_rule_id"))
+            .collect::<Result<Vec<_>, _>>()?;
         let rule_ids = payload
             .rule_ids
             .iter()
@@ -1585,7 +1603,10 @@ pub(super) async fn channel_reorder_resolution_rules_native(
         let rules = service
             .reorder_resolution_rules(
                 policy_set_uuid,
-                ReorderChannelResolutionRulesInput { rule_ids },
+                ReorderChannelResolutionRulesInput {
+                    expected_rule_ids,
+                    rule_ids,
+                },
             )
             .await
             .map_err(ServerFnError::new)?;

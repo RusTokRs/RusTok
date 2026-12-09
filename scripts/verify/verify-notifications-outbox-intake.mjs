@@ -43,6 +43,8 @@ const receiptMigration = read(contract.receipt_migration ?? "");
 const rejectionMigration = read(contract.rejection_migration ?? "");
 const owner = read(contract.owner_driver ?? "");
 const server = read(contract.server_worker ?? "");
+const eventsSource = read(contract.events_source ?? "");
+const sourcePort = read(contract.source_port ?? "");
 const bootstrap = read(contract.bootstrap ?? "");
 const forumProvider = read(contract.forum_provider ?? "");
 const library = read("crates/modules/rustok-notifications/src/lib.rs");
@@ -57,6 +59,9 @@ for (const [field, expected] of [
   ["requires_relay_dispatched_status", false],
   ["reads_producer_private_tables", false],
   ["owner_imports_event_or_outbox_crates", false],
+  ["source_owned_by_events", true],
+  ["owner_reads_source_table_directly", false],
+  ["owner_injects_terminal_id_subqueries", true],
   ["decoder_injected_by_executable_host", true],
   ["rejection_has_cross_module_foreign_key", false],
   ["permanent_failure_quarantined", true],
@@ -77,6 +82,7 @@ for (const [field, expected] of [
   ["startup_backfills_existing_terminal_receipts", true],
   ["retryable_failure_acknowledged", false],
   ["outbox_reads_notification_owned_tables", false],
+  ["server_uses_events_acknowledgement_adapter", true],
 ]) {
   if (contract.retention?.[field] !== expected) {
     failures.push(`unexpected retention contract value for ${field}`);
@@ -118,8 +124,9 @@ for (const marker of [
   "NotificationOutboxIntakeOutcome",
   "notification_outbox_intake_receipts",
   "notification_outbox_intake_rejections",
-  "not_in_subquery(receipts)",
-  "not_in_subquery(rejections)",
+  "SqlEventIntakeSource",
+  "vec![receipts, rejections]",
+  ".lock_committed_event(&txn, outbox_event_id)",
   "source_inbox::Entity::insert",
   "intake_receipt::Entity::insert",
   "persist_rejection",
@@ -156,7 +163,24 @@ reject(
   "Notifications intake must not gate on or mutate relay status",
 );
 
+reject(owner, /table_name\s*=\s*"sys_events"|outbox_event::/, "Notifications must not query the concrete event source");
+requireText(sourcePort, "pub trait SqlEventIntakeSource", "committed SQL event source port is missing");
 for (const marker of [
+  "impl SqlEventIntakeSource for OutboxIntakeSource",
+  "Column::Id.not_in_subquery(ids)",
+  "Column::CreatedAt.gt(cursor.created_at.clone())",
+  "order_by_asc(Column::CreatedAt)",
+  "order_by_asc(Column::Id)",
+  "LockType::Update, LockBehavior::Nowait",
+  "OutboxConsumer::acknowledge_in_transaction",
+]) {
+  requireText(eventsSource, marker, `Events intake adapter is missing ${marker}`);
+}
+reject(server, /rustok_outbox::|rustok_outbox_storage::/, "server intake must use Events, not a concrete Outbox crate");
+
+for (const marker of [
+  "OutboxIntakeSource::new",
+  "OutboxIntakeSource::acknowledge_in_transaction",
   "ServerNotificationOutboxEnvelopeDecoder",
   "ContractEventEnvelope",
   "ContractEventPayload::ForumMention",
@@ -196,7 +220,8 @@ for (const marker of [
 ]) {
   requireText(library, marker, `Notifications facade is missing ${marker}`);
 }
-reject(manifest, /rustok-events|rustok-outbox|rustok-api\.workspace/, "owner manifest must remain neutral and lock-compatible");
+reject(manifest.split("[dev-dependencies]")[0], /rustok-events|rustok-outbox|rustok-api\.workspace/, "production owner manifest must remain transport-neutral");
+requireText(test, "OutboxIntakeSource::new", "SQLite intake tests must exercise the actual Events source adapter");
 
 for (const marker of [
   "terminal_intake_receipt_and_outbox_ack_commit_atomically",

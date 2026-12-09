@@ -119,10 +119,18 @@ fn tenant_generation_matches_and_aliases_both_physical_backend_prefixes() {
 }
 
 #[test]
-fn outbox_keeps_transactional_transport_and_rotates_relay_target() {
+fn outbox_keeps_transactional_transport_separate_from_delivery_effects() {
     let factory = source("apps/server/src/services/event_transport_factory.rs");
-    assert!(factory.contains("transport: outbox_transport"));
-    assert!(factory.contains("TenantCacheGenerationTransport::new(gated, cache.clone())"));
+    let constructor = factory
+        .find("let outbox_transport = await_worker_startup_or_stop(")
+        .expect("admit the transactional SQL transport");
+    let writer = factory[constructor..]
+        .find("rustok_events_module::outbox_database_transport(ctx.db())")
+        .expect("Events owns the SQL writer");
+    let relay = factory[constructor + writer..]
+        .find("rustok_events_module::local_outbox_relay(ctx.db(), target)")
+        .expect("acknowledged delivery uses a separate relay target");
+    assert!(factory[constructor + writer + relay..].contains("transport: outbox_transport"));
     let listener = factory
         .find("start_tenant_cache_generation_listener(ctx, cache.clone())")
         .expect("tenant generation listener must start");

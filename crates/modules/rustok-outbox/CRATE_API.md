@@ -2,7 +2,13 @@
 
 ## Public Modules
 
-`entity`, `idempotency`, `migration`, `ports`, `relay`, `replay_audit`, `retention`, `transactional`, `transport`.
+`dlq`, `entity`, `idempotency`, `migration`, `ports`, `relay`, `replay_audit`, `retention`, `transactional`, `transport`.
+
+## DLQ administration
+
+- `dlq::list_failed_events(db, tenant_id, DlqFilter)` returns a bounded `DlqPage` with total and generation-bearing rows. Tenant authority is supplied by the host, never by the filter.
+- `dlq::replay_dlq(db, DlqReplayRequest, &impl DlqReplayAuthority)` performs the audited, idempotent failed-to-pending transition. The host binds the command identity, acquires its live authority fences in the supplied transaction and revalidates the deadline before settlement. No unchecked requeue API is exported.
+- HTTP/OpenAPI and active-profile admission remain host concerns. The Events facade is `rustok_events_module::outbox_dlq` under `outbox-worker`.
 
 ## Primary Public Types and Signatures
 

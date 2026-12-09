@@ -9,6 +9,7 @@ pub mod payloads;
 pub mod server;
 mod storefront_batch;
 mod storefront_category;
+mod storefront_filters;
 
 pub mod proto {
     tonic::include_proto!("rustok.product");

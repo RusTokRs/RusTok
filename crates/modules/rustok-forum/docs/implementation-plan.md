@@ -241,6 +241,48 @@ is pending, and external authorization is not a distributed serializable snapsho
 publication and remaining moderation concurrency validation are not closed by this
 packet.
 
+## Archived topic subscription clear — 2026-12-09
+
+**Status: in_progress (source-ready, verification pending).** The blind-clear
+owner already allowed a reset after archival, but the database guard rejected
+every update on archived targets. Migration 50 changes only that guard on
+PostgreSQL and SQLite: an existing row can reset to exact Normal defaults,
+with unchanged identity, creation and last-notified state and one revision
+advance. Inserts and other updates targeting an archived topic remain denied;
+the existing shared scope and revision rules are retained. The migration is
+maintenance-window scoped and down restores the strict previous guard without
+changing data. SQLite regression covers delete -> clear -> restore, absent
+row clear and forbidden identity changes. The merge regression now checks the
+automatic reconciliation receipt, not a second manual reconciliation.
+Execution pending.
+
+## Final notification candidate source admission — 2026-12-09
+
+**Status: in_progress (source-ready, verification pending).** Notifications
+invokes an exact candidate admission method on the source provider rather
+than treating target-open authorization alone as delivery eligibility. Forum
+binds the persisted event identity and descriptor, excludes the actor, checks
+current mention continuity or effective subscription preferences, and checks
+recipient visibility. Other sources retain the target-open default. Existing
+inbox opening is unchanged. The source admission is not atomic with the
+subsequent cross-owner notification commit. Source regressions cover removed
+and re-added mentions, cleared category subscriptions, and candidate-level
+suppression of an otherwise openable target. Execution pending.
+
+## Subscription fanout preference recheck — 2026-12-09
+
+**Status: in_progress (source-ready, verification pending).** The bounded
+candidate scan is not current subscription authority after a recipient/facts
+capability await. Forum now rechecks active topic, exact category, approved
+reply placement, and selected preference in one SQL statement before returning
+a recipient. Topic and category reply stages retain their own membership rules;
+a new explicit topic override suppresses a category candidate. Mention
+precedence uses the same statement and retains the post-authorization relation
+recheck. Raw cursor progress is unchanged. The SQLite recipient fixture commits
+a clear from inside the recipient capability and asserts an empty advancing
+page. Cross-page snapshot completeness and atomicity with Notifications-owned
+external delivery are not claimed. Source regression authored, not executed.
+
 ## Mention subscription delivery admission — 2026-12-09
 
 **Status: in_progress (source-ready, verification pending).** The Forum provider

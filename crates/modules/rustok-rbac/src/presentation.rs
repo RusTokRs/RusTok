@@ -151,6 +151,15 @@ pub(crate) struct RoleCopyPatch<'a> {
     pub fallback_description: Option<&'a str>,
 }
 
+#[cfg(feature = "graphql")]
+#[derive(Debug, Error)]
+pub(crate) enum RoleCopyWriteError {
+    #[error("RBAC localized role copy changed")]
+    Conflict,
+    #[error(transparent)]
+    Database(#[from] DbErr),
+}
+
 #[derive(Clone)]
 pub struct SeaOrmRbacPresentationStore {
     db: DatabaseConnection,
@@ -350,24 +359,34 @@ impl SeaOrmRbacPresentationStore {
         connection: &DatabaseTransaction,
         tenant_id: Uuid,
         resource_key: &str,
+        builtin: &rustok_core::UserRole,
         locale: &StoredLocale,
         patch: RoleCopyPatch<'_>,
-    ) -> Result<String, DbErr> {
+        observation: &crate::control_plane::RoleCopyObservation,
+    ) -> Result<(), RoleCopyWriteError> {
         let kind = RbacPresentationResourceKind::Role;
         let current =
             Self::load_model_on(connection, tenant_id, kind, resource_key, locale).await?;
-        let name = patch.name.unwrap_or_else(|| {
-            current
-                .as_ref()
-                .map_or(patch.fallback_name, |copy| copy.name.as_str())
-        });
+        if current.as_ref().map(|copy| copy.copy_revision) != observation.exact_revision {
+            return Err(RoleCopyWriteError::Conflict);
+        }
+        let name = match (patch.name, &current) {
+            (Some(name), _) => name.to_owned(),
+            (None, Some(copy)) => copy.name.clone(),
+            (None, None) => crate::control_plane::builtin_role_display_name(
+                builtin,
+                patch.fallback_name,
+                None,
+                observation.source_name.clone(),
+            ),
+        };
         let description = patch.description.unwrap_or_else(|| {
             current.as_ref().map_or(patch.fallback_description, |copy| {
                 copy.description.as_deref()
             })
         });
 
-        let persisted = match current.as_ref() {
+        match current.as_ref() {
             None => {
                 Self::insert_copy_on(
                     connection,
@@ -375,25 +394,36 @@ impl SeaOrmRbacPresentationStore {
                     kind,
                     resource_key,
                     locale,
-                    name.to_owned(),
+                    name,
                     description.map(str::to_owned),
                 )
-                .await?
+                .await
+                .map_err(|error| {
+                    if matches!(error.sql_err(), Some(SqlErr::UniqueConstraintViolation(_))) {
+                        RoleCopyWriteError::Conflict
+                    } else {
+                        RoleCopyWriteError::Database(error)
+                    }
+                })?;
             }
             Some(copy) => {
-                if copy.copy_revision < 1 {
-                    return Err(DbErr::Custom(
-                        "invalid RBAC presentation copy revision".into(),
-                    ));
-                }
                 if copy.name == name && copy.description.as_deref() == description {
-                    return Ok(copy.name.clone());
+                    return Ok(());
                 }
                 let revision = next_copy_revision(copy.copy_revision)?;
-                if Self::update_copy_on(connection, copy, revision, name, description).await? != 1 {
-                    return Err(DbErr::Custom(
-                        "RBAC presentation copy changed during role update".into(),
-                    ));
+                if Self::update_copy_on(connection, copy, revision, &name, description).await? != 1
+                {
+                    if Self::load_model_on(connection, tenant_id, kind, resource_key, locale)
+                        .await?
+                        .as_ref()
+                        .map(|latest| latest.copy_revision)
+                        != observation.exact_revision
+                    {
+                        return Err(RoleCopyWriteError::Conflict);
+                    }
+                    return Err(
+                        DbErr::Custom("RBAC presentation update was not persisted".into()).into(),
+                    );
                 }
                 Self::verify_copy_on(
                     connection,
@@ -402,13 +432,13 @@ impl SeaOrmRbacPresentationStore {
                     resource_key,
                     locale,
                     revision,
-                    name,
+                    &name,
                     description,
                 )
-                .await?
+                .await?;
             }
-        };
-        Ok(persisted.name)
+        }
+        Ok(())
     }
 
     async fn compare_and_set_source_on(

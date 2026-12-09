@@ -12,6 +12,7 @@ export interface GqlOpts {
 export interface RoleInfo {
   id?: string | null;
   grantSnapshot: string;
+  metadataSnapshot: string;
   slug: string;
   displayName: string;
   description?: string | null;
@@ -46,6 +47,7 @@ export interface UpdateRoleInput {
   description?: string | null;
   permissions?: string[] | null;
   expectedGrantSnapshot?: string;
+  expectedMetadataSnapshot?: string;
 }
 
 export interface RoleMutationPayload {
@@ -78,6 +80,7 @@ export interface AssignUserRolePayload {
 const ROLE_FIELDS = `
     id
     grantSnapshot
+    metadataSnapshot
     slug
     displayName
     description
@@ -288,6 +291,10 @@ export async function updateRole(
   if (permissions !== undefined && !grantSnapshot) {
     throw new Error('Reopen the role before changing its permissions');
   }
+  const editsMetadata = cleanName !== undefined || input.description !== undefined;
+  if (editsMetadata && !input.expectedMetadataSnapshot) {
+    throw new Error('Reopen the role before changing its name or description');
+  }
   const payload: UpdateRoleInput = {
     slug: cleanSlug,
     roleId,
@@ -299,7 +306,8 @@ export async function updateRole(
           : input.description.trim() || null
         : undefined,
     permissions,
-    ...(permissions !== undefined && { expectedGrantSnapshot: grantSnapshot })
+    ...(permissions !== undefined && { expectedGrantSnapshot: grantSnapshot }),
+    ...(editsMetadata && { expectedMetadataSnapshot: input.expectedMetadataSnapshot })
   };
   const data = await graphqlRequest<
     { input: UpdateRoleInput },

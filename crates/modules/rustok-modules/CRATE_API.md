@@ -393,3 +393,9 @@ restart evidence remains open. See the [Inventory packet](../rustok-inventory/co
 - `admit` pins both verified digests against the current serving base and
   locked build. A conflicting build ID or idempotency key cannot alter lineage.
   It does not expose a worker claim, sign, publish, or activate a release.
+- `ModuleControlPlane::native_candidate_source_reader` lets an independently
+  authorized worker retrieve the exact admitted code digest, overlay, and
+  hash-bound execution plan for preparation. The reader fences the current
+  serving base, revalidates the durable build, and reopens the exact overlay.
+  Freshness is point-in-time; this read does not claim work or authorize a
+  worker to sign or activate a release.

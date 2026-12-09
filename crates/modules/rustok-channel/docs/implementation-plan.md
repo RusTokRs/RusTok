@@ -30,9 +30,11 @@ evidence before it can be called verified:
 - **A broken invalidation runtime degrades, it does not fail the replica.** The
   `channel resolution durable invalidation runtime` guardrail is `Degraded`, and
   the channel middleware stops serving resolution from the process cache while
-  the durable listener is not ready (`channel_resolution_cache_bypassed`), so
-  stale routing decisions are impossible without taking the replica out of
-  rotation. See `rustok-cache/docs/operations.md`.
+  the durable listener is not ready (`channel_resolution_cache_bypassed`).
+  The database read is bounded and the cache's last verified observation
+  expires independently of worker liveness. A worker restart or lag requires
+  a fresh observation; a reconciliation already in flight cannot undo a later
+  failure. See `rustok-cache/docs/operations.md`.
 - **Uncached resolution uses one committed snapshot.** PostgreSQL uses a
   read-only repeatable-read transaction; SQLite opens a read transaction.
   Runtime selection, policy evaluation and detail hydration use that same
@@ -82,9 +84,15 @@ evidence before it can be called verified:
   runtime execution remains with the maintainer.
 - **Rule mutations read and write under shared lifecycle admission.** Create,
   patch, reorder and remove reuse the tenant fence taken by channel deletion.
-  Partial patches merge into the live definition. Reorder locks all participating
-  rows before the first generation-advancing write, rejects stale membership
-  and builds the response before commit. Remove locks and deletes within the
+  Partial patches merge into the live definition. The admin now submits only
+  fields changed since opening the editor, so a stale form does not restore an
+  old priority or overwrite another editor's changes to untouched fields.
+  Each edited field carries its original value, checked under the same row
+  lock. Competing edits to the same field conflict atomically; independent
+  fields can still be saved from separate editors. Reorder locks all participating
+  rows before the first generation-advancing write and compares the observed
+  permutation against the locked order, rejecting both membership and priority
+  changes that affect the order. The response is built before commit. Remove locks and deletes within the
   same policy set and still answers `NotFound` if the rule is gone. PostgreSQL
   regression scenarios cover concurrent partial patches and reorder after a
   channel cascade; SQLite covers a stale order after the last rule is removed.
@@ -185,8 +193,11 @@ policy-only fallback.
 
 The built-in host fast-path is retained: explicit selectors -> built-in host slice -> typed policies -> explicit default -> unresolved.
 
-Server middleware supplies locale and OAuth-app request facts, and the cache key
-includes both. The admin package keeps a Leptos-free core, owner transport
+The cache key exhaustively covers server-admitted request facts, including the
+surface, OAuth app, effective locale and name fallback locale. Unbounded text
+is represented by fixed-size digests. Canonical host aliases share a key,
+but rejected hosts retain exact diagnostic identity. Target fallback order
+is primary first, then creation timestamp and UUID. The admin package keeps a Leptos-free core, owner transport
 facade, native server adapter, and REST secondary adapter; it is host-neutral.
 
 Channel Admin binds authenticated authority to the middleware-resolved tenant

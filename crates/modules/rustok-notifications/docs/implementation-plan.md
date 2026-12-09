@@ -276,8 +276,9 @@ delivery transports, and PostgreSQL cross-consumer evidence remain open.
 
 - migrations `m20260723_000013_add_outbox_intake_receipts` and
   `m20260723_000014_add_outbox_intake_rejections`;
-- owner intake selects supported committed `sys_events` envelopes without relay
-  status coupling;
+- owner intake supplies claims and terminal-ID exclusions to the Events SQL
+  source, which selects committed `sys_events` envelopes without relay status
+  coupling and locks the source inside the owner transaction;
 - event decoding is injected by the executable host;
 - semantic source identities for topic-created and mention events;
 - source inbox and accepted receipt commit in one transaction;

@@ -572,9 +572,25 @@ zero-count rejection and fixed vectors. It is not changed to tenant routing.
 Source tests added; compilation, live Iggy tests and old/new deployment
 equivalence verification remain pending.
 
+## DLQ owner boundary (2026-12-09; source only)
+
+The HTTP controller delegates listing and replay to the Outbox owner through
+`rustok_events_module::outbox_dlq`. Outbox owns the tenant-qualified query,
+generation fence, source and history readback, command receipt, and append-only
+audit. The host supplies `DlqReplayAuthority`, which binds tenant, actor and
+OAuth client to the live credential, locks the existing authority chain before
+source/receipt locks and rechecks it before settlement. An unavailable or
+denied authority cannot return a retained successful command. REST fields,
+status codes, audit/receipt identity and migrations are unchanged.
+
+Storage regressions (including the opt-in PostgreSQL temporary-table fixture)
+now live in `rustok-outbox/src/dlq/tests.rs`; the server retains the real
+credential-revocation integration regression. Source and regression changes
+are authored but runtime verification is pending.
+
 ## Tenant-scoped atomic DLQ replay admission (source only)
 
-The HTTP replay helper owns its transaction even for plain-connection callers.
+The Outbox replay helper owns its transaction even for plain-connection callers.
 It takes the exact tenant-scoped source row under PostgreSQL NOWAIT (including
 the required relation mode), or the SQLite writer reservation, before checking
 failed/unclaimed status. The attempt-history relation is admitted NOWAIT on
@@ -708,7 +724,7 @@ reinstallation and successful retry; execution evidence remains pending.
 
 ### DLQ replay refusal versus persistence failure (source only)
 
-Under the tenant-scoped source lock, the HTTP replay helper explicitly checks
+Under the tenant-scoped source lock, the Outbox replay helper explicitly checks
 for an unresolved dispatch attempt before its conditional FAILED-to-PENDING
 write. Only confirmed missing, stale-generation or ineligible source evidence
 is a terminal command refusal. The UPDATE retains its eligibility predicates;

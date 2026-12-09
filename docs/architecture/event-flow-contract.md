@@ -56,6 +56,8 @@ See the [adapter implementation plan](../../crates/modules/rustok-events-module/
 - Events selects one delivery profile for the deployment. Domain modules own
   their business facts and publish through the shared transaction boundary.
 - Outbox owns `sys_events`, retry and local delivery state in its profile.
+  The tenant-scoped DLQ listing and audited replay command are also Outbox-owned;
+  the server calls them through Events and supplies live operator authority.
 - Iggy Connector owns broker selection and readiness. The Iggy profile owns
   its broker stream, offsets and the PostgreSQL handoff used before broker
   acceptance. Effect owners retain their durable completion evidence.
@@ -168,6 +170,9 @@ The Outbox relay's root `DomainEvent` path now uses the same explicit
 `EventHandler` registry as sealed local delivery. It waits for every matching
 module handler and returns handler, capacity, or listener-lifecycle failures to
 the Outbox relay instead of acknowledging the row after an in-memory broadcast.
+Events owns this local target. A root carried in `ContractEventEnvelope` follows
+the identical acknowledged path; it cannot escape into the best-effort memory
+transport just because its wire representation is sealed.
 An initialized empty registry is valid when no module handler matches a root
 event; an absent or inactive registry is not.
 
@@ -361,9 +366,11 @@ registered consumer for that type acknowledges the canonical event ID. The
 generic Outbox owner stores registrations and acknowledgements and never reads
 consumer-owned receipt tables.
 
-Notifications registers before retention starts and commits its Outbox
-acknowledgement in the same transaction as its accepted intake receipt or
-permanent rejection. Retryable intake failures leave the event unacknowledged.
+Notifications registers through the Events intake adapter before retention
+starts and commits its Outbox acknowledgement in the same transaction as its
+accepted intake receipt or permanent rejection. The injected Events SQL source
+owns `sys_events` selection and source locking; Notifications supplies its own
+terminal-ID exclusion subqueries and never reads the source table directly. Retryable intake failures leave the event unacknowledged.
 This protects an existing row through a prolonged consumer outage; it cannot
 reconstruct historical rows already pruned before the consumer was registered.
 See the [consumer-retention decision](../../DECISIONS/2026-11-18-outbox-consumer-retention-acknowledgements.md).

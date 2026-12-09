@@ -19,7 +19,10 @@ use crate::{
 mod pipeline;
 mod workspace;
 use pipeline::{CargoPipelineEvidence, run_cargo_pipeline, validate_cargo_home};
-pub use workspace::materialize_static_distribution_workspace;
+pub use workspace::{
+    PreparedNativeCandidateWorkspace, materialize_native_candidate_workspace,
+    materialize_static_distribution_workspace,
+};
 
 const JOB_CONFIG_CONTRACT: &str = "rustok.static_distribution.job_config";
 const MAX_JOB_CONFIG_BYTES: u64 = 64 * 1024;

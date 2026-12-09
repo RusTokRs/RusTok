@@ -7,6 +7,7 @@ const source = readFileSync(
   new URL('crates/modules/rustok-rbac/admin/src/transport/native_server_adapter.rs', root),
   'utf8',
 );
+const bootstrap = source.split('async fn execute_owner_mutation')[0];
 const owner = readFileSync(
   new URL('crates/modules/rustok-rbac/src/control_plane.rs', root),
   'utf8',
@@ -34,14 +35,17 @@ for (const marker of [
   'RBAC principal context is temporarily unavailable',
   'RBAC tenant context is temporarily unavailable',
   'fn rbac_admin_context_error<E: std::fmt::Debug>(',
+  '.shared_get::<RbacModuleAvailabilityHandle>()',
+  '.permission_availability(&tenant.id)',
 ]) {
-  if (!source.includes(marker)) fail(`RBAC Admin principal/error guard missing ${marker}`);
+  if (!bootstrap.includes(marker)) fail(`RBAC Admin principal/error guard missing ${marker}`);
 }
 
-const principalIndex = source.indexOf('require_direct_control_plane_user(principal, tenant.id)');
-const permissionIndex = source.indexOf('has_control_plane_read_permission(&auth.permissions)');
-if (principalIndex < 0 || permissionIndex < 0 || principalIndex >= permissionIndex) {
-  fail('RBAC Admin must admit a typed direct matching principal before the shared owner read gate');
+const principalIndex = bootstrap.indexOf('require_direct_control_plane_user(principal, tenant.id)');
+const permissionIndex = bootstrap.indexOf('has_control_plane_read_permission(&auth.permissions)');
+const policyIndex = bootstrap.indexOf('.permission_availability(&tenant.id)');
+if (principalIndex < 0 || permissionIndex <= principalIndex || policyIndex <= permissionIndex) {
+  fail('RBAC Admin must admit the direct principal and permissions before loading tenant policy');
 }
 
 for (const forbidden of [
@@ -49,11 +53,13 @@ for (const forbidden of [
   'fn rbac_admin_scope_matches<T: PartialEq>(',
   '.map_err(ServerFnError::new)?',
   '.map_err(|error| ServerFnError::new(error))?',
+  'ModuleControlPlane::new',
+  'SharedModuleEffectivePolicyReader',
   'session_id: auth.session_id',
   'client_id: auth.client_id',
   'grant_type: &auth.grant_type',
 ]) {
-  if (source.includes(forbidden)) fail(`RBAC Admin retains obsolete or unsafe path ${forbidden}`);
+  if (bootstrap.includes(forbidden)) fail(`RBAC Admin retains obsolete or unsafe path ${forbidden}`);
 }
 
 for (const marker of [
@@ -78,10 +84,10 @@ for (const forbidden of [
 if (!cargo.includes('tracing.workspace = true')) {
   fail('RBAC Admin structured control-plane diagnostics require direct tracing dependency');
 }
-if (!cargo.includes('"dep:rustok-rbac"')) {
+if (!cargo.includes('"rustok-rbac/graphql"')) {
   fail('RBAC Admin SSR feature must activate the RBAC owner policy dependency');
 }
 
 console.log(
-  '[verify-rbac-admin-tenant-scope] RBAC Admin requires a typed direct matching principal before permission admission and keeps context failures static publicly',
+  '[verify-rbac-admin-tenant-scope] RBAC Admin requires a typed direct matching principal before permission admission, uses the shared tenant policy provider, and keeps context failures static publicly',
 );

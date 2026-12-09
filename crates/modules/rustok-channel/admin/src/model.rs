@@ -290,18 +290,39 @@ pub struct CreateResolutionRulePayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct PolicyRuleFieldEdit<T> {
+    pub expected: T,
+    pub value: T,
+}
+
+impl<T> PolicyRuleFieldEdit<T> {
+    pub fn new(expected: T, value: T) -> Self {
+        Self { expected, value }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct UpdateResolutionRulePayload {
-    pub priority: Option<i32>,
-    pub is_active: Option<bool>,
-    pub action_channel_id: Option<String>,
-    pub host_equals: Option<String>,
-    pub host_suffix: Option<String>,
-    pub oauth_app_id: Option<String>,
-    pub surface: Option<String>,
-    pub locale: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub priority: Option<PolicyRuleFieldEdit<i32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_active: Option<PolicyRuleFieldEdit<bool>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action_channel_id: Option<PolicyRuleFieldEdit<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_equals: Option<PolicyRuleFieldEdit<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub host_suffix: Option<PolicyRuleFieldEdit<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub oauth_app_id: Option<PolicyRuleFieldEdit<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub surface: Option<PolicyRuleFieldEdit<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub locale: Option<PolicyRuleFieldEdit<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ReorderResolutionRulesPayload {
+    pub expected_rule_ids: Vec<String>,
     pub rule_ids: Vec<String>,
 }

@@ -80,6 +80,7 @@ mod m20261126_000046_reconcile_reply_publication_counters;
 mod m20261126_000047_allow_topic_solution_snapshot_replay;
 mod m20261203_000048_retire_forum_outbox_reply_guard;
 mod m20261209_000049_version_forum_route_delete_visibility;
+mod m20261209_000050_allow_archived_subscription_clear;
 
 use rustok_core::migrations::{
     MigrationPhaseConstraint, MigrationSafetyClass, MigrationSafetyMetadata,
@@ -172,11 +173,16 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261126_000047_allow_topic_solution_snapshot_replay::Migration),
         Box::new(m20261203_000048_retire_forum_outbox_reply_guard::Migration),
         Box::new(m20261209_000049_version_forum_route_delete_visibility::Migration),
+        Box::new(m20261209_000050_allow_archived_subscription_clear::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261209_000050_allow_archived_subscription_clear",
+            vec!["m20260801_000011_add_forum_topic_merge_subscription_reconciliations"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261209_000049_version_forum_route_delete_visibility",
             vec!["m20260806_000025_add_forum_topic_route_tombstone_visibility"],
@@ -255,6 +261,11 @@ impl MigrationSource for ForumMigrationSource {
             ),
             MigrationSafetyMetadata::new(
                 "m20261209_000049_version_forum_route_delete_visibility",
+                MigrationSafetyClass::MaintenanceOnly,
+                MigrationPhaseConstraint::MaintenanceWindow,
+            ),
+            MigrationSafetyMetadata::new(
+                "m20261209_000050_allow_archived_subscription_clear",
                 MigrationSafetyClass::MaintenanceOnly,
                 MigrationPhaseConstraint::MaintenanceWindow,
             ),

@@ -23,6 +23,7 @@ pub struct RbacRoleInfo {
     #[serde(default)]
     pub id: Option<String>,
     pub grant_snapshot: String,
+    pub metadata_snapshot: String,
     pub slug: String,
     pub display_name: String,
     #[serde(default)]
@@ -64,5 +65,31 @@ impl RbacRoleTarget {
         } else {
             Err("Role update was not confirmed for the requested identity".to_string())
         }
+    }
+}
+
+/// Description edits distinguish keeping the stored value from clearing it.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum RbacRoleDescriptionPatch {
+    Keep,
+    Clear,
+    Set(String),
+}
+
+/// Only fields changed from the opened editor snapshot are sent to the owner.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct RbacRoleUpdate {
+    pub target: RbacRoleTarget,
+    pub name: Option<String>,
+    pub description: RbacRoleDescriptionPatch,
+    pub expected_metadata_snapshot: Option<String>,
+    pub grants: Option<RbacGrantReplacement>,
+}
+
+impl RbacRoleUpdate {
+    pub fn has_changes(&self) -> bool {
+        self.name.is_some()
+            || !matches!(self.description, RbacRoleDescriptionPatch::Keep)
+            || self.grants.is_some()
     }
 }

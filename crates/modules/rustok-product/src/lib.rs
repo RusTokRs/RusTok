@@ -94,7 +94,8 @@ pub use runtime::{
     ProductStorefrontCatalogListRuntime,
 };
 pub use rustok_product_ports::{
-    LegacyStorefrontHttpProductsRequest, ProductStorefrontHttpReadPort,
+    LegacyStorefrontHttpProductsRequest, ProductStorefrontAttributeFilterReadPort,
+    ProductStorefrontHttpReadPort,
 };
 pub use services::{
     AdminProductList, AdminProductListItem, AdminProductListQuery, AdminProductListQueryExt,

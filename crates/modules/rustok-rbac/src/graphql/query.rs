@@ -1,9 +1,10 @@
-use super::control_plane::{availability_snapshot, require_direct_control_plane_user};
+use super::control_plane::{
+    availability_snapshot, requested_role_locale, require_direct_control_plane_user,
+};
 use super::types::{PlatformPermissionItem, RoleInfo};
 use crate::{has_control_plane_read_permission, load_tenant_permission_catalog_on};
 use async_graphql::{Context, FieldError, Object, Result};
 use rustok_api::{AuthContext, AuthPrincipalContext, TenantContext, graphql::GraphQLError};
-use rustok_core::i18n::Locale;
 use sea_orm::DatabaseConnection;
 
 /// Map a storage failure to a generic internal error. Raw database errors
@@ -54,8 +55,9 @@ impl RbacQuery {
         }
 
         let db = ctx.data::<DatabaseConnection>()?;
-        let locale = ctx.data_opt::<Locale>().copied().unwrap_or_default();
-        let availability = availability_snapshot(ctx, tenant.id).await;
+        let locale = requested_role_locale(ctx)
+            .map_err(|error| internal_db_error("resolve role locale", error))?;
+        let availability = availability_snapshot(ctx, tenant.id).await?;
         let roles = crate::load_tenant_roles_overview_on(
             db,
             tenant.id,
@@ -70,6 +72,7 @@ impl RbacQuery {
             .map(|role| RoleInfo {
                 id: role.id.map(|id| id.to_string()),
                 grant_snapshot: role.grant_snapshot,
+                metadata_snapshot: role.metadata_snapshot,
                 slug: role.slug,
                 display_name: role.display_name,
                 description: role.description,
@@ -99,7 +102,7 @@ impl RbacQuery {
             ));
         }
 
-        let availability = availability_snapshot(ctx, tenant.id).await;
+        let availability = availability_snapshot(ctx, tenant.id).await?;
         let db = ctx.data::<DatabaseConnection>()?;
         let catalog = load_tenant_permission_catalog_on(db, tenant.id, availability.as_ref())
             .await

@@ -89,7 +89,11 @@ The channel cache uses `channel_resolution_invalidation_state` as its durable so
 triggers on all channel-owned resolution tables advance the global generation in the same
 transaction as the mutation. `channel.resolution.generation.v1` is only a low-latency notification.
 Every serving runtime checks the database generation at startup, after local/Redis notification, and
-at least every five seconds.
+on a five-second reconciliation cadence. A generation read has a two-second deadline. Cached
+decisions are eligible only while the last successful observation is younger than seven seconds
+(measured from the start of its database read). A failed check or a supervised worker exit
+invalidates eligibility without waiting for that deadline. A successful reconciliation clears
+uncertain entries before the cache can serve again.
 
 During an incident:
 
@@ -98,9 +102,10 @@ During an incident:
 2. Check the runtime guardrail reason for `channel resolution durable invalidation runtime`. The
    guardrail reports `degraded`, not `critical`: while the handle is not ready the channel
    middleware stops serving resolution from its process cache
-   (`channel_resolution_cache_bypassed`) and resolves against the owner on every request, so a
-   stale routing decision is impossible but latency and owner load rise. Periodic convergence of
-   the generation still needs repair; the replica is not taken out of readiness.
+   (`channel_resolution_cache_bypassed`) and resolves against the owner on every request instead of
+   returning a stale local entry. Latency and owner load can rise. If the owner cannot read the
+   database either, requests follow the normal resolution-error path; the worker guardrail alone
+   does not take the replica out of readiness.
 3. If Redis publication fails, do not replay channel mutations. Confirm the committed database
    generation advanced and wait for database reconciliation to clear process-local channel tokens.
 4. If the local listener lags, a replica starts without a trusted baseline, or database generation

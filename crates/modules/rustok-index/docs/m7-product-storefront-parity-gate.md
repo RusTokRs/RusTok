@@ -43,6 +43,15 @@ A missing provider, malformed or oversized response, failed owner read, or
 elapsed deadline cannot remove the filter. This does not mount a new storefront
 route or grant serving admission.
 
+When both filters are set, the test-only executor resolves the category
+subtree and attribute terms through the two narrow capabilities of the same
+selected Product runtime, then intersects their predicates in Index. Both
+owner reads and the Index query share one comparison deadline. Neither a
+missing capability nor a failed owner call can fall back to an admin port,
+drop one predicate, or select an Index page. The two owner operations use
+separate read snapshots; this is not evidence of atomicity across Product,
+Taxonomy and Index while concurrent writes are in flight.
+
 ## Query Graph Direct — isolated execution evidence
 
 The authoritative read in the isolated parity harness now uses the same
@@ -254,6 +263,18 @@ This does not establish a shared owner/Index snapshot, facet parity, or latency
 admission for card details. The budgeted adapter bounds the card lookup separately.
 A live owner translation not yet materialized can
 still prevent equivalence; this is not serving admission.
+
+## Separate Product attribute filter resolution
+
+The isolated Distribution comparison can use the typed Product gRPC resolver for
+an attribute-only request. The Product owner resolves terms and option identities
+using the current tenant, requested/default locale and one read-only owner
+snapshot. Product returns a bounded typed expression, not a SQL fragment or
+an Index query. The comparison rejects an unsupported or failed remote call;
+it does not read Product storage from the Index process. This does not qualify
+remote category or combined filters: standalone Taxonomy exposes term names,
+not the category ancestry needed by Product. Mounted behavior and serving
+admission are unchanged.
 
 ## Facet evidence and ownership
 

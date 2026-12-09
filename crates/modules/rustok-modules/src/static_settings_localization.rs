@@ -875,13 +875,8 @@ mod tests {
 
     #[tokio::test]
     async fn uncertain_claim_preserves_localization_receipt_identity() {
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        rustok_outbox::migration::create_owner_operation_receipts_table(
-            &sea_orm_migration::SchemaManager::new(&db),
-        )
-        .await
-        .unwrap();
         let tenant = Uuid::new_v4();
+        let db = crate::settings_claim::sqlite_settings_receipt_fixture(&[tenant]).await;
         let mut command = StaticLocalizedSettingApplyCommand {
             tenant_id: tenant,
             field_id: "storefront.hero.title".into(),
@@ -903,7 +898,8 @@ mod tests {
         // receipt has been admitted, leaving an uncertain claim outcome.
         assert!(matches!(
             service.apply_exact(&registry, command.clone()).await,
-            Err(StaticSettingsLocalizationError::Database(_))
+            Err(StaticSettingsLocalizationError::Database(message))
+                if message.contains("no such table: module_static_tenant_lifecycle")
         ));
         assert!(
             matches!(service.apply_exact(&registry, command.clone()).await,
@@ -918,13 +914,8 @@ mod tests {
 
     #[tokio::test]
     async fn localization_cleanup_failure_does_not_finalize_receipt() {
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        rustok_outbox::migration::create_owner_operation_receipts_table(
-            &sea_orm_migration::SchemaManager::new(&db),
-        )
-        .await
-        .unwrap();
         let tenant = Uuid::new_v4();
+        let db = crate::settings_claim::sqlite_settings_receipt_fixture(&[tenant]).await;
         let command = StaticLocalizedSettingApplyCommand {
             tenant_id: tenant,
             field_id: "storefront.hero.title".into(),

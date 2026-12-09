@@ -3,7 +3,10 @@ use std::collections::BTreeSet;
 use rustok_grid::{ColumnAlign, GridColumnDef};
 
 use crate::i18n::t;
-use crate::model::{RbacAdminBootstrap, RbacModulePermissionGroup, RbacRoleInfo};
+use crate::model::{
+    RbacAdminBootstrap, RbacGrantReplacement, RbacModulePermissionGroup, RbacRoleDescriptionPatch,
+    RbacRoleInfo, RbacRoleTarget, RbacRoleUpdate,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RbacInfoCardViewModel {
@@ -93,6 +96,45 @@ pub fn role_permissions_for_edit(role: &RbacRoleInfo) -> Vec<String> {
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect()
+}
+
+/// Compare with the opened role, not the current role list or default values.
+pub fn build_role_update(
+    role: &RbacRoleInfo,
+    name: &str,
+    description: Option<&str>,
+    permissions: &[String],
+) -> Option<RbacRoleUpdate> {
+    let target = RbacRoleTarget {
+        slug: role.slug.clone(),
+        role_id: role.id.clone()?,
+    };
+    let current_description = role
+        .description
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let description = match description {
+        value if value == current_description => RbacRoleDescriptionPatch::Keep,
+        Some(value) => RbacRoleDescriptionPatch::Set(value.to_owned()),
+        None => RbacRoleDescriptionPatch::Clear,
+    };
+    let grants = (role.slug != "super_admin" && role_permissions_for_edit(role) != permissions)
+        .then(|| RbacGrantReplacement {
+            permissions: permissions.to_vec(),
+            expected_snapshot: role.grant_snapshot.clone(),
+        });
+    let name = (name != role.display_name.trim()).then(|| name.to_owned());
+    let expected_metadata_snapshot = (name.is_some()
+        || !matches!(description, RbacRoleDescriptionPatch::Keep))
+    .then(|| role.metadata_snapshot.clone());
+    Some(RbacRoleUpdate {
+        target,
+        name,
+        expected_metadata_snapshot,
+        description,
+        grants,
+    })
 }
 
 pub fn rbac_permission_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
@@ -280,6 +322,7 @@ mod tests {
                 roles: vec![RbacRoleInfo {
                     id: None,
                     grant_snapshot: "fixture:0".to_string(),
+                    metadata_snapshot: "fixture-metadata".to_string(),
                     slug: "admin".to_string(),
                     display_name: "Admin".to_string(),
                     description: None,
@@ -349,6 +392,7 @@ mod tests {
         let role = RbacRoleInfo {
             id: None,
             grant_snapshot: "fixture:0".to_string(),
+            metadata_snapshot: "fixture-metadata".to_string(),
             slug: "editor".to_string(),
             display_name: "Editor".to_string(),
             description: None,
@@ -373,6 +417,7 @@ mod tests {
             RbacRoleInfo {
                 id: None,
                 grant_snapshot: "fixture:0".to_string(),
+                metadata_snapshot: "fixture-metadata".to_string(),
                 slug: "admin".to_string(),
                 display_name: "Admin".to_string(),
                 description: None,
@@ -383,6 +428,7 @@ mod tests {
             RbacRoleInfo {
                 id: None,
                 grant_snapshot: "fixture:0".to_string(),
+                metadata_snapshot: "fixture-metadata".to_string(),
                 slug: "customer".to_string(),
                 display_name: "Customer".to_string(),
                 description: None,
@@ -416,6 +462,7 @@ mod tests {
         let roles = vec![RbacRoleInfo {
             id: None,
             grant_snapshot: "fixture:0".to_string(),
+            metadata_snapshot: "fixture-metadata".to_string(),
             slug: "admin".to_string(),
             display_name: "Admin".to_string(),
             description: None,

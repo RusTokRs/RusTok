@@ -643,12 +643,12 @@ async fn update_resolution_rule(
     ensure_channel_manage_access(tenant.id, &current)?;
     ensure_policy_set_belongs_to_tenant(&ctx, tenant.id, policy_set_id).await?;
 
-    if let Some(action_channel_id) = input.action_channel_id {
-        ensure_channel_belongs_to_tenant(&ctx, tenant.id, action_channel_id).await?;
+    if let Some(edit) = &input.action_channel_id {
+        ensure_channel_belongs_to_tenant(&ctx, tenant.id, edit.value).await?;
     }
 
-    if let Some(ref oauth_app_id_str) = input.oauth_app_id {
-        let trimmed = oauth_app_id_str.trim();
+    if let Some(edit) = &input.oauth_app_id {
+        let trimmed = edit.value.trim();
         if !trimmed.is_empty() {
             let app_uuid = Uuid::parse_str(trimmed)
                 .map_err(|_| Error::BadRequest("Invalid oauth_app_id UUID".to_string()))?;
@@ -689,6 +689,7 @@ async fn reorder_resolution_rules(
         .reorder_resolution_rules(
             policy_set_id,
             ReorderChannelResolutionRulesInput {
+                expected_rule_ids: input.expected_rule_ids,
                 rule_ids: input.rule_ids,
             },
         )
@@ -840,6 +841,16 @@ fn map_channel_error(error: rustok_channel::ChannelError) -> Error {
         ref error if error.is_stale_name_edit() => http_error(rustok_web::HttpError::new(
             StatusCode::CONFLICT,
             "channel_name_edit_stale",
+            error.to_string(),
+        )),
+        ref error if error.is_stale_rule_field() => http_error(rustok_web::HttpError::new(
+            StatusCode::CONFLICT,
+            "channel_policy_rule_field_stale",
+            error.to_string(),
+        )),
+        ref error if error.is_stale_rule_order() => http_error(rustok_web::HttpError::new(
+            StatusCode::CONFLICT,
+            "channel_policy_rule_order_stale",
             error.to_string(),
         )),
         ChannelError::SlugAlreadyExists(_)

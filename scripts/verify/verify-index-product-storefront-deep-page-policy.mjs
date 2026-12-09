@@ -87,15 +87,17 @@ if (/query\.page\s*=[^=]/.test(executor) || /query\.per_page\s*=[^=]/.test(execu
 
 const ownerPosition = executor.indexOf('list_filtered_published_products(');
 const classifierPosition = executor.indexOf('classify_product_storefront_index_page_scope(&query)');
-const schemaReadPosition = executor.indexOf('.schema_read_port()');
+const productPredicatePositions = [
+  '.storefront_category_read_port()',
+  '.storefront_attribute_filter_read_port()',
+].map((marker) => executor.indexOf(marker));
 if (
   ownerPosition < 0 ||
   classifierPosition < 0 ||
-  schemaReadPosition < 0 ||
   ownerPosition > classifierPosition ||
-  classifierPosition > schemaReadPosition
+  productPredicatePositions.some((position) => position <= classifierPosition)
 ) {
-  fail('deep-page classification must happen after owner success and before projected schema/EAV reads');
+  fail('deep-page classification must happen after owner success and before projected Product predicate reads');
 }
 
 console.log('[verify-index-product-storefront-deep-page-policy] shallow pages stay shadow-eligible; owner-valid offsets above 10000 stay typed owner-native without clamp/rewrite');
