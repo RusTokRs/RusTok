@@ -4,6 +4,18 @@
 
 Entity-specific SEO authoring does not live in `rustok-seo-admin`: pages, products, blog and forum embed SEO panels in their own module-owned admin and authoring surfaces via `rustok-seo-panel`.
 
+## Translation journal ordering
+
+The translation change feed uses tenant-local commit positions on PostgreSQL.
+A page with changes always returns a checkpoint, even at the end of its
+bounded window, so Translation Inventory can persist the last change. Legacy
+numeric checkpoints replay the retained journal.
+
+Apply `m20261209_000015_order_seo_translation_change_commits` before deploying
+the new reader. The PostgreSQL migration locks and backfills the journal;
+allow for blocked writes during that step. Drain old inventory workers
+before the new reader persists a checkpoint.
+
 ## Purpose
 
 The purpose of the module is to give the platform a unified typed SEO runtime: owner modules publish target records and safe fields for templates, and `rustok-seo` centrally builds effective metadata, bulk remediation, diagnostics and the public/storefront read-side.

@@ -11,6 +11,7 @@ use rustok_outbox_storage::migration::{
     create_outbox_owner_receipt_integrity, create_outbox_temporal_clock,
     create_outbox_temporal_clock_integrity, create_owner_operation_receipts_table,
 };
+use rustok_test_utils::translation::assert_change_cursor_replay;
 use rustok_translation_targets::{
     OpaqueCursor, ReadTranslationResourceRequest, TranslationFieldPatch, TranslationPatchRequest,
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, TranslationTargetProvider,
@@ -165,6 +166,7 @@ async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
         .await?;
     assert_eq!(legacy.changes.len(), 2);
     assert_eq!(legacy.next_cursor, second.next_cursor);
+    assert_change_cursor_replay(&provider, read_context(tenant_id, "cursor-replay")).await?;
     observer.close().await?;
     slow_connection.close().await?;
     fast_connection.close().await?;

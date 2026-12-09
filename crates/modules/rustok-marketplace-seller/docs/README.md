@@ -1,5 +1,16 @@
 # `rustok-marketplace-seller` Documentation
 
+## Translation journal ordering
+
+The translation change feed uses tenant-local commit positions on PostgreSQL.
+SQLite already serializes writes and still uses its existing row sequence.
+Legacy `v1` checkpoints replay the retained journal.
+
+Apply `m20261209_000007_order_seller_translation_change_commits` before deploying
+the new reader. The PostgreSQL migration locks and backfills the journal;
+allow for blocked writes during that step. Drain old inventory workers
+before the new reader persists a checkpoint.
+
 ## Purpose
 
 `rustok-marketplace-seller` owns seller management, membership, and store bindings within the RusToK Marketplace family.

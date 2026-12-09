@@ -11,6 +11,7 @@ mod m20260930_000011_add_seo_queue_constraints;
 mod m20260930_000012_add_seo_tenant_foreign_keys;
 mod m20261018_000013_add_seo_bulk_job_skipped_count;
 mod m20261201_000014_add_canonical_redirect_receipts;
+mod m20261209_000015_order_seo_translation_change_commits;
 
 use sea_orm_migration::prelude::*;
 
@@ -29,5 +30,6 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260930_000012_add_seo_tenant_foreign_keys::Migration),
         Box::new(m20261018_000013_add_seo_bulk_job_skipped_count::Migration),
         Box::new(m20261201_000014_add_canonical_redirect_receipts::Migration),
+        Box::new(m20261209_000015_order_seo_translation_change_commits::Migration),
     ]
 }

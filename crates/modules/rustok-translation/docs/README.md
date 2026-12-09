@@ -394,6 +394,24 @@ never auto-select the first entry.
 - `cargo xtask validate-manifest`
 - `npm run verify:translation:admin-boundary`
 
+### Provider change-cursor coverage
+
+The shared PostgreSQL replay assertion in `rustok_test_utils::translation`
+covers the 26 target identities marked `registered` in the
+[Translation surface registry](../../../../docs/modules/translation-surfaces.json).
+It checks opaque checkpoint advancement and identical replay order across
+page sizes. Producer-specific late-commit scenarios remain separate. A test
+wired into this suite is not evidence that it passed or that a pilot is ready.
+
+- Taxonomy `term`: `rustok-taxonomy` integration test `translation_target_postgres`.
+- Product `category_seo` and `variant_attribute_value`: `rustok-product` integration
+  test `postgres_migrations`, scenario
+  `product_schema_translation_cursors_preserve_late_commits_in_every_stream`.
+- Settings `static_settings`: server integration test
+  `static_settings_translation_target_postgres` with `mod-translation`; runs
+  the real provider against a localized package manifest isolated to a child process.
+- Product `option` is not registered, so it is not counted as covered.
+
 ## Related Documents
 
 - [Implementation plan](implementation-plan.md)

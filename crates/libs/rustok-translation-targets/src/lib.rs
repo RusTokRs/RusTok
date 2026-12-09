@@ -492,6 +492,9 @@ pub struct TranslationTargetChange {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TranslationTargetChangePage {
     pub changes: Vec<TranslationTargetChange>,
+    /// Resume checkpoint for this change page, not just a pagination link.
+    /// A non-empty page must advance it, even at the end of the current window.
+    /// An empty page without an advancing checkpoint means the feed is drained.
     pub next_cursor: Option<OpaqueCursor>,
 }
 

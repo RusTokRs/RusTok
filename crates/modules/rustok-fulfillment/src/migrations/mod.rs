@@ -15,6 +15,7 @@ mod m20260912_000118_add_shipping_option_translation_change_journal;
 mod m20260925_000119_type_checkout_fulfillment_identity;
 mod m20261003_000120_create_checkout_identity_anchor;
 mod m20261101_000121_enforce_provider_effect_admission;
+mod m20261209_000122_order_shipping_option_translation_change_commits;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -38,11 +39,16 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260925_000119_type_checkout_fulfillment_identity::Migration),
         Box::new(m20261003_000120_create_checkout_identity_anchor::Migration),
         Box::new(m20261101_000121_enforce_provider_effect_admission::Migration),
+        Box::new(m20261209_000122_order_shipping_option_translation_change_commits::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261209_000122_order_shipping_option_translation_change_commits",
+            vec!["m20260912_000118_add_shipping_option_translation_change_journal"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261101_000121_enforce_provider_effect_admission",
             vec!["m20261003_000120_create_checkout_identity_anchor"],

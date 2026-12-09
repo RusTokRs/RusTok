@@ -23,6 +23,7 @@ use rustok_server::{
     auth::AuthConfig, common::settings::RustokSettings,
     services::module_event_dispatcher::build_shared_runtime_extensions_with_host_providers,
 };
+use rustok_test_utils::translation::assert_change_cursor_replay;
 use rustok_test_utils::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
@@ -441,6 +442,9 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         deleted_progress.owner_change_cursor.as_ref(),
         Some(&deleted_cursor)
     );
+
+    let replay_context = read_context(tenant_id, "cursor-replay");
+    assert_change_cursor_replay(provider.as_ref(), replay_context).await?;
 
     drop(provider);
     drop(first_provider);

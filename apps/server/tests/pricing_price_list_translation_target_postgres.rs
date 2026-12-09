@@ -20,17 +20,19 @@ use rustok_server::{
         server_runtime_context::ServerRuntimeContext,
     },
 };
+use rustok_test_utils::translation::assert_change_cursor_replay;
 use rustok_test_utils::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
 };
 use rustok_translation_targets::{
-    ListTranslationResourcesRequest, OwnerSlug, ReadTranslationResourceRequest, ResourceKind,
+    ListTranslationResourcesRequest, OpaqueCursor, OwnerSlug, ReadTranslationResourceRequest,
+    ResourceKind,
     TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
     TranslationResourceSnapshot, TranslationTargetChangesRequest, TranslationTargetProgressRequest,
     TranslationTargetProvider, translation_target_registry,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait};
 use sea_orm_migration::MigratorTrait;
 use uuid::Uuid;
 
@@ -375,6 +377,77 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         deleted_progress.owner_change_cursor.as_ref(),
         Some(&deleted_cursor)
     );
+
+    // Allocate the lower row identity first, but commit it after the other writer.
+    let insert = |revision: &str| {
+        Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO price_list_translation_change_journal
+             (operation_id, tenant_id, price_list_id, resource_revision, lifecycle)
+             VALUES ($1, $2, $3, $4, 'active')",
+            [
+                Uuid::new_v4().into(),
+                tenant_id.into(),
+                Uuid::new_v4().into(),
+                revision.to_string().into(),
+            ],
+        )
+    };
+    let slow = first_connection.begin().await?;
+    slow.execute_raw(insert("late-commit")).await?;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let fast = second_connection.begin().await?;
+        fast.execute_raw(insert("early-commit")).await?;
+        fast.commit().await
+    })
+    .await??;
+
+    let first = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-first"),
+            TranslationTargetChangesRequest {
+                after: Some(deleted_cursor),
+                limit: 1,
+            },
+        )
+        .await?;
+    assert_eq!(first.changes.len(), 1);
+    assert_eq!(first.changes[0].resource_revision.as_str(), "early-commit");
+    assert!(first.next_cursor.is_some());
+
+    slow.commit().await?;
+    let second = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-second"),
+            TranslationTargetChangesRequest {
+                after: first.next_cursor,
+                limit: 1,
+            },
+        )
+        .await?;
+    assert_eq!(second.changes.len(), 1);
+    assert_eq!(second.changes[0].resource_revision.as_str(), "late-commit");
+    assert!(second.next_cursor.is_some());
+
+    let legacy = provider
+        .read_changes(
+            read_context(tenant_id, "commit-order-legacy-replay"),
+            TranslationTargetChangesRequest {
+                after: Some(OpaqueCursor::new("v1:999:999")?),
+                limit: 100,
+            },
+        )
+        .await?;
+    assert!(
+        legacy
+            .changes
+            .iter()
+            .any(|change| change.resource_revision.as_str() == "late-commit")
+    );
+    assert_eq!(legacy.next_cursor, second.next_cursor);
+
+    let replay_context = read_context(tenant_id, "cursor-replay");
+    assert_change_cursor_replay(provider.as_ref(), replay_context).await?;
 
     drop(provider);
     drop(first_provider);

@@ -4,6 +4,8 @@ use std::{
     time::Duration,
 };
 
+#[cfg(feature = "mod-translation")]
+use rustok_api::{PortActor, PortContext};
 use rustok_api::TenantLocale;
 use rustok_migrations::Migrator;
 use rustok_modules::translation::{
@@ -20,6 +22,13 @@ use rustok_modules::{
         StaticSettingsTranslationReadService,
     },
 };
+#[cfg(feature = "mod-translation")]
+use rustok_server::{
+    modules::manifest::{ManifestManager, ManifestModuleSpec, ModulesManifest, builtin_module_catalog},
+    static_settings_translation_target::StaticSettingsTranslationTargetProvider,
+};
+#[cfg(feature = "mod-translation")]
+use rustok_test_utils::translation::assert_change_cursor_replay;
 use rustok_test_utils::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
@@ -34,12 +43,21 @@ use uuid::Uuid;
 const ADMIN_URL_ENV: &str = "RUSTOK_MIGRATION_SMOKE_ADMIN_URL";
 const MODULE_SLUG: &str = "storefront";
 const FIELD_ID: &str = "storefront.title";
+#[cfg(feature = "mod-translation")]
+const CURSOR_FIXTURE_CHILD_ENV: &str = "RUSTOK_SETTINGS_CURSOR_FIXTURE_CHILD";
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "requires PostgreSQL admin access"]
 async fn settings_translation_multi_replica_apply_replay_and_cursor_recovery_postgres() {
+    #[cfg(feature = "mod-translation")]
+    if std::env::var_os(CURSOR_FIXTURE_CHILD_ENV).is_none() {
+        run_with_cursor_manifest()
+            .unwrap_or_else(|error| panic!("Settings Translation cursor fixture failed: {error}"));
+        return;
+    }
+
     with_settings_postgres_database(
         "rustok_settings_translation_evidence",
         |replica_a, replica_b, recovery| async move {
@@ -237,11 +255,95 @@ async fn settings_translation_multi_replica_apply_replay_and_cursor_recovery_pos
                 return Err("neutral Settings target revision was not recovered".into());
             }
 
+            #[cfg(feature = "mod-translation")]
+            {
+                let provider = StaticSettingsTranslationTargetProvider::new(recovery.clone());
+                let context = PortContext::new(
+                    tenant_id.to_string(),
+                    PortActor::system(),
+                    "en",
+                    Uuid::new_v4().to_string(),
+                )
+                .with_deadline(Duration::from_secs(30));
+                assert_change_cursor_replay(&provider, context).await?;
+            }
+
             Ok(())
         },
     )
     .await
     .unwrap_or_else(|error| panic!("Settings Translation PostgreSQL evidence failed: {error}"));
+}
+
+#[cfg(feature = "mod-translation")]
+fn run_with_cursor_manifest() -> TestResult<()> {
+    use std::{fs, path::Path, process::Command};
+
+    fn write_package(path: &Path, slug: &str, settings: &str) -> std::io::Result<()> {
+        fs::create_dir_all(path)?;
+        fs::write(
+            path.join("rustok-module.toml"),
+            format!(
+                "[module]\nslug = \"{slug}\"\nname = \"{slug}\"\nversion = \"0.1.0\"\n\
+                 ownership = \"first_party\"\ntrust_level = \"verified\"\n{settings}"
+            ),
+        )
+    }
+
+    let workspace = tempfile::tempdir()?;
+    // The host discovers all built-ins; make their package contracts present,
+    // but give localization metadata only to the fixture module.
+    for (slug, spec) in builtin_module_catalog() {
+        let path = spec.path.ok_or_else(|| format!("{slug} has no package path"))?;
+        write_package(&workspace.path().join(path), slug, "")?;
+    }
+    let package_path = "fixture-storefront";
+    write_package(
+        &workspace.path().join(package_path),
+        MODULE_SLUG,
+        r#"
+[settings.title]
+type = "string"
+
+[settings_localization]
+localized_fields = { "storefront.title" = "title" }
+"#,
+    )?;
+
+    let mut manifest = ModulesManifest::default();
+    manifest.modules.insert(
+        MODULE_SLUG.to_owned(),
+        ManifestModuleSpec {
+            source: "path".to_owned(),
+            crate_name: "rustok-settings-cursor-fixture".to_owned(),
+            path: Some(package_path.to_owned()),
+            ..Default::default()
+        },
+    );
+    let manifest_path = workspace.path().join("modules.toml");
+    ManifestManager::save_to_path(&manifest_path, &manifest)?;
+
+    // Keep the manifest override local to this test process.
+    let output = Command::new(std::env::current_exe()?)
+        .args([
+            "--ignored",
+            "--exact",
+            "settings_translation_multi_replica_apply_replay_and_cursor_recovery_postgres",
+            "--nocapture",
+        ])
+        .env(CURSOR_FIXTURE_CHILD_ENV, "1")
+        .env("RUSTOK_MODULES_MANIFEST", manifest_path)
+        .output()?;
+    if !output.status.success() {
+        return Err(format!(
+            "Settings cursor test exited with {}:\n{}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        )
+        .into());
+    }
+    Ok(())
 }
 
 // This checks owner admission, rollback, claim cleanup and receipt replay. The
