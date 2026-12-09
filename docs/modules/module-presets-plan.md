@@ -312,6 +312,10 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   Shipped profiles default to enabling the connector with Order; the reader still
   requires effective owner and connector policy and Order read permission.
   Order projects only saved status fields, not the full order or buyer data.
+- AI ↔ Product follows the same automatic membership rule. It binds to the
+  host-selected Product catalogue; matched read and write authority is
+  required to save localized copy with a predecessor revision.
+
 
 ## 7. Existing blockers to carry forward
 

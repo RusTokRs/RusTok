@@ -1,0 +1,224 @@
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
+
+use rustok_ai::product_catalog::{
+    AiProductCopyUpdate, AiProductReadRequest, AiProductTranslationInput,
+    SharedAiProductCatalogFactory,
+};
+use rustok_api::{
+    HostRuntimeContext, Permission, PortActor, PortContext, PortError,
+    module_policy::{
+        ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+        ModuleEffectivePolicyReaderError, ModuleEffectivePolicyView,
+        SharedModuleEffectivePolicyReader,
+    },
+};
+use rustok_core::{ModuleRuntimeExtensions, events::TransactionalEventBus, module::RusToKModule};
+use rustok_product::{
+    CatalogService, ProductCatalogCommandRuntime, ProductCatalogReadProfile,
+    ProductCatalogReadRuntime,
+};
+use rustok_product_ports::{
+    ProductCatalogReadPort, ProductProjectionRequest, PublishedProductsRequest,
+    StorefrontProductList, VariantProductProjectionRequest, dto::ProductResponse,
+};
+use sea_orm::Database;
+use serde_json::json;
+use uuid::Uuid;
+
+struct TenantPolicy(AtomicBool);
+
+#[async_trait::async_trait]
+impl ModuleEffectivePolicyReader for TenantPolicy {
+    async fn resolve(
+        &self,
+        _: Uuid,
+    ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+        Ok(ModuleEffectivePolicyView {
+            policy_revision: "product-test".into(),
+            decisions: ["ai", "product", "ai_product_connector"]
+                .into_iter()
+                .map(|slug| ModuleEffectivePolicyDecisionView {
+                    module_slug: slug.into(),
+                    enabled: slug != "ai_product_connector" || self.0.load(Ordering::SeqCst),
+                    policy_revision: "product-test".into(),
+                    denial_reasons: vec![],
+                })
+                .collect(),
+        })
+    }
+}
+
+struct ReadFixture {
+    calls: AtomicUsize,
+    product: ProductResponse,
+}
+
+#[async_trait::async_trait]
+impl ProductCatalogReadPort for ReadFixture {
+    async fn read_product_projection(
+        &self,
+        _: PortContext,
+        _: ProductProjectionRequest,
+    ) -> Result<ProductResponse, PortError> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Ok(self.product.clone())
+    }
+    async fn read_variant_product_projection(
+        &self,
+        _: PortContext,
+        _: VariantProductProjectionRequest,
+    ) -> Result<ProductResponse, PortError> {
+        panic!("AI must not read variants through this connector")
+    }
+    async fn list_published_products(
+        &self,
+        _: PortContext,
+        _: PublishedProductsRequest,
+    ) -> Result<StorefrontProductList, PortError> {
+        panic!("AI must not list the catalogue through this connector")
+    }
+}
+
+fn product_fixture(tenant: Uuid, product: Uuid) -> ProductResponse {
+    serde_json::from_value(json!({
+        "id": product, "tenant_id": tenant, "status": "draft", "fulfillment_requirement": "physical",
+        "vendor": "vendor", "product_type": "item", "shipping_profile_slug": "physical",
+        "tags": ["tag"], "metadata": {"owner_only": "not for AI"},
+        "created_at": "2026-01-01T10:00:00Z", "updated_at": "2026-01-01T10:00:00Z",
+        "revision": 7, "translations": [{"locale":"en", "title":"Saved copy", "handle":"stable"}],
+        "variants": [], "images": [],
+    })).unwrap()
+}
+
+fn update(product: Uuid) -> AiProductCopyUpdate {
+    AiProductCopyUpdate {
+        product_id: product,
+        expected_revision: 7,
+        translations: vec![AiProductTranslationInput {
+            locale: "ru".into(),
+            title: "Новый текст".into(),
+            handle: Some("stable-ru".into()),
+            description: Some("Описание".into()),
+            meta_title: None,
+            meta_description: None,
+        }],
+    }
+}
+
+#[tokio::test]
+async fn registered_factory_preserves_owner_profiles_and_enforces_tenant_permissions() {
+    let mut extensions = ModuleRuntimeExtensions::default();
+    let module = crate::AiProductConnectorModule;
+    module.register_runtime_extensions(&mut extensions).unwrap();
+    assert!(module.register_runtime_extensions(&mut extensions).is_err());
+    let factory = extensions.get::<SharedAiProductCatalogFactory>().unwrap();
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    let host = HostRuntimeContext::new(db.clone());
+    let policy = Arc::new(TenantPolicy(AtomicBool::new(true)));
+    assert!((factory.0)(&host).is_none());
+    let host = host.with_shared_value(SharedModuleEffectivePolicyReader(policy.clone()));
+    assert!((factory.0)(&host).is_none());
+
+    let tenant = Uuid::new_v4();
+    let product = Uuid::new_v4();
+    let fixture = Arc::new(ReadFixture {
+        calls: AtomicUsize::new(0),
+        product: product_fixture(tenant, product),
+    });
+    let owner = Arc::new(CatalogService::new(db, TransactionalEventBus::read_only()));
+    let command = ProductCatalogCommandRuntime::in_process(
+        host.db_clone(),
+        TransactionalEventBus::read_only(),
+    );
+    let mismatched = host
+        .clone()
+        .with_shared_value(ProductCatalogReadRuntime::external(fixture.clone()))
+        .with_shared_value(command.clone());
+    assert!((factory.0)(&mismatched).unwrap().writer.is_none());
+    let external = host
+        .clone()
+        .with_shared_value(ProductCatalogReadRuntime::external(fixture.clone()))
+        .with_shared_value(ProductCatalogCommandRuntime::external(owner));
+    assert!((factory.0)(&external).unwrap().writer.is_some());
+    let selected = host
+        .with_shared_value(ProductCatalogReadRuntime::new(
+            fixture.clone(),
+            ProductCatalogReadProfile::EmbeddedNative,
+        ))
+        .with_shared_value(command);
+    let access = (factory.0)(&selected).unwrap();
+    let writer = access.writer.unwrap();
+    let actor = PortActor::user(Uuid::new_v4().to_string());
+    let context = PortContext::new(tenant.to_string(), actor.clone(), "ru", "ai-product-test")
+        .with_deadline(std::time::Duration::from_secs(30));
+    let read = || AiProductReadRequest {
+        product_id: product,
+        locale: Some("ru".into()),
+        fallback_locale: None,
+    };
+    let no_read = access
+        .reader
+        .read_product_projection(context.clone(), &[], read())
+        .await
+        .unwrap_err();
+    assert_eq!(no_read.code, "ai_product.catalog_permission_denied");
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+    let read_only = [Permission::PRODUCTS_READ];
+    let no_write = writer
+        .check_copy_admission(&context, &read_only)
+        .await
+        .unwrap_err();
+    assert_eq!(no_write.code, "ai_product.catalog_permission_denied");
+
+    let write = [Permission::PRODUCTS_READ, Permission::PRODUCTS_UPDATE];
+    writer.check_copy_admission(&context, &write).await.unwrap();
+    policy.0.store(false, Ordering::SeqCst);
+    let disabled = writer
+        .update_product_copy(
+            context.clone().with_idempotency_key("ai-product-copy:test"),
+            &write,
+            update(product),
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(disabled.code, "ai_product.connector_disabled");
+    policy.0.store(true, Ordering::SeqCst);
+
+    let foreign = PortContext::new(Uuid::new_v4().to_string(), actor, "ru", "ai-product-test");
+    let wrong_scope = access
+        .reader
+        .read_product_projection(foreign, &read_only, read())
+        .await
+        .unwrap_err();
+    assert_eq!(wrong_scope.code, "ai_product.owner_scope_mismatch");
+    let snapshot = access
+        .reader
+        .read_product_projection(context, &read_only, read())
+        .await
+        .unwrap();
+    assert_eq!(snapshot.id, product);
+    assert_eq!(snapshot.revision, 7);
+    assert_eq!(snapshot.translations[0].handle, "stable");
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn command_mapping_is_text_only_and_always_uses_a_predecessor_revision() {
+    let input = crate::integrations::copy_input(update(Uuid::new_v4()));
+    assert_eq!(input.expected_revision, Some(7));
+    assert!(input.attribute_values.is_empty());
+    assert!(
+        input.status.is_none()
+            && input.metadata.is_none()
+            && input.tags.is_none()
+            && input.brands.is_none()
+    );
+    assert!(input.vendor.is_keep() && input.seller_id.is_keep() && input.product_type.is_keep());
+    assert!(input.shipping_profile_slug.is_keep() && input.primary_category_id.is_keep());
+    let translations = input.translations.unwrap();
+    assert_eq!(translations.len(), 1);
+    assert_eq!(translations[0].locale, "ru");
+}

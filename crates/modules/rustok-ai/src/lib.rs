@@ -15,7 +15,9 @@ pub mod agent;
 mod agent_safety;
 #[cfg(feature = "server")]
 pub mod direct;
-pub use ports::{generated_image_sink, order_status_reader};
+pub use ports::{generated_image_sink, order_status_reader, product_catalog};
+#[cfg(all(test, feature = "server"))]
+mod product_catalog_test_support;
 pub mod engine;
 #[cfg(feature = "server")]
 pub mod entities;
@@ -139,7 +141,6 @@ pub use service::{
     CreateAiTaskProfileInput, CreateAiToolProfileInput, PutAiStructuredBudgetPolicyInput,
     PutAiStructuredProviderPolicyInput, ResolveAiAgentWorkflowStageApprovalInput,
     ResumeAiApprovalInput, RunAiTaskJobInput, SendAiChatMessageInput, SharedAiEgressPolicy,
-    SharedAiProductCatalogCommandPort, SharedAiProductCatalogReadPort,
     SharedAiProviderTargetCatalog, SharedAiRagRetrievalPort, SharedAiSecretResolverRegistry,
     SharedAiStructuredResultKeyringConfig, StartAiChatSessionInput,
     UpdateAiAgentModelAssignmentInput, UpdateAiAgentPrincipalInput, UpdateAiProviderProfileInput,

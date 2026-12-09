@@ -19,9 +19,11 @@ graphql = ["server", "dep:async-graphql", "rustok-api/server"]
 fastembed = ["server", "dep:rig-fastembed"]
 generated-image-sink = ["rustok-api/runtime"]
 order-status-reader = ["rustok-api/runtime"]
+product-catalog-access = ["rustok-api/runtime"]
 server = [
   "generated-image-sink",
   "order-status-reader",
+  "product-catalog-access",
   "dep:aes-gcm",
   "dep:alloy",
   "dep:jsonschema",
@@ -33,7 +35,6 @@ server = [
   "dep:rustok-ai-product",
   "dep:rustok-ai-media",
   "dep:rustok-mcp",
-  "dep:rustok-product-ports",
   "dep:rustok-runtime",
   "dep:rustok-telemetry",
   "dep:rig",
@@ -76,7 +77,6 @@ rustok-api.workspace = true
 rustok-blog-owner = { package = "rustok-blog", path = "../rustok-blog", optional = true }
 rustok-core = { workspace = true, optional = true }
 rustok-mcp = { workspace = true, optional = true }
-rustok-product-ports = { workspace = true, optional = true }
 rustok-runtime = { workspace = true, optional = true }
 rustok-secrets.workspace = true
 rust_decimal.workspace = true

@@ -77,12 +77,18 @@ forbidText(providerRuntime, 'SharedAiOrderStatusPort', 'removed server Order che
 forbidText(aiCargo, 'rustok-order =', 'AI directly depending on Order');
 forbidText(aiCargo, 'dep:rustok-order', 'AI directly selecting Order');
 
-for (const required of [
-  '#[cfg(all(feature = "mod-ai", feature = "mod-product"))]',
-  'host.with_shared_value(rustok_ai::SharedAiProductCatalogReadPort(',
-]) {
-  requireText(providerRuntime, required, 'server AI runtime gate');
+const serverProductConnector = lineStartingWith(serverCargo, 'mod-ai_product_connector =', 'server Product connector feature');
+const distributionProductConnector = lineStartingWith(distributionCargo, 'mod-ai_product_connector =', 'distribution Product connector feature');
+for (const feature of ['"mod-ai"', '"mod-product"']) {
+  requireText(serverProductConnector, feature, 'server Product connector owners');
+  requireText(distributionProductConnector, feature, 'distribution Product connector owners');
 }
+requireText(serverProductConnector, 'rustok-distribution/mod-ai_product_connector', 'server Product connector delegation');
+requireText(distributionSource, '#[cfg(feature = "mod-ai_product_connector")]', 'distribution Product connector gate');
+requireText(distributionSource, 'registry.register(rustok_ai_product_connector::AiProductConnectorModule)', 'distribution Product connector registration');
+requireText(read('crates/modules/rustok-ai-product-connector/src/module.rs'), 'SharedAiProductCatalogFactory', 'Product connector publishes its factory');
+forbidText(providerRuntime, 'SharedAiProductCatalog', 'removed server AI Product binding');
+forbidText(aiCargo, 'dep:rustok-product-ports', 'AI directly selecting Product ports');
 
 const collectRustFiles = (directory) => {
   const files = [];

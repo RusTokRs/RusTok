@@ -288,6 +288,8 @@ pub fn build_registry() -> ModuleRegistry {
     let registry = registry.register(rustok_ai_media_connector::AiMediaConnectorModule);
     #[cfg(feature = "mod-ai_order_connector")]
     let registry = registry.register(rustok_ai_order_connector::AiOrderConnectorModule);
+    #[cfg(feature = "mod-ai_product_connector")]
+    let registry = registry.register(rustok_ai_product_connector::AiProductConnectorModule);
     generated_promotions::register_promoted_modules(registry)
 }
 

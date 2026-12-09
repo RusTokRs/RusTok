@@ -559,42 +559,6 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
-    #[cfg(all(feature = "mod-ai", feature = "mod-product"))]
-    let host =
-        if let Some(runtime) = server.shared_get::<rustok_product::ProductCatalogReadRuntime>() {
-            host.with_shared_value(rustok_ai::SharedAiProductCatalogReadPort(
-                runtime.read_port(),
-            ))
-        } else {
-            host
-        };
-
-    #[cfg(all(feature = "mod-ai", feature = "mod-product"))]
-    let host = match (
-        server.shared_get::<rustok_product::ProductCatalogReadRuntime>(),
-        server.shared_get::<rustok_product::ProductCatalogCommandRuntime>(),
-    ) {
-        // The revision used by product_copy must come from the authority that accepts the write.
-        // External read and command runtimes selected at startup share a configured endpoint.
-        (Some(read), Some(command))
-            if matches!(
-                (read.profile(), command.profile()),
-                (
-                    rustok_product::ProductCatalogReadProfile::EmbeddedNative,
-                    rustok_product::ProductCatalogCommandProfile::EmbeddedNative
-                ) | (
-                    rustok_product::ProductCatalogReadProfile::External,
-                    rustok_product::ProductCatalogCommandProfile::External
-                )
-            ) =>
-        {
-            host.with_shared_value(rustok_ai::SharedAiProductCatalogCommandPort(
-                command.command_port(),
-            ))
-        }
-        _ => host,
-    };
-
     Ok(host)
 }
 
@@ -760,7 +724,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "mod-ai", feature = "mod-product"))]
+#[cfg(all(test, feature = "mod-product"))]
 mod product_catalog_read_port_tests {
     use std::sync::Arc;
 
@@ -829,11 +793,7 @@ mod product_catalog_read_port_tests {
                 .is_some()
         );
         assert!(
-            host.shared_get::<rustok_ai::SharedAiProductCatalogReadPort>()
-                .is_some()
-        );
-        assert!(
-            host.shared_get::<rustok_ai::SharedAiProductCatalogCommandPort>()
+            host.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
                 .is_some()
         );
     }
@@ -860,16 +820,6 @@ mod product_catalog_read_port_tests {
         assert_eq!(
             runtime.profile(),
             rustok_product::ProductCatalogReadProfile::External
-        );
-        assert!(
-            attached
-                .shared_get::<rustok_ai::SharedAiProductCatalogReadPort>()
-                .is_some()
-        );
-        assert!(
-            attached
-                .shared_get::<rustok_ai::SharedAiProductCatalogCommandPort>()
-                .is_none()
         );
     }
 }

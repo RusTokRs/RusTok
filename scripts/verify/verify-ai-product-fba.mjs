@@ -44,6 +44,10 @@ if (!dependency) fail('missing product provider dependency');
 if (dependency.module !== 'product' || dependency.registry !== providerPath) fail('provider dependency identity drift');
 if (dependency.contract_version !== provider.contract_version || dependency.port !== 'ProductCatalogReadPort') fail('provider contract/port drift');
 sameSet(dependency.consuming_tasks ?? [], ['product_attributes'], 'product catalog read consuming tasks');
+const productBridge = read('crates/modules/rustok-ai-product-connector/src/integrations/mod.rs');
+const aiProductContract = read('crates/modules/rustok-ai/src/ports/product_catalog.rs');
+if (dependency.connector !== 'ai_product_connector' || dependency.consumer_port !== 'AiProductReader') fail('Product connector consumer boundary drift');
+hasAll(aiProductContract, ['trait AiProductReader', 'trait AiProductCopyWriter', 'check_copy_admission', 'update_product_copy'], 'AI Product consumer ports');
 const productConsumer = provider.consumers?.find(c => c.module === 'ai-product');
 if (!productConsumer) fail('product provider registry lacks ai-product consumer profile');
 sameSet(dependency.fallback_profiles, productConsumer.fallback_profiles, 'consumer/provider fallback profiles');
@@ -108,19 +112,17 @@ if (attributesHandler.includes('CatalogService')) {
 
 const runtimeTypes = read('crates/modules/rustok-ai/src/service/types.rs');
 hasAll(runtimeTypes, [
-  'SharedAiProductCatalogReadPort',
+  'SharedAiProductCatalogFactory',
   'product_catalog_read_port',
   'with_product_catalog_read_port'
 ], 'AI product catalog runtime composition');
 const commerceRuntime = read('apps/server/src/services/commerce_provider_runtime.rs');
-// The server composes the AI read-only catalog port from the product-owned
-// runtime handle; the Arc<dyn ProductCatalogReadPort> lives inside the
-// SharedAiProductCatalogReadPort newtype (rustok-ai service/types.rs).
-hasAll(commerceRuntime, [
-  'rustok_product::ProductCatalogReadRuntime',
-  'SharedAiProductCatalogReadPort',
-  'runtime.read_port()'
-], 'server product catalog runtime composition');
+hasAll(commerceRuntime, ['rustok_product::ProductCatalogReadRuntime', 'rustok_product::ProductCatalogCommandRuntime'], 'server Product owner composition');
+if (commerceRuntime.includes('SharedAiProductCatalog')) fail('server must not bind AI Product ports directly');
+hasAll(productBridge, [
+  'ProductCatalogReadRuntime', 'ProductCatalogCommandRuntime', 'read.read_port()',
+  'command.command_port()', 'PRODUCTS_UPDATE', 'expected_revision'
+], 'connector Product owner binding');
 const directTests = read('crates/modules/rustok-ai/src/direct.rs');
 hasAll(directTests, [
   'direct_product_attributes_returns_review_only_suggestions_without_product_write',

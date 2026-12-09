@@ -16,6 +16,7 @@ use uuid::Uuid;
 
 use crate::generated_image_sink::{GeneratedImageSink, SharedGeneratedImageSinkFactory};
 use crate::order_status_reader::{AiOrderStatusReader, SharedAiOrderStatusReaderFactory};
+use crate::product_catalog::{AiProductCopyWriter, AiProductReader, SharedAiProductCatalogFactory};
 use crate::model::{
     AiRunDecisionTrace, ChatMessageRole, ExecutionMode, ExecutionOverride, ProviderCapability,
     ProviderUsagePolicy, ToolCall, ToolTrace,
@@ -44,18 +45,6 @@ pub struct SharedAiStructuredResultKeyringConfig(pub crate::AiStructuredResultKe
 /// The AI runtime never constructs the owner service or mutates orders.
 /// Host-composed Product read port for advisory enrichment and copy generation.
 #[derive(Clone)]
-pub struct SharedAiProductCatalogReadPort(
-    pub Arc<dyn rustok_product_ports::ProductCatalogReadPort>,
-);
-
-/// Host-composed owner port for product catalog commands (e.g. AI product copy).
-#[derive(Clone)]
-pub struct SharedAiProductCatalogCommandPort(
-    pub Arc<dyn rustok_product_ports::ProductCatalogCommandPort>,
-);
-
-/// Host-composed retrieval provider used only when a task profile enables RAG.
-#[derive(Clone)]
 pub struct SharedAiRagRetrievalPort(pub Arc<dyn crate::RagRetrievalPort>);
 
 #[derive(Clone)]
@@ -69,8 +58,8 @@ pub struct AiHostRuntime {
     egress_policy: crate::ProviderEgressPolicy,
     provider_targets: crate::AiProviderTargetCatalog,
     order_status_port: Option<Arc<dyn AiOrderStatusReader>>,
-    product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
-    product_catalog_command_port: Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>,
+    product_catalog_read_port: Option<Arc<dyn AiProductReader>>,
+    product_catalog_command_port: Option<Arc<dyn AiProductCopyWriter>>,
     rag_retrieval_port: Option<Arc<dyn crate::RagRetrievalPort>>,
     #[cfg(test)]
     test_inference_engine: Option<Arc<dyn crate::engine::InferenceEngine>>,
@@ -120,12 +109,10 @@ pub fn ai_host_runtime_from_context(
     let order_status_port = context
         .shared_get::<SharedAiOrderStatusReaderFactory>()
         .and_then(|factory| (factory.0)(context));
-    let product_catalog_read_port = context
-        .shared_get::<SharedAiProductCatalogReadPort>()
-        .map(|shared| shared.0);
-    let product_catalog_command_port = context
-        .shared_get::<SharedAiProductCatalogCommandPort>()
-        .map(|shared| shared.0);
+    let (product_catalog_read_port, product_catalog_command_port) = context
+        .shared_get::<SharedAiProductCatalogFactory>()
+        .and_then(|factory| (factory.0)(context))
+        .map_or((None, None), |access| (Some(access.reader), access.writer));
     let rag_retrieval_port = context
         .shared_get::<SharedAiRagRetrievalPort>()
         .map(|shared| shared.0);
@@ -205,7 +192,7 @@ impl AiHostRuntime {
 
     pub(crate) fn with_product_catalog_read_port(
         mut self,
-        product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
+        product_catalog_read_port: Option<Arc<dyn AiProductReader>>,
     ) -> Self {
         self.product_catalog_read_port = product_catalog_read_port;
         self
@@ -214,7 +201,7 @@ impl AiHostRuntime {
     pub(crate) fn with_product_catalog_command_port(
         mut self,
         product_catalog_command_port: Option<
-            Arc<dyn rustok_product_ports::ProductCatalogCommandPort>,
+            Arc<dyn AiProductCopyWriter>,
         >,
     ) -> Self {
         self.product_catalog_command_port = product_catalog_command_port;
@@ -261,15 +248,15 @@ impl AiHostRuntime {
         self.order_status_port.clone()
     }
 
-    pub fn product_catalog_read_port(
+    pub(crate) fn product_catalog_read_port(
         &self,
-    ) -> Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>> {
+    ) -> Option<Arc<dyn AiProductReader>> {
         self.product_catalog_read_port.clone()
     }
 
-    pub fn product_catalog_command_port(
+    pub(crate) fn product_catalog_command_port(
         &self,
-    ) -> Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>> {
+    ) -> Option<Arc<dyn AiProductCopyWriter>> {
         self.product_catalog_command_port.clone()
     }
 

@@ -21,10 +21,13 @@ use rustok_ai_product::{
     GeneratedProductAttributes, GeneratedProductCopy, PRODUCT_COPY_TASK_SLUG,
     PRODUCT_COPY_TOOL_NAME, validate_product_attributes_payload, validate_product_copy_payload,
 };
-use rustok_api::{Patch, PortActor, PortContext};
+use rustok_api::{PortActor, PortContext};
 #[cfg(feature = "mod-blog")]
 use rustok_core::infer_user_role_from_permissions;
-use rustok_product_ports::dto::{ProductTranslationInput, UpdateProductInput};
+use crate::product_catalog::{
+    AiProductCopyUpdate, AiProductReadRequest, AiProductSnapshot, AiProductTranslation,
+    AiProductTranslationInput,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -538,10 +541,15 @@ impl DirectTaskHandler for ProductCopyHandler {
             PRODUCT_COPY_TASK_SLUG,
             Duration::from_secs(30),
         );
+        command_port
+            .check_copy_admission(&port_context, &operator.permissions)
+            .await
+            .map_err(|err| AiError::Runtime(err.to_string()))?;
         let product = read_port
             .read_product_projection(
                 port_context.clone(),
-                rustok_product_ports::ProductProjectionRequest {
+                &operator.permissions,
+                AiProductReadRequest {
                     product_id: input.product_id,
                     locale: Some(request.resolved_locale.clone()),
                     fallback_locale: request.requested_locale.clone(),
@@ -604,7 +612,7 @@ impl DirectTaskHandler for ProductCopyHandler {
             .translations
             .iter()
             .filter(|translation| !locale_matches(&translation.locale, &target_locale))
-            .map(|translation| ProductTranslationInput {
+            .map(|translation| AiProductTranslationInput {
                 locale: translation.locale.clone(),
                 title: translation.title.clone(),
                 handle: Some(translation.handle.clone()),
@@ -613,7 +621,7 @@ impl DirectTaskHandler for ProductCopyHandler {
                 meta_description: translation.meta_description.clone(),
             })
             .collect::<Vec<_>>();
-        translations.push(ProductTranslationInput {
+        translations.push(AiProductTranslationInput {
             locale: target_locale.clone(),
             title: title.clone(),
             handle: target_handle.clone(),
@@ -622,19 +630,10 @@ impl DirectTaskHandler for ProductCopyHandler {
             meta_description: meta_description.clone(),
         });
 
-        let update_input = UpdateProductInput {
-            attribute_values: Default::default(),
-            translations: Some(translations),
-            seller_id: Patch::Keep,
-            vendor: Patch::Keep,
-            product_type: Patch::Keep,
-            shipping_profile_slug: Patch::Keep,
-            primary_category_id: Patch::Keep,
-            brands: None,
-            tags: None,
-            metadata: None,
-            status: None,
-            expected_revision: Some(expected_revision),
+        let update_input = AiProductCopyUpdate {
+            product_id: product.id,
+            expected_revision,
+            translations,
         };
 
         let command_ctx = port_context.with_idempotency_key(format!(
@@ -642,7 +641,7 @@ impl DirectTaskHandler for ProductCopyHandler {
             product.id
         ));
         let updated = command_port
-            .update_product(command_ctx, product.id, update_input)
+            .update_product_copy(command_ctx, &operator.permissions, update_input)
             .await
             .map_err(|err| AiError::Runtime(err.to_string()))?;
 
@@ -659,7 +658,7 @@ impl DirectTaskHandler for ProductCopyHandler {
         let operation_payload = json!({
             "product": {
                 "id": updated.id,
-                "status": format!("{:?}", updated.status).to_lowercase(),
+                "status": updated.status,
                 "vendor": updated.vendor,
                 "product_type": updated.product_type,
                 "shipping_profile_slug": updated.shipping_profile_slug,
@@ -943,7 +942,7 @@ struct ProductSourceTranslation {
 }
 
 fn resolve_product_source_translation(
-    product: &rustok_product_ports::dto::ProductResponse,
+    product: &AiProductSnapshot,
     source_locale: Option<&str>,
     target_locale: &str,
     input: &AiProductCopyTaskInput,
@@ -1208,7 +1207,7 @@ pub(crate) async fn generate_product_attributes(
     system_prompt: Option<&str>,
     target_locale: &str,
     input: &AiProductAttributesTaskInput,
-    product: Option<&rustok_product_ports::dto::ProductResponse>,
+    product: Option<&AiProductSnapshot>,
 ) -> AiResult<GeneratedProductAttributes> {
     let locale_instruction = concat!(
         "Return valid JSON only with keys: `brand`, `material`, `color`, `size`, `dimensions`, ",
@@ -1278,9 +1277,9 @@ struct ProductCopyGenerationRequest<'a> {
     provider_config: &'a AiProviderConfig,
     system_prompt: Option<&'a str>,
     target_locale: &'a str,
-    product: &'a rustok_product_ports::dto::ProductResponse,
+    product: &'a AiProductSnapshot,
     source_translation: &'a ProductSourceTranslation,
-    current_target_translation: Option<&'a rustok_product_ports::dto::ProductTranslationResponse>,
+    current_target_translation: Option<&'a AiProductTranslation>,
     copy_instructions: Option<&'a str>,
 }
 
@@ -1704,6 +1703,7 @@ mod tests {
         },
         order_status_reader::{AiOrderStatusReader, AiOrderStatusSnapshot},
     };
+    use crate::product_catalog_test_support as product_ports;
     use async_trait::async_trait;
     use base64::Engine as _;
     use rust_decimal::Decimal;
@@ -2271,14 +2271,15 @@ mod tests {
                 title TEXT NOT NULL, handle TEXT NOT NULL, description TEXT NULL, meta_title TEXT NULL, \
                 meta_description TEXT NULL\
              )",
-            "CREATE TABLE product_variant_axes (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, product_id TEXT NOT NULL, attribute_id TEXT NOT NULL, position INTEGER NOT NULL)",
-            "CREATE TABLE product_variant_axis_values (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, axis_id TEXT NOT NULL, option_id TEXT NOT NULL, position INTEGER NOT NULL)",
+            "CREATE TABLE product_variant_axes (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, product_id TEXT NOT NULL, attribute_id TEXT NOT NULL, position INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE TABLE product_variant_axis_values (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, axis_id TEXT NOT NULL, option_id TEXT NOT NULL, position INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE product_variants (\
                 id TEXT PRIMARY KEY, product_id TEXT NOT NULL, tenant_id TEXT NOT NULL, sku TEXT NULL, \
                 barcode TEXT NULL, shipping_profile_slug TEXT NULL, ean TEXT NULL, upc TEXT NULL, \
                 inventory_policy TEXT NOT NULL, inventory_management TEXT NOT NULL, inventory_quantity INTEGER NOT NULL, \
                 weight TEXT NULL, weight_unit TEXT NULL, combination_identity TEXT NULL, \
-                position INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL\
+                position INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, \
+                revision INTEGER NOT NULL DEFAULT 1, index_revision INTEGER NOT NULL DEFAULT 1\
              )",
             "CREATE TABLE product_images (id TEXT PRIMARY KEY, product_id TEXT NOT NULL, media_id TEXT NOT NULL, position INTEGER NOT NULL, alt_text TEXT NULL)",
             "CREATE TABLE prices (\
@@ -2429,8 +2430,8 @@ mod tests {
             ProviderEgressPolicy::default(),
             AiProviderTargetCatalog::default(),
         )
-        .with_product_catalog_read_port(Some(product_port.clone()))
-        .with_product_catalog_command_port(Some(product_port));
+        .with_product_catalog_read_port(Some(product_ports::reader(product_port.clone())))
+        .with_product_catalog_command_port(Some(product_ports::writer(product_port)));
         (runtime, operator, product_id)
     }
 
@@ -2768,8 +2769,8 @@ mod tests {
             ProviderEgressPolicy::default(),
             AiProviderTargetCatalog::default(),
         )
-        .with_product_catalog_read_port(Some(Arc::new(read_port)))
-        .with_product_catalog_command_port(Some(Arc::new(command_port)));
+        .with_product_catalog_read_port(Some(product_ports::reader(Arc::new(read_port))))
+        .with_product_catalog_command_port(Some(product_ports::writer(Arc::new(command_port))));
 
         assert_product_copy_updates_target_locale(&runtime, &operator, product_id, &catalog).await;
         drop(runtime);
@@ -2855,13 +2856,13 @@ mod tests {
             .await
             .expect("catalog owner product projection");
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let runtime = runtime.with_product_catalog_read_port(Some(Arc::new(
+        let runtime = runtime.with_product_catalog_read_port(Some(product_ports::reader(Arc::new(
             RecordingProductCatalogReadPort {
                 calls: Arc::clone(&calls),
                 response: Ok(product),
                 delay: None,
             },
-        )));
+        ))));
         let request = DirectExecutionRequest {
             task_slug: rustok_ai_product::PRODUCT_ATTRIBUTES_TASK_SLUG.to_string(),
             task_input_json: json!(AiProductAttributesTaskInput {
@@ -2931,7 +2932,7 @@ mod tests {
     #[tokio::test]
     async fn direct_product_attributes_degrades_when_catalog_port_is_unavailable() {
         let (runtime, operator, product_id) = product_runtime().await;
-        let runtime = runtime.with_product_catalog_read_port(Some(Arc::new(
+        let runtime = runtime.with_product_catalog_read_port(Some(product_ports::reader(Arc::new(
             RecordingProductCatalogReadPort {
                 calls: Arc::new(Mutex::new(Vec::new())),
                 response: Err(PortError::unavailable(
@@ -2940,7 +2941,7 @@ mod tests {
                 )),
                 delay: None,
             },
-        )));
+        ))));
         let request = DirectExecutionRequest {
             task_slug: rustok_ai_product::PRODUCT_ATTRIBUTES_TASK_SLUG.to_string(),
             task_input_json: json!(AiProductAttributesTaskInput {
@@ -2985,13 +2986,13 @@ mod tests {
             .get_product(operator.tenant_id, product_id)
             .await
             .expect("catalog owner product projection");
-        let runtime = runtime.with_product_catalog_read_port(Some(Arc::new(
+        let runtime = runtime.with_product_catalog_read_port(Some(product_ports::reader(Arc::new(
             RecordingProductCatalogReadPort {
                 calls: Arc::new(Mutex::new(Vec::new())),
                 response: Ok(product),
                 delay: Some(std::time::Duration::from_secs(4)),
             },
-        )));
+        ))));
         let request = DirectExecutionRequest {
             task_slug: rustok_ai_product::PRODUCT_ATTRIBUTES_TASK_SLUG.to_string(),
             task_input_json: json!(AiProductAttributesTaskInput {

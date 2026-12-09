@@ -13,7 +13,7 @@ use crate::model::{AiProductAttributesTaskInput, DirectExecutionTarget, ToolTrac
 use crate::service::{AiHostRuntime, AiOperatorContext};
 use crate::{AiError, AiResult};
 use rustok_ai_product::{PRODUCT_ATTRIBUTES_TASK_SLUG, PRODUCT_ATTRIBUTES_TOOL_NAME};
-use rustok_product_ports::{ProductProjectionRequest, dto::ProductResponse};
+use crate::product_catalog::{AiProductReadRequest, AiProductSnapshot};
 
 const PRODUCT_CATALOG_READ_DEADLINE: Duration = Duration::from_secs(3);
 
@@ -22,7 +22,7 @@ async fn product_context(
     operator: &AiOperatorContext,
     locale: &str,
     product_id: uuid::Uuid,
-) -> (Option<ProductResponse>, serde_json::Value) {
+) -> (Option<AiProductSnapshot>, serde_json::Value) {
     let deadline_ms = PRODUCT_CATALOG_READ_DEADLINE.as_millis() as u64;
     let Some(port) = runtime.product_catalog_read_port() else {
         return (
@@ -49,7 +49,8 @@ async fn product_context(
         PRODUCT_CATALOG_READ_DEADLINE,
         port.read_product_projection(
             context,
-            ProductProjectionRequest {
+            &operator.permissions,
+            AiProductReadRequest {
                 product_id,
                 locale: Some(locale.to_string()),
                 fallback_locale: None,
@@ -332,7 +333,9 @@ mod remote_profile_tests {
             ProviderEgressPolicy::default(),
             AiProviderTargetCatalog::default(),
         )
-        .with_product_catalog_read_port(Some(product_runtime.read_port()));
+        .with_product_catalog_read_port(Some(crate::product_catalog_test_support::reader(
+            product_runtime.read_port(),
+        )));
         (runtime, shutdown_tx, server)
     }
 

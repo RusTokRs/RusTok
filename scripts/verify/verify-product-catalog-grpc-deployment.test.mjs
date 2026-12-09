@@ -86,8 +86,10 @@ function fixture(options = {}) {
   write(
     root,
     "apps/server/src/services/commerce_provider_runtime.rs",
-    `.shared_get::<rustok_product::ProductCatalogReadRuntime>() .or_else(|| server.shared_get::<rustok_product::ProductCatalogReadRuntime>()) host.with_shared_value(runtime) SharedAiProductCatalogReadPort(runtime.read_port()) ProductCatalogReadProfile::External`,
+    `.shared_get::<rustok_product::ProductCatalogReadRuntime>() .or_else(|| server.shared_get::<rustok_product::ProductCatalogReadRuntime>()) host.with_shared_value(runtime) ProductCatalogReadProfile::External`,
   );
+
+  write(root, "crates/modules/rustok-ai-product-connector/src/integrations/mod.rs", "shared_get::<ProductCatalogReadRuntime>() ProductCatalogReadProfile::External read.read_port()");
 
   const falsePromotion = options.falsePromotion === true;
   const staleRegistry = options.staleRegistry === true;

@@ -507,6 +507,7 @@ schemars = "1.2"
 rustok-digital-key = { path = "crates/modules/rustok-digital-key", default-features = false }
 rustok-ai-media-connector = { path = "crates/modules/rustok-ai-media-connector" }
 rustok-ai-order-connector = { path = "crates/modules/rustok-ai-order-connector" }
+rustok-ai-product-connector = { path = "crates/modules/rustok-ai-product-connector" }
 
 [profile.dev]
 debug = 0

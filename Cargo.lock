@@ -14563,6 +14563,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-ai-product-connector"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-ai",
+ "rustok-api",
+ "rustok-core",
+ "rustok-product",
+ "rustok-product-ports",
+ "sea-orm",
+ "sea-orm-migration",
+ "serde_json",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "rustok-ai-translation"
 version = "0.1.0"
 dependencies = [
@@ -15923,6 +15940,7 @@ dependencies = [
  "rustok-ai",
  "rustok-ai-media-connector",
  "rustok-ai-order-connector",
+ "rustok-ai-product-connector",
  "rustok-ai-translation",
  "rustok-api",
  "rustok-auth",
@@ -18872,6 +18890,7 @@ dependencies = [
  "rustok-ai",
  "rustok-ai-media-connector",
  "rustok-ai-order-connector",
+ "rustok-ai-product-connector",
  "rustok-api",
  "rustok-auth",
  "rustok-billing",

@@ -119,10 +119,9 @@ requireAll(host, [
   "preserves_host_selected_external_product_catalog_runtime",
   "ProductCatalogReadProfile::External",
 ], "host composition");
-// rustfmt wraps the port composition as soon as the call grows; match the shape, not one line.
-if (!/SharedAiProductCatalogReadPort\(\s*runtime\.read_port\(\),?\s*\)/.test(host)) {
-  failures.push("host composition: missing SharedAiProductCatalogReadPort(runtime.read_port())");
-}
+const connector = read('crates/modules/rustok-ai-product-connector/src/integrations/mod.rs');
+requireAll(connector, ["shared_get::<ProductCatalogReadRuntime>()", "read.read_port()"], "AI Product connector's selected read owner");
+forbid(host, "SharedAiProductCatalogReadPort", "host must not bind Product directly to AI");
 forbid(
   host,
   "let product_reader: Arc<dyn rustok_product::ProductCatalogReadPort> = Arc::new(",

@@ -139,8 +139,9 @@ both the deployment-selected region and profile.
   The selected `ai_order_connector` gates tenant status reads by Order
   permission and module policy; AI has no checkout or order mutation port.
   Unavailable enrichment supplies no protected Order facts.
-- Support direct localized product-copy jobs that persist translations through `rustok-commerce` /
-  `CatalogService`.
+- Support advisory catalogue enrichment and localized product copy through the
+  selected `ai_product_connector`. The bridge narrows Product projections and
+  write authority; Product retains its revision and idempotency checks.
 - Support direct blog-draft jobs that create or update localized drafts through `rustok-blog` /
   `PostService`.
 - Provide the canonical capability-owned persisted control-plane service layer through a

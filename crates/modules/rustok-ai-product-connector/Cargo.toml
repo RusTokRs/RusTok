@@ -1,0 +1,34 @@
+[package]
+name = "rustok-ai-product-connector"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Tenant-scoped AI catalogue enrichment and localized copy through Product"
+repository.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+async-trait.workspace = true
+rustok-ai = { workspace = true, features = ["product-catalog-access"] }
+rustok-api.workspace = true
+rustok-product.workspace = true
+rustok-product-ports.workspace = true
+uuid.workspace = true
+rustok-core.workspace = true
+sea-orm-migration.workspace = true
+
+[dev-dependencies]
+sea-orm.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[features]
+default = []
