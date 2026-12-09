@@ -382,11 +382,19 @@ fn owner_name_edit(edit: crate::model::ChannelNameEdit) -> rustok_channel::Chann
 }
 
 #[cfg(feature = "ssr")]
-async fn channel_write_locale() -> Result<rustok_api::RuntimeLocale, ServerFnError> {
+async fn with_channel_request_locale(
+    service: rustok_channel::ChannelService,
+) -> Result<rustok_channel::ChannelService, ServerFnError> {
     let request = leptos_axum::extract::<rustok_api::RequestContext>()
         .await
         .map_err(ServerFnError::new)?;
-    rustok_api::RuntimeLocale::new(&request.locale).map_err(ServerFnError::new)
+    let policy = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+        .await
+        .ok();
+    let locale = rustok_api::RuntimeLocale::new(&request.locale).map_err(ServerFnError::new)?;
+    Ok(service
+        .with_effective_locale(locale)
+        .with_site_locale_admission(policy.as_ref()))
 }
 
 #[cfg(feature = "ssr")]
@@ -425,6 +433,9 @@ pub(super) async fn channel_bootstrap_native(
         let request_context = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
+        let site_locales = leptos_axum::extract::<rustok_api::SiteLocaleAdmission>()
+            .await
+            .ok();
         let current_channel = leptos_axum::extract::<OptionalChannel>()
             .await
             .ok()
@@ -434,7 +445,9 @@ pub(super) async fn channel_bootstrap_native(
 
         let locale =
             rustok_api::RuntimeLocale::new(&request_context.locale).map_err(ServerFnError::new)?;
-        let service = ChannelService::new(db.clone()).with_effective_locale(locale);
+        let service = ChannelService::new(db.clone())
+            .with_effective_locale(locale)
+            .with_site_locale_admission(site_locales.as_ref());
         let catalog = service
             .read_admin_catalog(
                 tenant.id,
@@ -465,8 +478,14 @@ pub(super) async fn channel_bootstrap_native(
 
         let requested_locale = normalize_locale_tag(&request_context.locale)
             .filter(|locale| locale != rustok_api::UNKNOWN_PROVENANCE_LOCALE);
-        let tenant_default_locale = normalize_locale_tag(&tenant.default_locale)
-            .filter(|locale| locale != rustok_api::UNKNOWN_PROVENANCE_LOCALE);
+        let tenant_default_locale = normalize_locale_tag(
+            site_locales
+                .as_ref()
+                .map_or(tenant.default_locale.as_str(), |policy| {
+                    policy.default_locale()
+                }),
+        )
+        .filter(|locale| locale != rustok_api::UNKNOWN_PROVENANCE_LOCALE);
         let backend = db.get_database_backend();
         let apps_stmt = match backend {
             DbBackend::Postgres => Statement::from_sql_and_values(
@@ -686,8 +705,9 @@ pub(super) async fn channel_create_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
-            .with_effective_locale(channel_write_locale().await?);
+        let service =
+            with_channel_request_locale(ChannelService::for_mutation(db, runtime_ctx.shared_get()))
+                .await?;
         let channel = service
             .create_channel_with_name_locale(
                 CreateChannelInput {
@@ -734,8 +754,9 @@ pub(super) async fn channel_set_default_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
-            .with_effective_locale(channel_write_locale().await?);
+        let service =
+            with_channel_request_locale(ChannelService::for_mutation(db, runtime_ctx.shared_get()))
+                .await?;
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         ensure_channel_belongs_to_tenant(&service, tenant.id, channel_uuid).await?;
         let updated = service
@@ -778,8 +799,9 @@ pub(super) async fn channel_update_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
-            .with_effective_locale(channel_write_locale().await?);
+        let service =
+            with_channel_request_locale(ChannelService::for_mutation(db, runtime_ctx.shared_get()))
+                .await?;
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let edit = payload.name_edit.map(owner_name_edit);
         let updated = service
@@ -830,8 +852,9 @@ pub(super) async fn channel_set_active_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
-            .with_effective_locale(channel_write_locale().await?);
+        let service =
+            with_channel_request_locale(ChannelService::for_mutation(db, runtime_ctx.shared_get()))
+                .await?;
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let updated = service
             .set_channel_active(tenant.id, channel_uuid, is_active)
@@ -872,8 +895,9 @@ pub(super) async fn channel_delete_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service = ChannelService::for_mutation(db, runtime_ctx.shared_get())
-            .with_effective_locale(channel_write_locale().await?);
+        let service =
+            with_channel_request_locale(ChannelService::for_mutation(db, runtime_ctx.shared_get()))
+                .await?;
         let channel_uuid = parse_uuid(&channel_id, "channel_id")?;
         let deleted = service
             .delete_channel(tenant.id, channel_uuid)
@@ -1245,8 +1269,7 @@ pub(super) async fn channel_create_resolution_policy_set_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service =
-            ChannelService::new(db.clone()).with_effective_locale(channel_write_locale().await?);
+        let service = with_channel_request_locale(ChannelService::new(db.clone())).await?;
         let policy_set = service
             .create_resolution_policy_set_with_name_locale(
                 CreateChannelResolutionPolicySetInput {
@@ -1290,16 +1313,17 @@ pub(super) async fn channel_rename_resolution_policy_set_native(
         ensure_manage_permission(&auth, tenant.id)?;
         let id = parse_uuid(&policy_set_id, "policy_set_id")?;
         let edit = payload.name_edit.map(owner_name_edit);
-        let policy_set = rustok_channel::ChannelService::new(runtime.db_clone())
-            .with_effective_locale(channel_write_locale().await?)
-            .rename_resolution_policy_set_with_name_edit(
-                tenant.id,
-                id,
-                &payload.name,
-                edit.as_ref(),
-            )
-            .await
-            .map_err(ServerFnError::new)?;
+        let policy_set =
+            with_channel_request_locale(rustok_channel::ChannelService::new(runtime.db_clone()))
+                .await?
+                .rename_resolution_policy_set_with_name_edit(
+                    tenant.id,
+                    id,
+                    &payload.name,
+                    edit.as_ref(),
+                )
+                .await
+                .map_err(ServerFnError::new)?;
         Ok(map_policy_set_record(policy_set))
     }
     #[cfg(not(feature = "ssr"))]
@@ -1336,8 +1360,7 @@ pub(super) async fn channel_activate_resolution_policy_set_native(
 
         ensure_manage_permission(&auth, tenant.id)?;
 
-        let service =
-            ChannelService::new(db.clone()).with_effective_locale(channel_write_locale().await?);
+        let service = with_channel_request_locale(ChannelService::new(db.clone())).await?;
         let policy_set_uuid = parse_uuid(&policy_set_id, "policy_set_id")?;
         ensure_policy_set_belongs_to_tenant(&service, tenant.id, policy_set_uuid).await?;
         let policy_set = service

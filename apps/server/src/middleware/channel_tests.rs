@@ -574,6 +574,42 @@ fn request_facts_reject_malformed_and_ambiguous_channel_selectors() {
     );
 }
 
+#[test]
+fn channel_names_use_the_default_from_the_request_locale_snapshot() {
+    let tenant_id = Uuid::new_v4();
+    let mut extensions = Extensions::new();
+    extensions.insert(ResolvedRequestLocale {
+        requested_locale: Some("fr".into()),
+        effective_locale: "fr".into(),
+    });
+    extensions.insert(rustok_api::SiteLocaleAdmission::new(
+        ["en", "fr"],
+        "en".into(),
+    ));
+
+    let facts = try_build_request_facts(
+        tenant_id,
+        &HeaderMap::new(),
+        None,
+        None,
+        &test_settings(),
+        &extensions,
+    )
+    .expect("valid host locale snapshot");
+    assert_eq!(facts.locale.as_deref(), Some("fr"));
+    assert_eq!(facts.name_fallback_locale.as_deref(), Some("en"));
+    assert_ne!(
+        channel_cache_key_from_facts(&facts, 1),
+        channel_cache_key_from_facts(
+            &RequestFacts {
+                name_fallback_locale: Some("de".into()),
+                ..facts.clone()
+            },
+            1
+        ),
+    );
+}
+
 #[tokio::test]
 async fn deferred_tenant_resolution_can_resolve_the_same_host_channel_as_http() {
     let db = setup_channel_db().await;

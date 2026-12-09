@@ -445,8 +445,13 @@ fn build_request_facts(
                 .get::<ResolvedRequestLocale>()
                 .map(|resolved| resolved.effective_locale.clone()),
             fallback: extensions
-                .tenant_context()
-                .map(|tenant| tenant.default_locale.clone()),
+                .get::<rustok_api::SiteLocaleAdmission>()
+                .map(|policy| policy.default_locale().to_owned())
+                .or_else(|| {
+                    extensions
+                        .tenant_context()
+                        .map(|tenant| tenant.default_locale.clone())
+                }),
         },
     )
 }

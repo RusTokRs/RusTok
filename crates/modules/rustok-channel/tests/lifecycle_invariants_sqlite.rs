@@ -168,6 +168,21 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
         "Default policy"
     );
 
+    // A request snapshot can outlive a site-default change. Admin display must
+    // use that snapshot, not reread a different default from the database.
+    let admission = rustok_api::SiteLocaleAdmission::new(["de", "fr-CA"], "fr-CA".into());
+    let snapshot = german.clone().with_site_locale_admission(Some(&admission));
+    let catalog = snapshot
+        .read_admin_catalog(tenant, Default::default())
+        .await
+        .expect("host snapshot");
+    assert_eq!(catalog.channels[0].channel.name, "Boutique");
+    assert_eq!(catalog.channel_options[0].name, "Boutique");
+    assert_eq!(catalog.policy_sets[0].policy_set.name, "Règles");
+    assert_eq!(catalog.exact_names.locale, "de");
+    assert!(catalog.exact_names.channels.is_empty());
+    assert!(catalog.exact_names.policy_sets.is_empty());
+
     db.execute_raw(Statement::from_sql_and_values(
         db.get_database_backend(),
         "DELETE FROM channel_translations WHERE tenant_id = ? AND channel_id = ? AND locale = 'en'",

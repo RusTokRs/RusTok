@@ -141,6 +141,18 @@ impl ChannelService {
         self
     }
 
+    /// Reuse the host's default for display fallback without changing the
+    /// effective write locale.
+    pub fn with_site_locale_admission(
+        self,
+        admission: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        match admission.and_then(|policy| TenantLocale::new(policy.default_locale()).ok()) {
+            Some(default) => self.with_name_fallback_locale(default),
+            None => self,
+        }
+    }
+
     async fn write_locale(
         &self,
         db: &impl ConnectionTrait,

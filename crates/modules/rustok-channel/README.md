@@ -110,7 +110,10 @@ owned by the tenant-scoped `channel_translations` and
 one locale in the same transaction as the owner change; the other translations
 are unchanged. REST and native admin obtain that locale from the host, never
 the request body. Name reads try the requested locale, the tenant default, the
-platform fallback, then a deterministic available locale. If none are available
+platform fallback, then a deterministic available locale. Host-facing Channel
+reads use the same tenant locale snapshot in HTTP, GraphQL handshakes, and
+admin; the site default does not change just because the request selects
+another language. If none are available
 the read displays the stable slug. Runtime never uses storage-only `und` as a
 locale fallback.
 
