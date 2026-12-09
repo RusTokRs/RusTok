@@ -355,3 +355,15 @@ check and locked tenant/UUID/slug binding as deletion. Grant replacement
 still requires the exact static grant snapshot. This does not add a
 presentation revision or change how concurrent edits to the same role's
 presentation are resolved.
+
+## Role assignment identity
+
+The `assignUserRole` command requires the caller's selected tenant role UUID
+alongside its slug. The host passes it into user administration and compares
+it against the requested role in the existing UUID-ordered role lock set,
+after live operator admission and before planning any effects. An explicitly
+bound built-in destination is not lazily seeded. The same binding survives
+transaction retries and both built-in and custom assignments. The owner
+returns the confirmed UUID together with the user and slug. This does not
+change the actor ceiling, grant scope, other Auth command contracts, or the
+separate revision checks on role-definition edits.

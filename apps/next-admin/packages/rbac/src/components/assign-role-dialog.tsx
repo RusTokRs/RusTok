@@ -27,7 +27,7 @@ interface AssignRoleDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   roles: RoleInfo[];
-  defaultRoleSlug?: string;
+  defaultRoleId?: string;
   defaultUserId?: string;
   token?: string | null;
   tenantSlug: string;
@@ -43,7 +43,7 @@ export function AssignRoleDialog(props: AssignRoleDialogProps) {
   if (!props.open) return null;
   const draftKey = JSON.stringify([
     props.tenantSlug, props.tenantId, props.expectedSessionId,
-    props.defaultUserId, props.defaultRoleSlug
+    props.defaultUserId, props.defaultRoleId
   ]);
   return <AssignRoleForm key={draftKey} {...props} />;
 }
@@ -52,7 +52,7 @@ function AssignRoleForm({
   open,
   onOpenChange,
   roles,
-  defaultRoleSlug,
+  defaultRoleId,
   defaultUserId = '',
   token,
   tenantSlug,
@@ -62,7 +62,7 @@ function AssignRoleForm({
 }: AssignRoleDialogProps) {
   const t = useTranslations('rbac');
   const [userId, setUserId] = React.useState(defaultUserId);
-  const [draftRoleSlug, setRoleSlug] = React.useState<string>();
+  const [draftRoleId, setRoleId] = React.useState<string>();
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const submission = React.useRef(false);
   const mounted = React.useRef(false);
@@ -72,8 +72,8 @@ function AssignRoleForm({
     return () => { mounted.current = false; };
   }, []);
 
-  const intendedSlug = draftRoleSlug ?? defaultRoleSlug;
-  const roleSlug = roles.find((role) => role.slug === intendedSlug)?.slug ?? '';
+  const eligibleRoles = roles.filter((role): role is RoleInfo & { id: string } => Boolean(role.id));
+  const selectedRole = eligibleRoles.find((role) => role.id === (draftRoleId ?? defaultRoleId));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -87,7 +87,7 @@ function AssignRoleForm({
       toast.error(t('assign.err.uuid.invalid'));
       return;
     }
-    if (!roleSlug) {
+    if (!selectedRole) {
       toast.error(t('assign.err.role.required'));
       return;
     }
@@ -96,7 +96,7 @@ function AssignRoleForm({
     setIsSubmitting(true);
     try {
       await assignUserRole(
-        { userId: trimmedId, roleSlug },
+        { userId: trimmedId, roleId: selectedRole.id, roleSlug: selectedRole.slug },
         { token, tenantSlug, tenantId, expectedSessionId }
       );
       if (!mounted.current) return;
@@ -142,9 +142,9 @@ function AssignRoleForm({
             <div className='grid gap-2'>
               <Label htmlFor='role-select'>{t('assign.field.role')}</Label>
               <Select
-                value={roleSlug}
-                onValueChange={setRoleSlug}
-                disabled={isSubmitting || roles.length === 0}
+                value={selectedRole?.id ?? ''}
+                onValueChange={setRoleId}
+                disabled={isSubmitting || eligibleRoles.length === 0}
               >
                 <SelectTrigger id='role-select'>
                   <SelectValue
@@ -152,8 +152,8 @@ function AssignRoleForm({
                   />
                 </SelectTrigger>
                 <SelectContent>
-                  {roles.map((role) => (
-                    <SelectItem key={role.slug} value={role.slug}>
+                  {eligibleRoles.map((role) => (
+                    <SelectItem key={role.id} value={role.id}>
                       <span className='font-medium'>{role.displayName}</span>
                       <span className='text-muted-foreground ml-2 font-mono text-xs'>
                         ({role.slug})
@@ -174,7 +174,7 @@ function AssignRoleForm({
             >
               {t('btn-cancel')}
             </Button>
-            <Button type='submit' disabled={isSubmitting || !roleSlug}>
+            <Button type='submit' disabled={isSubmitting || !selectedRole}>
               {isSubmitting
                 ? t('assign.btn.submitting')
                 : t('assign.btn.submit')}

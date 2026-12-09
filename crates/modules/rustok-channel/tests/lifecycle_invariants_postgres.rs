@@ -349,3 +349,30 @@ async fn verify_down_restores_the_retired_column(db: &DatabaseConnection) -> Tes
 
     Ok(())
 }
+
+#[path = "support/translation.rs"]
+mod translation;
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database (RUSTOK_MIGRATION_SMOKE_ADMIN_URL)"]
+async fn channel_translation_provider_round_trip_on_postgres() -> TestResult {
+    let admin_url = env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")?;
+    let admin = connect_postgres(&admin_url).await?;
+    let name = unique_postgres_database_name("channel_translation_provider");
+    create_postgres_database(&admin, &name).await?;
+    let result = async {
+        let url = postgres_database_url(&admin_url, &name);
+        let db = connect_postgres(&url).await?;
+        install_owner_schema(&db).await?;
+        let tenant = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        seed_tenant(&db, tenant, "translation-owner").await?;
+        seed_tenant(&db, other, "translation-other").await?;
+        translation::round_trip(&db, tenant, other).await
+    }
+    .await;
+    let cleanup = drop_postgres_database_if_exists(&admin, &name).await;
+    result?;
+    cleanup?;
+    Ok(())
+}

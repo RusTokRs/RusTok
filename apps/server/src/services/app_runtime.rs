@@ -234,16 +234,7 @@ pub(super) async fn bootstrap_app_runtime_inner(
             .await?;
     }
 
-    let runtime_extensions = build_shared_runtime_extensions_with_host_providers(
-        &registry,
-        &settings,
-        runtime_ctx.clone(),
-        auth_config.clone(),
-    )?;
-    runtime_ctx.shared_insert(runtime_extensions.clone());
-    runtime_ctx.shared_insert(registry.clone());
     if settings.events.sales_channel_index_refresh_enabled && !settings.runtime.is_registry_only() {
-        use sea_orm::ConnectionTrait as _;
         if runtime_ctx.db().get_database_backend() != sea_orm::DbBackend::Postgres
             || !registry.contains("channel")
             || !registry.contains("index")
@@ -259,6 +250,14 @@ pub(super) async fn bootstrap_app_runtime_inner(
             })?;
         runtime_ctx.shared_insert(rustok_channel::SalesChannelIndexEventWriter(writer));
     }
+    let runtime_extensions = build_shared_runtime_extensions_with_host_providers(
+        &registry,
+        &settings,
+        runtime_ctx.clone(),
+        auth_config.clone(),
+    )?;
+    runtime_ctx.shared_insert(runtime_extensions.clone());
+    runtime_ctx.shared_insert(registry.clone());
     runtime_ctx.shared_insert(rustok_modules::SharedModuleMarketplaceCatalog(Arc::new(
         crate::services::marketplace_catalog_adapter::ServerMarketplaceCatalog::new(
             runtime_ctx.clone(),

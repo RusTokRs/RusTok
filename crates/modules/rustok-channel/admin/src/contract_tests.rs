@@ -170,6 +170,7 @@ fn model_dto_serde_roundtrips() {
             slug: "default".to_string(),
             name: "Default Channel".to_string(),
         }],
+        exact_names: Default::default(),
         legacy_names: crate::model::ChannelAdminLegacyNames {
             channels: [("chan-1".to_string(), "Imported channel title".to_string())].into(),
             policy_sets: [("set-1".to_string(), "Imported policy title".to_string())].into(),
@@ -201,6 +202,7 @@ fn payload_dto_serde_roundtrips() {
         slug: "b2b".to_string(),
         name: "B2B Channel".to_string(),
         settings: Some(json!({"currency": "EUR"})),
+        expected_name_locale: Some("fr".into()),
     };
     let s = serde_json::to_string(&create_channel).unwrap();
     let d: CreateChannelPayload = serde_json::from_str(&s).unwrap();
@@ -237,6 +239,7 @@ fn payload_dto_serde_roundtrips() {
         slug: "mobile-policy".to_string(),
         name: "Mobile Policy".to_string(),
         is_active: true,
+        expected_name_locale: Some("fr".into()),
     };
     let s = serde_json::to_string(&policy_set_payload).unwrap();
     let d: CreateResolutionPolicySetPayload = serde_json::from_str(&s).unwrap();

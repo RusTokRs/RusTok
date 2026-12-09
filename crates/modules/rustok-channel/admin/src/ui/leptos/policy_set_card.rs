@@ -5,6 +5,9 @@ use rustok_ui_leptos::{Button, ButtonVariant, Checkbox, Input, Select, SelectOpt
 pub(super) fn PolicySetCard(
     policy_set: ChannelResolutionPolicySetDetail,
     legacy_name: Option<String>,
+    exact_name: Option<String>,
+    name_revision: Option<String>,
+    edit_locale: String,
     channels: Vec<ChannelAdminOption>,
     oauth_apps: Vec<crate::model::AvailableOauthAppItem>,
     token: Option<String>,
@@ -328,7 +331,7 @@ pub(super) fn PolicySetCard(
         });
     };
 
-    let rename_name = RwSignal::new(policy_set.policy_set.name.clone());
+    let rename_name = RwSignal::new(exact_name.unwrap_or_default());
     let rename_label = t(
         ui_locale.as_deref(),
         "channel.policies.rename",
@@ -351,11 +354,17 @@ pub(super) fn PolicySetCard(
         rename_empty,
         rename_feedback,
     ));
+    let name_edit = StoredValue::new(crate::model::ChannelNameEdit {
+        locale: edit_locale,
+        revision: name_revision,
+    });
     let on_rename = move |ev: SubmitEvent| {
         ev.prevent_default();
         let (token, tenant, id, required, saved) = rename_ctx.get_value();
-        let Some(payload) = crate::core::policy_set_rename_payload(&rename_name.get_untracked())
-        else {
+        let Some(payload) = crate::core::policy_set_rename_payload(
+            &rename_name.get_untracked(),
+            name_edit.get_value(),
+        ) else {
             set_error.set(Some(required));
             return;
         };
@@ -436,6 +445,7 @@ pub(super) fn PolicySetCard(
             </div>
 
             <form class="flex flex-wrap items-end gap-2" on:submit=on_rename>
+                <span class="text-sm text-muted-foreground">{name_edit.get_value().locale}</span>
                 <LegacyNameReview name=legacy_name set_draft=rename_name.write_only() disabled=busy />
                 <Input
                     aria_label=rename_label.clone()

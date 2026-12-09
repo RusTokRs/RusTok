@@ -10,11 +10,47 @@ use crate::model::{
     UpdateResolutionRulePayload,
 };
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CreateNameScope {
+    pub(crate) tenant: Option<String>,
+    pub(crate) locale: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) enum CreateNameDraft {
+    #[default]
+    Empty,
+    Unbound,
+    Bound(CreateNameScope),
+}
+
+impl CreateNameDraft {
+    pub(crate) fn observe(&mut self, text: &str, scope: Option<CreateNameScope>) {
+        if text.trim().is_empty() {
+            *self = Self::Empty;
+        } else if matches!(self, Self::Empty) {
+            *self = scope.map_or(Self::Unbound, Self::Bound);
+        }
+    }
+
+    pub(crate) fn bound(&self) -> Option<&CreateNameScope> {
+        match self {
+            Self::Bound(scope) => Some(scope),
+            Self::Empty | Self::Unbound => None,
+        }
+    }
+}
+
 pub(crate) fn policy_set_rename_payload(
     name: &str,
+    name_edit: crate::model::ChannelNameEdit,
 ) -> Option<crate::model::RenameResolutionPolicySetPayload> {
-    rustok_ui_core::normalize_ui_text(name)
-        .map(|name| crate::model::RenameResolutionPolicySetPayload { name })
+    rustok_ui_core::normalize_ui_text(name).map(|name| {
+        crate::model::RenameResolutionPolicySetPayload {
+            name,
+            name_edit: Some(name_edit),
+        }
+    })
 }
 
 pub(crate) fn admin_bootstrap_request(
@@ -243,6 +279,7 @@ pub(crate) struct ChannelFormMessage {
 
 pub(crate) fn channel_rename_command(
     raw_name: &str,
+    name_edit: crate::model::ChannelNameEdit,
 ) -> Result<ChannelRenameCommand, ChannelFormMessage> {
     let name = raw_name.trim();
     if name.is_empty() {
@@ -256,6 +293,7 @@ pub(crate) fn channel_rename_command(
         payload: UpdateChannelPayload {
             name: Some(name.to_string()),
             settings: None,
+            name_edit: Some(name_edit),
         },
         feedback_key: "channel.feedback.renamed",
         feedback_fallback: "Channel `{slug}` was renamed.",
@@ -492,6 +530,7 @@ mod tests {
                 total: 0,
             },
             channel_options: vec![],
+            exact_names: Default::default(),
             legacy_names: Default::default(),
             available_modules: vec![],
             oauth_apps: vec![],
@@ -630,9 +669,42 @@ mod tests {
     }
 
     #[test]
+    fn new_name_draft_does_not_change_language_or_tenant_until_cleared() {
+        let french = CreateNameScope {
+            tenant: Some("first".into()),
+            locale: "fr".into(),
+        };
+        let english = CreateNameScope {
+            tenant: Some("second".into()),
+            locale: "en".into(),
+        };
+        let mut draft = CreateNameDraft::default();
+        draft.observe("Boutique", Some(french.clone()));
+        draft.observe("Boutique corrigée", Some(english.clone()));
+        assert_eq!(draft.bound(), Some(&french));
+        draft.observe(" ", Some(english.clone()));
+        draft.observe("Shop", Some(english.clone()));
+        assert_eq!(draft.bound(), Some(&english));
+
+        let mut unknown = CreateNameDraft::default();
+        unknown.observe("Shop", None);
+        unknown.observe("Shop again", Some(english));
+        assert!(unknown.bound().is_none());
+    }
+
+    fn test_name_edit() -> crate::model::ChannelNameEdit {
+        crate::model::ChannelNameEdit {
+            locale: "fr".into(),
+            revision: Some("12".into()),
+        }
+    }
+
+    #[test]
     fn channel_rename_command_trims_the_name_into_the_owner_payload() {
-        let command = channel_rename_command("  Shop site  ").expect("a non-empty name is valid");
+        let command = channel_rename_command("  Shop site  ", test_name_edit())
+            .expect("a non-empty name is valid");
         assert_eq!(command.payload.name.as_deref(), Some("Shop site"));
+        assert_eq!(command.payload.name_edit, Some(test_name_edit()));
         assert!(
             command.payload.settings.is_none(),
             "rename must not rewrite settings"
@@ -644,7 +716,8 @@ mod tests {
     #[test]
     fn channel_rename_command_rejects_a_blank_name_with_the_form_message() {
         for blank in ["", "   ", "\t\n"] {
-            let error = channel_rename_command(blank).expect_err("a blank name must not be sent");
+            let error = channel_rename_command(blank, test_name_edit())
+                .expect_err("a blank name must not be sent");
             assert_eq!(error.key, "channel.error.nameRequired");
             assert_eq!(error.fallback, "Channel name must not be empty");
         }

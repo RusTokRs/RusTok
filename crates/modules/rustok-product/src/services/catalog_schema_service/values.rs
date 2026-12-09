@@ -6,6 +6,11 @@ use super::*;
 use crate::services::catalog_references::lock_sqlite_product_in_tx;
 use crate::services::write_transaction::record_product_operation_result;
 use rustok_api::TenantLocale;
+use rustok_translation_targets::{
+    TranslationPatchIssue, TranslationPatchIssueSeverity, TranslationPatchRequest,
+    TranslationPatchValidation, TranslationResourceSnapshot,
+    provider_support::{merged_patch_values, validate_patch_against_snapshot},
+};
 use sea_orm::{ColumnTrait, ConnectionTrait};
 
 const MAX_ATTRIBUTE_VALUE_PATCHES_PER_BATCH: usize = 1_000;
@@ -244,6 +249,112 @@ where
 struct ProductAttributeScopeRow {
     id: Uuid,
     scope: String,
+}
+
+fn localized_translation_value_issue(value: &str) -> Option<(&'static str, &'static str)> {
+    if value.trim().is_empty() {
+        Some((
+            "required_target_value_missing",
+            "the exact target locale requires a non-empty attribute value",
+        ))
+    } else if value.contains('\0') {
+        Some((
+            "target_value_invalid_character",
+            "Product attribute text cannot contain a NUL character",
+        ))
+    } else {
+        None
+    }
+}
+
+fn rejected_localized_value(
+    snapshot: &TranslationResourceSnapshot,
+    code: &str,
+    message: &str,
+) -> TranslationPatchValidation {
+    TranslationPatchValidation {
+        accepted: false,
+        issues: vec![TranslationPatchIssue {
+            field: snapshot.fields.first().map(|field| field.descriptor.key.clone()),
+            severity: TranslationPatchIssueSeverity::Error,
+            code: code.to_string(),
+            message: message.to_string(),
+        }],
+    }
+}
+
+fn prepare_localized_value_patch(
+    request: &TranslationPatchRequest,
+    snapshot: &TranslationResourceSnapshot,
+) -> Result<String, TranslationPatchValidation> {
+    let validation = validate_patch_against_snapshot(request, snapshot);
+    if !validation.accepted {
+        return Err(validation);
+    }
+    let value = merged_patch_values(request, snapshot)
+        .remove("value")
+        .flatten()
+        .unwrap_or_default();
+    if let Some((code, message)) = localized_translation_value_issue(&value) {
+        return Err(rejected_localized_value(snapshot, code, message));
+    }
+    Ok(value)
+}
+
+#[derive(FromQueryResult)]
+struct AttributeTranslationProductRow {
+    primary_category_id: Option<Uuid>,
+}
+
+impl ProductCatalogSchemaService {
+    /// Advisory read-only check. The writer rechecks effective rules under the
+    /// Product and schema locks; preflight does not reserve a policy version.
+    async fn preview_localized_value_policy(
+        &self,
+        tenant_id: Uuid,
+        product_id: Uuid,
+        attribute_id: Uuid,
+        value: &str,
+        snapshot: &TranslationResourceSnapshot,
+    ) -> CommerceResult<TranslationPatchValidation> {
+        use crate::entities::product::{Column, Entity};
+
+        let product = Entity::find_by_id(product_id)
+            .filter(Column::TenantId.eq(tenant_id))
+            .select_only()
+            .column(Column::PrimaryCategoryId)
+            .into_model::<AttributeTranslationProductRow>()
+            .one(&self.db)
+            .await?
+            .ok_or(CommerceError::ProductNotFound(product_id))?;
+        let taxonomy_port = self.taxonomy();
+        match validate_localized_attribute_translation_in(
+            &self.db,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            product.primary_category_id,
+            attribute_id,
+            value,
+        )
+        .await
+        {
+            Ok(()) => Ok(TranslationPatchValidation {
+                accepted: true,
+                issues: Vec::new(),
+            }),
+            Err(CommerceError::Validation(message)) => {
+                let public_message = attribute_validation::attribute_validation_rule_of(&message)
+                    .map(attribute_validation::attribute_validation_public_message)
+                    .unwrap_or("Product attribute value violates the schema validation rules");
+                Ok(rejected_localized_value(
+                    snapshot,
+                    "target_value_policy_violation",
+                    public_message,
+                ))
+            }
+            Err(error) => Err(error),
+        }
+    }
 }
 
 async fn load_active_attribute_scopes_in<C>(

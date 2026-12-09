@@ -75,7 +75,7 @@ export function RbacView({
   const [assignDialogOpen, setAssignDialogOpen] = React.useState(false);
 
   const [selectedRole, setSelectedRole] = React.useState<RoleInfo | null>(null);
-  const [assignRoleSlug, setAssignRoleSlug] = React.useState<
+  const [assignRoleId, setAssignRoleId] = React.useState<
     string | undefined
   >();
 
@@ -169,8 +169,8 @@ export function RbacView({
     setDeleteDialogOpen(true);
   };
 
-  const handleOpenAssign = (roleSlug?: string) => {
-    setAssignRoleSlug(roleSlug);
+  const handleOpenAssign = (roleId?: string) => {
+    setAssignRoleId(roleId);
     setAssignDialogOpen(true);
   };
 
@@ -256,7 +256,7 @@ export function RbacView({
         <TabsContent value='roles' className='mt-4 space-y-4'>
           <RolesTable
             roles={roles}
-            onAssignRole={(slug) => handleOpenAssign(slug)}
+            onAssignRole={handleOpenAssign}
             onEditRole={handleOpenEdit}
             onDeleteRole={handleOpenDelete}
             onCreateRole={() => setCreateDialogOpen(true)}
@@ -313,7 +313,7 @@ export function RbacView({
         open={assignDialogOpen}
         onOpenChange={setAssignDialogOpen}
         roles={rolesError ? [] : roles}
-        defaultRoleSlug={assignRoleSlug}
+        defaultRoleId={assignRoleId}
         token={token}
         tenantSlug={tenantSlug}
         tenantId={tenantId}

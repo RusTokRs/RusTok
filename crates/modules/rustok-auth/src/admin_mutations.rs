@@ -144,6 +144,8 @@ pub struct UpdateUserCommand {
     pub password: Option<String>,
     pub name: Option<String>,
     pub role: Option<String>,
+    /// If supplied, the role slug must still name this persisted UUID under the write lock.
+    pub expected_role_id: Option<Uuid>,
     pub status: Option<String>,
     pub custom_fields: Option<serde_json::Value>,
 }
@@ -157,6 +159,7 @@ impl std::fmt::Debug for UpdateUserCommand {
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
             .field("name", &self.name)
             .field("role", &self.role)
+            .field("expected_role_id", &self.expected_role_id)
             .field("status", &self.status)
             .field("custom_fields", &self.custom_fields)
             .finish()
@@ -537,6 +540,7 @@ mod tests {
             email: None,
             password: Some("new-secret-password-456".to_string()),
             name: None,
+            expected_role_id: None,
             role: None,
             status: None,
             custom_fields: None,

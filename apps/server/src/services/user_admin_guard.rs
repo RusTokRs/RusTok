@@ -286,6 +286,7 @@ mod tests {
             email: None,
             password: None,
             name: None,
+            expected_role_id: None,
             role: None,
             status: None,
             custom_fields: None,

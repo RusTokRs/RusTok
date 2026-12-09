@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use rustok_auth::{AuthAdminMutationError, UpdateUserCommand, UserAdminMutationRuntime};
 use rustok_cache::CacheService;
-use rustok_core::{ModuleRuntimeExtensions, UserRole};
+use rustok_core::ModuleRuntimeExtensions;
 use rustok_rbac::graphql::{
     RbacGraphqlRoleWriteError, RbacGraphqlRoleWriter, RbacGraphqlRoleWriterHandle,
 };
@@ -19,43 +19,12 @@ struct ServerRbacGraphqlRoleWriter {
 
 #[async_trait]
 impl RbacGraphqlRoleWriter for ServerRbacGraphqlRoleWriter {
-    async fn replace_user_role(
+    async fn assign_user_role(
         &self,
         tenant_id: &Uuid,
         actor_id: &Uuid,
         user_id: &Uuid,
-        role: UserRole,
-    ) -> Result<(), RbacGraphqlRoleWriteError> {
-        self.runtime
-            .port()
-            .update_user(
-                &crate::services::rbac_request_scope::bind_admin_context(
-                    *tenant_id,
-                    *actor_id,
-                    rustok_api::AuthPrincipalKind::DirectUser,
-                    None,
-                )
-                .map_err(map_auth_admin_error)?,
-                UpdateUserCommand {
-                    id: *user_id,
-                    email: None,
-                    password: None,
-                    name: None,
-                    role: Some(role.to_string()),
-                    status: None,
-                    custom_fields: None,
-                },
-            )
-            .await
-            .map(|_| ())
-            .map_err(map_auth_admin_error)
-    }
-
-    async fn replace_user_role_by_slug(
-        &self,
-        tenant_id: &Uuid,
-        actor_id: &Uuid,
-        user_id: &Uuid,
+        role_id: Uuid,
         role_slug: &str,
     ) -> Result<(), RbacGraphqlRoleWriteError> {
         // The user-administration port accepts canonical built-in roles and
@@ -78,6 +47,7 @@ impl RbacGraphqlRoleWriter for ServerRbacGraphqlRoleWriter {
                     password: None,
                     name: None,
                     role: Some(role_slug.to_string()),
+                    expected_role_id: Some(role_id),
                     status: None,
                     custom_fields: None,
                 },
@@ -210,6 +180,7 @@ mod tests {
         RbacRequestScope, ensure_scope_not_invalidated, permissions_for, with_rbac_request_scope,
     };
     use rustok_api::Permission;
+    use rustok_core::UserRole;
 
     #[tokio::test]
     async fn role_membership_invalidation_is_scoped_to_the_role_and_user_tenant() {

@@ -22,6 +22,9 @@ pub struct CreateChannelRequest {
     pub slug: String,
     pub name: String,
     pub settings: Option<Value>,
+    /// Observed form locale, checked against (not substituted for) the request locale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_name_locale: Option<String>,
 }
 
 pub fn create_channel_input(tenant_id: Uuid, input: CreateChannelRequest) -> CreateChannelInput {
@@ -39,8 +42,17 @@ impl From<CreateChannelInput> for CreateChannelRequest {
             slug: input.slug,
             name: input.name,
             settings: input.settings,
+            expected_name_locale: None,
         }
     }
+}
+
+/// Preconditions from the exact-language snapshot shown to an operator.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelNameEdit {
+    pub locale: String,
+    /// Absent means the form saw no exact row for this locale.
+    pub revision: Option<String>,
 }
 
 /// Patch payload for an existing channel.
@@ -53,6 +65,8 @@ pub struct UpdateChannelRequest {
     pub name: Option<String>,
     #[serde(default)]
     pub settings: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_edit: Option<ChannelNameEdit>,
 }
 
 /// Owner-validated patch for an existing channel.
@@ -169,6 +183,18 @@ pub struct ChannelAdminLegacyNames {
     pub policy_sets: std::collections::BTreeMap<String, String>,
 }
 
+/// Exact editable values only, never the projected display name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelAdminExactNames {
+    pub locale: String,
+    pub channels: std::collections::BTreeMap<String, String>,
+    pub policy_sets: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub channel_revisions: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub policy_set_revisions: std::collections::BTreeMap<String, String>,
+}
+
 /// Each detail list contains its page and at most one extra, tenant-scoped
 /// selection from the URL. The totals count catalog entries, not pinned rows.
 pub struct ChannelAdminCatalog {
@@ -177,6 +203,7 @@ pub struct ChannelAdminCatalog {
     pub policy_sets: Vec<ChannelResolutionPolicySetDetailResponse>,
     pub policy_page: ChannelAdminPage,
     pub legacy_names: ChannelAdminLegacyNames,
+    pub exact_names: ChannelAdminExactNames,
     pub channel_options: Vec<ChannelAdminOption>,
 }
 
@@ -188,6 +215,8 @@ pub struct ChannelBootstrapResponse<C> {
     pub policy_sets: Vec<ChannelResolutionPolicySetDetailResponse>,
     pub policy_page: ChannelAdminPage,
     pub legacy_names: ChannelAdminLegacyNames,
+    #[serde(default)]
+    pub exact_names: ChannelAdminExactNames,
     pub channel_options: Vec<ChannelAdminOption>,
     pub available_modules: Vec<AvailableChannelModuleItem>,
     pub oauth_apps: Vec<AvailableChannelOauthAppItem>,
@@ -198,11 +227,16 @@ pub struct CreateResolutionPolicySetRequest {
     pub slug: String,
     pub name: String,
     pub is_active: bool,
+    /// Observed form locale, checked against (not substituted for) the request locale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_name_locale: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RenameResolutionPolicySetRequest {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_edit: Option<ChannelNameEdit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

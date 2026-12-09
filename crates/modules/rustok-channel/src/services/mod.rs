@@ -1,4 +1,4 @@
-mod channel_service;
+pub(crate) mod channel_service;
 
 pub use channel_service::{
     ChannelIdentity, ChannelService, SalesChannelIndexEventWriter,

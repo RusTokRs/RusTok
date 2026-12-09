@@ -61,6 +61,7 @@ export interface DeleteRolePayload {
 
 export interface AssignUserRoleInput {
   userId: string;
+  roleId: string;
   /** Slug of any tenant role (built-in or custom). */
   roleSlug: string;
 }
@@ -68,6 +69,7 @@ export interface AssignUserRoleInput {
 export interface AssignUserRolePayload {
   success: boolean;
   userId: string;
+  roleId: string;
   role: string;
 }
 
@@ -152,6 +154,7 @@ mutation AssignUserRole($input: AssignUserRoleInput!) {
   assignUserRole(input: $input) {
     success
     userId
+    roleId
     role
   }
 }
@@ -364,12 +367,14 @@ export async function assignUserRole(
   if (!/^[a-z0-9_-]{2,64}$/.test(cleanRoleSlug)) {
     throw new Error('Role slug must be 2–64 letters, digits, underscores or hyphens');
   }
+  const roleId = requireRoleId(input.roleId);
   const payload = {
     userId: cleanUserId,
+    roleId,
     roleSlug: cleanRoleSlug
   };
   const data = await graphqlRequest<
-    { input: { userId: string; roleSlug: string } },
+    { input: AssignUserRoleInput },
     AssignUserRoleResponse
   >(ASSIGN_USER_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
@@ -378,7 +383,9 @@ export async function assignUserRole(
     result?.success !== true ||
     typeof result.userId !== 'string' ||
     result.userId.toLowerCase() !== cleanUserId.toLowerCase() ||
-    result.role !== cleanRoleSlug
+    result.role !== cleanRoleSlug ||
+    typeof result.roleId !== 'string' ||
+    result.roleId.toLowerCase() !== roleId
   ) {
     throw new Error('Role assignment was not confirmed');
   }

@@ -12,8 +12,8 @@ use crate::services::relation_permission_resolver::decode_permission;
 
 use super::control_plane::{prepare_statement, require_direct_control_plane_user};
 use super::types::{
-    AssignUserRolePayload, CreateRoleInput, DeleteRolePayload, RbacGraphqlUserRole, RoleInfo,
-    RoleMutationPayload, UpdateRoleInput,
+    AssignUserRolePayload, CreateRoleInput, DeleteRolePayload, RoleInfo, RoleMutationPayload,
+    UpdateRoleInput,
 };
 use super::{
     RbacGraphqlRoleWriteError, RbacGraphqlRoleWriterHandle, RbacLockedMutationAuthority,
@@ -23,12 +23,9 @@ use super::{
 #[derive(InputObject)]
 pub struct AssignUserRoleInput {
     pub user_id: Uuid,
-    /// Canonical built-in role. Kept for compatibility; prefer `role_slug`,
-    /// which also accepts tenant-persisted custom roles. Exactly one of
-    /// `role` / `role_slug` may be set, or both with matching values.
-    pub role: Option<RbacGraphqlUserRole>,
-    /// Slug of any role persisted for the tenant, built-in or custom.
-    pub role_slug: Option<String>,
+    /// Exact UUID and slug selected from the tenant's role catalog.
+    pub role_id: Uuid,
+    pub role_slug: String,
 }
 
 #[derive(Default)]
@@ -1328,13 +1325,8 @@ impl RbacMutation {
         }
     }
 
-    /// Assign a role to a user (replaces the current role). The role may be
-    /// referenced by built-in enum (`role`) or by any tenant-persisted role
-    /// slug (`roleSlug`), including custom roles; custom assignments are
-    /// bounded by the actor's effective-permission ceiling.
-    /// Requires a direct, session-bound user principal with `users:manage`;
-    /// hierarchy, target and continuity rules are enforced transactionally by
-    /// the host role writer.
+    /// Replace a user's role with the selected tenant-persisted role.
+    /// Both the UUID and slug are rechecked under the host's write locks.
     async fn assign_user_role(
         &self,
         ctx: &Context<'_>,
@@ -1362,51 +1354,39 @@ impl RbacMutation {
             ));
         }
 
-        let enum_slug = input.role.map(|role| {
-            let user_role: UserRole = role.into();
-            user_role.to_string()
-        });
-        let slug = match (enum_slug, input.role_slug) {
-            (Some(enum_slug), Some(raw_slug)) => {
-                let slug = raw_slug.trim().to_lowercase();
-                if slug != enum_slug {
-                    return Err(<FieldError as GraphQLError>::bad_user_input(
-                        "role and roleSlug must reference the same role",
-                    ));
-                }
-                slug
-            }
-            (Some(enum_slug), None) => enum_slug,
-            (None, Some(raw_slug)) => {
-                let slug = raw_slug.trim().to_lowercase();
-                let valid = (2..=64).contains(&slug.len())
-                    && slug
-                        .chars()
-                        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
-                if !valid {
-                    return Err(<FieldError as GraphQLError>::bad_user_input(
-                        "roleSlug must be 2-64 characters of lowercase letters, numbers, underscores or hyphens",
-                    ));
-                }
-                slug
-            }
-            (None, None) => {
-                return Err(<FieldError as GraphQLError>::bad_user_input(
-                    "either role or roleSlug is required",
-                ));
-            }
-        };
+        if input.role_id.is_nil() {
+            return Err(<FieldError as GraphQLError>::bad_user_input(
+                "roleId must not be nil",
+            ));
+        }
+        let slug = input.role_slug.trim().to_ascii_lowercase();
+        if !(2..=64).contains(&slug.len())
+            || !slug
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+        {
+            return Err(<FieldError as GraphQLError>::bad_user_input(
+                "roleSlug must be 2-64 characters of lowercase letters, numbers, underscores or hyphens",
+            ));
+        }
         let writer = ctx.data::<RbacGraphqlRoleWriterHandle>()?;
 
         writer
             .0
-            .replace_user_role_by_slug(&tenant.id, &auth.user_id, &input.user_id, &slug)
+            .assign_user_role(
+                &tenant.id,
+                &auth.user_id,
+                &input.user_id,
+                input.role_id,
+                &slug,
+            )
             .await
             .map_err(map_role_write_error)?;
 
         Ok(AssignUserRolePayload {
             success: true,
             user_id: input.user_id.to_string(),
+            role_id: input.role_id,
             role: slug,
         })
     }

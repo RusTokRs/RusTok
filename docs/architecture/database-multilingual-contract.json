@@ -732,12 +732,12 @@
       "owner": "rustok-channel",
       "kind": "localized_copy_in_base_row",
       "status": "documented_open",
-      "path": "crates/modules/rustok-channel/src/migrations/m20260325_000001_create_channels.rs",
+      "path": "crates/modules/rustok-channel/src/migrations/m20261208_000014_localize_channel_names.rs",
       "evidence_markers": [
-        "ColumnDef::new(Channels::Slug).string_len(100).not_null()",
-        "ColumnDef::new(Channels::Name).string_len(255).not_null()"
+        "SELECT tenant_id, id, 'und', name FROM {parent}",
+        "ALTER TABLE {parent} DROP COLUMN name"
       ],
-      "next_action": "retain channel slug as language-neutral identity, move the UI-facing name to tenant-scoped translation rows, bind exact effective locale into channel transports, and backfill legacy names as und"
+      "next_action": "retain PostgreSQL/SQLite migration, exact-locale admin and Translation workflow evidence for the implemented owner storage, und backfill, and name-only provider"
     },
     {
       "id": "workflow-display-copy",

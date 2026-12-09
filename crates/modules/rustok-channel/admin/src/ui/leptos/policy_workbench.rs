@@ -5,6 +5,9 @@ use rustok_ui_leptos::{Button, Checkbox, Input};
 pub(super) fn PolicyWorkbench(
     policy_sets: Vec<ChannelResolutionPolicySetDetail>,
     legacy_names: std::collections::BTreeMap<String, String>,
+    exact_names: std::collections::BTreeMap<String, String>,
+    name_revisions: std::collections::BTreeMap<String, String>,
+    edit_locale: String,
     channels: Vec<ChannelAdminOption>,
     oauth_apps: Vec<crate::model::AvailableOauthAppItem>,
     token: Option<String>,
@@ -39,14 +42,30 @@ pub(super) fn PolicyWorkbench(
         "Create the first policy set when channel selection should depend on locale, OAuth app, or richer host matching instead of only explicit selectors and host targets.",
     );
     let policy_query_writer = use_route_query_writer();
-    let create_policy_ctx = StoredValue::new((token.clone(), tenant.clone(), ui_locale.clone()));
+    let create_policy_ctx = StoredValue::new((
+        token.clone(),
+        tenant.clone(),
+        ui_locale.clone(),
+        edit_locale.clone(),
+    ));
+    let create_can_write = !edit_locale.is_empty();
+    let name_language_label = t(
+        ui_locale.as_deref(),
+        "channel.nameLanguage",
+        "Name language",
+    );
+    let create_language_label =
+        create_can_write.then(|| format!("{name_language_label}: {edit_locale}"));
 
     let on_create = move |ev: SubmitEvent| {
         ev.prevent_default();
+        if !create_can_write || create_busy.get_untracked() {
+            return;
+        }
         create_busy.set(true);
         set_feedback.set(None);
         set_error.set(None);
-        let (token, tenant, ui_locale) = create_policy_ctx.get_value();
+        let (token, tenant, ui_locale, expected_name_locale) = create_policy_ctx.get_value();
         let policy_query_writer = policy_query_writer.clone();
 
         spawn_local({
@@ -58,6 +77,7 @@ pub(super) fn PolicyWorkbench(
                         slug: create_slug.get_untracked(),
                         name: create_name.get_untracked(),
                         is_active: create_is_active.get_untracked(),
+                        expected_name_locale: Some(expected_name_locale),
                     },
                 )
                 .await;
@@ -112,10 +132,15 @@ pub(super) fn PolicyWorkbench(
                         <div class="space-y-4">
                             {policy_sets.into_iter().map(|policy_set| {
                                 let legacy_name = legacy_names.get(&policy_set.policy_set.id).cloned();
+                                let exact_name = exact_names.get(&policy_set.policy_set.id).cloned();
+                                let name_revision = name_revisions.get(&policy_set.policy_set.id).cloned();
                                 view! {
                                     <PolicySetCard
                                         policy_set=policy_set
                                         legacy_name=legacy_name
+                                        exact_name=exact_name
+                                        name_revision=name_revision
+                                        edit_locale=edit_locale.clone()
                                         channels=channels.clone()
                                         oauth_apps=oauth_apps.clone()
                                         token=token.clone()
@@ -143,6 +168,8 @@ pub(super) fn PolicyWorkbench(
                     placeholder=t(ui_locale.as_deref(), "channel.policies.namePlaceholder", "policy set name")
                     value=create_name.read_only()
                     set_value=create_name.write_only()
+                    disabled=move || !create_can_write || create_busy.get()
+                    required=true
                 />
                 <label class="flex items-center gap-2 text-sm text-muted-foreground">
                     <Checkbox
@@ -151,7 +178,7 @@ pub(super) fn PolicyWorkbench(
                     />
                     {t(ui_locale.as_deref(), "channel.policies.active", "Activate now")}
                 </label>
-                <Button r#type="submit" disabled=move || create_busy.get()>
+                <Button r#type="submit" disabled=move || !create_can_write || create_busy.get()>
                     {move || if create_busy.get() {
                         t(ui_locale.as_deref(), "channel.policies.creating", "Creating...")
                     } else {
@@ -159,6 +186,7 @@ pub(super) fn PolicyWorkbench(
                     }}
                 </Button>
             </form>
+            <p class="mt-2 text-sm text-muted-foreground">{create_language_label}</p>
         </section>
     }
 }

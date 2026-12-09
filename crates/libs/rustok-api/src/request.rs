@@ -50,6 +50,11 @@ impl SiteLocaleAdmission {
         self.enabled.iter().map(String::as_str)
     }
 
+    /// The site's content default captured alongside the negotiated locale.
+    pub fn default_locale(&self) -> &str {
+        &self.default_locale
+    }
+
     /// Transport payload preferences cannot override a disabled site locale.
     /// Without admission data, use the already-negotiated locale, not raw input.
     pub fn resolve(

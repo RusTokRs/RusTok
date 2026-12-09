@@ -86,3 +86,10 @@ existing locale-neutral Sales Channel Index is not a second translation owner:
 it projects a deterministic display label and may retain the legacy value only
 until an attributed name exists. Locale-sensitive middleware cache keys include
 both the effective locale and the host's default-locale snapshot.
+
+The shared Translation workflow resolves `channel/control_plane_copy` through the
+Channel-owned adapter. It reads and applies exact locales only; routing facts and
+fallback values never enter the translation inventory as translated fields.
+Owner writes advance a commit-ordered tenant change journal and complete the
+workflow operation receipt in the same transaction. The Channel editor seeds
+its rename draft from an exact locale row, not from its display projection.

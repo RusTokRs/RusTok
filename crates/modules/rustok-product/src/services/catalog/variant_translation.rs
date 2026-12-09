@@ -493,10 +493,12 @@ fn validate_variant_locale_pair(
     Ok(())
 }
 
+pub(crate) const VARIANT_TRANSLATION_TITLE_MAX: u32 = 255;
+
 fn validate_variant_translation_title(
     title: Option<&str>,
 ) -> ProductVariantTranslationExactLocaleResult<()> {
-    if title.is_some_and(|title| title.chars().count() > 255) {
+    if title.is_some_and(|title| title.chars().count() > VARIANT_TRANSLATION_TITLE_MAX as usize) {
         return Err(CommerceError::Validation(
             "Product variant translation title must be at most 255 characters".to_string(),
         )

@@ -17,7 +17,7 @@ use rustok_translation_targets::{
     TranslationTargetProvider, TranslationTargetProviderDescriptor, TranslationValueProfile,
     provider_support::{
         contract_validation_error, field_hash, merged_patch_values,
-        normalize_optional_target_value, read_request_from_patch, validate_patch_against_snapshot,
+        normalize_optional_target_value, read_request_from_patch, validate_trimmed_text_patch,
         validation_to_port_error,
     },
     validate_translation_apply_context, validate_translation_read_context,
@@ -29,7 +29,10 @@ use crate::{
     ProductVariantTranslationExactLocaleApplyReceipt, ProductVariantTranslationExactLocaleError,
     ProductVariantTranslationExactLocaleRecord, ProductVariantTranslationExactLocaleSnapshot,
     entities::product::ProductStatus,
-    services::{fail_product_operation_receipt, with_product_operation_receipt},
+    services::{
+        catalog::VARIANT_TRANSLATION_TITLE_MAX, fail_product_operation_receipt,
+        with_product_operation_receipt,
+    },
 };
 
 const TRANSLATION_OWNER_SLUG: &str = "product";
@@ -232,7 +235,7 @@ impl TranslationTargetProvider for ProductVariantTranslationTargetProvider {
         let snapshot = self
             .load_snapshot(tenant_id, &read_request_from_patch(&request))
             .await?;
-        Ok(validate_patch_against_snapshot(&request, &snapshot))
+        Ok(validate_trimmed_text_patch(&request, &snapshot))
     }
 
     async fn apply_patch(
@@ -270,7 +273,7 @@ impl TranslationTargetProvider for ProductVariantTranslationTargetProvider {
             let snapshot = self
                 .load_snapshot(tenant_id, &read_request_from_patch(&request))
                 .await?;
-            let validation = validate_patch_against_snapshot(&request, &snapshot);
+            let validation = validate_trimmed_text_patch(&request, &snapshot);
             if !validation.accepted {
                 return Err(validation_to_port_error(&validation));
             }
@@ -455,7 +458,7 @@ fn variant_fields(
             classification: TranslationDataClassification::Public,
             required: false,
             ai_export_allowed: true,
-            max_characters: Some(255),
+            max_characters: Some(VARIANT_TRANSLATION_TITLE_MAX),
             preserves_whitespace: false,
         },
         source_value: source_value.to_string(),

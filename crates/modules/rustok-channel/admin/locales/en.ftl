@@ -175,3 +175,6 @@ channel-policies-renamed = Policy set name saved.
 channel-legacyName-title = Previous name (language unknown)
 channel-legacyName-hint = Choose the admin language before saving. Copying only fills the field.
 channel-legacyName-copy = Use as draft
+
+channel-nameLanguage = Name language
+channel-error-createNameContextChanged = The name language or site changed. Clear the name and enter it again for the current site and language.

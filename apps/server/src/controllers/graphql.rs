@@ -18,13 +18,9 @@ use axum::{
     routing::get,
 };
 use futures_util::{SinkExt, StreamExt};
-use rustok_api::{
-    Action, AuthPrincipalContext, ChannelContext, OptionalChannel, PLATFORM_FALLBACK_LOCALE,
-    Permission, PortActor, PortContext,
-};
+use rustok_api::{Action, AuthPrincipalContext, ChannelContext, OptionalChannel, Permission};
 
 use rustok_core::i18n::Locale;
-use rustok_tenant::{TenantLocalePolicyPort, TenantService};
 use tokio_stream::wrappers::ReceiverStream;
 
 use crate::common::RequestContext;
@@ -1134,7 +1130,8 @@ async fn build_ws_connection_data(
     let request_scope =
         RbacRequestScope::authenticated(&current_user, current_user.access_token_expires_at);
 
-    let locale = resolve_ws_locale(&runtime_ctx, &tenant_ctx, payload.locale.as_deref()).await?;
+    let (locale, site_locales) =
+        resolve_ws_locale(&runtime_ctx, &tenant_ctx, payload.locale.as_deref()).await?;
     let channel_facts = crate::middleware::channel::build_request_facts_for_context(
         tenant_ctx.id,
         &headers,
@@ -1144,7 +1141,7 @@ async fn build_ws_connection_data(
         current_user.oauth_app_id(),
         crate::middleware::channel::ChannelRequestLocales {
             effective: Some(locale.to_string()),
-            fallback: Some(tenant_ctx.default_locale.clone()),
+            fallback: Some(site_locales.default_locale().to_owned()),
         },
     )
     .map_err(|status| {
@@ -1204,6 +1201,7 @@ async fn build_ws_connection_data(
     data.insert(runtime_ctx);
     data.insert(registry);
     data.insert(locale);
+    data.insert(site_locales);
     data.insert(request_context);
     data.insert(tenant_ctx);
     data.insert(auth_ctx);
@@ -1233,76 +1231,17 @@ async fn resolve_ws_locale(
     runtime_ctx: &ServerRuntimeContext,
     tenant_ctx: &TenantContext,
     requested_locale: Option<&str>,
-) -> Result<Locale, async_graphql::Error> {
-    let service = TenantService::new(runtime_ctx.db_clone());
-    let context = PortContext::new(
-        tenant_ctx.id.to_string(),
-        PortActor::service("rustok-server.graphql-ws-locale"),
-        PLATFORM_FALLBACK_LOCALE,
-        format!("graphql-ws-locale:{}", tenant_ctx.id),
+) -> Result<(Locale, rustok_api::SiteLocaleAdmission), async_graphql::Error> {
+    let (effective, policy) = crate::middleware::locale::resolve_tenant_locale_snapshot(
+        runtime_ctx,
+        tenant_ctx.id,
+        requested_locale,
     )
-    .with_deadline(std::time::Duration::from_secs(2));
-
-    let policy = service
-        .read_locale_policy(context)
-        .await
-        .map_err(|_| async_graphql::Error::new("Tenant locale policy unavailable"))?;
-
-    let requested = requested_locale.and_then(rustok_api::normalize_locale_tag);
-    let locale = requested
-        .as_deref()
-        .and_then(|value| {
-            policy
-                .locales
-                .iter()
-                .find(|entry| entry.is_enabled && entry.locale.as_str() == value)
-                .map(|entry| entry.locale.as_str().to_string())
-                .or_else(|| {
-                    policy
-                        .locales
-                        .iter()
-                        .find(|entry| entry.locale.as_str() == value)
-                        .and_then(|entry| entry.fallback_locale.as_ref())
-                        .and_then(|fallback| {
-                            policy
-                                .locales
-                                .iter()
-                                .find(|entry| {
-                                    entry.is_enabled && entry.locale.as_str() == fallback.as_str()
-                                })
-                                .map(|entry| entry.locale.as_str().to_string())
-                        })
-                })
-        })
-        .or_else(|| {
-            policy
-                .locales
-                .iter()
-                .find(|entry| entry.is_default && entry.is_enabled)
-                .map(|entry| entry.locale.as_str().to_string())
-        })
-        .or_else(|| {
-            policy
-                .locales
-                .iter()
-                .find(|entry| {
-                    entry.is_enabled && entry.locale.as_str() == tenant_ctx.default_locale.as_str()
-                })
-                .map(|entry| entry.locale.as_str().to_string())
-        })
-        .or_else(|| {
-            policy
-                .locales
-                .iter()
-                .find(|entry| entry.is_enabled)
-                .map(|entry| entry.locale.as_str().to_string())
-        })
-        .unwrap_or_else(|| {
-            rustok_api::normalize_locale_tag(tenant_ctx.default_locale.as_str())
-                .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string())
-        });
-
-    Locale::parse(&locale).ok_or_else(|| async_graphql::Error::new("Invalid tenant locale policy"))
+    .await
+    .map_err(|_| async_graphql::Error::new("Tenant locale policy unavailable"))?;
+    let locale = Locale::parse(&effective)
+        .ok_or_else(|| async_graphql::Error::new("Invalid tenant locale policy"))?;
+    Ok((locale, policy))
 }
 
 pub(crate) const GRAPHQL_HTTP_PATH: &str = "/api/graphql";
@@ -2426,7 +2365,7 @@ mod tests {
     fn websocket_auth_lease_is_published_after_fallible_locale_resolution() {
         let source = include_str!("graphql.rs");
         let locale_call = source
-            .find("let locale = resolve_ws_locale")
+            .find("resolve_ws_locale(&runtime_ctx")
             .expect("locale resolution call should exist");
         let lease_set = source
             .find(

@@ -15,8 +15,7 @@ use axum::{
 };
 use moka::future::Cache;
 use rustok_api::{
-    PLATFORM_FALLBACK_LOCALE, PortActor, PortContext,
-    request::{ResolvedRequestLocale, resolve_request_locale},
+    PLATFORM_FALLBACK_LOCALE, PortActor, PortContext, request::resolve_request_locale,
 };
 use rustok_core::i18n::Locale;
 use rustok_tenant::{TenantLocalePolicyPort, TenantService};
@@ -37,6 +36,12 @@ struct TenantLocaleRecord {
     is_enabled: bool,
     is_default: bool,
     fallback_locale: Option<String>,
+}
+
+#[derive(Debug)]
+struct TenantLocaleSnapshot {
+    default_locale: String,
+    locales: Vec<TenantLocaleRecord>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -130,7 +135,7 @@ struct TenantLocaleCacheKey {
 
 #[derive(Clone)]
 struct TenantLocaleCache {
-    cache: Cache<TenantLocaleCacheKey, Arc<Vec<TenantLocaleRecord>>>,
+    cache: Cache<TenantLocaleCacheKey, Arc<TenantLocaleSnapshot>>,
     versions: Arc<Mutex<TenantLocaleCacheVersionState>>,
     max_tenant_versions: usize,
     hits: Arc<AtomicU64>,
@@ -175,7 +180,7 @@ impl TenantLocaleCache {
         TenantLocaleCacheKey { tenant_id, version }
     }
 
-    async fn get(&self, tenant_id: Uuid) -> Option<Arc<Vec<TenantLocaleRecord>>> {
+    async fn get(&self, tenant_id: Uuid) -> Option<Arc<TenantLocaleSnapshot>> {
         let Some(version) = self.tenant_version(tenant_id) else {
             self.misses.fetch_add(1, Ordering::Relaxed);
             return None;
@@ -193,7 +198,7 @@ impl TenantLocaleCache {
         &self,
         ctx: &ServerRuntimeContext,
         tenant_id: Uuid,
-    ) -> Result<Arc<Vec<TenantLocaleRecord>>, sea_orm::DbErr> {
+    ) -> Result<Arc<TenantLocaleSnapshot>, sea_orm::DbErr> {
         if let Some(locales) = self.get(tenant_id).await {
             return Ok(locales);
         }
@@ -287,12 +292,13 @@ impl TenantLocaleCache {
 
 fn tenant_locale_entry_weight(
     _key: &TenantLocaleCacheKey,
-    locales: &Arc<Vec<TenantLocaleRecord>>,
+    policy: &Arc<TenantLocaleSnapshot>,
 ) -> u32 {
     let mut weight = std::mem::size_of::<TenantLocaleCacheKey>()
-        .saturating_add(std::mem::size_of::<Arc<Vec<TenantLocaleRecord>>>())
-        .saturating_add(std::mem::size_of::<Vec<TenantLocaleRecord>>());
-    for locale in locales.iter() {
+        .saturating_add(std::mem::size_of::<Arc<TenantLocaleSnapshot>>())
+        .saturating_add(std::mem::size_of::<TenantLocaleSnapshot>())
+        .saturating_add(policy.default_locale.len());
+    for locale in &policy.locales {
         weight = weight
             .saturating_add(std::mem::size_of::<TenantLocaleRecord>())
             .saturating_add(locale.locale.len())
@@ -334,35 +340,27 @@ pub async fn resolve_locale(
         "locale::resolve_locale entry"
     );
     if let Some(tenant) = tenant_context.as_ref() {
-        let locales = match get_tenant_locales_cached(&ctx, tenant.id).await {
-            Ok(locales) => locales,
+        let (effective, admission) = match resolve_tenant_locale_snapshot(
+            &ctx,
+            tenant.id,
+            resolved.requested_locale.as_deref(),
+        )
+        .await
+        {
+            Ok(snapshot) => snapshot,
             Err(_error) => {
                 tracing::error!(
                     tenant_id = %tenant.id,
                     error_code = "tenant_locale_cache_lookup_failed",
-                    "Tenant locale cache lookup failed"
+                    "Tenant locale policy lookup failed"
                 );
                 return Ok(
                     HttpError::internal("Failed to resolve tenant locale policy").into_response(),
                 );
             }
         };
-        resolved.effective_locale =
-            constrain_locale_to_tenant(&resolved, locales.as_ref(), &tenant.default_locale);
-        let default_locale = locales
-            .iter()
-            .find(|row| row.is_default && row.is_enabled)
-            .map(|row| row.locale.clone())
-            .unwrap_or_else(|| resolved.effective_locale.clone());
-        parts
-            .extensions
-            .insert(rustok_api::SiteLocaleAdmission::new(
-                locales
-                    .iter()
-                    .filter(|row| row.is_enabled)
-                    .map(|row| row.locale.as_str()),
-                default_locale,
-            ));
+        resolved.effective_locale = effective;
+        parts.extensions.insert(admission);
     }
 
     let locale = Locale::parse(&resolved.effective_locale).unwrap_or_default();
@@ -378,10 +376,46 @@ pub async fn resolve_locale(
     Ok(response)
 }
 
+/// HTTP requests and deferred GraphQL handshakes use the same policy generation
+/// for both the requested language and the site default used for owner reads.
+pub(crate) async fn resolve_tenant_locale_snapshot(
+    ctx: &ServerRuntimeContext,
+    tenant_id: Uuid,
+    requested: Option<&str>,
+) -> Result<(String, rustok_api::SiteLocaleAdmission), sea_orm::DbErr> {
+    let policy = get_tenant_locales_cached(ctx, tenant_id).await?;
+    Ok(locale_snapshot(&policy, requested))
+}
+
+fn locale_snapshot(
+    policy: &TenantLocaleSnapshot,
+    requested: Option<&str>,
+) -> (String, rustok_api::SiteLocaleAdmission) {
+    let locales = &policy.locales;
+    let tenant_default = policy.default_locale.as_str();
+    // The default is independent of the requested language, including older
+    // sites without explicit locale policy rows.
+    let site_default = policy.default_locale.clone();
+    let effective = requested
+        .and_then(rustok_api::normalize_locale_tag)
+        .map_or_else(
+            || site_default.clone(),
+            |locale| constrain_locale_to_tenant(Some(&locale), locales, tenant_default),
+        );
+    let admission = rustok_api::SiteLocaleAdmission::new(
+        locales
+            .iter()
+            .filter(|row| row.is_enabled)
+            .map(|row| row.locale.as_str()),
+        site_default,
+    );
+    (effective, admission)
+}
+
 async fn get_tenant_locales_cached(
     ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
-) -> Result<Arc<Vec<TenantLocaleRecord>>, sea_orm::DbErr> {
+) -> Result<Arc<TenantLocaleSnapshot>, sea_orm::DbErr> {
     tenant_locale_cache(ctx).get_or_load(ctx, tenant_id).await
 }
 
@@ -398,7 +432,7 @@ pub async fn tenant_locale_cache_stats(ctx: &ServerRuntimeContext) -> TenantLoca
 async fn load_tenant_locales(
     ctx: &ServerRuntimeContext,
     tenant_id: Uuid,
-) -> Result<Vec<TenantLocaleRecord>, sea_orm::DbErr> {
+) -> Result<TenantLocaleSnapshot, sea_orm::DbErr> {
     let service = TenantService::new(ctx.db_clone());
     let context = PortContext::new(
         tenant_id.to_string(),
@@ -414,22 +448,25 @@ async fn load_tenant_locales(
         ))
     })?;
 
-    Ok(policy
-        .locales
-        .into_iter()
-        .map(|locale| TenantLocaleRecord {
-            locale: locale.locale.as_str().to_string(),
-            is_enabled: locale.is_enabled,
-            is_default: locale.is_default,
-            fallback_locale: locale
-                .fallback_locale
-                .map(|fallback| fallback.as_str().to_string()),
-        })
-        .collect())
+    Ok(TenantLocaleSnapshot {
+        default_locale: policy.default_locale.into_inner(),
+        locales: policy
+            .locales
+            .into_iter()
+            .map(|locale| TenantLocaleRecord {
+                locale: locale.locale.as_str().to_string(),
+                is_enabled: locale.is_enabled,
+                is_default: locale.is_default,
+                fallback_locale: locale
+                    .fallback_locale
+                    .map(|fallback| fallback.as_str().to_string()),
+            })
+            .collect(),
+    })
 }
 
 fn constrain_locale_to_tenant(
-    resolved: &ResolvedRequestLocale,
+    requested_locale: Option<&str>,
     locales: &[TenantLocaleRecord],
     tenant_default_locale: &str,
 ) -> String {
@@ -438,7 +475,7 @@ fn constrain_locale_to_tenant(
         .map(|record| (record.locale.as_str(), record))
         .collect::<HashMap<_, _>>();
 
-    if let Some(requested_locale) = resolved.requested_locale.as_deref() {
+    if let Some(requested_locale) = requested_locale {
         if locale_map
             .get(requested_locale)
             .is_some_and(|record| record.is_enabled)
@@ -511,11 +548,44 @@ pub async fn invalidate_all_tenant_locale_cache(ctx: &ServerRuntimeContext) {
 mod tests {
     use super::{
         TenantLocaleCache, TenantLocaleCacheKey, TenantLocaleCacheStats, TenantLocaleRecord,
-        constrain_locale_to_tenant, tenant_locale_entry_weight,
+        TenantLocaleSnapshot, constrain_locale_to_tenant, locale_snapshot,
+        tenant_locale_entry_weight,
     };
     use rustok_api::request::ResolvedRequestLocale;
     use std::sync::Arc;
     use uuid::Uuid;
+
+    #[test]
+    fn requested_locale_does_not_replace_the_site_default() {
+        let policy = TenantLocaleSnapshot {
+            default_locale: "en".into(),
+            locales: vec![
+                TenantLocaleRecord {
+                    locale: "en".into(),
+                    is_enabled: true,
+                    is_default: true,
+                    fallback_locale: None,
+                },
+                TenantLocaleRecord {
+                    locale: "fr".into(),
+                    is_enabled: true,
+                    is_default: false,
+                    fallback_locale: None,
+                },
+            ],
+        };
+        let (effective, admission) = locale_snapshot(&policy, Some("fr-CA"));
+        assert_eq!(effective, "fr");
+        assert_eq!(admission.default_locale(), "en");
+
+        let legacy = TenantLocaleSnapshot {
+            default_locale: "en".into(),
+            locales: vec![],
+        };
+        let (effective, admission) = locale_snapshot(&legacy, Some("fr"));
+        assert_eq!(effective, "en");
+        assert_eq!(admission.default_locale(), "en");
+    }
 
     #[test]
     fn locale_cache_weight_accounts_for_dynamic_strings() {
@@ -524,18 +594,24 @@ mod tests {
             tenant_id,
             version: 1,
         };
-        let short = Arc::new(vec![TenantLocaleRecord {
-            locale: "en".to_string(),
-            is_enabled: true,
-            is_default: true,
-            fallback_locale: None,
-        }]);
-        let long = Arc::new(vec![TenantLocaleRecord {
-            locale: "x".repeat(512),
-            is_enabled: true,
-            is_default: false,
-            fallback_locale: Some("y".repeat(512)),
-        }]);
+        let short = Arc::new(TenantLocaleSnapshot {
+            default_locale: "en".into(),
+            locales: vec![TenantLocaleRecord {
+                locale: "en".to_string(),
+                is_enabled: true,
+                is_default: true,
+                fallback_locale: None,
+            }],
+        });
+        let long = Arc::new(TenantLocaleSnapshot {
+            default_locale: "en".into(),
+            locales: vec![TenantLocaleRecord {
+                locale: "x".repeat(512),
+                is_enabled: true,
+                is_default: false,
+                fallback_locale: Some("y".repeat(512)),
+            }],
+        });
 
         assert!(tenant_locale_entry_weight(&key, &long) > tenant_locale_entry_weight(&key, &short));
     }
@@ -554,12 +630,15 @@ mod tests {
             .cache
             .insert(
                 cache.cache_key(tenant_id, version),
-                Arc::new(vec![TenantLocaleRecord {
-                    locale: "en".to_string(),
-                    is_enabled: true,
-                    is_default: true,
-                    fallback_locale: None,
-                }]),
+                Arc::new(TenantLocaleSnapshot {
+                    default_locale: "en".into(),
+                    locales: vec![TenantLocaleRecord {
+                        locale: "en".to_string(),
+                        is_enabled: true,
+                        is_default: true,
+                        fallback_locale: None,
+                    }],
+                }),
             )
             .await;
 
@@ -587,12 +666,15 @@ mod tests {
             .cache
             .insert(
                 key.clone(),
-                Arc::new(vec![TenantLocaleRecord {
-                    locale: "en".to_string(),
-                    is_enabled: true,
-                    is_default: true,
-                    fallback_locale: None,
-                }]),
+                Arc::new(TenantLocaleSnapshot {
+                    default_locale: "en".into(),
+                    locales: vec![TenantLocaleRecord {
+                        locale: "en".to_string(),
+                        is_enabled: true,
+                        is_default: true,
+                        fallback_locale: None,
+                    }],
+                }),
             )
             .await;
         assert!(cache.get(tenant_id).await.is_some());
@@ -635,7 +717,10 @@ mod tests {
             effective_locale: "ru".to_string(),
         };
 
-        assert_eq!(constrain_locale_to_tenant(&resolved, &[], "en"), "en");
+        assert_eq!(
+            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &[], "en"),
+            "en"
+        );
     }
 
     #[test]
@@ -659,7 +744,10 @@ mod tests {
             },
         ];
 
-        assert_eq!(constrain_locale_to_tenant(&resolved, &locales, "en"), "ru");
+        assert_eq!(
+            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "en"),
+            "ru"
+        );
     }
 
     #[test]
@@ -683,7 +771,10 @@ mod tests {
             },
         ];
 
-        assert_eq!(constrain_locale_to_tenant(&resolved, &locales, "en"), "en");
+        assert_eq!(
+            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "en"),
+            "en"
+        );
     }
 
     #[test]
@@ -699,7 +790,10 @@ mod tests {
             fallback_locale: None,
         }];
 
-        assert_eq!(constrain_locale_to_tenant(&resolved, &locales, "ru"), "en");
+        assert_eq!(
+            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "ru"),
+            "en"
+        );
     }
 
     #[test]
@@ -716,7 +810,7 @@ mod tests {
         }];
 
         assert_eq!(
-            constrain_locale_to_tenant(&resolved, &locales, "en-US"),
+            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "en-US"),
             "en"
         );
     }
@@ -748,7 +842,10 @@ mod tests {
             },
         ];
 
-        assert_eq!(constrain_locale_to_tenant(&resolved, &locales, "en"), "es");
+        assert_eq!(
+            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "en"),
+            "es"
+        );
     }
 
     #[test]
@@ -772,7 +869,10 @@ mod tests {
             },
         ];
 
-        assert_eq!(constrain_locale_to_tenant(&resolved, &locales, "de"), "es");
+        assert_eq!(
+            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "de"),
+            "es"
+        );
     }
 
     #[test]
@@ -788,7 +888,10 @@ mod tests {
             fallback_locale: None,
         }];
 
-        assert_eq!(constrain_locale_to_tenant(&resolved, &locales, "it"), "it");
+        assert_eq!(
+            constrain_locale_to_tenant(resolved.requested_locale.as_deref(), &locales, "it"),
+            "it"
+        );
     }
 
     #[test]

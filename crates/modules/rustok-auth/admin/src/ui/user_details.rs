@@ -7,7 +7,7 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Select, SelectOption};
 
-use crate::core::{graphql_user_view, prepare_update_user_input};
+use crate::core::{UserEditFormValues, graphql_user_view, prepare_update_user_input};
 use crate::i18n::{auth_transport_error_message, t};
 use crate::transport::{delete_user_details, fetch_user, update_user_details};
 use crate::ui::components::{Button, Input, PageHeader};
@@ -27,6 +27,42 @@ where
     T: serde::Serialize + serde::de::DeserializeOwned + Send + Sync + 'static,
 {
     Resource::new(source, fetcher)
+}
+
+const ROLE_OPTIONS: &[(&str, &str)] = &[
+    ("CUSTOMER", "Customer"),
+    ("MANAGER", "Manager"),
+    ("ADMIN", "Admin"),
+    ("SUPER_ADMIN", "Super Admin"),
+];
+const STATUS_OPTIONS: &[(&str, &str)] = &[
+    ("ACTIVE", "Active"),
+    ("INACTIVE", "Inactive"),
+    ("BANNED", "Banned"),
+];
+
+fn choice_value(value: &str, choices: &[(&str, &str)]) -> String {
+    choices
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case(value))
+        .map_or(value, |(key, _)| *key)
+        .to_string()
+}
+
+fn edit_choices(current: &str, choices: &[(&str, &str)]) -> Vec<SelectOption> {
+    let mut options = choices
+        .iter()
+        .map(|(key, label)| SelectOption::new(*key, *label))
+        .collect::<Vec<_>>();
+    if !current.is_empty()
+        && !choices
+            .iter()
+            .any(|(key, _)| key.eq_ignore_ascii_case(current))
+    {
+        // Keep the existing custom/unlisted value selectable as "unchanged".
+        options.insert(0, SelectOption::new(current, current));
+    }
+    options
 }
 
 #[derive(Params, PartialEq)]
@@ -67,6 +103,7 @@ pub fn UserDetails() -> impl IntoView {
     let edit_name = signal(String::new());
     let edit_role = signal(String::new());
     let edit_status = signal(String::new());
+    let (edit_baseline, set_edit_baseline) = signal(None::<(String, UserEditFormValues)>);
     let (form_state, set_form_state) = signal(FormState::idle());
 
     let (show_delete_confirm, set_show_delete_confirm) = signal(false);
@@ -77,35 +114,45 @@ pub fn UserDetails() -> impl IntoView {
         navigate_back("/users", Default::default());
     });
 
-    let cancel_edit = Callback::new(move |_| {
+    let close_edit = move || {
         set_is_editing.set(false);
+        set_edit_baseline.set(None);
         set_form_state.set(FormState::idle());
-    });
+    };
+    let cancel_edit = Callback::new(move |_| close_edit());
 
     let save_user = Callback::new(move |_| {
-        let (name_signal, _) = edit_name;
-        let (role_signal, _) = edit_role;
-        let (status_signal, _) = edit_status;
-        let user_id = params.with(|p| {
-            p.as_ref()
-                .ok()
-                .and_then(|p| p.id.clone())
-                .unwrap_or_default()
-        });
-        let name_val = name_signal.get();
-        let role_val = role_signal.get();
-        let status_val = status_signal.get();
+        if form_state.get_untracked().is_submitting {
+            return;
+        }
+        let Some((user_id, original)) = edit_baseline.get_untracked() else {
+            return;
+        };
+        let current_user_id = params.with(|p| p.as_ref().ok().and_then(|p| p.id.clone()));
+        if current_user_id.as_deref() != Some(user_id.as_str()) {
+            close_edit();
+            return;
+        }
+        let draft = UserEditFormValues {
+            name: edit_name.0.get_untracked(),
+            role: edit_role.0.get_untracked(),
+            status: edit_status.0.get_untracked(),
+        };
+        let Some(input) = prepare_update_user_input(&original, draft) else {
+            close_edit();
+            return;
+        };
         let token_val = token.get();
         let tenant_val = tenant.get();
 
         set_form_state.set(FormState::submitting());
 
         spawn_local(async move {
-            let input = prepare_update_user_input(name_val, role_val, status_val);
             match update_user_details(token_val, tenant_val, user_id, input).await {
                 Ok(_) => {
                     set_form_state.set(FormState::idle());
                     set_is_editing.set(false);
+                    set_edit_baseline.set(None);
                     user_resource.refetch();
                 }
                 Err(e) => {
@@ -173,9 +220,10 @@ pub fn UserDetails() -> impl IntoView {
                                     let (_, set_n) = edit_name;
                                     let (_, set_r) = edit_role;
                                     let (_, set_s) = edit_status;
-                                    set_n.set(user.edit_form.name);
-                                    set_r.set(user.edit_form.role);
-                                    set_s.set(user.edit_form.status);
+                                    set_n.set(user.edit_form.name.clone());
+                                    set_r.set(choice_value(&user.edit_form.role, ROLE_OPTIONS));
+                                    set_s.set(choice_value(&user.edit_form.status, STATUS_OPTIONS));
+                                    set_edit_baseline.set(Some((user.id, user.edit_form)));
                                     set_form_state.set(FormState::idle());
                                     set_is_editing.set(true);
                                 }
@@ -204,6 +252,7 @@ pub fn UserDetails() -> impl IntoView {
                         </Button>
                         <Button
                             on_click=cancel_edit
+                            disabled=Signal::derive(move || form_state.get().is_submitting)
                             class="border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
                         >
                             {t_local("users.detail.cancel", "Cancel")}
@@ -331,12 +380,11 @@ pub fn UserDetails() -> impl IntoView {
                                             >
                                                 <div class="mt-1">
                                                     <Select
-                                                        options=vec![
-                                                            SelectOption::new("CUSTOMER", "Customer"),
-                                                            SelectOption::new("MANAGER", "Manager"),
-                                                            SelectOption::new("ADMIN", "Admin"),
-                                                            SelectOption::new("SUPER_ADMIN", "Super Admin"),
-                                                        ]
+                                                        options=Signal::derive(move || edit_baseline.with(|baseline| {
+                                                            let current = baseline.as_ref()
+                                                                .map_or("", |(_, form)| form.role.as_str());
+                                                            edit_choices(current, ROLE_OPTIONS)
+                                                        }))
                                                         value=edit_role.0
                                                         set_value=edit_role.1
                                                     />
@@ -356,11 +404,11 @@ pub fn UserDetails() -> impl IntoView {
                                             >
                                                 <div class="mt-1">
                                                     <Select
-                                                        options=vec![
-                                                            SelectOption::new("ACTIVE", "Active"),
-                                                            SelectOption::new("INACTIVE", "Inactive"),
-                                                            SelectOption::new("BANNED", "Banned"),
-                                                        ]
+                                                        options=Signal::derive(move || edit_baseline.with(|baseline| {
+                                                            let current = baseline.as_ref()
+                                                                .map_or("", |(_, form)| form.status.as_str());
+                                                            edit_choices(current, STATUS_OPTIONS)
+                                                        }))
                                                         value=edit_status.0
                                                         set_value=edit_status.1
                                                     />

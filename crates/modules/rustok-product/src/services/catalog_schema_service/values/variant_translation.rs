@@ -20,8 +20,7 @@ use rustok_translation_targets::{
     TranslationTargetProgressRequest, TranslationTargetProvider,
     TranslationTargetProviderDescriptor, TranslationValueProfile,
     provider_support::{
-        contract_validation_error, field_hash, merged_patch_values, read_request_from_patch,
-        required_target_value, validate_patch_against_snapshot, validation_to_port_error,
+        contract_validation_error, field_hash, read_request_from_patch, validation_to_port_error,
     },
     validate_translation_apply_context, validate_translation_read_context,
 };
@@ -381,16 +380,6 @@ FOR UPDATE OF pvav
             .ok_or(ProductVariantAttributeValueTranslationError::ValueNotFound(
                 value_id,
             ))?;
-        let taxonomy_port = self.taxonomy();
-        super::validate_localized_attribute_translation_in(
-            &txn,
-            taxonomy_port.as_ref(),
-            tenant_id,
-            product.primary_category_id,
-            before_aggregate.attribute_id,
-            &request.value,
-        )
-        .await?;
         let before = build_snapshot(before_aggregate, &source_locale, &target_locale)?;
         ensure_revision(
             "resource",
@@ -409,6 +398,17 @@ FOR UPDATE OF pvav
                 },
             );
         }
+
+        let taxonomy_port = self.taxonomy();
+        super::validate_localized_attribute_translation_in(
+            &txn,
+            taxonomy_port.as_ref(),
+            tenant_id,
+            product.primary_category_id,
+            before.attribute_id,
+            &request.value,
+        )
+        .await?;
 
         txn.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -968,7 +968,20 @@ impl TranslationTargetProvider for ProductVariantAttributeValueTranslationTarget
         let read_request = read_request_from_patch(&request);
         let owner = load_owner_snapshot(&self.service, tenant_id, &read_request).await?;
         let snapshot = snapshot_from_owner(&owner, &read_request)?;
-        Ok(validate_patch_against_snapshot(&request, &snapshot))
+        let value = match super::prepare_localized_value_patch(&request, &snapshot) {
+            Ok(value) => value,
+            Err(validation) => return Ok(validation),
+        };
+        self.service
+            .preview_localized_value_policy(
+                tenant_id,
+                owner.product_id,
+                owner.attribute_id,
+                &value,
+                &snapshot,
+            )
+            .await
+            .map_err(product_error_to_port_error)
     }
 
     async fn apply_patch(
@@ -1006,11 +1019,9 @@ impl TranslationTargetProvider for ProductVariantAttributeValueTranslationTarget
             let read_request = read_request_from_patch(&request);
             let owner = load_owner_snapshot(&self.service, tenant_id, &read_request).await?;
             let snapshot = snapshot_from_owner(&owner, &read_request)?;
-            let validation = validate_patch_against_snapshot(&request, &snapshot);
-            if !validation.accepted {
-                return Err(validation_to_port_error(&validation));
-            }
-            let target = merged_target(&request, &snapshot)?;
+            let value = super::prepare_localized_value_patch(&request, &snapshot)
+                .map_err(|validation| validation_to_port_error(&validation))?;
+            let target = target_from_patch(&request, value);
             let applied = with_product_operation_receipt(
                 lease,
                 self.service
@@ -1387,19 +1398,8 @@ fn snapshot_from_owner(
     Ok(snapshot)
 }
 
-fn merged_target(
-    request: &TranslationPatchRequest,
-    snapshot: &TranslationResourceSnapshot,
-) -> Result<ExactLocaleApply, PortError> {
-    let mut values = merged_patch_values(request, snapshot);
-    let value = required_target_value(values.remove(VALUE_FIELD).flatten(), "attribute value")?;
-    if !values.is_empty() {
-        return Err(PortError::validation(
-            "product.variant_attribute_value_translation_patch_field_unknown",
-            "Product Variant attribute-value translation patch contains an unknown field",
-        ));
-    }
-    Ok(ExactLocaleApply {
+fn target_from_patch(request: &TranslationPatchRequest, value: String) -> ExactLocaleApply {
+    ExactLocaleApply {
         source_locale: request.source_locale.as_str().to_string(),
         target_locale: request.target_locale.as_str().to_string(),
         value,
@@ -1409,7 +1409,7 @@ fn merged_target(
             .expected_target_revision
             .as_ref()
             .map(|revision| revision.as_str().to_string()),
-    })
+    }
 }
 
 fn decode_owner_receipt(value: serde_json::Value) -> Result<ExactLocaleApplyReceipt, PortError> {
@@ -1671,11 +1671,8 @@ fn validate_stored_translation(translation: &StoredTranslation) -> OwnerResult<(
 }
 
 fn validate_target_value(value: &str) -> OwnerResult<()> {
-    if value.trim().is_empty() {
-        return Err(CommerceError::Validation(
-            "Product Variant attribute-value translation target must not be blank".to_string(),
-        )
-        .into());
+    if let Some((_, message)) = super::localized_translation_value_issue(value) {
+        return Err(CommerceError::Validation(message.to_string()).into());
     }
     Ok(())
 }

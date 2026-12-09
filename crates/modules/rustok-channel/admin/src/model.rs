@@ -30,6 +30,18 @@ pub struct ChannelAdminLegacyNames {
     pub policy_sets: std::collections::BTreeMap<String, String>,
 }
 
+/// Exact editable values only, never the projected display name.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelAdminExactNames {
+    pub locale: String,
+    pub channels: std::collections::BTreeMap<String, String>,
+    pub policy_sets: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub channel_revisions: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub policy_set_revisions: std::collections::BTreeMap<String, String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct ChannelAdminBootstrap {
     pub current_channel: Option<ResolvedChannelContext>,
@@ -39,6 +51,8 @@ pub struct ChannelAdminBootstrap {
     pub policy_page: ChannelAdminPage,
     pub channel_options: Vec<ChannelAdminOption>,
     pub legacy_names: ChannelAdminLegacyNames,
+    #[serde(default)]
+    pub exact_names: ChannelAdminExactNames,
     pub available_modules: Vec<AvailableModuleItem>,
     pub oauth_apps: Vec<AvailableOauthAppItem>,
 }
@@ -184,6 +198,15 @@ pub struct CreateChannelPayload {
     pub slug: String,
     pub name: String,
     pub settings: Option<Value>,
+    /// Observed form locale, checked against (not substituted for) the request locale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_name_locale: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+pub struct ChannelNameEdit {
+    pub locale: String,
+    pub revision: Option<String>,
 }
 
 /// Patch payload for renaming a channel or replacing its settings.
@@ -194,6 +217,8 @@ pub struct CreateChannelPayload {
 pub struct UpdateChannelPayload {
     pub name: Option<String>,
     pub settings: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_edit: Option<ChannelNameEdit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -222,11 +247,16 @@ pub struct CreateResolutionPolicySetPayload {
     pub slug: String,
     pub name: String,
     pub is_active: bool,
+    /// Observed form locale, checked against (not substituted for) the request locale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_name_locale: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct RenameResolutionPolicySetPayload {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name_edit: Option<ChannelNameEdit>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

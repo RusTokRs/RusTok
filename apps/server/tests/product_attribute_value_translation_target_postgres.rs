@@ -101,7 +101,7 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
                 is_disabled: false,
                 position: Some(0),
                 visibility_overrides: json!({}),
-                validation_overrides: json!({}),
+                validation_overrides: json!({"maxLength": 40}),
                 variant_axis_policy: None,
                 default_variant_axis: None,
                 metadata: json!({"evidence": "attribute-value-binding"}),
@@ -112,6 +112,62 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         .create_product(tenant_id, actor_id, source_product(category.id))
         .await?;
     let product_id = product.id;
+    schema_owner
+        .save_variant_attribute_values(
+            tenant_id,
+            actor_id,
+            product.variants[0].id,
+            "en",
+            vec![ProductAttributeValuePatch {
+                attribute_id: attribute.id,
+                value: ProductAttributeValuePatchValue::Text("Variant audience".into()),
+            }],
+        )
+        .await?;
+    let variant_provider = registered_provider_for(
+        seed_connection.clone(),
+        auth_config.clone(),
+        "variant_attribute_value",
+    );
+    let variant_resources = variant_provider
+        .list_resources(
+            read_context(tenant_id, "variant-value-list"),
+            ListTranslationResourcesRequest {
+                source_locale: TenantLocale::new("en")?,
+                target_locale: TenantLocale::new("fr")?,
+                cursor: None,
+                limit: 10,
+            },
+        )
+        .await?;
+    assert_eq!(variant_resources.resources.len(), 1);
+    let variant_initial = variant_provider
+        .read_resource(
+            read_context(tenant_id, "variant-value-read"),
+            ReadTranslationResourceRequest {
+                identity: variant_resources.resources[0].identity.clone(),
+                source_locale: TenantLocale::new("en")?,
+                target_locale: TenantLocale::new("fr")?,
+            },
+        )
+        .await?;
+    assert_attribute_value_preflight(
+        variant_provider.as_ref(),
+        tenant_id,
+        &variant_initial,
+        "variant-value",
+    )
+    .await?;
+    drop(variant_provider);
+
+    let seo_provider = registered_provider_for(
+        seed_connection.clone(),
+        auth_config.clone(),
+        "category_seo",
+    );
+    assert_category_seo_preflight(seo_provider.as_ref(), tenant_id, category.id).await?;
+    drop(seo_provider);
+
     schema_owner
         .save_product_attribute_values(
             tenant_id,
@@ -160,6 +216,8 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     };
     let initial = provider
         .read_resource(read_context(tenant_id, "initial"), read_request.clone())
+        .await?;
+    assert_attribute_value_preflight(provider.as_ref(), tenant_id, &initial, "product-value")
         .await?;
     assert_eq!(initial.summary.display_label, "audience_note");
     assert_eq!(initial.fields.len(), 1);
@@ -455,6 +513,142 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     Ok(())
 }
 
+async fn assert_attribute_value_preflight(
+    provider: &dyn TranslationTargetProvider,
+    tenant_id: Uuid,
+    snapshot: &TranslationResourceSnapshot,
+    scope: &str,
+) -> TestResult<()> {
+    let edge = provider
+        .validate_patch(
+            read_context(tenant_id, scope),
+            patch(snapshot, &"é".repeat(40), "valid-boundary"),
+        )
+        .await?;
+    assert!(edge.accepted, "{scope}: 40 characters must fit the effective rule");
+
+    for (value, code) in [
+        ("   ".to_string(), "required_target_value_missing"),
+        ("avant\0après".to_string(), "target_value_invalid_character"),
+        ("é".repeat(41), "target_value_policy_violation"),
+    ] {
+        let request = patch(snapshot, &value, code);
+        let validation = provider
+            .validate_patch(read_context(tenant_id, scope), request.clone())
+            .await?;
+        assert!(!validation.accepted, "{scope}: {code} passed preflight");
+        assert!(validation.issues.iter().any(|issue| {
+            issue.code == code
+                && issue.field.as_ref().is_some_and(|field| field.as_str() == "value")
+        }));
+        let key = format!("{scope}-{code}");
+        let error = provider
+            .apply_patch(apply_context(tenant_id, scope, &key), request)
+            .await
+            .expect_err("invalid attribute value must not be persisted");
+        assert_eq!(error.kind, PortErrorKind::Validation);
+    }
+    Ok(())
+}
+
+async fn assert_category_seo_preflight(
+    provider: &dyn TranslationTargetProvider,
+    tenant_id: Uuid,
+    category_id: Uuid,
+) -> TestResult<()> {
+    let snapshot = provider
+        .read_resource(
+            read_context(tenant_id, "category-seo-read"),
+            ReadTranslationResourceRequest {
+                identity: rustok_translation_targets::TranslationResourceIdentity {
+                    owner_slug: OwnerSlug::new(OWNER_SLUG)?,
+                    resource_kind: ResourceKind::new("category_seo")?,
+                    resource_id: rustok_translation_targets::ResourceId::new(
+                        category_id.to_string(),
+                    )?,
+                    subresource_id: None,
+                },
+                source_locale: TenantLocale::new("en")?,
+                target_locale: TenantLocale::new("fr")?,
+            },
+        )
+        .await?;
+    let make_patch = |key: &str, value: &str| {
+        let field = snapshot
+            .fields
+            .iter()
+            .find(|field| field.descriptor.key.as_str() == key)
+            .expect("Category SEO field");
+        TranslationPatchRequest {
+            identity: snapshot.summary.identity.clone(),
+            source_locale: snapshot.source_locale.clone(),
+            target_locale: snapshot.target_locale.clone(),
+            expected_resource_revision: snapshot.summary.resource_revision.clone(),
+            expected_source_revision: snapshot.source_revision.clone(),
+            expected_target_revision: snapshot.target_revision.clone(),
+            fields: vec![TranslationFieldPatch {
+                key: field.descriptor.key.clone(),
+                value: value.to_string(),
+                expected_source_hash: field.source_hash.clone(),
+            }],
+            proposal_id: "category-seo-proposal".into(),
+            approval_receipt_id: "category-seo-approval".into(),
+        }
+    };
+    for (key, value, code, issue_field) in [
+        (
+            "meta_title",
+            " ".to_string(),
+            "product.category_seo_translation_target_empty",
+            None,
+        ),
+        (
+            "meta_title",
+            "é".repeat(256),
+            "target_value_too_long",
+            Some("meta_title"),
+        ),
+        (
+            "meta_description",
+            "é".repeat(501),
+            "target_value_too_long",
+            Some("meta_description"),
+        ),
+        (
+            "meta_title",
+            "avant\0après".to_string(),
+            "target_value_invalid_character",
+            Some("meta_title"),
+        ),
+    ] {
+        let request = make_patch(key, &value);
+        let validation = provider
+            .validate_patch(read_context(tenant_id, "category-seo-preflight"), request.clone())
+            .await?;
+        assert!(!validation.accepted, "invalid Category SEO passed preflight");
+        assert!(validation.issues.iter().any(|issue| {
+            issue.code == code && issue.field.as_ref().map(|key| key.as_str()) == issue_field
+        }));
+        let idempotency_key = format!("category-seo-{key}-{code}");
+        let error = provider
+            .apply_patch(
+                apply_context(tenant_id, "category-seo-invalid", &idempotency_key),
+                request,
+            )
+            .await
+            .expect_err("invalid Category SEO must not be persisted");
+        assert_eq!(error.kind, PortErrorKind::Validation);
+    }
+    let valid = provider
+        .validate_patch(
+            read_context(tenant_id, "category-seo-valid"),
+            make_patch("meta_title", &format!("  {}  ", "é".repeat(255))),
+        )
+        .await?;
+    assert!(valid.accepted, "one non-empty SEO field at the limit is valid");
+    Ok(())
+}
+
 fn schema_owner(db: DatabaseConnection) -> ProductCatalogSchemaService {
     let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
     ProductCatalogSchemaService::new(db, event_bus)
@@ -468,6 +662,14 @@ fn catalog_owner(db: DatabaseConnection) -> CatalogService {
 fn registered_provider(
     db: DatabaseConnection,
     auth_config: AuthConfig,
+) -> Arc<dyn TranslationTargetProvider> {
+    registered_provider_for(db, auth_config, RESOURCE_KIND)
+}
+
+fn registered_provider_for(
+    db: DatabaseConnection,
+    auth_config: AuthConfig,
+    resource_kind: &str,
 ) -> Arc<dyn TranslationTargetProvider> {
     let registry = ModuleRegistry::new().register(ProductModule);
     let settings = RustokSettings::default();
@@ -483,9 +685,9 @@ fn registered_provider(
     targets
         .get(
             &OwnerSlug::new(OWNER_SLUG).expect("owner slug"),
-            &ResourceKind::new(RESOURCE_KIND).expect("resource kind"),
+            &ResourceKind::new(resource_kind).expect("resource kind"),
         )
-        .expect("product/attribute_value provider")
+        .expect("registered Product provider")
 }
 
 fn source_category() -> CreateCatalogCategoryInput {
@@ -501,7 +703,7 @@ fn source_category() -> CreateCatalogCategoryInput {
             locale: "en".into(),
             name: "Attribute value category".into(),
             description: None,
-            meta_title: None,
+            meta_title: Some("Attribute value category SEO".into()),
             meta_description: None,
         }],
     }
@@ -511,7 +713,7 @@ fn localized_attribute() -> CreateProductAttributeInput {
     CreateProductAttributeInput {
         code: "audience_note".into(),
         value_type: AttributeValueType::Text,
-        scope: "product".into(),
+        scope: "both".into(),
         is_localized: true,
         is_filterable: false,
         is_searchable: true,
@@ -523,7 +725,7 @@ fn localized_attribute() -> CreateProductAttributeInput {
         filter_display: None,
         facet_mode: None,
         position: 0,
-        validation: json!({}),
+        validation: json!({"maxLength": 100}),
         default_value: None,
         metadata: json!({"evidence": "attribute-value-translation"}),
         translations: vec![AttributeTranslationInput {

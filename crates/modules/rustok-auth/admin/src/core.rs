@@ -355,12 +355,26 @@ pub fn prepare_create_user_input(
     })
 }
 
-pub fn prepare_update_user_input(name: String, role: String, status: String) -> UpdateUserInput {
-    UpdateUserInput {
-        name: optional_value(name),
+/// Build a patch against the values displayed when the edit started.
+pub fn prepare_update_user_input(
+    original: &UserEditFormValues,
+    draft: UserEditFormValues,
+) -> Option<UpdateUserInput> {
+    let name = (draft.name.trim() != original.name.trim())
+        .then(|| optional_trimmed(draft.name))
+        .flatten();
+    let role = (!draft.role.eq_ignore_ascii_case(&original.role))
+        .then(|| optional_trimmed(draft.role))
+        .flatten();
+    let status = (!draft.status.eq_ignore_ascii_case(&original.status))
+        .then(|| optional_trimmed(draft.status))
+        .flatten();
+
+    (name.is_some() || role.is_some() || status.is_some()).then_some(UpdateUserInput {
+        name,
         role,
         status,
-    }
+    })
 }
 
 pub fn prepare_login_request(
@@ -980,11 +994,40 @@ mod tests {
     }
 
     #[test]
-    fn update_user_input_keeps_required_role_and_status() {
-        let input = prepare_update_user_input(String::new(), "ADMIN".into(), "ACTIVE".into());
-        assert_eq!(input.name, None);
-        assert_eq!(input.role, "ADMIN");
-        assert_eq!(input.status, "ACTIVE");
+    fn user_name_patch_omits_unchanged_role_and_status_from_the_wire() {
+        let original = UserEditFormValues {
+            name: "Alice".into(),
+            role: "warehouse-supervisor".into(),
+            status: "active".into(),
+        };
+        let mut draft = original.clone();
+        draft.name = " Alicia ".into();
+        draft.status = "ACTIVE".into();
+        let patch = prepare_update_user_input(&original, draft).expect("name changed");
+        assert_eq!(
+            serde_json::to_value(patch).unwrap(),
+            serde_json::json!({"name": "Alicia"})
+        );
+    }
+
+    #[test]
+    fn user_access_patch_preserves_intent_and_ignores_noop() {
+        let original = UserEditFormValues {
+            name: "Alice".into(),
+            role: "customer".into(),
+            status: "active".into(),
+        };
+        let mut draft = original.clone();
+        draft.role = "CUSTOMER".into();
+        assert_eq!(prepare_update_user_input(&original, draft.clone()), None);
+
+        draft.role = "MANAGER".into();
+        draft.status = "INACTIVE".into();
+        let patch = prepare_update_user_input(&original, draft).expect("access changed");
+        assert_eq!(
+            serde_json::to_value(patch).unwrap(),
+            serde_json::json!({"role": "MANAGER", "status": "INACTIVE"})
+        );
     }
 
     #[test]

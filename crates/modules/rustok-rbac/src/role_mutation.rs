@@ -526,7 +526,8 @@ async fn lock_existing_target_role_set_on(
             Some(user_id),
             Some(requested_slug),
         )
-        .await?);
+        .await?
+        .is_some());
     }
     Ok(true)
 }

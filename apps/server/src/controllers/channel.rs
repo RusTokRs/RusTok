@@ -31,6 +31,7 @@ async fn bootstrap(
     Extension(registry): Extension<ModuleRegistry>,
     CurrentTenant(tenant): CurrentTenant,
     resolved_locale: Option<Extension<rustok_api::ResolvedRequestLocale>>,
+    site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     current: CurrentUser,
     OptionalChannel(current_channel): OptionalChannel,
     Query(request): Query<ChannelBootstrapRequest>,
@@ -44,7 +45,8 @@ async fn bootstrap(
 
     ensure_channel_manage_access(tenant.id, &current)?;
 
-    let service = ChannelService::new(ctx.db_clone());
+    let service =
+        ChannelService::new(ctx.db_clone()).with_site_locale_admission(site_locales.as_deref());
     let service = match &resolved_locale {
         Some(Extension(resolved)) => service.with_effective_locale(channel_write_locale(resolved)?),
         None => service,
@@ -75,7 +77,13 @@ async fn bootstrap(
         resolved_locale
             .as_ref()
             .map(|Extension(resolved)| resolved.effective_locale.as_str()),
-        Some(tenant.default_locale.as_str()),
+        Some(
+            site_locales
+                .as_ref()
+                .map_or(tenant.default_locale.as_str(), |policy| {
+                    policy.default_locale()
+                }),
+        ),
     )
     .await
     .map_err(Error::from)?
@@ -100,6 +108,7 @@ async fn bootstrap(
         policy_page: catalog.policy_page,
         channel_options: catalog.channel_options,
         legacy_names: catalog.legacy_names,
+        exact_names: catalog.exact_names,
         available_modules,
         oauth_apps,
     }))
@@ -117,6 +126,7 @@ async fn create_channel(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Extension(resolved_locale): Extension<rustok_api::ResolvedRequestLocale>,
+    site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     Json(mut input): Json<CreateChannelRequest>,
 ) -> Result<Response> {
     tracing::debug!(
@@ -137,9 +147,14 @@ async fn create_channel(
     }
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
+        .with_site_locale_admission(site_locales.as_deref())
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
+    let expected_locale = input.expected_name_locale.take();
     let channel = service
-        .create_channel(create_channel_input(tenant.id, input))
+        .create_channel_with_name_locale(
+            create_channel_input(tenant.id, input),
+            expected_locale.as_deref(),
+        )
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -156,6 +171,7 @@ async fn update_channel(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Extension(resolved_locale): Extension<rustok_api::ResolvedRequestLocale>,
+    site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     Path(channel_id): Path<Uuid>,
     Json(input): Json<UpdateChannelRequest>,
 ) -> Result<Response> {
@@ -170,9 +186,11 @@ async fn update_channel(
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
+        .with_site_locale_admission(site_locales.as_deref())
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
+    let edit = input.name_edit.clone();
     let channel = service
-        .update_channel(tenant.id, channel_id, input.into())
+        .update_channel_with_name_edit(tenant.id, channel_id, input.into(), edit.as_ref())
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -189,6 +207,7 @@ async fn set_channel_active(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Extension(resolved_locale): Extension<rustok_api::ResolvedRequestLocale>,
+    site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     Path(channel_id): Path<Uuid>,
     Json(input): Json<SetChannelActiveRequest>,
 ) -> Result<Response> {
@@ -204,6 +223,7 @@ async fn set_channel_active(
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
+        .with_site_locale_admission(site_locales.as_deref())
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let channel = service
         .set_channel_active(tenant.id, channel_id, input.is_active)
@@ -224,6 +244,7 @@ async fn delete_channel(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Extension(resolved_locale): Extension<rustok_api::ResolvedRequestLocale>,
+    site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     Path(channel_id): Path<Uuid>,
 ) -> Result<Response> {
     tracing::debug!(
@@ -237,6 +258,7 @@ async fn delete_channel(
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
+        .with_site_locale_admission(site_locales.as_deref())
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let channel = service
         .delete_channel(tenant.id, channel_id)
@@ -288,6 +310,7 @@ async fn set_default_channel(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Extension(resolved_locale): Extension<rustok_api::ResolvedRequestLocale>,
+    site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     Path(channel_id): Path<Uuid>,
 ) -> Result<Response> {
     tracing::debug!(
@@ -301,6 +324,7 @@ async fn set_default_channel(
     ensure_channel_belongs_to_tenant(&ctx, tenant.id, channel_id).await?;
 
     let service = ChannelService::for_mutation(ctx.db_clone(), ctx.shared_get())
+        .with_site_locale_admission(site_locales.as_deref())
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let channel = service
         .set_default_channel_for_tenant(tenant.id, channel_id)
@@ -497,6 +521,7 @@ async fn create_resolution_policy_set(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Extension(resolved_locale): Extension<rustok_api::ResolvedRequestLocale>,
+    site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     Json(mut input): Json<rustok_channel::CreateResolutionPolicySetRequest>,
 ) -> Result<Response> {
     tracing::debug!(
@@ -517,9 +542,14 @@ async fn create_resolution_policy_set(
     }
 
     let service = ChannelService::new(ctx.db_clone())
+        .with_site_locale_admission(site_locales.as_deref())
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
+    let expected_locale = input.expected_name_locale.take();
     let policy_set = service
-        .create_resolution_policy_set(create_resolution_policy_set_input(tenant.id, input))
+        .create_resolution_policy_set_with_name_locale(
+            create_resolution_policy_set_input(tenant.id, input),
+            expected_locale.as_deref(),
+        )
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -532,13 +562,20 @@ async fn rename_resolution_policy_set(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Extension(resolved_locale): Extension<rustok_api::ResolvedRequestLocale>,
+    site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     Path(policy_set_id): Path<Uuid>,
     Json(input): Json<rustok_channel::RenameResolutionPolicySetRequest>,
 ) -> Result<Response> {
     ensure_channel_manage_access(tenant.id, &current)?;
     let policy_set = ChannelService::new(ctx.db_clone())
+        .with_site_locale_admission(site_locales.as_deref())
         .with_effective_locale(channel_write_locale(&resolved_locale)?)
-        .rename_resolution_policy_set(tenant.id, policy_set_id, &input.name)
+        .rename_resolution_policy_set_with_name_edit(
+            tenant.id,
+            policy_set_id,
+            &input.name,
+            input.name_edit.as_ref(),
+        )
         .await
         .map_err(map_channel_error)?;
     invalidate_channel_resolution_cache(&ctx, tenant.id).await;
@@ -660,6 +697,7 @@ async fn activate_resolution_policy_set(
     CurrentTenant(tenant): CurrentTenant,
     current: CurrentUser,
     Extension(resolved_locale): Extension<rustok_api::ResolvedRequestLocale>,
+    site_locales: Option<Extension<rustok_api::SiteLocaleAdmission>>,
     Path(policy_set_id): Path<Uuid>,
 ) -> Result<Response> {
     tracing::debug!(
@@ -673,6 +711,7 @@ async fn activate_resolution_policy_set(
     ensure_policy_set_belongs_to_tenant(&ctx, tenant.id, policy_set_id).await?;
 
     let service = ChannelService::new(ctx.db_clone())
+        .with_site_locale_admission(site_locales.as_deref())
         .with_effective_locale(channel_write_locale(&resolved_locale)?);
     let policy_set = service
         .set_active_resolution_policy_set(policy_set_id)
@@ -790,6 +829,11 @@ fn map_channel_error(error: rustok_channel::ChannelError) -> Error {
             StatusCode::CONFLICT,
             "channel_inactive",
             "Channel is not active",
+        )),
+        ref error if error.is_stale_name_edit() => http_error(rustok_web::HttpError::new(
+            StatusCode::CONFLICT,
+            "channel_name_edit_stale",
+            error.to_string(),
         )),
         ChannelError::SlugAlreadyExists(_)
         | ChannelError::TargetAlreadyExists(_, _)
@@ -990,6 +1034,12 @@ mod tests {
             "default".to_string(),
         ))
         .into_response();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+    }
+
+    #[test]
+    fn maps_stale_name_edits_to_conflict() {
+        let response = map_channel_error(ChannelError::stale_name_edit()).into_response();
         assert_eq!(response.status(), StatusCode::CONFLICT);
     }
 

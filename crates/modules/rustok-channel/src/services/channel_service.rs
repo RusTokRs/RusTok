@@ -14,9 +14,9 @@ use rustok_core::{events::TransactionalEventBus, generate_id};
 use rustok_events::SalesChannelIndexRefreshEvent;
 
 use crate::dto::{
-    BindChannelModuleInput, BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminLegacyNames,
-    ChannelAdminOption, ChannelAdminPage, ChannelBootstrapRequest, ChannelDetailResponse,
-    ChannelModuleBindingResponse, ChannelOauthAppResponse,
+    BindChannelModuleInput, BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminExactNames,
+    ChannelAdminLegacyNames, ChannelAdminOption, ChannelAdminPage, ChannelBootstrapRequest,
+    ChannelDetailResponse, ChannelModuleBindingResponse, ChannelNameEdit, ChannelOauthAppResponse,
     ChannelResolutionPolicySetDetailResponse, ChannelResolutionPolicySetResponse,
     ChannelResolutionRuleResponse, ChannelResponse, ChannelTargetResponse, CreateChannelInput,
     CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
@@ -45,6 +45,7 @@ use crate::policy::{
 };
 use crate::resolution::TargetSurface;
 use crate::target_type::ChannelTargetType;
+use crate::translation_journal::{self, NameKind};
 
 mod public_module;
 pub use public_module::in_process_public_module_read_port;
@@ -56,7 +57,7 @@ pub use public_module::in_process_public_module_read_port;
 /// rejected valid multi-byte names and, worse, let ASCII values longer than the
 /// column through to fail later as a database error.
 const CHANNEL_SLUG_MAX_CHARS: usize = 100;
-const CHANNEL_NAME_MAX_CHARS: usize = 255;
+pub(crate) const CHANNEL_NAME_MAX_CHARS: usize = 255;
 const CHANNEL_MODULE_SLUG_MAX_CHARS: usize = 100;
 const CHANNEL_POLICY_SET_SLUG_MAX_CHARS: usize = 100;
 const CHANNEL_TARGET_VALUE_MAX_CHARS: usize = 500;
@@ -94,7 +95,7 @@ pub struct SalesChannelIndexEventWriter(pub TransactionalEventBus);
 
 #[derive(Clone)]
 pub struct ChannelService {
-    db: DatabaseConnection,
+    pub(crate) db: DatabaseConnection,
     index_events: Option<TransactionalEventBus>,
     locale: Option<RuntimeLocale>,
     name_fallback_locale: Option<TenantLocale>,
@@ -138,6 +139,18 @@ impl ChannelService {
     pub(crate) fn with_name_fallback_locale(mut self, locale: TenantLocale) -> Self {
         self.name_fallback_locale = Some(locale);
         self
+    }
+
+    /// Reuse the host's default for display fallback without changing the
+    /// effective write locale.
+    pub fn with_site_locale_admission(
+        self,
+        admission: Option<&rustok_api::SiteLocaleAdmission>,
+    ) -> Self {
+        match admission.and_then(|policy| TenantLocale::new(policy.default_locale()).ok()) {
+            Some(default) => self.with_name_fallback_locale(default),
+            None => self,
+        }
     }
 
     async fn write_locale(
@@ -191,7 +204,7 @@ impl ChannelService {
         self
     }
 
-    async fn publish_index_refresh(
+    pub(crate) async fn publish_index_refresh(
         &self,
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
@@ -236,7 +249,7 @@ impl ChannelService {
             .map_err(|_| DbErr::Custom("SalesChannel Index publication failed".into()).into())
     }
 
-    async fn load_channel_for_write(
+    pub(crate) async fn load_channel_for_write(
         txn: &DatabaseTransaction,
         tenant_id: Uuid,
         channel_id: Uuid,
@@ -259,6 +272,15 @@ impl ChannelService {
         &self,
         input: CreateChannelInput,
     ) -> ChannelResult<ChannelResponse> {
+        self.create_channel_with_name_locale(input, None).await
+    }
+
+    /// The client may assert the language it saw, but cannot select the write language.
+    pub async fn create_channel_with_name_locale(
+        &self,
+        input: CreateChannelInput,
+        expected_name_locale: Option<&str>,
+    ) -> ChannelResult<ChannelResponse> {
         if input.tenant_id.is_nil() {
             return Err(ChannelError::Validation(
                 "channel tenant_id must not be nil".to_string(),
@@ -267,6 +289,9 @@ impl ChannelService {
         let slug = normalize_channel_slug(&input.slug)?;
         let name = normalize_channel_name(&input.name)?;
 
+        if let Some(locale) = &self.locale {
+            check_expected_name_locale(locale, expected_name_locale)?;
+        }
         // The default flag and the slug are both unique per tenant, so the insert
         // is the conflict test: a pre-flight `SELECT` would still race, and the
         // database is the only authority that can decide the winner.
@@ -294,6 +319,7 @@ impl ChannelService {
             match model.insert(&txn).await {
                 Ok(model) => {
                     let locale = self.write_locale(&txn, model.tenant_id).await?;
+                    check_expected_name_locale(&locale, expected_name_locale)?;
                     set_channel_name(&txn, model.tenant_id, model.id, &locale, name.clone())
                         .await?;
                     self.publish_index_refresh(&txn, model.tenant_id, model.id, false)
@@ -335,11 +361,29 @@ impl ChannelService {
         channel_id: Uuid,
         input: UpdateChannelInput,
     ) -> ChannelResult<ChannelResponse> {
+        self.update_channel_with_name_edit(tenant_id, channel_id, input, None)
+            .await
+    }
+
+    /// The precondition can only reject a write; it never chooses the write locale.
+    #[instrument(skip(self, input, edit), fields(tenant_id = %tenant_id, channel_id = %channel_id))]
+    pub async fn update_channel_with_name_edit(
+        &self,
+        tenant_id: Uuid,
+        channel_id: Uuid,
+        input: UpdateChannelInput,
+        edit: Option<&ChannelNameEdit>,
+    ) -> ChannelResult<ChannelResponse> {
         let name = input
             .name
             .as_deref()
             .map(normalize_channel_name)
             .transpose()?;
+        if edit.is_some() && name.is_none() {
+            return Err(ChannelError::Validation(
+                "a name edit precondition requires a name patch".into(),
+            ));
+        }
         let settings = input.settings.map(normalize_channel_settings).transpose()?;
         if name.is_none() && settings.is_none() {
             return Err(ChannelError::Validation(
@@ -351,14 +395,16 @@ impl ChannelService {
         let channel = Self::load_channel_for_write(&txn, tenant_id, channel_id).await?;
         let name_change = if let Some(name) = name {
             let locale = self.write_locale(&txn, tenant_id).await?;
-            let current = channel_translation::Entity::find_by_id((
+            let current = current_name_for_edit(
+                &txn,
                 tenant_id,
+                NameKind::Channel,
                 channel_id,
-                locale.as_str().to_string(),
-            ))
-            .one(&txn)
+                &locale,
+                edit,
+            )
             .await?;
-            if current.is_some_and(|row| row.name == name) {
+            if current.as_deref() == Some(name.as_str()) {
                 false
             } else {
                 set_channel_name(&txn, tenant_id, channel_id, &locale, name).await?;
@@ -456,6 +502,7 @@ impl ChannelService {
             return Err(ChannelError::NotFound(id));
         }
 
+        translation_journal::record(&txn, tenant_id, NameKind::Channel, id, None).await?;
         self.publish_index_refresh(&txn, tenant_id, id, true)
             .await?;
         if was_default {
@@ -789,8 +836,49 @@ impl ChannelService {
         }
         let policy_ids: Vec<_> = policy_models.iter().map(|policy| policy.id).collect();
         let legacy_names = self
-            .admin_legacy_names(tenant_id, &channel_ids, &policy_ids)
+            .admin_names_at(
+                tenant_id,
+                &channel_ids,
+                &policy_ids,
+                rustok_api::UNKNOWN_PROVENANCE_LOCALE,
+            )
             .await?;
+        let locale = self.write_locale(&self.db, tenant_id).await?;
+        let split = |rows: Vec<(Uuid, String, String)>| {
+            rows.into_iter()
+                .map(|(id, name, revision)| {
+                    let id = id.to_string();
+                    ((id.clone(), name), (id, revision))
+                })
+                .unzip()
+        };
+        let (exact_channels, channel_revisions) = split(
+            translation_journal::exact_names(
+                &self.db,
+                tenant_id,
+                NameKind::Channel,
+                &channel_ids,
+                locale.as_str(),
+            )
+            .await?,
+        );
+        let (policy_names, policy_set_revisions) = split(
+            translation_journal::exact_names(
+                &self.db,
+                tenant_id,
+                NameKind::Policy,
+                &policy_ids,
+                locale.as_str(),
+            )
+            .await?,
+        );
+        let exact_names = ChannelAdminExactNames {
+            locale: locale.as_str().to_string(),
+            channels: exact_channels,
+            policy_sets: policy_names,
+            channel_revisions,
+            policy_set_revisions,
+        };
         let policy_sets = self.build_policy_set_details(policy_models).await?;
         let option_rows = channel_query
             .select_only()
@@ -824,17 +912,17 @@ impl ChannelService {
             policy_page,
             channel_options,
             legacy_names,
+            exact_names,
         })
     }
 
-    async fn admin_legacy_names(
+    async fn admin_names_at(
         &self,
         tenant_id: Uuid,
         channel_ids: &[Uuid],
         policy_ids: &[Uuid],
+        locale: &str,
     ) -> ChannelResult<ChannelAdminLegacyNames> {
-        use rustok_api::UNKNOWN_PROVENANCE_LOCALE;
-
         let mut names = ChannelAdminLegacyNames::default();
         if !channel_ids.is_empty() {
             use channel_translation::Column;
@@ -842,7 +930,7 @@ impl ChannelService {
                 .select_only()
                 .columns([Column::ChannelId, Column::Name])
                 .filter(Column::TenantId.eq(tenant_id))
-                .filter(Column::Locale.eq(UNKNOWN_PROVENANCE_LOCALE))
+                .filter(Column::Locale.eq(locale))
                 .filter(Column::ChannelId.is_in(channel_ids.iter().copied()))
                 .into_tuple::<(Uuid, String)>()
                 .all(&self.db)
@@ -857,7 +945,7 @@ impl ChannelService {
                 .select_only()
                 .columns([Column::PolicySetId, Column::Name])
                 .filter(Column::TenantId.eq(tenant_id))
-                .filter(Column::Locale.eq(UNKNOWN_PROVENANCE_LOCALE))
+                .filter(Column::Locale.eq(locale))
                 .filter(Column::PolicySetId.is_in(policy_ids.iter().copied()))
                 .into_tuple::<(Uuid, String)>()
                 .all(&self.db)
@@ -1350,6 +1438,16 @@ impl ChannelService {
         &self,
         input: CreateChannelResolutionPolicySetInput,
     ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
+        self.create_resolution_policy_set_with_name_locale(input, None)
+            .await
+    }
+
+    /// The client may assert the language it saw, but cannot select the write language.
+    pub async fn create_resolution_policy_set_with_name_locale(
+        &self,
+        input: CreateChannelResolutionPolicySetInput,
+        expected_name_locale: Option<&str>,
+    ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
         if input.tenant_id.is_nil() {
             return Err(ChannelError::Validation(
                 "policy set tenant_id must not be nil".to_string(),
@@ -1371,6 +1469,9 @@ impl ChannelService {
         // Creating an already-active set and activating it must be one atomic
         // step: with two transactions a concurrent activation could leave the
         // tenant with no active set (or with the wrong one) in between.
+        if let Some(locale) = &self.locale {
+            check_expected_name_locale(locale, expected_name_locale)?;
+        }
         let now = chrono::Utc::now().into();
         let txn = self.db.begin().await?;
         let inserted = ChannelResolutionPolicySetActiveModel {
@@ -1398,6 +1499,7 @@ impl ChannelService {
         };
 
         let locale = self.write_locale(&txn, inserted.tenant_id).await?;
+        check_expected_name_locale(&locale, expected_name_locale)?;
         set_policy_name(&txn, inserted.tenant_id, inserted.id, &locale, name).await?;
 
         if input.is_active
@@ -1419,6 +1521,17 @@ impl ChannelService {
         policy_set_id: Uuid,
         name: &str,
     ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
+        self.rename_resolution_policy_set_with_name_edit(tenant_id, policy_set_id, name, None)
+            .await
+    }
+
+    pub async fn rename_resolution_policy_set_with_name_edit(
+        &self,
+        tenant_id: Uuid,
+        policy_set_id: Uuid,
+        name: &str,
+        edit: Option<&ChannelNameEdit>,
+    ) -> ChannelResult<ChannelResolutionPolicySetResponse> {
         let name = normalize_policy_set_name(name)?;
         let txn = self.db.begin().await?;
         let query = channel_resolution_policy_set::Entity::find_by_id(policy_set_id)
@@ -1433,14 +1546,16 @@ impl ChannelService {
             .await?
             .ok_or(ChannelError::NotFound(policy_set_id))?;
         let locale = self.write_locale(&txn, tenant_id).await?;
-        let exact = policy_translation::Entity::find_by_id((
+        let exact = current_name_for_edit(
+            &txn,
             tenant_id,
+            NameKind::Policy,
             policy_set_id,
-            locale.as_str().to_string(),
-        ))
-        .one(&txn)
+            &locale,
+            edit,
+        )
         .await?;
-        if exact.is_some_and(|row| row.name == name) {
+        if exact.as_deref() == Some(name.as_str()) {
             txn.commit().await?;
             return Ok(to_channel_resolution_policy_set_response(model, Some(name)));
         }
@@ -2398,8 +2513,39 @@ async fn policy_names(
     localized_names(db, tenant_id, requested, fallback, translations).await
 }
 
-async fn set_channel_name(
-    db: &impl ConnectionTrait,
+fn check_expected_name_locale(actual: &RuntimeLocale, expected: Option<&str>) -> ChannelResult<()> {
+    if let Some(expected) = expected {
+        let expected = RuntimeLocale::new(expected)
+            .map_err(|error| ChannelError::Validation(error.to_string()))?;
+        if &expected != actual {
+            return Err(ChannelError::stale_name_edit());
+        }
+    }
+    Ok(())
+}
+
+async fn current_name_for_edit(
+    txn: &DatabaseTransaction,
+    tenant: Uuid,
+    kind: NameKind,
+    id: Uuid,
+    locale: &RuntimeLocale,
+    edit: Option<&ChannelNameEdit>,
+) -> ChannelResult<Option<String>> {
+    check_expected_name_locale(locale, edit.map(|edit| edit.locale.as_str()))?;
+    let row = translation_journal::exact_names(txn, tenant, kind, &[id], locale.as_str())
+        .await?
+        .pop();
+    if let Some(edit) = edit
+        && edit.revision.as_deref() != row.as_ref().map(|(_, _, revision)| revision.as_str())
+    {
+        return Err(ChannelError::stale_name_edit());
+    }
+    Ok(row.map(|(_, name, _)| name))
+}
+
+pub(crate) async fn set_channel_name(
+    db: &DatabaseTransaction,
     tenant_id: Uuid,
     channel_id: Uuid,
     locale: &RuntimeLocale,
@@ -2419,11 +2565,19 @@ async fn set_channel_name(
     )
     .exec_without_returning(db)
     .await?;
+    translation_journal::record(
+        db,
+        tenant_id,
+        NameKind::Channel,
+        channel_id,
+        Some(locale.as_str()),
+    )
+    .await?;
     Ok(())
 }
 
-async fn set_policy_name(
-    db: &impl ConnectionTrait,
+pub(crate) async fn set_policy_name(
+    db: &DatabaseTransaction,
     tenant_id: Uuid,
     policy_set_id: Uuid,
     locale: &RuntimeLocale,
@@ -2442,6 +2596,14 @@ async fn set_policy_name(
             .to_owned(),
     )
     .exec_without_returning(db)
+    .await?;
+    translation_journal::record(
+        db,
+        tenant_id,
+        NameKind::Policy,
+        policy_set_id,
+        Some(locale.as_str()),
+    )
     .await?;
     Ok(())
 }
@@ -2594,7 +2756,7 @@ fn normalize_channel_settings(settings: serde_json::Value) -> ChannelResult<serd
     Ok(settings)
 }
 
-fn normalize_policy_set_name(name: &str) -> ChannelResult<String> {
+pub(crate) fn normalize_policy_set_name(name: &str) -> ChannelResult<String> {
     let name = name.trim().to_string();
     if name.is_empty() {
         return Err(ChannelError::Validation(
@@ -2609,7 +2771,7 @@ fn normalize_policy_set_name(name: &str) -> ChannelResult<String> {
     Ok(name)
 }
 
-fn normalize_channel_name(raw: &str) -> ChannelResult<String> {
+pub(crate) fn normalize_channel_name(raw: &str) -> ChannelResult<String> {
     let name = raw.trim().to_string();
     if name.is_empty() {
         return Err(ChannelError::Validation(

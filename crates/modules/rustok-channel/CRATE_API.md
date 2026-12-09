@@ -1,7 +1,7 @@
 # rustok-channel / CRATE_API
 
 ## Public Modules
-`dto`, `entities`, `error`, `invalidation_generation`, `migrations`, `module`, `policy`, `ports`, `resolution`, `services`, `status`, `target_type`.
+`dto`, `entities`, `error`, `invalidation_generation`, `migrations`, `module`, `policy`, `ports`, `resolution`, `services`, `status`, `target_type`, `translation_target`.
 
 ## Platform Capability Bindings
 - **Core Module Registration**: Exposes `ChannelModule` implementing `RusToKModule` (slug `"channel"`, kind `ModuleKind::Core`) and `MigrationSource`.
@@ -120,3 +120,11 @@ are unexecuted and mounted/provider/runtime evidence remains open.
 - Transport mapping: `NotFound` → `404`; validation and policy-input failures → `400`; `InactiveChannel`, `SlugAlreadyExists`, `TargetAlreadyExists`, `PolicySetSlugAlreadyExists` and `Conflict` → `409`; `Database`/`Serialization` → `500` with a redacted internal-error code.
 - `PortError` mapping (`ports.rs`): `Validation|Invalid*` → `PortErrorKind::Validation`, `NotFound`/`InactiveChannel`/foreign-tenant projection → `PortErrorKind::NotFound`, the conflict family → `PortErrorKind::Conflict`, storage failure → `PortErrorKind::Unavailable` (retryable), encoding failure → `PortErrorKind::InvariantViolation`, and a call that outlives the caller's deadline budget → `PortErrorKind::Timeout` (`port.deadline_exceeded`, retryable).
 - `ChannelError::Conflict` also surfaces through Commerce GraphQL as `CHANNEL_CONCURRENT_CONFLICT` with `retryable: true`.
+
+
+## Translation provider
+
+`translation_target::register_channel_translation_target_provider` exposes
+Channel-owned names as `channel/control_plane_copy`. The provider deals only
+with explicit, tenant-scoped locales and never reads runtime fallbacks as
+translations. Technical Channel and policy data is not part of this contract.

@@ -676,43 +676,35 @@ async fn test_role_mutation_conflict_and_not_found_semantics() {
 }
 
 struct RecordingRoleWriter {
-    slugs: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    assignments: std::sync::Arc<std::sync::Mutex<Vec<(Uuid, Uuid, String)>>>,
 }
 
 #[async_trait::async_trait]
 impl rustok_rbac::graphql::RbacGraphqlRoleWriter for RecordingRoleWriter {
-    async fn replace_user_role(
-        &self,
-        _tenant_id: &Uuid,
-        _actor_id: &Uuid,
-        _user_id: &Uuid,
-        _role: rustok_core::UserRole,
-    ) -> Result<(), rustok_rbac::graphql::RbacGraphqlRoleWriteError> {
-        Ok(())
-    }
 
-    async fn replace_user_role_by_slug(
+    async fn assign_user_role(
         &self,
         _tenant_id: &Uuid,
         _actor_id: &Uuid,
-        _user_id: &Uuid,
+        user_id: &Uuid,
+        role_id: Uuid,
         role_slug: &str,
     ) -> Result<(), rustok_rbac::graphql::RbacGraphqlRoleWriteError> {
-        self.slugs
+        self.assignments
             .lock()
             .expect("writer lock")
-            .push(role_slug.to_string());
+            .push((*user_id, role_id, role_slug.to_string()));
         Ok(())
     }
 }
 
 #[tokio::test]
-async fn test_assign_user_role_accepts_custom_role_slug() {
+async fn test_assign_user_role_requires_and_forwards_role_identity() {
     let db = setup_test_db().await;
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
     let target_user = Uuid::new_v4();
-    let slugs = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let assignments = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
     let auth = AuthContext {
         user_id,
         session_id: Uuid::new_v4(),
@@ -738,47 +730,42 @@ async fn test_assign_user_role_accepts_custom_role_slug() {
         .data(tenant)
         .data(rustok_rbac::graphql::RbacGraphqlRoleWriterHandle(
             std::sync::Arc::new(RecordingRoleWriter {
-                slugs: slugs.clone(),
+                assignments: assignments.clone(),
             }),
         ))
         .finish();
 
-    // Custom role slug assignment flows through the slug writer method.
-    let mutation = format!(
-        r#"mutation {{ assignUserRole(input: {{ userId: "{target_user}", roleSlug: "content_editor" }}) {{ success userId role }} }}"#
-    );
-    let res = schema.execute(mutation).await;
-    assert!(res.errors.is_empty(), "Errors: {:?}", res.errors);
-    let data = res.data.into_json().expect("json data");
-    assert_eq!(data["assignUserRole"]["role"], "content_editor");
-    assert_eq!(
-        slugs.lock().expect("writer lock").as_slice(),
-        ["content_editor"]
-    );
+    for slug in ["content_editor", "admin"] {
+        let role_id = Uuid::new_v4();
+        let response = schema.execute(format!(
+            r#"mutation {{
+                assignUserRole(input: {{userId: "{target_user}", roleId: "{role_id}", roleSlug: "{slug}"}}) {{
+                    success userId roleId role
+                }}
+            }}"#,
+        )).await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        let receipt = response.data.into_json().unwrap();
+        assert_eq!(receipt["assignUserRole"]["roleId"], role_id.to_string());
+        assert_eq!(receipt["assignUserRole"]["role"], slug);
+        assert_eq!(
+            assignments.lock().unwrap().last(),
+            Some(&(target_user, role_id, slug.to_string())),
+        );
+    }
 
-    // The legacy enum field still works and resolves to the same slug path.
-    let mutation = format!(
-        r#"mutation {{ assignUserRole(input: {{ userId: "{target_user}", role: ADMIN }}) {{ success role }} }}"#
-    );
-    let res = schema.execute(mutation).await;
-    assert!(res.errors.is_empty(), "Errors: {:?}", res.errors);
-    assert_eq!(
-        slugs.lock().expect("writer lock").as_slice(),
-        ["content_editor", "admin"]
-    );
+    for fields in [
+        r#"roleSlug: "content_editor""#,
+        r#"roleSlug: "content_editor", roleId: "00000000-0000-0000-0000-000000000000""#,
+        r#"roleSlug: "!", roleId: "11111111-1111-4111-8111-111111111111""#,
+    ] {
+        let response = schema.execute(format!(
+            r#"mutation {{ assignUserRole(input: {{userId: "{target_user}", {fields}}}) {{ success }} }}"#,
+        )).await;
+        assert_eq!(response.errors.len(), 1);
+    }
+    assert_eq!(assignments.lock().unwrap().len(), 2);
 
-    // Conflicting enum/slug pairs and a missing role reference are rejected.
-    let mutation = format!(
-        r#"mutation {{ assignUserRole(input: {{ userId: "{target_user}", role: ADMIN, roleSlug: "manager" }}) {{ success }} }}"#
-    );
-    let res = schema.execute(mutation).await;
-    assert!(!res.errors.is_empty(), "Conflicting role fields must fail");
-
-    let mutation = format!(
-        r#"mutation {{ assignUserRole(input: {{ userId: "{target_user}" }}) {{ success }} }}"#
-    );
-    let res = schema.execute(mutation).await;
-    assert!(!res.errors.is_empty(), "Missing role reference must fail");
 }
 
 struct DisabledBlogAvailability;
@@ -888,15 +875,6 @@ struct RecordingGrantNotifier {
 
 #[async_trait::async_trait]
 impl rustok_rbac::graphql::RbacGraphqlRoleWriter for RecordingGrantNotifier {
-    async fn replace_user_role(
-        &self,
-        _: &Uuid,
-        _: &Uuid,
-        _: &Uuid,
-        _: rustok_core::UserRole,
-    ) -> Result<(), rustok_rbac::graphql::RbacGraphqlRoleWriteError> {
-        unreachable!("test only edits role grants")
-    }
 
     async fn role_permissions_committed(
         &self,
@@ -1387,15 +1365,6 @@ struct LegacyInvalidationNotifier(std::sync::Arc<std::sync::atomic::AtomicUsize>
 
 #[async_trait::async_trait]
 impl rustok_rbac::graphql::RbacGraphqlRoleWriter for LegacyInvalidationNotifier {
-    async fn replace_user_role(
-        &self,
-        _: &Uuid,
-        _: &Uuid,
-        _: &Uuid,
-        _: rustok_core::UserRole,
-    ) -> Result<(), rustok_rbac::graphql::RbacGraphqlRoleWriteError> {
-        Ok(())
-    }
     async fn invalidate_role_users(
         &self,
         _: &Uuid,

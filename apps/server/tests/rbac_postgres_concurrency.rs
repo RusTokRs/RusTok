@@ -605,7 +605,7 @@ async fn role_mutation_write_mode_rejects_late_table_upgrade() {
                 } else {
                     rustok_rbac::lock_user_admin_role_grants_on(
                         &tx, tenant, first, Some(second), Some("super_admin"),
-                    ).await
+                    ).await.map(|id| id.is_some())
                 }
             }).await;
             tx.rollback().await?;
@@ -663,9 +663,9 @@ async fn role_mutation_write_mode_rejects_late_table_upgrade() {
         assert!(rustok_rbac::lock_role_definition_authority_on(
             &tx, tenant, first, Some(role.id),
         ).await?);
-        assert!(rustok_rbac::lock_user_admin_role_grants_on(
+        assert_eq!(rustok_rbac::lock_user_admin_role_grants_on(
             &tx, tenant, first, Some(second), Some("super_admin"),
-        ).await?);
+        ).await?, Some(role.id));
         tx.rollback().await?;
 
         // Even a direct continuity caller that already owns the role row
