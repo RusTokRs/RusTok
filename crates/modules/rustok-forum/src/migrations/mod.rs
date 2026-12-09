@@ -79,6 +79,7 @@ mod m20261110_000045_reconcile_archived_counters;
 mod m20261126_000046_reconcile_reply_publication_counters;
 mod m20261126_000047_allow_topic_solution_snapshot_replay;
 mod m20261203_000048_retire_forum_outbox_reply_guard;
+mod m20261209_000049_version_forum_route_delete_visibility;
 
 use rustok_core::migrations::{
     MigrationPhaseConstraint, MigrationSafetyClass, MigrationSafetyMetadata,
@@ -170,11 +171,16 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261126_000046_reconcile_reply_publication_counters::Migration),
         Box::new(m20261126_000047_allow_topic_solution_snapshot_replay::Migration),
         Box::new(m20261203_000048_retire_forum_outbox_reply_guard::Migration),
+        Box::new(m20261209_000049_version_forum_route_delete_visibility::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261209_000049_version_forum_route_delete_visibility",
+            vec!["m20260806_000025_add_forum_topic_route_tombstone_visibility"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261203_000048_retire_forum_outbox_reply_guard",
             vec!["m20261126_000047_allow_topic_solution_snapshot_replay"],
@@ -241,11 +247,18 @@ impl MigrationSource for ForumMigrationSource {
     }
 
     fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
-        vec![MigrationSafetyMetadata::new(
-            "m20261203_000048_retire_forum_outbox_reply_guard",
-            MigrationSafetyClass::MaintenanceOnly,
-            MigrationPhaseConstraint::MaintenanceWindow,
-        )]
+        vec![
+            MigrationSafetyMetadata::new(
+                "m20261203_000048_retire_forum_outbox_reply_guard",
+                MigrationSafetyClass::MaintenanceOnly,
+                MigrationPhaseConstraint::MaintenanceWindow,
+            ),
+            MigrationSafetyMetadata::new(
+                "m20261209_000049_version_forum_route_delete_visibility",
+                MigrationSafetyClass::MaintenanceOnly,
+                MigrationPhaseConstraint::MaintenanceWindow,
+            ),
+        ]
     }
 }
 

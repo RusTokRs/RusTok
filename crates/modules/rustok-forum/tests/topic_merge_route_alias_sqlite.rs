@@ -369,11 +369,16 @@ async fn restored_topic_can_rename_and_merge_without_rewriting_delete_history() 
             reason: "Merge restored source".to_string(),
         }).await?;
 
-    // The existing source route must follow the canonical merge edge.
+    // Cleanup of the archived source removes its live route. Both historical
+    // aliases must still follow the canonical merge edge.
+    topics.delete(tenant_id, source, admin).await?;
     for slug in ["restored-source", "renamed-source"] {
         let resolved = routes.resolve(tenant_id, "ru", &short, slug).await?;
         assert_eq!(resolved.disposition, ForumTopicRouteDisposition::Redirect);
         assert_eq!(resolved.canonical.expect("retained target").topic_id, target);
+        if slug == "restored-source" {
+            assert_eq!(resolved.alias_id, Some(alias_id));
+        }
     }
     let history = db.query_one_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,

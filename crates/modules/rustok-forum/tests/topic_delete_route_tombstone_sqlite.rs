@@ -5,9 +5,11 @@ use std::sync::Arc;
 
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
-    CategoryService, CreateCategoryInput, CreateTopicInput, ForumModule,
-    ForumTopicRouteDisposition, ForumTopicRouteService, TopicService,
+    CategoryService, CreateCategoryInput, CreateTopicInput, ForumAudienceConstraints,
+    ForumModule, ForumTopicAudiencePolicyService, ForumTopicRouteDisposition,
+    ForumTopicRouteService, SetForumTopicAudiencePolicyInput, TopicService,
 };
+use rustok_forum::services::ForumTopicRouteTombstoneVisibilityService;
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
 use sea_orm::{
@@ -170,5 +172,65 @@ async fn delete_records_gone_route_before_soft_delete() -> TestResult<()> {
     assert_eq!(resolved.canonical, None);
     assert_eq!(resolved.alias_id, Some(alias_id));
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeated_delete_captures_current_visibility_and_keeps_old_generation() -> TestResult<()> {
+    let (db, event_bus) = setup().await?;
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    insert_user(&db, tenant_id, actor_id).await?;
+    let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
+    let category_id = create_category(&db, tenant_id, admin.clone()).await?;
+    let topics = TopicService::new(db.clone(), event_bus)
+        .with_settings_providers(posting_cooldown::zero_cooldown_providers());
+    let topic = topics.create(tenant_id, admin.clone(), CreateTopicInput {
+        locale: "en".into(),
+        category_id,
+        title: "Repeated deletion".into(),
+        slug: Some("repeated-deletion".into()),
+        body: rustok_api::RichTextDocument::single_paragraph("Repeated deletion body"),
+        metadata: serde_json::json!({}),
+        tags: Vec::new(),
+        channel_slugs: None,
+    }).await?.id;
+    let visibility = ForumTopicRouteTombstoneVisibilityService::new(db.clone());
+    topics.delete(tenant_id, topic, admin.clone()).await?;
+    assert!(visibility.can_disclose_public_gone(tenant_id, topic, None).await?);
+    topics.restore(tenant_id, topic, admin.clone()).await?;
+    assert!(!visibility.can_disclose_public_gone(tenant_id, topic, None).await?);
+
+    ForumTopicAudiencePolicyService::new(db.clone()).set(
+        tenant_id, topic, admin.clone(), SetForumTopicAudiencePolicyInput {
+            constraints: ForumAudienceConstraints {
+                roles_any: vec![UserRole::Manager],
+                ..ForumAudienceConstraints::default()
+            },
+        },
+    ).await?;
+    topics.delete(tenant_id, topic, admin.clone()).await?;
+    assert!(!visibility.can_disclose_public_gone(tenant_id, topic, None).await?);
+
+    topics.restore(tenant_id, topic, admin.clone()).await?;
+    ForumTopicAudiencePolicyService::new(db.clone()).set(
+        tenant_id, topic, admin.clone(), SetForumTopicAudiencePolicyInput {
+            constraints: ForumAudienceConstraints::default(),
+        },
+    ).await?;
+    topics.delete(tenant_id, topic, admin).await?;
+    assert!(visibility.can_disclose_public_gone(tenant_id, topic, None).await?);
+
+    let rows = db.query_all_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "SELECT deletion_generation, publicly_disclosable FROM forum_topic_route_tombstone_visibility
+         WHERE tenant_id = ? AND topic_id = ? ORDER BY deletion_generation",
+        vec![tenant_id.into(), topic.into()],
+    )).await?;
+    assert_eq!(rows.len(), 3);
+    for (row, (generation, public)) in rows.iter().zip([(1_i64, true), (2, false), (3, true)]) {
+        assert_eq!(row.try_get::<i64>("", "deletion_generation")?, generation);
+        assert_eq!(row.try_get::<bool>("", "publicly_disclosable")?, public);
+    }
     Ok(())
 }

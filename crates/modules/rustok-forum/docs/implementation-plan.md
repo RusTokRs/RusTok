@@ -3678,4 +3678,10 @@ The runner `apps/next-admin/tests/forum-category-taxonomy/browser-evidence.spec.
 
 ## Restored topic route history — 2026-12-09
 
-A historical gone or self-rename alias can be reused by its original topic when a later rename or merge needs the same route key. The stored alias is never rewritten; current canonical resolution governs restored and merged topics. Different owner or merge target claims fail closed. Regression source covers delete/restore, rename-back and merge; execution pending. The separate per-deletion disclosure snapshot lifecycle remains to be corrected.
+A historical gone or self-rename alias can be reused by its original topic when a later rename or merge needs the same route key. The stored alias is never rewritten; current canonical resolution governs restored and merged topics. Different owner or merge target claims fail closed. Regression source covers delete/restore, rename-back and merge; execution pending. The per-deletion disclosure snapshot lifecycle is corrected by migration 49:
+each deletion appends a generation under the topic lifecycle lock, while gone
+reads require the latest generation of a currently deleted topic. PostgreSQL
+and SQLite retain existing rows as generation one, and down refuses a lossy
+collapse. Maintenance-window migration; stop older writers before upgrade.
+Source regressions cover public -> private -> public repeated deletes and
+cleanup after a restored source is merged. Execution pending.

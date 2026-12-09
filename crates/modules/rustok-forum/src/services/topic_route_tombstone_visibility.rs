@@ -21,6 +21,7 @@ const MAX_FORUM_ROUTE_TOMBSTONE_CHANNEL_SLUG_LEN: usize = 128;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct StoredForumTopicRouteTombstoneVisibility {
+    deletion_generation: i64,
     publicly_disclosable: bool,
     route_channel_restricted: bool,
     route_channel_count: u64,
@@ -59,7 +60,8 @@ impl ForumTopicRouteTombstoneVisibilityService {
     }
 
     /// Records one exact immutable snapshot after the caller has locked and reloaded the topic row.
-    /// Existing rows are compared only; replay never appends channels to an earlier snapshot.
+    /// Every successful deletion owns a new generation. Prior generations and their
+    /// sealed channels are immutable, including after restoration.
     pub(crate) async fn record_locked_delete_snapshot_in_tx(
         port: &dyn crate::ForumTaxonomyPort,
         txn: &DatabaseTransaction,
@@ -67,7 +69,16 @@ impl ForumTopicRouteTombstoneVisibilityService {
         topic: &forum_topic::Model,
     ) -> ForumResult<()> {
         let channel_slugs = load_source_channel_slugs(txn, tenant_id, topic.id).await?;
+        // The topic lifecycle owner holds its delete/restore and topic locks.
+        // An existing generation belongs to a completed earlier deletion, not
+        // to the current transaction (the active delete snapshot is new).
+        let deletion_generation = match load_snapshot(txn, tenant_id, topic.id, false).await? {
+            Some(previous) => previous.deletion_generation.checked_add(1)
+                .ok_or(ForumError::TopicRouteResolutionConflict)?,
+            None => 1,
+        };
         let snapshot = StoredForumTopicRouteTombstoneVisibility {
+            deletion_generation,
             publicly_disclosable: topic.status == TopicStatus::Open
                 && is_category_public_to_anonymous_with_port(
                     port,
@@ -84,22 +95,15 @@ impl ForumTopicRouteTombstoneVisibilityService {
             route_channel_digest: route_channel_digest(&channel_slugs),
         };
 
-        match load_snapshot(txn, tenant_id, topic.id).await? {
-            Some(existing) => {
-                if existing != snapshot {
-                    return Err(ForumError::TopicRouteResolutionConflict);
-                }
-            }
-            None => {
-                insert_snapshot_in_tx(txn, tenant_id, topic.id, &snapshot).await?;
-                insert_snapshot_channels_in_tx(txn, tenant_id, topic.id, &channel_slugs).await?;
-            }
-        }
+        insert_snapshot_in_tx(txn, tenant_id, topic.id, &snapshot).await?;
+        insert_snapshot_channels_in_tx(txn, tenant_id, topic.id, deletion_generation, &channel_slugs)
+            .await?;
 
-        let stored = load_snapshot(txn, tenant_id, topic.id)
+        let stored = load_snapshot(txn, tenant_id, topic.id, false)
             .await?
             .ok_or(ForumError::TopicRouteResolutionConflict)?;
-        let stored_channels = load_snapshot_channel_slugs(txn, tenant_id, topic.id).await?;
+        let stored_channels =
+            load_snapshot_channel_slugs(txn, tenant_id, topic.id, deletion_generation).await?;
         validate_sealed_channel_scope(&stored, &stored_channels)?;
         if stored != snapshot || stored_channels != channel_slugs {
             return Err(ForumError::TopicRouteResolutionConflict);
@@ -115,21 +119,29 @@ impl ForumTopicRouteTombstoneVisibilityService {
         topic_id: Uuid,
         channel_slug: Option<&str>,
     ) -> ForumResult<bool> {
-        let Some(snapshot) = load_snapshot(&self.db, tenant_id, topic_id).await? else {
+        let Some(snapshot) = load_snapshot(&self.db, tenant_id, topic_id, true).await? else {
             return Ok(false);
         };
-        let channel_slugs = load_snapshot_channel_slugs(&self.db, tenant_id, topic_id).await?;
+        let channel_slugs = load_snapshot_channel_slugs(
+            &self.db, tenant_id, topic_id, snapshot.deletion_generation,
+        ).await?;
         validate_sealed_channel_scope(&snapshot, &channel_slugs)?;
         if !snapshot.publicly_disclosable {
             return Ok(false);
         }
-        if !snapshot.route_channel_restricted {
-            return Ok(true);
+        if snapshot.route_channel_restricted {
+            let Some(channel_slug) = normalize_channel_slug(channel_slug)? else {
+                return Ok(false);
+            };
+            if channel_slugs.binary_search(&channel_slug).is_err() {
+                return Ok(false);
+            }
         }
-        let Some(channel_slug) = normalize_channel_slug(channel_slug)? else {
-            return Ok(false);
-        };
-        Ok(channel_slugs.binary_search(&channel_slug).is_ok())
+
+        // The channels of a generation never change. Recheck the active
+        // generation after reading them so a restore or re-delete observed
+        // during the read cannot authorize disclosure from an older snapshot.
+        Ok(load_snapshot(&self.db, tenant_id, topic_id, true).await? == Some(snapshot))
     }
 }
 
@@ -183,6 +195,7 @@ async fn load_snapshot_channel_slugs<C>(
     db: &C,
     tenant_id: Uuid,
     topic_id: Uuid,
+    deletion_generation: i64,
 ) -> ForumResult<Vec<String>>
 where
     C: ConnectionTrait,
@@ -193,20 +206,20 @@ where
             r#"
             SELECT channel_slug
             FROM forum_topic_route_tombstone_channels
-            WHERE tenant_id = $1 AND topic_id = $2
+            WHERE tenant_id = $1 AND topic_id = $2 AND deletion_generation = $3
             ORDER BY channel_slug
             "#,
-            vec![tenant_id.into(), topic_id.into()],
+            vec![tenant_id.into(), topic_id.into(), deletion_generation.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             r#"
             SELECT channel_slug
             FROM forum_topic_route_tombstone_channels
-            WHERE tenant_id = ? AND topic_id = ?
+            WHERE tenant_id = ? AND topic_id = ? AND deletion_generation = ?
             ORDER BY channel_slug
             "#,
-            vec![tenant_id.into(), topic_id.into()],
+            vec![tenant_id.into(), topic_id.into(), deletion_generation.into()],
         ),
         backend => return Err(unsupported_backend(backend)),
     };
@@ -225,6 +238,7 @@ async fn load_snapshot<C>(
     db: &C,
     tenant_id: Uuid,
     topic_id: Uuid,
+    active_only: bool,
 ) -> ForumResult<Option<StoredForumTopicRouteTombstoneVisibility>>
 where
     C: ConnectionTrait,
@@ -233,22 +247,36 @@ where
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             r#"
-            SELECT publicly_disclosable, route_channel_restricted,
+            SELECT deletion_generation, publicly_disclosable, route_channel_restricted,
                    route_channel_count, route_channel_digest
-            FROM forum_topic_route_tombstone_visibility
-            WHERE tenant_id = $1 AND topic_id = $2
+            FROM forum_topic_route_tombstone_visibility snapshot
+            WHERE snapshot.tenant_id = $1 AND snapshot.topic_id = $2
+              AND (NOT $3 OR EXISTS (
+                  SELECT 1 FROM forum_topics topic
+                  WHERE topic.tenant_id = snapshot.tenant_id AND topic.id = snapshot.topic_id
+                    AND topic.deleted_at IS NOT NULL
+              ))
+            ORDER BY deletion_generation DESC
+            LIMIT 1
             "#,
-            vec![tenant_id.into(), topic_id.into()],
+            vec![tenant_id.into(), topic_id.into(), active_only.into()],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             r#"
-            SELECT publicly_disclosable, route_channel_restricted,
+            SELECT deletion_generation, publicly_disclosable, route_channel_restricted,
                    route_channel_count, route_channel_digest
-            FROM forum_topic_route_tombstone_visibility
-            WHERE tenant_id = ? AND topic_id = ?
+            FROM forum_topic_route_tombstone_visibility snapshot
+            WHERE snapshot.tenant_id = ? AND snapshot.topic_id = ?
+              AND (NOT ? OR EXISTS (
+                  SELECT 1 FROM forum_topics topic
+                  WHERE topic.tenant_id = snapshot.tenant_id AND topic.id = snapshot.topic_id
+                    AND topic.deleted_at IS NOT NULL
+              ))
+            ORDER BY deletion_generation DESC
+            LIMIT 1
             "#,
-            vec![tenant_id.into(), topic_id.into()],
+            vec![tenant_id.into(), topic_id.into(), active_only.into()],
         ),
         backend => return Err(unsupported_backend(backend)),
     };
@@ -270,7 +298,12 @@ fn snapshot_from_row(row: QueryResult) -> ForumResult<StoredForumTopicRouteTombs
     {
         return Err(ForumError::TopicRouteResolutionConflict);
     }
+    let deletion_generation: i64 = row.try_get("", "deletion_generation")?;
+    if deletion_generation <= 0 {
+        return Err(ForumError::TopicRouteResolutionConflict);
+    }
     let snapshot = StoredForumTopicRouteTombstoneVisibility {
+        deletion_generation,
         publicly_disclosable: row.try_get("", "publicly_disclosable")?,
         route_channel_restricted: row.try_get("", "route_channel_restricted")?,
         route_channel_count,
@@ -295,15 +328,15 @@ async fn insert_snapshot_in_tx(
             DatabaseBackend::Postgres,
             r#"
             INSERT INTO forum_topic_route_tombstone_visibility (
-                tenant_id, topic_id, publicly_disclosable, route_channel_restricted,
+                tenant_id, topic_id, deletion_generation, publicly_disclosable, route_channel_restricted,
                 route_channel_count, route_channel_digest, created_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, CURRENT_TIMESTAMP)
-            ON CONFLICT (tenant_id, topic_id) DO NOTHING
+            VALUES ($1, $2, $3, $4, $5, $6, $7, CURRENT_TIMESTAMP)
             "#,
             vec![
                 tenant_id.into(),
                 topic_id.into(),
+                snapshot.deletion_generation.into(),
                 snapshot.publicly_disclosable.into(),
                 snapshot.route_channel_restricted.into(),
                 channel_count.into(),
@@ -314,15 +347,15 @@ async fn insert_snapshot_in_tx(
             DatabaseBackend::Sqlite,
             r#"
             INSERT INTO forum_topic_route_tombstone_visibility (
-                tenant_id, topic_id, publicly_disclosable, route_channel_restricted,
+                tenant_id, topic_id, deletion_generation, publicly_disclosable, route_channel_restricted,
                 route_channel_count, route_channel_digest, created_at
             )
-            VALUES (?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
-            ON CONFLICT (tenant_id, topic_id) DO NOTHING
+            VALUES (?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
             "#,
             vec![
                 tenant_id.into(),
                 topic_id.into(),
+                snapshot.deletion_generation.into(),
                 snapshot.publicly_disclosable.into(),
                 snapshot.route_channel_restricted.into(),
                 channel_count.into(),
@@ -339,6 +372,7 @@ async fn insert_snapshot_channels_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
     topic_id: Uuid,
+    deletion_generation: i64,
     channel_slugs: &[String],
 ) -> ForumResult<()> {
     for channel_slug in channel_slugs {
@@ -347,14 +381,14 @@ async fn insert_snapshot_channels_in_tx(
                 DatabaseBackend::Postgres,
                 r#"
                 INSERT INTO forum_topic_route_tombstone_channels (
-                    tenant_id, topic_id, channel_slug
+                    tenant_id, topic_id, deletion_generation, channel_slug
                 )
-                VALUES ($1, $2, $3)
-                ON CONFLICT (tenant_id, topic_id, channel_slug) DO NOTHING
+                VALUES ($1, $2, $3, $4)
                 "#,
                 vec![
                     tenant_id.into(),
                     topic_id.into(),
+                    deletion_generation.into(),
                     channel_slug.clone().into(),
                 ],
             ),
@@ -362,14 +396,14 @@ async fn insert_snapshot_channels_in_tx(
                 DatabaseBackend::Sqlite,
                 r#"
                 INSERT INTO forum_topic_route_tombstone_channels (
-                    tenant_id, topic_id, channel_slug
+                    tenant_id, topic_id, deletion_generation, channel_slug
                 )
-                VALUES (?, ?, ?)
-                ON CONFLICT (tenant_id, topic_id, channel_slug) DO NOTHING
+                VALUES (?, ?, ?, ?)
                 "#,
                 vec![
                     tenant_id.into(),
                     topic_id.into(),
+                    deletion_generation.into(),
                     channel_slug.clone().into(),
                 ],
             ),

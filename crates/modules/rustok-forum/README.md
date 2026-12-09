@@ -75,6 +75,12 @@
   immutable; a restored or subsequently merged topic resolves through current
   canonical identity, including historical gone routes. Different owners or
   conflicting merge destinations remain conflicts.
+- Every successful delete captures a new immutable route-disclosure generation.
+  A restored topic cannot disclose its prior gone snapshot; only the latest
+  generation of a currently deleted topic may authorize a gone response.
+  Generation-local channel scope remains sealed. Migration 49 preserves
+  existing rows as generation one, requires stopped older writers, and rejects
+  a downgrade if more than one generation exists.
 - `mergeForumTopicResolvingSolution` composes the same owner transaction for two
   valid competing accepted solutions. The manager selects one exact accepted
   reply ID; the winning marker metadata is preserved, the losing author receives
