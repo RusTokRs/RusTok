@@ -20,6 +20,24 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-SQL-LOCKED-BATCH-MATERIALIZATION — Freeze selected candidates
+
+- **Category / dimensions:** persistence, bounded mutations and concurrency.
+- **Failure:** PostgreSQL can execute a locking SELECT under an UPDATE's
+  membership predicate more than once. A one-row limit inside that SELECT
+  can allocate more than one row as earlier writes change its matches.
+- **Correction:** select and lock the bounded candidates once in a
+  materialized CTE. Update only those IDs with the current state predicate.
+  Verify the affected count inside the same transaction. Use stable lock
+  ordering across multiple groups.
+- **Example:** `WITH chosen AS MATERIALIZED (SELECT id FROM stock WHERE
+  invoice_id IS NULL ORDER BY id LIMIT $1 FOR UPDATE) UPDATE stock SET
+  invoice_id=$2 WHERE invoice_id IS NULL AND id IN (SELECT id FROM chosen)`.
+- **Detection:** `rg -n -U 'UPDATE[^;]+IN \(\s*SELECT[^;]+LIMIT[^;]+FOR UPDATE' crates/modules`.
+- **Evidence:** the PostgreSQL 18 competing-invoice regression reproduced
+  over-allocation before the fix and passed afterward.
+  [Digital Keys assignment](../../crates/modules/rustok-digital-key/src/services/invoices.rs)
+
 ### P-FORUM-RESTORE-IDENTITY-AND-TOMBSTONE-RELOCATION — Preserve recovery ownership
 
 - **Failure:** restore used saved author metadata for counters without verifying

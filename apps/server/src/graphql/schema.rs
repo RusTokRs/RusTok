@@ -236,8 +236,14 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
         graphql_runtime_inputs
             .shared_get::<rustok_product::ProductCatalogCommandRuntime>()
             .and_then(|runtime| {
+                let admission = graphql_runtime_inputs
+                    .shared_get::<rustok_core::ModuleRegistry>()
+                    .map(|registry| {
+                        Arc::new(crate::services::effective_module_policy::ProductFlexWriteAdmission(registry))
+                            as Arc<dyn rustok_product::services::catalog::ProductAttachedValuesWriteAdmission>
+                    });
                 runtime
-                    .attached_values_write_port()
+                    .attached_values_write_port(admission)
                     .map(|port| (runtime.profile(), port))
             }),
     );

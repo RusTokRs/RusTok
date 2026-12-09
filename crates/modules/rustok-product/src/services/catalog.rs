@@ -1,6 +1,7 @@
 mod admin_queries;
 mod attached_localized_storage;
 mod attached_values;
+pub use attached_values::ProductAttachedValuesWriteAdmission;
 mod attribute_filters;
 mod commands;
 pub mod concurrency;
@@ -179,6 +180,7 @@ pub struct CatalogService {
         Option<std::sync::Arc<dyn rustok_taxonomy_ports::TaxonomyTermNamesReadPort>>,
     flex_schema_read_port: Option<std::sync::Arc<dyn flex_ports::FlexAttachedSchemaReadPort>>,
     flex_schema_source: ProductFlexSchemaSource,
+    attached_values_write_admission: Option<std::sync::Arc<dyn ProductAttachedValuesWriteAdmission>>,
 }
 
 impl CatalogService {
@@ -194,6 +196,7 @@ impl CatalogService {
             taxonomy_term_names_port: None,
             flex_schema_read_port: None,
             flex_schema_source: ProductFlexSchemaSource::Shared,
+            attached_values_write_admission: None,
         }
     }
 
@@ -202,6 +205,15 @@ impl CatalogService {
         port: std::sync::Arc<dyn flex_ports::FlexAttachedSchemaReadPort>,
     ) -> Self {
         self.flex_schema_read_port = Some(port);
+        self
+    }
+
+    /// Installs the owner-local, transaction-bound policy authority for attached writes.
+    pub fn with_attached_values_write_admission(
+        mut self,
+        admission: std::sync::Arc<dyn ProductAttachedValuesWriteAdmission>,
+    ) -> Self {
+        self.attached_values_write_admission = Some(admission);
         self
     }
 

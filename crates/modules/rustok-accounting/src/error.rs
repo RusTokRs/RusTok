@@ -1,3 +1,4 @@
+use rustok_api::PortError;
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -27,6 +28,12 @@ pub enum AccountingError {
     #[error("Transaction not found for ID: {0}")]
     TransactionNotFound(Uuid),
 
+    #[error("Posting rule is not configured for this document and operation")]
+    RuleNotFound,
+
+    #[error("Accounting conflict: {0}")]
+    Conflict(String),
+
     #[error("Database error: {0}")]
     Database(#[from] sea_orm::DbErr),
 
@@ -35,6 +42,31 @@ pub enum AccountingError {
 }
 
 pub type AccountingResult<T> = Result<T, AccountingError>;
+
+impl From<AccountingError> for PortError {
+    fn from(error: AccountingError) -> Self {
+        use AccountingError::*;
+        match error {
+            InvariantViolation(_) => Self::invariant_violation(
+                "accounting.invariant",
+                "Accounting operation failed an integrity check",
+            ),
+            Database(_) => Self::unavailable(
+                "accounting.persistence_unavailable",
+                "Accounting persistence is unavailable",
+            ),
+            AccountNotFound(_) | TransactionNotFound(_) | RuleNotFound => {
+                Self::not_found("accounting.not_found", error.to_string())
+            }
+            AccountInactive(_) | Conflict(_) => {
+                Self::conflict("accounting.conflict", error.to_string())
+            }
+            Validation(_) | InvalidCurrency(_) | UnbalancedTransaction { .. } => {
+                Self::validation("accounting.invalid_input", error.to_string())
+            }
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

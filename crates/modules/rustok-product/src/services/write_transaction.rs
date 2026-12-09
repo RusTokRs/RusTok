@@ -25,7 +25,7 @@ use rustok_events::DomainEvent;
 use rustok_outbox_storage::idempotency;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, ExecResult,
-    QueryResult, Statement, TransactionTrait,
+    IsolationLevel, QueryResult, Statement, TransactionTrait,
 };
 use serde::Serialize;
 use serde_json::Value;
@@ -298,12 +298,33 @@ impl ProductWriteTransaction {
         db: &DatabaseConnection,
         event_bus: TransactionalEventBus,
     ) -> CommerceResult<Self> {
+        Ok(Self::from_transaction(db.begin().await?, event_bus))
+    }
+
+    /// The policy check after a contended lifecycle lock must see the latest commit.
+    pub(crate) async fn begin_read_committed(
+        db: &DatabaseConnection,
+        event_bus: TransactionalEventBus,
+    ) -> CommerceResult<Self> {
+        let transaction = match db.get_database_backend() {
+            DbBackend::Postgres => db
+                .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                .await?,
+            _ => db.begin().await?,
+        };
+        Ok(Self::from_transaction(transaction, event_bus))
+    }
+
+    fn from_transaction(
+        transaction: DatabaseTransaction,
+        event_bus: TransactionalEventBus,
+    ) -> Self {
         let operation_receipt = PRODUCT_OPERATION_RECEIPT.try_with(Clone::clone).ok();
-        Ok(Self {
-            transaction: Some(db.begin().await?),
+        Self {
+            transaction: Some(transaction),
             event_bus,
             operation_receipt,
-        })
+        }
     }
 
     #[instrument(skip(self, event), fields(tenant_id = %tenant_id, ?actor_id))]

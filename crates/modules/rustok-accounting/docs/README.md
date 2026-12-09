@@ -1,60 +1,58 @@
-# `rustok-accounting` Documentation
-
-`rustok-accounting` is the platform module providing universal double-entry bookkeeping, Chart of Accounts, balanced journal transactions, posting rules, and relational subconto analytics across RusToK.
+# Accounting operator setup
 
 ## Purpose
 
-- publish the canonical double-entry accounting runtime contract for Chart of Accounts and general ledger postings;
-- ensure the fundamental accounting equation ($\sum \text{Debit} = \sum \text{Credit}$) is strictly enforced per currency in every transaction;
-- maintain immutable, audit-compliant journal entries with append-only storno reversals;
-- provide indexed relational subconto analytics over sovereign domain entities (`party_id`, `contract_id`, `item_id`, `warehouse_id`);
-- offer high-performance trial balance aggregation without dynamic EAV tables.
+Record balanced, tenant-scoped entries for business documents across domains.
+An operator creates the chart of accounts and chooses how document operations
+post to that chart.
 
 ## Responsibility Zone
 
-- Chart of Accounts (`AccountDefinition`, `AccountType`: Asset, Liability, Equity, Revenue, Expense);
-- balanced General Ledger journal entries and postings (`JournalTransaction`, `JournalPostingItem`);
-- posting rules engine translating business events and documents into balanced debits and credits;
-- storno reversals (red ink / negative or inverse balancing transactions) preserving full historical audit trails;
-- trial balance generation and account turnover calculation;
-- FBA ports `AccountingJournalPort` and `AccountingBalanceReadPort`.
-
-## Domain Concepts
-
-1. **Account:**
-   - Unique code within tenant (e.g. `10.01`, `41.01`, `50.01`, `51.01`, `60.01`, `62.01`, `76.01`, `90.01`, `90.02`).
-   - Type: `Asset`, `Liability`, `Equity`, `Revenue`, `Expense`.
-   - Subconto dimensions: configuration of enabled analytical dimensions for the account.
-
-2. **Journal Transaction:**
-   - Header with `transaction_number`, `posting_date`, `document_type`, `document_id`, `description`, `is_storno`.
-   - Contains a set of balanced `JournalPosting` entries.
-
-3. **Journal Posting:**
-   - Individual line with `debit_account_code`, `credit_account_code`, `amount_minor`, `currency_code`.
-   - Analytical subconto references: `party_id`, `contract_id`, `item_id`, `warehouse_id`.
-
-4. **Posting Rules Engine:**
-   - Evaluates incoming document events against tenant posting profiles to generate debit and credit lines deterministically.
+Accounting owns accounts, posting rules, journal headers, posting lines,
+reversal receipts and balances. Upstream modules own the source documents and
+their operational values. An Accounting document journal reference identifies
+the original fact without duplicating it.
 
 ## Integration
 
-- integrates with `rustok-marketplace-balance` (seller balance) via FBA port adapter to record escrow accruals, commissions, and payouts into general ledger;
-- integrates with `rustok-finance` for bank account and cash register settlements;
-- integrates with `rustok-billing` for customer invoices, revenue recognition, and receivable tracking;
-- integrates with `rustok-inventory` for inventory movement and COGS calculations;
-- posts and reads the ledger through owner ports. Publication of ledger event descriptors through Events is pending.
+Enable the Accounting module for the intended tenant. All HTTP paths below
+are under `/api/accounting`. Supply a direct operator access token in the
+Authorization header. Each POST requires a stable `Idempotency-Key`.
+
+1. With `accounting:manage`, create both accounts through `POST /accounts`.
+   Send `code`, `name`, and `account_type`, optionally `currency_code` and
+   analytical dimensions. Available types are `asset`, `liability`, `equity`,
+   `revenue` and `expense`. The insertion is repeatable with the same account
+   code and definition.
+2. With `accounting:manage`, create a rule through `POST /posting-rules`. Send
+   `document_type`, `operation_type`, `debit_account_code` and
+   `credit_account_code`. Use existing accounts and one distinct mapping per
+   document and operation. For example, receiving digital product key stock may
+   debit stock and credit the appropriate clearing account. The selected tenant
+   chart determines exact account codes.
+3. With `accounting:update`, record a manual entry through `POST /journal`.
+   Include `document_type` and two or more balanced `lines`. Each line contains
+   `account_code`, `direction` (`debit` or `credit`), positive integer
+   `amount_minor` and `currency_code`. Storno uses `POST /journal/{id}/reverse`
+   with optional `reason`.
+4. With `accounting:read`, inspect a recorded entry at `GET /journal/{id}`.
+   Use `GET /trial-balance?currency_code=USD` for current debit and credit
+   turnovers. Use the same currency when comparing totals.
+
+An embedded integration may apply a configured rule using
+`AccountingJournalService::post_document`. Each call supplies an authorized
+tenant context, immutable document identity, a stable operation key and
+amounts. The same key and payload return the original result. A conflicting
+payload produces an error before any financial effect.
 
 ## Verification
 
-- `cargo check -p rustok-accounting`
-- `cargo test -p rustok-accounting`
+- `cargo test -p rustok-accounting --lib`
+- `RUSTOK_ACCOUNTING_POSTGRES_TEST_URL=<test database> cargo test -p rustok-accounting --lib postgres_replays_concurrent_posts_and_retains_storno -- --ignored`
 - `cargo xtask module validate accounting`
-- `npm run verify:docs`
 
 ## Related Documentation
 
-- [README crate](../README.md)
-- [Implementation Plan](./implementation-plan.md)
-- [Architecture Matrix](../../../../docs/architecture/crm-erp-accounting-matrix-and-plan.md)
-- [ADR: Atomic CRM/ERP/Accounting Architecture](../../../../DECISIONS/2026-10-12-atomic-crm-erp-accounting-architecture.md)
+- [Backend and HTTP contract](../CRATE_API.md)
+- [Delivery and verification status](./implementation-plan.md)
+- [Platform Accounting Decisions](../../../../DECISIONS/2026-10-12-atomic-crm-erp-accounting-architecture.md)

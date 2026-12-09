@@ -1,5 +1,5 @@
 use chrono::Utc;
-use sea_orm::{ConnectionTrait, QueryResult, TransactionTrait};
+use sea_orm::{ConnectionTrait, DbBackend, QueryResult, TransactionTrait};
 use uuid::Uuid;
 
 use crate::{
@@ -88,16 +88,23 @@ impl Vault {
             .await?;
         if let Some(record) = admitted {
             let when: i64 = record.try_get_by("approved_at")?;
-            for line in lines(&tx, tenant, id).await? {
+            let mut requested = lines(&tx, tenant, id).await?;
+            requested.sort_by(|a, b| a.pool.cmp(&b.pool).then(a.line_id.cmp(&b.line_id)));
+            let lock = if tx.get_database_backend() == DbBackend::Postgres {
+                " FOR UPDATE OF u"
+            } else {
+                ""
+            };
+            for line in requested {
                 let assigned = tx.execute_raw(statement(&tx,
-                    "UPDATE digital_key_units
-                     SET invoice_id=$1,line_id=$2,issued_at=$3
-                     WHERE tenant_id=$4 AND invoice_id IS NULL AND id IN (
+                    &format!("WITH chosen AS MATERIALIZED (
                         SELECT u.id FROM digital_key_units u
                         JOIN digital_key_batches b ON b.tenant_id=u.tenant_id AND b.id=u.batch_id
                         WHERE u.tenant_id=$4 AND u.pool=$5 AND b.received_at<=$3 AND u.invoice_id IS NULL
-                        ORDER BY b.received_at,b.id,u.id LIMIT $6
-                     )",
+                        ORDER BY b.received_at,b.id,u.id LIMIT $6{lock}
+                     )
+                     UPDATE digital_key_units SET invoice_id=$1,line_id=$2,issued_at=$3
+                     WHERE tenant_id=$4 AND invoice_id IS NULL AND id IN (SELECT id FROM chosen)"),
                     [id.into(), line.line_id.into(), when.into(), tenant.into(), line.pool.into(),
                         i64::from(line.quantity).into()],
                 )).await?;
@@ -199,15 +206,38 @@ impl Vault {
         view(&row, lines, allocations)
     }
 
+    pub async fn validate_delivery_scope(
+        &self,
+        tenant: Uuid,
+        client: Uuid,
+        id: Uuid,
+        store_id: &str,
+        pools: &std::collections::BTreeSet<String>,
+    ) -> Result<(), DigitalKeyError> {
+        let invoice = owned_invoice(&self.db, tenant, client, id).await?;
+        if invoice.try_get_by::<String, _>("store_id")? != store_id
+            || lines(&self.db, tenant, id)
+                .await?
+                .iter()
+                .any(|line| !pools.contains(&line.pool))
+        {
+            return Err(DigitalKeyError::NotFound);
+        }
+        Ok(())
+    }
+
     pub async fn prepare_delivery(
         &self,
         tenant: Uuid,
         client: Uuid,
         id: Uuid,
+        issue_on_delivery: bool,
     ) -> Result<Vec<DisclosedKey>, DigitalKeyError> {
         self.crypto.as_ref().ok_or(DigitalKeyError::Crypto)?;
         owned_invoice(&self.db, tenant, client, id).await?;
-        self.approve(tenant, client, id).await?;
+        if issue_on_delivery {
+            self.approve(tenant, client, id).await?;
+        }
         self.disclose_to(tenant, client, id, true).await
     }
 
@@ -218,8 +248,8 @@ impl Vault {
         id: Uuid,
     ) -> Result<Receipt, DigitalKeyError> {
         let updated = self.db.execute_raw(statement(&self.db,
-            "UPDATE digital_key_invoices SET delivered_at=CASE WHEN approved_at>$1 THEN approved_at ELSE $1 END
-             WHERE tenant_id=$2 AND client_id=$3 AND id=$4 AND approved_at IS NOT NULL AND delivered_at IS NULL",
+            "UPDATE digital_key_invoices SET delivered_at=CASE WHEN delivery_started_at>$1 THEN delivery_started_at ELSE $1 END
+             WHERE tenant_id=$2 AND client_id=$3 AND id=$4 AND delivery_started_at IS NOT NULL AND delivered_at IS NULL",
             [Utc::now().timestamp_millis().into(), tenant.into(), client.into(), id.into()],
         )).await?;
         if updated.rows_affected() == 0
@@ -256,14 +286,25 @@ impl Vault {
             let lock = tx
                 .execute_raw(statement(
                     &tx,
-                    "UPDATE digital_key_invoices SET delivered_at=delivered_at
-                 WHERE tenant_id=$1 AND client_id=$2 AND id=$3 AND delivered_at IS NULL",
-                    [tenant.into(), actor.into(), id.into()],
+                    "UPDATE digital_key_invoices
+                 SET delivery_started_at=COALESCE(delivery_started_at,
+                     CASE WHEN approved_at>$4 THEN approved_at ELSE $4 END)
+                 WHERE tenant_id=$1 AND client_id=$2 AND id=$3 AND delivered_at IS NULL AND approved_at IS NOT NULL",
+                    [tenant.into(), actor.into(), id.into(), Utc::now().timestamp_millis().into()],
                 ))
                 .await?;
             let invoice = owned_invoice(&tx, tenant, actor, id).await?;
-            if lock.rows_affected() != 1 {
+            if invoice
+                .try_get_by::<Option<i64>, _>("rejected_at")?
+                .is_some()
+                || invoice
+                    .try_get_by::<Option<i64>, _>("delivered_at")?
+                    .is_some()
+            {
                 return Err(DigitalKeyError::Conflict);
+            }
+            if lock.rows_affected() != 1 {
+                return Err(DigitalKeyError::Pending);
             }
             invoice
         } else {
@@ -322,7 +363,7 @@ async fn owned_invoice(
     id: Uuid,
 ) -> Result<QueryResult, DigitalKeyError> {
     db.query_one_raw(statement(db,
-        "SELECT approved_at,delivered_at FROM digital_key_invoices WHERE tenant_id=$1 AND client_id=$2 AND id=$3",
+        "SELECT store_id,approved_at,rejected_at,delivered_at FROM digital_key_invoices WHERE tenant_id=$1 AND client_id=$2 AND id=$3",
         [tenant.into(), client.into(), id.into()],
     )).await?.ok_or(DigitalKeyError::NotFound)
 }
@@ -346,14 +387,16 @@ async fn lines(
     tenant: Uuid,
     id: Uuid,
 ) -> Result<Vec<InvoiceLine>, DigitalKeyError> {
-    db.query_all_raw(statement(db,
+    let mut lines = db.query_all_raw(statement(db,
         "SELECT line_id,pool,quantity FROM digital_key_lines WHERE tenant_id=$1 AND invoice_id=$2 ORDER BY line_id",
         [tenant.into(), id.into()],
     )).await?.into_iter().map(|row| Ok(InvoiceLine {
         line_id: row.try_get_by("line_id")?,
         pool: row.try_get_by("pool")?,
         quantity: row.try_get_by("quantity")?,
-    })).collect()
+    })).collect::<Result<Vec<_>, DigitalKeyError>>()?;
+    lines.sort_unstable_by(|a, b| a.line_id.cmp(&b.line_id));
+    Ok(lines)
 }
 
 fn view(

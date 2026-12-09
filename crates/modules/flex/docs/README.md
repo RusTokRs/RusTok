@@ -22,6 +22,18 @@ Serving administrative attached-value writes for User, Order, Forum and Category
 
 `flex` owns custom-field schemas, policies and standalone entries. Attached mode extends donors through their owner contracts. Standalone schema/entry behavior is separate from process placement. The [FBA target](../../../../docs/backend/module-backend-architecture.md#storage-and-transactions) keeps donor values with their aggregate owners.
 
+### Accounting document annotations
+
+The attached donor `accounting.document` uses the journal transaction UUID
+as its entity ID, regardless of the ledger document type. Flex owns the
+per-tenant definitions and validates edits. Accounting owns the values and
+the transaction that commits them. Annotation edits retain writer
+attribution and preserve posted financial records.
+
+Use the existing attached field-definition and value GraphQL operations.
+Access requires both modules enabled and the matching Flex and Accounting
+grants. [Accounting API examples](../../rustok-accounting/CRATE_API.md#document-custom-fields)
+
 ## Scope
 
 - transport-agnostic field definition contracts, owner-owned row-to-core/view-source/command conversion mapping, persisted JSON shape helpers, lifecycle guardrails/events, cache invalidation event taxonomy and registry/orchestration helpers;

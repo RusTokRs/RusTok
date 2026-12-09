@@ -4,6 +4,7 @@ pub const MAX_FLEX_ENTITY_TYPE_BYTES: usize = 64;
 pub use flex_ports::PRODUCT_ENTITY_TYPE;
 pub const USER_ENTITY_TYPE: &str = "user";
 pub const ORDER_ENTITY_TYPE: &str = "order";
+pub const ACCOUNTING_DOCUMENT_ENTITY_TYPE: &str = "accounting.document";
 pub const TOPIC_ENTITY_TYPE: &str = "topic";
 pub const TAXONOMY_CATEGORY_ENTITY_TYPE: &str = "taxonomy.category";
 
@@ -14,6 +15,7 @@ pub fn attached_donor_module_slug(entity_type: &str) -> Option<&'static str> {
         USER_ENTITY_TYPE => Some("auth"),
         PRODUCT_ENTITY_TYPE => Some("product"),
         ORDER_ENTITY_TYPE => Some("order"),
+        ACCOUNTING_DOCUMENT_ENTITY_TYPE => Some("accounting"),
         TOPIC_ENTITY_TYPE => Some("forum"),
         TAXONOMY_CATEGORY_ENTITY_TYPE => Some("taxonomy"),
         _ => None,

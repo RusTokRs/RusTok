@@ -50,6 +50,7 @@ composition = [
     "dep:rustok-region",
     "dep:rustok-pricing",
     "dep:rustok-inventory",
+    "dep:rustok-accounting",
     "dep:rustok-order",
     "dep:rustok-payment",
     "dep:rustok-fulfillment",
@@ -117,6 +118,7 @@ rustok-product-relations = { workspace = true, optional = true }
 rustok-region = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
+rustok-accounting = { workspace = true, optional = true }
 rustok-order = { workspace = true, optional = true }
 rustok-payment = { workspace = true, optional = true }
 rustok-fulfillment = { workspace = true, optional = true }

@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use async_graphql::{Context, ErrorExtensions, FieldError, Result};
 use rustok_api::{
-    AuthContext, Permission, PortContext, PortErrorKind, TenantContext, graphql::GraphQLError,
-    has_effective_permission,
+    Action, AuthContext, Permission, PortContext, PortErrorKind, Resource, TenantContext,
+    graphql::GraphQLError, has_effective_permission,
 };
 
 pub use mutation::FlexMutation;
@@ -64,6 +64,23 @@ async fn require_attached_access(
             entity_type.clone(),
         ))
     })?;
+    if entity_type == crate::ACCOUNTING_DOCUMENT_ENTITY_TYPE {
+        let read = matches!(permission.action, Action::Read | Action::List);
+        let owner_permission = if read {
+            Permission::ACCOUNTING_READ
+        } else if permission.resource == Resource::FlexEntries {
+            Permission::ACCOUNTING_UPDATE
+        } else {
+            Permission::ACCOUNTING_MANAGE
+        };
+        if !has_effective_permission(&auth.permissions, &owner_permission)
+            || (!read && auth.is_service_principal())
+        {
+            return Err(<FieldError as GraphQLError>::permission_denied(&format!(
+                "{owner_permission} and an authorized principal required"
+            )));
+        }
+    }
     rustok_api::graphql::require_modules_enabled(ctx, &["flex", owner]).await?;
     runtime::runtime(ctx)?
         .field_registry()
@@ -115,11 +132,11 @@ fn map_attached_values_command_error(error: AttachedValuesCommandError) -> Field
         PortErrorKind::Forbidden => <FieldError as GraphQLError>::permission_denied(&error.message),
         PortErrorKind::Unavailable | PortErrorKind::Timeout => {
             <FieldError as GraphQLError>::internal_error(
-                "Product attached values are temporarily unavailable",
+                "Attached values are temporarily unavailable",
             )
         }
         PortErrorKind::InvariantViolation => <FieldError as GraphQLError>::internal_error(
-            "Product attached values could not be saved safely",
+            "Attached values could not be saved safely",
         ),
     };
     field_error.extend_with(|_, extensions| {
@@ -198,6 +215,7 @@ mod tests {
             ("user", "auth"),
             ("product", "product"),
             ("order", "order"),
+            ("accounting.document", "accounting"),
             ("topic", "forum"),
             ("taxonomy.category", "taxonomy"),
         ] {
@@ -318,7 +336,12 @@ mod tests {
             for document in documents {
                 let before = calls.load(Ordering::SeqCst);
                 let response = schema.execute(document).await;
-                assert_eq!(response.errors.len(), 1, "{document}: {:?}", response.errors);
+                assert_eq!(
+                    response.errors.len(),
+                    1,
+                    "{document}: {:?}",
+                    response.errors
+                );
                 let error = &response.errors[0];
                 assert_eq!(
                     error.extensions.as_ref().and_then(|ext| ext.get("code")),
@@ -331,6 +354,64 @@ mod tests {
                 );
                 assert_eq!(calls.load(Ordering::SeqCst), before + 1);
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn accounting_fields_need_owner_permissions_in_addition_to_flex_permissions() {
+        use async_graphql::{EmptySubscription, Schema};
+        use uuid::Uuid;
+
+        use super::{AuthContext, Permission, TenantContext};
+
+        let tenant_id = Uuid::new_v4();
+        let schema = Schema::build(super::FlexQuery, super::FlexMutation, EmptySubscription)
+            .data(TenantContext {
+                id: tenant_id,
+                name: "Tenant".into(),
+                slug: "tenant".into(),
+                domain: None,
+                settings: serde_json::json!({}),
+                default_locale: "en".into(),
+                is_active: true,
+            })
+            .data(AuthContext {
+                user_id: Uuid::new_v4(),
+                session_id: Uuid::new_v4(),
+                tenant_id,
+                permissions: vec![
+                    Permission::FLEX_ENTRIES_READ,
+                    Permission::FLEX_ENTRIES_UPDATE,
+                    Permission::FLEX_SCHEMAS_CREATE,
+                ],
+                client_id: None,
+                scopes: vec![],
+                grant_type: "direct".into(),
+            })
+            .finish();
+
+        for (request, missing_permission) in [
+            (
+                r#"{ attachedValues(entityType: "accounting.document", entityId: "00000000-0000-4000-8000-000000000001", preferredLocale: "en") { entityId } }"#,
+                "accounting:read",
+            ),
+            (
+                r#"mutation { updateAttachedValues(input: {entityType: "accounting.document", entityId: "00000000-0000-4000-8000-000000000001", locale: "en"}) { entityId } }"#,
+                "accounting:update",
+            ),
+            (
+                r#"mutation { createFieldDefinition(input: {entityType: "accounting.document", fieldKey: "test", fieldType: "text", label: {en: "Test"}}) { id } }"#,
+                "accounting:manage",
+            ),
+        ] {
+            let response = schema.execute(request).await;
+            assert_eq!(response.errors.len(), 1);
+            let error = &response.errors[0];
+            assert_eq!(
+                error.extensions.as_ref().and_then(|ext| ext.get("code")),
+                Some(&async_graphql::Value::from("PERMISSION_DENIED")),
+            );
+            assert!(error.message.contains(missing_permission), "{error:?}");
         }
     }
 

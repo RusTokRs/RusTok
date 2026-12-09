@@ -1,5 +1,17 @@
 # Digital Keys operator setup
 
+## Purpose
+
+Store digital keys and reconcile acquisition, issue and delivery through the
+embedded RusToK owner.
+
+## Responsibility Zone
+
+RusToK stores stock and cost data and enforces tenant and invoice scope.
+Magento sells and sends emails using only the per-invoice delivery response.
+
+## Integration
+
 ## Host setup
 
 1. Build the RusToK host with the `mod-digital_key` feature and include
@@ -30,9 +42,25 @@
    Existing tenants require an authorized operator to provision the new
    resource through the RBAC owner. Create a tenant Service app in
    [App Connections](../../../../docs/guides/connect-external-apps.md) with
-   `client_credentials`, and grant only `digital_keys:create` as both scope and
-   permission. Bind the app to the store's tenant HTTPS origin. Rotate the
-   secret on the same app to preserve invoice replay identity.
+   `client_credentials` and grant `digital_keys:create`, `digital_keys:read`
+   and `digital_keys:resolve` as scopes and permissions. Bind the app to the
+   tenant HTTPS origin and use its OAuth client ID as the object key in
+   `RUSTOK_DIGITAL_KEY_STORES`:
+
+   ```json
+   {
+     "00000000-0000-4000-8000-000000000001": {
+       "store_id": "1",
+       "pools": ["SKU-POOL"],
+       "issue_on_delivery": false
+     }
+   }
+   ```
+
+   The UUID is an illustration. Rotate the secret on the same app to preserve
+   invoice replay identity. Configure `issue_on_delivery: true` only when
+   the rebuilt Magento installation is trusted to assert payment and the
+   buyer for its enrolled pools.
 
 ## Receiving stock
 
@@ -73,11 +101,25 @@ are in the currency's minor units. Keep totals separate by currency.
 2. Verify payment, order details and buyer identity through trusted sources
    outside Magento. Approve with `POST /api/digital-keys/invoices/{id}/approve`.
    Use `POST /api/digital-keys/invoices/{id}/reject` for a rejected request.
-3. An operator with disclosure authority calls
-   `POST /api/digital-keys/invoices/{id}/disclose` for an approved receipt and
-   uses a trusted delivery channel. Keep the response out of browser caches,
-   logs, shared files and Magento. Disclosure is audited. The invoice detail
-   carries aggregated acquisition batches, issue times and unit costs.
+3. Magento fetches only its own approved invoice keys, renders the buyer
+   email in memory and acknowledges the handoff. Until acknowledgement it
+   can fetch the same assigned keys again after a confirmed pre-send failure.
+   The Magento bridge quarantines uncertain mail sends. An operator can call
+   the separate `disclose` route for audited recovery with direct authority.
+4. Use the invoice detail for aggregated acquisition batches, issue times,
+   delivery acknowledgement and unit costs.
+
+## Posting stock documents in Accounting
+
+Enable Accounting in the same deployment and tenant. In Accounting, configure
+the account chart and posting rules for document type `digital_key` and
+operations `receive` and `issue`. The accounts come from tenant configuration.
+Use `POST /api/digital-keys/accounting/receive/{batch-id}` for a supplier batch
+and `POST /api/digital-keys/accounting/issue/{invoice-id}` for assigned units.
+The request has no amount or account fields. RusToK loads the original cost
+and posts the nonzero amounts by currency. Retrying the same URL returns the
+existing journal UUID. A direct operator with `digital_keys:execute` and
+`accounting:update` invokes the posting after an import or issue.
 
 ## Historical cutover
 
@@ -88,4 +130,13 @@ cannot be issued again. Legacy tables, backups, order emails, and media
 uploads require their own incident reconciliation. The stock importer never
 reads or removes Magento records.
 
-[API contract](../CRATE_API.md) · [Verification status](./implementation-plan.md)
+## Verification
+
+Run the module lint, publish-metadata validation and scoped Rust tests.
+Use an isolated Magento instance to verify checkout invoice persistence,
+configuration, mail transport and failure recovery before cutover.
+
+## Related Documentation
+
+- [API contract](../CRATE_API.md)
+- [Verification status](./implementation-plan.md)

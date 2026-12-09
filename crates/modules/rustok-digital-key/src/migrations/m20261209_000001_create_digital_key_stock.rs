@@ -22,11 +22,12 @@ impl MigrationTrait for Migration {
                 id UUID NOT NULL, client_id UUID NOT NULL, invoice_id VARCHAR(128) NOT NULL,
                 invoice_number VARCHAR(128) NOT NULL, order_id VARCHAR(128) NOT NULL,
                 store_id VARCHAR(128) NOT NULL, received_at BIGINT NOT NULL,
-                approved_at BIGINT, approved_by UUID, rejected_at BIGINT, rejected_by UUID, delivered_at BIGINT,
+                approved_at BIGINT, approved_by UUID, rejected_at BIGINT, rejected_by UUID, delivery_started_at BIGINT, delivered_at BIGINT,
                 CHECK ((approved_at IS NULL) = (approved_by IS NULL)),
                 CHECK ((rejected_at IS NULL) = (rejected_by IS NULL)),
                 CHECK (approved_at IS NULL OR rejected_at IS NULL),
-                CHECK (delivered_at IS NULL OR approved_at IS NOT NULL),
+                CHECK (delivery_started_at IS NULL OR approved_at IS NOT NULL),
+                CHECK (delivered_at IS NULL OR delivery_started_at IS NOT NULL),
                 PRIMARY KEY (tenant_id, id), UNIQUE (tenant_id, client_id, invoice_id)
             )",
             "CREATE TABLE digital_key_lines (

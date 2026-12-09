@@ -130,6 +130,7 @@ The [Module presets ADR](../../DECISIONS/2026-12-08-module-presets.md) retains o
 | `calls` | `rustok-calls` | — |
 | `calendar` | `rustok-calendar` | — |
 | `tasks` | `rustok-tasks` | — |
+| `digital_key` | `rustok-digital-key` | — |
 
 ### Capability Extensions
 

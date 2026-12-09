@@ -505,12 +505,17 @@ impl ProductCatalogCommandRuntime {
         self
     }
 
-    pub fn attached_values_write_port(&self) -> Option<Arc<dyn ProductAttachedValuesWritePort>> {
-        self.attached_values_write_port.clone().or_else(|| {
-            self.embedded_catalog
-                .as_ref()
-                .map(|catalog| Arc::new(catalog.clone()) as Arc<dyn ProductAttachedValuesWritePort>)
-        })
+    pub fn attached_values_write_port(
+        &self,
+        admission: Option<Arc<dyn crate::services::catalog::ProductAttachedValuesWriteAdmission>>,
+    ) -> Option<Arc<dyn ProductAttachedValuesWritePort>> {
+        match self.profile {
+            ProductCatalogCommandProfile::External => self.attached_values_write_port.clone(),
+            ProductCatalogCommandProfile::EmbeddedNative => {
+                let catalog = self.embedded_catalog.as_ref()?.clone();
+                Some(Arc::new(catalog.with_attached_values_write_admission(admission?)))
+            }
+        }
     }
 
     /// Trusted background delivery on the exact owner snapshot used for commands.

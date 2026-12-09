@@ -1,5 +1,6 @@
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, Value};
 
+mod accounting;
 mod crypto;
 mod import;
 mod invoices;

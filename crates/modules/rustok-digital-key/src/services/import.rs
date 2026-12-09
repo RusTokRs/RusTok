@@ -172,12 +172,13 @@ fn xml(bytes: &[u8]) -> Result<Vec<SecretString>, DigitalKeyError> {
 }
 
 fn xlsx(bytes: &[u8], pool: &str) -> Result<Vec<SecretString>, DigitalKeyError> {
-    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|_| invalid_file())?;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
+        .map_err(|_| DigitalKeyError::Invalid("invalid Excel archive"))?;
     let expanded = archive.len();
     if expanded > 128
         || archive
             .decompressed_size()
-            .is_none_or(|size| size > MAX_ARCHIVE_BYTES)
+            .is_some_and(|size| size > MAX_ARCHIVE_BYTES)
     {
         return Err(invalid_file());
     }
@@ -188,24 +189,36 @@ fn xlsx(bytes: &[u8], pool: &str) -> Result<Vec<SecretString>, DigitalKeyError> 
             .map_err(|_| invalid_file())?;
         remaining = remaining.checked_sub(size).ok_or_else(invalid_file)?;
     }
-    let mut workbook: Xlsx<_> =
-        open_workbook_from_rs(Cursor::new(bytes)).map_err(|_| invalid_file())?;
+    let mut workbook: Xlsx<_> = open_workbook_from_rs(Cursor::new(bytes))
+        .map_err(|_| DigitalKeyError::Invalid("invalid Excel workbook"))?;
     let names = workbook.sheet_names();
     let [sheet] = names.as_slice() else {
-        return Err(invalid_file());
+        return Err(DigitalKeyError::Invalid(
+            "the Excel workbook must have one worksheet",
+        ));
     };
     let mut rows = vec![vec![None; 3]; MAX_KEYS + 1];
     let mut last_row = 0;
     let mut reader = workbook
         .worksheet_cells_reader(sheet)
-        .map_err(|_| invalid_file())?;
-    while let Some(cell) = reader.next_cell().map_err(|_| invalid_file())? {
-        let (row, column) = cell.get_position();
-        let value = match cell.get_value() {
+        .map_err(|_| DigitalKeyError::Invalid("invalid Excel worksheet"))?;
+    while let Some(cell) = reader
+        .next_cell_with_formula_metadata()
+        .map_err(|_| invalid_file())?
+    {
+        if cell.formula.is_some() {
+            return Err(invalid_file());
+        }
+        let (row, column) = cell.pos;
+        let value = match cell.value {
             DataRef::Empty => continue,
-            DataRef::String(s) => s.clone(),
+            DataRef::String(s) => s,
             DataRef::SharedString(s) => s.to_string(),
-            _ => return Err(invalid_file()),
+            _ => {
+                return Err(DigitalKeyError::Invalid(
+                    "Excel keys and pool cells must be text",
+                ));
+            }
         };
         let row = row as usize;
         let slot = rows
@@ -216,15 +229,6 @@ fn xlsx(bytes: &[u8], pool: &str) -> Result<Vec<SecretString>, DigitalKeyError> 
             return Err(invalid_file());
         }
         last_row = last_row.max(row);
-    }
-    drop(reader);
-    let mut formulas = workbook
-        .worksheet_cells_reader(sheet)
-        .map_err(|_| invalid_file())?;
-    while let Some(cell) = formulas.next_formula().map_err(|_| invalid_file())? {
-        if !cell.get_value().is_empty() {
-            return Err(invalid_file());
-        }
     }
     let row_values = |row: Vec<Option<String>>| -> Vec<String> {
         let length = row
@@ -238,7 +242,8 @@ fn xlsx(bytes: &[u8], pool: &str) -> Result<Vec<SecretString>, DigitalKeyError> 
     };
     let mut rows = rows.into_iter().take(last_row + 1).map(row_values);
     let header = rows.next().ok_or_else(invalid_file)?;
-    let columns = Columns::parse(&header.iter().map(String::as_str).collect::<Vec<_>>())?;
+    let columns = Columns::parse(&header.iter().map(String::as_str).collect::<Vec<_>>())
+        .map_err(|_| DigitalKeyError::Invalid("invalid Excel header"))?;
     let mut keys = Vec::new();
     for row in rows {
         push_key(

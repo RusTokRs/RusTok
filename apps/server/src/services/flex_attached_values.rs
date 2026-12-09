@@ -7,6 +7,8 @@ use uuid::Uuid;
 
 #[cfg(feature = "mod-product")]
 use flex::PRODUCT_ENTITY_TYPE;
+#[cfg(feature = "mod-accounting")]
+use flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE;
 #[allow(
     unused_imports,
     reason = "Imports conditionally consumed depending on activated module feature flags"
@@ -297,6 +299,16 @@ impl FlexAttachedValuesService {
                 .await
                 .map_err(map_flex_host_error)
             }
+            #[cfg(feature = "mod-accounting")]
+            ACCOUNTING_DOCUMENT_ENTITY_TYPE => {
+                rustok_accounting::document_fields::AccountingDocument {
+                    tenant_id,
+                    journal_id: entity_id,
+                }
+                .read_fields(db, &schema, preferred_locale, tenant_default_locale)
+                .await
+                .map_err(map_flex_host_error)
+            }
             #[cfg(feature = "mod-taxonomy")]
             TAXONOMY_CATEGORY_ENTITY_TYPE => {
                 ensure_registered_owner_exists(db, tenant_id, entity_type, entity_id).await?;
@@ -527,6 +539,8 @@ fn selected_local_donor_owner(entity_type: &str) -> Result<&'static str, FlexErr
         ORDER_ENTITY_TYPE => {}
         #[cfg(feature = "mod-forum")]
         TOPIC_ENTITY_TYPE => {}
+        #[cfg(feature = "mod-accounting")]
+        ACCOUNTING_DOCUMENT_ENTITY_TYPE => {}
         #[cfg(feature = "mod-taxonomy")]
         TAXONOMY_CATEGORY_ENTITY_TYPE => {}
         other => return Err(FlexError::UnknownEntityType(other.into())),
@@ -701,6 +715,23 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
         }
         let tenant_id = attached_values_tenant(&context)?;
         let locale = &context.locale;
+        #[cfg(feature = "mod-accounting")]
+        if entity_type == ACCOUNTING_DOCUMENT_ENTITY_TYPE {
+            let actor = accounting_actor(&context)?;
+            let (txn, _) = self
+                .write_admission
+                .begin(&self.db, tenant_id, entity_type, entity_id)
+                .await?;
+            let lease = lock_attached_translation_schema_in_tx(&txn, tenant_id, entity_type).await?;
+            let values = rustok_accounting::document_fields::AccountingDocument {
+                tenant_id,
+                journal_id: entity_id,
+            }
+            .update_fields(&txn, actor, lease.schema, locale, payload)
+            .await?;
+            txn.commit().await.map_err(accounting_annotation_db_error)?;
+            return Ok(values);
+        }
         let (txn, user) = self
             .write_admission
             .begin(&self.db, tenant_id, entity_type, entity_id)
@@ -742,6 +773,22 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
                 .map_err(Into::into);
         }
         let tenant_id = attached_values_tenant(&context)?;
+        #[cfg(feature = "mod-accounting")]
+        if entity_type == ACCOUNTING_DOCUMENT_ENTITY_TYPE {
+            let actor = accounting_actor(&context)?;
+            let (txn, _) = self
+                .write_admission
+                .begin(&self.db, tenant_id, entity_type, entity_id)
+                .await?;
+            rustok_accounting::document_fields::AccountingDocument {
+                tenant_id,
+                journal_id: entity_id,
+            }
+            .clear_fields(&txn, actor)
+            .await?;
+            txn.commit().await.map_err(accounting_annotation_db_error)?;
+            return Ok(());
+        }
         let (txn, user) = self
             .write_admission
             .begin(&self.db, tenant_id, entity_type, entity_id)
@@ -752,6 +799,34 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
         .await
         .map_err(|error| map_host_error_to_flex(error, entity_id).into())
     }
+}
+
+#[cfg(feature = "mod-accounting")]
+fn accounting_actor(context: &rustok_api::PortContext) -> Result<Uuid, rustok_api::PortError> {
+    use rustok_api::{PortActorKind, PortError};
+    if context.actor.kind != PortActorKind::User {
+        return Err(PortError::forbidden(
+            "accounting.actor_required",
+            "Accounting annotations require a user",
+        ));
+    }
+    context
+        .actor
+        .id
+        .parse::<Uuid>()
+        .ok()
+        .filter(|id| !id.is_nil())
+        .ok_or_else(|| {
+            PortError::forbidden(
+                "accounting.actor_required",
+                "Accounting annotations require a user",
+            )
+        })
+}
+
+#[cfg(feature = "mod-accounting")]
+fn accounting_annotation_db_error(_: sea_orm::DbErr) -> FlexError {
+    FlexError::Database("accounting document annotations are unavailable".into())
 }
 
 fn attached_values_tenant(context: &rustok_api::PortContext) -> Result<Uuid, FlexError> {
@@ -1294,6 +1369,10 @@ async fn load_schema(
         TOPIC_ENTITY_TYPE if cfg!(feature = "mod-forum") => {
             TopicFieldService::get_schema(db, tenant_id).await
         }
+        #[cfg(feature = "mod-accounting")]
+        ACCOUNTING_DOCUMENT_ENTITY_TYPE => {
+            load_generic_attached_schema(db, tenant_id, entity_type).await
+        }
         #[cfg(feature = "mod-taxonomy")]
         TAXONOMY_CATEGORY_ENTITY_TYPE => {
             load_generic_attached_schema(db, tenant_id, entity_type).await
@@ -1315,6 +1394,7 @@ mod selected_donor_schema_tests {
             (ORDER_ENTITY_TYPE, cfg!(feature = "mod-order")),
             (TOPIC_ENTITY_TYPE, cfg!(feature = "mod-forum")),
             (TAXONOMY_CATEGORY_ENTITY_TYPE, cfg!(feature = "mod-taxonomy")),
+            (flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE, cfg!(feature = "mod-accounting")),
         ] {
             if !selected {
                 assert!(matches!(

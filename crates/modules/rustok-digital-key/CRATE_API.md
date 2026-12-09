@@ -26,20 +26,25 @@ All paths use the `/api/digital-keys` prefix and the resolved active tenant.
 | `POST /api/digital-keys/invoices/{id}/disclose` | Direct user | `digital_keys:resolve` |
 | `POST /api/digital-keys/imports` | Direct user | `digital_keys:update` |
 | `GET /api/digital-keys/stock` | Direct user | `digital_keys:read` |
+| `POST /api/digital-keys/accounting/{operation}/{id}` | Direct operator | `digital_keys:execute` and `accounting:update` |
+| `POST /api/digital-keys/availability` | Bound OAuth service app | `digital_keys:read` |
+| `POST /api/digital-keys/invoices/{id}/delivery` | Receipt's OAuth service app | `digital_keys:resolve` |
+| `POST /api/digital-keys/invoices/{id}/delivered` | Receipt's OAuth service app | `digital_keys:resolve` |
 
 ## Platform Capability Bindings
 
 The host provides Auth, RBAC, tenant resolution and effective module
 availability. The route requires an explicit Authorization header. OAuth
-service intake additionally requires the `digital_keys:create` scope. The
+service requests require the matching scope and a configured binding. The
 database stores ciphertext, key IDs and keyed fingerprints. Deployment-owned
 `SecretRef` bindings resolve the AES-256-GCM and HMAC-SHA-256 keys.
 
 ## Domain Collaborations
 
 The external app supplies invoice metadata. Digital Keys owns stock and
-operational cost of issue. Native RusToK payment and fulfilment, customer
-delivery and general-ledger posting require separate owner collaboration.
+operational cost of issue. Magento sends the customer email. Configured
+accounting rules post stock documents through the Accounting owner when both modules are enabled. The native Commerce cutover remains tracked
+in the implementation plan.
 
 ## Minimum Contract Set
 
@@ -55,6 +60,15 @@ delivery and general-ledger posting require separate owner collaboration.
   millisecond interval `[from_ms, until_ms)`. Lists return up to 100 rows.
 - Approve atomically assigns keys. Reject terminates an unapproved request.
   Disclose returns only assigned keys and commits an audit row before response.
+- Availability accepts a JSON array under `pools` and returns a map of pool
+  names to current available quantities, including zero.
+- Delivery fetch is limited to the submitting app's receipt. Magento calls
+  `delivered` after mail handoff. Acknowledgement is idempotent and disables
+  service disclosure for that receipt.
+- Accounting posting accepts `receive` with a batch UUID or `issue` with an
+  approved invoice UUID. Values come from the owner stock and cost facts.
+  The result contains the Accounting journal UUID. The same document and
+  operation replay the same journal entry.
 
 ### Domain Invariants
 
@@ -64,17 +78,20 @@ delivery and general-ledger posting require separate owner collaboration.
 - The tenant, OAuth client ID and invoice ID identify one receipt. Replays
   must match the original normalized invoice and lines.
 - Approval and rejection are mutually exclusive. Approval fills every line
-  or rolls back. The owner consumes the oldest received batch first and uses
+  or rolls back. A trusted store can initiate approval in its delivery request.
+  The owner consumes the oldest received batch first and uses
   stable tie-breaks. No key returns to stock after issue.
 - Acquisition source, location, currency and cost remain attached to each
   assigned unit through its batch. Reports distinguish current available
   stock from issues during the selected period. All costs use integer minor units.
-- Disclosure is restricted to direct operators and marked `Cache-Control: no-store`.
+- Plaintext disclosure is audited and marked `Cache-Control: no-store`. Service access is scoped to the same receipt and ends at acknowledgement.
 
 ### Events / Outbox Side Effects
 
-The embedded owner commits inventory and audit facts locally. There are no
-outbox consumers for delivery in this profile.
+The embedded owner commits inventory and audit facts locally. Direct operator
+posting uses a separate Accounting transaction and a stable operation ID.
+Successful stock mutations are available for posting even when Accounting is
+temporarily unavailable. The adapter sends cost totals and the source UUID.
 
 ### Errors / Failure Codes
 

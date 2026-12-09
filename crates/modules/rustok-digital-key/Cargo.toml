@@ -63,3 +63,6 @@ server = ["rustok-api/server", "rustok-api/runtime",
     "dep:uuid",
     "dep:zip",
 ]
+
+[dev-dependencies]
+tower = { workspace = true, features = ["util"] }

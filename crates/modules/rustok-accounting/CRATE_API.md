@@ -1,76 +1,124 @@
 # rustok-accounting / CRATE_API
 
 ## Public Modules
-`domain`, `dto`, `error`, `events`, `module`, `ports`.
+
+`controllers`, `document_fields`, `domain`, `dto`, `error`, `events`, `migrations`, `module`,
+and `ports`.
 
 ## Platform Capability Bindings
-- **Module Registration**: Exposes `AccountingModule` implementing `RusToKModule` (slug `"accounting"`, kind `ModuleKind::Optional`) and `MigrationSource`.
-- **Double-Entry General Ledger**:
-  - Balanced multi-currency journal posting (`AccountingJournalPort::post_transaction`).
-  - Immutable reverse storno transactions (`AccountingJournalPort::post_storno_reversal`).
-- **Trial Balance & Closing Balances**:
-  - Aggregate trial balance (`AccountingBalanceReadPort::read_trial_balance`).
-  - Account-level closing balance queries (`AccountingBalanceReadPort::read_account_balance`).
-- **Standard Chart of Accounts & Posting Rules**:
-  - Standard accounts catalog (`standard_accounts::*`).
-  - Account type semantics (`AccountType::Asset`, `Liability`, `Equity`, `Revenue`, `Expense`).
-  - Rule-based posting generator (`PostingRule`).
+
+- `AccountingModule` declares optional native registration and permissions.
+- `AccountingMigrationSource` contributes the tenant-local journal schema.
+- `AccountingJournalService` implements `AccountingJournalPort` and
+  `AccountingBalanceReadPort`. It owns storage, replay and rule resolution.
+- The host registers `controllers::axum_router` from the package manifest.
 
 ## Domain Collaborations
-- **Core Platform**: Integrates with `rustok-core` module system and `rustok-api` port context, call policies, and errors.
-- **Events**: Defines audit and ledger facts (`ACCOUNTING_EVENT_ACCOUNT_CREATED`, `ACCOUNTING_EVENT_ACCOUNT_UPDATED`, `ACCOUNTING_EVENT_TRANSACTION_POSTED`).
-- **Commerce & Marketplace Modules**: Downstream financial modules (Billing, Marketplace Payouts, Wallet, Orders) depend on accounting ports to register balanced financial movements without direct table writes.
+
+Embedded consumers pass authorized tenant, actor and deadline information
+through `PortContext`. The caller defines the source document and operation.
+Accounting resolves the tenant's debit and credit mapping. Analytical
+dimension IDs may reference the source domain. Accounting persists them as
+provided and applies the chart's dimension requirements.
 
 ## Primary Public Types and Signatures
-- `pub struct AccountingModule`
-- `pub trait AccountingJournalPort`
-- `pub trait AccountingBalanceReadPort`
-- `pub struct AccountDefinition`
-- `pub enum AccountType`
-- `pub enum PostingDirection`
-- `pub struct PostingRule`
-- `pub struct CreateAccountInput`
-- `pub struct PostJournalTransactionInput`
-- `pub struct JournalPostingItem`
-- `pub struct JournalTransactionResponse`
-- `pub struct TrialBalanceQuery`
-- `pub struct TrialBalanceResponse`
-- `pub enum AccountingError`
 
-## Dependencies on Other RusToK Crates
-- `rustok-core`
-- `rustok-api`
-
-## Common AI Mistakes
-- Using floating-point types (`f32`, `f64`) for money amounts — accounting math strictly requires integer minor units (`i64`) and integer balance verification.
-- Allowing single-legged or unbalanced transactions — debits MUST equal credits per currency.
-- Mutating or deleting posted journal entries directly instead of posting reverse storno entries.
-- Missing tenant scoping or passing nil tenant UUIDs in port contexts.
+- `AccountingJournalPort::{post_transaction,post_storno_reversal}`
+- `AccountingBalanceReadPort::{read_trial_balance,read_account_balance}`
+- `AccountingJournalService::{create_account,create_posting_rule,post_document,read_transaction}`
+- `PostingRuleRequest`, `PostingRuleAmount`, `PostingRule`
+- `CreateAccountInput`, `PostJournalTransactionInput`, `JournalPostingItem`,
+  `JournalTransactionResponse`, `TrialBalanceQuery`, `TrialBalanceResponse`
 
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
-- `CreateAccountInput` (`code`, `name`, `account_type`, `currency`, `subconto_types`, `parent_code`)
-- `PostJournalTransactionInput` (`reference_id`, `source_module`, `description`, `postings`)
-- `JournalPostingItem` (`account_code`, `direction`, `amount`, `currency`, `subconto`)
-- `TrialBalanceQuery` (`period_from`, `period_to`, `account_codes`, `subconto_filter`)
+
+- `CreateAccountInput` defines a code, name, account type, optional currency and
+  required analytical dimensions for entries to that account.
+- `PostJournalTransactionInput` defines document type and optional document ID,
+  transaction number, description, posting timestamp and balanced lines.
+- `PostingRuleRequest` supplies document ID, document and operation types, and
+  exact amounts grouped as required by the source fact. The owner generates
+  one debit and one credit line per amount using the tenant rule.
+- Storno reverses the directions of one posted journal while preserving minor
+  units, currency and analytical dimensions. Read queries are tenant scoped.
 
 ### Domain Invariants
-- Zero balance invariant: Every posted journal transaction must be balanced (`sum(debits) == sum(credits)`) within each currency present in the transaction.
-- Strictly positive amounts: Every posting item must have an amount greater than zero (`amount > 0`).
-- Immutability: Posted transactions cannot be updated or deleted; reversals must be performed via `post_storno_reversal`.
-- Valid currency codes: Non-empty ISO 4217 standard currency code (3-letter uppercase).
-- Integer precision: No floating point arithmetic (`#![deny(clippy::float_arithmetic)]`).
+
+- Each currency balances independently with positive integer minor units.
+- Journal headers, posted lines and replay receipts are immutable. PostgreSQL
+  and SQLite both enforce tenant foreign keys and seal the balanced journal.
+- Rule creation requires distinct existing debit and credit accounts. Journal
+  admission checks their currency and configured analytical dimensions.
+- A deterministic owner operation key plus actor, tenant and request digest
+  identifies journal replay. Entries produced by an already committed receipt
+  survive lost responses without a second financial effect.
+- A generated journal number belongs to the committing transaction. A rollback
+  leaves the number available. One storno is permitted per original entry.
 
 ### Events / Outbox Side Effects
-- `AccountCreatedEvent` describes account creation.
-- `AccountUpdatedEvent` describes account updates.
-- `JournalTransactionPostedEvent` describes a posted journal transaction. Publication through Events is pending.
+
+Account and transaction fact types describe the accounting domain. The current
+embedded service writes the journal and receipts in owner-local transactions.
+It publishes no external event.
 
 ### Errors / Failure Codes
-- `AccountingError::UnbalancedTransaction` — debits and credits do not balance.
-- `AccountingError::InvalidAccountCode` — account code format or length is invalid.
-- `AccountingError::AccountNotFound` — specified account does not exist in Chart of Accounts.
-- `AccountingError::CurrencyMismatch` — currency does not match account specification.
-- `AccountingError::ImmutableTransactionViolation` — attempt to mutate posted entry.
-- `AccountingError::Validation` — input constraint violation.
+
+`PortError` distinguishes unauthorized access, validation errors, missing
+records, conflicting requests, database unavailability, deadlines and
+integrity failures. Database internals stay in the owner boundary.
+
+## Document custom fields
+
+Use the Flex attached entity type `accounting.document` with the posted
+Accounting journal transaction UUID as `entityId`. This applies to every
+journal document type. Flex owns definitions and validation. Accounting stores
+annotations separately from the journal entry and postings. Annotation
+changes preserve the document date, source ID, journal number and
+debit/credit lines.
+
+Use `createFieldDefinition` and other field-definition operations to configure
+fields for a tenant. The API requires the corresponding Flex schema permission
+and `accounting:manage` to change definitions. Use `attachedValues`,
+`updateAttachedValues`, and `deleteAttachedValues` to manage a journal's values.
+Reads require the Flex read permission and `accounting:read`. Changes require
+the relevant Flex entry permission and `accounting:update` under a human
+principal. Each action requires both modules enabled for the tenant.
+
+```graphql
+mutation {
+  createFieldDefinition(input: {
+    entityType: "accounting.document"
+    fieldKey: "project_number"
+    fieldType: "integer"
+    label: {en: "Project number"}
+  }) {
+    id
+    fieldKey
+  }
+}
+```
+
+```graphql
+mutation {
+  updateAttachedValues(input: {
+    entityType: "accounting.document"
+    entityId: "00000000-0000-4000-8000-000000000001"
+    locale: "en"
+    values: {project_number: 127}
+  }) {
+    entityId
+    values
+  }
+}
+```
+
+Resolve with the preferred locale through `attachedValues`. A patch writes
+one exact locale and the shared fields. Flex applies defaults and checks
+required fields during annotation edits. Required annotation fields do not
+gate ledger posting. Read fallback never supplies values to an exact-locale
+write. Clearing annotations removes their values and retains the most recent
+writer attribution. The definition remains available to other journals.
+An annotation is supplementary information and does not become an Accounting rule, a currency, or a
+posting dimension.

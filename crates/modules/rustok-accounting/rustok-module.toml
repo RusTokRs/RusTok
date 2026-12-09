@@ -13,3 +13,6 @@ tags = ["accounting", "ledger", "general-ledger", "double-entry", "finance"]
 
 [crate]
 entry_type = "AccountingModule"
+
+[provides.http]
+axum_router = "controllers::axum_router"

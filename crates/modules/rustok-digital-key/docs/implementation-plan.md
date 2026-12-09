@@ -4,8 +4,10 @@
 
 The embedded native module owns encrypted stock, bounded file imports, invoice
 intake, atomic approval or rejection, audited disclosure, and stock and issue
-reporting. Its Magento adapter uses the explicit owner HTTP routes. Release
-and Data Rollback Readiness describes deployment constraints.
+reporting. Its Magento adapter reads live pool counts, submits committed invoices, and sends
+email from transient per-invoice disclosure followed by acknowledgement.
+When Accounting is selected, an operator can post acquisition and issue
+documents through tenant posting rules.
 
 ## FFA/FBA status
 
@@ -32,8 +34,8 @@ and Data Rollback Readiness describes deployment constraints.
 - Verify host installation, role bootstrap, and Magento staging cutover with
   operator credentials and representative stock. Reconcile legacy history and
   verify which previously available keys must be replaced after the incident.
-- For unattended customer delivery, compose independently trusted payment and
-  buyer facts with an authenticated RusToK delivery surface.
+- Verify local mail infrastructure discards key-bearing request and message
+  bodies. Test quarantine and acknowledgement recovery after interrupted delivery.
 - Before a RusToK Commerce cutover, wire native paid Order and Digital Keys
   through owner contracts and verify the digital product admission policy.
   Accounting's general ledger remains a separate owner.
@@ -41,9 +43,14 @@ and Data Rollback Readiness describes deployment constraints.
 
 ## Verification
 
-- `cargo xtask module lint digital_key --embedded`
+- `cargo xtask module lint digital_key`
 - `cargo xtask module validate digital_key`
 - `cargo check -p rustok-digital-key`
 - `cargo test -p rustok-digital-key --lib`
+- `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<test database> cargo test -p rustok-digital-key --lib postgres_competing -- --ignored`
+- `cargo test -p rustok-distribution --lib --features mod-digital_key,mod-accounting digital_key_accounting`
+  exercises configured receipt and issue postings and repeat requests.
+- `cargo check -p rustok-server --lib --no-default-features --features mod-flex,mod-accounting,mod-digital_key`
+  verifies combined host wiring.
 - Staging acceptance must exercise production authentication, migrations,
   failed and duplicate submission, and retry after a Magento cron restart.

@@ -45,6 +45,7 @@ graph TD
 
     subgraph Optional["Optional domain modules (tenant-managed)"]
         OPT_CONTENT["content"]
+        OPT_TAX["tax"]
         OPT_CART["cart"]
         OPT_CUSTOMER["customer"]
         OPT_PRODUCT["product"]
@@ -95,6 +96,7 @@ graph TD
         OPT_CALLS["calls"]
         OPT_CALENDAR["calendar"]
         OPT_TASKS["tasks"]
+        OPT_DIGITAL_KEY["digital_key"]
     end
 
     subgraph Extensions["Capability extensions (runtime = \"extension\")"]

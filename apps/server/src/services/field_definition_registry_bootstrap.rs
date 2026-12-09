@@ -34,8 +34,12 @@ use flex::{
     CreateFieldDefinitionCommand, FieldDefRegistry, FieldDefinitionService, FieldDefinitionView,
     FieldDefinitionViewSource, UpdateFieldDefinitionCommand,
 };
+#[cfg(any(feature = "mod-accounting", feature = "mod-taxonomy"))]
+use flex::GenericAttachedFieldDefinitionService;
+#[cfg(feature = "mod-accounting")]
+use flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE;
 #[cfg(feature = "mod-taxonomy")]
-use flex::{GenericAttachedFieldDefinitionService, TAXONOMY_CATEGORY_ENTITY_TYPE};
+use flex::TAXONOMY_CATEGORY_ENTITY_TYPE;
 use rustok_core::events::TransactionalEventBus;
 
 use flex::registry::{DetachedFieldDefinitionWriteAdmission, FieldDefinitionWriteAdmission};
@@ -247,6 +251,11 @@ fn build_registry_with_admission(
     if cfg!(feature = "mod-forum") {
         registry.register(Arc::new(TopicFieldDefinitionService(events.clone(), admission.clone())));
     }
+    #[cfg(feature = "mod-accounting")]
+    registry.register(Arc::new(GenericAttachedFieldDefinitionService::new(
+        ACCOUNTING_DOCUMENT_ENTITY_TYPE,
+        Arc::new(events.clone()),
+    ).with_write_admission(admission.clone())));
     #[cfg(feature = "mod-taxonomy")]
     registry.register(Arc::new(GenericAttachedFieldDefinitionService::new(
         TAXONOMY_CATEGORY_ENTITY_TYPE,
@@ -280,7 +289,14 @@ mod tests {
         let tenant_id = uuid::Uuid::new_v4();
         let id = uuid::Uuid::new_v4();
         // No donor tables: every mutation must fail at the authority boundary.
-        for donor in ["user", "product", "order", "topic", "taxonomy.category"] {
+        for donor in [
+            "user",
+            "product",
+            "order",
+            "topic",
+            "taxonomy.category",
+            flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE,
+        ] {
             let Ok(service) = registry.get(donor) else { continue };
             let create = service.create(&db, tenant_id, None, CreateFieldDefinitionCommand {
                 field_key: "test".into(),
@@ -321,6 +337,7 @@ mod tests {
             ("product", cfg!(feature = "mod-product")),
             ("topic", cfg!(feature = "mod-forum")),
             ("taxonomy.category", cfg!(feature = "mod-taxonomy")),
+            (flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE, cfg!(feature = "mod-accounting")),
         ] {
             match registry.get(entity_type) {
                 Ok(service) => {

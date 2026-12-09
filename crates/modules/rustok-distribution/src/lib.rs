@@ -6,6 +6,8 @@
 //! module-local CLI adapters.
 
 mod channel_index;
+#[cfg(all(feature = "mod-digital_key", feature = "mod-accounting"))]
+mod digital_key_accounting;
 mod generated_promotions;
 mod generation;
 #[cfg(all(feature = "mod-groups", feature = "mod-taxonomy"))]
@@ -80,6 +82,12 @@ pub fn build_runtime_extensions(
 ) -> rustok_core::Result<ModuleRuntimeExtensions> {
     let mut extensions = registry.build_runtime_extensions()?;
     register_runtime_bridges(&mut extensions)?;
+    #[cfg(all(feature = "mod-digital_key", feature = "mod-accounting"))]
+    if registry.contains("digital_key") && registry.contains("accounting") {
+        extensions.insert(rustok_digital_key::integrations::StockPostingPortFactory(
+            digital_key_accounting::posting_port,
+        ));
+    }
     #[cfg(all(feature = "mod-groups", feature = "mod-taxonomy"))]
     if registry.contains("groups") && registry.contains("taxonomy") {
         extensions.insert(rustok_groups::ports::GroupTaxonomyPortFactory(

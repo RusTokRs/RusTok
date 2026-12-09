@@ -15,15 +15,18 @@
 
 #![deny(clippy::float_arithmetic)]
 
+pub mod controllers;
 pub mod domain;
 pub mod dto;
 pub mod error;
 pub mod events;
+pub mod migrations;
 pub mod module;
 pub mod ports;
+mod services;
 
 #[cfg(test)]
-mod contract_tests;
+mod tests;
 
 pub use domain::{
     AccountDefinition, AccountType, PostingDirection, PostingRule, standard_accounts,
@@ -41,4 +44,7 @@ pub use events::{
     JournalTransactionPostedEvent,
 };
 pub use module::AccountingModule;
-pub use ports::{AccountingBalanceReadPort, AccountingJournalPort};
+pub use ports::{
+    AccountingBalanceReadPort, AccountingJournalPort, PostingRuleAmount, PostingRuleRequest,
+};
+pub use services::{AccountingJournalService, document_fields};

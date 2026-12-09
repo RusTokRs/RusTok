@@ -54,21 +54,14 @@ impl AccountType {
             )));
         }
 
-        if self.is_debit_normal() {
-            opening_balance
-                .checked_add(debit_turnover)
-                .and_then(|val| val.checked_sub(credit_turnover))
-                .ok_or_else(|| {
-                    AccountingError::InvariantViolation("Balance calculation overflow".into())
-                })
+        let movement = if self.is_debit_normal() {
+            debit_turnover - credit_turnover
         } else {
-            opening_balance
-                .checked_add(credit_turnover)
-                .and_then(|val| val.checked_sub(debit_turnover))
-                .ok_or_else(|| {
-                    AccountingError::InvariantViolation("Balance calculation overflow".into())
-                })
-        }
+            credit_turnover - debit_turnover
+        };
+        opening_balance.checked_add(movement).ok_or_else(|| {
+            AccountingError::InvariantViolation("Balance calculation overflow".into())
+        })
     }
 }
 

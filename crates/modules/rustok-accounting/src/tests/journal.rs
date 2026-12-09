@@ -1,0 +1,486 @@
+use std::time::Duration;
+
+use rustok_api::{PortActor, PortErrorKind};
+use rustok_core::MigrationSource;
+use sea_orm::{ConnectOptions, Database, TransactionTrait};
+use sea_orm_migration::SchemaManager;
+
+use super::*;
+use crate::{
+    AccountType, AccountingBalanceReadPort, AccountingModule, PostingRuleAmount, TrialBalanceQuery,
+};
+
+async fn setup() -> (DatabaseConnection, Uuid, Uuid, AccountingJournalService) {
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    db.execute_unprepared("PRAGMA foreign_keys=ON")
+        .await
+        .unwrap();
+    setup_on(db).await
+}
+
+async fn setup_on(
+    db: DatabaseConnection,
+) -> (DatabaseConnection, Uuid, Uuid, AccountingJournalService) {
+    db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY)")
+        .await
+        .unwrap();
+    let manager = SchemaManager::new(&db);
+    for migration in AccountingModule.migrations() {
+        migration.up(&manager).await.unwrap();
+    }
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    for tenant_id in [tenant, other] {
+        db.execute_raw(statement(
+            &db,
+            "INSERT INTO tenants (id) VALUES ($1)",
+            [tenant_id.into()],
+        ))
+        .await
+        .unwrap();
+    }
+    let service = AccountingJournalService::new(db.clone());
+    (db, tenant, other, service)
+}
+
+fn context(tenant: Uuid, key: &str) -> PortContext {
+    PortContext::new(
+        tenant.to_string(),
+        PortActor::service("tests"),
+        "en",
+        "test-correlation",
+    )
+    .with_idempotency_key(key)
+    .with_deadline(Duration::from_secs(5))
+}
+
+async fn provision_chart(service: &AccountingJournalService, tenant: Uuid) {
+    for (code, account_type) in [
+        ("inventory", AccountType::Asset),
+        ("clearing", AccountType::Liability),
+    ] {
+        let input = CreateAccountInput {
+            code: code.into(),
+            name: code.into(),
+            account_type,
+            currency_code: None,
+            track_party: None,
+            track_contract: None,
+            track_item: Some(true),
+            track_warehouse: None,
+        };
+        let key = format!("create-{code}");
+        let created = service
+            .create_account(context(tenant, &key), input.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            service
+                .create_account(context(tenant, &key), input)
+                .await
+                .unwrap(),
+            created,
+        );
+    }
+}
+
+fn journal() -> PostJournalTransactionInput {
+    let item_id = Some(Uuid::new_v4());
+    let lines = [("USD", 130), (" eur ", 60)]
+        .into_iter()
+        .flat_map(|(currency, amount)| {
+            [
+                ("inventory", PostingDirection::Debit),
+                ("clearing", PostingDirection::Credit),
+            ]
+            .map(|(code, direction)| JournalPostingItem {
+                account_code: code.to_owned(),
+                direction,
+                amount_minor: amount,
+                currency_code: currency.to_owned(),
+                party_id: None,
+                contract_id: None,
+                item_id,
+                warehouse_id: None,
+                description: None,
+            })
+        })
+        .collect();
+    PostJournalTransactionInput {
+        transaction_number: Some("document-001".into()),
+        document_type: "receipt".into(),
+        document_id: Some(Uuid::new_v4()),
+        description: Some("Stock receipt".into()),
+        posted_at: None,
+        lines,
+    }
+}
+
+#[tokio::test]
+async fn journal_replays_and_reverses_the_exact_tenant_entry() {
+    let (db, tenant, other, service) = setup().await;
+    provision_chart(&service, tenant).await;
+    let input = journal();
+    let result = service
+        .post_transaction(context(tenant, "record"), input.clone())
+        .await
+        .unwrap();
+    assert_eq!(result.postings.len(), 4);
+    assert_eq!(result.postings[3].currency_code, "EUR");
+    assert_eq!(
+        service
+            .post_transaction(context(tenant, "record"), input.clone())
+            .await
+            .unwrap(),
+        result,
+    );
+    let mut changed = input.clone();
+    changed.description = None;
+    assert_eq!(
+        service
+            .post_transaction(context(tenant, "record"), changed)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict,
+    );
+    assert_eq!(
+        service
+            .post_transaction(context(tenant, "another"), input)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict,
+    );
+    assert_eq!(
+        service
+            .read_transaction(context(other, "read"), result.id)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::NotFound,
+    );
+
+    let reversed = service
+        .post_storno_reversal(context(tenant, "reverse"), result.id, Some("void".into()))
+        .await
+        .unwrap();
+    assert!(reversed.is_storno);
+    for (original, reversal) in result.postings.iter().zip(&reversed.postings) {
+        assert_eq!(reversal.direction, original.direction.reverse());
+        assert_eq!(reversal.item_id, original.item_id);
+        assert_eq!(reversal.amount_minor, original.amount_minor);
+    }
+    assert_eq!(
+        service
+            .post_storno_reversal(context(tenant, "reverse"), result.id, Some("void".into()))
+            .await
+            .unwrap(),
+        reversed,
+    );
+    assert_eq!(
+        service
+            .post_storno_reversal(context(tenant, "reverse-again"), result.id, None)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict,
+    );
+    assert_eq!(
+        service
+            .post_storno_reversal(context(tenant, "reverse-storno"), reversed.id, None)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Conflict,
+    );
+    assert!(
+        db.execute_unprepared("UPDATE accounting_journal_postings SET amount_minor = 1")
+            .await
+            .is_err()
+    );
+    assert!(
+        db.execute_unprepared("DELETE FROM accounting_journal_transactions")
+            .await
+            .is_err()
+    );
+    let orphan_receipts = db
+        .query_one_raw(statement(
+            &db,
+            "SELECT COUNT(*) AS count FROM accounting_journal_receipts",
+            [],
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(orphan_receipts.try_get_by::<i64, _>("count").unwrap(), 2);
+}
+
+#[tokio::test]
+async fn configured_rules_resolve_accounts_and_failed_requests_do_not_consume_keys() {
+    let (_db, tenant, other, service) = setup().await;
+    provision_chart(&service, tenant).await;
+    let mut request = PostingRuleRequest {
+        document_type: "receipt".into(),
+        operation_type: "recognize".into(),
+        document_id: Uuid::new_v4(),
+        amounts: vec![PostingRuleAmount {
+            amount_minor: 986,
+            currency_code: "USD".into(),
+            party_id: None,
+            contract_id: None,
+            item_id: None,
+            warehouse_id: None,
+        }],
+    };
+    assert_eq!(
+        service
+            .post_document(context(tenant, "post"), request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::NotFound,
+    );
+    let rule = PostingRule {
+        document_type: request.document_type.clone(),
+        operation_type: request.operation_type.clone(),
+        debit_account_code: "inventory".into(),
+        credit_account_code: "clearing".into(),
+        description_template: Some("Recognize stock receipt".into()),
+    };
+    assert_eq!(
+        service
+            .create_posting_rule(context(other, "create"), rule.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation,
+    );
+    service
+        .create_posting_rule(context(tenant, "create"), rule)
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .post_document(context(tenant, "post"), request.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation,
+    );
+    request.amounts[0].item_id = Some(Uuid::new_v4());
+    let posted = service
+        .post_document(context(tenant, "post"), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(posted.document_id, Some(request.document_id));
+    assert_eq!(posted.postings[0].account_code, "inventory");
+    assert_eq!(posted.postings[1].account_code, "clearing");
+    assert_eq!(
+        posted.postings[1].description.as_deref(),
+        Some("Recognize stock receipt")
+    );
+    assert_eq!(
+        service
+            .post_document(context(tenant, "post"), request)
+            .await
+            .unwrap(),
+        posted,
+    );
+}
+
+#[tokio::test]
+async fn storage_rejects_an_unbalanced_header_and_orphan_receipt() {
+    let (db, tenant, _, service) = setup().await;
+    provision_chart(&service, tenant).await;
+    let ctx = context(tenant, "raw-write");
+    let tx = db.begin().await.unwrap();
+    let JournalClaim::New(id) = claim(&tx, &ctx, tenant, "post", "digest".into())
+        .await
+        .unwrap()
+    else {
+        panic!("receipt must be newly claimed");
+    };
+    let mut lines = vec![];
+    for (index, line) in journal().lines.into_iter().enumerate() {
+        lines.push(JournalPostingResponse {
+            id: Uuid::new_v4(),
+            line_number: i32::try_from(index + 1).unwrap(),
+            account_code: line.account_code,
+            direction: line.direction,
+            amount_minor: line.amount_minor,
+            currency_code: line.currency_code.trim().to_ascii_uppercase(),
+            party_id: None,
+            contract_id: None,
+            item_id: line.item_id,
+            warehouse_id: None,
+            description: None,
+        });
+    }
+    lines[1].amount_minor -= 1;
+    lines[3].amount_minor += 1;
+    insert_postings(&tx, tenant, id, &lines).await.unwrap();
+    let result = tx.execute_raw(statement(&tx,
+        "INSERT INTO accounting_journal_transactions (tenant_id, id, transaction_number, document_type, posted_at)
+         VALUES ($1, $2, 'bypass', 'receipt', $3)",
+        [tenant.into(), id.into(), Utc::now().into()],
+    )).await;
+    assert!(
+        result
+            .unwrap_err()
+            .to_string()
+            .contains("Invalid accounting journal")
+    );
+    assert!(tx.commit().await.is_err());
+}
+
+#[tokio::test]
+async fn trial_balance_does_not_add_different_currencies() {
+    let (_, tenant, _, service) = setup().await;
+    provision_chart(&service, tenant).await;
+    service
+        .post_transaction(context(tenant, "post"), journal())
+        .await
+        .unwrap();
+    let mut query = TrialBalanceQuery {
+        currency_code: None,
+        party_id: None,
+        warehouse_id: None,
+    };
+    assert_eq!(
+        service
+            .read_trial_balance(context(tenant, "read"), query.clone())
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation,
+    );
+    query.currency_code = Some("usd".into());
+    let balance = service
+        .read_trial_balance(context(tenant, "read"), query)
+        .await
+        .unwrap();
+    assert_eq!(balance.total_debit_minor, 130);
+    assert_eq!(balance.total_credit_minor, 130);
+    assert_eq!(balance.lines.len(), 2);
+    assert_eq!(
+        service
+            .read_account_balance(context(tenant, "read"), "clearing", "EUR")
+            .await
+            .unwrap(),
+        60,
+    );
+}
+
+#[tokio::test]
+async fn retained_history_rejects_sqlite_replace_and_reuses_rolled_back_numbers() {
+    let (db, tenant, _, service) = setup().await;
+    provision_chart(&service, tenant).await;
+    let mut input = journal();
+    input.transaction_number = None;
+    let posted = service
+        .post_transaction(context(tenant, "post"), input.clone())
+        .await
+        .unwrap();
+    assert_eq!(posted.transaction_number, "GL-1");
+    assert!(
+        db.execute_unprepared(
+            "INSERT OR REPLACE INTO accounting_journal_receipts
+             SELECT tenant_id, journal_id, actor_kind, actor_id, operation, operation_key, 'forged'
+             FROM accounting_journal_receipts"
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        db.execute_unprepared(
+            "INSERT OR REPLACE INTO accounting_journal_transactions
+             SELECT tenant_id, id, transaction_number, document_type, document_id, 'forged', posted_at, reverses_id
+             FROM accounting_journal_transactions"
+        ).await.is_err()
+    );
+    let storno = service
+        .post_storno_reversal(context(tenant, "reverse"), posted.id, None)
+        .await
+        .unwrap();
+    assert_eq!(storno.transaction_number, "GL-2");
+    assert!(
+        service
+            .post_storno_reversal(context(tenant, "failed"), posted.id, None)
+            .await
+            .is_err()
+    );
+    let next = service
+        .post_transaction(context(tenant, "next"), input)
+        .await
+        .unwrap();
+    assert_eq!(next.transaction_number, "GL-3");
+}
+
+#[tokio::test]
+#[ignore = "requires RUSTOK_ACCOUNTING_POSTGRES_TEST_URL and create schema privilege"]
+async fn postgres_replays_concurrent_posts_and_retains_storno() {
+    let url = std::env::var("RUSTOK_ACCOUNTING_POSTGRES_TEST_URL").unwrap();
+    let admin = Database::connect(&url).await.unwrap();
+    let schema = format!("accounting_test_{}", Uuid::new_v4().simple());
+    admin
+        .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+        .await
+        .unwrap();
+    let mut options = ConnectOptions::new(url);
+    options
+        .set_schema_search_path(schema.clone())
+        .max_connections(4);
+    let (db, tenant, other, service) = setup_on(Database::connect(options).await.unwrap()).await;
+    provision_chart(&service, tenant).await;
+    let input = journal();
+    let (left, right) = tokio::join!(
+        service.post_transaction(context(tenant, "same"), input.clone()),
+        service.post_transaction(context(tenant, "same"), input),
+    );
+    let posted = left.unwrap();
+    assert_eq!(posted, right.unwrap());
+    assert_eq!(
+        service
+            .read_transaction(context(other, "read"), posted.id)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::NotFound
+    );
+    let reversal = service
+        .post_storno_reversal(context(tenant, "reverse"), posted.id, None)
+        .await
+        .unwrap();
+    assert!(reversal.is_storno);
+    let ledger = service
+        .read_trial_balance(
+            context(tenant, "balance"),
+            TrialBalanceQuery {
+                currency_code: Some("USD".into()),
+                party_id: None,
+                warehouse_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(ledger.total_debit_minor, 260);
+    assert_eq!(ledger.total_credit_minor, 260);
+    assert!(
+        ledger
+            .lines
+            .iter()
+            .all(|line| line.closing_balance_minor == 0)
+    );
+    assert!(
+        db.execute_unprepared("TRUNCATE accounting_journal_postings")
+            .await
+            .is_err()
+    );
+    drop(service);
+    db.close().await.unwrap();
+    admin
+        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}

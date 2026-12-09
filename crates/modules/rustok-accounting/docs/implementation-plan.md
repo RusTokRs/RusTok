@@ -1,49 +1,46 @@
-# Implementation Plan for `rustok-accounting`
-
-## Scope
-
-`rustok-accounting` owns universal double-entry bookkeeping, Chart of Accounts, balanced journal transactions, posting rules, and relational subconto analytics across RusToK.
+# Accounting implementation plan
 
 ## Current state
 
-- Status: `in_progress`
-- FFA status: `not_started`
-- FBA status: `boundary_ready`
-- Structural shape: `no_ui_boundary`
-- Runtime kind: Core
+- Runtime kind: Optional native, embedded.
+- FFA status: `not_started`. Operator HTTP API.
+- FBA status: `boundary_ready`. Live embedded journal and balance ports.
+- Storage: chart of accounts, posting rules, journals, posting lines, number
+  sequences and request receipts.
+
+The embedded journal supports configurable postings, storno, exact replay and
+bounded trial-balance reads. Operator routes can provision a chart and rules,
+record and inspect a journal, reverse a posting and request trial balance.
 
 ## Release and Data Rollback Readiness
 
-- Runtime kind: Core
-- Rollback unit: Component
-- Data boundary owner: `accounting_accounts`, `accounting_journal_transactions`, `accounting_journal_postings`, `accounting_posting_rules`
-- Native migrations: none
-- Supported migration policy: AdditiveOnly
-- Predecessor standby strategy: Standby DB + Slot
-- Rollback eligibility: AutomaticSingleAttempt
-- Recovery invariants: Balanced debits and credits ($\sum \text{Debit} = \sum \text{Credit}$), immutable storno audit trail, monotonic transaction sequence
+- Rollback unit: Component.
+- Native migrations: `m20261209_000010_create_accounting_journal` and
+  `m20261209_000011_create_accounting_document_fields`.
+- Supported migration policy: additive pre-activation.
+- Recovery invariants: restore chart, rules, journal, posting lines, sequence
+  and request receipts together with the separate document annotations.
+- Disabling the module retains the journal. Destructive schema rollback is
+  rejected.
 
-## Milestones
+## Remaining delivery work
 
-1. **FBA Core & Ports Contract**: Domain types, Account entities, balanced Journal transaction invariants, `AccountingJournalPort`, and `AccountingBalanceReadPort`.
-2. **Posting Rules Engine**: Declarative posting rules mapping operational document facts (invoices, waybills, cash orders, marketplace payouts) to debits and credits.
-3. **Marketplace Balance Bridge**: FBA port adapter connecting `rustok-marketplace-balance` seller balance transitions to statutory G/L postings.
-4. **Trial Balance & Relational Subconto**: Fast indexed trial balance aggregation over indexed foreign keys.
-5. **Leptos Admin Interface**: Chart of Accounts management, journal inspection, and trial balance reports.
+- Extend financial reports with period and analytical drilldown where required.
+- Publish an Events adapter when a durable consumer is wired and verified.
+- Establish operator UI parity if a module-owned UI is introduced.
 
-## Invariants
+## Flexible document annotations
 
-- Balance equation: In every transaction, total debits equal total credits per currency.
-- Append-only storno: Reversals create new inverse balancing entries rather than modifying past records.
-- Tenant isolation: Every account, transaction, and posting requires a non-nil `tenant_id`.
+The optional Flex integration exposes `accounting.document` through the
+existing field-definition and attached-value operations. Accounting owns
+the value and locale storage by posted journal UUID. Read/write permissions
+apply in both modules. See [Document custom fields](../CRATE_API.md#document-custom-fields).
 
 ## Verification
 
-- `cargo check -p rustok-accounting`
-- `cargo test -p rustok-accounting`
+- `cargo check -p rustok-accounting --lib`
+- `cargo test -p rustok-accounting --lib`
+- `RUSTOK_ACCOUNTING_POSTGRES_TEST_URL=<test database> cargo test -p rustok-accounting --lib postgres_replays_concurrent_posts_and_retains_storno -- --ignored`
+- `RUSTOK_ACCOUNTING_FLEX_POSTGRES_URL=<test database> cargo test -p rustok-accounting --lib flex_annotations_preserve_posted_journal_on_postgres -- --ignored`
+- `cargo xtask module lint accounting`
 - `cargo xtask module validate accounting`
-- `npm run verify:docs`
-
-## Change rules
-
-Changes must strictly preserve the zero-sum invariant ($\sum \text{Debit} = \sum \text{Credit}$), append-only storno semantics, and comply with `docs/backend/module-backend-implementation.md`.

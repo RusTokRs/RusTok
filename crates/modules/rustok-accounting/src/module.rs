@@ -29,7 +29,11 @@ impl RusToKModule for AccountingModule {
     }
 
     fn permissions(&self) -> Vec<Permission> {
-        Vec::new()
+        vec![
+            Permission::ACCOUNTING_READ,
+            Permission::ACCOUNTING_UPDATE,
+            Permission::ACCOUNTING_MANAGE,
+        ]
     }
 
     async fn health(&self) -> rustok_core::module::HealthStatus {
@@ -39,7 +43,15 @@ impl RusToKModule for AccountingModule {
 
 impl MigrationSource for AccountingModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        Vec::new()
+        crate::migrations::AccountingMigrationSource.migrations()
+    }
+
+    fn migration_dependencies(&self) -> Vec<rustok_core::MigrationDependencyDescriptor> {
+        crate::migrations::AccountingMigrationSource.migration_dependencies()
+    }
+
+    fn migration_safety_metadata(&self) -> Vec<rustok_core::MigrationSafetyMetadata> {
+        crate::migrations::AccountingMigrationSource.migration_safety_metadata()
     }
 }
 
@@ -60,8 +72,12 @@ mod tests {
         assert!(!module.version().is_empty());
         assert!(module.dependencies().is_empty());
         assert_eq!(module.kind(), rustok_core::module::ModuleKind::Optional);
-        assert!(module.permissions().is_empty());
-        assert!(module.migrations().is_empty());
+        assert!(
+            module
+                .permissions()
+                .contains(&Permission::ACCOUNTING_MANAGE)
+        );
+        assert_eq!(module.migrations().len(), 2);
 
         let cloned = module;
         assert_eq!(module, cloned);

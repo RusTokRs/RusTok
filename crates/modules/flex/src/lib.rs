@@ -111,9 +111,9 @@ pub use attached_translation_storage::{
 };
 pub use attached_translation_target::FlexAttachedTranslationTargetProvider;
 pub use entity_type::{
-    MAX_FLEX_ENTITY_TYPE_BYTES, ORDER_ENTITY_TYPE, PRODUCT_ENTITY_TYPE,
-    TAXONOMY_CATEGORY_ENTITY_TYPE, TOPIC_ENTITY_TYPE, USER_ENTITY_TYPE, is_valid_flex_entity_type,
-    normalize_flex_entity_type,
+    ACCOUNTING_DOCUMENT_ENTITY_TYPE, MAX_FLEX_ENTITY_TYPE_BYTES, ORDER_ENTITY_TYPE,
+    PRODUCT_ENTITY_TYPE, TAXONOMY_CATEGORY_ENTITY_TYPE, TOPIC_ENTITY_TYPE, USER_ENTITY_TYPE,
+    is_valid_flex_entity_type, normalize_flex_entity_type,
 };
 pub use errors::{FlexMappedError, FlexMappedErrorKind, map_flex_error};
 pub use orchestration::{

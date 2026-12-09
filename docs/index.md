@@ -121,6 +121,8 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 
 ### Domain Module Documentation
 
+- [Digital Keys custody and external invoice intake](../DECISIONS/2026-12-09-digital-key-custody.md)
+
 - [ADR: Canonical JWT keyring document](../DECISIONS/2026-11-25-jwt-canonical-keyring-document.md) — unversioned file shape and bounded monotonic generations.
 - [ADR: Canonical JWT claims](../DECISIONS/2026-11-25-jwt-canonical-claims.md) — explicit access grant type/scopes and mandatory invitation nonce.
 - [ADR: Mandatory JWT key identity](../DECISIONS/2026-11-25-jwt-mandatory-key-identity.md) — no missing-ID or raw-root JWT bridge.

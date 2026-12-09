@@ -8,7 +8,7 @@ use rustok_product_ports::attached_values::validate_attached_values_patch;
 use rustok_product_ports::{ProductAttachedValuesReadPort, ProductAttachedValuesWritePort};
 use sea_orm::{
     AccessMode, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseBackend, EntityTrait,
-    IsolationLevel, QueryFilter, Set, TransactionTrait,
+    DatabaseConnection, DatabaseTransaction, IsolationLevel, QueryFilter, Set, TransactionTrait,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -22,6 +22,18 @@ use crate::services::write_transaction::{
     ProductWriteTransaction, record_product_operation_result,
 };
 use crate::{CatalogService, CommerceError, CommerceResult, entities::product};
+
+/// Trusted composition adapter. Admission must hold the authoritative tenant
+/// and module lifecycle fences on this exact transaction until Product commits.
+#[async_trait]
+pub trait ProductAttachedValuesWriteAdmission: Send + Sync {
+    async fn admit_in_transaction(
+        &self,
+        db: &DatabaseConnection,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> Result<(), PortError>;
+}
 
 #[async_trait]
 impl ProductAttachedValuesReadPort for CatalogService {
@@ -101,6 +113,12 @@ impl ProductAttachedValuesWritePort for CatalogService {
             "locale": locale,
             "values": values,
         });
+        let admission = self.attached_values_write_admission.as_deref().ok_or_else(|| {
+            PortError::unavailable(
+                "product.attached_values_policy_unavailable",
+                "Product custom field write policy is unavailable",
+            )
+        })?;
         execute_receipted_catalog_command(
             self,
             &context,
@@ -109,6 +127,7 @@ impl ProductAttachedValuesWritePort for CatalogService {
             &request,
             self.update_attached_values_in_owner(
                 tenant_id,
+                admission,
                 event_actor_id(&context, actor_id),
                 product_id,
                 &locale,
@@ -130,6 +149,12 @@ impl ProductAttachedValuesWritePort for CatalogService {
             "actor_id": actor_id,
             "product_id": product_id,
         });
+        let admission = self.attached_values_write_admission.as_deref().ok_or_else(|| {
+            PortError::unavailable(
+                "product.attached_values_policy_unavailable",
+                "Product custom field write policy is unavailable",
+            )
+        })?;
         execute_receipted_catalog_command(
             self,
             &context,
@@ -138,6 +163,7 @@ impl ProductAttachedValuesWritePort for CatalogService {
             &request,
             self.delete_attached_values_in_owner(
                 tenant_id,
+                admission,
                 event_actor_id(&context, actor_id),
                 product_id,
             ),
@@ -151,14 +177,16 @@ impl CatalogService {
     async fn update_attached_values_in_owner(
         &self,
         tenant_id: Uuid,
+        admission: &dyn ProductAttachedValuesWriteAdmission,
         actor_id: Option<Uuid>,
         product_id: Uuid,
         locale: &str,
         values: Option<Value>,
     ) -> Result<Option<Value>, AttachedValuesWriteError> {
-        let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone())
+        let txn = ProductWriteTransaction::begin_read_committed(&self.db, self.event_bus.clone())
             .await
             .map_err(attached_values_error)?;
+        admission.admit_in_transaction(&self.db, &txn, tenant_id).await?;
         let row = find_product_for_update_in_tx(&txn, tenant_id, product_id)
             .await
             .map_err(attached_values_error)?;
@@ -218,12 +246,14 @@ impl CatalogService {
     async fn delete_attached_values_in_owner(
         &self,
         tenant_id: Uuid,
+        admission: &dyn ProductAttachedValuesWriteAdmission,
         actor_id: Option<Uuid>,
         product_id: Uuid,
     ) -> Result<(), AttachedValuesWriteError> {
-        let txn = ProductWriteTransaction::begin(&self.db, self.event_bus.clone())
+        let txn = ProductWriteTransaction::begin_read_committed(&self.db, self.event_bus.clone())
             .await
             .map_err(attached_values_error)?;
+        admission.admit_in_transaction(&self.db, &txn, tenant_id).await?;
         let row = find_product_for_update_in_tx(&txn, tenant_id, product_id)
             .await
             .map_err(attached_values_error)?;

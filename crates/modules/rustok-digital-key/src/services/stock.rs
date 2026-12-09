@@ -21,9 +21,9 @@ impl Vault {
         tenant: Uuid,
         actor: Uuid,
         query: ImportQuery,
-        bytes: axum::body::Bytes,
+        bytes: impl AsRef<[u8]> + Send + 'static,
     ) -> Result<Receipt, DigitalKeyError> {
-        let batch = tokio::task::spawn_blocking(move || Batch::parse(query, &bytes))
+        let batch = tokio::task::spawn_blocking(move || Batch::parse(query, bytes.as_ref()))
             .await
             .map_err(|_| DigitalKeyError::Storage)??;
         self.save_batch(tenant, actor, batch).await
@@ -123,18 +123,28 @@ impl Vault {
         Ok(Receipt { id: batch_id })
     }
 
-    pub async fn availability(&self, tenant: Uuid, pool: String) -> Result<i64, DigitalKeyError> {
-        let result = self
-            .db
-            .query_one_raw(statement(
-                &self.db,
-                "SELECT COUNT(*) AS available FROM digital_key_units
-             WHERE tenant_id=$1 AND pool=$2 AND invoice_id IS NULL",
-                [tenant.into(), pool.into()],
-            ))
-            .await?
-            .ok_or(DigitalKeyError::Storage)?;
-        Ok(result.try_get_by("available")?)
+    pub async fn availability(
+        &self,
+        tenant: Uuid,
+        pools: std::collections::BTreeSet<String>,
+    ) -> Result<std::collections::BTreeMap<String, i64>, DigitalKeyError> {
+        let placeholders = (2..=pools.len() + 1)
+            .map(|index| format!("${index}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut balances = pools
+            .iter()
+            .map(|pool| (pool.clone(), 0))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let rows = self.db.query_all_raw(statement(&self.db,
+            &format!("SELECT pool,COUNT(*) AS available FROM digital_key_units
+                     WHERE tenant_id=$1 AND pool IN ({placeholders}) AND invoice_id IS NULL GROUP BY pool"),
+            std::iter::once(tenant.into()).chain(pools.into_iter().map(Into::into)),
+        )).await?;
+        for row in rows {
+            balances.insert(row.try_get_by("pool")?, row.try_get_by("available")?);
+        }
+        Ok(balances)
     }
 
     pub async fn stock(

@@ -4,50 +4,105 @@
 - Decision status: Accepted
 - Implementation status: In progress
 - Owners: Digital Keys and Commerce
-- Extends: [Owner-Local Operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md)
+- Extends: [Owner-Local Operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md), [Accounting Architecture](./2026-10-12-atomic-crm-erp-accounting-architecture.md)
 - Supersedes: None
 - Superseded by: None
 
 ## Context
 
 Magento duplicated digital product keys in an inventory table and order items.
-An incident makes Magento unsuitable for holding plaintext or for independently
-proving that a sale was paid or that a delivery address belongs to the buyer.
+The store continues to sell digital products and send buyer emails during the
+transition. An incident makes durable storage of key material in Magento
+unacceptable and requires explicit control of who can trigger stock issuance.
 
 ## Decision
 
-Digital Keys is an opt-in embedded native module. It owns encrypted keys,
-acquisition batches, receipt and issue facts, and stock and cost reports.
-A batch identifies the source, stock location, pool and cost per key. A key
-can be assigned once. Assignment fixes the issue timestamp, invoice line and
-cost basis. Use FIFO within each pool and never combine currencies in a total.
-Accounting retains ownership of the general ledger. A future native Commerce
-integration must bind verified payment and buyer identity through their owners.
+Digital Keys is an opt-in embedded native module. Magento submits committed
+paid-invoice facts, reads live pool counts and requests only the keys assigned
+to its own invoice. It renders and sends email with those keys in memory and
+acknowledges successful handoff. Magento retains the receipt and delivery
+outcome. Admission is bound to the tenant OAuth app, store ID and allowed pools.
 
-Magento sends committed paid-invoice facts under a tenant OAuth Service app
-with intake-only authority. The app ID and invoice ID identify a request.
-The normalized payload must match on replay. The response carries only an
-opaque receipt. An independently authorized RusToK operator confirms payment
-and approves atomic issuance. Only a separate audited operator operation can
-read assigned keys for delivery over a trusted channel. Neither the OAuth app
-nor any Magento callback can retrieve keys or customer claim credentials.
+## Sources of truth and ownership
 
-## Persistence and cutover
+Digital Keys owns encrypted keys, acquisition batches, stock and issue facts.
+Magento owns external invoices and customer notification. Accounting owns
+the chart, posting rules and journal across domains. Flex owns definitions
+and validation for configured custom fields. Accounting owns attached
+values for its own documents. Inventory facts and quantities remain with
+Digital Keys during the external-store phase.
 
-Stock acquisition, key assignment and receipts commit in owner transactions.
-An insufficient pool fails the whole invoice. Use tenant-bound keyed fingerprints
-for deduplication and authenticated encryption with row identity as associated
-data. Deployment resolves key material outside the database. Reports select
-metadata, with no plaintext in errors, logs, events, or audit rows.
+## Invariants
 
-Disable both old Magento modules at cutover. Reconcile available stock, old
-order-item copies and public-media imports separately. Already issued keys must
-never enter available stock. Historical cost and provenance require independent
-source records. The cutover does not perform deletion or reuse incident stock.
+A unit is assigned once. An acquisition batch carries the source, location,
+pool and unit cost in one currency. Issue fixes the timestamp, invoice line
+and acquisition basis. Use FIFO within each pool. The tenant, OAuth client
+ID and invoice ID identify a single normalized receipt. Acknowledgement
+requires an audited service disclosure and closes Magento access for that receipt.
+
+## Non-goals
+
+The bridge does not replace Magento checkout or payment. This owner does not
+introduce a general ledger, standalone service, or native Commerce payment
+and customer delivery flow.
+
+## Data, transaction, and concurrency boundary
+
+Acquisition and approval commit with all affected units. Insufficient stock
+fails the whole approval. Disclosure audit and the first service disclosure
+commit before cleartext leaves RusToK. Acknowledgement serializes on the same
+receipt. AES-GCM binds ciphertext to tenant, batch, and unit. Keyed
+fingerprints support tenant-wide deduplication.
+
+## Context dimensions
+
+A dedicated OAuth service app receives distinct intake, stock read and
+delivery scopes. Its deployment binding contains the Magento store ID and
+allowed pools. Direct users have separately assigned operator permissions.
+Operator approval is the default. An explicit trusted binding enables
+issuance from Magento's paid-invoice assertion, which grants the store
+authority over enrolled stock. Timestamps use UTC and monetary amounts use
+integer minor units in the acquisition currency.
+
+## Events and projections
+
+Stock and cost reports query owner data. Accounting receives an explicitly authorized request to post the immutable
+stock document. Its tenant posting rule resolves the debit and credit
+accounts. It applies the stock document identity as the stable retry key.
+Automated durable posting remains a separate integration. Key material
+never belongs in accounting documents or Events.
+
+## Failure semantics
+
+Unknown supplier formats and replay mismatches fail without partial writes.
+A lost Magento response is retried under the existing invoice identity.
+An ambiguous mail result remains quarantined for reconciliation with the
+mailer. An acknowledgement retry does not fetch keys again or resend mail.
+
+## Migration and cutover
+
+Disable both former Magento modules. Reconcile available stock, old order-item
+copies and public-media imports separately. Issued units must never enter
+available stock. Retire old key storage only after authorized reconciliation.
+Magento mail deployment must avoid durable local message copies and body logging.
+
+## Alternatives considered
+
+Letting Magento keep an encrypted local key stock would leave custody and
+decryption authority in the same incident boundary. A direct-from-RusToK
+buyer portal would replace the current Magento notification workflow.
 
 ## Verification
 
-Exercise imports with leading zeroes, duplicate and invalid inputs, competing
-issue commands, insufficient inventory rollback, replay, tenant scope and the
-split between OAuth intake and operator access. Verify Magento on a staging
-shop before switching invoice intake.
+Exercise leading-zero imports, duplicate and invalid inputs, competing issue
+commands, insufficient inventory rollback, replay, tenant scope and the split
+between service and operator access. Verify Magento mail and live stock on a
+staging shop before switching the invoice intake source.
+
+## Consequences
+
+The live stock count comes from RusToK. Magento keeps no inventory of keys
+and cannot read another service app's receipts. A trusted auto-issue
+configuration makes the bound Magento app a payment and recipient trust source
+for its allowed pools. Operators can use the manual approval default when that
+trust is unsuitable.

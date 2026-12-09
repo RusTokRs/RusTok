@@ -2,7 +2,7 @@ use std::io::{Cursor, Write};
 
 use axum::body::Bytes;
 use rustok_core::MigrationSource;
-use sea_orm::{ConnectionTrait, Database, DatabaseConnection};
+use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -18,7 +18,11 @@ async fn setup() -> (DatabaseConnection, Vault, Uuid, Uuid) {
     db.execute_unprepared("PRAGMA foreign_keys = ON")
         .await
         .unwrap();
-    db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY NOT NULL)")
+    setup_on(db).await
+}
+
+async fn setup_on(db: DatabaseConnection) -> (DatabaseConnection, Vault, Uuid, Uuid) {
+    db.execute_unprepared("CREATE TABLE IF NOT EXISTS tenants (id UUID PRIMARY KEY NOT NULL)")
         .await
         .unwrap();
     let tenants = [Uuid::new_v4(), Uuid::new_v4()];
@@ -264,10 +268,164 @@ async fn excel_preserves_text_and_rejects_numbers_and_formulas() {
     );
 }
 
+#[tokio::test]
+async fn magento_gets_only_its_assigned_keys_until_acknowledgement() {
+    let (_, vault, tenant, other_tenant) = setup().await;
+    let actor = Uuid::new_v4();
+    let client = Uuid::new_v4();
+    let receipt = vault
+        .submit(tenant, client, invoice("M", 1))
+        .await
+        .unwrap()
+        .id;
+    let foreign_client = Uuid::new_v4();
+    assert!(matches!(
+        vault
+            .prepare_delivery(tenant, foreign_client, receipt, true)
+            .await,
+        Err(DigitalKeyError::NotFound)
+    ));
+    assert!(matches!(
+        vault
+            .prepare_delivery(other_tenant, client, receipt, true)
+            .await,
+        Err(DigitalKeyError::NotFound)
+    ));
+    assert!(matches!(
+        vault.prepare_delivery(tenant, client, receipt, false).await,
+        Err(DigitalKeyError::Pending)
+    ));
+    assert!(matches!(
+        vault.prepare_delivery(tenant, client, receipt, true).await,
+        Err(DigitalKeyError::InsufficientStock)
+    ));
+
+    vault
+        .import(
+            tenant,
+            actor,
+            batch(Uuid::new_v4(), ImportFormat::Csv),
+            Bytes::from_static(
+                b"product_key
+009000
+",
+            ),
+        )
+        .await
+        .unwrap();
+    let pools = ["GAME-1".to_string(), "UNUSED".to_string()]
+        .into_iter()
+        .collect();
+    let available = vault.availability(tenant, pools).await.unwrap();
+    assert_eq!(available["GAME-1"], 1);
+    assert_eq!(available["UNUSED"], 0);
+    vault.approve(tenant, actor, receipt).await.unwrap();
+    assert!(matches!(
+        vault.acknowledge_delivery(tenant, client, receipt).await,
+        Err(DigitalKeyError::Pending)
+    ));
+    for _ in 0..2 {
+        let keys = vault
+            .prepare_delivery(tenant, client, receipt, false)
+            .await
+            .unwrap();
+        assert_eq!(keys[0].product_key, "009000");
+    }
+    for _ in 0..2 {
+        assert_eq!(
+            vault
+                .acknowledge_delivery(tenant, client, receipt)
+                .await
+                .unwrap()
+                .id,
+            receipt
+        );
+    }
+    assert!(matches!(
+        vault.prepare_delivery(tenant, client, receipt, true).await,
+        Err(DigitalKeyError::Conflict)
+    ));
+    let detail = vault.invoice(tenant, receipt).await.unwrap();
+    assert!(detail.delivered_at.is_some());
+    assert_eq!(detail.allocations[0].unit_cost_minor, 125);
+}
+
+#[tokio::test]
+#[ignore = "requires an empty, disposable PostgreSQL database"]
+async fn postgres_competing_invoices_allocate_distinct_keys() {
+    let url = std::env::var("RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL").unwrap();
+    let admin = Database::connect(&url).await.unwrap();
+    let schema = format!("digital_key_test_{}", Uuid::new_v4().simple());
+    admin
+        .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+        .await
+        .unwrap();
+    let mut options = ConnectOptions::new(url);
+    options.set_schema_search_path(&schema);
+    let db = Database::connect(options.clone()).await.unwrap();
+    let (_, vault, tenant, _) = setup_on(db).await;
+    let independent = Vault::new(
+        Database::connect(options).await.unwrap(),
+        Some(Crypto::for_test()),
+    );
+    let actor = Uuid::new_v4();
+    let client = Uuid::new_v4();
+    let batch_id = Uuid::new_v4();
+    vault
+        .import(
+            tenant,
+            actor,
+            batch(batch_id, ImportFormat::Csv),
+            Bytes::from_static(b"product_key\nPG-DEMO-1\nPG-DEMO-2\n"),
+        )
+        .await
+        .unwrap();
+    let first = vault
+        .submit(tenant, client, invoice("PG-1", 1))
+        .await
+        .unwrap()
+        .id;
+    let second = vault
+        .submit(tenant, client, invoice("PG-2", 1))
+        .await
+        .unwrap()
+        .id;
+    let (a, b) = tokio::join!(
+        vault.approve(tenant, actor, first),
+        independent.approve(tenant, actor, second)
+    );
+    a.unwrap();
+    b.unwrap();
+    let a = vault.disclose(tenant, actor, first).await.unwrap();
+    let b = independent.disclose(tenant, actor, second).await.unwrap();
+    assert_ne!(a[0].product_key, b[0].product_key);
+    assert_eq!(vault.stock(tenant, stock()).await.unwrap()[0].available, 0);
+    use crate::ports::StockOperation;
+    assert_eq!(
+        vault
+            .posting_amounts(tenant, StockOperation::Receive, batch_id)
+            .await
+            .unwrap()["USD"],
+        250
+    );
+    assert_eq!(
+        vault
+            .posting_amounts(tenant, StockOperation::Issue, first)
+            .await
+            .unwrap()["USD"],
+        125
+    );
+    admin
+        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}
+
 fn xlsx(cell: &str) -> Bytes {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let files = [
         ("[Content_Types].xml", r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#.to_string()),
+        ("_rels/.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>"#.to_string()),
         ("xl/workbook.xml", r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Keys" sheetId="1" r:id="rId1"/></sheets></workbook>"#.to_string()),
         ("xl/_rels/workbook.xml.rels", r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#.to_string()),
         ("xl/worksheets/sheet1.xml", format!(r#"<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>product_key</t></is></c></row><row r="2">{cell}</row></sheetData></worksheet>"#)),
