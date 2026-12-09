@@ -71,6 +71,22 @@ pub(crate) fn missing_name_display<'a>(
     }
 }
 
+pub(crate) fn missing_name_translation_target(
+    editable_locale: &str,
+    has_exact_name: bool,
+    displayed_source: Option<&crate::model::ChannelNameDisplaySource>,
+    resource: Option<&rustok_ui_core::translation_workflow_route::TranslationWorkflowSeed>,
+) -> Option<rustok_ui_core::translation_workflow_route::TranslationWorkflowSeed> {
+    if matches!(
+        missing_name_display(editable_locale, has_exact_name, displayed_source),
+        Some(MissingNameDisplay::Translation(_))
+    ) {
+        resource.cloned()
+    } else {
+        None
+    }
+}
+
 pub(crate) fn policy_set_rename_payload(
     name: &str,
     name_edit: crate::model::ChannelNameEdit,
@@ -532,6 +548,7 @@ mod tests {
     fn bootstrap_with_channel(id: &str) -> ChannelAdminBootstrap {
         ChannelAdminBootstrap {
             channels: vec![ChannelDetail {
+                translation_resource: None,
                 display_name_source: Some(crate::model::ChannelNameDisplaySource::Translation {
                     locale: "en".into(),
                 }),
@@ -590,6 +607,7 @@ mod tests {
     #[test]
     fn normalizes_policy_set_and_rule_selection_cleanup() {
         let policy_sets = vec![ChannelResolutionPolicySetDetail {
+            translation_resource: None,
             display_name_source: Some(crate::model::ChannelNameDisplaySource::Translation {
                 locale: "en".into(),
             }),
@@ -727,6 +745,37 @@ mod tests {
         );
         assert_eq!(missing_name_display("fr", true, Some(&french)), None);
         assert_eq!(missing_name_display("fr", false, Some(&french)), None);
+    }
+
+    #[test]
+    fn translation_shortcut_does_not_treat_a_slug_as_a_source() {
+        use crate::model::ChannelNameDisplaySource;
+        let resource =
+            rustok_ui_core::translation_workflow_route::TranslationWorkflowSeed::from_query(
+                Some("channel"),
+                Some("control_plane_copy"),
+                Some("1:550e8400-e29b-41d4-a716-446655440000"),
+            )
+            .unwrap();
+        let english = ChannelNameDisplaySource::Translation {
+            locale: "en".into(),
+        };
+        assert_eq!(
+            missing_name_translation_target("fr", false, Some(&english), Some(&resource)),
+            Some(resource.clone())
+        );
+        assert!(
+            missing_name_translation_target(
+                "fr",
+                false,
+                Some(&ChannelNameDisplaySource::Slug),
+                Some(&resource)
+            )
+            .is_none()
+        );
+        assert!(
+            missing_name_translation_target("en", true, Some(&english), Some(&resource)).is_none()
+        );
     }
 
     #[test]

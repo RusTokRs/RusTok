@@ -473,6 +473,21 @@ fn missing_name_notice(
 }
 
 #[component]
+fn OpenTranslationLink(
+    target: Option<rustok_ui_core::translation_workflow_route::TranslationWorkflowSeed>,
+) -> impl IntoView {
+    let route = use_context::<UiRouteContext>().unwrap_or_default();
+    let label = t(
+        route.locale.as_deref(),
+        "channel.name.openTranslation",
+        "Open in Translation",
+    );
+    target.and_then(|target| target.admin_href(&route)).map(|href| view! {
+        <a href=href class="basis-full text-sm text-primary underline-offset-4 hover:underline">{label}</a>
+    })
+}
+
+#[component]
 fn MissingNameNotice(text: Option<String>) -> impl IntoView {
     text.map(|text| view! {
         <p data-channel-name-fallback class="basis-full text-sm text-muted-foreground">{text}</p>

@@ -5,6 +5,9 @@ use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
 use rustok_grid_leptos::DataGrid;
 use rustok_ui_core::UiRouteContext;
+use rustok_ui_core::translation_workflow_route::{
+    KIND_QUERY, OWNER_QUERY, RESOURCE_QUERY, TranslationWorkflowSeed,
+};
 use rustok_ui_leptos::{
     Alert, AlertVariant, Badge, BadgeVariant, Button, ButtonVariant, Card, CardContent,
     CardDescription, CardHeader, CardTitle, Checkbox, Input, Label, Select, SelectOption, Textarea,
@@ -30,6 +33,16 @@ pub fn TranslationAdmin() -> impl IntoView {
     let tab_query = use_route_query_value(core::TAB_QUERY_KEY);
     let glossary_query = use_route_query_value(core::GLOSSARY_ID_QUERY_KEY);
     let memory_entry_query = use_route_query_value(core::MEMORY_ENTRY_ID_QUERY_KEY);
+    let workflow_owner = use_route_query_value(OWNER_QUERY);
+    let workflow_kind = use_route_query_value(KIND_QUERY);
+    let workflow_resource = use_route_query_value(RESOURCE_QUERY);
+    let workflow_seed = Signal::derive(move || {
+        TranslationWorkflowSeed::from_query(
+            workflow_owner.get().as_deref(),
+            workflow_kind.get().as_deref(),
+            workflow_resource.get().as_deref(),
+        )
+    });
     let query_writer = use_route_query_writer();
     let active_tab = Signal::derive(move || core::tab_from_query(tab_query.get().as_deref()));
 
@@ -162,7 +175,7 @@ pub fn TranslationAdmin() -> impl IntoView {
                                 <InventoryTab token tenant locale=locale_for_content.clone() />
                             }.into_any(),
                             TranslationAdminTab::Workflow => view! {
-                                <WorkflowTab token tenant locale=locale_for_content.clone() />
+                                <WorkflowTab token tenant locale=locale_for_content.clone() seed=workflow_seed />
                             }.into_any(),
                         }}
                     </section>
@@ -2877,12 +2890,42 @@ fn WorkflowTab(
     token: Signal<Option<String>>,
     tenant: Signal<Option<String>>,
     locale: Option<String>,
+    seed: Signal<Option<TranslationWorkflowSeed>>,
 ) -> impl IntoView {
+    let initial = seed.get_untracked();
     let (job_id, set_job_id) = signal(String::new());
-    let (owner_slug, set_owner_slug) = signal("media".to_string());
-    let (resource_kind, set_resource_kind) = signal("asset".to_string());
-    let (resource_id, set_resource_id) = signal(String::new());
+    let (owner_slug, set_owner_slug) = signal(
+        initial
+            .as_ref()
+            .map_or_else(|| "media".into(), |entry| entry.owner_slug.clone()),
+    );
+    let (resource_kind, set_resource_kind) = signal(
+        initial
+            .as_ref()
+            .map_or_else(|| "asset".into(), |entry| entry.resource_kind.clone()),
+    );
+    let (resource_id, set_resource_id) = signal(
+        initial
+            .as_ref()
+            .map_or_else(String::new, |entry| entry.resource_id.clone()),
+    );
     let (subresource_id, set_subresource_id) = signal(String::new());
+    let seen_seed = StoredValue::new(initial);
+    Effect::new(move |_| {
+        let next = seed.get();
+        if seen_seed.get_value() == next {
+            return;
+        }
+        seen_seed.set_value(next.clone());
+        if let Some(next) = next {
+            set_owner_slug.set(next.owner_slug);
+            set_resource_kind.set(next.resource_kind);
+            set_resource_id.set(next.resource_id);
+            set_subresource_id.set(String::new());
+            // The link does not select a job or authorize a write.
+            set_job_id.set(String::new());
+        }
+    });
     let (item_id, set_item_id) = signal(String::new());
     let (proposal_id, set_proposal_id) = signal(String::new());
     let (field_key, set_field_key) = signal("alt".to_string());
@@ -3394,24 +3437,23 @@ fn WorkflowTab(
                 ),
                 set_busy,
                 set_outcome,
-                Callback::new(move |response| {
-                    match response {
-                        TranslationAdminResponse::MachineProposal(proposal) => {
-                            set_generate_machine_key.set(core::new_idempotency_key("generate-machine-proposal"));
-                            set_pending_generation.set(None);
-                            set_item_id.set(proposal.item_id);
-                            set_machine_operation_id.set(proposal.operation_id);
-                            set_machine_expected_updated_at.set(proposal.updated_at);
-                            set_proposal_id.set(proposal.proposal_id);
-                        }
-                        TranslationAdminResponse::MachineOperationStatus(status) => {
-                            set_pending_generation.set(Some(status.operation_id.clone()));
-                            set_machine_operation_id.set(status.operation_id);
-                            set_machine_expected_updated_at.set(status.updated_at);
-                            set_item_id.set(status.item_id);
-                        }
-                        _ => {}
+                Callback::new(move |response| match response {
+                    TranslationAdminResponse::MachineProposal(proposal) => {
+                        set_generate_machine_key
+                            .set(core::new_idempotency_key("generate-machine-proposal"));
+                        set_pending_generation.set(None);
+                        set_item_id.set(proposal.item_id);
+                        set_machine_operation_id.set(proposal.operation_id);
+                        set_machine_expected_updated_at.set(proposal.updated_at);
+                        set_proposal_id.set(proposal.proposal_id);
                     }
+                    TranslationAdminResponse::MachineOperationStatus(status) => {
+                        set_pending_generation.set(Some(status.operation_id.clone()));
+                        set_machine_operation_id.set(status.operation_id);
+                        set_machine_expected_updated_at.set(status.updated_at);
+                        set_item_id.set(status.item_id);
+                    }
+                    _ => {}
                 }),
             );
         }
@@ -3428,9 +3470,11 @@ fn WorkflowTab(
                 set_outcome,
                 Callback::new(move |response| {
                     if core::machine_generation_is_terminal(
-                        pending_generation.get_untracked().as_deref(), &response,
+                        pending_generation.get_untracked().as_deref(),
+                        &response,
                     ) {
-                        set_generate_machine_key.set(core::new_idempotency_key("generate-machine-proposal"));
+                        set_generate_machine_key
+                            .set(core::new_idempotency_key("generate-machine-proposal"));
                         set_pending_generation.set(None);
                     }
                     if let TranslationAdminResponse::MachineOperationStatus(status) = response {
@@ -3458,9 +3502,11 @@ fn WorkflowTab(
                     set_cancel_machine_key
                         .set(core::new_idempotency_key("cancel-machine-operation"));
                     if core::machine_generation_is_terminal(
-                        pending_generation.get_untracked().as_deref(), &response,
+                        pending_generation.get_untracked().as_deref(),
+                        &response,
                     ) {
-                        set_generate_machine_key.set(core::new_idempotency_key("generate-machine-proposal"));
+                        set_generate_machine_key
+                            .set(core::new_idempotency_key("generate-machine-proposal"));
                         set_pending_generation.set(None);
                     }
                 }),
@@ -3493,9 +3539,11 @@ fn WorkflowTab(
                     set_recover_machine_key
                         .set(core::new_idempotency_key("recover-machine-operation"));
                     if core::machine_generation_is_terminal(
-                        pending_generation.get_untracked().as_deref(), &response,
+                        pending_generation.get_untracked().as_deref(),
+                        &response,
                     ) {
-                        set_generate_machine_key.set(core::new_idempotency_key("generate-machine-proposal"));
+                        set_generate_machine_key
+                            .set(core::new_idempotency_key("generate-machine-proposal"));
                         set_pending_generation.set(None);
                     }
                     if let TranslationAdminResponse::MachineProposal(proposal) = response {

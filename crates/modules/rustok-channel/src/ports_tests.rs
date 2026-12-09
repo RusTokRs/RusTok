@@ -45,6 +45,7 @@ fn fixture() -> (PortContext, SelectedChannelProvider, Uuid) {
         .with_timezone(&chrono::Utc);
     let projection = ChannelReadProjection {
         detail: crate::ChannelDetailResponse {
+            translation_resource: None,
             display_name_source: Some(crate::ChannelNameDisplaySource::Translation {
                 locale: "en".into(),
             }),

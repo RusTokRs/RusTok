@@ -74,3 +74,10 @@ See the
 [module UI implementation guide](../../../../docs/UI/module-package-implementation.md)
 and the
 [Translation implementation plan](../docs/implementation-plan.md).
+
+
+The Workflow tab admits passive links carrying `workflow_owner`,
+`workflow_kind`, and `workflow_resource` together. They prefill the identity in
+the Add resource form; they do not choose a job, select source/target locales,
+start a request, or grant access. Both admin clients handle the same route
+parameters. The owner still verifies exact locale rows for the selected job.

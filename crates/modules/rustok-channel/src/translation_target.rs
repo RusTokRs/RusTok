@@ -81,6 +81,12 @@ impl NameId {
     }
 
     fn identity(self) -> Result<TranslationResourceIdentity, PortError> {
+        if self.1.is_nil() {
+            return Err(PortError::validation(
+                "channel.translation_id_invalid",
+                "Invalid Channel copy identity",
+            ));
+        }
         Ok(TranslationResourceIdentity {
             owner_slug: OwnerSlug::new(OWNER).map_err(invalid_contract)?,
             resource_kind: ResourceKind::new(KIND).map_err(invalid_contract)?,
@@ -88,6 +94,13 @@ impl NameId {
             subresource_id: None,
         })
     }
+}
+
+pub(crate) fn name_translation_resource(
+    kind: NameKind,
+    id: Uuid,
+) -> Result<TranslationResourceIdentity, PortError> {
+    NameId(kind, id).identity()
 }
 
 /// Registers only the Channel names resource, never routing/configuration.

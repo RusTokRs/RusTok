@@ -501,6 +501,12 @@ pub(super) fn ChannelCard(
     let lifecycle_channel_rename = channel_id.clone();
     let lifecycle_slug_rename = channel_slug.clone();
     let lifecycle_locale_rename = ui_locale.clone();
+    let translation_resource = StoredValue::new(crate::core::missing_name_translation_target(
+        &edit_locale,
+        exact_name.is_some(),
+        channel.display_name_source.as_ref(),
+        channel.translation_resource.as_ref(),
+    ));
     let fallback_notice = StoredValue::new(missing_name_notice(
         ui_locale.as_deref(),
         &edit_locale,
@@ -925,6 +931,7 @@ pub(super) fn ChannelCard(
                         <Show when=move || renaming.get()>
                             <form class="flex flex-wrap items-center gap-2" on:submit=move |ev| submit_rename.run(ev)>
                                 <MissingNameNotice text=fallback_notice.get_value() />
+                                <OpenTranslationLink target=translation_resource.get_value() />
                                 <LegacyNameReview
                                     name=legacy_name.get_value()
                                     set_draft=rename_name.write_only()

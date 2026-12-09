@@ -87,6 +87,9 @@ export function TranslationAdminPage({
   const tab = parseTab(searchParams.get('tab'));
   const selectedGlossaryId = searchParams.get('glossary_id');
   const selectedMemoryEntryId = searchParams.get('memory_entry_id');
+  const workflowOwner = searchParams.get('workflow_owner');
+  const workflowKind = searchParams.get('workflow_kind');
+  const workflowResource = searchParams.get('workflow_resource');
   const context = React.useMemo(
     () => ({ graphql, expectedSessionId, tenantId, tenantSlug, graphqlUrl }),
     [graphql, expectedSessionId, tenantId, tenantSlug, graphqlUrl]
@@ -153,6 +156,35 @@ export function TranslationAdminPage({
   const [resourceKind, setResourceKind] = React.useState('asset');
   const [resourceId, setResourceId] = React.useState('');
   const [subresourceId, setSubresourceId] = React.useState('');
+  const seenWorkflowLink = React.useRef<string | null>(null);
+  React.useEffect(() => {
+    // Match the passive Rust workflow route contract. Never pick or run a job.
+    if (
+      workflowOwner === null ||
+      !workflowOwner.length ||
+      workflowOwner.length > 96 ||
+      /[^a-zA-Z0-9._-]/.test(workflowOwner) ||
+      workflowKind === null ||
+      !workflowKind.length ||
+      workflowKind.length > 96 ||
+      /[^a-zA-Z0-9._-]/.test(workflowKind) ||
+      workflowResource === null ||
+      !workflowResource.length ||
+      workflowResource.length > 191 ||
+      /[^a-zA-Z0-9._:-]/.test(workflowResource)
+    ) {
+      seenWorkflowLink.current = null;
+      return;
+    }
+    const identity = JSON.stringify([workflowOwner, workflowKind, workflowResource]);
+    if (tab !== 'workflow' || seenWorkflowLink.current === identity) return;
+    seenWorkflowLink.current = identity;
+    setOwnerSlug(workflowOwner);
+    setResourceKind(workflowKind);
+    setResourceId(workflowResource);
+    setSubresourceId('');
+    setJobId('');
+  }, [tab, workflowOwner, workflowKind, workflowResource]);
   const [limit, setLimit] = React.useState('100');
   const [pageSize, setPageSize] = React.useState('100');
   const [itemId, setItemId] = React.useState('');

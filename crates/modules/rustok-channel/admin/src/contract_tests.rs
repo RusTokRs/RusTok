@@ -82,6 +82,7 @@ fn model_dto_serde_roundtrips() {
             resolution_trace: vec![],
         }),
         channels: vec![ChannelDetail {
+            translation_resource: None,
             display_name_source: Some(crate::model::ChannelNameDisplaySource::Translation {
                 locale: "en".into(),
             }),
@@ -124,6 +125,7 @@ fn model_dto_serde_roundtrips() {
             }],
         }],
         policy_sets: vec![ChannelResolutionPolicySetDetail {
+            translation_resource: None,
             display_name_source: Some(crate::model::ChannelNameDisplaySource::Translation {
                 locale: "en".into(),
             }),

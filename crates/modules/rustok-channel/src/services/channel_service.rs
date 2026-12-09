@@ -1989,6 +1989,11 @@ impl ChannelService {
                 let name = names.remove(&policy_set_id);
                 ChannelResolutionPolicySetDetailResponse {
                     display_name_source: Some(name_display_source(name.as_ref())),
+                    translation_resource: crate::translation_target::name_translation_resource(
+                        NameKind::Policy,
+                        policy_set_id,
+                    )
+                    .ok(),
                     policy_set: to_channel_resolution_policy_set_response(
                         policy_set,
                         name.map(|name| name.value),
@@ -2319,6 +2324,11 @@ impl ChannelService {
                 let name = names.remove(&id);
                 ChannelDetailResponse {
                     display_name_source: Some(name_display_source(name.as_ref())),
+                    translation_resource: crate::translation_target::name_translation_resource(
+                        NameKind::Channel,
+                        id,
+                    )
+                    .ok(),
                     channel: to_channel_response(model, name.map(|name| name.value)),
                     targets: targets_by_channel.remove(&id).unwrap_or_default(),
                     module_bindings: modules_by_channel.remove(&id).unwrap_or_default(),

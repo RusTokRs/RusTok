@@ -462,6 +462,9 @@ pub struct ChannelResolutionPolicySetDetailResponse {
     pub rules: Vec<ChannelResolutionRuleResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name_source: Option<ChannelNameDisplaySource>,
+    /// Owner identity for the Translation workflow; absent in older payloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_resource: Option<rustok_translation_targets::TranslationResourceIdentity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -472,6 +475,9 @@ pub struct ChannelDetailResponse {
     pub oauth_apps: Vec<ChannelOauthAppResponse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name_source: Option<ChannelNameDisplaySource>,
+    /// Owner identity for the Translation workflow; absent in older payloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_resource: Option<rustok_translation_targets::TranslationResourceIdentity>,
 }
 
 #[cfg(test)]

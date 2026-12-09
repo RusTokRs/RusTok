@@ -87,6 +87,9 @@ pub struct ChannelDetail {
     pub oauth_apps: Vec<ChannelOauthAppRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name_source: Option<ChannelNameDisplaySource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_resource:
+        Option<rustok_ui_core::translation_workflow_route::TranslationWorkflowSeed>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -95,6 +98,9 @@ pub struct ChannelResolutionPolicySetDetail {
     pub rules: Vec<ChannelResolutionRuleRecord>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name_source: Option<ChannelNameDisplaySource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_resource:
+        Option<rustok_ui_core::translation_workflow_route::TranslationWorkflowSeed>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

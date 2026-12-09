@@ -142,6 +142,12 @@ non-empty draft remains bound to its original site and locale until cleared.
 Programmatic creates without the optional language assertion remain compatible.
 
 
+When an exact editable name is missing and a name from another language is
+shown, the editor can open Translation with this Channel resource already
+entered. It does not choose a job, use the displayed fallback as an exact
+source, or apply a translation. Slug-only displays and older payloads without
+provenance do not offer the shortcut.
+
 The Translation provider exposes `name` for two typed identities (channel and
 resolution policy set). Exact source and target names live in the same owner
 tables used by Channel admin. Missing exact sources, including legacy names

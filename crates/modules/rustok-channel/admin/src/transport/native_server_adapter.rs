@@ -223,6 +223,13 @@ fn map_name_display_source(
 #[cfg(feature = "ssr")]
 fn map_channel_detail(value: rustok_channel::ChannelDetailResponse) -> ChannelDetail {
     ChannelDetail {
+        translation_resource: value.translation_resource.map(|target| {
+            rustok_ui_core::translation_workflow_route::TranslationWorkflowSeed {
+                owner_slug: target.owner_slug.as_str().to_owned(),
+                resource_kind: target.resource_kind.as_str().to_owned(),
+                resource_id: target.resource_id.as_str().to_owned(),
+            }
+        }),
         display_name_source: value.display_name_source.map(map_name_display_source),
         channel: map_channel_record(value.channel),
         targets: value.targets.into_iter().map(map_target_record).collect(),
@@ -244,6 +251,13 @@ fn map_policy_set_detail(
     value: rustok_channel::ChannelResolutionPolicySetDetailResponse,
 ) -> ChannelResolutionPolicySetDetail {
     ChannelResolutionPolicySetDetail {
+        translation_resource: value.translation_resource.map(|target| {
+            rustok_ui_core::translation_workflow_route::TranslationWorkflowSeed {
+                owner_slug: target.owner_slug.as_str().to_owned(),
+                resource_kind: target.resource_kind.as_str().to_owned(),
+                resource_id: target.resource_id.as_str().to_owned(),
+            }
+        }),
         display_name_source: value.display_name_source.map(map_name_display_source),
         policy_set: map_policy_set_record(value.policy_set),
         rules: value

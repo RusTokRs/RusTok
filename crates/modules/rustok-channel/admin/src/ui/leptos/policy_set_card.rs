@@ -331,6 +331,12 @@ pub(super) fn PolicySetCard(
         });
     };
 
+    let translation_resource = StoredValue::new(crate::core::missing_name_translation_target(
+        &edit_locale,
+        exact_name.is_some(),
+        policy_set.display_name_source.as_ref(),
+        policy_set.translation_resource.as_ref(),
+    ));
     let fallback_notice = missing_name_notice(
         ui_locale.as_deref(),
         &edit_locale,
@@ -453,6 +459,7 @@ pub(super) fn PolicySetCard(
             <form class="flex flex-wrap items-end gap-2" on:submit=on_rename>
                 <span class="text-sm text-muted-foreground">{name_edit.get_value().locale}</span>
                 <MissingNameNotice text=fallback_notice />
+                <OpenTranslationLink target=translation_resource.get_value() />
                 <LegacyNameReview name=legacy_name set_draft=rename_name.write_only() disabled=busy />
                 <Input
                     aria_label=rename_label.clone()

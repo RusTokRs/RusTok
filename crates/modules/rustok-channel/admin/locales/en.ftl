@@ -182,3 +182,4 @@ channel-error-createNameContextChanged = The name language or site changed. Clea
 channel-nameFallback-translation = No name in { $locale } yet. Showing the name in { $source }.
 channel-nameFallback-slug = No name in { $locale } yet. Showing the identifier instead.
 channel-nameFallback-missing = No name in { $locale } yet. The displayed name is not a translation for this language.
+channel-name-openTranslation = Open in Translation

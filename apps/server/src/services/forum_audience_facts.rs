@@ -286,6 +286,7 @@ mod tests {
             let now = Utc::now();
             Ok(Some(ChannelReadProjection {
                 detail: ChannelDetailResponse {
+                    translation_resource: None,
                     display_name_source: Some(
                         rustok_channel::ChannelNameDisplaySource::Translation {
                             locale: "en".into(),
