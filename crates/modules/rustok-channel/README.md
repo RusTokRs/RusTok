@@ -96,6 +96,9 @@ It does not yet provide:
 - `apps/server` registers the module as a core module, starts the supervised channel-cache invalidation runtime, and exposes its terminal state through critical runtime guardrails.
 - `apps/server` resolves the active channel and exposes the thin transport surface, while the module keeps domain logic and durable generation ownership locally.
 - `rustok-cache` supplies bounded invalidation transport; Redis PubSub is an acceleration path rather than the durable source of truth.
+  A newer notification is reconciled with the owner before the listener can
+  serve cached results again. After readiness loss, recovery clears previously
+  cached decisions even if the durable generation number is unchanged.
 - `rustok-api` hosts the shared `ChannelContext` and request-level contracts.
 - `rustok-auth` remains the source of truth for OAuth applications and tokens.
 - `rustok-distribution` consumes the neutral selection marker and Channel-owned live/tombstone/identity-generation table contracts to publish generic SalesChannel Index capabilities and Product-to-SalesChannel freshness composition; Index core and server remain Channel-agnostic.

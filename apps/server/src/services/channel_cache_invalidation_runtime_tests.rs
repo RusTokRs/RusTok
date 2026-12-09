@@ -86,6 +86,42 @@ async fn publish_redis_until_readiness(
 }
 
 #[tokio::test]
+async fn dropping_runtime_releases_registry_and_channel_listener() {
+    let db = Database::connect("sqlite::memory:").await.unwrap();
+    install_generation_state(&db, 1).await;
+    let ctx = ServerRuntimeContext::new(db, RustokSettings::default());
+    let marker = std::sync::Arc::new(());
+    let weak = std::sync::Arc::downgrade(&marker);
+    ctx.shared_insert(marker);
+    let cache = ensure_cache_service(&ctx);
+
+    start_channel_cache_invalidation_listener(&ctx, cache.clone())
+        .await
+        .unwrap();
+    publish_local(&cache, 1).await;
+    drop(ctx);
+    assert!(
+        weak.upgrade().is_none(),
+        "Channel worker retained its owning runtime registry"
+    );
+
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            let outcome = cache
+                .publish_invalidation(invalidation_message(1))
+                .await
+                .expect("local cache service remains usable independently");
+            if outcome.local_subscribers == 0 {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("dropping the runtime must stop its Channel cache subscriber");
+}
+
+#[tokio::test]
 async fn independent_replicas_fail_closed_and_recover_without_redis() {
     let db = Database::connect("sqlite::memory:").await.unwrap();
     install_generation_state(&db, 1).await;

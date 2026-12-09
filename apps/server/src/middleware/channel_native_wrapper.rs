@@ -13,8 +13,8 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 mod base;
 
 pub(crate) use base::{
-    ChannelRequestLocales, artifact_channel_request, build_request_facts_for_context,
-    resolve_durable_channel_context,
+    ChannelCacheInvalidator, ChannelRequestLocales, artifact_channel_request,
+    build_request_facts_for_context, channel_cache_invalidator, resolve_durable_channel_context,
 };
 
 // Server functions share the wildcard `/api/fn/{*fn_name}` route, so the host has to classify
@@ -51,10 +51,6 @@ pub(crate) async fn invalidate_tenant_channel_cache_local(
     tenant_id: Uuid,
 ) {
     base::invalidate_tenant_channel_cache(ctx, tenant_id).await;
-}
-
-pub(crate) async fn invalidate_all_channel_cache_local(ctx: &ServerRuntimeContext) {
-    base::invalidate_all_channel_cache(ctx).await;
 }
 
 pub async fn invalidate_tenant_channel_cache(ctx: &ServerRuntimeContext, tenant_id: Uuid) {

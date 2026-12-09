@@ -14,7 +14,7 @@ use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
-use crate::middleware::channel::invalidate_all_channel_cache_local;
+use crate::middleware::channel::{ChannelCacheInvalidator, channel_cache_invalidator};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
 
@@ -219,7 +219,7 @@ impl AppliedChannelResolutionGeneration {
 
 #[derive(Clone)]
 struct ChannelCacheInvalidationListener {
-    ctx: ServerRuntimeContext,
+    invalidator: ChannelCacheInvalidator,
     db: DatabaseConnection,
     applied: AppliedChannelResolutionGeneration,
     reconcile_lock: Arc<tokio::sync::Mutex<()>>,
@@ -227,10 +227,10 @@ struct ChannelCacheInvalidationListener {
 }
 
 impl ChannelCacheInvalidationListener {
-    fn new(ctx: ServerRuntimeContext, health: Arc<ChannelCacheInvalidationHealth>) -> Self {
+    fn new(ctx: &ServerRuntimeContext, health: Arc<ChannelCacheInvalidationHealth>) -> Self {
         Self {
             db: ctx.db_clone(),
-            ctx,
+            invalidator: channel_cache_invalidator(ctx),
             applied: AppliedChannelResolutionGeneration::default(),
             reconcile_lock: Arc::new(tokio::sync::Mutex::new(())),
             health,
@@ -244,7 +244,22 @@ impl ChannelCacheInvalidationListener {
     }
 
     async fn reconcile_generation(&self) -> Result<Option<u64>> {
-        let result = self.reconcile_generation_inner().await;
+        self.reconcile_generation_at_least(None).await
+    }
+
+    async fn reconcile_generation_at_least(&self, minimum: Option<u64>) -> Result<Option<u64>> {
+        // Serialize the readiness decision with the database observation and
+        // cache fence, not just the database read. A notification from a
+        // newer generation must not pass through a ready window unchecked.
+        let _guard = self.reconcile_lock.lock().await;
+        if minimum.is_some_and(|minimum| {
+            self.applied
+                .current()
+                .is_none_or(|current| minimum > current)
+        }) {
+            self.health.mark_failed();
+        }
+        let result = self.reconcile_generation_inner(minimum).await;
         match &result {
             Ok(_) => self.health.mark_ready(),
             Err(_) => self.health.mark_failed(),
@@ -252,16 +267,23 @@ impl ChannelCacheInvalidationListener {
         result
     }
 
-    async fn reconcile_generation_inner(&self) -> Result<Option<u64>> {
-        let _guard = self.reconcile_lock.lock().await;
+    async fn reconcile_generation_inner(&self, minimum: Option<u64>) -> Result<Option<u64>> {
         let generation = self.read_generation().await?;
-        let previous = self.applied.current();
-        if previous == Some(generation) {
-            return Ok(None);
+        if let Some(minimum) = minimum
+            && generation < minimum
+        {
+            return Err(Error::Cache(format!(
+                "durable channel resolution generation {generation} trails received {minimum}"
+            )));
         }
-
-        invalidate_all_channel_cache_local(&self.ctx).await;
-        self.applied.replace(generation);
+        let previous = self.applied.current();
+        let changed = previous != Some(generation);
+        if changed || !self.health.is_ready() {
+            // Recover from uncertainty without re-admitting entries held
+            // before the failure, even when the owner generation is unchanged.
+            self.invalidator.invalidate_all().await;
+            self.applied.replace(generation);
+        }
         if let Some(previous) = previous
             && generation < previous
         {
@@ -275,19 +297,25 @@ impl ChannelCacheInvalidationListener {
                 "generation_regressed",
             );
         }
-        Ok(Some(generation))
+        Ok(changed.then_some(generation))
     }
 
     async fn handle_message(&self, message: CacheInvalidationMessage) -> Result<()> {
-        let result = self.handle_message_inner(message).await;
-        if result.is_err() {
-            self.health.mark_failed();
+        match Self::notified_generation(&message) {
+            Ok(generation) => self
+                .reconcile_generation_at_least(Some(generation))
+                .await
+                .map(|_| ()),
+            Err(error) => {
+                let _guard = self.reconcile_lock.lock().await;
+                self.health.mark_failed();
+                Err(error)
+            }
         }
-        result
     }
 
-    async fn handle_message_inner(&self, message: CacheInvalidationMessage) -> Result<()> {
-        let event = VersionedCacheInvalidation::from_message(&message)
+    fn notified_generation(message: &CacheInvalidationMessage) -> Result<u64> {
+        let event = VersionedCacheInvalidation::from_message(message)
             .map_err(|error| Error::Cache(error.to_string()))?;
         if event.channel != CHANNEL_RESOLUTION_INVALIDATION_CHANNEL {
             return Err(Error::Validation(format!(
@@ -301,16 +329,7 @@ impl ChannelCacheInvalidationListener {
                 event.key
             )));
         }
-
-        let reconciled = self.reconcile_generation().await?;
-        let durable = reconciled.or_else(|| self.applied.current()).unwrap_or(0);
-        if durable < event.generation {
-            return Err(Error::Cache(format!(
-                "durable channel resolution generation {durable} trails received {}",
-                event.generation
-            )));
-        }
-        Ok(())
+        Ok(event.generation)
     }
 }
 
@@ -589,7 +608,7 @@ pub async fn start_channel_cache_invalidation_listener(
     }
 
     let health = Arc::new(ChannelCacheInvalidationHealth::default());
-    let listener = ChannelCacheInvalidationListener::new(ctx.clone(), health.clone());
+    let listener = ChannelCacheInvalidationListener::new(ctx, health.clone());
     let initial_local = cache
         .invalidations()
         .subscribe_local_channel(CHANNEL_RESOLUTION_INVALIDATION_CHANNEL);

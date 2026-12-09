@@ -832,8 +832,18 @@ pub async fn invalidate_tenant_channel_cache(ctx: &ServerRuntimeContext, tenant_
     channel_cache(ctx).invalidate_tenant(tenant_id).await;
 }
 
-pub async fn invalidate_all_channel_cache(ctx: &ServerRuntimeContext) {
-    channel_cache(ctx).invalidate_all().await;
+/// A worker may retain the process-local cache, never its owning runtime registry.
+#[derive(Clone)]
+pub(crate) struct ChannelCacheInvalidator(Arc<ChannelResolutionCache>);
+
+impl ChannelCacheInvalidator {
+    pub(crate) async fn invalidate_all(&self) {
+        self.0.invalidate_all().await;
+    }
+}
+
+pub(crate) fn channel_cache_invalidator(ctx: &ServerRuntimeContext) -> ChannelCacheInvalidator {
+    ChannelCacheInvalidator(channel_cache(ctx))
 }
 
 #[cfg(test)]

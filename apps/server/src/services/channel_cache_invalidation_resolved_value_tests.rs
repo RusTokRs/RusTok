@@ -229,13 +229,76 @@ async fn local_listener_lag_recovers_readiness_and_remote_resolved_value() {
     wait_for_readiness(&handle, false).await;
     assert_eq!(
         request_channel_name(&app, &tenant_context).await.as_deref(),
-        Some("Before listener lag")
+        Some("After listener lag")
     );
 
     // No replacement fast-path publication is sent. Restoring the durable
     // source must let reconciliation rotate the namespace, recover readiness
     // and replace the actual value returned by the serving middleware.
     restore_generation_state(&db, generation).await;
-    wait_for_channel_name(&app, &tenant_context, "After listener lag").await;
     wait_for_readiness(&handle, true).await;
+    wait_for_channel_name(&app, &tenant_context, "After listener lag").await;
+}
+
+#[tokio::test]
+async fn recovery_at_same_generation_does_not_readmit_old_cached_channel() {
+    let db = rustok_test_utils::db::setup_test_db_with_migrations::<Migrator>().await;
+    let tenant = insert_tenant(&db).await;
+    let tenant_context = tenant_context(&tenant);
+    let channel = ChannelService::new(db.clone())
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant.id,
+            slug: "default".into(),
+            name: "Old cached name".into(),
+            settings: None,
+        })
+        .await
+        .expect("default channel should insert");
+    let known = rustok_channel::read_resolution_invalidation_generation(&db)
+        .await
+        .unwrap();
+    let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+    let cache = ensure_cache_service(&ctx);
+    start_channel_cache_invalidation_listener(&ctx, cache.clone())
+        .await
+        .unwrap();
+    let handle = ctx
+        .shared_get::<ChannelCacheInvalidationListenerHandle>()
+        .unwrap();
+    let app = channel_router(ctx);
+    assert_eq!(
+        request_channel_name(&app, &tenant_context).await.as_deref(),
+        Some("Old cached name")
+    );
+
+    rename_channel(&db, channel.id, "Current owner name").await;
+    let newer = rustok_channel::read_resolution_invalidation_generation(&db)
+        .await
+        .unwrap();
+    assert!(newer > known);
+    // Model a restored owner snapshot that returns the generation number the
+    // worker last applied. The newer notification nevertheless made those
+    // cached values uncertain, so recovery cannot trust namespace equality.
+    db.execute_unprepared(&format!(
+        "UPDATE channel_resolution_invalidation_state SET generation = {known} WHERE scope = 'resolution'"
+    )).await.unwrap();
+    cache
+        .publish_invalidation(invalidation_message(newer))
+        .await
+        .unwrap();
+    wait_for_readiness(&handle, false).await;
+    assert_eq!(
+        request_channel_name(&app, &tenant_context).await.as_deref(),
+        Some("Current owner name")
+    );
+
+    cache
+        .publish_invalidation(invalidation_message(known))
+        .await
+        .unwrap();
+    wait_for_readiness(&handle, true).await;
+    assert_eq!(
+        request_channel_name(&app, &tenant_context).await.as_deref(),
+        Some("Current owner name")
+    );
 }
