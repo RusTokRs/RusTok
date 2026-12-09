@@ -69,6 +69,17 @@ Events resolves the relay execution configuration and validates bounded
 retention separately for SQL delivery and for owner-operation receipts in
 standalone Iggy. Receipt retention remains independent of event-row retention.
 
+### Delivery runtime composition
+
+`EventRuntime` is the Events-owned runtime value. Its readiness check uses
+an explicit optional journal publisher, never the server context. Events
+constructs journal publishers and canonical journal module routes, local
+SQL relays and historical broker-only relays with their matching module
+consumer routes. The host supplies the database, admitted broker and effect
+decorators; stable route identities remain unchanged. The host still
+orchestrates preparation, shutdown fencing and publication of the runtime.
+This composition currently requires `profile-control` (both backends).
+
 ### Optional publisher composition
 
 Select `outbox-publisher` or `iggy-publisher` to compile the corresponding

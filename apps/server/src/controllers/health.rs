@@ -845,7 +845,8 @@ async fn check_event_transport(ctx: &ServerRuntimeContext) -> std::result::Resul
     let runtime = ctx
         .shared_get::<Arc<crate::services::event_transport_factory::EventRuntime>>()
         .ok_or_else(|| "Events runtime is not initialized".to_string())?;
-    runtime.check_transport_readiness(ctx).await
+    let publisher = ctx.shared_get::<rustok_events_module::iggy_module_delivery_worker::IggyJournalPublisherConfig>();
+    runtime.check_transport_readiness(publisher.as_ref()).await
 }
 
 // Lag is derived from signed database/time values, whereas configured

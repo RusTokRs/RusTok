@@ -30,8 +30,10 @@ evolves in its owning crates.
   watch and joins them before connector shutdown. Shared stop admission
   remains in `rustok-runtime`. Events also owns the retry/DLQ/retention
   policy types and resolves their execution configuration, while the host
-  retains its existing serialized configuration envelope. Source changes are
-  not runtime verification.
+  retains its existing serialized configuration envelope. Events owns the
+  runtime value, journal transport and module-route construction, and local
+  and historical broker-only relay construction. The host orchestrates
+  preparation and fenced publication. Source changes are not runtime verification.
 - Canonical schemas and validation remain in `rustok-events`. Outbox owns its
   transactional queue and Iggy owns its PostgreSQL logical journal.
 - Leptos and Next admin packages are present, while live transport parity and

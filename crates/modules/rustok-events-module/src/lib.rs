@@ -37,6 +37,10 @@ pub mod outbox_relay_worker;
 #[cfg(feature = "profile-control")]
 pub mod outbox_retention_worker;
 #[cfg(feature = "profile-control")]
+mod event_runtime;
+#[cfg(feature = "profile-control")]
+pub use event_runtime::{EventRuntime, journal_transport, journal_module_delivery, legacy_iggy_relay, local_outbox_relay};
+#[cfg(feature = "profile-control")]
 mod outbox_settings;
 #[cfg(feature = "profile-control")]
 pub use outbox_settings::{
