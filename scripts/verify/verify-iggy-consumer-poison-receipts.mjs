@@ -167,6 +167,8 @@ for (const marker of [
   "self.group",
   ".receive_delivery()",
   "PersistentContractDelivery::DecodeFailure",
+  "pub async fn publish_decode_failure_to_dlq(",
+  ".move_to_dlq(failure.to_dlq_entry(1))",
   "pub async fn acknowledge_decode_failure(",
   ".acknowledge_decode_failure(consumed)",
 ]) {
@@ -175,12 +177,13 @@ for (const marker of [
 
 for (const marker of [
   "PersistentContractDelivery::DecodeFailure(failure)",
+  "rustok_events_module::receive_delivery_until_stop(",
   "ConsumerPoisonReceiptStore::new(ctx.db_clone())",
   "ConsumerPoisonIdentity::new(",
   "poison_receipts.find(&identity).await",
   "!config.dlq_enabled && !continuing_durable_receipt",
   ".reserve_and_claim(",
-  "transport.move_to_dlq(failure.to_dlq_entry(1)).await",
+  "consumer.publish_decode_failure_to_dlq(failure).await",
   "mark_raw_poison_published(",
   ".mark_published(identity, poison_publisher_id)",
   "acknowledge_raw_poison_result(",
@@ -263,7 +266,7 @@ const disabledGate = rawFlow.indexOf(
 );
 const rawReserve = rawFlow.indexOf(".reserve_and_claim(");
 const rawPublish = rawFlow.indexOf(
-  "transport.move_to_dlq(failure.to_dlq_entry(1)).await",
+  "consumer.publish_decode_failure_to_dlq(failure).await",
 );
 const rawMarkCall = rawFlow.indexOf("mark_raw_poison_published(", rawPublish);
 forbidText(
@@ -271,6 +274,7 @@ forbidText(
   rawFlow,
   "poison_receipts.release_claim(&identity, poison_publisher_id)",
 );
+forbidText("Social Graph host raw poison flow must use its consumer transport", rawFlow, "transport.move_to_dlq(");
 requireText(
   "Social Graph DLQ ambiguous send must report reconciliation",
   rawFlow,

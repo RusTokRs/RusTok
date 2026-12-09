@@ -1,4 +1,4 @@
 mod contract;
 
 #[cfg(feature = "server")]
-mod vault;
+pub(crate) mod vault;

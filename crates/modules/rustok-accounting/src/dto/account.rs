@@ -1,3 +1,4 @@
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -89,11 +90,17 @@ pub struct AccountResponse {
     pub track_warehouse: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct TrialBalanceQuery {
     pub currency_code: Option<String>,
     pub party_id: Option<Uuid>,
+    pub contract_id: Option<Uuid>,
+    pub item_id: Option<Uuid>,
     pub warehouse_id: Option<Uuid>,
+    /// Entries posted before this inclusive bound contribute to opening balances.
+    pub from: Option<DateTime<Utc>>,
+    /// Entries posted at or after this exclusive bound are omitted.
+    pub until: Option<DateTime<Utc>>,
 }
 
 impl TrialBalanceQuery {
@@ -114,18 +121,25 @@ impl TrialBalanceQuery {
                 )));
             }
         }
-        if let Some(id) = self.party_id
-            && id.is_nil()
-        {
-            return Err(AccountingError::Validation(
-                "party_id must not be nil UUID".to_string(),
-            ));
+        for (field, id) in [
+            ("party_id", self.party_id),
+            ("contract_id", self.contract_id),
+            ("item_id", self.item_id),
+            ("warehouse_id", self.warehouse_id),
+        ] {
+            if id.is_some_and(|id| id.is_nil()) {
+                return Err(AccountingError::Validation(format!(
+                    "{field} must not be nil UUID"
+                )));
+            }
         }
-        if let Some(id) = self.warehouse_id
-            && id.is_nil()
+        if self
+            .from
+            .zip(self.until)
+            .is_some_and(|(from, until)| from >= until)
         {
             return Err(AccountingError::Validation(
-                "warehouse_id must not be nil UUID".to_string(),
+                "Trial balance from must be earlier than until".into(),
             ));
         }
         Ok(())
@@ -331,23 +345,27 @@ mod tests {
     fn test_trial_balance_query_validation() {
         let valid = TrialBalanceQuery {
             currency_code: Some("RUB".into()),
-            party_id: None,
-            warehouse_id: None,
+            ..Default::default()
         };
         assert!(valid.validate().is_ok());
 
         let empty_cur = TrialBalanceQuery {
             currency_code: Some("".into()),
-            party_id: None,
-            warehouse_id: None,
+            ..Default::default()
         };
         assert!(empty_cur.validate().is_err());
 
         let short_cur = TrialBalanceQuery {
             currency_code: Some("AB".into()),
-            party_id: None,
-            warehouse_id: None,
+            ..Default::default()
         };
         assert!(short_cur.validate().is_err());
+        let boundary = DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let empty_period = TrialBalanceQuery {
+            from: Some(boundary),
+            until: Some(boundary),
+            ..Default::default()
+        };
+        assert!(empty_period.validate().is_err());
     }
 }

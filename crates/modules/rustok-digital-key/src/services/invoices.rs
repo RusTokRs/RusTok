@@ -3,13 +3,35 @@ use sea_orm::{ConnectionTrait, DbBackend, QueryResult, TransactionTrait};
 use uuid::Uuid;
 
 use crate::{
-    dto::{Allocation, DisclosedKey, Invoice, InvoiceLine, InvoiceView, Receipt},
+    dto::{Allocation, DisclosedKey, Invoice, InvoiceLine, InvoiceView, Receipt, ReceiptStatus},
     error::DigitalKeyError,
 };
 
 use super::{Vault, crypto::Sealed, statement};
 
 impl Vault {
+    pub async fn receipt_for_external_invoice(
+        &self,
+        tenant: Uuid,
+        client: Uuid,
+        external_id: &str,
+    ) -> Result<ReceiptStatus, DigitalKeyError> {
+        let row = self
+            .db
+            .query_one_raw(statement(
+                &self.db,
+                "SELECT id, approved_at FROM digital_key_invoices
+                 WHERE tenant_id=$1 AND client_id=$2 AND invoice_id=$3",
+                [tenant.into(), client.into(), external_id.into()],
+            ))
+            .await?
+            .ok_or(DigitalKeyError::NotFound)?;
+        Ok(ReceiptStatus {
+            id: row.try_get_by("id")?,
+            issued: row.try_get_by::<Option<i64>, _>("approved_at")?.is_some(),
+        })
+    }
+
     pub async fn submit(
         &self,
         tenant: Uuid,

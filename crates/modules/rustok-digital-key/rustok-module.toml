@@ -5,8 +5,8 @@ version = "0.1.0"
 description = "Encrypted digital product keys, stock accounting, and external fulfillment intake"
 ownership = "first_party"
 trust_level = "private"
-ui_classification = "no_ui"
-recommended_admin_surfaces = []
+ui_classification = "admin_only"
+recommended_admin_surfaces = ["leptos-admin", "next-admin"]
 
 [marketplace]
 category = "commerce"
@@ -17,3 +17,16 @@ entry_type = "DigitalKeyModule"
 
 [provides.http]
 axum_router = "controllers::axum_router"
+
+[provides.admin_ui]
+leptos_crate = "rustok-digital-key-admin"
+next_package = "@rustok/digital-key-admin"
+route_segment = "digital-keys"
+nav_label = "Digital key accounting"
+nav_group = "Commerce"
+nav_permissions_any = ["accounting:read"]
+
+[provides.admin_ui.i18n]
+default_locale = "en"
+supported_locales = ["en", "ru"]
+leptos_locales_path = "admin/locales"

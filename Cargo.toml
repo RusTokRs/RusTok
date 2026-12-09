@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "apps/server",
     "apps/admin",
+    "apps/digiseller",
     "apps/storefront",
     "crates/libs/*",
     "crates/ui/*",
@@ -22,6 +23,7 @@ members = [
     "crates/modules/*",
     "crates/modules/flex/ports",
     "crates/modules/rustok-forms/admin",
+    "crates/modules/rustok-digital-key/admin",
     "crates/modules/rustok-seo/admin",
     "crates/modules/rustok-seo/storefront",
     "crates/modules/rustok-seo/panel",
@@ -338,6 +340,8 @@ wit-bindgen = "0.63.0"
 oci-distribution = "0.11.0"
 once_cell = "1.21"
 hex = "0.4"
+html-escape = "0.2.15"
+subtle = "2.6.1"
 iggy = "0.12.0"
 pgwire-replication = "0.5.0"
 reqwest = { version = "0.13", features = ["json", "query", "form"] }

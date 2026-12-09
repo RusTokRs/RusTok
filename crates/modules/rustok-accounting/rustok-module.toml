@@ -16,3 +16,6 @@ entry_type = "AccountingModule"
 
 [provides.http]
 axum_router = "controllers::axum_router"
+
+[provides.graphql]
+query = "graphql::AccountingQuery"

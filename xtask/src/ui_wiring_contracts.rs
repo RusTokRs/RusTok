@@ -12,14 +12,18 @@ pub(crate) fn validate_host_ui_crate_wiring(
         .get("dependencies")
         .and_then(TomlValue::as_table)
         .with_context(|| format!("{} is missing [dependencies]", host_manifest_path.display()))?;
-    if !host_dependencies.contains_key(crate_name) {
-        anyhow::bail!(
+    let dependency = host_dependencies.get(crate_name).with_context(|| {
+        format!(
             "Module '{slug}' declares UI crate '{}', but {} is missing dependency '{}'",
             crate_name,
             host_manifest_path.display(),
             crate_name
-        );
-    }
+        )
+    })?;
+    let optional = dependency
+        .get("optional")
+        .and_then(TomlValue::as_bool)
+        .unwrap_or(false);
 
     let ui_crate_manifest_path =
         resolve_host_ui_crate_manifest_path(host_manifest_path, crate_name)?;
@@ -50,6 +54,19 @@ pub(crate) fn validate_host_ui_crate_wiring(
         .and_then(TomlValue::as_table)
         .cloned()
         .unwrap_or_default();
+    let selection_feature = format!("ui-{}", slug.replace('_', "-"));
+    let dependency_selector = format!("dep:{crate_name}");
+    let weak_propagation = optional
+        && host_features
+            .get(&selection_feature)
+            .and_then(TomlValue::as_array)
+            .is_some_and(|edges| {
+                edges.iter().any(|edge| {
+                    edge.as_str()
+                        .map(str::trim)
+                        .is_some_and(|value| value == dependency_selector || value == crate_name)
+                })
+            });
 
     for feature_name in propagated_features {
         if !ui_features.contains_key(*feature_name) {
@@ -69,10 +86,14 @@ pub(crate) fn validate_host_ui_crate_wiring(
         };
 
         let expected_entry = format!("{crate_name}/{feature_name}");
+        let optional_entry = format!("{crate_name}?/{feature_name}");
         let has_entry = host_feature_entries.iter().any(|entry| {
             entry
                 .as_str()
-                .map(|value| value.trim() == expected_entry)
+                .map(str::trim)
+                .map(|value| {
+                    value == expected_entry || (weak_propagation && value == optional_entry)
+                })
                 .unwrap_or(false)
         });
         if !has_entry {

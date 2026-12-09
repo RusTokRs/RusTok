@@ -63,6 +63,11 @@ mod mcp;
 mod migration_preflight;
 pub mod migrations;
 mod native_candidate_admission;
+mod native_candidate_lease;
+pub use native_candidate_lease::{
+    NativeCandidateLease, NativeCandidateLeaseAuthorizer, NativeCandidateLeaseError,
+    NativeCandidateLeaseRequest, NativeCandidateLeaseService, NativeCandidateWork,
+};
 pub use native_candidate_admission::{
     NativeCandidateBuildAdmission, NativeCandidateBuildAdmissionAuthorizer,
     NativeCandidateBuildAdmissionCommand, NativeCandidateBuildAdmissionError,

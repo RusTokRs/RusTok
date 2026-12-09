@@ -7,7 +7,16 @@ with an exact cost basis. Magento submits invoice metadata and receives an
 opaque receipt. During delivery it fetches only keys assigned to its own
 invoice and holds them in memory to send the buyer email.
 
+The [Accounting workspace](./docs/README.md#accounting-workspace) opens
+posted Digital Keys movements and edits their configurable document fields.
+
 - [Operator setup and API examples](./docs/README.md)
 - [Backend contract](./CRATE_API.md)
 - [Delivery and verification status](./docs/implementation-plan.md)
 - [Custody decision](../../../DECISIONS/2026-12-09-digital-key-custody.md)
+
+## Known limitations
+
+The workspace edits shared text, integer and yes/no fields. Posting stock
+movements and importing keys use the operator API. The embedded native
+Commerce fulfilment flow remains in the implementation plan.

@@ -13,7 +13,7 @@ use crate::core::{
     rbac_role_grid_columns, role_permissions_for_edit,
 };
 use crate::i18n::t;
-use crate::model::{RbacRoleInfo, RbacRoleTarget};
+use crate::model::{RbacRoleDeletion, RbacRoleInfo};
 use crate::transport;
 
 fn loaded_resource<S, Fut, T>(
@@ -199,7 +199,7 @@ fn RbacRolesGridSection(
     let (slug, set_slug) = signal(String::new());
     let (description, set_description) = signal(String::new());
     let (permissions_text, set_permissions_text) = signal(String::new());
-    let (pending_delete, set_pending_delete) = signal(None::<RbacRoleTarget>);
+    let (pending_delete, set_pending_delete) = signal(None::<RbacRoleDeletion>);
     let (saving, set_saving) = signal(false);
     let (error, set_error) = signal(None::<String>);
 
@@ -266,7 +266,7 @@ fn RbacRolesGridSection(
         set_editor_open.set(true);
     });
 
-    let request_delete = Callback::new(move |target: RbacRoleTarget| {
+    let request_delete = Callback::new(move |target: RbacRoleDeletion| {
         if saving.get_untracked() {
             return;
         }
@@ -397,7 +397,7 @@ fn RbacRolesGridSection(
             set_saving.set(false);
             match result {
                 Ok(()) => {
-                    roles.update(|items| items.retain(|role| role.id.as_deref() != Some(target.role_id.as_str())));
+                    roles.update(|items| items.retain(|role| role.id.as_deref() != Some(target.target.role_id.as_str())));
                     set_pending_delete.set(None);
                     set_error.set(None);
                     on_mutated.run(());
@@ -466,12 +466,7 @@ fn RbacRolesGridSection(
             "actions" => {
                 let role_for_edit = item.clone();
                 let missing_role_id = item.id.is_none();
-                let delete_target = item.id.filter(|_| item.slug != "super_admin").map(|role_id| {
-                    RbacRoleTarget {
-                        slug: item.slug,
-                        role_id,
-                    }
-                });
+                let delete_target = RbacRoleDeletion::from_role(item);
                 let edit_callback = open_edit;
                 let delete_callback = request_delete;
                 view! {
@@ -632,7 +627,7 @@ fn RbacRolesGridSection(
                 <div class="rounded-xl border border-destructive/30 bg-destructive/5 p-4 space-y-3" role="alertdialog" aria-live="assertive">
                     <p class="text-sm font-medium text-card-foreground">
                         {move || pending_delete.get().map(|target| {
-                            let slug = target.slug;
+                            let slug = target.target.slug;
                             if is_ru { format!("Удалить роль «{slug}»?") } else { format!("Delete role “{slug}”?") }
                         }).unwrap_or_default()}
                     </p>

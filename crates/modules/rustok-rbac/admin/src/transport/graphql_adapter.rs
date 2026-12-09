@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::{
-    RbacAdminBootstrap, RbacModulePermissionGroup, RbacRoleInfo, RbacRoleTarget, RbacRoleUpdate,
+    RbacAdminBootstrap, RbacModulePermissionGroup, RbacRoleDeletion, RbacRoleInfo, RbacRoleUpdate,
 };
 
 use super::documents::{
@@ -223,7 +223,7 @@ pub async fn delete_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    target: RbacRoleTarget,
+    target: RbacRoleDeletion,
 ) -> Result<(), String> {
     let response: DeleteRoleData = execute_graphql(
         DELETE_ROLE_MUTATION,
@@ -233,7 +233,7 @@ pub async fn delete_role(
         locale,
     )
     .await?;
-    response.confirm(&target)
+    response.confirm(&target.target)
 }
 
 #[cfg(test)]

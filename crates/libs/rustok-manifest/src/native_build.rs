@@ -171,6 +171,8 @@ pub fn leptos_features(
         // merely because the frontend edge is now optional.
         .chain((surface == LeptosSurface::Admin && installed("ai"))
             .then(|| "ui-ai".to_owned()))
+        .chain((surface == LeptosSurface::Admin && installed("digital_key"))
+            .then(|| "ui-digital-key".to_owned()))
         .collect()
 }
 
@@ -316,6 +318,19 @@ loop = ["checkout"]
         assert_eq!(
             leptos_features(LeptosSurface::Storefront, "ssr", |_| false),
             ["ssr"],
+        );
+    }
+
+    #[test]
+    fn digital_keys_workspace_follows_admin_module_selection() {
+        let installed = |slug: &str| slug == "digital_key";
+        assert_eq!(
+            leptos_features(LeptosSurface::Admin, "hydrate", installed),
+            ["hydrate", "ui-digital-key"],
+        );
+        assert_eq!(
+            leptos_features(LeptosSurface::Storefront, "hydrate", installed),
+            ["hydrate"],
         );
     }
 }

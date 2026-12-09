@@ -1,0 +1,13 @@
+use rustok_ui_i18n::UiMessages;
+
+static MESSAGES: UiMessages = UiMessages::new(
+    "en",
+    &[
+        ("en", include_str!("../locales/en.ftl")),
+        ("ru", include_str!("../locales/ru.ftl")),
+    ],
+);
+
+pub fn t(locale: &str, key: &str, fallback: &str) -> String {
+    MESSAGES.t_for_locale(Some(locale), key, fallback)
+}

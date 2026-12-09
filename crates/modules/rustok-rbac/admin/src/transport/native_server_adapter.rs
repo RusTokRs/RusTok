@@ -2,7 +2,7 @@ use leptos::prelude::*;
 
 #[cfg(feature = "ssr")]
 use crate::model::RbacModulePermissionGroup;
-use crate::model::{RbacAdminBootstrap, RbacRoleInfo, RbacRoleTarget, RbacRoleUpdate};
+use crate::model::{RbacAdminBootstrap, RbacRoleDeletion, RbacRoleInfo, RbacRoleUpdate};
 
 #[cfg(feature = "ssr")]
 const RBAC_ADMIN_BOUNDARY: &str = "rbac_admin_native_transport";
@@ -390,7 +390,7 @@ pub async fn update_role_native(update: RbacRoleUpdate) -> Result<RbacRoleInfo, 
 }
 
 #[server(prefix = "/api/fn", endpoint = "rbac/delete-role")]
-pub async fn delete_role_native(target: RbacRoleTarget) -> Result<(), ServerFnError> {
+pub async fn delete_role_native(target: RbacRoleDeletion) -> Result<(), ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use super::documents::{DELETE_ROLE_MUTATION, DeleteRoleData};
@@ -398,7 +398,7 @@ pub async fn delete_role_native(target: RbacRoleTarget) -> Result<(), ServerFnEr
         let variables = serde_json::to_value(&target).map_err(ServerFnError::new)?;
         let data = execute_owner_mutation(DELETE_ROLE_MUTATION, variables).await?;
         let receipt: DeleteRoleData = serde_json::from_value(data).map_err(ServerFnError::new)?;
-        receipt.confirm(&target).map_err(ServerFnError::new)
+        receipt.confirm(&target.target).map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {

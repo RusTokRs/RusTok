@@ -2129,6 +2129,39 @@ fn validate_module_host_ui_contract_rejects_missing_admin_feature_wiring() {
             .contains("feature 'hydrate' is missing 'rustok-demo-admin/hydrate'")
     );
 
+    let optional_ui = r#"
+            [features]
+            hydrate = ["rustok-demo-admin?/hydrate"]
+            ssr = ["rustok-demo-admin?/ssr"]
+            ui-demo = ["dep:rustok-demo-admin"]
+
+            [dependencies]
+            rustok-demo-admin = { path = "../../crates/modules/rustok-demo/admin", optional = true }
+        "#;
+    std::fs::write(
+        admin_dir.join("Cargo.toml"),
+        optional_ui.replace("ui-demo = [\"dep:rustok-demo-admin\"]", ""),
+    )
+    .expect("temporary admin Cargo.toml should be writable");
+    validate_module_host_ui_contract(
+        &manifest_path,
+        "demo",
+        &spec,
+        Some("rustok-demo-admin"),
+        None,
+    )
+    .expect_err("weak propagation alone cannot select an optional UI crate");
+    std::fs::write(admin_dir.join("Cargo.toml"), optional_ui)
+        .expect("temporary admin Cargo.toml should be writable");
+    validate_module_host_ui_contract(
+        &manifest_path,
+        "demo",
+        &spec,
+        Some("rustok-demo-admin"),
+        None,
+    )
+    .expect("an optional UI crate should propagate features when selected");
+
     let _ = std::fs::remove_file(admin_dir.join("Cargo.toml"));
     let _ = std::fs::remove_file(ui_crate_dir.join("Cargo.toml"));
     let _ = std::fs::remove_file(&manifest_path);

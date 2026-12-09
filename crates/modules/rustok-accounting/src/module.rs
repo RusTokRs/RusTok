@@ -77,7 +77,18 @@ mod tests {
                 .permissions()
                 .contains(&Permission::ACCOUNTING_MANAGE)
         );
-        assert_eq!(module.migrations().len(), 2);
+        assert_eq!(
+            module
+                .migrations()
+                .iter()
+                .map(|migration| migration.name())
+                .collect::<Vec<_>>(),
+            [
+                "m20261209_000010_create_accounting_journal",
+                "m20261209_000011_create_accounting_document_fields",
+                "m20261209_000012_index_accounting_journal",
+            ],
+        );
 
         let cloned = module;
         assert_eq!(module, cloned);

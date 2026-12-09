@@ -228,15 +228,11 @@ fn resolve_with_locale_candidates(
     localized_by_locale: Option<&BTreeMap<String, Map<String, Value>>>,
     candidates: &[String],
 ) -> Option<Value> {
-    let (mut shared_values, legacy_localized) =
-        split_existing_metadata(shared_metadata, localized_keys);
-    if let Some(localized) =
-        localized_by_locale.and_then(|rows| resolve_localized_values(rows, candidates, localized_keys))
+    let (mut shared_values, _) = split_by_locale(object_map(Some(shared_metadata)), localized_keys);
+    if let Some(localized) = localized_by_locale
+        .and_then(|rows| resolve_localized_values(rows, candidates, localized_keys))
     {
         shared_values.extend(localized);
-    }
-    for (key, value) in legacy_localized {
-        shared_values.entry(key).or_insert(value);
     }
     (!shared_values.is_empty()).then_some(Value::Object(shared_values))
 }
@@ -248,9 +244,8 @@ fn resolve_localized_values(
 ) -> Option<Map<String, Value>> {
     // Historical rows can outlive schema changes. Only active localized
     // definitions may participate in locale selection or override metadata.
-    let eligible = |values: &Map<String, Value>| {
-        values.keys().any(|key| localized_keys.contains(key))
-    };
+    let eligible =
+        |values: &Map<String, Value>| values.keys().any(|key| localized_keys.contains(key));
     let selected = candidates
         .iter()
         .find_map(|candidate| {
@@ -291,19 +286,22 @@ fn prepare_write(
         .partition(|definition| !definition.is_localized);
 
     let payload_map = object_map(payload.as_ref());
-    let (shared_patch, localized_patch) = split_patch(&payload_map, &localized_keys);
+    let (shared_patch, localized_patch) = split_by_locale(payload_map, &localized_keys);
     let (mut shared_values, legacy_localized) =
-        split_existing_metadata(&existing_metadata, &localized_keys);
+        split_by_locale(object_map(Some(&existing_metadata)), &localized_keys);
     let mut localized_values = object_map(Some(&existing_localized));
 
+    // A definition can change storage scope. Keep its previous value when
+    // writing the exact locale, giving the existing target value precedence.
+    for (key, value) in &localized_values {
+        if !localized_keys.contains(key) {
+            shared_values
+                .entry(key.clone())
+                .or_insert_with(|| value.clone());
+        }
+    }
     for (key, value) in legacy_localized {
         localized_values.entry(key).or_insert(value);
-    }
-
-    for (key, value) in object_map(Some(&existing_localized)) {
-        if !localized_keys.contains(&key) {
-            shared_values.entry(key).or_insert(value);
-        }
     }
 
     merge_patch(&mut shared_values, shared_patch);
@@ -349,36 +347,18 @@ fn split_definitions(schema: &CustomFieldsSchema) -> (Vec<FieldDefinition>, Hash
     (definitions, localized_keys)
 }
 
-fn split_existing_metadata(
-    metadata: &Value,
-    localized_keys: &HashSet<String>,
-) -> (Map<String, Value>, Map<String, Value>) {
-    let mut shared = Map::new();
-    let mut localized = Map::new();
-
-    for (key, value) in object_map(Some(metadata)) {
-        if localized_keys.contains(&key) {
-            localized.insert(key, value);
-        } else {
-            shared.insert(key, value);
-        }
-    }
-
-    (shared, localized)
-}
-
-fn split_patch(
-    payload: &Map<String, Value>,
+fn split_by_locale(
+    payload: Map<String, Value>,
     localized_keys: &HashSet<String>,
 ) -> (Map<String, Value>, Map<String, Value>) {
     let mut shared = Map::new();
     let mut localized = Map::new();
 
     for (key, value) in payload {
-        if localized_keys.contains(key) {
-            localized.insert(key.clone(), value.clone());
+        if localized_keys.contains(&key) {
+            localized.insert(key, value);
         } else {
-            shared.insert(key.clone(), value.clone());
+            shared.insert(key, value);
         }
     }
 
@@ -487,16 +467,18 @@ mod tests {
     }
 
     #[test]
-    fn split_existing_metadata_separates_legacy_localized_keys() {
+    fn reads_do_not_project_values_from_another_storage_scope() {
         let schema =
             CustomFieldsSchema::new(vec![definition("nickname", false), definition("bio", true)]);
-        let (_, localized_keys) = super::split_definitions(&schema);
-        let (shared, localized) = split_existing_metadata(
-            &json!({"nickname": "neo", "bio": "ru copy"}),
-            &localized_keys,
+        let metadata = json!({"bio": "old inline copy", "source": "order"});
+        let stored = BTreeMap::from([(
+            "de".to_owned(),
+            Map::from_iter([("nickname".to_owned(), json!("old locale copy"))]),
+        )]);
+        assert_eq!(
+            resolve_attached_payload_from_values(&schema, &metadata, &stored, "de", "en")
+                .expect("resolve"),
+            Some(json!({"source": "order"}))
         );
-
-        assert_eq!(shared.get("nickname"), Some(&json!("neo")));
-        assert_eq!(localized.get("bio"), Some(&json!("ru copy")));
     }
 }

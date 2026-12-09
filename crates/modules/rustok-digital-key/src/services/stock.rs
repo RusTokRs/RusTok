@@ -1,10 +1,12 @@
+use std::collections::BTreeSet;
+
 use chrono::Utc;
 use rustok_secrets::ExposeSecret;
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use uuid::Uuid;
 
 use crate::{
-    dto::{ImportQuery, Receipt, StockQuery, StockRow, label},
+    dto::{ImportQuery, PoolReportQuery, PoolReportRow, Receipt, StockQuery, StockRow, label},
     error::DigitalKeyError,
 };
 
@@ -145,6 +147,75 @@ impl Vault {
             balances.insert(row.try_get_by("pool")?, row.try_get_by("available")?);
         }
         Ok(balances)
+    }
+
+    pub async fn pool_report(
+        &self,
+        tenant: Uuid,
+        client: Uuid,
+        store: &str,
+        pools: &BTreeSet<String>,
+        period: PoolReportQuery,
+    ) -> Result<Vec<PoolReportRow>, DigitalKeyError> {
+        let from = period.from_ms.unwrap_or(i64::MIN);
+        let until = period.until_ms.unwrap_or(i64::MAX);
+        if from >= until {
+            return Err(DigitalKeyError::Invalid("invalid report period"));
+        }
+        let inputs = (6..6 + pools.len())
+            .map(|index| format!("(CAST(${index} AS TEXT))"))
+            .collect::<Vec<_>>()
+            .join(",");
+        self.db
+            .query_all_raw(statement(
+                &self.db,
+                &format!(
+                    "WITH pools(pool) AS (VALUES {inputs}),
+                     receipts AS (
+                         SELECT b.pool, SUM(b.quantity) AS received, MAX(b.received_at) AS latest_receipt
+                         FROM digital_key_batches b JOIN pools p ON p.pool=b.pool
+                         WHERE b.tenant_id=$1 AND b.received_at >= $2 AND b.received_at < $3
+                         GROUP BY b.pool
+                     ),
+                     free AS (
+                         SELECT u.pool, COUNT(*) AS available
+                         FROM digital_key_units u JOIN pools p ON p.pool=u.pool
+                         WHERE u.tenant_id=$1 AND u.invoice_id IS NULL
+                         GROUP BY u.pool
+                     ),
+                     sales AS (
+                         SELECT u.pool, COUNT(*) AS sold, MAX(u.issued_at) AS latest_sale
+                         FROM digital_key_invoices i
+                         JOIN digital_key_units u ON u.tenant_id=i.tenant_id AND u.invoice_id=i.id
+                         JOIN pools p ON p.pool=u.pool
+                         WHERE i.tenant_id=$1 AND i.client_id=$4 AND i.store_id=$5
+                           AND u.issued_at >= $2 AND u.issued_at < $3
+                         GROUP BY u.pool
+                     )
+                     SELECT p.pool, COALESCE(r.received,0) AS received, COALESCE(f.available,0) AS available,
+                            COALESCE(s.sold,0) AS sold, r.latest_receipt, s.latest_sale
+                     FROM pools p LEFT JOIN receipts r ON r.pool=p.pool
+                     LEFT JOIN free f ON f.pool=p.pool LEFT JOIN sales s ON s.pool=p.pool
+                     ORDER BY p.pool"
+                ),
+                [tenant.into(), from.into(), until.into(), client.into(), store.into()]
+                    .into_iter()
+                    .chain(pools.iter().cloned().map(Into::into)),
+            ))
+            .await?
+            .into_iter()
+            .map(|row| {
+                let receipt: Option<i64> = row.try_get_by("latest_receipt")?;
+                let sale: Option<i64> = row.try_get_by("latest_sale")?;
+                Ok(PoolReportRow {
+                    pool: row.try_get_by("pool")?,
+                    received: row.try_get_by("received")?,
+                    sold: row.try_get_by("sold")?,
+                    available: row.try_get_by("available")?,
+                    updated_at_ms: receipt.max(sale),
+                })
+            })
+            .collect()
     }
 
     pub async fn stock(

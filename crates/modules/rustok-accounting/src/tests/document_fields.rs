@@ -171,6 +171,26 @@ async fn annotation_lifecycle(db: DatabaseConnection) {
             .unwrap(),
         Some(json!({"document_note": "Verified", "project_number": 12}))
     );
+    let tx = db.begin().await.unwrap();
+    let edited = document
+        .update_fields(
+            &tx,
+            actor,
+            schema(),
+            "fr",
+            Some(json!({"project_number": 42})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(edited, Some(json!({"project_number": 42})));
+    tx.commit().await.unwrap();
+    assert_eq!(
+        document
+            .read_fields(&db, &schema(), "fr", "en")
+            .await
+            .unwrap(),
+        Some(json!({"document_note": "Verified", "project_number": 42}))
+    );
 
     let tx = db.begin().await.unwrap();
     assert!(matches!(

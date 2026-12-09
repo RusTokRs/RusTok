@@ -95,8 +95,11 @@ pub(super) fn role_update_variables(update: &crate::model::RbacRoleUpdate) -> se
 }
 
 pub(super) const DELETE_ROLE_MUTATION: &str = r#"
-mutation RbacAdminDeleteRole($slug: String!, $roleId: UUID!) {
-  deleteRole(slug: $slug, roleId: $roleId) {
+mutation RbacAdminDeleteRole(
+  $slug: String!, $roleId: UUID!, $expectedGrantSnapshot: String!, $expectedMetadataSnapshot: String!
+) {
+  deleteRole(slug: $slug, roleId: $roleId,
+    expectedGrantSnapshot: $expectedGrantSnapshot, expectedMetadataSnapshot: $expectedMetadataSnapshot) {
     success
     roleId
     slug
@@ -133,7 +136,7 @@ impl DeleteRoleData {
 mod tests {
     use super::{DeleteRoleData, role_update_variables};
     use crate::core::build_role_update;
-    use crate::model::{RbacRoleInfo, RbacRoleTarget, RbacRoleUpdate};
+    use crate::model::{RbacRoleDeletion, RbacRoleInfo, RbacRoleTarget, RbacRoleUpdate};
     use serde_json::json;
 
     #[test]
@@ -186,6 +189,35 @@ mod tests {
             assert_eq!(role_update_variables(&command), json!({"input": expected}));
             assert_eq!(role_update_variables(&native), json!({"input": expected}));
         }
+    }
+
+    #[test]
+    fn deletion_command_serializes_the_confirmed_role_snapshots_for_both_transports() {
+        let role = RbacRoleInfo {
+            id: Some("11111111-1111-4111-8111-111111111111".to_string()),
+            grant_snapshot: "opened-grants".to_string(),
+            metadata_snapshot: "opened-metadata".to_string(),
+            slug: "editor".to_string(),
+            display_name: "Editor".to_string(),
+            description: None,
+            is_system: false,
+            permissions: Vec::new(),
+            inactive_permissions: Vec::new(),
+        };
+        let confirmation = RbacRoleDeletion::from_role(role).expect("persisted editable role");
+        let wire = serde_json::to_value(&confirmation).expect("serialize confirmed role");
+        assert_eq!(
+            wire,
+            json!({
+                "roleId": "11111111-1111-4111-8111-111111111111",
+                "slug": "editor",
+                "expectedGrantSnapshot": "opened-grants",
+                "expectedMetadataSnapshot": "opened-metadata",
+            })
+        );
+        let native: RbacRoleDeletion =
+            serde_json::from_value(wire.clone()).expect("native command");
+        assert_eq!(serde_json::to_value(native).unwrap(), wire);
     }
 
     #[test]

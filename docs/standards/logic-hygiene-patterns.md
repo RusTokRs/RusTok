@@ -479,6 +479,7 @@ without evidence of a failure is recorded separately below.
 | `P-AUTH-SHARED-TENANT-ADMISSION-FENCE` | Bootstrap identity persistence had its own active-tenant lock while lifecycle, invite and admin writes used a separate auth fence. Keep one auth-owner `lock_active_auth_tenant` implementation and require every bootstrap/identity writer to reuse it after preflight and before persisted writes. Detect with `rg -n 'lock_active_auth_tenant|lock_active_tenant_on' crates/modules/rustok-auth/src apps/server/src/services`. Category: tenant admission; dimensions: source-of-truth and concurrency. Regression sources authored, unrun. | [Auth fence](../../crates/modules/rustok-auth/src/tenant_admission.rs), [Bootstrap writer](../../crates/modules/rustok-auth/src/bootstrap.rs), [Server lifecycle](../../apps/server/src/services/auth_lifecycle.rs) |
 | `P-AUTH-ADMIN-CUSTOM-BASELINE-LOCK` | Admin custom provisioning created a temporary Customer and validated delegation after user insertion using only request authority. For a new account validate both request and persisted active-actor grants under actor/module/ordered role fences, then directly assign the locked final role using shared account creation. Preserve existing-user continuity checks separately. Detect with `rg -n 'create_user_with_custom_role_in_tx|validate_custom_role_grant_on' apps/server/src/services/auth_admin_mutation_provider`. Category: authority and concurrency; dimensions: admission and state transitions. Source regression authored, unrun. | [Admin user provider](../../apps/server/src/services/auth_admin_mutation_provider/user_admin.rs) |
 | `P-AUTH-INVITE-CUSTOM-BASELINE-LOCK` | Custom-role acceptance first assigned Customer and then replaced it, introducing an unrelated role lock/bootstrap and artificial membership history. Reuse canonical validated user insertion and the RBAC persisted-role writer to assign only the already-authorized locked target within the receipt transaction. Detect with `rg -n 'create_user_with_custom_role_in_tx|replace_persisted_user_role_by_slug_on' apps/server/src/services`. Category: recovery concurrency; dimensions: lock footprint and state transitions. Source regression authored, unrun. | [Account creation](../../apps/server/src/services/auth_lifecycle.rs), [Invite acceptance](../../apps/server/src/services/auth_invite.rs) |
+| `P-RBAC-ARTIFACT-PARENT-DELETE-RESTRICT` | Role deletion cleared grants and their operation receipts before the database could enforce RESTRICT; the PostgreSQL cascade fence referenced retired grant columns. Check live grant and receipt dependencies under the exact tenant-role lock before static cleanup, do not delete dependencies from the role command, and order database grant fences by canonical artifact permission ID. Detect with `rg -n 'DELETE FROM rbac_artifact_role_permission\|ORDER BY .*installation_id.*FOR UPDATE NOWAIT' crates/modules/rustok-rbac/src`. Category: persistence and authorization; dimensions: owner boundaries and side-effect completeness. | [Role owner](../../crates/modules/rustok-rbac/src/graphql/mutation.rs), [Cascade fence](../../crates/modules/rustok-rbac/src/m20261203_000006_fence_rbac_tenant_parent_cascades.rs) |
 | `P-RBAC-STATIC-PARENT-CASCADE-NOWAIT` | A static parent DELETE could wait on membership/grant rows before their revision trigger. Fence surviving revision owners and exact relation children NOWAIT before the native cascade, fail closed on partial visibility and keep deferred watermark coupling. Category: concurrency; dimensions: lock order and atomicity. Source regression unrun. | [Migration](../../crates/modules/rustok-rbac/src/m20261128_000004_fence_rbac_static_parent_cascades.rs) |
 | `P-RBAC-REVISION-TABLE-UPGRADE` | A BEFORE relation guard reserved ROW SHARE NOWAIT but its AFTER revision UPDATE implicitly upgraded to ROW EXCLUSIVE and could wait on a SHARE holder while owning the child row. Reserve the strongest downstream table mode NOWAIT on the revision owner; keep read-only FK parent modes weaker and retry the whole transaction on 55P03. Detect with `rg -n 'rbac_fence_(membership|grant)_parents|ROW EXCLUSIVE MODE NOWAIT' crates/modules/rustok-rbac/src`. Category: concurrency; dimensions: lock order and atomicity. PostgreSQL source regression unrun. | [Migration](../../crates/modules/rustok-rbac/src/m20261201_000216_fence_static_revision_write_modes.rs) |
 | `P-REGISTRY-WITNESS-EFFECT` | A release trigger could commit a state change even when its required fence or revision write was suppressed. Check the actual INSERT/UPDATE effect, exact returned successor on PostgreSQL, row count/existence on SQLite, and complete owner visibility before accepting the mutation. Do not repair missing continuity by reseeding. Category: authority continuity; dimensions: atomicity, fail-closed storage. Source regressions unrun. | [Migration](../../crates/modules/rustok-modules/src/migrations/m20261201_000218_require_registry_witness_effect.rs) |
@@ -1168,6 +1169,39 @@ See the [static lifecycle projection](../../crates/modules/rustok-modules/src/li
   and reject a nil tenant UUID as an invalid selective-invalidation key.
 - **Verification:** Unit source tests cover gap, changed/unchanged
   reconciliation, unrelated tenant policies and malformed keys; unrun.
+
+### P-OPTIONAL-UI-FEATURE-PROPAGATION — Preserve optional module selection
+
+- **Category:** Build composition. **Logic dimensions:** Preconditions and branch completeness.
+- **Failure mode:** The host wiring checker required a strong dependency feature
+  for Digital Keys even though the UI crate was selected by a dedicated optional
+  feature. The same optional pattern is used by Forms and AI. Adding a strong
+  edge to each host profile activates the UI crate in builds that omit it.
+- **Owner contract:** Keep UI selection explicit. Validate and accept Cargo's
+  weak propagation for optional dependencies.
+
+```toml
+[features]
+ui-example = ["dep:example-admin"]
+hydrate = ["example-admin?/hydrate"]
+```
+
+Find these declarations with `rg -n '\?/hydrate|\?/ssr' apps/admin/Cargo.toml`.
+
+### P-FLEX-LOCALE-STORAGE-SCOPE — Keep authoring in the exact storage scope
+
+- **Category:** Localized owner data. **Logic dimensions:** Preconditions, state transitions and side effects.
+- **Failure mode:** The shared Flex resolver displayed historical inline metadata as localized copy. The Accounting mutation also applied display fallback to its response after writing an empty target locale. A caller could receive one locale's value while editing another.
+- **Owner contract:** Resolve display fallback from eligible persisted locale rows. Base authoring and its response on the exact locale. A write that reconciles a field's previous storage scope preserves the already-authored target value and applies the explicit patch last.
+
+```rust
+let localized = values.localized.get(&locale).cloned().unwrap_or_default();
+let prepared = prepare_attached_values_update_from_values(
+    schema, &locale, &Value::Object(values.shared), Value::Object(localized), payload,
+)?;
+```
+
+Find scope crossings with `rg -n 'prepare_attached_values_update_from_values|resolve_attached_payload_from_values' crates`. Check the merge input and mutation readback separately from the display query.
 
 ### P-LOCALE-GENERATION-TRANSITION-RACE — serialize effects with checkpoints
 

@@ -593,6 +593,20 @@ impl SocialGraphIndexConsumer {
         Ok(())
     }
 
+    /// Publishes the exact undecodable broker bytes using the consumer's own
+    /// admitted transport. The caller must durably claim the neutral poison
+    /// receipt first and persist publication before acknowledging the source.
+    /// This operation never acknowledges or releases the source cursor.
+    pub async fn publish_decode_failure_to_dlq(
+        &self,
+        failure: &ConsumedContractDecodeFailure,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        self.transport
+            .move_to_dlq(failure.to_dlq_entry(1))
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))
+    }
+
     /// Commits the exact broker offset for an undecodable delivery only after the
     /// worker has durably established its neutral poison result.
     pub async fn acknowledge_decode_failure(

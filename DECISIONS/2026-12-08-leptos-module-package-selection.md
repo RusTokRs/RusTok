@@ -189,11 +189,15 @@ Native intake is deliberately separate from promoted-module work claims.
 An authorized preparation reader now rechecks the serving base and durable
 build, then verifies the exact CAS overlay. The worker's separate preparation
 entrypoint materializes the pinned code archive and candidate TOML without
-changing the archive's default manifest. There is not yet a production host
-adapter or a native signing worker claim; preparation does not run the old
-promoted-module launcher, sign, or activate the release. A future native
-claim and release activation must each recheck the base and verify exact
-role-bundle evidence.
+changing the archive's default manifest. The Modules owner issues a separate
+native work lease by admitted build ID. It authenticates the worker and
+rechecks the serving base and build after verifying the CAS, then serializes
+a fixed 15-minute lease against the intake record using database time.
+An exact active retry returns the unchanged lease to the same worker;
+an expired request cannot be reused, but a new request can claim. Lease
+history is append-only. The lease is not a completion or signing permit.
+The production host adapter, lease-consuming executor and publisher, and
+release activation with exact role-bundle evidence remain open.
 
 The static publisher signs an OCI root whose configuration binds the trusted
 platform CAS source, generated distribution manifest bytes, and validated test

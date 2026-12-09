@@ -79,6 +79,25 @@ impl EventRuntime {
     }
 }
 
+/// Wait for a cancellation-safe consumer receive, never for a handler or ACK.
+/// The outer option denotes stop; the receive result (including idle or
+/// transport errors) is preserved while admission remains open.
+#[cfg(feature = "iggy-worker")]
+pub async fn receive_delivery_until_stop<T>(
+    stop: &mut tokio::sync::watch::Receiver<bool>,
+    receive: impl std::future::Future<Output = T>,
+) -> Option<T> {
+    if !rustok_runtime::may_admit_next_worker_operation(stop) {
+        return None;
+    }
+    let result = tokio::select! {
+        biased;
+        _ = stop.wait_for(|stopped| *stopped) => return None,
+        result = receive => result,
+    };
+    rustok_runtime::may_admit_next_worker_operation(stop).then_some(result)
+}
+
 /// Open one admitted connector for the delivery graph. A stop before
 /// admission prevents connecting; once started, connector setup must settle
 /// instead of being cancelled midway through broker or topology creation.
@@ -163,6 +182,47 @@ mod tests {
             channel_capacity: 8,
             relay_fallback_active: false,
         }
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn receive_admission_preserves_idle_and_error_results() {
+        let (_signal, mut stop) = tokio::sync::watch::channel(false);
+        let idle: Option<Option<u32>> =
+            receive_delivery_until_stop(&mut stop, async { None }).await;
+        assert_eq!(idle, Some(None));
+        let error = receive_delivery_until_stop(&mut stop, async {
+            Err::<(), _>("receive failed")
+        })
+        .await;
+        assert_eq!(error, Some(Err("receive failed")));
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn receive_admission_rechecks_stop_after_ready_delivery() {
+        let (signal, mut stop) = tokio::sync::watch::channel(false);
+        let received = receive_delivery_until_stop(&mut stop, async {
+            signal.send(true).unwrap();
+            42
+        })
+        .await;
+        assert_eq!(received, None);
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn receive_admission_does_not_poll_after_stop_or_channel_close() {
+        let (signal, mut stop) = tokio::sync::watch::channel(true);
+        let received: Option<()> =
+            receive_delivery_until_stop(&mut stop, async { panic!("receive after stop") }).await;
+        assert_eq!(received, None);
+        drop(signal);
+        let (signal, mut stop) = tokio::sync::watch::channel(false);
+        drop(signal);
+        let received: Option<()> =
+            receive_delivery_until_stop(&mut stop, async { panic!("receive after close") }).await;
+        assert_eq!(received, None);
     }
 
     #[cfg(feature = "iggy-worker")]

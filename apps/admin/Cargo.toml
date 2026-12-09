@@ -28,6 +28,7 @@ ui-ai = ["dep:rustok-ai-admin"]
 ui-blog = ["dep:rustok-blog-admin", "rustok-ai-admin?/blog-drafts"]
 ui-forum = ["dep:rustok-forum-admin"]
 ui-forms = ["dep:rustok-forms-admin", "rustok-page-builder-admin/forms-intake"]
+ui-digital-key = ["dep:rustok-digital-key-admin"]
 pages-inline-edit-launch = ["rustok-pages-admin/inline-edit-launch"]
 csr = [
   "leptos/csr",
@@ -41,6 +42,7 @@ csr = [
   "rustok-events-admin/csr",
   "rustok-pages-admin/csr",
   "rustok-forms-admin?/csr",
+  "rustok-digital-key-admin?/csr",
   "rustok-translation-admin/csr",
   "rustok-workflow-admin/csr",
   "rustok-auth-admin/csr",
@@ -63,6 +65,7 @@ hydrate = [
   "dep:console_error_panic_hook",
   "dep:console_log",
   "rustok-auth-ui/hydrate",
+  "rustok-digital-key-admin?/hydrate",
   "rustok-ai-admin?/hydrate",
   "rustok-channel-admin/hydrate",
   "rustok-comments-admin/hydrate",
@@ -161,6 +164,7 @@ ssr = [
   "rustok-product-admin/ssr",
   "rustok-product-relations-admin/ssr",
   "rustok-brand-admin/ssr",
+  "rustok-digital-key-admin?/ssr",
   "rustok-cache-admin/ssr",
   "rustok-email-admin/ssr",
   "rustok-product-bundles-admin/ssr",
@@ -262,6 +266,7 @@ rustok-pricing-admin = { path = "../../crates/modules/rustok-pricing/admin", def
 rustok-product-admin = { path = "../../crates/modules/rustok-product/admin", default-features = false }
 rustok-product-relations-admin = { path = "../../crates/modules/rustok-product-relations/admin", default-features = false }
 rustok-brand-admin = { path = "../../crates/modules/rustok-brand/admin", default-features = false }
+rustok-digital-key-admin = { path = "../../crates/modules/rustok-digital-key/admin", optional = true }
 rustok-cache-admin = { path = "../../crates/modules/rustok-cache/admin", default-features = false }
 rustok-product-bundles-admin = { path = "../../crates/modules/rustok-product-bundles/admin", default-features = false }
 rustok-region-admin = { path = "../../crates/modules/rustok-region/admin", default-features = false }

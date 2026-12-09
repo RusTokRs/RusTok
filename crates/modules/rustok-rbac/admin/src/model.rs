@@ -68,6 +68,32 @@ impl RbacRoleTarget {
     }
 }
 
+/// The displayed role version captured when a deletion is requested.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RbacRoleDeletion {
+    #[serde(flatten)]
+    pub target: RbacRoleTarget,
+    pub expected_grant_snapshot: String,
+    pub expected_metadata_snapshot: String,
+}
+
+impl RbacRoleDeletion {
+    pub fn from_role(role: RbacRoleInfo) -> Option<Self> {
+        if role.slug == "super_admin" {
+            return None;
+        }
+        Some(Self {
+            target: RbacRoleTarget {
+                slug: role.slug,
+                role_id: role.id?,
+            },
+            expected_grant_snapshot: role.grant_snapshot,
+            expected_metadata_snapshot: role.metadata_snapshot,
+        })
+    }
+}
+
 /// Description edits distinguish keeping the stored value from clearing it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum RbacRoleDescriptionPatch {

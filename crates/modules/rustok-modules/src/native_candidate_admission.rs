@@ -212,50 +212,73 @@ impl<A: NativeCandidateSourceAuthorizer> NativeCandidateSourceReader<A> {
         self.authorizer
             .authorize_source_read(&transaction, build_id)
             .await?;
-        let serving =
-            SeaOrmModuleCompositionService::lock_active_snapshot_in_transaction(&transaction)
-                .await?;
-        let admission = load_admitted_input(&transaction, build_id).await?;
-        require_serving_base(&serving, &admission.binding)?;
-        let release_input =
-            BuildService::read_candidate_release_input_in_transaction(&transaction, build_id)
-                .await
-                .map_err(|error| {
-                    tracing::debug!(%build_id, %error, "native candidate worker input unavailable");
-                    NativeCandidateBuildAdmissionError::CandidateUnavailable
-                })?;
-        if release_input.native_overlay_binding(&admission.binding.platform_source_digest)
-            != admission.binding
-        {
-            return Err(NativeCandidateBuildAdmissionError::CandidateUnavailable);
-        }
+        let source = read_bound_source(&transaction, build_id, false).await?;
         transaction.commit().await?;
-
-        let overlay = read_verified_overlay(
-            self.source_cas.clone(),
-            admission.overlay_digest.clone(),
-            admission.binding.clone(),
-        )
-        .await?;
-        if overlay.as_slice() != release_input.manifest_bytes() {
-            return Err(NativeCandidateBuildAdmissionError::InvalidOverlay);
-        }
-        Ok(NativeCandidateSource {
-            admission,
-            release_input,
-        })
+        verify_source_overlay(&self.source_cas, &source).await?;
+        Ok(source)
     }
+}
+
+/// Read the exact intake and build under the serving fence. Issuers reserve
+/// the intake row as the per-build lease serialization point.
+pub(crate) async fn read_bound_source(
+    transaction: &DatabaseTransaction,
+    build_id: Uuid,
+    reserve_intake: bool,
+) -> Result<NativeCandidateSource, NativeCandidateBuildAdmissionError> {
+    let serving =
+        SeaOrmModuleCompositionService::lock_active_snapshot_in_transaction(transaction).await?;
+    let admission = load_admitted_input(transaction, build_id, reserve_intake).await?;
+    require_serving_base(&serving, &admission.binding)?;
+    let release_input =
+        BuildService::read_candidate_release_input_in_transaction(transaction, build_id)
+            .await
+            .map_err(|error| {
+                tracing::debug!(%build_id, %error, "native candidate worker input unavailable");
+                NativeCandidateBuildAdmissionError::CandidateUnavailable
+            })?;
+    if release_input.native_overlay_binding(&admission.binding.platform_source_digest)
+        != admission.binding
+    {
+        return Err(NativeCandidateBuildAdmissionError::CandidateUnavailable);
+    }
+    Ok(NativeCandidateSource {
+        admission,
+        release_input,
+    })
+}
+
+pub(crate) async fn verify_source_overlay(
+    source_cas: &CasArchiveStore,
+    source: &NativeCandidateSource,
+) -> Result<(), NativeCandidateBuildAdmissionError> {
+    let overlay = read_verified_overlay(
+        source_cas.clone(),
+        source.admission.overlay_digest.clone(),
+        source.admission.binding.clone(),
+    )
+    .await?;
+    if overlay.as_slice() != source.release_input.manifest_bytes() {
+        return Err(NativeCandidateBuildAdmissionError::InvalidOverlay);
+    }
+    Ok(())
 }
 
 async fn load_admitted_input(
     transaction: &DatabaseTransaction,
     build_id: Uuid,
+    reserve_intake: bool,
 ) -> Result<NativeCandidateBuildAdmission, NativeCandidateBuildAdmissionError> {
     let backend =
         SupportedBackend::new(transaction.get_database_backend()).map_err(sea_orm::DbErr::from)?;
+    let lock = if reserve_intake && backend == SupportedBackend::Postgres {
+        " FOR UPDATE"
+    } else {
+        ""
+    };
     let row = transaction.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
-        format!("SELECT idempotency_key, input_json FROM module_native_candidate_build_inputs WHERE build_id = {}", backend.placeholder(1)),
+        format!("SELECT idempotency_key, input_json FROM module_native_candidate_build_inputs WHERE build_id = {}{lock}", backend.placeholder(1)),
         [build_id.to_string().into()],
     )).await?.ok_or(NativeCandidateBuildAdmissionError::NotAdmitted)?;
     let json: String = row.try_get("", "input_json")?;
@@ -721,6 +744,184 @@ mod tests {
                     expected: 4,
                     current: 5
                 }
+            ))
+        ));
+    }
+
+    struct ClaimWorker(Option<Uuid>);
+
+    #[async_trait]
+    impl crate::NativeCandidateLeaseAuthorizer for ClaimWorker {
+        async fn authorize_native_candidate_lease(
+            &self,
+            _: &DatabaseTransaction,
+            _: &crate::NativeCandidateLeaseRequest,
+        ) -> Result<Uuid, crate::NativeCandidateLeaseError> {
+            self.0.ok_or(crate::NativeCandidateLeaseError::Unauthorized)
+        }
+    }
+
+    fn leases(
+        db: &DatabaseConnection,
+        source_cas: &Path,
+        worker: Option<Uuid>,
+    ) -> crate::NativeCandidateLeaseService<ClaimWorker> {
+        ModuleControlPlane::new(db.clone()).native_candidate_leases(
+            ClaimWorker(worker),
+            CasArchiveStore::new(source_cas.to_path_buf()).unwrap(),
+        )
+    }
+
+    async fn install_lease_schema(db: &DatabaseConnection) {
+        use sea_orm_migration::{MigrationTrait, SchemaManager};
+        crate::migrations::m20261209_000001_native_candidate_build_leases::Migration
+            .up(&SchemaManager::new(db))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_candidate_lease_authorizes_and_serializes_exact_replays() {
+        use crate::{NativeCandidateLeaseError, NativeCandidateLeaseRequest};
+        let (db, base_hash) = setup().await;
+        install_lease_schema(&db).await;
+        let cas = tempfile::tempdir().unwrap();
+        let command = candidate(&db, cas.path(), &base_hash, 4).await;
+        let request = NativeCandidateLeaseRequest {
+            build_id: command.build_id,
+            request_id: Uuid::new_v4(),
+        };
+        let worker_a = Uuid::new_v4();
+        let first = leases(&db, cas.path(), Some(worker_a));
+        assert!(matches!(
+            first.claim(request.clone()).await,
+            Err(NativeCandidateLeaseError::Source(
+                NativeCandidateBuildAdmissionError::NotAdmitted
+            ))
+        ));
+        let admission = intake(&db, cas.path(), true).admit(command).await.unwrap();
+        assert!(matches!(
+            leases(&db, cas.path(), None).claim(request.clone()).await,
+            Err(NativeCandidateLeaseError::Unauthorized)
+        ));
+        let second = leases(&db, cas.path(), Some(Uuid::new_v4()));
+        let issued = first.claim(request.clone()).await.unwrap();
+        assert_eq!(issued.lease().worker_id, worker_a);
+        assert_eq!(issued.source().admission(), &admission);
+        assert_eq!(
+            issued.lease(),
+            first.claim(request.clone()).await.unwrap().lease()
+        );
+        assert!(matches!(
+            second.claim(request.clone()).await,
+            Err(NativeCandidateLeaseError::RequestConflict)
+        ));
+        assert!(matches!(
+            second
+                .claim(NativeCandidateLeaseRequest {
+                    request_id: Uuid::new_v4(),
+                    ..request.clone()
+                })
+                .await,
+            Err(NativeCandidateLeaseError::Busy)
+        ));
+        assert!(
+            db.execute_unprepared(
+                "INSERT OR REPLACE INTO module_native_candidate_build_leases
+             SELECT lease_id, request_id, build_id, worker_id, issued_at_ms, expires_at_ms
+             FROM module_native_candidate_build_leases"
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            db.execute_unprepared("DELETE FROM module_native_candidate_build_leases")
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            SeaOrmModuleCompositionService::active_snapshot_on(&db)
+                .await
+                .unwrap()
+                .revision,
+            4
+        );
+        assert_eq!(
+            BuildService::new(db)
+                .get_build(request.build_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .status,
+            rustok_build::build::BuildStatus::Queued
+        );
+    }
+
+    #[tokio::test]
+    async fn native_candidate_lease_reclaims_expiry_but_never_a_stale_base() {
+        use crate::{NativeCandidateLeaseError, NativeCandidateLeaseRequest};
+        let (db, base_hash) = setup().await;
+        install_lease_schema(&db).await;
+        let cas = tempfile::tempdir().unwrap();
+        let command = candidate(&db, cas.path(), &base_hash, 4).await;
+        let build_id = command.build_id;
+        intake(&db, cas.path(), true).admit(command).await.unwrap();
+        let worker_id = Uuid::new_v4();
+        let old_request = Uuid::new_v4();
+        let old_lease = Uuid::new_v4();
+        // Seed an append-only historical row; no sleep or disabling schema guards.
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO module_native_candidate_build_leases
+             (lease_id, request_id, build_id, worker_id, issued_at_ms, expires_at_ms)
+             VALUES (?1, ?2, ?3, ?4, 1, 900001)",
+            [
+                old_lease.to_string().into(),
+                old_request.to_string().into(),
+                build_id.to_string().into(),
+                worker_id.to_string().into(),
+            ],
+        ))
+        .await
+        .unwrap();
+        let first = leases(&db, cas.path(), Some(worker_id));
+        assert!(matches!(
+            first
+                .claim(NativeCandidateLeaseRequest {
+                    build_id,
+                    request_id: old_request
+                })
+                .await,
+            Err(NativeCandidateLeaseError::Expired)
+        ));
+        let request = NativeCandidateLeaseRequest {
+            build_id,
+            request_id: Uuid::new_v4(),
+        };
+        let empty_cas = tempfile::tempdir().unwrap();
+        assert!(matches!(
+            leases(&db, empty_cas.path(), Some(worker_id))
+                .claim(request.clone())
+                .await,
+            Err(NativeCandidateLeaseError::Source(
+                NativeCandidateBuildAdmissionError::InvalidOverlay
+            ))
+        ));
+        let replacement = first.claim(request.clone()).await.unwrap();
+        assert_ne!(replacement.lease().lease_id, old_lease);
+        assert!(replacement.lease().issued_at_ms >= 900001);
+        db.execute_unprepared("UPDATE platform_state SET revision = 5 WHERE id = 'active'")
+            .await
+            .unwrap();
+        assert!(matches!(
+            first.claim(request).await,
+            Err(NativeCandidateLeaseError::Source(
+                NativeCandidateBuildAdmissionError::Composition(
+                    ModuleCompositionError::RevisionConflict {
+                        expected: 4,
+                        current: 5
+                    }
+                )
             ))
         ));
     }

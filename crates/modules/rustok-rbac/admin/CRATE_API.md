@@ -31,5 +31,5 @@
 - Both transports forward the editor's original metadata snapshot with changed names or descriptions, and original grant snapshot with a changed grant set. A conflict keeps the editor open for manual reconciliation.
 - Both transports preserve the full routed content locale so saved role names match the role directory.
 - Editing requires the selected role UUID and slug; either transport checks the update receipt. Both Leptos transports omit unchanged metadata. A removed description is explicit null and leaving a form unchanged sends no mutation.
-- Deletion sends the confirmed role UUID and slug through either transport and requires a matching owner receipt.
+- Deletion sends the confirmed UUID, slug, grant snapshot and metadata snapshot through either transport and requires a matching owner receipt.
 - Mutations are at-most-once and never retry through the other adapter after an uncertain result.

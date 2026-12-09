@@ -194,6 +194,10 @@ deletes or hides roles or their grants — the module's grants become
 
 ## Known Limitations / Pending Implementation
 
+Role deletion cannot revoke artifact grants or erase their operation receipts.
+Roles with retained artifact permission history remain undeletable until the
+owner-coordinated archival workflow is available.
+
 The GraphQL role-assignment adapter binds the exact admitted direct-session
 credential to the typed Auth user-administration context. The host
 corroborates it with the valid request scope; grant-only production

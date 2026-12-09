@@ -20,6 +20,7 @@ pub mod domain;
 pub mod dto;
 pub mod error;
 pub mod events;
+pub mod graphql;
 pub mod migrations;
 pub mod module;
 pub mod ports;
@@ -33,9 +34,9 @@ pub use domain::{
     validate_transaction_balance,
 };
 pub use dto::{
-    AccountResponse, CreateAccountInput, JournalPostingItem, JournalPostingResponse,
-    JournalTransactionResponse, PostJournalTransactionInput, TrialBalanceLine, TrialBalanceQuery,
-    TrialBalanceResponse,
+    AccountResponse, CreateAccountInput, JournalListQuery, JournalPage, JournalPostingItem,
+    JournalPostingResponse, JournalSummary, JournalTransactionResponse,
+    PostJournalTransactionInput, TrialBalanceLine, TrialBalanceQuery, TrialBalanceResponse,
 };
 pub use error::{AccountingError, AccountingResult};
 pub use events::{

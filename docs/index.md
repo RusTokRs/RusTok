@@ -339,6 +339,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [Server Runbook: Retry/Compensation Lifecycle Hook Failures](../apps/server/docs/module-lifecycle-retry-compensation-runbook.md)
 - [Admin Documentation](../apps/admin/docs/README.md)
 - [Storefront Documentation](../apps/storefront/docs/README.md)
+- [Digiseller Supplier API adapter](../apps/digiseller/README.md)
 - [Next Admin Documentation](../apps/next-admin/docs/README.md)
 - [Next Frontend Documentation](../apps/next-frontend/docs/README.md)
 - [Flutter Admin Mobile Documentation](../rustok_mobile/apps/rustok_admin_mobile/README.md)

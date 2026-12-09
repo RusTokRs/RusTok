@@ -1,0 +1,188 @@
+import { graphqlRequest, type GqlOpts } from '@/lib/graphql';
+
+export type Field = {
+  fieldKey: string;
+  fieldType: string;
+  label: Record<string, string>;
+  isActive: boolean;
+  isLocalized: boolean;
+  isRequired: boolean;
+};
+
+export type Values = Record<string, unknown>;
+
+export type JournalPage = {
+  entries: {
+    id: string;
+    transactionNumber: string;
+    documentId: string | null;
+    postedAt: string;
+    isStorno: boolean;
+  }[];
+  nextBeforeId: string | null;
+};
+
+function execute<T>(
+  opts: GqlOpts,
+  query: string,
+  variables: Record<string, unknown>
+) {
+  return (opts.graphql ?? graphqlRequest)<Record<string, unknown>, T>(
+    query,
+    variables,
+    opts.token,
+    opts.tenantSlug,
+    {
+      tenantId: opts.tenantId,
+      expectedSessionId: opts.expectedSessionId,
+      locale: opts.locale
+    }
+  );
+}
+
+export async function listJournal(
+  opts: GqlOpts,
+  before: string | null,
+  number: string
+) {
+  const data = await execute<{ accountingJournal: JournalPage }>(
+    opts,
+    `
+    query DigitalKeyJournal($before:UUID,$number:String) {
+      accountingJournal(documentType:"digital_key", beforeId:$before, transactionNumber:$number, limit:25) {
+        entries { id transactionNumber documentId postedAt isStorno } nextBeforeId
+      }
+    }`,
+    { before, number: number.trim() || null }
+  );
+  return data.accountingJournal;
+}
+
+export async function listFields(opts: GqlOpts) {
+  const data = await execute<{ fieldDefinitions: Field[] }>(
+    opts,
+    `
+    query DigitalKeyFields {
+      fieldDefinitions(entityType:"accounting.document", pagination:{limit:100}) {
+        fieldKey fieldType label isActive isLocalized isRequired
+      }
+    }`,
+    {}
+  );
+  return data.fieldDefinitions;
+}
+
+export async function loadValues(opts: GqlOpts, id: string, locale: string) {
+  const data = await execute<{ attachedValues: { values: Values | null } }>(
+    opts,
+    `
+    query DigitalKeyValues($id:UUID!,$locale:String!) {
+      attachedValues(entityType:"accounting.document", entityId:$id, preferredLocale:$locale) { values }
+    }`,
+    { id, locale }
+  );
+  return data.attachedValues.values ?? {};
+}
+
+export async function createField(
+  opts: GqlOpts,
+  field: {
+    key: string;
+    label: string;
+    kind: string;
+    locale: string;
+    required: boolean;
+  }
+) {
+  const data = await execute<{ createFieldDefinition: { id: string } }>(
+    opts,
+    `
+    mutation DigitalKeyFieldCreate($input:CreateFieldDefinitionInput!) {
+      createFieldDefinition(input:$input) { id }
+    }`,
+    {
+      input: {
+        entityType: 'accounting.document',
+        fieldKey: field.key.trim(),
+        fieldType: field.kind,
+        label: { [field.locale]: field.label.trim() },
+        isRequired: field.required
+      }
+    }
+  );
+  if (!data.createFieldDefinition?.id)
+    throw new Error('Missing Flex field confirmation');
+}
+
+export async function updateValues(
+  opts: GqlOpts,
+  id: string,
+  locale: string,
+  patch: Values
+) {
+  const data = await execute<{
+    updateAttachedValues: { entityId: string; values: Values | null };
+  }>(
+    opts,
+    `
+    mutation DigitalKeyValuesUpdate($input:UpdateAttachedValuesInput!) {
+      updateAttachedValues(input:$input) { entityId values }
+    }`,
+    {
+      input: {
+        entityType: 'accounting.document',
+        entityId: id,
+        locale,
+        values: patch
+      }
+    }
+  );
+  if (data.updateAttachedValues?.entityId !== id) {
+    throw new Error('Wrong Accounting document in the Flex response');
+  }
+  return data.updateAttachedValues.values ?? {};
+}
+
+export function editable(field: Field) {
+  return (
+    field.isActive &&
+    !field.isLocalized &&
+    ['text', 'integer', 'boolean'].includes(field.fieldType)
+  );
+}
+
+export function makePatch(
+  fields: Field[],
+  edits: Record<string, string>
+): Values | null {
+  const pairs = [];
+  for (const field of fields.filter(editable)) {
+    if (!Object.hasOwn(edits, field.fieldKey)) continue;
+    const value = edits[field.fieldKey];
+    if (value === '') pairs.push([field.fieldKey, null]);
+    else if (field.fieldType === 'text') pairs.push([field.fieldKey, value]);
+    else if (
+      field.fieldType === 'integer' &&
+      /^[+-]?\d+$/.test(value) &&
+      Number.isSafeInteger(Number(value))
+    ) {
+      pairs.push([field.fieldKey, Number(value)]);
+    } else if (
+      field.fieldType === 'boolean' &&
+      (value === 'true' || value === 'false')
+    ) {
+      pairs.push([field.fieldKey, value === 'true']);
+    } else return null;
+  }
+  return Object.fromEntries(pairs);
+}
+
+export function fieldLabel(field: Field, locale: string) {
+  return (
+    field.label[locale] ??
+    field.label[locale.split('-')[0]] ??
+    field.label.en ??
+    Object.values(field.label)[0] ??
+    field.fieldKey
+  );
+}

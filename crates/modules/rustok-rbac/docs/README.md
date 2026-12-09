@@ -91,15 +91,22 @@ The transaction carries that same observed revision into the copy write;
 it never silently adopts a newer revision. Grant-only changes remain
 independently guarded.
 
-## Role deletion identity
+## Role deletion confirmation
 
-`deleteRole` requires the confirmed role's `roleId` and `slug`. The owner
-rejects a stale UUID before taking mutation authority, then locks and
-rechecks that same tenant/UUID/slug on each transaction attempt. It never
-substitutes a newer role at the same slug. Existing protection for the
-super administrator and assigned roles applies. The owner returns the
-deleted identity only after commit; the admin clients only remove that
-identity from their lists after matching the receipt.
+`deleteRole` requires the confirmed role's `roleId`, `slug`,
+`expectedGrantSnapshot`, and `expectedMetadataSnapshot`. Both admin clients
+capture these from the role shown when the confirmation opens. The owner
+rechecks the exact tenant/UUID/slug and both snapshots under the role lock
+before any cleanup. A changed role requires a new confirmation. The owner
+does not auto-refresh a retry, substitute a role at the same slug, or relax
+the existing protection for the super administrator and assigned roles.
+The grant snapshot covers the role's static permission set; it is not an
+artifact-permission snapshot. Under the same role lock, deletion rejects
+active artifact grants and retained artifact operation history. It neither
+revokes grants nor removes idempotency receipts. Revocation is a separate
+artifact administration action and keeps its history. The deletion receipt
+is returned only after commit and both clients match its identity before
+removing the role locally.
 
 ## Role assignment identity
 
@@ -1022,10 +1029,12 @@ invalidation-generation triggers observe those real mutations; no second
 counter or synthetic generation path is introduced. A future tenant-delete
 command must flush the deferred generation before publishing through Events.
 
-Artifact-role grants are owner-managed rows without a parent FK. Deleting a
-role or tenant while one remains is rejected until the grant is explicitly
-revoked, rather than silently leaving an orphan. Permanent artifact operation
-receipts/witnesses and RBAC identity witnesses remain retained. The reserved
+Artifact-role grants are owner-managed rows with restrictive tenant-scoped
+parent FKs. The cascade guard fences the canonical artifact permission IDs
+and rejects active grants before the FK action. Explicit revocation removes
+the grant, but retained operation receipts still restrict parent deletion
+until an owner-coordinated archival workflow exists. Artifact operation
+witnesses and RBAC identity witnesses remain retained. The reserved
 `super_admin` identity continues to reject tenant hard deletion; no role
 identity is rewritten to make a cascade succeed.
 

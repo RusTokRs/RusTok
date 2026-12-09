@@ -37,7 +37,7 @@ BEGIN
         -- with a separate durable generation. Refuse to orphan them.
         PERFORM 1 FROM rbac_artifact_role_permissions
             WHERE tenant_id = OLD.tenant_id AND role_id = OLD.id
-            ORDER BY installation_id, permission_key FOR UPDATE NOWAIT;
+            ORDER BY artifact_permission_id FOR UPDATE NOWAIT;
         IF FOUND THEN
             RAISE EXCEPTION 'RBAC role has active artifact grants; revoke them before deletion'
                 USING ERRCODE = '23514';
@@ -84,7 +84,7 @@ BEGIN
             ORDER BY g.id FOR UPDATE NOWAIT;
         PERFORM 1 FROM rbac_artifact_role_permissions
             WHERE tenant_id = OLD.id
-            ORDER BY role_id, installation_id, permission_key FOR UPDATE NOWAIT;
+            ORDER BY role_id, artifact_permission_id FOR UPDATE NOWAIT;
         IF FOUND THEN
             RAISE EXCEPTION 'RBAC tenant has active artifact grants; revoke them before deletion'
                 USING ERRCODE = '23514';
@@ -275,9 +275,9 @@ mod tests {
                  permission_id UUID NOT NULL REFERENCES permissions(id) ON DELETE CASCADE
              );
              CREATE TABLE rbac_artifact_role_permissions (
-                 tenant_id UUID NOT NULL, role_id UUID NOT NULL, installation_id UUID NOT NULL,
-                 permission_key TEXT NOT NULL, granted_by_actor_id UUID NOT NULL,
-                 UNIQUE (tenant_id,role_id,installation_id,permission_key)
+                 tenant_id UUID NOT NULL, role_id UUID NOT NULL, artifact_permission_id UUID NOT NULL,
+                 permission_scope_key TEXT NOT NULL, granted_by_actor_id UUID NOT NULL,
+                 UNIQUE (tenant_id,role_id,artifact_permission_id)
              );
              CREATE TABLE rbac_artifact_role_permission_operations (
                  id UUID PRIMARY KEY, tenant_id UUID NOT NULL, idempotency_key TEXT NOT NULL,
@@ -341,7 +341,7 @@ mod tests {
         writer
             .execute_unprepared(&format!(
                 "INSERT INTO rbac_artifact_role_permissions
-             VALUES ('{T}','{R}','80000000-0000-0000-0000-000000000001','posts:publish','{U}')"
+             VALUES ('{T}','{R}','80000000-0000-0000-0000-000000000001','platform','{U}')"
             ))
             .await
             .unwrap();
@@ -364,7 +364,8 @@ mod tests {
         .await;
         let role_delete = format!("DELETE FROM roles WHERE id = '{R}'");
         let writer = tx(&db, &schema).await;
-        assert!(writer.execute_unprepared(&role_delete).await.is_err());
+        let error = writer.execute_unprepared(&role_delete).await.unwrap_err();
+        assert!(error.to_string().contains("RBAC role has active artifact grants"));
         writer.rollback().await.unwrap();
         let writer = tx(&db, &schema).await;
         assert!(writer.execute_unprepared(&delete_tenant).await.is_err());

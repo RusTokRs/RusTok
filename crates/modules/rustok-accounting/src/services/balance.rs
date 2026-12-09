@@ -86,8 +86,7 @@ impl AccountingBalanceReadPort for AccountingJournalService {
             }
             let query = TrialBalanceQuery {
                 currency_code: Some(currency_code),
-                party_id: None,
-                warehouse_id: None,
+                ..Default::default()
             };
             let lines = turnover_lines(&self.db, tenant_id, &query, Some(&account_code)).await?;
             Ok(lines
@@ -105,13 +104,31 @@ async fn turnover_lines(
     query: &TrialBalanceQuery,
     account_code: Option<&str>,
 ) -> AccountingResult<Vec<TrialBalanceLine>> {
-    let mut sql = "SELECT a.code, a.name, a.account_type, p.currency_code,
-            CAST(SUM(CASE WHEN p.direction = 'debit' THEN p.amount_minor ELSE 0 END) AS BIGINT) AS debit_turnover,
-            CAST(SUM(CASE WHEN p.direction = 'credit' THEN p.amount_minor ELSE 0 END) AS BIGINT) AS credit_turnover
-         FROM accounting_journal_postings p
-         JOIN accounting_accounts a ON a.tenant_id = p.tenant_id AND a.code = p.account_code
-         WHERE p.tenant_id = $1".to_owned();
-    let mut values: Vec<Value> = vec![tenant_id.into()];
+    let mut values: Vec<Value> = Vec::new();
+    let opening = if let Some(from) = query.from {
+        values.push(from.into());
+        "j.posted_at < $1"
+    } else {
+        "FALSE"
+    };
+    let mut sql = format!(
+        "WITH movements AS (
+        SELECT a.code, a.name, a.account_type, p.currency_code, p.direction, p.amount_minor,
+               ({opening}) AS opening
+        FROM accounting_journal_postings p
+        JOIN accounting_accounts a ON a.tenant_id = p.tenant_id AND a.code = p.account_code"
+    );
+    if query.from.is_some() || query.until.is_some() {
+        sql.push_str(
+            " JOIN accounting_journal_transactions j ON j.tenant_id = p.tenant_id AND j.id = p.journal_id",
+        );
+    }
+    values.push(tenant_id.into());
+    sql.push_str(&format!(" WHERE p.tenant_id = ${}", values.len()));
+    if let Some(until) = query.until {
+        values.push(until.into());
+        sql.push_str(&format!(" AND j.posted_at < ${}", values.len()));
+    }
     for (column, value) in [
         ("p.account_code", account_code.map(Value::from)),
         (
@@ -119,6 +136,8 @@ async fn turnover_lines(
             query.currency_code.as_deref().map(Value::from),
         ),
         ("p.party_id", query.party_id.map(Value::from)),
+        ("p.contract_id", query.contract_id.map(Value::from)),
+        ("p.item_id", query.item_id.map(Value::from)),
         ("p.warehouse_id", query.warehouse_id.map(Value::from)),
     ] {
         if let Some(value) = value {
@@ -127,8 +146,14 @@ async fn turnover_lines(
         }
     }
     sql.push_str(&format!(
-        " GROUP BY a.code, a.name, a.account_type, p.currency_code
-          ORDER BY a.code, p.currency_code LIMIT {}",
+        ")
+         SELECT code, name, account_type, currency_code,
+          CAST(SUM(CASE WHEN opening AND direction = 'debit' THEN amount_minor ELSE 0 END) AS BIGINT) AS opening_debit,
+          CAST(SUM(CASE WHEN opening AND direction = 'credit' THEN amount_minor ELSE 0 END) AS BIGINT) AS opening_credit,
+          CAST(SUM(CASE WHEN NOT opening AND direction = 'debit' THEN amount_minor ELSE 0 END) AS BIGINT) AS debit_turnover,
+          CAST(SUM(CASE WHEN NOT opening AND direction = 'credit' THEN amount_minor ELSE 0 END) AS BIGINT) AS credit_turnover
+         FROM movements GROUP BY code, name, account_type, currency_code
+         ORDER BY code, currency_code LIMIT {}",
         MAX_TRIAL_BALANCE_LINES + 1,
     ));
 
@@ -140,12 +165,17 @@ async fn turnover_lines(
     }
     rows.into_iter()
         .map(|row| {
+            let account_type = account_type_from_row(&row)?;
             let mut line = TrialBalanceLine {
                 account_code: row.try_get_by("code")?,
                 account_name: row.try_get_by("name")?,
-                account_type: account_type_from_row(&row)?,
+                account_type,
                 currency_code: row.try_get_by("currency_code")?,
-                opening_balance_minor: 0,
+                opening_balance_minor: account_type.calculate_closing_balance(
+                    0,
+                    row.try_get_by("opening_debit")?,
+                    row.try_get_by("opening_credit")?,
+                )?,
                 debit_turnover_minor: row.try_get_by("debit_turnover")?,
                 credit_turnover_minor: row.try_get_by("credit_turnover")?,
                 closing_balance_minor: 0,

@@ -342,11 +342,7 @@ async fn trial_balance_does_not_add_different_currencies() {
         .post_transaction(context(tenant, "post"), journal())
         .await
         .unwrap();
-    let mut query = TrialBalanceQuery {
-        currency_code: None,
-        party_id: None,
-        warehouse_id: None,
-    };
+    let mut query = TrialBalanceQuery::default();
     assert_eq!(
         service
             .read_trial_balance(context(tenant, "read"), query.clone())
@@ -370,6 +366,306 @@ async fn trial_balance_does_not_add_different_currencies() {
             .unwrap(),
         60,
     );
+}
+
+async fn verify_period_balance(service: &AccountingJournalService, tenant: Uuid) {
+    provision_chart(service, tenant).await;
+    let item = Uuid::new_v4();
+    let contract = Uuid::new_v4();
+    let from = chrono::DateTime::from_timestamp(1_767_225_600, 0).unwrap();
+    let until = from + chrono::Duration::days(1);
+    for (number, date, amount, item_id, contract_id) in [
+        (
+            "opening",
+            from - chrono::Duration::milliseconds(1),
+            100,
+            item,
+            contract,
+        ),
+        ("first", from, 25, item, contract),
+        (
+            "last",
+            until - chrono::Duration::milliseconds(1),
+            45,
+            item,
+            contract,
+        ),
+        ("next", until, 90, item, contract),
+        ("another-item", from, 99, Uuid::new_v4(), contract),
+        ("another-contract", from, 99, item, Uuid::new_v4()),
+    ] {
+        let mut input = journal();
+        input.transaction_number = Some(number.into());
+        input.posted_at = Some(date);
+        input.lines.truncate(2);
+        for line in &mut input.lines {
+            line.amount_minor = amount;
+            line.item_id = Some(item_id);
+            line.contract_id = Some(contract_id);
+        }
+        service
+            .post_transaction(context(tenant, number), input)
+            .await
+            .unwrap();
+    }
+
+    let query = TrialBalanceQuery {
+        currency_code: Some("USD".into()),
+        from: Some(from),
+        until: Some(until),
+        item_id: Some(item),
+        contract_id: Some(contract),
+        ..Default::default()
+    };
+    let report = service
+        .read_trial_balance(context(tenant, "read-period"), query.clone())
+        .await
+        .unwrap();
+    assert_eq!(report.total_debit_minor, 70);
+    assert_eq!(report.total_credit_minor, 70);
+    assert_eq!(report.lines.len(), 2);
+    for line in report.lines {
+        assert_eq!(line.opening_balance_minor, 100);
+        assert_eq!(line.closing_balance_minor, 170);
+    }
+    let history = service
+        .read_trial_balance(
+            context(tenant, "read-until"),
+            TrialBalanceQuery {
+                from: None,
+                ..query
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(history.total_debit_minor, 170);
+    assert!(
+        history
+            .lines
+            .iter()
+            .all(|line| line.opening_balance_minor == 0)
+    );
+}
+
+#[tokio::test]
+async fn trial_balance_reports_opening_and_turnover_for_an_exact_period() {
+    let (_, tenant, _, service) = setup().await;
+    verify_period_balance(&service, tenant).await;
+}
+
+async fn verify_journal_search(service: &AccountingJournalService, tenant: Uuid, other: Uuid) {
+    provision_chart(service, tenant).await;
+    let source = Uuid::new_v4();
+    let mut ids = Vec::new();
+    for (number, document_id) in [
+        ("search-one", source),
+        ("search-two", source),
+        ("other", Uuid::new_v4()),
+    ] {
+        let mut input = journal();
+        input.transaction_number = Some(number.into());
+        input.document_id = Some(document_id);
+        input.posted_at = chrono::DateTime::from_timestamp(1_767_225_600, 0);
+        ids.push(
+            service
+                .post_transaction(context(tenant, number), input)
+                .await
+                .unwrap()
+                .id,
+        );
+    }
+    let page = service
+        .list_transactions(
+            context(tenant, "search"),
+            JournalListQuery {
+                document_id: Some(source),
+                limit: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.entries.len(), 1);
+    let first = page.entries[0].id;
+    assert_eq!(page.next_before_id, Some(first));
+    let second = service
+        .list_transactions(
+            context(tenant, "search"),
+            JournalListQuery {
+                document_id: Some(source),
+                before_id: Some(first),
+                limit: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.entries.len(), 1);
+    assert_eq!(second.next_before_id, None);
+    assert_eq!(
+        BTreeSet::from([first, second.entries[0].id]),
+        BTreeSet::from([ids[0], ids[1]])
+    );
+    let by_number = service
+        .list_transactions(
+            context(tenant, "search"),
+            JournalListQuery {
+                transaction_number: Some("search-two".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(by_number.entries[0].id, ids[1]);
+    let foreign = service
+        .list_transactions(
+            context(other, "search"),
+            JournalListQuery {
+                document_id: Some(source),
+                before_id: Some(first),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert!(foreign.entries.is_empty());
+}
+
+#[tokio::test]
+async fn journal_search_pages_tied_dates_and_keeps_source_identity() {
+    let (_, tenant, other, service) = setup().await;
+    verify_journal_search(&service, tenant, other).await;
+}
+
+#[tokio::test]
+async fn graphql_workspace_lists_only_matching_tenant_documents() {
+    use async_graphql::{EmptyMutation, EmptySubscription, Request, Schema};
+    use rustok_api::{
+        AuthContext, HostRuntimeContext, Permission, TenantContext,
+        context::{AuthPrincipalContext, AuthPrincipalKind},
+        graphql::GraphqlRuntimeInputs,
+        module_policy::{
+            ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyReader,
+            ModuleEffectivePolicyReaderError, ModuleEffectivePolicyView,
+            SharedModuleEffectivePolicyReader,
+        },
+    };
+    use std::sync::Arc;
+
+    struct Enabled;
+    #[async_trait::async_trait]
+    impl ModuleEffectivePolicyReader for Enabled {
+        async fn resolve(
+            &self,
+            _tenant: Uuid,
+        ) -> Result<ModuleEffectivePolicyView, ModuleEffectivePolicyReaderError> {
+            Ok(ModuleEffectivePolicyView {
+                policy_revision: "test".into(),
+                decisions: vec![ModuleEffectivePolicyDecisionView {
+                    module_slug: "accounting".into(),
+                    enabled: true,
+                    policy_revision: "test".into(),
+                    denial_reasons: vec![],
+                }],
+            })
+        }
+    }
+
+    let (db, tenant, other, service) = setup().await;
+    for (tenant_id, kind, number) in [
+        (tenant, "digital_key", "digital-receipt"),
+        (tenant, "physical_stock", "physical-receipt"),
+        (other, "digital_key", "other-tenant"),
+    ] {
+        provision_chart(&service, tenant_id).await;
+        let mut input = journal();
+        input.transaction_number = Some(number.into());
+        input.document_type = kind.into();
+        service
+            .post_transaction(context(tenant_id, number), input)
+            .await
+            .unwrap();
+    }
+    let host = HostRuntimeContext::new(db.clone())
+        .with_shared_value(SharedModuleEffectivePolicyReader(Arc::new(Enabled)));
+    let schema = Schema::build(
+        crate::graphql::AccountingQuery,
+        EmptyMutation,
+        EmptySubscription,
+    )
+    .data(db)
+    .data(GraphqlRuntimeInputs::new(host))
+    .data(TenantContext {
+        id: tenant,
+        name: "Tenant".into(),
+        slug: "tenant".into(),
+        domain: None,
+        settings: serde_json::Value::Null,
+        default_locale: "en".into(),
+        is_active: true,
+    })
+    .finish();
+    let query = r#"{accountingJournal(documentType:"digital_key", limit:25) {
+        entries { id transactionNumber documentId postedAt isStorno } nextBeforeId
+    }}"#;
+    for (actor, actual_tenant, permissions, allowed) in [
+        (
+            AuthPrincipalKind::DirectUser,
+            tenant,
+            vec![Permission::ACCOUNTING_READ],
+            true,
+        ),
+        (
+            AuthPrincipalKind::DirectUser,
+            tenant,
+            vec![Permission::FLEX_ENTRIES_READ],
+            false,
+        ),
+        (
+            AuthPrincipalKind::DirectUser,
+            other,
+            vec![Permission::ACCOUNTING_READ],
+            false,
+        ),
+        (
+            AuthPrincipalKind::Service,
+            tenant,
+            vec![Permission::ACCOUNTING_READ],
+            false,
+        ),
+    ] {
+        let response = schema
+            .execute(
+                Request::new(query)
+                    .data(AuthPrincipalContext { kind: actor })
+                    .data(AuthContext {
+                        user_id: Uuid::new_v4(),
+                        session_id: Uuid::new_v4(),
+                        tenant_id: actual_tenant,
+                        permissions,
+                        client_id: None,
+                        scopes: vec![],
+                        grant_type: "direct".into(),
+                    }),
+            )
+            .await;
+        if allowed {
+            assert!(response.errors.is_empty(), "{:?}", response.errors);
+            let data = response.data.into_json().unwrap();
+            let entries = data["accountingJournal"]["entries"].as_array().unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0]["transactionNumber"], "digital-receipt");
+        } else {
+            assert_eq!(response.errors.len(), 1);
+            assert_eq!(
+                response.errors[0]
+                    .extensions
+                    .as_ref()
+                    .and_then(|ext| ext.get("code")),
+                Some(&async_graphql::Value::from("PERMISSION_DENIED")),
+            );
+        }
+    }
 }
 
 #[tokio::test]
@@ -458,8 +754,7 @@ async fn postgres_replays_concurrent_posts_and_retains_storno() {
             context(tenant, "balance"),
             TrialBalanceQuery {
                 currency_code: Some("USD".into()),
-                party_id: None,
-                warehouse_id: None,
+                ..Default::default()
             },
         )
         .await
@@ -472,6 +767,8 @@ async fn postgres_replays_concurrent_posts_and_retains_storno() {
             .iter()
             .all(|line| line.closing_balance_minor == 0)
     );
+    verify_period_balance(&service, other).await;
+    verify_journal_search(&service, other, tenant).await;
     assert!(
         db.execute_unprepared("TRUNCATE accounting_journal_postings")
             .await

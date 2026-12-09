@@ -17,6 +17,7 @@ const requireMarker = (source, marker, label) => {
 const bridge = read('crates/modules/rustok-distribution/src/product_index/refresh_event.rs');
 const host = read('apps/server/src/services/product_index_refresh_worker.rs');
 const bootstrap = read('apps/server/src/services/server_bootstrap.rs');
+const eventsRuntime = read('crates/modules/rustok-events-module/src/event_runtime.rs');
 const genericWorker = read('crates/modules/rustok-index/src/application/source_refresh_event.rs');
 const workflow = read('.github/workflows/index-contract-ci.yml');
 
@@ -47,10 +48,18 @@ for (const marker of [
   'runtime.schemas.registry()',
   'record_retry(METRICS_CONSUMER, STAGE_PROCESS)',
   'StopHandle',
-  'tokio::select!',
+  'rustok_events_module::receive_delivery_until_stop(',
   'source offset remains uncommitted',
 ]) {
   requireMarker(host, marker, 'server Product refresh host consumer');
+}
+
+const receive = eventsRuntime.split('pub async fn receive_delivery_until_stop<T>(')[1]?.split('pub async fn open_iggy_transport(')[0] ?? '';
+const admission = receive.indexOf('may_admit_next_worker_operation(stop)');
+const poll = receive.indexOf('result = receive => result');
+const recheck = receive.lastIndexOf('may_admit_next_worker_operation(stop)');
+if (admission < 0 || poll <= admission || recheck <= poll || !receive.includes('biased;')) {
+  fail('Events must fence receive before polling and after delivery readiness');
 }
 
 for (const forbidden of [

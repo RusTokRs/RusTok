@@ -1,0 +1,1 @@
+export { DigitalKeyPage } from './page';

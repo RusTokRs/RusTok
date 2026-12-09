@@ -39,8 +39,13 @@ evolves in its owning crates.
   durable completion and exact cursor ACK. Both routes stop admission during
   idle receive, recheck stop before starting effects, and finish admitted
   effects before cursor close. Source regressions for historical-route receive
-  admission are authored, not executed. Other broker-specific consumers and
-  the remaining host transport dependencies still require boundary review.
+  admission are authored, not executed. Product refresh and Social Graph
+  Index now use the same Events receive/stop admission helper; it preserves
+  idle and receive failure results and never cancels admitted owner work.
+  Social Graph raw-poison publication delegates to its existing consumer
+  connection; the host retains the durable claim, publication receipt and
+  acknowledgement sequencing. The remaining broker-specific cursor types
+  and host transport dependencies still require boundary review.
   Notifications now receives its SQL event source through a shared port;
   Events owns the source entity, page selection, row locking and consumer
   acknowledgement adapter. The host still composes the historical SQL intake

@@ -26,6 +26,8 @@ provided and applies the chart's dimension requirements.
 - `AccountingJournalPort::{post_transaction,post_storno_reversal}`
 - `AccountingBalanceReadPort::{read_trial_balance,read_account_balance}`
 - `AccountingJournalService::{create_account,create_posting_rule,post_document,read_transaction}`
+- `AccountingJournalService::list_transactions` returns tenant-scoped journal
+  headers ordered by posting time and journal ID, both descending.
 - `PostingRuleRequest`, `PostingRuleAmount`, `PostingRule`
 - `CreateAccountInput`, `PostJournalTransactionInput`, `JournalPostingItem`,
   `JournalTransactionResponse`, `TrialBalanceQuery`, `TrialBalanceResponse`
@@ -43,6 +45,13 @@ provided and applies the chart's dimension requirements.
   one debit and one credit line per amount using the tenant rule.
 - Storno reverses the directions of one posted journal while preserving minor
   units, currency and analytical dimensions. Read queries are tenant scoped.
+- `TrialBalanceQuery` accepts currency, party, contract, item, warehouse and
+  optional RFC 3339 `from` and `until` timestamps. The period is inclusive
+  at `from` and exclusive at `until`. Earlier entries contribute to opening
+  balances. Turnover totals cover the period. Accounts with an opening balance
+  are included even when they have no movement during the period.
+- Dimension filters apply to individual posting lines. Their totals may
+  differ when the matching debit and credit lines have different dimensions.
 
 ### Domain Invariants
 
@@ -68,6 +77,19 @@ It publishes no external event.
 `PortError` distinguishes unauthorized access, validation errors, missing
 records, conflicting requests, database unavailability, deadlines and
 integrity failures. Database internals stay in the owner boundary.
+
+## Journal search
+
+`GET /api/accounting/journal` requires `accounting:read`. It accepts exact
+`transaction_number`, `document_type` and `document_id` filters. Supply a page size with
+`limit` (1–100, default 50). Reuse the same filters and pass the previous
+response's `next_before_id` as `before_id` to fetch the next page. A null
+cursor marks the end. Use an entry's `id` to read its postings from
+`GET /api/accounting/journal/{id}` or to address its Flex fields.
+
+The GraphQL query `accountingJournal` exposes the same document search to
+direct operators, with camelCase arguments and the response fields
+`entries` and `nextBeforeId`.
 
 ## Document custom fields
 
@@ -118,7 +140,8 @@ Resolve with the preferred locale through `attachedValues`. A patch writes
 one exact locale and the shared fields. Flex applies defaults and checks
 required fields during annotation edits. Required annotation fields do not
 gate ledger posting. Read fallback never supplies values to an exact-locale
-write. Clearing annotations removes their values and retains the most recent
+write. A mutation returns shared fields and values saved for its exact locale.
+Clearing annotations removes their values and retains the most recent
 writer attribution. The definition remains available to other journals.
 An annotation is supplementary information and does not become an Accounting rule, a currency, or a
 posting dimension.

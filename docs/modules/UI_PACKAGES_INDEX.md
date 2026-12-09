@@ -100,6 +100,9 @@ integration. The canonical source of truth here is only manifest wiring.
 
 ### Optional/Admin Surfaces
 
+- Digital Keys accounting workspace: [Leptos package](../../crates/modules/rustok-digital-key/admin/README.md)
+  and [Next Admin package](../../apps/next-admin/packages/digital-key/README.md).
+
 - `rustok-notifications` admin UI: [README](../../crates/modules/rustok-notifications/admin/README.md)
 - `rustok-marketplace-listing` admin UI: [README](../../crates/modules/rustok-marketplace-listing/admin/README.md)
 - `rustok-groups` admin UI: [README](../../crates/modules/rustok-groups/admin/README.md)

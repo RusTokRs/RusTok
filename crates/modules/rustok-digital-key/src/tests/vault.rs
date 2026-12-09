@@ -21,7 +21,7 @@ async fn setup() -> (DatabaseConnection, Vault, Uuid, Uuid) {
     setup_on(db).await
 }
 
-async fn setup_on(db: DatabaseConnection) -> (DatabaseConnection, Vault, Uuid, Uuid) {
+pub(crate) async fn setup_on(db: DatabaseConnection) -> (DatabaseConnection, Vault, Uuid, Uuid) {
     db.execute_unprepared("CREATE TABLE IF NOT EXISTS tenants (id UUID PRIMARY KEY NOT NULL)")
         .await
         .unwrap();
@@ -390,6 +390,14 @@ async fn postgres_competing_invoices_allocate_distinct_keys() {
         .await
         .unwrap()
         .id;
+    assert_eq!(
+        independent
+            .receipt_for_external_invoice(tenant, client, "PG-1")
+            .await
+            .unwrap()
+            .id,
+        first
+    );
     let (a, b) = tokio::join!(
         vault.approve(tenant, actor, first),
         independent.approve(tenant, actor, second)
@@ -400,6 +408,23 @@ async fn postgres_competing_invoices_allocate_distinct_keys() {
     let b = independent.disclose(tenant, actor, second).await.unwrap();
     assert_ne!(a[0].product_key, b[0].product_key);
     assert_eq!(vault.stock(tenant, stock()).await.unwrap()[0].available, 0);
+    let rows = vault
+        .pool_report(
+            tenant,
+            client,
+            &invoice("PG-1", 1).store_id,
+            &std::collections::BTreeSet::from([stock().pool, "EMPTY".to_owned()]),
+            crate::dto::PoolReportQuery {
+                from_ms: None,
+                until_ms: None,
+            },
+        )
+        .await
+        .unwrap();
+    let pool = rows.iter().find(|row| row.pool == stock().pool).unwrap();
+    assert_eq!((pool.received, pool.sold, pool.available), (2, 2, 0));
+    let empty = rows.iter().find(|row| row.pool == "EMPTY").unwrap();
+    assert_eq!((empty.received, empty.sold, empty.available), (0, 0, 0));
     use crate::ports::StockOperation;
     assert_eq!(
         vault
@@ -421,7 +446,7 @@ async fn postgres_competing_invoices_allocate_distinct_keys() {
         .unwrap();
 }
 
-fn xlsx(cell: &str) -> Bytes {
+pub(crate) fn xlsx(cell: &str) -> Bytes {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     let files = [
         ("[Content_Types].xml", r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>"#.to_string()),
