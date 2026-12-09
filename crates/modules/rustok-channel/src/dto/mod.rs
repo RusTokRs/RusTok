@@ -448,10 +448,20 @@ pub struct ChannelResolutionRuleResponse {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Source of a rendered name; this is presentation metadata, not an editable value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChannelNameDisplaySource {
+    Translation { locale: String },
+    Slug,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelResolutionPolicySetDetailResponse {
     pub policy_set: ChannelResolutionPolicySetResponse,
     pub rules: Vec<ChannelResolutionRuleResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name_source: Option<ChannelNameDisplaySource>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -460,6 +470,8 @@ pub struct ChannelDetailResponse {
     pub targets: Vec<ChannelTargetResponse>,
     pub module_bindings: Vec<ChannelModuleBindingResponse>,
     pub oauth_apps: Vec<ChannelOauthAppResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name_source: Option<ChannelNameDisplaySource>,
 }
 
 #[cfg(test)]

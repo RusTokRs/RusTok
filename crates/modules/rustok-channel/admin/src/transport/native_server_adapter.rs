@@ -207,8 +207,23 @@ fn map_current_channel(value: rustok_api::ChannelContext) -> ResolvedChannelCont
 }
 
 #[cfg(feature = "ssr")]
+fn map_name_display_source(
+    source: rustok_channel::ChannelNameDisplaySource,
+) -> crate::model::ChannelNameDisplaySource {
+    match source {
+        rustok_channel::ChannelNameDisplaySource::Translation { locale } => {
+            crate::model::ChannelNameDisplaySource::Translation { locale }
+        }
+        rustok_channel::ChannelNameDisplaySource::Slug => {
+            crate::model::ChannelNameDisplaySource::Slug
+        }
+    }
+}
+
+#[cfg(feature = "ssr")]
 fn map_channel_detail(value: rustok_channel::ChannelDetailResponse) -> ChannelDetail {
     ChannelDetail {
+        display_name_source: value.display_name_source.map(map_name_display_source),
         channel: map_channel_record(value.channel),
         targets: value.targets.into_iter().map(map_target_record).collect(),
         module_bindings: value
@@ -229,6 +244,7 @@ fn map_policy_set_detail(
     value: rustok_channel::ChannelResolutionPolicySetDetailResponse,
 ) -> ChannelResolutionPolicySetDetail {
     ChannelResolutionPolicySetDetail {
+        display_name_source: value.display_name_source.map(map_name_display_source),
         policy_set: map_policy_set_record(value.policy_set),
         rules: value
             .rules

@@ -71,18 +71,30 @@ pub struct ResolvedChannelContext {
     pub resolution_trace: Vec<ChannelResolutionTraceStep>,
 }
 
+/// Source of a rendered name; this is presentation metadata, not an editable value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChannelNameDisplaySource {
+    Translation { locale: String },
+    Slug,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct ChannelDetail {
     pub channel: ChannelRecord,
     pub targets: Vec<ChannelTargetRecord>,
     pub module_bindings: Vec<ChannelModuleBindingRecord>,
     pub oauth_apps: Vec<ChannelOauthAppRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name_source: Option<ChannelNameDisplaySource>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ChannelResolutionPolicySetDetail {
     pub policy_set: ChannelResolutionPolicySetRecord,
     pub rules: Vec<ChannelResolutionRuleRecord>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name_source: Option<ChannelNameDisplaySource>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]

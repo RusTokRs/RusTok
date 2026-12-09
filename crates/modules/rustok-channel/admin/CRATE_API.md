@@ -10,6 +10,9 @@
 
 ### Models
 - `ChannelAdminBootstrap`: Complete bootstrap payload for channel administration, including exact name revisions for conditional renames.
+- `ChannelDetail` and `ChannelResolutionPolicySetDetail`: optional
+  `display_name_source` reports a translated display name's locale or slug-only
+  display. It never replaces the exact editable name in bootstrap.
 - `CreateChannelPayload` and `CreateResolutionPolicySetPayload`: the optional
   expected name locale only checks the observed form language against the host
   locale; it is not a locale override.

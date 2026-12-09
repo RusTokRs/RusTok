@@ -331,6 +331,12 @@ pub(super) fn PolicySetCard(
         });
     };
 
+    let fallback_notice = missing_name_notice(
+        ui_locale.as_deref(),
+        &edit_locale,
+        exact_name.is_some(),
+        policy_set.display_name_source.as_ref(),
+    );
     let rename_name = RwSignal::new(exact_name.unwrap_or_default());
     let rename_label = t(
         ui_locale.as_deref(),
@@ -446,6 +452,7 @@ pub(super) fn PolicySetCard(
 
             <form class="flex flex-wrap items-end gap-2" on:submit=on_rename>
                 <span class="text-sm text-muted-foreground">{name_edit.get_value().locale}</span>
+                <MissingNameNotice text=fallback_notice />
                 <LegacyNameReview name=legacy_name set_draft=rename_name.write_only() disabled=busy />
                 <Input
                     aria_label=rename_label.clone()

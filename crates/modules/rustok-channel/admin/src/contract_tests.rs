@@ -82,6 +82,9 @@ fn model_dto_serde_roundtrips() {
             resolution_trace: vec![],
         }),
         channels: vec![ChannelDetail {
+            display_name_source: Some(crate::model::ChannelNameDisplaySource::Translation {
+                locale: "en".into(),
+            }),
             channel: ChannelRecord {
                 id: "chan-1".to_string(),
                 tenant_id: "ten-1".to_string(),
@@ -121,6 +124,9 @@ fn model_dto_serde_roundtrips() {
             }],
         }],
         policy_sets: vec![ChannelResolutionPolicySetDetail {
+            display_name_source: Some(crate::model::ChannelNameDisplaySource::Translation {
+                locale: "en".into(),
+            }),
             policy_set: ChannelResolutionPolicySetRecord {
                 id: "set-1".to_string(),
                 tenant_id: "ten-1".to_string(),

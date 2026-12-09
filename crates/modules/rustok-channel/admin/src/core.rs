@@ -41,6 +41,36 @@ impl CreateNameDraft {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MissingNameDisplay<'a> {
+    Translation(&'a str),
+    Slug,
+    Unspecified,
+}
+
+/// Exact editable data and presentation are independent. Do not infer the
+/// translation language from the text, tenant default, or interface language.
+pub(crate) fn missing_name_display<'a>(
+    editable_locale: &str,
+    has_exact_name: bool,
+    displayed_source: Option<&'a crate::model::ChannelNameDisplaySource>,
+) -> Option<MissingNameDisplay<'a>> {
+    if editable_locale.is_empty() || has_exact_name {
+        return None;
+    }
+    use crate::model::ChannelNameDisplaySource;
+    match displayed_source {
+        // A concurrent refresh may see an exact display row after an earlier
+        // read found no editable row. Do not describe that display as fallback.
+        Some(ChannelNameDisplaySource::Translation { locale }) if locale == editable_locale => None,
+        Some(ChannelNameDisplaySource::Translation { locale }) => {
+            Some(MissingNameDisplay::Translation(locale))
+        }
+        Some(ChannelNameDisplaySource::Slug) => Some(MissingNameDisplay::Slug),
+        None => Some(MissingNameDisplay::Unspecified),
+    }
+}
+
 pub(crate) fn policy_set_rename_payload(
     name: &str,
     name_edit: crate::model::ChannelNameEdit,
@@ -502,6 +532,9 @@ mod tests {
     fn bootstrap_with_channel(id: &str) -> ChannelAdminBootstrap {
         ChannelAdminBootstrap {
             channels: vec![ChannelDetail {
+                display_name_source: Some(crate::model::ChannelNameDisplaySource::Translation {
+                    locale: "en".into(),
+                }),
                 channel: ChannelRecord {
                     id: id.to_string(),
                     tenant_id: "tenant".to_string(),
@@ -557,6 +590,9 @@ mod tests {
     #[test]
     fn normalizes_policy_set_and_rule_selection_cleanup() {
         let policy_sets = vec![ChannelResolutionPolicySetDetail {
+            display_name_source: Some(crate::model::ChannelNameDisplaySource::Translation {
+                locale: "en".into(),
+            }),
             policy_set: ChannelResolutionPolicySetRecord {
                 id: "set-a".to_string(),
                 tenant_id: "tenant".to_string(),
@@ -666,6 +702,31 @@ mod tests {
         let inactive = channel_status_badge(false);
         assert_eq!(inactive.label_key, "channel.card.statusInactive");
         assert_eq!(inactive.label_fallback, "Inactive");
+    }
+
+    #[test]
+    fn missing_name_notice_depends_on_exact_storage_and_actual_display_source() {
+        use crate::model::ChannelNameDisplaySource;
+        let english = ChannelNameDisplaySource::Translation {
+            locale: "en".into(),
+        };
+        let french = ChannelNameDisplaySource::Translation {
+            locale: "fr".into(),
+        };
+        assert_eq!(
+            missing_name_display("fr", false, Some(&english)),
+            Some(MissingNameDisplay::Translation("en"))
+        );
+        assert_eq!(
+            missing_name_display("fr", false, Some(&ChannelNameDisplaySource::Slug)),
+            Some(MissingNameDisplay::Slug)
+        );
+        assert_eq!(
+            missing_name_display("fr", false, None),
+            Some(MissingNameDisplay::Unspecified)
+        );
+        assert_eq!(missing_name_display("fr", true, Some(&french)), None);
+        assert_eq!(missing_name_display("fr", false, Some(&french)), None);
     }
 
     #[test]

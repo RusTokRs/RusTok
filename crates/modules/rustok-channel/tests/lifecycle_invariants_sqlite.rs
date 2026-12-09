@@ -146,6 +146,11 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
         .await
         .expect("French admin catalog");
     assert_eq!(french.channels[0].channel.name, "Boutique");
+    let french_source = Some(rustok_channel::ChannelNameDisplaySource::Translation {
+        locale: "fr-CA".into(),
+    });
+    assert_eq!(french.channels[0].display_name_source, french_source);
+    assert_eq!(french.policy_sets[0].display_name_source, french_source);
     assert_eq!(french.channel_options[0].name, "Boutique");
     assert_eq!(french.policy_sets[0].policy_set.name, "Règles");
     let german = base
@@ -168,6 +173,24 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
         "Default policy"
     );
 
+    let english_fallback = german
+        .read_admin_catalog(tenant, Default::default())
+        .await
+        .expect("English fallback catalog");
+    let english_source = Some(rustok_channel::ChannelNameDisplaySource::Translation {
+        locale: "en".into(),
+    });
+    assert_eq!(
+        english_fallback.channels[0].display_name_source,
+        english_source
+    );
+    assert_eq!(
+        english_fallback.policy_sets[0].display_name_source,
+        english_source
+    );
+    assert!(english_fallback.exact_names.channels.is_empty());
+    assert!(english_fallback.exact_names.policy_sets.is_empty());
+
     // A request snapshot can outlive a site-default change. Admin display must
     // use that snapshot, not reread a different default from the database.
     let admission = rustok_api::SiteLocaleAdmission::new(["de", "fr-CA"], "fr-CA".into());
@@ -177,6 +200,8 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
         .await
         .expect("host snapshot");
     assert_eq!(catalog.channels[0].channel.name, "Boutique");
+    assert_eq!(catalog.channels[0].display_name_source, french_source);
+    assert_eq!(catalog.policy_sets[0].display_name_source, french_source);
     assert_eq!(catalog.channel_options[0].name, "Boutique");
     assert_eq!(catalog.policy_sets[0].policy_set.name, "Règles");
     assert_eq!(catalog.exact_names.locale, "de");
@@ -322,6 +347,14 @@ async fn legacy_channel_and_policy_names_are_preserved_but_not_runtime_fallbacks
         .await
         .expect("legacy review");
     assert_eq!(review.channels[0].channel.name, "web");
+    assert_eq!(
+        review.channels[0].display_name_source,
+        Some(rustok_channel::ChannelNameDisplaySource::Slug)
+    );
+    assert_eq!(
+        review.policy_sets[0].display_name_source,
+        Some(rustok_channel::ChannelNameDisplaySource::Slug)
+    );
     assert_eq!(review.policy_sets[0].policy_set.name, "rules");
     assert_eq!(
         review

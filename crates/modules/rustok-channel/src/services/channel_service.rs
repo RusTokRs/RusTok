@@ -16,12 +16,12 @@ use rustok_events::SalesChannelIndexRefreshEvent;
 use crate::dto::{
     BindChannelModuleInput, BindChannelOauthAppInput, ChannelAdminCatalog, ChannelAdminExactNames,
     ChannelAdminLegacyNames, ChannelAdminOption, ChannelAdminPage, ChannelBootstrapRequest,
-    ChannelDetailResponse, ChannelModuleBindingResponse, ChannelNameEdit, ChannelOauthAppResponse,
-    ChannelResolutionPolicySetDetailResponse, ChannelResolutionPolicySetResponse,
-    ChannelResolutionRuleResponse, ChannelResponse, ChannelTargetResponse, CreateChannelInput,
-    CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
-    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, UpdateChannelInput,
-    UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
+    ChannelDetailResponse, ChannelModuleBindingResponse, ChannelNameDisplaySource, ChannelNameEdit,
+    ChannelOauthAppResponse, ChannelResolutionPolicySetDetailResponse,
+    ChannelResolutionPolicySetResponse, ChannelResolutionRuleResponse, ChannelResponse,
+    ChannelTargetResponse, CreateChannelInput, CreateChannelResolutionPolicySetInput,
+    CreateChannelResolutionRuleInput, CreateChannelTargetInput, ReorderChannelResolutionRulesInput,
+    UpdateChannelInput, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
 };
 use crate::entities::channel::{self, ActiveModel as ChannelActiveModel};
 use crate::entities::channel_module_binding::{
@@ -177,7 +177,7 @@ impl ChannelService {
             self.name_fallback_locale.as_ref(),
         )
         .await?;
-        let name = names.remove(&model.id);
+        let name = names.remove(&model.id).map(|name| name.value);
         Ok(to_channel_response(model, name))
     }
 
@@ -193,7 +193,7 @@ impl ChannelService {
             self.name_fallback_locale.as_ref(),
         )
         .await?;
-        let name = names.remove(&model.id);
+        let name = names.remove(&model.id).map(|name| name.value);
         Ok(to_channel_resolution_policy_set_response(model, name))
     }
 
@@ -748,7 +748,7 @@ impl ChannelService {
         Ok(models
             .into_iter()
             .map(|model| {
-                let name = names.remove(&model.id);
+                let name = names.remove(&model.id).map(|name| name.value);
                 to_channel_response(model, name)
             })
             .collect())
@@ -900,7 +900,9 @@ impl ChannelService {
             .into_iter()
             .map(|(id, slug)| ChannelAdminOption {
                 id,
-                name: names.remove(&id).unwrap_or_else(|| slug.clone()),
+                name: names
+                    .remove(&id)
+                    .map_or_else(|| slug.clone(), |name| name.value),
                 slug,
             })
             .collect();
@@ -1984,10 +1986,12 @@ impl ChannelService {
             .into_iter()
             .map(|policy_set| {
                 let policy_set_id = policy_set.id;
+                let name = names.remove(&policy_set_id);
                 ChannelResolutionPolicySetDetailResponse {
+                    display_name_source: Some(name_display_source(name.as_ref())),
                     policy_set: to_channel_resolution_policy_set_response(
                         policy_set,
-                        names.remove(&policy_set_id),
+                        name.map(|name| name.value),
                     ),
                     rules: rules_by_set.remove(&policy_set_id).unwrap_or_default(),
                 }
@@ -2312,8 +2316,10 @@ impl ChannelService {
             .into_iter()
             .map(|model| {
                 let id = model.id;
+                let name = names.remove(&id);
                 ChannelDetailResponse {
-                    channel: to_channel_response(model, names.remove(&id)),
+                    display_name_source: Some(name_display_source(name.as_ref())),
+                    channel: to_channel_response(model, name.map(|name| name.value)),
                     targets: targets_by_channel.remove(&id).unwrap_or_default(),
                     module_bindings: modules_by_channel.remove(&id).unwrap_or_default(),
                     oauth_apps: oauth_apps_by_channel.remove(&id).unwrap_or_default(),
@@ -2426,13 +2432,27 @@ async fn tenant_default_locale(
     TenantLocale::new(&locale).map_err(|error| ChannelError::Validation(error.to_string()))
 }
 
+struct LocalizedName {
+    locale: String,
+    value: String,
+}
+
+fn name_display_source(name: Option<&LocalizedName>) -> ChannelNameDisplaySource {
+    match name {
+        Some(name) => ChannelNameDisplaySource::Translation {
+            locale: name.locale.clone(),
+        },
+        None => ChannelNameDisplaySource::Slug,
+    }
+}
+
 async fn localized_names(
     db: &impl ConnectionTrait,
     tenant_id: Uuid,
     requested: Option<&RuntimeLocale>,
     fallback: Option<&TenantLocale>,
     translations: Vec<(Uuid, String, String)>,
-) -> ChannelResult<HashMap<Uuid, String>> {
+) -> ChannelResult<HashMap<Uuid, LocalizedName>> {
     let mut by_owner: HashMap<Uuid, Vec<(String, String)>> = HashMap::new();
     for (id, locale, value) in translations {
         if let Ok(locale) = RuntimeLocale::new(&locale) {
@@ -2460,7 +2480,15 @@ async fn localized_names(
                 |(locale, _)| locale,
             )
             .item
-            .map(|(_, name)| (id, name.clone()))
+            .map(|(locale, name)| {
+                (
+                    id,
+                    LocalizedName {
+                        locale: locale.clone(),
+                        value: name.clone(),
+                    },
+                )
+            })
         })
         .collect())
 }
@@ -2471,7 +2499,7 @@ async fn channel_names(
     ids: &[Uuid],
     requested: Option<&RuntimeLocale>,
     fallback: Option<&TenantLocale>,
-) -> ChannelResult<HashMap<Uuid, String>> {
+) -> ChannelResult<HashMap<Uuid, LocalizedName>> {
     let mut translations = Vec::new();
     for ids in ids.chunks(250) {
         use channel_translation::Column;
@@ -2495,7 +2523,7 @@ async fn policy_names(
     ids: &[Uuid],
     requested: Option<&RuntimeLocale>,
     fallback: Option<&TenantLocale>,
-) -> ChannelResult<HashMap<Uuid, String>> {
+) -> ChannelResult<HashMap<Uuid, LocalizedName>> {
     let mut translations = Vec::new();
     for ids in ids.chunks(250) {
         use policy_translation::Column;

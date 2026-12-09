@@ -178,3 +178,7 @@ channel-legacyName-copy = Use as draft
 
 channel-nameLanguage = Name language
 channel-error-createNameContextChanged = The name language or site changed. Clear the name and enter it again for the current site and language.
+
+channel-nameFallback-translation = No name in { $locale } yet. Showing the name in { $source }.
+channel-nameFallback-slug = No name in { $locale } yet. Showing the identifier instead.
+channel-nameFallback-missing = No name in { $locale } yet. The displayed name is not a translation for this language.

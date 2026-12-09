@@ -443,6 +443,42 @@ pub fn ChannelAdmin() -> impl IntoView {
     }
 }
 
+fn missing_name_notice(
+    ui_locale: Option<&str>,
+    editable_locale: &str,
+    has_exact_name: bool,
+    displayed_source: Option<&crate::model::ChannelNameDisplaySource>,
+) -> Option<String> {
+    use crate::core::MissingNameDisplay;
+    let source =
+        crate::core::missing_name_display(editable_locale, has_exact_name, displayed_source)?;
+    let (key, fallback, args) = match source {
+        MissingNameDisplay::Translation(source) => (
+            "channel.nameFallback.translation",
+            "The name is not translated in {locale}. The displayed name is from {source}.",
+            rustok_ui_i18n::fluent_args!("locale" => editable_locale.to_owned(), "source" => source.to_owned()),
+        ),
+        MissingNameDisplay::Slug => (
+            "channel.nameFallback.slug",
+            "The name is not translated in {locale}. The identifier is shown instead.",
+            rustok_ui_i18n::fluent_args!("locale" => editable_locale.to_owned()),
+        ),
+        MissingNameDisplay::Unspecified => (
+            "channel.nameFallback.missing",
+            "The name is not translated in {locale}. The displayed name is not an exact translation.",
+            rustok_ui_i18n::fluent_args!("locale" => editable_locale.to_owned()),
+        ),
+    };
+    Some(crate::i18n::format(ui_locale, key, Some(&args), fallback))
+}
+
+#[component]
+fn MissingNameNotice(text: Option<String>) -> impl IntoView {
+    text.map(|text| view! {
+        <p data-channel-name-fallback class="basis-full text-sm text-muted-foreground">{text}</p>
+    })
+}
+
 #[component]
 fn LegacyNameReview(
     name: Option<String>,
