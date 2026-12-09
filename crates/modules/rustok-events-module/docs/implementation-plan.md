@@ -28,7 +28,10 @@ evolves in its owning crates.
   Outbox relay, Outbox and owner receipt retention workers now live in Events under
   `profile-control`. The host registers their handles, supplies the stop
   watch and joins them before connector shutdown. Shared stop admission
-  remains in `rustok-runtime`. Source changes are not runtime verification.
+  remains in `rustok-runtime`. Events also owns the retry/DLQ/retention
+  policy types and resolves their execution configuration, while the host
+  retains its existing serialized configuration envelope. Source changes are
+  not runtime verification.
 - Canonical schemas and validation remain in `rustok-events`. Outbox owns its
   transactional queue and Iggy owns its PostgreSQL logical journal.
 - Leptos and Next admin packages are present, while live transport parity and

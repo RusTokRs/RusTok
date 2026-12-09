@@ -60,6 +60,15 @@ restart metric. The historical service actor identity is preserved. No transport
 by publisher-only features. The current combined host still requires both
 backends; single-backend worker and installation composition remain open.
 
+### SQL delivery policy
+
+`RelayRetryPolicy`, `DlqSettings` and `OutboxRetentionSettings` are owned by
+Events under `profile-control`. The host's existing settings paths re-export
+these types without changing their serialized field names or defaults.
+Events resolves the relay execution configuration and validates bounded
+retention separately for SQL delivery and for owner-operation receipts in
+standalone Iggy. Receipt retention remains independent of event-row retention.
+
 ### Optional publisher composition
 
 Select `outbox-publisher` or `iggy-publisher` to compile the corresponding

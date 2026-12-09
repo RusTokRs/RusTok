@@ -36,6 +36,13 @@ pub mod iggy_module_delivery_worker;
 pub mod outbox_relay_worker;
 #[cfg(feature = "profile-control")]
 pub mod outbox_retention_worker;
+#[cfg(feature = "profile-control")]
+mod outbox_settings;
+#[cfg(feature = "profile-control")]
+pub use outbox_settings::{
+    DlqSettings, OutboxRetentionSettings, RelayRetryPolicy, resolve_outbox_relay_config,
+    resolve_outbox_retention, resolve_owner_receipt_retention,
+};
 
 #[cfg(feature = "outbox-publisher")]
 mod observation;
