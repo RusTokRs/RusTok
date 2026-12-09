@@ -278,27 +278,7 @@ pub struct EventSettings {
     pub iggy_journal: Option<IggyJournalSettings>,
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct IggyJournalSettings {
-    pub host: String,
-    #[serde(default = "default_postgres_port")]
-    pub port: u16,
-    pub database: String,
-    pub user: String,
-    pub password_env: Option<String>,
-    pub slot: String,
-    pub publication: String,
-    pub tls_ca_file: Option<std::path::PathBuf>,
-    #[serde(default)]
-    pub disable_tls: bool,
-    /// Additional owner groups that must complete each topic before returning to Outbox.
-    #[serde(default)]
-    pub required_consumer_groups: std::collections::BTreeMap<String, Vec<String>>,
-}
-
-fn default_postgres_port() -> u16 {
-    5432
-}
+pub use rustok_events_module::IggyJournalSettings;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct EventBackpressureSettings {
@@ -327,115 +307,9 @@ impl Default for EventBackpressureSettings {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct RelayRetryPolicy {
-    #[serde(default = "default_relay_max_attempts")]
-    pub max_attempts: i32,
-    #[serde(default = "default_relay_backoff_base_ms")]
-    pub base_backoff_ms: u64,
-    #[serde(default = "default_relay_backoff_max_ms")]
-    pub max_backoff_ms: u64,
-}
+pub use rustok_events_module::{DlqSettings, OutboxRetentionSettings, RelayRetryPolicy};
 
-impl Default for RelayRetryPolicy {
-    fn default() -> Self {
-        Self {
-            max_attempts: default_relay_max_attempts(),
-            base_backoff_ms: default_relay_backoff_base_ms(),
-            max_backoff_ms: default_relay_backoff_max_ms(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct DlqSettings {
-    #[serde(default = "default_dlq_enabled")]
-    pub enabled: bool,
-    #[serde(default = "default_dlq_max_attempts")]
-    pub max_attempts: i32,
-}
-
-impl Default for DlqSettings {
-    fn default() -> Self {
-        Self {
-            enabled: default_dlq_enabled(),
-            max_attempts: default_dlq_max_attempts(),
-        }
-    }
-}
-
-/// Bounded retention for delivered outbox rows.
-///
-/// The outbox is both the delivery queue and the durable record of what was
-/// delivered, so retention only ever removes rows that reached the transport
-/// (`status = 'dispatched'` with a `dispatched_at` older than the window).
-/// Undelivered rows still owe a delivery and dead-lettered rows are the DLQ an
-/// operator works through; the pruner never touches either.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-pub struct OutboxRetentionSettings {
-    #[serde(default = "default_outbox_retention_enabled")]
-    pub enabled: bool,
-    #[serde(default = "default_outbox_retention_days")]
-    pub retention_days: u64,
-    #[serde(default = "default_outbox_retention_batch_size")]
-    pub batch_size: u64,
-    #[serde(default = "default_outbox_retention_interval_seconds")]
-    pub interval_seconds: u64,
-    /// Days a dead-lettered event is kept; 0 keeps the DLQ forever.
-    #[serde(default = "default_outbox_failed_retention_days")]
-    pub failed_retention_days: u64,
-    /// Days a terminal owner-operation receipt is kept in either Events
-    /// profile. Zero keeps receipts forever. A retry after pruning can run
-    /// the operation again.
-    #[serde(default = "default_outbox_receipt_retention_days")]
-    pub receipt_retention_days: u64,
-}
-
-impl Default for OutboxRetentionSettings {
-    fn default() -> Self {
-        Self {
-            enabled: default_outbox_retention_enabled(),
-            retention_days: default_outbox_retention_days(),
-            batch_size: default_outbox_retention_batch_size(),
-            interval_seconds: default_outbox_retention_interval_seconds(),
-            failed_retention_days: default_outbox_failed_retention_days(),
-            receipt_retention_days: default_outbox_receipt_retention_days(),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, Deserialize, Serialize, Eq, PartialEq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum EventDeliveryProfile {
-    #[default]
-    Outbox,
-    // Read only from a persisted historical route so it can be drained.
-    #[serde(skip_deserializing)]
-    OutboxIggy,
-    Iggy,
-}
-
-impl EventDeliveryProfile {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Outbox => "outbox",
-            Self::OutboxIggy => "outbox_iggy",
-            Self::Iggy => "iggy",
-        }
-    }
-
-    pub const fn requires_iggy(self) -> bool {
-        matches!(self, Self::OutboxIggy | Self::Iggy)
-    }
-
-    pub fn parse(value: &str) -> Option<Self> {
-        match value.trim().to_ascii_lowercase().as_str() {
-            "outbox" => Some(Self::Outbox),
-            "iggy" => Some(Self::Iggy),
-            _ => None,
-        }
-    }
-}
+pub use rustok_events_module::EventDeliveryProfile;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, Default, Eq, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -1411,50 +1285,6 @@ fn default_readiness_search_max_lag_seconds() -> u64 {
 
 fn default_event_channel_capacity() -> usize {
     128
-}
-
-fn default_relay_max_attempts() -> i32 {
-    5
-}
-
-fn default_relay_backoff_base_ms() -> u64 {
-    1_000
-}
-
-fn default_relay_backoff_max_ms() -> u64 {
-    60_000
-}
-
-fn default_dlq_enabled() -> bool {
-    true
-}
-
-fn default_dlq_max_attempts() -> i32 {
-    10
-}
-
-fn default_outbox_retention_enabled() -> bool {
-    true
-}
-
-fn default_outbox_retention_days() -> u64 {
-    30
-}
-
-fn default_outbox_retention_batch_size() -> u64 {
-    rustok_outbox::DEFAULT_OUTBOX_RETENTION_BATCH_SIZE
-}
-
-fn default_outbox_retention_interval_seconds() -> u64 {
-    3_600
-}
-
-fn default_outbox_failed_retention_days() -> u64 {
-    0
-}
-
-fn default_outbox_receipt_retention_days() -> u64 {
-    90
 }
 
 fn default_backpressure_max_queue_depth() -> usize {

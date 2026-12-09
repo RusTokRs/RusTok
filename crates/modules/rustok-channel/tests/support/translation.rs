@@ -138,6 +138,26 @@ pub async fn round_trip(
         .await?;
     assert_eq!(fallback.channels[0].channel.name, "Online shop");
     assert_eq!(fallback.policy_sets[0].policy_set.name, "Default policy");
+    let mut linked: Vec<_> = [
+        fallback.channels[0]
+            .translation_resource
+            .as_ref()
+            .expect("Channel workflow identity"),
+        fallback.policy_sets[0]
+            .translation_resource
+            .as_ref()
+            .expect("policy workflow identity"),
+    ]
+    .into_iter()
+    .map(|target| target.resource_id.as_str())
+    .collect();
+    let mut published = vec![
+        first.resources[0].identity.resource_id.as_str(),
+        second.resources[0].identity.resource_id.as_str(),
+    ];
+    linked.sort_unstable();
+    published.sort_unstable();
+    assert_eq!(linked, published);
     assert_eq!(fallback.exact_names.locale, "fr");
     assert!(fallback.exact_names.channels.is_empty());
     assert!(fallback.exact_names.policy_sets.is_empty());

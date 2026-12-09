@@ -173,6 +173,9 @@ async fn product_storefront_eav_postgres_retains_option_code_uuid_and_never_equi
     cleanup
 }
 
+#[path = "storefront_shadow_eav_postgres_tests/remote.rs"]
+mod remote;
+
 #[tokio::test]
 async fn product_storefront_facets_match_exact_index_counts_for_fixed_owner_vocabulary()
 -> TestResult<()> {

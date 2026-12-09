@@ -26,6 +26,8 @@ use crate::error::{ForumError, ForumResult};
 use crate::state_machine::{ReplyStatus, TopicStatus};
 
 use super::category_audience::lock_category_tree_in_tx;
+use super::counter_lock::lock_counter_scopes_in_tx;
+use super::reply_move_position::{ensure_moved_reply_position_has_successor, next_moved_reply_position_in_tx};
 use super::projection_invalidation::{
     publish_forum_category_projection_in_tx, publish_forum_topic_projection_in_tx,
 };
@@ -189,10 +191,8 @@ impl ForumReplyRangeMoveService {
         lock_counter_scopes_in_tx(
             &txn,
             tenant_id,
-            preliminary_source.category_id,
-            preliminary_target.category_id,
-            source_topic_id,
-            prepared.target_topic_id,
+            &[preliminary_source.category_id, preliminary_target.category_id],
+            &[source_topic_id, prepared.target_topic_id],
         )
         .await?;
         lock_topic_rows_in_tx(
@@ -327,12 +327,31 @@ impl ForumReplyRangeMoveService {
             ));
         }
 
-        let target_max_position =
-            maximum_reply_position_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
-        let target_start_position = target_max_position.checked_add(1).ok_or_else(|| {
-            ForumError::Validation("Forum reply range move target position overflow".to_string())
-        })?;
+        let target_start_position =
+            next_moved_reply_position_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
+        let last_moved_position = target_start_position
+            .checked_add(i64::from(moved_reply_count) - 1)
+            .ok_or_else(|| ForumError::Validation("Forum reply range move target position overflow".into()))?;
+        ensure_moved_reply_position_has_successor(last_moved_position)?;
         let now = Utc::now();
+        // PostgreSQL's composite solution/reply FK uses ON UPDATE CASCADE.
+        // Remove the exact relation before changing reply ownership, as the
+        // whole-topic merge does. Otherwise it already exists on the target
+        // when we try to insert it; SQLite has no equivalent cascade.
+        if let Some(solution) = moved_solution.as_ref() {
+            let removed = forum_solution::Entity::delete_many()
+                .filter(forum_solution::Column::TenantId.eq(tenant_id))
+                .filter(forum_solution::Column::TopicId.eq(source_topic_id))
+                .filter(forum_solution::Column::ReplyId.eq(solution.reply_id))
+                .exec(&txn)
+                .await?;
+            if removed.rows_affected != 1 {
+                return Err(ForumError::Validation(
+                    "Forum reply range move accepted solution changed concurrently".into(),
+                ));
+            }
+        }
+
         let audit = move_replies_in_tx(
             &txn,
             tenant_id,
@@ -374,11 +393,6 @@ impl ForumReplyRangeMoveService {
             .or_else(|| target_solution.as_ref().map(|solution| solution.reply_id));
 
         if let Some(solution) = moved_solution.as_ref() {
-            forum_solution::Entity::delete_many()
-                .filter(forum_solution::Column::TenantId.eq(tenant_id))
-                .filter(forum_solution::Column::TopicId.eq(source_topic_id))
-                .exec(&txn)
-                .await?;
             forum_solution::ActiveModel {
                 topic_id: Set(prepared.target_topic_id),
                 tenant_id: Set(tenant_id),
@@ -672,46 +686,6 @@ async fn lock_range_move_tenant_in_tx(
     }
 }
 
-async fn lock_counter_scopes_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    source_category_id: Uuid,
-    target_category_id: Uuid,
-    source_topic_id: Uuid,
-    target_topic_id: Uuid,
-) -> ForumResult<()> {
-    match txn.get_database_backend() {
-        DatabaseBackend::Postgres => {
-            let mut category_ids = vec![source_category_id, target_category_id];
-            category_ids.sort();
-            category_ids.dedup();
-            for category_id in category_ids {
-                txn.execute_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Postgres,
-                    "SELECT forum_counter_lock($1)",
-                    vec![format!("forum:category:{tenant_id}:{category_id}").into()],
-                ))
-                .await?;
-            }
-            let mut topic_ids = vec![source_topic_id, target_topic_id];
-            topic_ids.sort();
-            for topic_id in topic_ids {
-                txn.execute_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Postgres,
-                    "SELECT forum_counter_lock($1)",
-                    vec![format!("forum:topic:{tenant_id}:{topic_id}").into()],
-                ))
-                .await?;
-            }
-            Ok(())
-        }
-        DatabaseBackend::Sqlite => Ok(()),
-        backend => Err(ForumError::Validation(format!(
-            "Forum reply range move counter locking does not support {backend:?}"
-        ))),
-    }
-}
-
 async fn lock_topic_rows_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -991,21 +965,6 @@ async fn load_valid_solution_in_tx(
         marked_by_user_id: solution.marked_by_user_id,
         marked_at: solution.marked_at,
     }))
-}
-
-async fn maximum_reply_position_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    topic_id: Uuid,
-) -> ForumResult<i64> {
-    Ok(forum_reply::Entity::find()
-        .filter(forum_reply::Column::TenantId.eq(tenant_id))
-        .filter(forum_reply::Column::TopicId.eq(topic_id))
-        .order_by_desc(forum_reply::Column::Position)
-        .one(txn)
-        .await?
-        .map(|reply| reply.position)
-        .unwrap_or(0))
 }
 
 async fn move_replies_in_tx(

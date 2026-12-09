@@ -238,6 +238,7 @@ impl ProductStorefrontIndexBudgetedProjectionExecutor {
         };
 
         let fallback_locale = params.fallback_locale.clone();
+        let public_channel = params.public_channel_slug.clone();
         let details_request = product_storefront_card_details_request(
             params.public_channel_slug.as_deref(),
             &fallback_locale,
@@ -272,6 +273,7 @@ impl ProductStorefrontIndexBudgetedProjectionExecutor {
         let tag_hydration = match projected.as_ref() {
             Ok(projected) => {
                 let mut tag_context = params.context.clone();
+                tag_context.channel.clone_from(&public_channel);
                 tag_context.deadline_ms = Some(tag_hydration_budget_ms);
                 Some(
                     match timeout(

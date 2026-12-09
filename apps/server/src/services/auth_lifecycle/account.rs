@@ -115,7 +115,7 @@ impl AuthLifecycleService {
         .await?;
         // Observe the final account and role after the transactional event write.
         let user = prepared
-            .verify_creation_settlement(&tx, tenant_id, user.id, &expected_status, &role_slug)
+            .verify_creation_settlement(&tx, tenant_id, user.id, &expected_status, &role_slug, None)
             .await?;
         crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user_runtime")
             .await
@@ -146,7 +146,7 @@ impl AuthLifecycleService {
         let user =
             Self::create_user_in_tx(&tx, tenant_id, prepared.clone(), role.clone(), status).await?;
         let user = prepared
-            .verify_creation_settlement(&tx, tenant_id, user.id, &expected_status, &role_slug)
+            .verify_creation_settlement(&tx, tenant_id, user.id, &expected_status, &role_slug, None)
             .await?;
 
         crate::services::auth_lifecycle::commit_auth_transaction(tx, "create_user_db")

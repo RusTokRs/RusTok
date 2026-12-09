@@ -35,6 +35,8 @@ Leptos storefront UI package for the `rustok-blog` module.
 
 - `BlogView` — root storefront view rendered from the host storefront slot registry.
 - `BlogDiscussion` / `BlogDiscussionProps` — isolated interactive discussion and its serialized SSR snapshot (`comment-island`). The snapshot carries the exact post revision and both content/UI locale identities; malformed island payloads return a stable startup error before replacing the server markup.
+  SSR-only builds compile the public thread and native write endpoint, but not
+  the browser composer and its submission adapter.
 
 ## Interactions
 

@@ -90,6 +90,55 @@ automatic diagnostic or requires evidence from the owner.
   [owner admission regression](../../crates/modules/rustok-forum/src/services/create_audience_authorization_tests.rs).
   Source regression authored, not executed.
 
+### P-FORUM-ROUTE-CONTEXT-BINDING — Authenticate the route envelope before terminal decisions
+
+- **Category / dimensions:** authorization; identity and branch completeness.
+- **Failure:** topic and category route transports could resolve an anonymous or
+  terminal gone decision before validating the trusted request tenant, actor or
+  channel pair. Authenticated canonical content checks alone do not fence these
+  earlier branches.
+- **Canonical correction:** share the exact envelope validator with quote reads
+  and run `validate_forum_read_context(tenant_id, auth, request)?` before
+  route lookup and channel-policy admission in every transport. An absent GraphQL
+  HTTP context is distinct from a contradictory supplied context.
+- **Detection:** `rg -n 'validate_forum_read_context|can_disclose_public_gone' crates/modules/rustok-forum`.
+- **Evidence:** [validator](../../crates/modules/rustok-forum/src/topic_read_transport.rs),
+  [GraphQL](../../crates/modules/rustok-forum/src/graphql/topic_route_query.rs),
+  [native](../../crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs).
+  Source regressions authored, not executed.
+
+### P-FORUM-DELETION-GENERATION — Keep immutable history separate from current lifecycle authority
+
+- **Category / dimensions:** lifecycle identity, authorization, branch completeness.
+- **Failure:** a once-per-topic disclosure snapshot rejected a second deletion
+  after audience changes, and could survive restoration as stale disclosure
+  evidence. Immutable gone aliases also blocked subsequent same-owner rename
+  or merge operations.
+- **Canonical correction:** append a sealed disclosure generation within each
+  locked delete transaction and authorize only the latest generation of a
+  currently deleted topic. Preserve immutable alias claims; resolve current
+  canonical identity rather than overwriting old history.
+- **Detection:** `rg -n 'deletion_generation|preserves_source_history' crates/modules/rustok-forum`.
+- **Evidence:** [snapshot owner](../../crates/modules/rustok-forum/src/services/topic_route_tombstone_visibility.rs),
+  [route owner](../../crates/modules/rustok-forum/src/services/topic_route.rs),
+  [ADR](../../DECISIONS/2026-12-09-forum-route-deletion-generations.md).
+  Source regressions authored, not executed.
+
+### P-FORUM-SUBSCRIPTION-ARCHIVE-CLEAR — Preserve explicit opt-out at the lifecycle boundary
+
+- **Category / dimensions:** authorization, lifecycle and storage parity.
+- **Failure:** a blind actor-scoped clear reset an existing subscription to
+  Normal, but the archived-topic storage guard rejected every update. Deleting
+  the row would also discard the explicit override needed after restoration.
+- **Canonical correction:** retain the active-only ordinary writer and allow
+  exactly the same-row Normal reset on archived targets in the storage guard.
+  Preserve identity, creation and delivery history; advance revision once.
+  No archived insert or other preference mutation is admitted.
+- **Detection:** `rg -n 'clear_topic_subscription|forum_reject_archived_topic_subscription_write' crates/modules/rustok-forum`.
+- **Evidence:** [migration](../../crates/modules/rustok-forum/src/migrations/m20261209_000050_allow_archived_subscription_clear.rs),
+  [regression](../../crates/modules/rustok-forum/tests/subscription_levels_sqlite.rs).
+  Source regression authored, not executed.
+
 ### P-READ-STATE-AUDIENCE-TOCTOU — Recheck visibility inside the read-state write transaction
 
 - **Failure:** selected-topic and bulk storefront read-state paths evaluated the
@@ -682,7 +731,7 @@ without evidence of a failure is recorded separately below.
 | `P-FIXTURE-OWNERSHIP` | A migration verifier could attempt cleanup after creation failed because a fixture name already existed. Change `8b407a1bb3` tracks successful acquisition before cleanup. | [Verifier](../../crates/utils/rustok-migrations/src/bin/verify_migrations.rs), [bootstrap](../../crates/utils/rustok-migrations/src/verification/bootstrap.rs) |
 | `P-MIGRATION-DIALECT-DRIFT` | Product's two commit-ordering migrations require PostgreSQL but entered the portable SQLite plan and stopped schema setup. The shared SQLite projection excludes both identities. | [Product migration declarations](../../crates/modules/rustok-product/src/migrations/mod.rs), [SQLite plan and schema test](../../crates/utils/rustok-migrations/src/lib.rs) |
 | `P-DUPLICATE-LEDGER-INSERT` | Signed bootstrap duplicated the release ledger's idempotency insert and omitted the expression for `correlation_id`. PostgreSQL rejected every valid import before it wrote the release. Bootstrap, admission and revocation now use the same insert. | [Release ledger](../../crates/modules/rustok-modules/src/distribution_release.rs), [PostgreSQL test](../../crates/utils/rustok-installer-persistence/tests/postgres_base_distribution_import.rs) |
-| `P-DLQ-MIXED-BIND-TYPES` | The server DLQ scope reused one string bind in both an indexed UUID comparison and a JSON text comparison, which PostgreSQL cannot type consistently. Compose the UUID predicate through the typed ORM column and bind legacy JSON text separately; keep the canonical-key precedence and apply the same condition to the atomic replay update. Detect `rg -n 'sys_event_tenant_condition|sys_event_tenant_sql' apps/server/src/controllers/admin_events.rs`. PostgreSQL fixture authored, unrun. | [DLQ controller](../../apps/server/src/controllers/admin_events.rs) |
+| `P-DLQ-MIXED-BIND-TYPES` | The server DLQ scope reused one string bind in both an indexed UUID comparison and a JSON text comparison, which PostgreSQL cannot type consistently. Compose the UUID predicate through the typed ORM column and bind legacy JSON text separately; keep the canonical-key precedence and apply the same condition to the atomic replay update. Detect `rg -n 'sys_event_tenant_condition|sys_event_tenant_sql' crates/modules/rustok-outbox/src/dlq.rs`. PostgreSQL fixture authored, unrun. | [DLQ owner](../../crates/modules/rustok-outbox/src/dlq.rs) |
 | `P-DB-INTEGER-WIDTH` | The build lookup and worker claim decoded the attempt counter as `i64`. PostgreSQL returned `INT4` and rejected the decode. Both readers now use the same backend-aware counter decoder. | [Build and claim reads](../../crates/modules/rustok-modules/src/distribution.rs), [PostgreSQL test](../../crates/utils/rustok-installer-persistence/tests/postgres_base_distribution_import.rs) |
 | `P-DB-CHECK` | Forum reconciliation counted approved replies without excluding archived or deleted parent topics. Change `d55c32c990` aligns the predicates and adds corrective migration. | [Reconciler](../../crates/modules/rustok-forum/src/services/solution_reconciliation.rs), [migration](../../crates/modules/rustok-forum/src/migrations/m20261110_000045_reconcile_archived_counters.rs) |
 | `P-CANONICAL-STATE-BEFORE-AGGREGATES` | Forum edit re-pending adjusted counters before persisting Pending, so counter guards restored values from the still-public reply. Persist canonical state first, remove dependent solution relations, then update derived aggregates. When one guard recalculates several statistics, change those statistics in one guarded write: separate decrements can recalculate a sibling to zero before its decrement. Aggregate repair must also exclude immutable soft-deleted rows: no-op writes still fire lifecycle guards and can abort migration. Keep live archived projections repairable without weakening tombstone guards. Trusted moderation adapters must reuse those same effects, parent-first lock order and transactional topic invalidations, not just status writes. External lifecycle conversions must also map states explicitly and fail closed: never let a draft or unknown state fall through to a public state such as Open. Regression sources cover edit/moderation with and without an accepted solution on SQLite/PostgreSQL; Blog-to-Forum demotion now has explicit published/archived mappings and draft/unknown rejection tests. | [Shared reply effects](../../crates/modules/rustok-forum/src/services/reply_publication.rs), [Regressions](../../crates/modules/rustok-forum/tests/logic_review_remediation_sqlite.rs), [Blog demotion state mapping](../../crates/modules/rustok-content-orchestration/src/bridge/demote.rs) |

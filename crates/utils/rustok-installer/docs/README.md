@@ -148,6 +148,13 @@ thin HTTP adapter; `rustok-cli install plan|preflight|apply|status` and
 standalone apply adapter opens the target database itself, so a requested
 database may be created before a CLI runtime database exists.
 
+When Channel is in the target composition, the shared tenant setup step creates
+an active `default` channel with the English source name `Default Channel` on an
+otherwise empty tenant. This is baseline setup, even for `SeedProfile::None`,
+not demo content. The Channel owner preserves existing channels and choices on
+retry. No domain, API key, stock location, or other commerce-specific resource
+is inferred by the installer.
+
 The current adapters derive storage/work roots from the trusted instance-root
 selection in the shared installer contract. Local CLI input may select any
 directory, including `.` resolved against the invocation directory. The HTTP

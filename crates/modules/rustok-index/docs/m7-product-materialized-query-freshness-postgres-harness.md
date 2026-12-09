@@ -1,6 +1,6 @@
 # M7 Product materialized/query freshness PostgreSQL harness
 
-Status: `source_ready_execution_pending`.
+Status: `isolated_postgres_16_14_passed_serving_admission_pending`.
 
 ## Purpose
 
@@ -10,7 +10,7 @@ canonical shared query runtime. It is intentionally separate from the Product-to
 convergence worker packet so a failure identifies either materialized query admission or convergence,
 not a mixture of both mechanisms.
 
-The packet is source-ready but has not been executed by the implementation agent.
+The packet passed the [isolated PostgreSQL 16.14 execution](m7-product-sales-channel-convergence.md#isolated-postgresql-1614-execution).
 
 ## Production surfaces used
 
@@ -84,11 +84,9 @@ failure ownership.
 
 ## Admission state
 
-Source existence is not evidence admission. This packet remains `source_ready_execution_pending` until
-a maintainer runs the PostgreSQL harness and retains the resulting execution evidence under the
-repository's normal evidence/admission process.
+The isolated PostgreSQL result is not production evidence or serving admission.
 
-Suggested maintainer commands, intentionally not run by the implementation agent:
+Repeat the focused check on disposable PostgreSQL; broader checks are listed for maintainers:
 
 ```bash
 cargo test -p rustok-distribution --features mod-product --test product_materialized_query_freshness_postgres -- --nocapture
@@ -98,6 +96,3 @@ node scripts/verify/verify-index-query-contract.mjs
 cargo check -p rustok-distribution --features mod-product --all-targets
 git diff --check
 ```
-
-No test, Node verifier, Cargo check, formatting command, PostgreSQL scenario, workflow, or CI job was
-run by the implementation agent.

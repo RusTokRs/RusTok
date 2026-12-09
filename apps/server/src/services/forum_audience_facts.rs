@@ -286,6 +286,12 @@ mod tests {
             let now = Utc::now();
             Ok(Some(ChannelReadProjection {
                 detail: ChannelDetailResponse {
+                    translation_resource: None,
+                    display_name_source: Some(
+                        rustok_channel::ChannelNameDisplaySource::Translation {
+                            locale: "en".into(),
+                        },
+                    ),
                     channel: ChannelResponse {
                         id: Uuid::new_v4(),
                         tenant_id: self.tenant_id,

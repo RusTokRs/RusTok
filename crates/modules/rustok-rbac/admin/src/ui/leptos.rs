@@ -8,12 +8,12 @@ use rustok_ui_leptos::{Button, ButtonVariant, Input, Label, Select, SelectOption
 
 use crate::core::{
     RbacPermissionRowViewModel, build_rbac_admin_overview_view_model, build_rbac_permission_rows,
-    filter_rbac_permission_rows, filter_rbac_roles, format_rbac_admin_bootstrap_error,
-    parse_role_permission_text, rbac_permission_grid_columns, rbac_role_grid_columns,
-    role_permissions_for_edit,
+    build_role_update, filter_rbac_permission_rows, filter_rbac_roles,
+    format_rbac_admin_bootstrap_error, parse_role_permission_text, rbac_permission_grid_columns,
+    rbac_role_grid_columns, role_permissions_for_edit,
 };
 use crate::i18n::t;
-use crate::model::{RbacGrantReplacement, RbacRoleTarget, RbacRoleInfo};
+use crate::model::{RbacRoleDeletion, RbacRoleInfo};
 use crate::transport;
 
 fn loaded_resource<S, Fut, T>(
@@ -199,7 +199,7 @@ fn RbacRolesGridSection(
     let (slug, set_slug) = signal(String::new());
     let (description, set_description) = signal(String::new());
     let (permissions_text, set_permissions_text) = signal(String::new());
-    let (pending_delete, set_pending_delete) = signal(None::<RbacRoleTarget>);
+    let (pending_delete, set_pending_delete) = signal(None::<RbacRoleDeletion>);
     let (saving, set_saving) = signal(false);
     let (error, set_error) = signal(None::<String>);
 
@@ -266,7 +266,7 @@ fn RbacRolesGridSection(
         set_editor_open.set(true);
     });
 
-    let request_delete = Callback::new(move |target: RbacRoleTarget| {
+    let request_delete = Callback::new(move |target: RbacRoleDeletion| {
         if saving.get_untracked() {
             return;
         }
@@ -284,13 +284,6 @@ fn RbacRolesGridSection(
             return;
         }
         let editing = editing_role.get_untracked();
-        let edit_target = match &editing {
-            Some(role) => {
-                let Some(role_id) = role.id.clone() else { return };
-                Some(RbacRoleTarget { slug: role.slug.clone(), role_id })
-            }
-            None => None,
-        };
         let name_value = name.get_untracked().trim().to_string();
         let slug_value = slug.get_untracked().trim().to_lowercase();
         if name_value.is_empty() {
@@ -313,13 +306,26 @@ fn RbacRolesGridSection(
         let description_value = description.get_untracked().trim().to_string();
         let description_value = (!description_value.is_empty()).then_some(description_value);
         let permission_values = parse_role_permission_text(&permissions_text.get_untracked());
-        let grant_replacement = editing.as_ref().and_then(|role| {
-            (role.slug != "super_admin" && role_permissions_for_edit(role) != permission_values)
-                .then(|| RbacGrantReplacement {
-                    permissions: permission_values.clone(),
-                    expected_snapshot: role.grant_snapshot.clone(),
-                })
-        });
+        let update = match &editing {
+            Some(role) => {
+                let Some(update) = build_role_update(
+                    role,
+                    &name_value,
+                    description_value.as_deref(),
+                    &permission_values,
+                ) else {
+                    return;
+                };
+                if !update.has_changes() {
+                    set_editor_open.set(false);
+                    set_editing_role.set(None);
+                    set_error.set(None);
+                    return;
+                }
+                Some(update)
+            }
+            None => None,
+        };
 
         let token = token_for_save.clone();
         let tenant = tenant_for_save.clone();
@@ -329,19 +335,8 @@ fn RbacRolesGridSection(
         let on_mutated = on_mutated_after_save;
 
         spawn_local(async move {
-            let result = match edit_target {
-                Some(target) => {
-                    transport::update_role(
-                        token,
-                        tenant,
-                        locale,
-                        target,
-                        name_value,
-                        description_value,
-                        grant_replacement,
-                    )
-                    .await
-                }
+            let result = match update {
+                Some(update) => transport::update_role(token, tenant, locale, update).await,
                 None => {
                     transport::create_role(
                         token,
@@ -402,7 +397,7 @@ fn RbacRolesGridSection(
             set_saving.set(false);
             match result {
                 Ok(()) => {
-                    roles.update(|items| items.retain(|role| role.id.as_deref() != Some(target.role_id.as_str())));
+                    roles.update(|items| items.retain(|role| role.id.as_deref() != Some(target.target.role_id.as_str())));
                     set_pending_delete.set(None);
                     set_error.set(None);
                     on_mutated.run(());
@@ -471,12 +466,7 @@ fn RbacRolesGridSection(
             "actions" => {
                 let role_for_edit = item.clone();
                 let missing_role_id = item.id.is_none();
-                let delete_target = item.id.filter(|_| item.slug != "super_admin").map(|role_id| {
-                    RbacRoleTarget {
-                        slug: item.slug,
-                        role_id,
-                    }
-                });
+                let delete_target = RbacRoleDeletion::from_role(item);
                 let edit_callback = open_edit;
                 let delete_callback = request_delete;
                 view! {
@@ -637,7 +627,7 @@ fn RbacRolesGridSection(
                 <div class="rounded-xl border border-destructive/30 bg-destructive/5 p-4 space-y-3" role="alertdialog" aria-live="assertive">
                     <p class="text-sm font-medium text-card-foreground">
                         {move || pending_delete.get().map(|target| {
-                            let slug = target.slug;
+                            let slug = target.target.slug;
                             if is_ru { format!("Удалить роль «{slug}»?") } else { format!("Delete role “{slug}”?") }
                         }).unwrap_or_default()}
                     </p>

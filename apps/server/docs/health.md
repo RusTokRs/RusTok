@@ -39,6 +39,11 @@ This document describes the behavior of health endpoints in `apps/server/src/con
 - In release/production-security mode, the observability bearer must be
   configured; otherwise the protected endpoints fail closed. In non-release
   mode it is optional only when neither token environment variable is set.
+  The legacy variable is considered only when the primary variable is absent.
+  An empty, whitespace-only, quoted-empty or non-Unicode selected setting
+  is invalid in every mode: protected endpoints return HTTP 503 and public
+  readiness remains aggregate-only. To opt out in development, unset both
+  variables rather than assigning an empty value.
   Host authority remains required for operator details in every mode.
 
 If `apps/server` is running in `settings.rustok.runtime.host_mode = "registry_only"`, the health/observability surface

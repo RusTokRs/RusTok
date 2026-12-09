@@ -31,7 +31,9 @@
         "require_operator_review"
       ],
       "context": "rustok_api::ports::PortContext",
-      "error": "rustok_api::ports::PortError"
+      "error": "rustok_api::ports::PortError",
+      "connector": "ai_product_connector",
+      "consumer_port": "AiProductReader"
     }
   ],
   "support_adapter": {

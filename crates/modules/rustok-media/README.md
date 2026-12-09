@@ -149,3 +149,12 @@ create permission and both modules to be enabled. Only verified PNG, JPEG
 and WebP images up to 512 KiB and 2048 × 2048 are accepted. The response is
 uncacheable and contains only the new asset ID and filename. Upload does not
 change any profile fields.
+
+
+### AI-generated images
+
+The optional AI Media Connector calls the embedded owner's
+`MediaService::upload_localized` ingress. It uses the same upload validation and
+object reconciliation as ordinary uploads. The asset, blob and initial
+translation/evidence commit in one Media DB transaction. Media has no AI
+dependency. The separate-process Media upload contract is unchanged.

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use async_trait::async_trait;
 use rustok_api::{
@@ -16,11 +16,13 @@ use rustok_modules::{
     ModuleMarketplaceError, ModuleMarketplaceQuery,
     ModuleMarketplaceVersion as OwnerMarketplaceModuleVersion, normalize_module_marketplace_slug,
 };
+use sea_orm::DatabaseConnection;
 use semver::{Version, VersionReq};
 
 use crate::modules::{CatalogManifestModule, ManifestManager};
 use crate::services::marketplace_catalog::{
-    MarketplaceCatalogQuery, MarketplaceProviderHealthStatus, marketplace_catalog_from_context,
+    MarketplaceCatalogQuery, MarketplaceCatalogService, MarketplaceProviderHealthStatus,
+    marketplace_catalog_from_context,
 };
 use crate::services::platform_composition::PlatformCompositionService;
 use crate::services::registry_principal::RegistryPrincipalRef;
@@ -28,20 +30,27 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 
 #[derive(Clone)]
 pub struct ServerMarketplaceCatalog {
-    runtime: ServerRuntimeContext,
+    db: DatabaseConnection,
+    catalog: Arc<MarketplaceCatalogService>,
     registry: ModuleRegistry,
 }
 
 impl ServerMarketplaceCatalog {
     pub fn new(runtime: ServerRuntimeContext, registry: ModuleRegistry) -> Self {
-        Self { runtime, registry }
+        // Bootstrap publishes this adapter into the same runtime registry.
+        // Keep its selected provider chain and DB, not the owning context.
+        Self {
+            db: runtime.db_clone(),
+            catalog: marketplace_catalog_from_context(&runtime),
+            registry,
+        }
     }
 
     async fn projected_entries(
         &self,
         query: &ModuleMarketplaceQuery,
     ) -> Result<Vec<ModuleMarketplaceEntry>, ModuleMarketplaceError> {
-        let manifest = PlatformCompositionService::active_manifest(self.runtime.db())
+        let manifest = PlatformCompositionService::active_manifest(&self.db)
             .await
             .map_err(|_| ModuleMarketplaceError::Unavailable)?;
         let provider_query = MarketplaceCatalogQuery {
@@ -49,8 +58,9 @@ impl ServerMarketplaceCatalog {
             category: query.category.clone(),
             tag: query.tag.clone(),
         };
-        project_marketplace_catalog_entries(
-            &self.runtime,
+        project_entries(
+            &self.db,
+            &self.catalog,
             &manifest,
             &self.registry,
             &provider_query,
@@ -61,8 +71,9 @@ impl ServerMarketplaceCatalog {
     }
 }
 
-pub(crate) async fn project_marketplace_catalog_entries(
-    runtime: &ServerRuntimeContext,
+pub(super) async fn project_entries(
+    db: &DatabaseConnection,
+    catalog: &MarketplaceCatalogService,
     manifest: &crate::modules::ModulesManifest,
     registry: &ModuleRegistry,
     query: &MarketplaceCatalogQuery,
@@ -70,7 +81,7 @@ pub(crate) async fn project_marketplace_catalog_entries(
     fallback_locale: Option<&str>,
 ) -> Result<Vec<ModuleMarketplaceEntry>, ModuleMarketplaceError> {
     let installed = ManifestManager::installed_modules(manifest);
-    let modules = marketplace_catalog_from_context(runtime)
+    let modules = catalog
         .list_modules(manifest, registry, query)
         .await
         .map_err(|_| ModuleMarketplaceError::Unavailable)?;
@@ -78,7 +89,7 @@ pub(crate) async fn project_marketplace_catalog_entries(
         .into_iter()
         .map(|module| map_catalog_entry(module, registry, &installed))
         .collect::<Result<Vec<_>, _>>()?;
-    rustok_modules::ModuleControlPlane::new(runtime.db_clone())
+    rustok_modules::ModuleControlPlane::new(db.clone())
         .publication()
         .apply_marketplace_projection(entries, preferred_locale, fallback_locale)
         .await
@@ -125,12 +136,12 @@ impl ModuleMarketplaceCatalog for ServerMarketplaceCatalog {
     ) -> Result<Option<MarketplaceModule>, ModuleMarketplaceError> {
         let slug =
             normalize_module_marketplace_slug(slug).ok_or(ModuleMarketplaceError::InvalidQuery)?;
-        let manifest = PlatformCompositionService::active_manifest(self.runtime.db())
+        let manifest = PlatformCompositionService::active_manifest(&self.db)
             .await
             .map_err(|_| ModuleMarketplaceError::Unavailable)?;
         let installed = ManifestManager::installed_modules(&manifest);
         let provider_query = MarketplaceCatalogQuery::default();
-        let Some(module) = marketplace_catalog_from_context(&self.runtime)
+        let Some(module) = self.catalog
             .get_module(&manifest, &self.registry, &provider_query, &slug)
             .await
             .map_err(|_| ModuleMarketplaceError::Unavailable)?
@@ -138,7 +149,7 @@ impl ModuleMarketplaceCatalog for ServerMarketplaceCatalog {
             return Ok(None);
         };
         let entry = map_catalog_entry(module, &self.registry, &installed)?;
-        let mut entry = rustok_modules::ModuleControlPlane::new(self.runtime.db_clone())
+        let mut entry = rustok_modules::ModuleControlPlane::new(self.db.clone())
             .publication()
             .apply_marketplace_projection(
                 vec![entry],
@@ -152,7 +163,7 @@ impl ModuleMarketplaceCatalog for ServerMarketplaceCatalog {
         if entry.kind != "optional" {
             return Ok(None);
         }
-        entry.registry_lifecycle = rustok_modules::ModuleControlPlane::new(self.runtime.db_clone())
+        entry.registry_lifecycle = rustok_modules::ModuleControlPlane::new(self.db.clone())
             .publication()
             .lifecycle_snapshot(&entry.slug)
             .await
@@ -161,7 +172,7 @@ impl ModuleMarketplaceCatalog for ServerMarketplaceCatalog {
     }
 
     fn registry_freshness(&self) -> Vec<MarketplaceRegistryFreshness> {
-        marketplace_catalog_from_context(&self.runtime)
+        self.catalog
             .provider_health()
             .into_iter()
             .filter_map(map_registry_freshness)
@@ -750,6 +761,25 @@ mod tests {
             last_success_unix_ms: Some(1_725_000_000_000),
             consecutive_failures: 3,
         }
+    }
+
+    #[test]
+    fn published_marketplace_adapter_reuses_catalog_without_owning_runtime_registry() {
+        let runtime = ServerRuntimeContext::new(
+            DatabaseConnection::default(),
+            crate::common::settings::RustokSettings::default(),
+        );
+        let marker = Arc::new(());
+        let weak = Arc::downgrade(&marker);
+        runtime.shared_insert(marker);
+
+        let catalog = marketplace_catalog_from_context(&runtime);
+        let adapter = ServerMarketplaceCatalog::new(runtime.clone(), ModuleRegistry::new());
+        assert!(Arc::ptr_eq(&adapter.catalog, &catalog));
+        runtime.shared_insert(rustok_modules::SharedModuleMarketplaceCatalog(Arc::new(adapter)));
+
+        drop(runtime);
+        assert!(weak.upgrade().is_none());
     }
 
     #[test]

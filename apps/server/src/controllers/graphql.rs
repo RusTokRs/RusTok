@@ -28,6 +28,7 @@ use crate::context::{AuthContext, TenantContext};
 use crate::extractors::auth::{WebSocketAuthLease, resolve_current_user_from_access_token};
 use crate::graphql::AppSchema;
 use crate::graphql::persisted::is_cataloged_admin_hash;
+use crate::graphql::security::AuthenticatedHttpQueryDelivery;
 use crate::middleware::auth_context::AdmittedHttpRbacScope;
 use crate::middleware::rate_limit::{
     RateLimitCheckError, RateLimiter, SharedApiRateLimiter, TRUSTED_CLIENT_IP_HEADER,
@@ -169,7 +170,11 @@ async fn graphql_handler(
 
     let response = if let Some((mut auth, principal, scope)) = admission {
         auth.permissions = graphql_permissions(auth.permissions);
-        request = request.data(auth).data(principal).data(scope);
+        request = request
+            .data(auth)
+            .data(principal)
+            .data(scope)
+            .data(AuthenticatedHttpQueryDelivery);
         // Keep the original middleware task-local state, including its
         // terminal invalidation bit and original credential ceiling.
         schema.execute(request).await

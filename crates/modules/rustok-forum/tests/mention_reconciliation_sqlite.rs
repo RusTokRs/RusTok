@@ -401,7 +401,7 @@ async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplic
     .await;
 
     let target_revision_row = db
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "SELECT MAX(revision_id) AS revision_id \
              FROM forum_relation_revisions \
@@ -498,7 +498,7 @@ async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplic
     .expect("original mention events should be inserted");
 
     let events_before = db
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "SELECT COUNT(*) AS event_count FROM forum_domain_events \
              WHERE tenant_id = ? AND aggregate_id = ? \
@@ -529,7 +529,7 @@ async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplic
     .expect("automatic content revision should succeed");
 
     let automatic_revision_row = db
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "SELECT MAX(revision_id) AS revision_id \
              FROM forum_relation_revisions \
@@ -545,7 +545,7 @@ async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplic
     assert!(automatic_revision_id > materialized_revision_id);
 
     let copied_user_count = db
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "SELECT COUNT(*) AS row_count FROM forum_user_mentions \
              WHERE tenant_id = ? AND source_revision_id = ?",
@@ -560,7 +560,7 @@ async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplic
     assert_eq!(copied_user_count, 1);
 
     let copied_audience_count = db
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "SELECT COUNT(*) AS row_count FROM forum_audience_mentions \
              WHERE tenant_id = ? AND source_revision_id = ?",
@@ -575,7 +575,7 @@ async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplic
     assert_eq!(copied_audience_count, 1);
 
     let copied_quote = db
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "SELECT quoted_revision_id FROM forum_quotes \
              WHERE tenant_id = ? AND source_revision_id = ?",
@@ -590,7 +590,7 @@ async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplic
     assert_eq!(copied_quoted_revision_id, quoted_revision_id);
 
     let events_after = db
-        .query_one(Statement::from_sql_and_values(
+        .query_one_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "SELECT COUNT(*) AS event_count FROM forum_domain_events \
              WHERE tenant_id = ? AND aggregate_id = ? \

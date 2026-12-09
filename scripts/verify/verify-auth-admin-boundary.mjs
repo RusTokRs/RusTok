@@ -425,7 +425,7 @@ for (const marker of ["fn parse_user_role", "value.trim().to_ascii_lowercase()",
   assertContains(authMutationProvider, marker, `${userAdminProviderPath}: shared provider must normalize admin user role/status enums from native and GraphQL adapters (${marker})`);
 }
 assertNotContains(authMutationProvider, "UserRole::from_str)\n            .transpose()\n            .map_err(map_custom_field_error)", `${userAdminProviderPath}: user role parse errors must map to validation errors, not custom-field errors`);
-for (const marker of ["build_shared_runtime_extensions_with_host_providers", "AuthLifecycleRuntime::new", "OAuthAdminRuntime::new", "UserAdminMutationRuntime::new", "ServerAuthAdminMutationProvider::new", "ServerAuthLifecycleProvider::new"]) {
+for (const marker of ["build_shared_runtime_extensions_with_host_providers", "AuthLifecycleRuntime::new", "OAuthAdminRuntime::new", "UserAdminMutationRuntime::new", "ServerAuthAdminMutationProvider::attached", "ServerAuthLifecycleProvider::attached"]) {
   assertContains(runtimeExtensions, marker, `${runtimeExtensionsPath}: missing auth provider registration marker ${marker}`);
 }
 for (const marker of ["AuthLifecycleRuntime", "AuthQuery", "AuthMutation", "OAuthAdminRuntime"]) {
@@ -454,6 +454,29 @@ for (const marker of ["create_user_native", "update_user_native", "delete_user_n
   assertContains(transport, marker, `${transportPath}: user facade must be native-first (${marker})`);
 }
 assertContains(nativeTransport, "UserAdminMutationRuntime", `${nativeTransportPath}: native user mutations must consume the shared runtime`);
+const tenantAdmission = rustFunction(nativeTransport, "extract_auth_admin_tenant");
+assertOrder(
+  tenantAdmission,
+  ["leptos_axum::extract::<rustok_api::TenantContext>()", "require_auth_admin_tenant_scope("],
+  `${nativeTransportPath}: native administration must bind the independently resolved tenant`,
+);
+for (const name of ["user_mutation_context", "oauth_mutation_context"]) {
+  assertOrder(
+    rustFunction(nativeTransport, name),
+    ["extract_auth_admin_tenant().await?", "module_runtime_extensions()", "bind_admin_credential("],
+    `${nativeTransportPath}: ${name} must verify the tenant before resolving authority`,
+  );
+}
+for (const [file, contents, name] of [
+  [userGraphqlPath, userGraphql, "user_mutation_context"],
+  [authGraphqlModPath, authGraphqlMod, "mutation_context"],
+]) {
+  assertOrder(
+    rustFunction(contents, name),
+    ["require_auth_admin_tenant_match(", "AuthAdminCredentialResolverHandle", ".bind("],
+    `${file}: ${name} must verify the tenant before binding credentials`,
+  );
+}
 for (const marker of ["leptos_axum::extract::<rustok_api::RequestContext>()", "leptos_axum::extract::<rustok_api::TenantContext>()", "tenant_context.default_locale", "locale,"]) {
   assertContains(nativeTransport, marker, `${nativeTransportPath}: native user mutation context must consume host-resolved locale (${marker})`);
 }

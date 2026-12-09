@@ -16,7 +16,7 @@ use rustok_notifications::{
     NotificationOutboxIntakeOutcome, NotificationOutboxIntakeReceiptPort,
     NotificationOutboxIntakeWorker, NotificationResult,
 };
-use rustok_outbox::OutboxConsumer;
+use rustok_events_module::OutboxIntakeSource;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -226,7 +226,7 @@ impl NotificationOutboxIntakeReceiptPort for ServerNotificationOutboxIntakeRecei
         outbox_event_id: Uuid,
         event_type: &str,
     ) -> NotificationResult<()> {
-        OutboxConsumer::acknowledge_in_transaction(
+        OutboxIntakeSource::acknowledge_in_transaction(
             transaction,
             consumer_key,
             outbox_event_id,
@@ -316,8 +316,8 @@ pub async fn start_notification_outbox_intake_if_enabled(ctx: &ServerRuntimeCont
 
     let decoder = Arc::new(ServerNotificationOutboxEnvelopeDecoder);
     let accepted_event_types = decoder.accepted_event_types();
-    let outbox_consumer = OutboxConsumer::new(ctx.db_clone());
-    outbox_consumer
+    let source = Arc::new(OutboxIntakeSource::new(ctx.db_clone()));
+    source
         .register_required_event_types(NOTIFICATION_OUTBOX_CONSUMER_KEY, &accepted_event_types)
         .await
         .map_err(|error| {
@@ -329,6 +329,7 @@ pub async fn start_notification_outbox_intake_if_enabled(ctx: &ServerRuntimeCont
     ensure_intake_bootstrap_not_stopping(&stop)?;
     let worker = NotificationOutboxIntakeWorker::new(
         ctx.db_clone(),
+        source.clone(),
         decoder,
         DEFAULT_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE,
     )
@@ -363,7 +364,7 @@ pub async fn start_notification_outbox_intake_if_enabled(ctx: &ServerRuntimeCont
         }
         for outbox_event_id in &ids {
             ensure_intake_bootstrap_not_stopping(&stop)?;
-            outbox_consumer
+            source
                 .acknowledge_existing(NOTIFICATION_OUTBOX_CONSUMER_KEY, *outbox_event_id)
                 .await
                 .map_err(|error| {

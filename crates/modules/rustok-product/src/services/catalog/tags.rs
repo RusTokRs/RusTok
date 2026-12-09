@@ -42,7 +42,7 @@ impl CatalogService {
             .await
     }
 
-    pub(super) async fn load_product_tag_attachments(
+    pub(crate) async fn load_product_tag_attachments(
         &self,
         conn: &impl ConnectionTrait,
         tenant_id: Uuid,
@@ -60,7 +60,7 @@ impl CatalogService {
             .await?)
     }
 
-    pub(super) async fn resolve_product_tag_attachments(
+    pub(crate) async fn resolve_product_tag_attachments(
         &self,
         tenant_id: Uuid,
         relations: Vec<product_tag::Model>,

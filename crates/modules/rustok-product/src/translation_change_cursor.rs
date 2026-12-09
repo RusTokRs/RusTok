@@ -77,7 +77,13 @@ pub(crate) fn decode_versioned(
                 .strip_prefix(legacy_prefix)
                 .and_then(|value| OpaqueCursor::new(value).ok())
                 .ok_or_else(|| PortError::validation(error_code, invalid_message))?;
-            decode(&legacy_positions, error_code, invalid_message, bounds_message).map(|_| (0, 0))
+            decode(
+                &legacy_positions,
+                error_code,
+                invalid_message,
+                bounds_message,
+            )
+            .map(|_| (0, 0))
         }
     }
 }
@@ -131,13 +137,19 @@ mod tests {
             "0:1",
             "1:0",
             "01:1",
-            "+1:1",
+            "-1:1",
+            "1:-1",
             "9:4:extra",
             "18446744073709551616:1",
         ] {
             assert!(decode_current(invalid).is_err(), "accepted {invalid}");
         }
         assert!(decode_current("3:4").is_err());
+    }
+
+    #[test]
+    fn cursor_transport_rejects_a_plus_sign_before_decoding() {
+        assert!(OpaqueCursor::new("+1:1").is_err());
     }
 
     #[test]

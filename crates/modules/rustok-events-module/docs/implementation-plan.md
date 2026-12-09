@@ -16,10 +16,64 @@ evolves in its owning crates.
 
 ## Current State
 
-- `EventsModule` registers the required core module. The host selects the
-  delivery transport.
-- The adapter intentionally owns no migrations and delegates concrete runtime
-  readiness to the server event runtime.
+- `EventsModule` registers the required delivery capability. Events owns the
+  deployment-wide profile and publisher resolver; the host composes and
+  supervises the admitted implementation. Outbox and Iggy are alternatives
+  behind Events, not independent event entry points.
+- Events owns publisher route admission and readiness verification, including
+  initial Iggy stream checks, journal configuration and reverse-cutover proof
+  construction. The host supplies the connector, runtime worker authority and
+  consumer composition, and owns task/connector lifecycle. Events has no
+  migrations of its own. Iggy publisher and module delivery supervisors,
+  Outbox relay, Outbox and owner receipt retention workers now live in Events.
+  The physical DLQ observer also lives in Events under `iggy-worker`; the host
+  retains registration, stop and join ownership and the health projection.
+  The historical `outbox_iggy` route alone admits physical scans.
+  Events owns the local SQL delivery target, its error accounting and relay
+  runtime configuration/readiness/metrics access. Root events carried in a
+  contract envelope use acknowledged delivery, not the memory broadcast path.
+  Outbox operator listing and audited replay now delegate to the Outbox owner
+  through Events; the server retains route admission, authentication, and HTTP
+  projection. Events supervises Iggy module cursors for both the standalone
+  journal and historical Outbox drain routes; the owner consumers retain
+  durable completion and exact cursor ACK. Both routes stop admission during
+  idle receive, recheck stop before starting effects, and finish admitted
+  effects before cursor close. Source regressions for historical-route receive
+  admission are authored, not executed. Product refresh and Social Graph
+  Index now use the same Events receive/stop admission helper; it preserves
+  idle and receive failure results and never cancels admitted owner work.
+  Social Graph raw-poison publication delegates to its existing consumer
+  connection; the host retains the durable claim, publication receipt and
+  acknowledgement sequencing. The remaining broker-specific cursor types
+  and host transport dependencies still require boundary review.
+  Notifications now receives its SQL event source through a shared port;
+  Events owns the source entity, page selection, row locking and consumer
+  acknowledgement adapter. The host still composes the historical SQL intake
+  worker and its decoder. The standalone Iggy path is unchanged.
+  `outbox-worker` and `iggy-worker` expose the independent worker implementations;
+  both reuse `receipt-retention`, which uses existing owner receipt storage
+  and clock fences without linking the full SQL relay for Iggy. The shared
+  storage dependency and existing receipt schema names remain intentional.
+  `profile-control` enables both plus historical cross-backend cutover.
+  `profile-read` exposes persisted profile lookup without either backend. The host registers their handles, supplies the stop
+  watch and joins them before connector shutdown. Shared stop admission
+  remains in `rustok-runtime`. Events also owns the retry/DLQ/retention
+  policy types and resolves their execution configuration, while the host
+  retains its existing serialized configuration envelope. Events owns the
+  runtime value, journal transport and module-route construction, and local
+  and historical broker-only relay construction. The standalone route
+  constructors are exposed under their respective publisher/worker features;
+  `EventRuntime` is available with either worker feature and rejects
+  readiness for unsupported profiles. Only historical routes and cross-backend
+  profile changes require `profile-control`. The existing server still uses
+  the combined feature; independent server composition is not complete.
+  Events opens the configured Iggy connector and compensates unpublished
+  startup failures under a bounded cleanup grace. It checks stop before
+  connection and after setup settles; cancellation is not a fallback. The host
+  resolves configuration, checks stop again after journal admission, publishes
+  the graph under its registration fence and drains the registered connector.
+  Source regressions cover stopped/closed admission and invalid configuration;
+  runtime verification remains pending.
 - Canonical schemas and validation remain in `rustok-events`. Outbox owns its
   transactional queue and Iggy owns its PostgreSQL logical journal.
 - Leptos and Next admin packages are present, while live transport parity and
@@ -38,15 +92,19 @@ a configured transport that the binary does not support. Historical work
 must drain on its pinned route; it must not trigger a fallback.
 
 The target dependency direction is from platform owners, server, installer,
-and storefront to Events only. Outbox and Iggy are supplied at deployment
+and storefront to the transport-neutral Events capability only. Future
+implementations (e.g. RabbitMQ) must preserve atomic publication,
+acknowledgement, retry/replay, readiness and cutover. No additional broker is
+currently implemented or selectable. Outbox and Iggy are supplied at deployment
 through the Events contract, not exposed as platform dependencies. Removing
 a direct import does not prove that the linked transport is gone: inspect
 transitive dependencies and the native installation path as well.
 
 Runtime selection already separates the two active paths, and Outbox admin
 queries require an admitted Outbox writer. The Events database adapter now
-offers independent `outbox-publisher` and `iggy-publisher` build features.
-Current server and shared-owner builds explicitly enable both. Full server
+offers independent `outbox-publisher` and `iggy-publisher` build features,
+independent worker features, and a backend-free profile reader. Current server
+still enables the combined `profile-control` feature. Full server
 separation remains open: the shipped manifest still requires the Outbox
 module. Remove that requirement together with the native installer and
 migration closure, rather than only hiding a module in the UI. Verify both single-transport builds and their clean

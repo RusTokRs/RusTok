@@ -1,0 +1,379 @@
+#![cfg(feature = "service")]
+
+use std::{process::Stdio, sync::Arc, time::Duration};
+
+use anyhow::{Context, Result, ensure};
+use rust_decimal::Decimal;
+use rustok_api::{PortActor, PortContext, PortErrorKind};
+use rustok_product::entities::product::ProductStatus;
+use rustok_product_ports::{
+    FilteredPublishedProductsRequest, ProductCatalogReadPort, StorefrontProductCardDetailsRequest,
+    StorefrontProductListQuery, grpc::GrpcProductCatalogReadProvider,
+};
+use rustok_test_utils::{
+    connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
+    postgres_database_url, unique_postgres_database_name,
+};
+use sea_orm::{
+    ActiveModelTrait, ConnectionTrait, DatabaseConnection, Schema, Set, TransactionTrait,
+};
+use tokio::{
+    net::TcpListener,
+    process::{Child, Command},
+};
+use tonic::transport::Endpoint;
+use uuid::Uuid;
+
+const PRODUCT_TOKEN: &str = "product-storefront-fixture";
+const PRICING_TOKEN: &str = "pricing-storefront-fixture";
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL and the real Product binary"]
+async fn standalone_product_reads_owned_prices_over_grpc_and_fails_closed() -> Result<()> {
+    let source = std::env::var("RUSTOK_PRICING_EVIDENCE_DATABASE_URL")
+        .context("set a disposable PostgreSQL URL")?;
+    let product_binary = std::env::var("RUSTOK_PRICING_EVIDENCE_PRODUCT_BIN")
+        .context("set the built rustok-product-catalog-service binary")?;
+    let root = connect_postgres(&source).await?;
+    let name = unique_postgres_database_name("pricing_cards");
+    create_postgres_database(&root, &name).await?;
+    let url = postgres_database_url(&source, &name);
+    let result = exercise_processes(&url, &product_binary).await;
+    drop_postgres_database_if_exists(&root, &name).await?;
+    result
+}
+
+async fn exercise_processes(url: &str, product_binary: &str) -> Result<()> {
+    let database = connect_postgres(url).await?;
+    let (tenant_id, card, unpriced) = seed(&database).await?;
+    let product_address = reserve_address().await?;
+    let pricing_address = reserve_address().await?;
+    let product_url = format!("http://{product_address}");
+    let pricing_url = format!("http://{pricing_address}");
+    let actor = Uuid::new_v4().to_string();
+
+    let mut product = Command::new(product_binary);
+    product
+        .kill_on_drop(true)
+        .stdout(Stdio::null())
+        .env("RUSTOK_PRODUCT_CATALOG_DATABASE_URL", url)
+        .env("RUSTOK_PRODUCT_CATALOG_DATABASE_MAX_CONNECTIONS", "1")
+        .env("RUSTOK_PRODUCT_CATALOG_SERVICE_BIND", &product_address)
+        .env(
+            "RUSTOK_PRODUCT_CATALOG_SERVICE_ALLOW_INSECURE_LOOPBACK",
+            "true",
+        )
+        .env("RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN", PRODUCT_TOKEN)
+        .env("RUSTOK_PRODUCT_CATALOG_TRUSTED_SERVICE_ACTOR", &actor)
+        .env("RUSTOK_PRODUCT_PRICING_GRPC_ENDPOINT", &pricing_url)
+        .env(
+            "RUSTOK_PRODUCT_PRICING_GRPC_ALLOW_INSECURE_LOOPBACK",
+            "true",
+        )
+        .env("RUSTOK_PRICING_STOREFRONT_GRPC_BEARER_TOKEN", PRICING_TOKEN);
+    let mut product = product.spawn()?;
+    let mut pricing = Command::new(env!("CARGO_BIN_EXE_rustok-pricing-service"));
+    pricing
+        .kill_on_drop(true)
+        .env("RUSTOK_PRICING_DATABASE_URL", url)
+        .env("RUSTOK_PRICING_SERVICE_BIND", &pricing_address)
+        .env("RUSTOK_PRICING_SERVICE_ALLOW_INSECURE_LOOPBACK", "true")
+        .env("RUSTOK_PRICING_STOREFRONT_GRPC_BEARER_TOKEN", PRICING_TOKEN)
+        .env(
+            "RUSTOK_PRICING_STOREFRONT_GRPC_TENANTS",
+            tenant_id.to_string(),
+        )
+        .env("RUSTOK_PRICING_PRODUCT_GRPC_ENDPOINT", &product_url)
+        .env(
+            "RUSTOK_PRICING_PRODUCT_GRPC_ALLOW_INSECURE_LOOPBACK",
+            "true",
+        )
+        .env("RUSTOK_PRODUCT_CATALOG_GRPC_BEARER_TOKEN", PRODUCT_TOKEN);
+    let mut pricing = pricing.spawn()?;
+    await_listener(&mut product, &product_address).await?;
+    await_listener(&mut pricing, &pricing_address).await?;
+    let provider = Arc::new(
+        GrpcProductCatalogReadProvider::connect(Endpoint::from_shared(product_url)?)
+            .await?
+            .with_bearer_token(PRODUCT_TOKEN)?,
+    );
+
+    let request = StorefrontProductCardDetailsRequest {
+        product_ids: vec![unpriced, card],
+        fallback_locale: None,
+        public_channel_slug: "web".to_owned(),
+        currency_code: Some("USD".to_owned()),
+    };
+    let details = provider
+        .load_storefront_product_card_details(context(tenant_id, 2000), request.clone())
+        .await?;
+    assert_eq!(
+        details
+            .iter()
+            .map(|item| item.product_id)
+            .collect::<Vec<_>>(),
+        request.product_ids
+    );
+    assert!(details[0].price_from.is_none());
+    let sale = details[1].price_from.as_ref().unwrap();
+    assert_eq!(sale.amount, Decimal::new(1150, 2));
+    assert_eq!(sale.compare_at_amount, Some(Decimal::new(2000, 2)));
+    assert!(sale.on_sale);
+
+    let page = provider
+        .list_filtered_published_products(
+            context(tenant_id, 2000),
+            FilteredPublishedProductsRequest {
+                brand_id: None,
+                locale: None,
+                fallback_locale: None,
+                public_channel_slug: Some("web".to_owned()),
+                query: StorefrontProductListQuery {
+                    currency_code: Some("USD".to_owned()),
+                    ..Default::default()
+                },
+            },
+        )
+        .await?;
+    assert_eq!(page.total, 2);
+    assert_eq!(
+        page.items
+            .iter()
+            .find(|item| item.id == card)
+            .unwrap()
+            .price_from
+            .as_ref(),
+        Some(sale)
+    );
+
+    let mut euro = request.clone();
+    euro.currency_code = Some("EUR".to_owned());
+    let euro = provider
+        .load_storefront_product_card_details(context(tenant_id, 2000), euro)
+        .await?;
+    assert_eq!(
+        euro[1].price_from.as_ref().unwrap().amount,
+        Decimal::new(850, 2)
+    );
+    assert!(!euro[1].price_from.as_ref().unwrap().on_sale);
+
+    let blocker = database.begin().await?;
+    blocker
+        .execute_unprepared("LOCK TABLE prices IN ACCESS EXCLUSIVE MODE")
+        .await?;
+    let waiter = provider.clone();
+    let pending_request = request.clone();
+    let blocked = tokio::spawn(async move {
+        waiter
+            .load_storefront_product_card_details(context(tenant_id, 750), pending_request)
+            .await
+    });
+    let count_waiting = || async {
+        let row = database.query_one_raw(sea_orm::Statement::from_string(database.get_database_backend(),
+            "SELECT count(*) AS waiting FROM pg_locks WHERE relation = 'prices'::regclass AND NOT granted"
+        )).await?.context("expected lock wait count")?;
+        Ok::<i64, anyhow::Error>(row.try_get::<i64>("", "waiting")?)
+    };
+    tokio::time::timeout(Duration::from_millis(650), async {
+        loop {
+            if count_waiting().await? > 0 {
+                return Ok::<(), anyhow::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .context("Pricing query never waited for the held lock")??;
+    let timeout = blocked.await?.unwrap_err();
+    assert_eq!(timeout.kind, PortErrorKind::Timeout);
+    assert_eq!(
+        count_waiting().await?,
+        0,
+        "Pricing SQL did not stop before release"
+    );
+    blocker.rollback().await?;
+    let recovered = provider
+        .load_storefront_product_card_details(context(tenant_id, 2000), request.clone())
+        .await?;
+    assert_eq!(recovered[1].price_from.as_ref(), Some(sale));
+
+    pricing.kill().await?;
+    let outage = provider
+        .load_storefront_product_card_details(context(tenant_id, 2000), request)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        outage.kind,
+        PortErrorKind::Unavailable,
+        "no local Pricing fallback"
+    );
+    product.kill().await?;
+    database.close().await?;
+    Ok(())
+}
+
+async fn reserve_address() -> Result<String> {
+    Ok(TcpListener::bind("127.0.0.1:0")
+        .await?
+        .local_addr()?
+        .to_string())
+}
+
+async fn await_listener(child: &mut Child, address: &str) -> Result<()> {
+    for _ in 0..100 {
+        ensure!(
+            child.try_wait()?.is_none(),
+            "owner process exited during startup"
+        );
+        if tokio::net::TcpStream::connect(address).await.is_ok() {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    anyhow::bail!("owner listener did not become ready")
+}
+
+fn context(tenant: Uuid, deadline_ms: u64) -> PortContext {
+    PortContext::new(
+        tenant.to_string(),
+        PortActor::service("pricing-process-test"),
+        "en",
+        "pricing-process-test",
+    )
+    .with_channel("web")
+    .with_deadline(Duration::from_millis(deadline_ms))
+}
+
+async fn seed(database: &DatabaseConnection) -> Result<(Uuid, Uuid, Uuid)> {
+    use rustok_channel::entities::{
+        channel, channel_module_binding, channel_oauth_app, channel_target,
+    };
+    use rustok_pricing::entities::price;
+    use rustok_product::entities::{product, product_translation, product_variant};
+    let backend = database.get_database_backend();
+    let schema = Schema::new(backend);
+    use sea_orm_migration::SchemaManager;
+    SchemaManager::new(database)
+        .create_type(
+            schema
+                .create_enum_from_active_enum::<ProductStatus>()
+                .unwrap(),
+        )
+        .await?;
+    for table in [
+        schema.create_table_from_entity(product::Entity),
+        schema.create_table_from_entity(product_variant::Entity),
+        schema.create_table_from_entity(product_translation::Entity),
+        schema.create_table_from_entity(rustok_product::entities::ProductTag),
+        schema.create_table_from_entity(rustok_product::entities::ProductImage),
+        schema.create_table_from_entity(price::Entity),
+        schema.create_table_from_entity(channel::Entity),
+        schema.create_table_from_entity(channel_module_binding::Entity),
+        schema.create_table_from_entity(channel_oauth_app::Entity),
+        schema.create_table_from_entity(channel_target::Entity),
+    ] {
+        database.execute_raw(backend.build(&table)).await?;
+    }
+    database.execute_unprepared(
+        "CREATE TABLE channel_translations (tenant_id uuid, channel_id uuid, locale text, name text);
+         CREATE TABLE product_attached_localized_values (id uuid, tenant_id uuid, product_id uuid, field_key text, locale text, value jsonb, created_at timestamptz, updated_at timestamptz);
+         CREATE TABLE product_index_refresh_causes (root_event_id uuid, tenant_id uuid, product_id uuid, variant_id uuid, actor_id uuid);"
+    ).await?;
+    let migrations = rustok_product::migrations::migrations();
+    let manager = SchemaManager::new(database);
+    for name in [
+        "m20260711_000004_normalize_product_channel_visibility",
+        "m20261202_000050_enforce_product_channel_visibility",
+    ] {
+        migrations
+            .iter()
+            .find(|migration| migration.name() == name)
+            .with_context(|| format!("missing Product migration {name}"))?
+            .up(&manager)
+            .await?;
+    }
+    let tenant = Uuid::new_v4();
+    let card = Uuid::new_v4();
+    let unpriced = Uuid::new_v4();
+    let channel_id = Uuid::new_v4();
+    let sku = Uuid::new_v4();
+    let now = chrono::Utc::now().fixed_offset();
+    channel::ActiveModel {
+        id: Set(channel_id),
+        tenant_id: Set(tenant),
+        slug: Set("web".into()),
+        is_active: Set(true),
+        is_default: Set(true),
+        settings: Set(serde_json::json!({})),
+        created_at: Set(now),
+        updated_at: Set(now),
+    }
+    .insert(database)
+    .await?;
+    for (id, variant) in [(card, sku), (unpriced, Uuid::new_v4())] {
+        product::ActiveModel {
+            id: Set(id),
+            tenant_id: Set(tenant),
+            status: Set(ProductStatus::Active),
+            metadata: Set(serde_json::json!({})),
+            created_at: Set(now),
+            updated_at: Set(now),
+            published_at: Set(Some(now)),
+            revision: Set(1),
+            ..Default::default()
+        }
+        .insert(database)
+        .await?;
+        product_variant::ActiveModel {
+            id: Set(variant),
+            product_id: Set(id),
+            tenant_id: Set(tenant),
+            inventory_policy: Set("deny".into()),
+            inventory_management: Set("none".into()),
+            inventory_quantity: Set(0),
+            position: Set(0),
+            created_at: Set(now),
+            updated_at: Set(now),
+            revision: Set(1),
+            index_revision: Set(1),
+            ..Default::default()
+        }
+        .insert(database)
+        .await?;
+        product_translation::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            product_id: Set(id),
+            tenant_id: Set(tenant),
+            locale: Set("en".into()),
+            title: Set("Pricing fixture".into()),
+            handle: Set(id.to_string()),
+            ..Default::default()
+        }
+        .insert(database)
+        .await?;
+    }
+    for (currency, amount, reference, channel) in [
+        ("USD", 1290, None, None),
+        ("USD", 1150, Some(2000), Some(channel_id)),
+        ("EUR", 850, None, None),
+    ] {
+        price::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            variant_id: Set(sku),
+            price_list_id: Set(None),
+            channel_id: Set(channel),
+            channel_slug: Set(channel.map(|_| "web".into())),
+            currency_code: Set(currency.into()),
+            amount: Set(Decimal::new(amount, 2)),
+            compare_at_amount: Set(reference.map(|value| Decimal::new(value, 2))),
+            region_id: Set(None),
+            min_quantity: Set(None),
+            max_quantity: Set(None),
+            legacy_amount: Set(None),
+            legacy_compare_at_amount: Set(None),
+        }
+        .insert(database)
+        .await?;
+    }
+    Ok((tenant, card, unpriced))
+}

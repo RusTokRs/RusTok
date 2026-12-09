@@ -14,7 +14,7 @@ use rustok_pages::{PageCacheInvalidationEventHandler, PagesCacheInvalidationRunt
 
 #[cfg(feature = "mod-pages")]
 use crate::services::pages_cache_invalidation::ServerPagesCachePort;
-use crate::services::server_runtime_context::ServerRuntimeContext;
+use crate::services::server_runtime_context::{ServerRuntimeContext, ServerRuntimeContextLink};
 use crate::services::tenant_cache_generation::tenant_cache_generation_listener_snapshot;
 use crate::services::tenant_cache_generation_status::{
     TenantCacheGenerationListenerSnapshot, TenantCacheGenerationListenerStatus,
@@ -50,7 +50,7 @@ fn tenant_generation_listener_ready(
 #[derive(Clone)]
 pub struct TenantGenerationDeliveryGate {
     inner: Arc<dyn EventTransport>,
-    ctx: ServerRuntimeContext,
+    runtime: ServerRuntimeContextLink,
     cache: CacheService,
     policy_cache_invalidations: Arc<BoundedCacheEventDedupe>,
     #[cfg(feature = "mod-pages")]
@@ -63,9 +63,19 @@ impl TenantGenerationDeliveryGate {
         ctx: ServerRuntimeContext,
         cache: CacheService,
     ) -> Self {
+        Self::with_runtime_link(inner, ServerRuntimeContextLink::standalone(ctx), cache)
+    }
+
+    /// The host publishes this gate inside its own delivery runtime. Keep a
+    /// non-owning link and resolve it only while a delivery is in flight.
+    pub(crate) fn with_runtime_link(
+        inner: Arc<dyn EventTransport>,
+        runtime: ServerRuntimeContextLink,
+        cache: CacheService,
+    ) -> Self {
         Self {
             inner,
-            ctx,
+            runtime,
             cache,
             policy_cache_invalidations: Arc::new(BoundedCacheEventDedupe::default()),
             #[cfg(feature = "mod-pages")]
@@ -82,9 +92,9 @@ impl TenantGenerationDeliveryGate {
         self
     }
 
-    async fn ensure_listener_ready(&self) -> Result<()> {
+    async fn ensure_listener_ready(&self, ctx: &ServerRuntimeContext) -> Result<()> {
         let redis_configured = self.cache.redis_configuration_present();
-        let snapshot = tenant_cache_generation_listener_snapshot(&self.ctx).await;
+        let snapshot = tenant_cache_generation_listener_snapshot(ctx).await;
         if tenant_generation_listener_ready(redis_configured, &snapshot) {
             return Ok(());
         }
@@ -98,6 +108,7 @@ impl TenantGenerationDeliveryGate {
 #[async_trait]
 impl EventTransport for TenantGenerationDeliveryGate {
     async fn publish(&self, envelope: EventEnvelope) -> Result<()> {
+        let ctx = self.runtime.resolve().map_err(|error| Error::External(error.to_string()))?;
         {
             let _event_guard = self
                 .policy_cache_invalidations
@@ -105,7 +116,7 @@ impl EventTransport for TenantGenerationDeliveryGate {
                 .await;
             if !self.policy_cache_invalidations.is_duplicate(envelope.id)
                 && crate::services::tenant_cache_generation::invalidate_effective_policy_cache_for_event(
-                    &self.ctx,
+                    &ctx,
                     &envelope,
                 )
             {
@@ -118,7 +129,7 @@ impl EventTransport for TenantGenerationDeliveryGate {
         {
             handler.handle(&envelope).await?;
         }
-        self.ensure_listener_ready().await?;
+        self.ensure_listener_ready(&ctx).await?;
         self.inner.publish(envelope).await
     }
 
@@ -135,6 +146,9 @@ impl EventTransport for TenantGenerationDeliveryGate {
             return self.publish(root).await;
         }
         // This wrapper's root-specific work does not reinterpret bounded-family facts.
+        // Retain the same owner generation for the admitted delivery, without
+        // requiring the root-specific listener gate for this contract family.
+        let _ctx = self.runtime.resolve().map_err(|error| Error::External(error.to_string()))?;
         self.inner.publish_contract(envelope).await
     }
 
@@ -371,6 +385,27 @@ mod tests {
         );
         assert!(tenant_generation_listener_ready(true, &healthy));
         assert!(!tenant_generation_listener_ready(false, &healthy));
+    }
+
+    #[tokio::test]
+    async fn attached_delivery_gate_does_not_keep_its_runtime_alive() {
+        let ctx = context().await;
+        let marker = Arc::new(());
+        let weak = Arc::downgrade(&marker);
+        ctx.shared_insert(marker);
+        let downstream = MemoryTransport::with_capacity(8);
+        let mut receiver = downstream.subscribe();
+        let gate = TenantGenerationDeliveryGate::with_runtime_link(
+            Arc::new(downstream),
+            ServerRuntimeContextLink::attached(&ctx),
+            CacheService::from_url(None),
+        );
+        ctx.shared_insert(gate.clone());
+        drop(ctx);
+        assert!(weak.upgrade().is_none(), "delivery gate must not own its host");
+        let error = gate.publish(tenant_event(5)).await.unwrap_err();
+        assert!(error.to_string().contains("Owning server runtime is unavailable"));
+        assert!(receiver.try_recv().is_err(), "expired runtime must not deliver");
     }
 
     #[tokio::test]

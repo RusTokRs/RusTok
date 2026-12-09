@@ -55,7 +55,9 @@ The current remote adapter implements the three mandatory `ProductCatalogReadPor
 operations listed below. Additional optional read methods have typed unavailable defaults;
 the gRPC host supplies SKU identity and both legacy storefront lists from the
 same connection. The HTTP list contract is published by `rustok-product-ports`.
-Schema reads and standalone Index tag hydration still require provider bindings.
+Schema reads remain optional. The external catalog host now explicitly binds the typed
+Storefront tag RPC; the card details RPC is also typed. Both accept up to 48
+already selected public identities and preserve request order. Neither selects a page.
 Lists requiring tag names fail with retryable unavailable when the standalone
 owner has no Taxonomy provider.
 `ProductCatalogCommandRuntime` remains embedded under default host composition.
@@ -84,7 +86,7 @@ moves them into `rustok-product-ports` with a runtime-independent build.
 
 - `ProductCatalogCommandPort`: Core mutating command execution (create, update, publish, archive, delete products and variants) and selected-owner axis planning.
 - `ProductCatalogReadPort`: Read projections for admin and storefront consumers (`read_product_projection`, `read_variant_product_projection`, `list_published_products`).
-- `ProductCatalogReadPort::load_storefront_product_card_details`: embedded, bounded post-page read for
+- `ProductCatalogReadPort::load_storefront_product_card_details`: bounded post-page read for
   at most 48 unique product IDs in one public channel. It preserves input order, rejects the whole batch
   if tenant/publication/channel visibility changed, reuses the owner media and Pricing projections, and
   checks visibility and details in one Product-side read snapshot. No gRPC operation is provided.

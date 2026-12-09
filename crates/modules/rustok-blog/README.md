@@ -292,6 +292,11 @@ copy must use the canonical Taxonomy owner contract.
   required `TransactionalEventBus` keeps owner mutation and Search reindex
   publication in the same transaction.
 
+The [AI Blog connector](../rustok-ai-blog-connector/README.md) uses Blog's
+owner service for draft creation and unscheduled draft editing. Blog never
+imports AI. Existing target posts and version fences are enforced by Blog;
+publication and scheduling remain separate Blog commands.
+
 ## Publication and URL contract
 
 - Post slugs are global canonical identifiers, not locale-aware. They are

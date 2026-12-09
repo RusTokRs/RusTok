@@ -1,7 +1,7 @@
 use chrono::Utc;
 use object_store::{ObjectStoreExt, path::Path};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, DbBackend,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
     EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
     TransactionTrait,
 };
@@ -512,14 +512,40 @@ impl MediaService {
 
     /// Validate, store, and record a new media upload.
     pub async fn upload(&self, input: UploadInput) -> Result<MediaItem> {
-        self.persist_upload(input, None).await
+        self.persist_upload(input, None, None)
+            .await
+            .map(|(item, _)| item)
+    }
+
+    /// Embedded owner ingress for bytes with initial localized metadata.
+    /// The asset, blob and translation journal commit together.
+    pub async fn upload_localized(
+        &self,
+        input: UploadInput,
+        translation: UpsertTranslationInput,
+    ) -> Result<(MediaItem, MediaTranslationItem)> {
+        let locale = translation
+            .clone()
+            .normalize()
+            .map_err(|error| MediaError::InvalidLocale(error.to_string()))?
+            .locale
+            .into_inner();
+        let (item, localized) = self
+            .persist_upload(input, None, Some((translation, locale.clone())))
+            .await?;
+        let localized = localized.ok_or(MediaError::TranslationSourceNotFound {
+            media_id: item.id,
+            locale,
+        })?;
+        Ok((item, localized))
     }
 
     async fn persist_upload(
         &self,
         input: UploadInput,
         upload_session_id: Option<Uuid>,
-    ) -> Result<MediaItem> {
+        translation: Option<(UpsertTranslationInput, String)>,
+    ) -> Result<(MediaItem, Option<MediaTranslationItem>)> {
         if input.tenant_id.is_nil() {
             return Err(MediaError::NilTenantId);
         }
@@ -530,7 +556,7 @@ impl MediaService {
                 .one(&self.db)
                 .await?
         {
-            return self.get(input.tenant_id, existing.id).await;
+            return Ok((self.get(input.tenant_id, existing.id).await?, None));
         }
         let (size, verified) = validate_upload_policy(&input)?;
         let original_name = normalize_original_name(&input.original_name, verified.extension);
@@ -567,6 +593,7 @@ impl MediaService {
         let path = key.to_string();
 
         let timestamp = now.fixed_offset();
+        let locale = translation.as_ref().map(|(_, locale)| locale.clone());
         let persistence = async {
             let transaction = self.db.begin().await?;
             AssetActiveModel {
@@ -615,19 +642,27 @@ impl MediaService {
                 .filter(AssetCol::Id.eq(asset_id))
                 .exec(&transaction)
                 .await?;
-            transaction.commit().await
+            let localized = match translation {
+                Some((translation, _)) => Some(
+                    self.upsert_translation_on(&transaction, input.tenant_id, asset_id, translation)
+                        .await?,
+                ),
+                None => None,
+            };
+            let item = self.get_on(&transaction, input.tenant_id, asset_id).await?;
+            transaction.commit().await?;
+            Ok::<_, MediaError>((item, localized))
         }
         .await;
 
         match persistence {
-            Ok(()) => {
-                let item = self.get(input.tenant_id, asset_id).await?;
+            Ok((item, localized)) => {
                 rustok_telemetry::metrics::record_media_upload(
                     &input.tenant_id.to_string(),
                     &item.mime_type,
                     item.size as u64,
                 );
-                Ok(item)
+                Ok((item, localized))
             }
             Err(error) => {
                 match BlobEntity::find_by_id(blob_id)
@@ -636,7 +671,18 @@ impl MediaService {
                     .one(&self.db)
                     .await
                 {
-                    Ok(Some(_)) => return self.get(input.tenant_id, asset_id).await,
+                    Ok(Some(_)) => {
+                        let item = self.get(input.tenant_id, asset_id).await?;
+                        let localized = match locale {
+                            Some(locale) => self
+                                .get_translations(input.tenant_id, asset_id)
+                                .await?
+                                .into_iter()
+                                .find(|translation| translation.locale == locale),
+                            None => None,
+                        };
+                        return Ok((item, localized));
+                    }
                     Ok(None) => {
                         if let Err(cleanup_error) = self.storage.objects.delete(key.as_path()).await
                         {
@@ -655,7 +701,7 @@ impl MediaService {
                         );
                     }
                 }
-                Err(error.into())
+                Err(error)
             }
         }
     }
@@ -979,10 +1025,11 @@ impl MediaService {
                     owner_module: extract_module_from_staging_key(&session.staging_key),
                 },
                 Some(session_id),
+                None,
             )
             .await
         {
-            Ok(item) => item,
+            Ok((item, _)) => item,
             Err(error) => {
                 self.mark_upload_session_failed(session_id, &error.to_string())
                     .await;
@@ -1421,6 +1468,15 @@ impl MediaService {
     }
 
     pub async fn get(&self, tenant_id: Uuid, id: Uuid) -> Result<MediaItem> {
+        self.get_on(&self.db, tenant_id, id).await
+    }
+
+    async fn get_on(
+        &self,
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+        id: Uuid,
+    ) -> Result<MediaItem> {
         if tenant_id.is_nil() {
             return Err(MediaError::NilTenantId);
         }
@@ -1431,7 +1487,7 @@ impl MediaService {
             .filter(AssetCol::TenantId.eq(tenant_id))
             .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
             .find_also_related(BlobEntity)
-            .one(&self.db)
+            .one(db)
             .await?
             .ok_or(MediaError::NotFound(id))?;
         let blob = blob.ok_or(MediaError::NotFound(id))?;

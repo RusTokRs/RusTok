@@ -9,12 +9,15 @@ use rustok_core::{Error, Result};
 
 use crate::entity;
 use crate::entity::SysEventStatus;
+pub(crate) use rustok_outbox_storage::drain::{
+    no_open_dispatch_attempt_predicate, required_consumers_acknowledged_predicate,
+};
 
 /// Upper bound on the rows one prune run deletes.
 ///
 /// Retention deletes delivered rows in bounded batches so a large backlog is
 /// trimmed over several runs instead of holding one long write transaction.
-pub const DEFAULT_OUTBOX_RETENTION_BATCH_SIZE: u64 = 500;
+pub use rustok_outbox_storage::DEFAULT_RETENTION_BATCH_SIZE as DEFAULT_OUTBOX_RETENTION_BATCH_SIZE;
 
 /// Retention window and batch size of the delivered-event pruner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -586,48 +589,6 @@ fn retention_age_predicate(
     } else {
         Ok(Condition::all().add(column.lte(cutoff)))
     }
-}
-
-/// Returns the correlated predicate shared by the retention candidate scan
-/// and the final delete, so a stale candidate cannot bypass a consumer hold.
-pub(crate) fn no_open_dispatch_attempt_predicate() -> Expr {
-    Expr::cust(
-        "NOT EXISTS (SELECT 1 FROM outbox_dispatch_attempts WHERE event_id = sys_events.id AND state = 'open')",
-    )
-}
-
-pub(crate) fn required_consumers_acknowledged_predicate(
-    backend: DatabaseBackend,
-    now: chrono::DateTime<chrono::Utc>,
-) -> Expr {
-    let (time_sql, time_value) =
-        rustok_outbox_storage::consumers::receipt_time_predicate(backend, now);
-    let route_scope = rustok_outbox_storage::consumers::subscription_route_predicate(
-        "required_consumer.route_key",
-        "sys_events.id",
-        "outbox_delivery_checkpoints",
-    );
-    Expr::cust_with_values(
-        format!(
-            r#"
-NOT EXISTS (
-    SELECT 1
-    FROM sys_event_consumers AS required_consumer
-    WHERE required_consumer.event_type = sys_events.event_type
-      AND {route_scope}
-      AND NOT EXISTS (
-          SELECT 1
-          FROM sys_event_consumer_receipts
-          WHERE sys_event_consumer_receipts.outbox_event_id = sys_events.id
-            AND sys_event_consumer_receipts.consumer_key = required_consumer.consumer_key
-            AND sys_event_consumer_receipts.event_type = required_consumer.event_type
-            AND ({time_sql})
-      )
-)
-"#
-        ),
-        [time_value],
-    )
 }
 
 #[cfg(test)]

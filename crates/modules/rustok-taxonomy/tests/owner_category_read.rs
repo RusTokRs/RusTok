@@ -11,7 +11,12 @@ use sea_orm_migration::prelude::SchemaManager;
 use uuid::Uuid;
 
 async fn setup() -> (sea_orm::DatabaseConnection, TaxonomyService) {
-    let db = setup_test_db().await;
+    setup_on(setup_test_db().await).await
+}
+
+async fn setup_on(
+    db: sea_orm::DatabaseConnection,
+) -> (sea_orm::DatabaseConnection, TaxonomyService) {
     let schema_manager = SchemaManager::new(&db);
     for migration in TaxonomyModule.migrations() {
         migration
@@ -289,4 +294,194 @@ async fn strict_module_parent_projection_never_fills_missing_placements_as_roots
     .await
     .unwrap_err();
     assert!(matches!(error, rustok_taxonomy::TaxonomyError::Conflict(_)));
+}
+
+#[cfg(feature = "service")]
+#[tokio::test]
+async fn product_hierarchy_grpc_reads_only_exact_tenant_and_product_membership() {
+    use std::{sync::Arc, time::Duration};
+
+    use rustok_api::{PortActor, PortContext, PortErrorKind};
+    use rustok_taxonomy::{SyncModuleCategoryInput, sync_module_category_in_tx};
+    use rustok_taxonomy_ports::{
+        ProductCategoryParentsReadPort, TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM,
+        grpc::{GrpcProductCategoryParentsProvider, ProductCategoryParentsGrpcService},
+    };
+    use tokio_stream::wrappers::TcpListenerStream;
+    use tonic::transport::Server;
+
+    use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement};
+
+    // This optional URL must identify a fresh disposable database: the test runs actual
+    // migrations and does not silently reuse the platform or another test's database.
+    let (db, owner) = match std::env::var("RUSTOK_TAXONOMY_PRODUCT_HIERARCHY_TEST_DATABASE_URL") {
+        Ok(url) => {
+            assert!(url.starts_with("postgres://") || url.starts_with("postgresql://"));
+            let db = Database::connect(ConnectOptions::new(url).max_connections(2).to_owned())
+                .await
+                .unwrap();
+            setup_on(db).await
+        }
+        Err(std::env::VarError::NotPresent) => setup().await,
+        Err(error) => panic!("invalid Taxonomy hierarchy test configuration: {error}"),
+    };
+    let tenant = Uuid::new_v4();
+    let foreign = Uuid::new_v4();
+    let parent = Uuid::new_v4();
+    let child = Uuid::new_v4();
+    let wrong_module = Uuid::new_v4();
+    let write = |category_id, parent_id, scope: &str| SyncModuleCategoryInput {
+        category_id,
+        parent_id,
+        module_scope: scope.into(),
+        canonical_key: format!("product-category-{category_id}"),
+        locale: "en".into(),
+        name: "Category".into(),
+        slug: format!("category-{category_id}"),
+        aliases: vec![],
+        description: None,
+        position: 0,
+        icon_key: None,
+        color: None,
+    };
+    let tx = db.begin().await.unwrap();
+    for row in [
+        write(parent, None, "product"),
+        write(child, Some(parent), "product"),
+        write(wrong_module, None, "forum"),
+    ] {
+        sync_module_category_in_tx(&tx, tenant, row).await.unwrap();
+    }
+    tx.commit().await.unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let uri = format!("http://{}", listener.local_addr().unwrap());
+    let token = "product-hierarchy-fixture";
+    let service = ProductCategoryParentsGrpcService::new(Arc::new(owner), token, [tenant])
+        .unwrap()
+        .into_server();
+    let (stop, shutdown) = tokio::sync::oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        Server::builder()
+            .add_service(service)
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
+                let _ = shutdown.await;
+            })
+            .await
+    });
+    let remote = GrpcProductCategoryParentsProvider::new(&uri, token, true, None).unwrap();
+    let denied =
+        GrpcProductCategoryParentsProvider::new(&uri, "term-names-only", true, None).unwrap();
+    let context = |tenant: Uuid| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::service("product.catalog"),
+            "en",
+            "hierarchy-fixture",
+        )
+        .with_claim(TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM)
+        .with_deadline(Duration::from_secs(3))
+    };
+
+    let initial = remote
+        .read_product_category_parents(context(tenant), vec![child, parent])
+        .await
+        .unwrap();
+    assert_eq!(
+        initial,
+        [(parent, None), (child, Some(parent))]
+            .into_iter()
+            .collect()
+    );
+    // The parent outside the request still stays a proven parent, never a fabricated root.
+    let subset = remote
+        .read_product_category_parents(context(tenant), vec![child])
+        .await
+        .unwrap();
+    assert_eq!(subset[&child], Some(parent));
+    let err = remote
+        .read_product_category_parents(context(tenant), vec![child, wrong_module])
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, PortErrorKind::Conflict);
+    let err = remote
+        .read_product_category_parents(context(tenant), vec![Uuid::new_v4()])
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, PortErrorKind::Conflict);
+    let err = remote
+        .read_product_category_parents(context(foreign), vec![child])
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, PortErrorKind::Forbidden);
+    let err = denied
+        .read_product_category_parents(context(tenant), vec![child])
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, PortErrorKind::Forbidden);
+    let err = remote
+        .read_product_category_parents(context(tenant), vec![child, child])
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind, PortErrorKind::Validation);
+
+    let tx = db.begin().await.unwrap();
+    sync_module_category_in_tx(&tx, tenant, write(child, None, "product"))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let moved = remote
+        .read_product_category_parents(context(tenant), vec![child])
+        .await
+        .unwrap();
+    assert_eq!(moved[&child], None);
+    if db.get_database_backend() == DbBackend::Postgres {
+        let blocker = db.begin().await.unwrap();
+        blocker
+            .execute_unprepared("LOCK TABLE taxonomy_category_hierarchy IN ACCESS EXCLUSIVE MODE")
+            .await
+            .unwrap();
+        // Keep the lock held across the entire client budget so a server-side backend
+        // still waiting after the reply can be detected through pg_locks.
+        let observer = match std::env::var("RUSTOK_TAXONOMY_PRODUCT_HIERARCHY_TEST_DATABASE_URL") {
+            Ok(url) => Database::connect(url).await.unwrap(),
+            Err(_) => unreachable!("PostgreSQL is selected explicitly"),
+        };
+        let waiting = || async {
+            observer.query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT EXISTS(SELECT 1 FROM pg_locks WHERE relation = 'taxonomy_category_hierarchy'::regclass AND NOT granted) AS waiting",
+            )).await.unwrap().unwrap().try_get::<bool>("", "waiting").unwrap()
+        };
+        let (failed, ()) = tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(
+                remote.read_product_category_parents(
+                    context(tenant).with_deadline(Duration::from_secs(1)),
+                    vec![child]
+                ),
+                async {
+                    while !waiting().await {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                },
+            )
+        })
+        .await
+        .expect("Taxonomy SQL lock was not observed within the test budget");
+        assert_eq!(failed.unwrap_err().kind, PortErrorKind::Timeout);
+        assert!(
+            !waiting().await,
+            "Taxonomy SQL was still waiting after the request deadline"
+        );
+        blocker.rollback().await.unwrap();
+        assert_eq!(
+            remote
+                .read_product_category_parents(context(tenant), vec![child])
+                .await
+                .unwrap()[&child],
+            None
+        );
+    }
+    let _ = stop.send(());
+    task.await.unwrap().unwrap();
 }

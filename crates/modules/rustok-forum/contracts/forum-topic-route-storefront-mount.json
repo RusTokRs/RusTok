@@ -26,7 +26,7 @@
   "topic_card_cutover": {
     "legacy_topic_query_links_emitted": false,
     "localized_canonical_links_emitted": true,
-    "short_identity_length": 12,
+    "short_identity_length": 16,
     "source_identity": "admitted topic UUID",
     "source_locale": "effective topic locale",
     "source_slug": "topic translation slug",
@@ -46,7 +46,8 @@
     "missing_hidden_or_unauthorized": "404 private no-store",
     "authorized_gone_after_FORUM_24K": "410 private no-store",
     "transport_or_malformed_domain_result": "503 private no-store",
-    "query_topic_identity_overwritten_by_owner": true
+    "query_topic_identity_overwritten_by_owner": true,
+    "reply_anchor_preserved_on_redirect": true
   },
   "disclosure": {
     "public_dispositions_after_FORUM_24K": ["CANONICAL", "REDIRECT", "GONE"],

@@ -4,7 +4,7 @@ Status: **global, fixed fair-window, and moving-window server composition source
 
 ## Purpose
 
-The server composes bounded physical DLQ scanning, count-only duplicate classification, explicit alert policy, and the latest-value runtime without assuming every event-delivery profile uses Iggy.
+Events composes bounded physical DLQ scanning, count-only duplicate classification, explicit alert policy, and the latest-value runtime without assuming every event-delivery profile uses Iggy.
 
 The observer is global event-delivery infrastructure. It is not owned by Social Graph, Profiles, or any one module because the physical `dlq` topic is transport-wide.
 
@@ -15,12 +15,16 @@ The observer is global event-delivery infrastructure. It is not owned by Social 
 | disabled | `Disabled` | no |
 | startup/config unavailable | `Unavailable` | no task |
 | `outbox` | `NotApplicableOutbox` | no |
+| `iggy` (standalone) | `Disabled` | no |
 | `outbox_iggy` + bundled | `IggyBundled` | yes |
 | `outbox_iggy` + external | `IggyExternal` | yes |
 
-`Outbox` is an intentional not-applicable mode. The server exits before asking for `Arc<IggyTransport>`. Only `OutboxIggy` resolves the shared transport created by the event runtime. A missing active Iggy mode fails closed rather than being guessed.
+`Outbox` is an intentional not-applicable mode. Events returns before asking the host to resolve `Arc<IggyTransport>`. Standalone Iggy is intentionally inactive for this historical observer. Only `OutboxIggy` resolves the shared transport created by the event runtime. A missing active Iggy mode fails closed rather than being guessed.
 
 ## Lifecycle ownership
+
+Events owns the scan configuration, profile admission and observer task. The host
+retains registration and shutdown supervision; Iggy owns the low-level scanner.
 
 The physical scanner and its identifier-free observability companion share
 a process-local `EventDlqObserverInitializationLock`. It protects the
@@ -188,6 +192,7 @@ The observer does not:
 
 ```bash
 cargo test -p rustok-iggy dlq_duplicate_alert_observer --features iggy -- --nocapture
+cargo test -p rustok-events-module --features iggy-worker event_dlq_duplicate_alert_observer -- --nocapture
 cargo test -p rustok-server event_dlq_duplicate_alert_observer -- --nocapture
 node scripts/verify/verify-event-dlq-duplicate-alert-server-observer.mjs
 node scripts/verify/verify-iggy-dlq-duplicate-moving-window-scan.mjs

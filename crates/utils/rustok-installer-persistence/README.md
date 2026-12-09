@@ -27,6 +27,11 @@ the schema created by `rustok-migrations`.
   An initialized journal awaiting broker admission blocks seeding. Without a
   checkpoint, Events requires the Outbox schema. The current composed
   installer applies that schema during its remaining-schema phase.
+- Provision the initial active `default` channel through the Channel owner
+  after the tenant exists, including for no-demo installations. HTTP and CLI
+  use the same path. A retry can finish an interrupted first install without
+  duplicating the channel or changing any existing channel or default choice.
+  Compositions without Channel do not attempt its storage operations.
 - Replay seed module toggles with the original owner-journal revision and reject
   a replay when the currently observed enablement intent has changed. Fresh
   seed enables fail closed while admitted static releases do not provide their

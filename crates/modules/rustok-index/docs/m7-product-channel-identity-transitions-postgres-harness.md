@@ -1,6 +1,6 @@
 # M7 Product / Channel identity-transition PostgreSQL harness
 
-Status: `source_ready_execution_pending`.
+Status: `isolated_postgres_16_14_passed_serving_admission_pending`.
 
 ## Purpose
 
@@ -12,7 +12,7 @@ identity before convergence.
 The packet uses the production Channel/Product/Index migration chains, selected distribution runtime,
 Product-owned convergence state, generic `ModuleWorkScheduler`, real Product replay source, generic
 Index mutation storage, persisted tenant schema readiness, and the canonical Product query-admission
-fence. It is source-ready but has not been executed or admitted by the implementation agent.
+fence. It passed the [isolated PostgreSQL 16.14 execution](m7-product-sales-channel-convergence.md#isolated-postgresql-1614-execution).
 
 ## Baseline
 
@@ -124,14 +124,14 @@ Together with the previous retained packets, source now exists for:
 - Channel tenant move;
 - Channel delete + recreate with net-unchanged membership.
 
-This packet does not claim successful runtime execution. It also does not close typed Product event
-admission, ProductVariant/SalesChannel linked-target materialization parity, or Storefront cutover.
+This packet does not close typed Product event admission, ProductVariant/SalesChannel linked-target
+materialization parity, or Storefront cutover.
 Those remain separate admission gates. No new Product schema, relation copy, or freshness clock is
 introduced.
 
 ## Maintainer verification
 
-Suggested commands, intentionally not run by the implementation agent:
+Repeat the focused check on disposable PostgreSQL; broader checks are listed for maintainers:
 
 ```bash
 cargo test -p rustok-distribution --features mod-product --test product_channel_identity_transitions_postgres -- --nocapture
@@ -146,6 +146,3 @@ cargo check -p rustok-product --all-targets
 cargo check -p rustok-distribution --features mod-product --all-targets
 git diff --check
 ```
-
-No tests, Node verifiers, Cargo checks, formatting, migrations, PostgreSQL scenarios, workflows, CI, or
-`git diff --check` were executed by the implementation agent.

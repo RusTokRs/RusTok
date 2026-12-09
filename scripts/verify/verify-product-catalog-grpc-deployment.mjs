@@ -147,8 +147,14 @@ requireAll(composition, [
   "host.with_shared_value(runtime)",
   "ProductCatalogReadProfile::External",
 ], "host-selected Product runtime composition");
-if (!/SharedAiProductCatalogReadPort\(\s*runtime\.read_port\(\),?\s*\)/.test(composition)) {
-  failures.push("host composition must pass the selected Product read port to AI");
+const connector = read("crates/modules/rustok-ai-product-connector/src/integrations/mod.rs");
+requireAll(connector, [
+  "shared_get::<ProductCatalogReadRuntime>()",
+  "ProductCatalogReadProfile::External",
+  "read.read_port()",
+], "AI Product connector binds the host-selected profile");
+if (composition.includes("SharedAiProductCatalogReadPort")) {
+  failures.push("server must not bind Product directly to AI");
 }
 
 requireAll(readme, [

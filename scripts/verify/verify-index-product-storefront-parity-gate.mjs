@@ -130,10 +130,13 @@ requireMarkers('crates/modules/rustok-product/src/services/catalog/queries.rs', 
   '.checked_sub(1)',
   '.and_then(|page| page.checked_mul(per_page))',
 ]);
-requireMarkers('crates/modules/rustok-product/src/storefront_tag_read_port.rs', [
+requireMarkers('crates/modules/rustok-product/ports/src/storefront_tags.rs', [
   'MAX_STOREFRONT_TAG_HYDRATION_PRODUCTS: usize = 48',
   'pub trait ProductStorefrontTagReadPort',
+]);
+requireMarkers('crates/modules/rustok-product/src/storefront_tag_read_port.rs', [
   '.load_product_tag_map(',
+  '.visible_published_product_ids_on(',
 ]);
 
 const shadowPath = 'crates/modules/rustok-distribution/src/product_index/storefront_shadow_executor.rs';
@@ -231,8 +234,8 @@ requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_
 ]);
 requireMarkers('crates/modules/rustok-distribution/src/product_index/storefront_shadow_postgres_tests.rs', [
   'SchemaVersion::new(PRODUCT_SCHEMA_ROUTING_KEY)',
-  'assert_eq!(owner_c.title, "NeedleZZ");',
-  'assert_eq!(projected_string(index_c, "title")?, Some("NeedleZZ"));',
+  'assert_eq!(owner_c.title, "Default C");',
+  'assert_eq!(projected_string(index_c, "title")?, Some("Default C"));',
 ]);
 requireMarkers('crates/modules/rustok-distribution/tests/product_storefront_search_collation_postgres.rs', [
   'translation.title LIKE $2',

@@ -95,6 +95,9 @@ pub struct ReplyCursor {
 }
 
 impl ReplyCursor {
+    /// Maximum raw token length, including any surrounding whitespace.
+    pub const MAX_TOKEN_LEN: usize = 512;
+
     /// Opaque, URL-safe token. Clients must not parse it.
     pub fn encode(&self) -> String {
         let raw = format!(
@@ -107,6 +110,9 @@ impl ReplyCursor {
 
     pub fn decode(value: &str) -> ForumResult<Self> {
         let invalid = || ForumError::Validation("Forum reply list cursor is invalid".to_string());
+        if value.len() > Self::MAX_TOKEN_LEN {
+            return Err(invalid());
+        }
         let bytes = URL_SAFE_NO_PAD
             .decode(value.trim())
             .map_err(|_| invalid())?;
@@ -208,7 +214,7 @@ pub struct ReplyListItem {
 
 #[cfg(test)]
 mod tests {
-    use super::{ListRepliesFilter, ReplyResponse, UpdateReplyCommandInput};
+    use super::{ListRepliesFilter, ReplyCursor, ReplyResponse, UpdateReplyCommandInput};
     use rustok_api::{RichTextDocument, RichTextView};
     use serde_json::json;
     use uuid::Uuid;
@@ -239,6 +245,27 @@ mod tests {
             created_at: "2024-01-01T00:00:00Z".into(),
             updated_at: "2024-01-01T00:00:00Z".into(),
         }
+    }
+
+    #[test]
+    fn reply_cursor_round_trips_and_rejects_oversized_raw_tokens() {
+        let cursor = ReplyCursor {
+            created_at: chrono::DateTime::parse_from_rfc3339(
+                "2026-01-01T00:00:00.123456789+00:00",
+            )
+            .unwrap(),
+            id: Uuid::new_v4(),
+        };
+        let encoded = cursor.encode();
+        assert_eq!(ReplyCursor::decode(&encoded).unwrap(), cursor);
+        let padded = format!(
+            "{}{}",
+            " ".repeat(ReplyCursor::MAX_TOKEN_LEN - encoded.len()),
+            encoded
+        );
+        assert_eq!(ReplyCursor::decode(&padded).unwrap(), cursor);
+        assert!(ReplyCursor::decode(&format!(" {padded}")).is_err());
+        assert!(ReplyCursor::decode(&"A".repeat(ReplyCursor::MAX_TOKEN_LEN + 1)).is_err());
     }
 
     #[test]

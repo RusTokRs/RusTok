@@ -23,6 +23,10 @@ documentation for this module must live inside the crate, not spread across
 GraphQL and native admin delegate to `load_tenant_roles_overview_on`. One
 statement reads roles, tenant-matching grants and localized display names;
 roles with no grants remain visible and empty tenants return an empty list.
+Both transports resolve permission ownership and the routed tenant's module
+policy through the same uncached host adapter. A policy lookup failure is a read error,
+not evidence that any module is enabled or disabled. A standalone GraphQL host
+without module composition can still omit that adapter.
 Listing does not seed or repair authority. Bootstrap and explicit operator
 repair retain their separate write boundaries. Both transports use system-first,
 slug-ordered results. Static role grants are decoded through the same typed
@@ -62,19 +66,43 @@ continue to apply.
 `updateRole` requires `roleId` and `slug` even for name and description
 edits. The owner verifies the selection in the routed tenant and uses that
 same identity through live authority re-admission, locking, and retries.
+Both admin implementations compare metadata to the opened role. They omit
+unchanged names and descriptions, including on grant-only edits; explicitly
+clearing a description is encoded as null. The two Leptos paths use the same
+GraphQL patch encoder.
 A replacement role cannot receive the earlier draft. An update containing
 `permissions` still also requires `expectedGrantSnapshot`. Admin clients
 apply the update receipt only to the same UUID in their local lists.
 
-## Role deletion identity
+## Optimistic role metadata editing
 
-`deleteRole` requires the confirmed role's `roleId` and `slug`. The owner
-rejects a stale UUID before taking mutation authority, then locks and
-rechecks that same tenant/UUID/slug on each transaction attempt. It never
-substitutes a newer role at the same slug. Existing protection for the
-super administrator and assigned roles applies. The owner returns the
-deleted identity only after commit; the admin clients only remove that
-identity from their lists after matching the receipt.
+`roles`, `createRole`, and `updateRole` return `metadataSnapshot`, an
+opaque witness to the persisted role UUID, name, and description. Both
+editors retain it when opening the form and send `expectedMetadataSnapshot`
+only with name or description edits (including explicit description clearing).
+The owner compares the witness while holding the same tenant role lock used
+for the update. A stale witness rejects the entire mutation before changing
+metadata or permissions. Editing both fields still uses a single metadata
+snapshot: reload and reconcile even if the other editor changed a different
+metadata field. For built-in roles the witness also binds the routed locale
+and the exact copy revision, or the English source revision when the locale
+copy is absent. A newly added translation also invalidates the open draft.
+The transaction carries that same observed revision into the copy write;
+it never silently adopts a newer revision. Grant-only changes remain
+independently guarded.
+
+## Role deletion confirmation
+
+`deleteRole` requires the confirmed role's `roleId`, `slug`,
+`expectedGrantSnapshot`, and `expectedMetadataSnapshot`. Both admin clients
+capture these from the role shown when the confirmation opens. The owner
+rechecks the exact tenant/UUID/slug and both snapshots under the role lock
+before any cleanup. A changed role requires a new confirmation. The owner
+does not auto-refresh a retry, substitute a role at the same slug, or relax
+the existing protection for the super administrator and assigned roles.
+The grant snapshot covers the role's static permission set; it is not an
+artifact-permission snapshot. The receipt is returned only after commit
+and both clients match its identity before removing the role locally.
 
 ## Role assignment identity
 
@@ -293,8 +321,8 @@ OAuth issuance that finished before releasing the target user lock.
   generation row lock is taken. Background/lifecycle authority is unchanged.
   This is not a substitute for the installation, policy or lease checks.
 - `lock_invite_role_grant_binding_on` locks all issuer membership roles and
-  the requested role in stable identity order and returns their canonical
-  revision binding. Static grants and role identity changes advance the role
+  the requested role in stable identity order and returns the locked role UUID
+  alongside the canonical revision binding. Static grants and role identity changes advance the role
   epoch transactionally; see the [role epoch ADR](../../../../DECISIONS/2026-11-27-rbac-role-grant-revision.md).
   Migration 000006 adds PostgreSQL nonblocking BEFORE relation guards for
   surviving membership/grant revision parents, followed by referenced
@@ -920,8 +948,12 @@ read-only parent locks and rollback. PostgreSQL execution pending.
 GraphQL built-in role metadata updates delegate to the same transaction-local
 copy insertion, checked-revision CAS and exact readback primitives as the
 presentation store. Omitted fields preserve the exact locale copy, including
-an explicitly absent description; fallback metadata is used only when no copy
-exists. Exact copy replays do not advance the revision. Concurrent copy
+an explicitly absent description. When writing a description creates a locale
+copy, the omitted name is initialized from the same fallback name as the
+directory, without altering the source copy. Grant-only updates never write
+presentation copies. Mutation responses and the directory project the same
+display name from the routed locale, including region and script tags, before
+the mutation commits. Exact copy replays do not advance the revision. Concurrent copy
 changes, exhausted revisions, suppressed or rewritten DML reject the enclosing
 role transaction. Creation also verifies persisted copy rather than trusting
 an INSERT result. The existing base role metadata contract is unchanged.

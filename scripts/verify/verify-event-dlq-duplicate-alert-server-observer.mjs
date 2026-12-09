@@ -14,6 +14,8 @@ const movingSourcePath =
   "crates/modules/rustok-iggy/src/dlq_duplicate_moving_window_scan.rs";
 const serverSourcePath =
   "apps/server/src/services/event_dlq_duplicate_alert_observer.rs";
+const eventsSourcePath =
+  "crates/modules/rustok-events-module/src/event_dlq_duplicate_alert_observer.rs";
 const bootstrapPath = "apps/server/src/services/server_bootstrap.rs";
 const servicesPath = "apps/server/src/services/mod.rs";
 const libPath = "crates/modules/rustok-iggy/src/lib.rs";
@@ -33,7 +35,9 @@ const movingContract = JSON.parse(
 );
 const iggySource = readFileSync(resolve(repoRoot, iggySourcePath), "utf8");
 const movingSource = readFileSync(resolve(repoRoot, movingSourcePath), "utf8");
-const serverSource = readFileSync(resolve(repoRoot, serverSourcePath), "utf8");
+const hostSource = readFileSync(resolve(repoRoot, serverSourcePath), "utf8");
+const eventsSource = readFileSync(resolve(repoRoot, eventsSourcePath), "utf8");
+const serverSource = hostSource + "\n" + eventsSource;
 const bootstrap = readFileSync(resolve(repoRoot, bootstrapPath), "utf8");
 const services = readFileSync(resolve(repoRoot, servicesPath), "utf8");
 const lib = readFileSync(resolve(repoRoot, libPath), "utf8");
@@ -72,11 +76,12 @@ if (
   contract.module !== "event-delivery" ||
   contract.packet !== "dlq-duplicate-alert-server-observer-source" ||
   contract.status !== "source_complete_runtime_execution_pending" ||
-  !same(contract.owners, ["rustok-server", "rustok-iggy"]) ||
+  !same(contract.owners, ["rustok-server", "rustok-events-module", "rustok-iggy"]) ||
   contract.iggy_source !== iggySourcePath ||
   contract.moving_scan_source !== movingSourcePath ||
   contract.moving_scan_contract !== movingContractPath ||
   contract.server_source !== serverSourcePath ||
+  contract.events_source !== eventsSourcePath ||
   contract.bootstrap_source !== bootstrapPath ||
   contract.service_registry_source !== servicesPath ||
   contract.verifier !== verifierPath ||
@@ -99,6 +104,7 @@ if (
 if (
   !same(contract.delivery_profiles, {
     outbox: "not_applicable",
+    iggy: "disabled",
     outbox_iggy: "iggy_observer",
   }) ||
   !same(contract.iggy_modes, {
@@ -241,20 +247,23 @@ for (const marker of [
   "EventDlqObserverInitializationLock::ensure(ctx)",
   "event_dlq_duplicate_alert_task_exited",
   "event_dlq_duplicate_alert_start_stopping",
-  "exited_dlq_scan_task_is_not_replaced_by_repeat_startup",
+  "registered_dlq_observer_is_not_replaced_by_repeat_startup",
   "dlq_scan_does_not_register_after_shutdown",
 ]) {
-  requireText("server DLQ observer lifecycle", serverSource, marker);
+  requireText("server DLQ observer lifecycle", hostSource, marker);
 }
 
 const expectedServerTests = [
   "every_event_delivery_profile_has_an_explicit_observer_mode",
   "startup_unavailable_state_has_no_task_or_snapshot",
-  "exited_dlq_scan_task_is_not_replaced_by_repeat_startup",
+  "registered_dlq_observer_is_not_replaced_by_repeat_startup",
   "dlq_scan_does_not_register_after_shutdown",
   "scan_mode_parser_preserves_global_default_and_explicit_opt_in_modes",
   "moving_window_configuration_is_explicit_and_fail_closed",
   "boolean_parser_is_bounded",
+  "exited_dlq_scan_task_retains_original_join_handle",
+  "inactive_profiles_never_resolve_the_broker",
+  "stopped_observer_clears_the_last_available_snapshot",
 ];
 if (!same(contract.required_iggy_tests, expectedIggyTests)) {
   fail("Iggy observer source test allowlist drift");
@@ -271,8 +280,8 @@ for (const testName of expectedServerTests) {
 if (countText(iggySource, "#[test]") !== expectedIggyTests.length) {
   fail("Iggy observer source must contain exactly six focused tests");
 }
-if (countText(serverSource, "#[test]") !== expectedServerTests.length) {
-  fail("server observer source must contain exactly five focused tests");
+if (countText(serverSource, "#[test]") + countText(serverSource, "#[tokio::test]") !== expectedServerTests.length) {
+  fail("host and Events observer sources must contain the declared focused tests");
 }
 
 for (const marker of [
@@ -328,7 +337,8 @@ for (const marker of [
   "required_u32_env(ROLLING_MAX_CYCLES_ENV)",
   "required_u32_env(ROLLING_MAX_OBSERVATIONS_PER_CYCLE_ENV)",
   "connected.summarize().await",
-  "run_until_stopped(",
+  "may_admit_next_worker_operation(&stop_rx)",
+  "stop.changed()",
   "observer_poll_loop(",
   "stopped_observer_clears_the_last_available_snapshot",
   "connected.preserves_process_local_state_after_scan_error()",
@@ -338,17 +348,19 @@ for (const marker of [
   "event delivery remains active",
   "retry remains isolated from event delivery",
 ]) {
-  requireText("mode-aware server observer", serverSource, marker);
+  requireText("mode-aware Events observer", eventsSource, marker);
 }
 
-const nonApplicableIndex = serverSource.indexOf(
-  "EventDlqDuplicateAlertObserverMode::NotApplicableOutbox",
-);
-const sharedTransportIndex = serverSource.indexOf("ctx.shared_get::<Arc<IggyTransport>>()");
+const admissionSource = eventsSource.slice(eventsSource.indexOf("fn start_enabled("), eventsSource.indexOf("fn inactive("));
+const nonApplicableIndex = admissionSource.indexOf("EventDlqDuplicateAlertObserverMode::NotApplicableOutbox");
+const disabledIndex = admissionSource.indexOf("EventDlqDuplicateAlertObserverMode::Disabled");
+const sharedTransportIndex = admissionSource.indexOf("transport()");
 if (
   nonApplicableIndex < 0 ||
+  disabledIndex < 0 ||
   sharedTransportIndex < 0 ||
-  nonApplicableIndex > sharedTransportIndex
+  nonApplicableIndex > sharedTransportIndex ||
+  disabledIndex > sharedTransportIndex
 ) {
   fail("non-Iggy delivery profiles must exit before shared Iggy transport access");
 }

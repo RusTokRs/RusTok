@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use rust_decimal::Decimal;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use rustok_core::events::TransactionalEventBus;
-use sea_orm::DatabaseConnection;
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter, QuerySelect};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -564,6 +564,7 @@ pub trait CheckoutCompletionPort: Send + Sync {
 pub struct InProcessCheckoutCompletionPort {
     order_service: OrderService,
     identity_port: InProcessCheckoutOrderIdentityPort,
+    status_reader: InProcessOrderStatusReader,
 }
 
 struct ExistingCompletionContext<'a> {
@@ -582,7 +583,8 @@ impl InProcessCheckoutCompletionPort {
     ) -> InProcessCheckoutCompletionPort {
         Self {
             order_service: OrderService::new(db.clone(), event_bus),
-            identity_port: InProcessCheckoutOrderIdentityPort::new(db),
+            identity_port: InProcessCheckoutOrderIdentityPort::new(db.clone()),
+            status_reader: InProcessOrderStatusReader::new(db),
         }
     }
 
@@ -689,6 +691,78 @@ pub fn in_process_checkout_completion_port(
     event_bus: TransactionalEventBus,
 ) -> Arc<dyn CheckoutCompletionPort> {
     Arc::new(InProcessCheckoutCompletionPort::new(db, event_bus))
+}
+
+/// Embedded read-only owner projection. No checkout authority or event bus is needed.
+pub struct InProcessOrderStatusReader {
+    db: DatabaseConnection,
+}
+
+impl InProcessOrderStatusReader {
+    pub fn new(db: DatabaseConnection) -> Self {
+        Self { db }
+    }
+
+    pub async fn read_order_status(
+        &self,
+        context: PortContext,
+        request: OrderStatusRequest,
+    ) -> Result<OrderStatusSnapshot, PortError> {
+        use crate::entities::order::{Column, Entity};
+        type OrderTimestamp = Option<chrono::DateTime<chrono::FixedOffset>>;
+
+        let owner_operation = "read_order_status";
+        context.require_policy(PortCallPolicy::read())?;
+        validate_non_nil_uuid(request.order_id, "order_id")?;
+        let tenant_id = parse_port_tenant_id(&context, owner_operation)?;
+        tracing::debug!(
+            boundary = ORDER_PORT_BOUNDARY,
+            operation = owner_operation,
+            tenant_id = %tenant_id,
+            order_id = %request.order_id,
+            "read order status"
+        );
+        let (order_id, status, paid_at, shipped_at, delivered_at, total_amount) =
+            Entity::find_by_id(request.order_id)
+                .filter(Column::TenantId.eq(tenant_id))
+                .select_only()
+                .columns([
+                    Column::Id,
+                    Column::Status,
+                    Column::PaidAt,
+                    Column::ShippedAt,
+                    Column::DeliveredAt,
+                    Column::TotalAmount,
+                ])
+                .into_tuple::<(
+                    Uuid,
+                    String,
+                    OrderTimestamp,
+                    OrderTimestamp,
+                    OrderTimestamp,
+                    Decimal,
+                )>()
+                .one(&self.db)
+                .await
+                .map_err(|error| {
+                    order_error_to_port_error(&context, owner_operation, OrderError::Database(error))
+                })?
+                .ok_or_else(|| {
+                    order_error_to_port_error(
+                        &context,
+                        owner_operation,
+                        OrderError::OrderNotFound(request.order_id),
+                    )
+                })?;
+        Ok(OrderStatusSnapshot {
+            order_id,
+            status,
+            paid: paid_at.is_some(),
+            shipped: shipped_at.is_some(),
+            delivered: delivered_at.is_some(),
+            total_amount,
+        })
+    }
 }
 
 #[async_trait]
@@ -992,23 +1066,7 @@ impl CheckoutCompletionPort for crate::InProcessCheckoutCompletionPort {
         context: PortContext,
         request: OrderStatusRequest,
     ) -> Result<OrderStatusSnapshot, PortError> {
-        let owner_operation = "read_order_status";
-        context.require_policy(PortCallPolicy::read())?;
-        validate_non_nil_uuid(request.order_id, "order_id")?;
-        let tenant_id = parse_port_tenant_id(&context, owner_operation)?;
-        tracing::debug!(
-            boundary = ORDER_PORT_BOUNDARY,
-            operation = owner_operation,
-            tenant_id = %tenant_id,
-            order_id = %request.order_id,
-            "read order status"
-        );
-        let response = self
-            .order_service
-            .get_order(tenant_id, request.order_id)
-            .await
-            .map_err(|error| order_error_to_port_error(&context, owner_operation, error))?;
-        Ok(OrderStatusSnapshot::from_response(&response))
+        self.status_reader.read_order_status(context, request).await
     }
 }
 

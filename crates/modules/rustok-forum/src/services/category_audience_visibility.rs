@@ -72,6 +72,20 @@ impl ForumCategoryAudienceViewer {
         })
     }
 
+    /// Internal cursor projections carry no transport facts. Local selectors
+    /// remain meaningful, but missing trust/membership facts never grant access.
+    pub(super) fn for_contextless_read(security: SecurityContext) -> ForumResult<Self> {
+        if security.is_public_read() {
+            return Ok(Self::public());
+        }
+        if security.actor_kind == SecurityActorKind::User
+            && security.user_id.is_none_or(|id| id.is_nil())
+        {
+            return Err(ForumError::forbidden("Forum category read requires an authenticated user"));
+        }
+        Ok(Self { security, port_context: None })
+    }
+
     pub fn is_authenticated(&self) -> bool {
         !self.security.is_public_read()
     }
@@ -230,11 +244,16 @@ impl ForumCategoryAudienceVisibilityService {
             .allowed);
         }
 
-        let context = viewer.port_context.as_ref().ok_or_else(|| {
-            ForumError::Validation(
-                "Forum category audience authenticated viewer is missing facts context".to_string(),
-            )
-        })?;
+        let Some(context) = viewer.port_context.as_ref() else {
+            let facts = viewer.security.user_id.map(|user_id| ForumAudienceFacts {
+                tenant_id,
+                user_id,
+                ..ForumAudienceFacts::default()
+            }).unwrap_or_default();
+            return Ok(ForumAudienceEvaluator::decide(
+                tenant_id, constraints, &viewer.security, &facts,
+            )?.allowed);
+        };
         let mut facts = self
             .facts_resolver
             .resolve_for_constraints(tenant_id, context.clone(), &viewer.security, constraints)

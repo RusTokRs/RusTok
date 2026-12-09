@@ -1,159 +1,57 @@
+#[cfg(test)]
 use std::any::Any;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::error::{Error, Result};
+#[cfg(test)]
 use async_trait::async_trait;
-use futures_util::FutureExt;
-use rustok_api::{PortActor, PortContext};
 use rustok_cache::CacheService;
 #[cfg(test)]
-use rustok_core::events::ContractEventWriteOnceError;
-use rustok_core::events::{
-    EventBus, EventEnvelope, EventTransport, MemoryTransport, ReliabilityLevel,
-    TransactionalEventBus,
-};
+use rustok_core::events::{ContractEventWriteOnceError, EventBus, EventEnvelope, ReliabilityLevel};
+use rustok_core::events::{EventTransport, MemoryTransport, TransactionalEventBus};
+#[cfg(test)]
 use rustok_events::ContractEventEnvelope;
 #[cfg(test)]
 use rustok_events::ContractEventPayload;
 use rustok_iggy::IggyTransport;
-use rustok_iggy::postgres_journal::{
-    JOURNAL_MODULE_GROUP, PostgresEventJournal, PostgresJournalTransport, ReplicationConfig,
-    TlsConfig,
-};
+use rustok_iggy::postgres_journal::ReplicationConfig;
 use rustok_modules::{
     ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ControlPlaneInfrastructure,
     ModuleControlPlane, SeaOrmArtifactEventSubscriptionProjector,
 };
-use rustok_outbox::{
-    IggyBrokerDelivery, IggyCutover, MAX_OUTBOX_RETENTION_BATCH_SIZE, OutboxRelay, OutboxRelayPort,
-    OutboxRelayRunOnceRequest, RelayConfig,
-};
+use rustok_events_module::outbox_relay_worker::RelayConfig;
+use rustok_events_module::{LocalEventDeliveryTransport, shutdown_unpublished_iggy};
+pub use rustok_events_module::{EventLocalDeliveryMetricsSnapshot, event_local_delivery_metrics_snapshot};
+#[cfg(test)]
+use rustok_outbox::OutboxRelay;
 #[cfg(test)]
 use rustok_telemetry::metrics::{OutboxIggyStage, measure_outbox_iggy_stage};
-use tokio::task::JoinHandle;
+pub use rustok_events_module::outbox_relay_worker::{
+    OutboxRelaySupervisorMetricsSnapshot, RelayRuntimeConfig,
+    outbox_relay_supervisor_metrics_snapshot, spawn_outbox_relay_worker,
+};
 
 use crate::common::settings::{EventDeliveryProfile, IggyJournalSettings, RustokSettings};
 use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
 use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
 use crate::services::iggy_module_delivery_worker::{
-    IggyJournalPublisherConfig, IggyModuleDeliveryConfig, IggyModuleDeliveryRoute,
+    IggyJournalPublisherConfig, IggyModuleDeliveryConfig,
 };
-use crate::services::outbox_retention_worker::OwnerReceiptRetentionRuntimeConfig;
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
-use crate::services::server_runtime_context::ServerRuntimeContext;
-use crate::services::stop_handle::{
-    StopHandle, await_worker_startup_or_stop, may_admit_next_worker_operation,
-    wait_for_worker_retry_or_stop,
-};
+use crate::services::server_runtime_context::{ServerRuntimeContext, ServerRuntimeContextLink};
+use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
 use crate::services::tenant_cache_generation::{
     TenantCacheGenerationTransport, start_tenant_cache_generation_listener,
 };
 use crate::services::tenant_generation_delivery_gate::TenantGenerationDeliveryGate;
 
-static OUTBOX_RELAY_SUPERVISOR_RESTART_TOTAL: AtomicU64 = AtomicU64::new(0);
-static EVENT_LOCAL_DELIVERY_FAILURE_TOTAL: AtomicU64 = AtomicU64::new(0);
-
-#[derive(Clone)]
-pub struct EventRuntime {
-    pub delivery_profile: EventDeliveryProfile,
-    pub iggy_mode: Option<rustok_iggy::config::IggyMode>,
-    pub transport: Arc<dyn EventTransport>,
-    /// Events accepted by the configured transport are delivered to module listeners on this bus.
-    /// This is deliberately separate from the outbound publisher bus to avoid relay-to-outbox loops.
-    pub listener_bus: EventBus,
-    pub relay_config: Option<RelayRuntimeConfig>,
-    /// Present when delivered-event retention is enabled for this deployment.
-    pub outbox_retention: Option<OutboxRetentionRuntimeConfig>,
-    /// Shared command-receipt maintenance when the delivery path is standalone Iggy.
-    pub owner_receipt_retention: Option<OwnerReceiptRetentionRuntimeConfig>,
-    pub channel_capacity: usize,
-    pub relay_fallback_active: bool,
-}
-
-impl EventRuntime {
-    pub(crate) fn outbox_queue_observer(
-        &self,
-        db: &sea_orm::DatabaseConnection,
-    ) -> Option<rustok_events_module::OutboxQueueObserver> {
-        rustok_events_module::OutboxQueueObserver::for_transport(db, self.transport.as_ref())
-    }
-
-    pub(crate) async fn check_transport_readiness(
-        &self,
-        ctx: &ServerRuntimeContext,
-    ) -> std::result::Result<(), String> {
-        if self.relay_fallback_active {
-            return Err(
-                "event relay target is degraded: fallback-to-memory mode is active".to_string(),
-            );
-        }
-        if self.delivery_profile != EventDeliveryProfile::Iggy {
-            return Ok(());
-        }
-
-        let publisher = ctx
-            .shared_get::<IggyJournalPublisherConfig>()
-            .ok_or_else(|| "Iggy journal is not initialized".to_string())?;
-        let [publication] = publisher.replication.publication.names() else {
-            return Err("Iggy journal publication is invalid".to_string());
-        };
-        let bound = publisher
-            .transport
-            .verify_publisher_route(publication, &publisher.broker)
-            .await
-            .map_err(|error| {
-                tracing::debug!(%error, "Iggy journal readiness check failed");
-                "Iggy journal or broker route is unavailable".to_string()
-            })?;
-        bound
-            .then_some(())
-            .ok_or_else(|| "Iggy journal has no admitted broker".to_string())
-    }
-}
-
-#[derive(Clone)]
-pub struct RelayRuntimeConfig {
-    pub interval: Duration,
-    pub relay: OutboxRelay,
-}
+pub use rustok_events_module::EventRuntime;
 
 /// Resolved retention configuration: absent when retention is disabled, so the
 /// readiness layer can distinguish "worker not required" from "worker stopped".
 pub type OutboxRetentionRuntimeConfig =
     crate::services::outbox_retention_worker::OutboxRetentionRuntimeConfig;
-
-/// Upper bound of the configurable retention window.
-///
-/// A delivered-event window longer than ten years is not a retention policy but
-/// unbounded table growth, so the bound is rejected at boot instead of silently
-/// keeping every delivered row forever.
-const MAX_OUTBOX_RETENTION_DAYS: u64 = 3_650;
-const MAX_OUTBOX_RETENTION_INTERVAL_SECONDS: u64 = 86_400;
-const UNPUBLISHED_IGGY_SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct OutboxRelaySupervisorMetricsSnapshot {
-    pub restart_total: u64,
-}
-
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct EventLocalDeliveryMetricsSnapshot {
-    pub failure_total: u64,
-}
-
-pub fn outbox_relay_supervisor_metrics_snapshot() -> OutboxRelaySupervisorMetricsSnapshot {
-    OutboxRelaySupervisorMetricsSnapshot {
-        restart_total: OUTBOX_RELAY_SUPERVISOR_RESTART_TOTAL.load(Ordering::Relaxed),
-    }
-}
-
-pub fn event_local_delivery_metrics_snapshot() -> EventLocalDeliveryMetricsSnapshot {
-    EventLocalDeliveryMetricsSnapshot {
-        failure_total: EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.load(Ordering::Relaxed),
-    }
-}
 
 /// Serialize initialization of the complete delivery graph per host.
 #[derive(Clone, Default)]
@@ -180,42 +78,7 @@ fn iggy_start_error(error: impl std::fmt::Display) -> Error {
 pub(crate) fn iggy_journal_replication(
     settings: &IggyJournalSettings,
 ) -> Result<ReplicationConfig> {
-    if [&settings.host, &settings.user, &settings.database]
-        .iter()
-        .any(|value| value.trim().is_empty() || value.trim() != *value)
-        || settings.port == 0
-        || (settings.disable_tls && settings.tls_ca_file.is_some())
-    {
-        return Err(iggy_start_error(
-            "invalid PostgreSQL replication connection settings",
-        ));
-    }
-    let password = settings
-        .password_env
-        .as_ref()
-        .map(|name| {
-            std::env::var(name).map_err(|_| {
-                iggy_start_error("replication password environment variable is unavailable")
-            })
-        })
-        .transpose()?
-        .unwrap_or_default();
-    let tls = if settings.disable_tls {
-        TlsConfig::disabled()
-    } else {
-        TlsConfig::verify_full(settings.tls_ca_file.clone())
-    };
-    let mut replication = ReplicationConfig::new(
-        &settings.host,
-        &settings.user,
-        password,
-        &settings.database,
-        &settings.slot,
-        settings.publication.clone(),
-    )
-    .with_tls(tls);
-    replication.port = settings.port;
-    Ok(replication)
+    rustok_events_module::iggy_journal_replication(settings).map_err(iggy_start_error)
 }
 
 async fn open_configured_iggy(
@@ -229,91 +92,21 @@ async fn open_configured_iggy(
     .await
     .ok_or_else(event_runtime_shutdown_error)?
     .map_err(iggy_start_error)?;
-    let broker = Arc::new(IggyTransport::new(config).await.map_err(iggy_start_error)?);
-    if stop.is_stopping() {
-        shutdown_unpublished_iggy(Some(&broker)).await;
-        return Err(event_runtime_shutdown_error());
-    }
-    Ok(broker)
-}
-
-async fn verify_empty_journal_stream(broker: &IggyTransport) -> rustok_core::Result<()> {
-    use rustok_iggy::producer::event_topic;
-    let topics: std::collections::BTreeSet<_> = rustok_events::event_schemas()
-        .map(|schema| event_topic(schema.event_type))
-        .collect();
-    for topic in topics {
-        broker
-            .open_persistent_contract_consumer_group(JOURNAL_MODULE_GROUP, topic)
-            .await?
-            .shutdown()
-            .await?;
-        let boundary = broker
-            .capture_cutover_boundary(JOURNAL_MODULE_GROUP, topic)
-            .await?;
-        if boundary.offsets().values().any(Option::is_some) {
-            return Err(rustok_core::Error::Validation(
-                "First journal activation requires an empty dedicated Iggy stream".into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// A bound journal can contain committed events that are absent from Outbox.
-/// Starting an Outbox profile after that point requires a reverse cutover.
-pub(crate) async fn iggy_journal_is_bound<'db, C>(db: &'db C) -> Result<bool>
-where
-    C: sea_orm::ConnectionTrait,
-    &'db C: sea_orm_migration::connection::IntoSchemaManagerConnection<'db>,
-{
-    use sea_orm::{DbBackend, Statement};
-
-    if db.get_database_backend() != DbBackend::Postgres
-        || PostgresEventJournal::is_retired(db).await?
-        || !sea_orm_migration::SchemaManager::new(db)
-            .has_table("iggy_journal_checkpoint")
-            .await?
-    {
-        return Ok(false);
-    }
-    Ok(db
-        .query_one_raw(Statement::from_string(
-            DbBackend::Postgres,
-            "SELECT 1 FROM iggy_journal_checkpoint WHERE broker_route IS NOT NULL LIMIT 1",
-        ))
-        .await?
-        .is_some())
-}
-
-pub(crate) async fn verify_outbox_drain_for_iggy(db: &sea_orm::DatabaseConnection) -> Result<()> {
-    if sea_orm_migration::SchemaManager::new(db)
-        .has_table("sys_events")
-        .await?
-    {
-        IggyCutover::verify_standalone_drain(db).await?;
-    }
-    Ok(())
+    rustok_events_module::open_iggy_transport(config, &stop.subscribe())
+        .await
+        .map_err(iggy_start_error)?
+        .ok_or_else(event_runtime_shutdown_error)
 }
 
 pub(crate) fn outbox_relay_config(settings: &RustokSettings) -> RelayConfig {
     let events = &settings.events;
-    let retry = &events.relay_retry_policy;
-    RelayConfig {
-        batch_size: events.relay_batch_size,
-        max_attempts: if events.dlq.enabled {
-            events.dlq.max_attempts
-        } else {
-            retry.max_attempts
-        },
-        backoff_base: Duration::from_millis(retry.base_backoff_ms),
-        backoff_max: Duration::from_millis(retry.max_backoff_ms),
-        max_concurrency: events.relay_max_concurrency,
-        claim_ttl: Duration::from_millis(events.relay_claim_ttl_ms),
-        // Leave settlement time inside the lease and cap publication at 30s.
-        publish_timeout: Duration::from_millis((events.relay_claim_ttl_ms / 2).clamp(1, 30_000)),
-        ..RelayConfig::default()
-    }
+    rustok_events_module::resolve_outbox_relay_config(
+        events.relay_batch_size,
+        events.relay_max_concurrency,
+        events.relay_claim_ttl_ms,
+        &events.relay_retry_policy,
+        &events.dlq,
+    )
 }
 
 /// A registry-only host shares the database writer but starts no delivery
@@ -325,15 +118,7 @@ pub(crate) async fn registry_event_transport(
     let desired = EventDeliverySettingsService::desired_profile(ctx)
         .await
         .map_err(|error| Error::BadRequest(error.to_string()))?;
-    let transport = rustok_events_module::database_transport(ctx.db()).await?;
-    if desired == EventDeliveryProfile::Iggy
-        && transport.reliability_level() != ReliabilityLevel::Streaming
-    {
-        return Err(iggy_start_error(
-            "start the Iggy journal worker and bind its broker before starting the registry host",
-        ));
-    }
-    Ok(transport)
+    Ok(rustok_events_module::registry_database_transport(ctx.db(), desired).await?)
 }
 
 pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRuntime> {
@@ -372,17 +157,12 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             let journal = settings.events.iggy_journal.as_ref().ok_or_else(|| {
                 Error::BadRequest("iggy requires events.iggy_journal configuration".into())
             })?;
-            let transport = Arc::new(
-                PostgresJournalTransport::new(
-                    ctx.db_clone(),
-                    PostgresEventJournal::new(&journal.slot).map_err(iggy_start_error)?,
-                )
-                .map_err(iggy_start_error)?,
-            );
+            let transport = rustok_events_module::journal_transport(ctx.db(), journal)
+                .map_err(iggy_start_error)?;
             let owner_receipt_retention =
-                resolve_owner_receipt_retention(ctx, &settings.events.outbox_retention)?;
+                rustok_events_module::resolve_owner_receipt_retention(ctx.db(), &settings.events.outbox_retention)?;
             if settings.runtime.runs_background_workers() {
-                verify_outbox_drain_for_iggy(ctx.db())
+                rustok_events_module::verify_outbox_drain_for_iggy(ctx.db())
                     .await
                     .map_err(iggy_start_error)?;
             }
@@ -394,40 +174,35 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 .artifact_event_projector(ArtifactEventDeliveryConfig::default())
                 .map_err(iggy_start_error)?;
             let broker = open_configured_iggy(ctx, &stop).await?;
-            let admission = async {
-                let bound = transport
-                    .verify_publisher_route(&journal.publication, &broker)
-                    .await?;
-                if !bound {
-                    if !settings.runtime.runs_background_workers() {
-                        return Err(rustok_core::Error::Validation(
-                            "Start the Iggy journal worker before serving traffic".into(),
-                        ));
-                    }
-                    verify_empty_journal_stream(&broker).await?;
-                }
-                Ok(())
-            }
+            let admission = rustok_events_module::admit_iggy_publisher_route(
+                &transport,
+                &journal.publication,
+                &broker,
+                settings.runtime.runs_background_workers(),
+            )
             .await;
             if let Err(error) = admission {
                 shutdown_unpublished_iggy(Some(&broker)).await;
                 return Err(iggy_start_error(error));
             }
+            if stop.is_stopping() {
+                shutdown_unpublished_iggy(Some(&broker)).await;
+                return Err(event_runtime_shutdown_error());
+            }
             let listener_bus = MemoryTransport::with_capacity(channel_capacity).event_bus();
-            let delivery_ctx = ctx.clone();
+            let delivery_runtime = ServerRuntimeContextLink::attached(ctx);
             let delivery_cache = cache.clone();
             #[cfg(feature = "mod-notifications")]
+            let delivery_db = ctx.db_clone();
+            #[cfg(feature = "mod-notifications")]
             let intake = crate::services::notification_outbox_intake_worker::outbox_intake_enabled_from_environment();
-            iggy_module_delivery = Some(IggyModuleDeliveryConfig {
-                db: ctx.db_clone(),
-                route: IggyModuleDeliveryRoute::Journal {
-                    broker: broker.clone(),
-                    group: JOURNAL_MODULE_GROUP.into(),
-                },
-                listeners: listener_bus.clone(),
-                decorate: Arc::new(move |downstream| {
+            iggy_module_delivery = Some(rustok_events_module::journal_module_delivery(
+                ctx.db(),
+                broker.clone(),
+                listener_bus.clone(),
+                move |downstream| {
                     let downstream = with_delivery_effects(
-                        &delivery_ctx,
+                        delivery_runtime.clone(),
                         &delivery_cache,
                         projector.clone(),
                         downstream,
@@ -436,12 +211,12 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     #[cfg(feature = "mod-notifications")]
                     if intake {
                         return crate::services::notification_outbox_intake_worker::with_notification_event_intake(
-                            delivery_ctx.db_clone(), downstream,
+                            delivery_db.clone(), downstream,
                         );
                     }
                     downstream
-                }),
-            });
+                },
+            ));
             journal_publisher = Some(IggyJournalPublisherConfig {
                 transport: transport.clone(),
                 replication,
@@ -464,21 +239,15 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
         EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {
             let outbox_transport = await_worker_startup_or_stop(
                 &stop,
-                rustok_events_module::database_transport(ctx.db()),
+                rustok_events_module::outbox_database_transport(ctx.db()),
             )
             .await
             .ok_or_else(event_runtime_shutdown_error)??;
-            if outbox_transport.reliability_level() != ReliabilityLevel::Outbox {
-                return Err(Error::BadRequest(
-                    "The Iggy journal is bound. An Outbox profile requires a reverse cutover."
-                        .into(),
-                ));
-            }
             // Validate local DB-backed components before connecting/starting the external
             // Iggy transport. A bad retention policy or artifact projector must not leave
             // a broker process or connector alive after bootstrap fails.
             let outbox_retention =
-                resolve_outbox_retention(ctx, &settings.events.outbox_retention)?;
+                rustok_events_module::resolve_outbox_retention(ctx.db(), &settings.events.outbox_retention)?;
             let relay_policy_config = outbox_relay_config(settings);
             relay_policy_config
                 .verify_execution_admission(&ctx.db_clone())
@@ -500,20 +269,20 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             let listener_bus = local.event_bus();
             let (relay, iggy_mode) = if delivery_profile == EventDeliveryProfile::Outbox {
                 if settings.runtime.runs_background_workers() {
-                    await_worker_startup_or_stop(&stop, IggyCutover::verify_local_resume(ctx.db()))
+                    await_worker_startup_or_stop(&stop, rustok_events_module::verify_local_outbox_resume(ctx.db()))
                         .await
                         .ok_or_else(event_runtime_shutdown_error)?
                         .map_err(|error| Error::BadRequest(error.to_string()))?;
                 }
                 let target = with_delivery_effects(
-                    ctx,
+                    ServerRuntimeContextLink::attached(ctx),
                     &cache,
                     artifact_projector,
-                    Arc::new(LocalEventDeliveryTransport { local }),
+                    Arc::new(LocalEventDeliveryTransport::new(listener_bus.clone())),
                     EventDeliveryProfile::Outbox,
                 );
                 (
-                    OutboxRelay::new(ctx.db_clone(), target).with_delivery_route("server-local"),
+                    rustok_events_module::local_outbox_relay(ctx.db(), target),
                     None,
                 )
             } else {
@@ -524,43 +293,31 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 // process on the same ports and split lifecycle ownership. Register it only
                 // after the rest of event-runtime construction succeeds.
                 iggy_transport_handle = Some(Arc::clone(&iggy_transport));
-                let legacy_route = format!(
-                    "server-iggy-fanout:{}",
-                    iggy_transport.admitted_route_fingerprint()
-                );
-                let target = Arc::new(IggyBrokerDelivery::new(
-                    iggy_transport,
-                    "server-iggy-broker",
-                ));
-                let route = target.delivery_route().to_owned();
-                let delivery_ctx = ctx.clone();
+
+                let delivery_runtime = ServerRuntimeContextLink::attached(ctx);
                 let delivery_cache = cache.clone();
-                iggy_module_delivery = Some(IggyModuleDeliveryConfig {
-                    db: ctx.db_clone(),
-                    route: IggyModuleDeliveryRoute::Outbox {
-                        target: target.clone(),
-                        legacy_route,
-                    },
-                    listeners: listener_bus.clone(),
-                    decorate: Arc::new(move |downstream| {
+                let (relay, delivery) = rustok_events_module::legacy_iggy_relay(
+                    ctx.db(),
+                    iggy_transport,
+                    listener_bus.clone(),
+                    move |downstream| {
                         with_delivery_effects(
-                            &delivery_ctx,
+                            delivery_runtime.clone(),
                             &delivery_cache,
                             artifact_projector.clone(),
                             downstream,
                             EventDeliveryProfile::OutboxIggy,
                         )
-                    }),
-                });
-                (
-                    OutboxRelay::new_broker_only(ctx.db_clone(), target).with_delivery_route(route),
-                    Some(iggy_mode),
-                )
+                    },
+                );
+                iggy_module_delivery = Some(delivery);
+                (relay, Some(iggy_mode))
             };
-            let relay_config = RelayRuntimeConfig {
-                interval: Duration::from_millis(settings.events.relay_interval_ms),
-                relay: relay.with_config(relay_policy_config),
-            };
+            let relay_config = RelayRuntimeConfig::new(
+                Duration::from_millis(settings.events.relay_interval_ms),
+                relay,
+                relay_policy_config,
+            );
 
             EventRuntime {
                 delivery_profile,
@@ -581,7 +338,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
         .as_ref()
         .filter(|_| settings.runtime.runs_background_workers())
     {
-        let verification = await_worker_startup_or_stop(&stop, config.relay.verify_startup_route())
+        let verification = await_worker_startup_or_stop(&stop, config.verify_startup_route())
             .await
             .ok_or_else(event_runtime_shutdown_error)
             .and_then(|result| result.map_err(|error| Error::BadRequest(error.to_string())));
@@ -589,6 +346,11 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
             return Err(error);
         }
+    }
+
+    if stop.is_stopping() {
+        shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
+        return Err(event_runtime_shutdown_error());
     }
 
     // All fallible transport/projector/configuration work has completed. Start the
@@ -670,99 +432,8 @@ fn publish_event_runtime(
     true
 }
 
-async fn shutdown_unpublished_iggy(transport: Option<&Arc<IggyTransport>>) {
-    let Some(transport) = transport else {
-        return;
-    };
-    match tokio::time::timeout(UNPUBLISHED_IGGY_SHUTDOWN_GRACE, transport.shutdown()).await {
-        Ok(Ok(())) => {}
-        Ok(Err(_)) => tracing::warn!(
-            failure_code = "event_runtime_unpublished_iggy_shutdown_failed",
-            "Failed to shut down unpublished Iggy transport"
-        ),
-        Err(_) => tracing::warn!(
-            failure_code = "event_runtime_unpublished_iggy_shutdown_timeout",
-            "Unpublished Iggy transport shutdown exceeded startup cleanup grace"
-        ),
-    }
-}
-
-/// Turns the configured retention policy into the worker's runtime shape.
-///
-/// Returns `None` when retention is disabled: the outbox then keeps every
-/// delivered row and readiness does not report a missing retention worker.
-fn resolve_outbox_retention(
-    ctx: &ServerRuntimeContext,
-    settings: &crate::common::settings::OutboxRetentionSettings,
-) -> Result<Option<OutboxRetentionRuntimeConfig>> {
-    let Some(receipts) = resolve_owner_receipt_retention(ctx, settings)? else {
-        return Ok(None);
-    };
-
-    if settings.retention_days == 0 || settings.retention_days > MAX_OUTBOX_RETENTION_DAYS {
-        return Err(Error::BadRequest(format!(
-            "events.outbox_retention.retention_days must be between 1 and {MAX_OUTBOX_RETENTION_DAYS}"
-        )));
-    }
-    if settings.failed_retention_days > MAX_OUTBOX_RETENTION_DAYS {
-        return Err(Error::BadRequest(format!(
-            "events.outbox_retention.failed_retention_days must be between 0 (keep forever) and {MAX_OUTBOX_RETENTION_DAYS}"
-        )));
-    }
-    let retention = rustok_outbox::OutboxRetentionConfig {
-        retention: chrono::Duration::days(i64::try_from(settings.retention_days).map_err(
-            |_| Error::BadRequest("outbox retention window is out of range".to_string()),
-        )?),
-        batch_size: receipts.batch_size,
-        failed_retention: (settings.failed_retention_days > 0)
-            .then(|| chrono::Duration::days(settings.failed_retention_days as i64)),
-        receipt_retention: receipts.window,
-    };
-    retention.validate().map_err(|error| {
-        Error::BadRequest(format!(
-            "outbox retention configuration is invalid: {error}"
-        ))
-    })?;
-
-    Ok(Some(OutboxRetentionRuntimeConfig {
-        interval: receipts.interval,
-        retention: rustok_outbox::OutboxRetention::new(receipts.db).with_config(retention),
-    }))
-}
-
-fn resolve_owner_receipt_retention(
-    ctx: &ServerRuntimeContext,
-    settings: &crate::common::settings::OutboxRetentionSettings,
-) -> Result<Option<OwnerReceiptRetentionRuntimeConfig>> {
-    if !settings.enabled {
-        return Ok(None);
-    }
-    if settings.batch_size == 0 || settings.batch_size > MAX_OUTBOX_RETENTION_BATCH_SIZE {
-        return Err(Error::BadRequest(format!(
-            "events.outbox_retention.batch_size must be between 1 and {MAX_OUTBOX_RETENTION_BATCH_SIZE}"
-        )));
-    }
-    if !(1..=MAX_OUTBOX_RETENTION_INTERVAL_SECONDS).contains(&settings.interval_seconds) {
-        return Err(Error::BadRequest(format!(
-            "events.outbox_retention.interval_seconds must be between 1 and {MAX_OUTBOX_RETENTION_INTERVAL_SECONDS}"
-        )));
-    }
-    if settings.receipt_retention_days > MAX_OUTBOX_RETENTION_DAYS {
-        return Err(Error::BadRequest(format!(
-            "events.outbox_retention.receipt_retention_days must be between 0 (keep forever) and {MAX_OUTBOX_RETENTION_DAYS}"
-        )));
-    }
-    Ok(Some(OwnerReceiptRetentionRuntimeConfig {
-        db: ctx.db_clone(),
-        interval: Duration::from_secs(settings.interval_seconds),
-        window: (settings.receipt_retention_days > 0)
-            .then(|| chrono::Duration::days(settings.receipt_retention_days as i64)),
-        batch_size: settings.batch_size,
-    }))
-}
-
 fn with_delivery_effects(
-    ctx: &ServerRuntimeContext,
+    runtime: ServerRuntimeContextLink,
     cache: &CacheService,
     projector: SeaOrmArtifactEventSubscriptionProjector,
     downstream: Arc<dyn EventTransport>,
@@ -771,7 +442,7 @@ fn with_delivery_effects(
     // Keep cache fencing and artifact projection on the side whose acknowledgement
     // represents completed local delivery. Root and sealed events use the same chain.
     let projected = Arc::new(ArtifactEventProjectionTransport::new(projector, downstream));
-    let gate = TenantGenerationDeliveryGate::new(projected, ctx.clone(), cache.clone());
+    let gate = TenantGenerationDeliveryGate::with_runtime_link(projected, runtime, cache.clone());
     #[cfg(feature = "mod-pages")]
     let gate = if _profile == EventDeliveryProfile::OutboxIggy {
         gate.with_pages_drain()
@@ -782,271 +453,6 @@ fn with_delivery_effects(
         Arc::new(gate),
         cache.clone(),
     ))
-}
-
-pub fn spawn_outbox_relay_worker(
-    config: RelayRuntimeConfig,
-    stop_rx: tokio::sync::watch::Receiver<bool>,
-) -> JoinHandle<()> {
-    tokio::spawn(supervise_outbox_relay(
-        stop_rx,
-        config.interval,
-        move || {
-            let relay = config.relay.clone();
-            async move {
-                if let Err(error) = OutboxRelayPort::process_pending_once(
-                    &relay,
-                    outbox_relay_worker_context(),
-                    OutboxRelayRunOnceRequest {
-                        max_batch_hint: None,
-                    },
-                )
-                .await
-                {
-                    tracing::error!(
-                        kind = ?error.kind,
-                        code = %error.code,
-                        retryable = error.retryable,
-                        "Relay processing error"
-                    );
-                }
-            }
-        },
-    ))
-}
-
-/// Own each admitted pass in the supervisor task itself. Graceful shutdown
-/// never races the pass against the stop watch; forced abort drops the pass
-/// with its owner rather than detaching a second task.
-async fn supervise_outbox_relay<F, Fut>(
-    mut stop_rx: tokio::sync::watch::Receiver<bool>,
-    interval: Duration,
-    mut process: F,
-) where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<Output = ()>,
-{
-    let mut previous_panic = None;
-    loop {
-        if !may_admit_next_worker_operation(&stop_rx) {
-            if let Some(panic) = previous_panic {
-                tracing::error!(
-                    failure_code = "outbox_relay_shutdown_join_failed",
-                    "Outbox relay pass panicked before shutdown completed"
-                );
-                // Propagate the original unwind, not a new panic.
-                std::panic::resume_unwind(panic);
-            }
-            return;
-        }
-
-        // Only a newly admitted pass supersedes a prior failed pass.
-        drop(previous_panic.take());
-        tracing::debug!(worker = "outbox_relay", "Outbox relay pass starting");
-        // Construct and poll the pass inside the unwind boundary.
-        let outcome = std::panic::AssertUnwindSafe(async { process().await })
-            .catch_unwind()
-            .await;
-        match outcome {
-            Ok(()) => {
-                if wait_for_worker_retry_or_stop(
-                    OutboxRelay::next_poll_delay(interval),
-                    &mut stop_rx,
-                )
-                .await
-                {
-                    return;
-                }
-            }
-            Err(panic) => {
-                previous_panic = Some(panic);
-                if may_admit_next_worker_operation(&stop_rx) {
-                    OUTBOX_RELAY_SUPERVISOR_RESTART_TOTAL.fetch_add(1, Ordering::Relaxed);
-                    tracing::error!(
-                        failure_code = "outbox_relay_worker_panicked",
-                        "Outbox relay pass panicked; restarting in 5s"
-                    );
-                    if wait_for_worker_retry_or_stop(Duration::from_secs(5), &mut stop_rx).await {
-                        // The next loop check propagates the retained unwind.
-                        continue;
-                    }
-                }
-            }
-        }
-    }
-}
-
-#[cfg(test)]
-mod outbox_relay_shutdown_tests {
-    use super::*;
-    use sea_orm::{Database, EntityTrait, Set};
-    use sea_orm_migration::{MigrationTrait, SchemaManager};
-    use std::sync::Mutex;
-    use tokio::sync::oneshot;
-    use uuid::Uuid;
-
-    struct BlockingDelivery {
-        started: Mutex<Option<oneshot::Sender<()>>>,
-        complete: Mutex<Option<oneshot::Receiver<()>>>,
-    }
-
-    #[async_trait::async_trait]
-    impl EventTransport for BlockingDelivery {
-        async fn publish(&self, _envelope: EventEnvelope) -> rustok_core::Result<()> {
-            let started = self.started.lock().expect("started lock").take();
-            if let Some(started) = started {
-                started.send(()).expect("notify dispatch start");
-            }
-            let complete = self
-                .complete
-                .lock()
-                .expect("complete lock")
-                .take()
-                .expect("one dispatched event");
-            complete.await.expect("permit external delivery completion");
-            Ok(())
-        }
-
-        fn reliability_level(&self) -> ReliabilityLevel {
-            ReliabilityLevel::InMemory
-        }
-
-        fn as_any(&self) -> &dyn Any {
-            self
-        }
-    }
-
-    #[tokio::test]
-    async fn closed_stop_watch_rejects_relay_pass_before_first_poll() {
-        let (stop, stop_rx) = StopHandle::new();
-        drop(stop);
-        let worker = tokio::spawn(supervise_outbox_relay(
-            stop_rx,
-            Duration::from_millis(5),
-            || async { panic!("closed stop watch admitted a pass") },
-        ));
-        tokio::time::timeout(Duration::from_secs(1), worker)
-            .await
-            .expect("closed watch stops worker")
-            .expect("no pass was admitted");
-    }
-
-    #[tokio::test]
-    async fn relay_pass_panic_during_stop_is_visible_to_joiner() {
-        let (stop, stop_rx) = StopHandle::new();
-        let (started_tx, started_rx) = oneshot::channel();
-        let (release_tx, release_rx) = oneshot::channel::<()>();
-        let mut pass = Some((started_tx, release_rx));
-        let worker = tokio::spawn(supervise_outbox_relay(
-            stop_rx,
-            Duration::from_millis(5),
-            move || {
-                let (started, release) = pass.take().expect("only one pass");
-                async move {
-                    started.send(()).expect("pass started");
-                    release.await.expect("release admitted pass");
-                    panic!("simulated pass failure");
-                }
-            },
-        ));
-        started_rx.await.expect("pass admitted");
-        stop.stop().await;
-        release_tx.send(()).expect("pass remains owned during stop");
-        let error = tokio::time::timeout(Duration::from_secs(1), worker)
-            .await
-            .expect("worker exits")
-            .expect_err("panicked pass must not report graceful completion");
-        assert!(error.is_panic());
-    }
-
-    #[tokio::test]
-    async fn graceful_stop_finishes_outbox_publication_and_acknowledgement() {
-        use rustok_outbox::{SysEventsMigration, entity};
-        let db = Database::connect("sqlite::memory:").await.expect("sqlite");
-        SysEventsMigration
-            .up(&SchemaManager::new(&db))
-            .await
-            .expect("outbox schema");
-
-        let tenant_id = Uuid::new_v4();
-        let event = EventEnvelope::new(
-            tenant_id,
-            None,
-            rustok_events::DomainEvent::TenantUpdated { tenant_id },
-        );
-        entity::Entity::insert(entity::ActiveModel {
-            id: Set(event.id),
-            tenant_id: Set(Some(tenant_id)),
-            event_type: Set(event.event_type.clone()),
-            schema_version: Set(i16::try_from(event.schema_version).expect("schema version fits")),
-            payload: Set(serde_json::to_value(&event).expect("serialize event")),
-            status: Set(entity::SysEventStatus::Pending),
-            retry_count: Set(0),
-            next_attempt_at: Set(None),
-            last_error: Set(None),
-            claimed_by: Set(None),
-            claimed_at: Set(None),
-            created_at: Set(chrono::Utc::now()),
-            dispatched_at: Set(None),
-        })
-        .exec_without_returning(&db)
-        .await
-        .expect("queue one event");
-
-        let (started_tx, started_rx) = oneshot::channel();
-        let (complete_tx, complete_rx) = oneshot::channel();
-        let transport = Arc::new(BlockingDelivery {
-            started: Mutex::new(Some(started_tx)),
-            complete: Mutex::new(Some(complete_rx)),
-        });
-        let relay = OutboxRelay::new(db.clone(), transport).with_config(RelayConfig {
-            worker_id: "graceful-outbox-relay".to_string(),
-            ..RelayConfig::default()
-        });
-        let (stop, stop_rx) = crate::services::stop_handle::StopHandle::new();
-        let supervisor = spawn_outbox_relay_worker(
-            RelayRuntimeConfig {
-                interval: Duration::from_millis(5),
-                relay,
-            },
-            stop_rx,
-        );
-
-        tokio::time::timeout(Duration::from_secs(2), started_rx)
-            .await
-            .expect("outbox dispatch began")
-            .expect("publication started");
-        stop.stop().await;
-        assert!(
-            !supervisor.is_finished(),
-            "stop must not cancel the current publish before acknowledgement"
-        );
-        complete_tx.send(()).expect("permit publish completion");
-        tokio::time::timeout(Duration::from_secs(2), supervisor)
-            .await
-            .expect("cooperative relay drain")
-            .expect("relay supervisor joined");
-
-        let acknowledged = entity::Entity::find_by_id(event.id)
-            .one(&db)
-            .await
-            .expect("read outbox event")
-            .expect("queued event retained");
-        assert_eq!(acknowledged.status, entity::SysEventStatus::Dispatched);
-    }
-}
-
-fn outbox_relay_worker_context() -> PortContext {
-    PortContext::new(
-        "platform",
-        PortActor::service("rustok-server.outbox-relay-worker"),
-        "und",
-        format!("outbox-relay-worker:{}", uuid::Uuid::new_v4()),
-    )
-    .with_idempotency_key(format!("outbox-relay-tick:{}", uuid::Uuid::new_v4()))
-    // One relay pass may dispatch a full batch; the deadline bounds the
-    // whole pass, not a single event, so it must cover batch latency.
-    .with_deadline(Duration::from_secs(600))
 }
 
 #[cfg(test)]
@@ -1081,61 +487,6 @@ fn transport_with_primary_delivery(
     let listener_bus = local.event_bus();
     let transport = LocalDeliveryFanoutTransport { primary, local };
     (Arc::new(transport), listener_bus)
-}
-
-#[derive(Clone)]
-struct LocalEventDeliveryTransport {
-    local: MemoryTransport,
-}
-
-#[async_trait]
-impl EventTransport for LocalEventDeliveryTransport {
-    async fn publish(&self, envelope: EventEnvelope) -> rustok_core::Result<()> {
-        let event_id = envelope.id;
-        let event_type = envelope.event.event_type();
-        if let Err(error) = self
-            .local
-            .event_bus()
-            .publish_root_envelope_and_wait(envelope)
-            .await
-        {
-            EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
-            rustok_telemetry::metrics::record_event_error(event_type, "local_delivery");
-            tracing::error!(
-                event_id = %event_id,
-                event_type,
-                failure_code = "local_root_event_delivery_failed",
-                "Local root-event delivery failed"
-            );
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    async fn publish_contract(&self, envelope: ContractEventEnvelope) -> rustok_core::Result<()> {
-        let event_id = envelope.id();
-        let event_type = envelope.event_type().to_owned();
-        if let Err(error) = self.local.publish_contract(envelope).await {
-            EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
-            rustok_telemetry::metrics::record_event_error(&event_type, "local_contract_delivery");
-            tracing::error!(
-                %event_id,
-                %event_type,
-                failure_code = "local_contract_delivery_failed",
-                "Local contract delivery failed"
-            );
-            return Err(error);
-        }
-        Ok(())
-    }
-
-    fn reliability_level(&self) -> ReliabilityLevel {
-        ReliabilityLevel::InMemory
-    }
-
-    fn as_any(&self) -> &dyn Any {
-        self
-    }
 }
 
 #[cfg(test)]
@@ -1211,26 +562,12 @@ impl EventTransport for LocalDeliveryFanoutTransport {
         let local_bus = self.local.event_bus();
         local_bus.ensure_local_listeners_running()?;
         self.primary.publish_root(envelope.clone()).await?;
-        let event_id = envelope.id;
-        let event_type = envelope.event.event_type();
-        rustok_core::events::check_event_dispatch(&event_id.to_string()).await?;
-        if let Err(error) = measure_outbox_iggy_stage(
+        rustok_core::events::check_event_dispatch(&envelope.id.to_string()).await?;
+        measure_outbox_iggy_stage(
             OutboxIggyStage::LocalDelivery,
-            local_bus.publish_root_envelope_and_wait(envelope),
+            LocalEventDeliveryTransport::new(local_bus).publish(envelope),
         )
         .await
-        {
-            EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
-            rustok_telemetry::metrics::record_event_error(event_type, "local_delivery");
-            tracing::error!(
-                event_id = %event_id,
-                event_type,
-                failure_code = "remote_accepted_local_root_delivery_failed",
-                "Remote event was accepted but acknowledged local module delivery failed"
-            );
-            return Err(error);
-        }
-        Ok(())
     }
 
     async fn publish_contract(&self, envelope: ContractEventEnvelope) -> rustok_core::Result<()> {
@@ -1253,26 +590,12 @@ impl EventTransport for LocalDeliveryFanoutTransport {
             .publish_contract(envelope.clone(), deliver_locally)
             .await?;
         if deliver_locally {
-            let event_id = envelope.id();
-            let event_type = envelope.event_type().to_owned();
-            rustok_core::events::check_event_dispatch(&event_id.to_string()).await?;
-            if let Err(error) = measure_outbox_iggy_stage(
+            rustok_core::events::check_event_dispatch(&envelope.id().to_string()).await?;
+            measure_outbox_iggy_stage(
                 OutboxIggyStage::LocalDelivery,
-                local_bus.publish_contract_envelope(envelope),
+                LocalEventDeliveryTransport::new(local_bus).publish_contract(envelope),
             )
-            .await
-            {
-                EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.fetch_add(1, Ordering::Relaxed);
-                rustok_telemetry::metrics::record_event_error(
-                    &event_type,
-                    "local_contract_delivery",
-                );
-                tracing::error!(
-                    %event_id, %event_type, code = "events.contract_local_delivery_failed",
-                    "Local contract delivery failed; retain the same outbox identity for retry"
-                );
-                return Err(error);
-            }
+            .await?;
         }
         Ok(())
     }
@@ -1487,57 +810,11 @@ mod tests {
         );
     }
 
-    #[test]
-    fn outbox_retention_batch_limit_matches_storage_contract() {
-        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
-            sea_orm::DatabaseConnection::default(),
-            crate::common::settings::RustokSettings::default(),
-        );
-        let settings = crate::common::settings::OutboxRetentionSettings {
-            enabled: true,
-            retention_days: 30,
-            batch_size: MAX_OUTBOX_RETENTION_BATCH_SIZE + 1,
-            interval_seconds: 60,
-            ..Default::default()
-        };
-        let error = match resolve_outbox_retention(&ctx, &settings) {
-            Err(error) => error,
-            Ok(_) => panic!("retention batch size must respect the storage bound"),
-        };
-        assert!(error.to_string().contains(&format!(
-            "batch_size must be between 1 and {MAX_OUTBOX_RETENTION_BATCH_SIZE}"
-        )));
-    }
-
-    #[test]
-    fn outbox_retention_rejects_intervals_that_can_disable_pruning() {
-        let ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
-            sea_orm::DatabaseConnection::default(),
-            crate::common::settings::RustokSettings::default(),
-        );
-        let settings = crate::common::settings::OutboxRetentionSettings {
-            enabled: true,
-            retention_days: 30,
-            batch_size: 100,
-            interval_seconds: MAX_OUTBOX_RETENTION_INTERVAL_SECONDS + 1,
-            ..Default::default()
-        };
-        let error = match resolve_outbox_retention(&ctx, &settings) {
-            Err(error) => error,
-            Ok(_) => panic!("retention polling must remain bounded"),
-        };
-        assert!(
-            error
-                .to_string()
-                .contains("interval_seconds must be between")
-        );
-    }
-
     #[tokio::test]
     async fn single_node_outbox_target_counts_local_root_projection_failures() {
         let local = MemoryTransport::with_capacity(8);
         let listener_bus = local.event_bus();
-        let target = LocalEventDeliveryTransport { local };
+        let target = LocalEventDeliveryTransport::new(listener_bus.clone());
         let handled = Arc::new(Mutex::new(vec![]));
         let running = listen_root(
             listener_bus,
@@ -1566,7 +843,7 @@ mod tests {
     async fn single_node_outbox_target_waits_for_root_projection_completion() {
         let local = MemoryTransport::with_capacity(8);
         let listener_bus = local.event_bus();
-        let target = LocalEventDeliveryTransport { local };
+        let target = LocalEventDeliveryTransport::new(listener_bus.clone());
         let handled = Arc::new(Mutex::new(vec![]));
         let running = listen_root(
             listener_bus,
@@ -1583,6 +860,44 @@ mod tests {
 
         target.publish(envelope.clone()).await.unwrap();
         assert_root_delivery(&handled.lock().unwrap(), &[&envelope]);
+        running.stop().await.expect("root dispatcher stop");
+    }
+
+    #[tokio::test]
+    async fn single_node_contract_wrapped_root_requires_acknowledged_handlers() {
+        let local = MemoryTransport::with_capacity(8);
+        let listener_bus = local.event_bus();
+        let target = LocalEventDeliveryTransport::new(listener_bus.clone());
+        let tenant_id = Uuid::from_u128(12);
+        let root = EventEnvelope::new(
+            tenant_id,
+            None,
+            DomainEvent::TenantUpdated { tenant_id },
+        );
+        let envelope = ContractEventEnvelope::from_root_envelope(root.clone()).unwrap();
+
+        // A broadcast subscriber must never substitute for the acknowledged
+        // registry, even for the root family of a sealed envelope.
+        let mut observer = local.subscribe();
+        assert!(target.publish_contract(envelope.clone()).await.is_err());
+        assert!(matches!(
+            observer.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
+
+        let handled = Arc::new(Mutex::new(vec![]));
+        let fail = Arc::new(AtomicBool::new(true));
+        let running = listen_root(listener_bus, handled.clone(), fail.clone());
+        assert!(target.publish_contract(envelope.clone()).await.is_err());
+        assert_root_delivery(&handled.lock().unwrap(), &[&root]);
+
+        fail.store(false, Ordering::SeqCst);
+        target.publish_contract(envelope).await.unwrap();
+        assert_root_delivery(&handled.lock().unwrap(), &[&root, &root]);
+        assert!(matches!(
+            observer.try_recv(),
+            Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+        ));
         running.stop().await.expect("root dispatcher stop");
     }
 

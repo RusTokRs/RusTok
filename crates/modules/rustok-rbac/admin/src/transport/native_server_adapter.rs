@@ -2,7 +2,7 @@ use leptos::prelude::*;
 
 #[cfg(feature = "ssr")]
 use crate::model::RbacModulePermissionGroup;
-use crate::model::{RbacAdminBootstrap, RbacGrantReplacement, RbacRoleInfo, RbacRoleTarget};
+use crate::model::{RbacAdminBootstrap, RbacRoleDeletion, RbacRoleInfo, RbacRoleUpdate};
 
 #[cfg(feature = "ssr")]
 const RBAC_ADMIN_BOUNDARY: &str = "rbac_admin_native_transport";
@@ -27,20 +27,18 @@ fn rbac_admin_context_error<E: std::fmt::Debug>(
 pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use std::collections::{BTreeMap, BTreeSet};
+        use std::collections::BTreeMap;
 
         use rustok_api::{
             AuthContext, AuthPrincipalContext, HostRuntimeContext, RequestContext, TenantContext,
         };
-        use rustok_core::{ModuleRegistry, infer_user_role_from_permissions};
-        use rustok_modules::{ModuleControlPlane, SharedModuleEffectivePolicyReader};
+        use rustok_core::infer_user_role_from_permissions;
         use rustok_rbac::{
-            PermissionAvailability, RbacControlPlanePrincipal, has_control_plane_read_permission,
-            load_tenant_permission_catalog_on, load_tenant_roles_overview_on,
-            require_direct_control_plane_user,
+            RbacControlPlanePrincipal, graphql::RbacModuleAvailabilityHandle,
+            has_control_plane_read_permission, load_tenant_permission_catalog_on,
+            load_tenant_roles_overview_on, require_direct_control_plane_user,
         };
 
-        let registry = expect_context::<ModuleRegistry>();
         let auth = leptos_axum::extract::<AuthContext>()
             .await
             .map_err(|error| {
@@ -95,39 +93,20 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
         }
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
-        let catalog = ModuleControlPlane::new(runtime_ctx.db().clone())
-            .catalog(&registry)
+        let provider = runtime_ctx
+            .shared_get::<RbacModuleAvailabilityHandle>()
+            .ok_or_else(|| ServerFnError::new("RBAC module policy is temporarily unavailable"))?;
+        let availability = provider
+            .0
+            .permission_availability(&tenant.id)
+            .await
             .map_err(|error| {
                 rbac_admin_context_error(
                     error,
-                    "module_catalog",
-                    "RBAC module catalog is temporarily unavailable",
+                    "module_policy",
+                    "RBAC module policy is temporarily unavailable",
                 )
             })?;
-        let mut ownership = BTreeMap::new();
-        for definition in catalog.definitions() {
-            for permission in &definition.permissions {
-                ownership
-                    .entry(permission.key.clone())
-                    .or_insert_with(|| definition.slug.clone());
-            }
-        }
-
-        let policy_reader = runtime_ctx
-            .shared_get::<SharedModuleEffectivePolicyReader>()
-            .ok_or_else(|| ServerFnError::new("RBAC module policy is temporarily unavailable"))?;
-        let policy = policy_reader.0.resolve(tenant.id).await.map_err(|error| {
-            rbac_admin_context_error(
-                error,
-                "module_policy",
-                "RBAC module policy is temporarily unavailable",
-            )
-        })?;
-        let enabled_modules = policy
-            .enabled_module_slugs()
-            .into_iter()
-            .collect::<BTreeSet<String>>();
-        let availability = PermissionAvailability::new(ownership, enabled_modules);
         let catalog =
             load_tenant_permission_catalog_on(runtime_ctx.db(), tenant.id, Some(&availability))
                 .await
@@ -188,6 +167,7 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
             .map(|record| RbacRoleInfo {
                 id: record.id.map(|id| id.to_string()),
                 grant_snapshot: record.grant_snapshot,
+                metadata_snapshot: record.metadata_snapshot,
                 slug: record.slug,
                 display_name: record.display_name,
                 description: record.description,
@@ -223,7 +203,6 @@ async fn execute_owner_mutation(
     use rustok_api::{
         AuthContext, AuthPrincipalContext, HostRuntimeContext, RequestContext, TenantContext,
     };
-    use rustok_core::i18n::Locale;
     use rustok_rbac::graphql::{
         RbacGraphqlRoleWriterHandle, RbacModuleAvailabilityHandle, RbacMutation,
         RbacMutationAuthorityHandle, RbacQuery,
@@ -248,11 +227,7 @@ async fn execute_owner_mutation(
         .map_err(|error| {
             rbac_admin_context_error(error, "tenant", "RBAC tenant context is unavailable")
         })?;
-    let locale = leptos_axum::extract::<RequestContext>()
-        .await
-        .ok()
-        .and_then(|context| Locale::parse(&context.locale))
-        .unwrap_or_default();
+    let request_context = leptos_axum::extract::<RequestContext>().await.ok();
 
     let runtime = expect_context::<HostRuntimeContext>();
     let authority = runtime
@@ -272,8 +247,11 @@ async fn execute_owner_mutation(
         .data(runtime.db().clone())
         .data(authority)
         .data(role_writer)
-        .data(module_availability)
-        .data(locale);
+        .data(module_availability);
+    let builder = match request_context {
+        Some(context) => builder.data(context),
+        None => builder,
+    };
 
     let response = builder
         .finish()
@@ -300,6 +278,7 @@ async fn execute_owner_mutation(
 struct OwnerRoleInfo {
     id: Option<String>,
     grant_snapshot: String,
+    metadata_snapshot: String,
     slug: String,
     display_name: String,
     description: Option<String>,
@@ -315,6 +294,7 @@ impl From<OwnerRoleInfo> for RbacRoleInfo {
         Self {
             id: role.id,
             grant_snapshot: role.grant_snapshot,
+            metadata_snapshot: role.metadata_snapshot,
             slug: role.slug,
             display_name: role.display_name,
             description: role.description,
@@ -387,36 +367,22 @@ pub async fn create_role_native(
 }
 
 #[server(prefix = "/api/fn", endpoint = "rbac/update-role")]
-pub async fn update_role_native(
-    target: RbacRoleTarget,
-    name: String,
-    description: Option<String>,
-    grant_replacement: Option<RbacGrantReplacement>,
-) -> Result<RbacRoleInfo, ServerFnError> {
+pub async fn update_role_native(update: RbacRoleUpdate) -> Result<RbacRoleInfo, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        use super::documents::UPDATE_ROLE_MUTATION;
+        use super::documents::{UPDATE_ROLE_MUTATION, role_update_variables};
 
-        let data = execute_owner_mutation(
-            UPDATE_ROLE_MUTATION,
-            serde_json::json!({
-                "input": {
-                    "slug": target.slug,
-                    "roleId": target.role_id,
-                    "name": name,
-                    "description": description,
-                    "permissions": grant_replacement.as_ref().map(|patch| &patch.permissions),
-                    "expectedGrantSnapshot": grant_replacement.as_ref().map(|patch| &patch.expected_snapshot),
-                }
-            }),
-        )
-        .await?;
+        let data =
+            execute_owner_mutation(UPDATE_ROLE_MUTATION, role_update_variables(&update)).await?;
         let role = decode_owner_role_mutation(data, "updateRole")?;
-        target.confirm_update(role).map_err(ServerFnError::new)
+        update
+            .target
+            .confirm_update(role)
+            .map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (target, name, description, grant_replacement);
+        let _ = update;
         Err(ServerFnError::new(
             "Native RBAC mutations require the SSR adapter",
         ))
@@ -424,7 +390,7 @@ pub async fn update_role_native(
 }
 
 #[server(prefix = "/api/fn", endpoint = "rbac/delete-role")]
-pub async fn delete_role_native(target: RbacRoleTarget) -> Result<(), ServerFnError> {
+pub async fn delete_role_native(target: RbacRoleDeletion) -> Result<(), ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use super::documents::{DELETE_ROLE_MUTATION, DeleteRoleData};
@@ -432,7 +398,7 @@ pub async fn delete_role_native(target: RbacRoleTarget) -> Result<(), ServerFnEr
         let variables = serde_json::to_value(&target).map_err(ServerFnError::new)?;
         let data = execute_owner_mutation(DELETE_ROLE_MUTATION, variables).await?;
         let receipt: DeleteRoleData = serde_json::from_value(data).map_err(ServerFnError::new)?;
-        receipt.confirm(&target).map_err(ServerFnError::new)
+        receipt.confirm(&target.target).map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {

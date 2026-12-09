@@ -283,6 +283,40 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
 - Order and Forum attached update/clear are moved into explicit embedded owner transaction commands. Reuse the canonical Order row fence and non-deleted Forum topic mutation fence; load active definitions on the same connection/transaction instead of the pool. Preserve Flex validation, locale persistence and non-Flex metadata. The host retains admission and commit. Existing detached adapter uses the same persistence path. Ordinary donor business commands, owner cleanup and Product port selection are unchanged.
 - Authored missing-authority coverage for every compiled local donor, plus User inherited admission, disabled Flex denial with unchanged user state, and restored admission; retained Category two-decision regression. Added owner regressions for Order transaction rollback/commit, reserved metadata, locale persistence and wrong-tenant denial, plus deleted Forum topic update/clear denial. Tests, compilation and repository guards not run. The fixtures change intent directly, not through a concurrent lifecycle command. Full Order/Forum contention, positive Forum attached roundtrip, detached writer inventory, typed denial, post-commit readback, Product owner/FBA, field policies, Translation admission and credential/RBAC revocation remain open. No acceptance gate closed.
 
+## MP-05 Product attached Flex value transaction admission checkpoint (2026-12-09)
+
+- Embedded Product update/delete require both Flex and Product in the active composition and enabled for the tenant. The owner transaction uses READ COMMITTED on PostgreSQL and acquires the tenant, composition and Modules lifecycle fences before the Product row. Receipts, storage, event publication and ordinary Product commands are unchanged.
+- The standalone daemon does not own current Modules policy. It rejects authenticated attached mutations before receipt admission; schema replication does not confer write authority. Remote writes remain blocked until an authoritative policy fence can be held through remote owner commit. Remote attached reads remain available.
+- Added regression sources for both module decisions, rejection with no authority, no Product revision/event on denied writes, and standalone gRPC denial before and after restart. Concurrent PostgreSQL behavior and the full MP-05 acceptance gate remain open.
+
+## Automatic native connector membership
+
+- The shared Manifest rule derives additions/pruning from the reviewed target
+  owner set. Initial installer composition preview
+  (`POST /api/install/composition/preview`, setup-token protected), additive
+  presets and native module install/uninstall planning use that rule. The
+  separate module dependency preview identifies connectors to remove; ordinary
+  dependents still block. Both server and release build planning select marked
+  connector features from the target.
+- Connector fixtures exercise AI + Media, either owner absent, and ordinary
+  dependents blocking removal. The embedded AI ↔ Media connector declares
+  automatic build membership in the shipped catalog. It registers a typed
+  sink instead of linking Media from AI; before provider egress it requires
+  a configured sink, owner availability and Media create/update permissions.
+  Media owns atomic localized persistence. Tenant activation, remote Media
+  upload, in-flight work during owner removal, and real admitted rollout are
+  separate gates. Installer apply still requires an admitted immutable
+  distribution; MP-05 and the deployment controller remain open.
+- AI ↔ Order uses the same automatic membership rule. It replaces the host's
+  direct AI-to-checkout wiring with a factory for a read-only status reader.
+  Shipped profiles default to enabling the connector with Order; the reader still
+  requires effective owner and connector policy and Order read permission.
+  Order projects only saved status fields, not the full order or buyer data.
+- AI ↔ Product follows the same automatic membership rule. It binds to the
+  host-selected Product catalogue; matched read and write authority is
+  required to save localized copy with a predecessor revision.
+
+
 ## 7. Existing blockers to carry forward
 
 At the reviewed baseline, module selection, seed profiles, shared installer, manifest validation and module lifecycle exist, but no complete functional preset workflow is verified. Current AI and Iggy are deployment-scoped extensions with Core runtime kind; no ordinary tenant toggle is safe for those globally active handles today. Current default enablement includes commerce and other modules independent of this proposed catalog. Native build candidate coverage is incomplete, and the installer owner plan reports unavailable desired/observed rollout adapters. Next.js is externally deployed. Core-only compilation, actual physical optional exclusion, full UI parity and durable lifecycle transitions have not been verified by this planning change.

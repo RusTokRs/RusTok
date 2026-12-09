@@ -137,6 +137,7 @@ pub async fn exercise_bounded_cursor_read_models(db: &DatabaseConnection) -> Tes
         )
         .await?;
     assert_eq!(replies_first.items.len(), MAX_FORUM_READ_LIMIT as usize);
+    assert_eq!(replies_first.items[0].content_preview, "Reply 0");
     assert!(replies_first.has_more);
     let replies_second = service
         .list_replies(
@@ -280,6 +281,9 @@ async fn seed_replies(
     for index in 0..count {
         let reply_id = Uuid::new_v4();
         let body_id = Uuid::new_v4();
+        let body = serde_json::to_string(&rustok_api::RichTextDocument::single_paragraph(
+            format!("Reply {index}"),
+        ))?;
         db.execute_unprepared(&format!(
             "INSERT INTO forum_replies
                 (id, tenant_id, topic_id, status, position)
@@ -289,7 +293,7 @@ async fn seed_replies(
                 (id, reply_id, tenant_id, locale, body)
              VALUES
                 ({}, {}, {}, 'en',
-                 'Reply {index}');",
+                 '{body}');",
             sql_uuid(db, reply_id),
             sql_uuid(db, tenant_id),
             sql_uuid(db, topic_id),

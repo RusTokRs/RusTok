@@ -10,6 +10,7 @@ use crate::core::BlogStorefrontFetchRequest;
 use crate::model::BlogPostDetail;
 #[cfg(any(feature = "ssr", not(feature = "comment-island")))]
 use crate::model::StorefrontBlogData;
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
 use crate::model::{BlogCommentCreateRequest, BlogCommentDetail};
 use leptos::prelude::ServerFnError;
 use rustok_ui_transport::UiTransportError;
@@ -108,6 +109,7 @@ pub async fn fetch_blog(
     .await
 }
 
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
 pub async fn create_comment(
     token: Option<String>,
     request: BlogCommentCreateRequest,

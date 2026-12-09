@@ -49,6 +49,18 @@ use super::proto::JsonRequest;
 use super::proto::product_catalog_command_service_client::ProductCatalogCommandServiceClient;
 use super::proto::product_catalog_read_service_client::ProductCatalogReadServiceClient;
 use super::{ProductCatalogGrpcAuthenticationError, ProductCatalogGrpcBearerToken};
+use super::{proto, storefront_filters};
+use super::{proto::StorefrontBatchError, storefront_batch};
+use crate::{
+    ProductResolvedAttributeFilter, ProductStorefrontAttributeFilterReadPort,
+    ProductStorefrontAttributeFilterResolutionRequest,
+};
+use crate::{
+    ProductStorefrontTagHydration, ProductStorefrontTagHydrationItem,
+    ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort,
+    StorefrontProductCardDetails, StorefrontProductCardDetailsRequest,
+};
+use prost::Message;
 
 /// Consumer-side gRPC adapter implementing the Product-owned catalog read port.
 pub struct GrpcProductCatalogReadProvider {
@@ -131,6 +143,120 @@ impl GrpcProductCatalogReadProvider {
             input_json: encode(input)?,
         };
         grpc_request(payload, context, self.authentication.as_ref())
+    }
+}
+
+#[async_trait]
+impl ProductStorefrontAttributeFilterReadPort for GrpcProductCatalogReadProvider {
+    async fn resolve_storefront_attribute_filters(
+        &self,
+        mut context: PortContext,
+        input: ProductStorefrontAttributeFilterResolutionRequest,
+    ) -> Result<Vec<ProductResolvedAttributeFilter>, PortError> {
+        storefront_filters::validate_input(&input.filters)?;
+        storefront_batch::clamp_deadline(&mut context);
+        let wire_context =
+            storefront_batch::request(&context, &[], Some(input.fallback_locale), None)?;
+        let mut codes: Vec<&str> = Vec::new();
+        for entry in &input.filters {
+            if !codes
+                .iter()
+                .any(|code| code.eq_ignore_ascii_case(&entry.code))
+            {
+                codes.push(&entry.code);
+            }
+        }
+        let wire = proto::StorefrontAttributeFiltersRequest {
+            context: Some(wire_context),
+            filters: input
+                .filters
+                .iter()
+                .cloned()
+                .map(|entry| proto::StorefrontAttributeSelection {
+                    code: entry.code,
+                    value: entry.value,
+                })
+                .collect(),
+        };
+        let response = self
+            .client
+            .clone()
+            .resolve_storefront_attribute_filters(grpc_request(
+                wire,
+                &context,
+                self.authentication.as_ref(),
+            )?)
+            .await
+            .map_err(storefront_batch_status)?
+            .into_inner();
+        if !response
+            .filters
+            .iter()
+            .map(|entry| entry.code.as_str())
+            .eq(codes)
+        {
+            return Err(storefront_filters::invalid_response());
+        }
+        let mut remaining = 1024;
+        response
+            .filters
+            .into_iter()
+            .map(|entry| {
+                let expression = entry
+                    .expression
+                    .ok_or_else(storefront_filters::invalid_response)?;
+                Ok(ProductResolvedAttributeFilter {
+                    code: entry.code,
+                    predicate: storefront_filters::decode_expression(
+                        expression,
+                        0,
+                        &mut remaining,
+                    )?,
+                })
+            })
+            .collect()
+    }
+}
+
+#[async_trait]
+impl ProductStorefrontTagReadPort for GrpcProductCatalogReadProvider {
+    async fn hydrate_storefront_product_tags(
+        &self,
+        mut context: PortContext,
+        input: ProductStorefrontTagHydrationRequest,
+    ) -> Result<ProductStorefrontTagHydration, PortError> {
+        storefront_batch::clamp_deadline(&mut context);
+        let wire = storefront_batch::request(
+            &context,
+            &input.product_ids,
+            Some(input.fallback_locale),
+            None,
+        )?;
+        let response = self
+            .client
+            .clone()
+            .hydrate_storefront_tags(grpc_request(wire, &context, self.authentication.as_ref())?)
+            .await
+            .map_err(storefront_batch_status)?
+            .into_inner();
+        if !response
+            .items
+            .iter()
+            .map(|item| item.product_id.as_slice())
+            .eq(input.product_ids.iter().map(|id| id.as_bytes().as_slice()))
+        {
+            return Err(storefront_batch::invalid_response());
+        }
+        let items = input
+            .product_ids
+            .into_iter()
+            .zip(response.items)
+            .map(|(product_id, item)| ProductStorefrontTagHydrationItem {
+                product_id,
+                tags: item.tags,
+            })
+            .collect();
+        Ok(ProductStorefrontTagHydration { items })
     }
 }
 
@@ -337,6 +463,51 @@ impl ProductCatalogReadPort for GrpcProductCatalogReadProvider {
             .map_err(status_to_port_error)?
             .into_inner();
         decode(&response.output_json)
+    }
+
+    async fn load_storefront_product_card_details(
+        &self,
+        mut context: PortContext,
+        input: StorefrontProductCardDetailsRequest,
+    ) -> Result<Vec<StorefrontProductCardDetails>, PortError> {
+        if let Some(channel) = &context.channel {
+            if channel != &input.public_channel_slug {
+                return Err(storefront_batch::invalid_batch());
+            }
+        } else {
+            context.channel = Some(input.public_channel_slug);
+        }
+        storefront_batch::clamp_deadline(&mut context);
+        let wire = storefront_batch::request(
+            &context,
+            &input.product_ids,
+            input.fallback_locale,
+            input.currency_code,
+        )?;
+        let result = self
+            .client
+            .clone()
+            .load_storefront_card_details(grpc_request(
+                wire,
+                &context,
+                self.authentication.as_ref(),
+            )?)
+            .await
+            .map_err(storefront_batch_status)?
+            .into_inner();
+        let cards = result
+            .cards
+            .into_iter()
+            .map(storefront_batch::card_from_wire)
+            .collect::<Result<Vec<_>, _>>()?;
+        if !cards
+            .iter()
+            .map(|card| card.product_id)
+            .eq(input.product_ids)
+        {
+            return Err(storefront_batch::invalid_response());
+        }
+        Ok(cards)
     }
 
     async fn list_filtered_published_products(
@@ -942,6 +1113,22 @@ fn status_to_port_error(status: Status) -> PortError {
         return error;
     }
 
+    plain_status_to_port_error(status)
+}
+
+fn storefront_batch_status(status: Status) -> PortError {
+    let details = StorefrontBatchError::decode(status.details()).ok();
+    let mut error = plain_status_to_port_error(status);
+    if let Some(details) = details
+        .filter(|details| details.code.starts_with("product.") || details.code.starts_with("port."))
+    {
+        error.code = details.code;
+        error.retryable = details.retryable;
+    }
+    error
+}
+
+fn plain_status_to_port_error(status: Status) -> PortError {
     if status.code() == Code::Unimplemented {
         return PortError::new(
             PortErrorKind::Unavailable,

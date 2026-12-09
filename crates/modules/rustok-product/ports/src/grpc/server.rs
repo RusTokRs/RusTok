@@ -37,9 +37,27 @@ use crate::{
     ProductVariantReplayScan,
 };
 
+use super::{proto, storefront_filters};
+use super::{
+    proto::{
+        StorefrontBatchError, StorefrontBatchRequest, StorefrontCardDetailsResponse,
+        StorefrontTagHydrationResponse, StorefrontTags,
+    },
+    storefront_batch,
+};
+use crate::ProductStorefrontAttributeFilterReadPort;
+use crate::{
+    ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort,
+    StorefrontProductCardDetailsRequest,
+};
+use prost::Message;
+
 /// Provider-side adapter. The wrapped Product owner port retains catalog policy and persistence.
 pub struct ProductCatalogGrpcService<P> {
     provider: Arc<P>,
+    storefront_attribute_filter_read_port:
+        Option<Arc<dyn ProductStorefrontAttributeFilterReadPort>>,
+    storefront_tag_read_port: Option<Arc<dyn ProductStorefrontTagReadPort>>,
     storefront_http_read_port: Option<Arc<dyn ProductStorefrontHttpReadPort>>,
     variant_identity_read_port: Option<Arc<dyn ProductVariantIdentityReadPort>>,
     attached_values_read_port: Option<Arc<dyn ProductAttachedValuesReadPort>>,
@@ -70,6 +88,9 @@ pub enum ProductCatalogGrpcOperation {
     ListProductVariantIdentities,
     ReadStorefrontVariantProductProjection,
     ListFilteredPublishedProducts,
+    LoadStorefrontCardDetails,
+    HydrateStorefrontTags,
+    ResolveStorefrontAttributeFilters,
     LoadStorefrontCatalogFacets,
     ReadStorefrontProductProjection,
     ListLegacyStorefrontProducts,
@@ -103,7 +124,7 @@ impl ProductCatalogGrpcOperation {
 
     pub const VARIANT_REPLAY: [Self; 2] = [Self::ScanVariantReplay, Self::LoadVariantReplay];
 
-    pub const READ: [Self; 11] = [
+    pub const READ: [Self; 14] = [
         Self::ReadProductProjection,
         Self::ReadVariantProductProjection,
         Self::ListPublishedProducts,
@@ -111,6 +132,9 @@ impl ProductCatalogGrpcOperation {
         Self::ListProductVariantIdentities,
         Self::ReadStorefrontVariantProductProjection,
         Self::ListFilteredPublishedProducts,
+        Self::LoadStorefrontCardDetails,
+        Self::HydrateStorefrontTags,
+        Self::ResolveStorefrontAttributeFilters,
         Self::LoadStorefrontCatalogFacets,
         Self::ReadStorefrontProductProjection,
         Self::ListLegacyStorefrontProducts,
@@ -326,12 +350,30 @@ impl<P> ProductCatalogGrpcService<P> {
     pub fn new(provider: Arc<P>) -> Self {
         Self {
             provider,
+            storefront_tag_read_port: None,
+            storefront_attribute_filter_read_port: None,
             storefront_http_read_port: None,
             variant_identity_read_port: None,
             attached_values_read_port: None,
             variant_replay_port: None,
             locale_replay_port: None,
         }
+    }
+
+    pub fn with_storefront_attribute_filter_read_port(
+        mut self,
+        provider: Arc<dyn ProductStorefrontAttributeFilterReadPort>,
+    ) -> Self {
+        self.storefront_attribute_filter_read_port = Some(provider);
+        self
+    }
+
+    pub fn with_storefront_tag_read_port(
+        mut self,
+        provider: Arc<dyn ProductStorefrontTagReadPort>,
+    ) -> Self {
+        self.storefront_tag_read_port = Some(provider);
+        self
     }
 
     pub fn with_storefront_http_read_port(
@@ -594,6 +636,148 @@ where
             .await
             .map_err(port_error_to_status)?;
         json_response(&identities)
+    }
+
+    async fn load_storefront_card_details(
+        &self,
+        request: Request<StorefrontBatchRequest>,
+    ) -> Result<Response<StorefrontCardDetailsResponse>, Status> {
+        let context = trusted_context(
+            &request,
+            storefront_batch::context(request.get_ref()),
+            ProductCatalogGrpcOperation::LoadStorefrontCardDetails,
+        )?;
+        context
+            .require_read_semantics()
+            .map_err(storefront_batch_error)?;
+        let payload = request.into_inner();
+        let product_ids = storefront_batch::ids(&payload).map_err(storefront_batch_error)?;
+        let cards = self
+            .provider
+            .load_storefront_product_card_details(
+                context,
+                StorefrontProductCardDetailsRequest {
+                    product_ids,
+                    fallback_locale: payload.fallback_locale,
+                    public_channel_slug: payload.channel,
+                    currency_code: payload.currency_code,
+                },
+            )
+            .await
+            .map_err(storefront_batch_error)?;
+        Ok(Response::new(StorefrontCardDetailsResponse {
+            cards: cards
+                .into_iter()
+                .map(storefront_batch::card_to_wire)
+                .collect(),
+        }))
+    }
+
+    async fn resolve_storefront_attribute_filters(
+        &self,
+        request: Request<proto::StorefrontAttributeFiltersRequest>,
+    ) -> Result<Response<proto::StorefrontAttributeFiltersResponse>, Status> {
+        let wire_context = request
+            .get_ref()
+            .context
+            .as_ref()
+            .ok_or_else(|| storefront_batch_error(storefront_filters::invalid_request()))?;
+        let context = trusted_context(
+            &request,
+            storefront_batch::context(wire_context),
+            ProductCatalogGrpcOperation::ResolveStorefrontAttributeFilters,
+        )?;
+        context
+            .require_read_semantics()
+            .map_err(storefront_batch_error)?;
+        let fallback_locale = wire_context
+            .fallback_locale
+            .clone()
+            .filter(|value| !value.is_empty() && value.len() <= 32)
+            .ok_or_else(|| storefront_batch_error(storefront_filters::invalid_request()))?;
+        if wire_context.channel.trim().is_empty()
+            || wire_context.currency_code.is_some()
+            || !wire_context.product_ids.is_empty()
+        {
+            return Err(storefront_batch_error(storefront_filters::invalid_request()));
+        }
+        let filters = request
+            .into_inner()
+            .filters
+            .into_iter()
+            .map(|value| crate::ProductAttributeFilter {
+                code: value.code,
+                value: value.value,
+            })
+            .collect::<Vec<_>>();
+        storefront_filters::validate_input(&filters).map_err(storefront_batch_error)?;
+        let provider = self
+            .storefront_attribute_filter_read_port
+            .as_ref()
+            .ok_or_else(|| {
+                Status::unimplemented("Product Storefront attribute filter read is not configured")
+            })?;
+        let result = provider
+            .resolve_storefront_attribute_filters(
+                context,
+                crate::ProductStorefrontAttributeFilterResolutionRequest {
+                    fallback_locale,
+                    filters,
+                },
+            )
+            .await
+            .map_err(storefront_batch_error)?;
+        Ok(Response::new(proto::StorefrontAttributeFiltersResponse {
+            filters: result
+                .into_iter()
+                .map(|entry| proto::StorefrontAttributePredicate {
+                    code: entry.code,
+                    expression: Some(storefront_filters::encode_expression(entry.predicate)),
+                })
+                .collect(),
+        }))
+    }
+
+    async fn hydrate_storefront_tags(
+        &self,
+        request: Request<StorefrontBatchRequest>,
+    ) -> Result<Response<StorefrontTagHydrationResponse>, Status> {
+        let context = trusted_context(
+            &request,
+            storefront_batch::context(request.get_ref()),
+            ProductCatalogGrpcOperation::HydrateStorefrontTags,
+        )?;
+        context
+            .require_read_semantics()
+            .map_err(storefront_batch_error)?;
+        let payload = request.into_inner();
+        let product_ids = storefront_batch::ids(&payload).map_err(storefront_batch_error)?;
+        if payload.currency_code.is_some() {
+            return Err(storefront_batch_error(storefront_batch::invalid_batch()));
+        }
+        let provider = self.storefront_tag_read_port.as_ref().ok_or_else(|| {
+            Status::unimplemented("Product Storefront tag read is not configured")
+        })?;
+        let tags = provider
+            .hydrate_storefront_product_tags(
+                context,
+                ProductStorefrontTagHydrationRequest {
+                    product_ids,
+                    fallback_locale: payload.fallback_locale.unwrap_or_default(),
+                },
+            )
+            .await
+            .map_err(storefront_batch_error)?;
+        Ok(Response::new(StorefrontTagHydrationResponse {
+            items: tags
+                .items
+                .into_iter()
+                .map(|item| StorefrontTags {
+                    product_id: item.product_id.as_bytes().to_vec(),
+                    tags: item.tags,
+                })
+                .collect(),
+        }))
     }
 
     async fn list_filtered_published_products(
@@ -1155,7 +1339,13 @@ impl io::Write for BoundedReplayJson {
 }
 
 fn port_error_to_status(error: PortError) -> Status {
-    let code = match error.kind {
+    let code = owner_status_code(&error.kind);
+    let details = serde_json::to_vec(&error).unwrap_or_default();
+    Status::with_details(code, error.message, Bytes::from(details))
+}
+
+fn owner_status_code(kind: &PortErrorKind) -> Code {
+    match kind {
         PortErrorKind::Validation => Code::InvalidArgument,
         PortErrorKind::NotFound => Code::NotFound,
         PortErrorKind::Conflict => Code::FailedPrecondition,
@@ -1163,9 +1353,16 @@ fn port_error_to_status(error: PortError) -> Status {
         PortErrorKind::Unavailable => Code::Unavailable,
         PortErrorKind::Timeout => Code::DeadlineExceeded,
         PortErrorKind::InvariantViolation => Code::Internal,
+    }
+}
+
+fn storefront_batch_error(error: PortError) -> Status {
+    let code = owner_status_code(&error.kind);
+    let details = StorefrontBatchError {
+        code: error.code,
+        retryable: error.retryable,
     };
-    let details = serde_json::to_vec(&error).unwrap_or_default();
-    Status::with_details(code, error.message, Bytes::from(details))
+    Status::with_details(code, error.message, details.encode_to_vec().into())
 }
 
 #[cfg(test)]

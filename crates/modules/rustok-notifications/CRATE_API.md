@@ -99,10 +99,12 @@ an existing attempt read or settle its outcome without transmitting again.
 
 ## Intake contract
 
-`NotificationOutboxIntakeWorker::new(db, decoder, batch_size)` requires an
-executable-host decoder and a batch size from 1 through 64; the canonical host
-uses 32. The worker reads a minimal public projection of `sys_events`, selects in
-stable `created_at/id` order, and ignores general relay status.
+`NotificationOutboxIntakeWorker::new(db, source, decoder, batch_size)` requires
+an injected `SqlEventIntakeSource`, an executable-host decoder and a batch size
+from 1 through 64; the canonical host uses 32. Events supplies the SQL source and
+locks its minimal envelope projection inside the owner transaction. The worker
+supplies its terminal-ID exclusions; selection preserves `created_at/id` order
+and ignores general relay status.
 
 The owner does not depend directly on platform event or outbox crates. The server
 decoder validates envelope metadata/schema and maps supported envelopes into
@@ -243,7 +245,7 @@ source, type, and revision. New sources are stored under the current identity.
   - `NotificationInboxListService`, `NotificationInboxOpenService`, `NotificationInboxUnreadCountService`.
   - Grouping and reconciliation services: `NotificationInboxGroupListService`, `NotificationInboxGroupStateService`, `NotificationInboxReconcileService`.
 - **Worker & Intake Fleet**:
-  - `NotificationEventIntake`: Accepts delivered events and commits owner receipts. `NotificationOutboxIntakeWorker` is the current Outbox reader and acknowledgement adapter.
+  - `NotificationEventIntake`: Accepts delivered events and commits owner receipts. `NotificationOutboxIntakeWorker` composes the injected Events SQL reader and acknowledgement port for the current Outbox profile.
   - `NotificationFanoutWorker`: Fan-out engine materializing recipients.
   - `NotificationCandidateWorker`: Preference and channel delivery evaluation engine.
 

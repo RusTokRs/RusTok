@@ -1,3 +1,4 @@
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
 use rustok_comments_storefront_support::CommentComposerCopy;
 rustok_ui_i18n::declare_module_i18n!();
 
@@ -12,6 +13,7 @@ pub fn filter_search_label(locale: Option<&str>, search_query: &str) -> String {
     )
 }
 
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
 pub fn comment_composer_copy(locale: Option<&str>) -> CommentComposerCopy {
     CommentComposerCopy {
         title: t(

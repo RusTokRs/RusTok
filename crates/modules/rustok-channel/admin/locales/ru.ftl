@@ -178,3 +178,8 @@ channel-legacyName-copy = Подставить в поле
 
 channel-nameLanguage = Язык названия
 channel-error-createNameContextChanged = Язык названия или сайт изменился. Очистите поле и введите название заново для текущего сайта и языка.
+
+channel-nameFallback-translation = Названия для языка { $locale } ещё нет. Сейчас показано название на языке { $source }.
+channel-nameFallback-slug = Названия для языка { $locale } ещё нет. Вместо названия показан идентификатор.
+channel-nameFallback-missing = Названия для языка { $locale } ещё нет. Показанное название не является переводом на этот язык.
+channel-name-openTranslation = Открыть в модуле переводов

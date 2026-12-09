@@ -186,11 +186,26 @@ impl std::fmt::Debug for CreateUserInput {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserRoleTarget {
+    pub id: uuid::Uuid,
+    pub slug: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserRoleChoice {
+    pub id: uuid::Uuid,
+    pub slug: String,
+    pub display_name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateUserInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub role: Option<String>,
+    pub role_target: Option<UserRoleTarget>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<String>,
 }

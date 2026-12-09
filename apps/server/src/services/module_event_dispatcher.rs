@@ -861,7 +861,7 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     }
 
     let auth_admin_provider = Arc::new(
-        crate::services::auth_admin_mutation_provider::ServerAuthAdminMutationProvider::new(
+        crate::services::auth_admin_mutation_provider::ServerAuthAdminMutationProvider::attached(
             &runtime_ctx,
             auth_config.clone(),
         )
@@ -889,8 +889,8 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     );
     extensions.insert(UserAdminMutationRuntime::new(user_admin_provider));
     let auth_lifecycle_provider = Arc::new(
-        crate::services::auth_lifecycle_provider::ServerAuthLifecycleProvider::new(
-            runtime_ctx.clone(),
+        crate::services::auth_lifecycle_provider::ServerAuthLifecycleProvider::attached(
+            &runtime_ctx,
             auth_config,
         ),
     );
@@ -942,8 +942,9 @@ pub fn build_shared_runtime_extensions_with_host_providers(
     #[cfg(feature = "mod-forum")]
     {
         let recipient_context = crate::services::forum_notification_recipient_context::ServerForumNotificationRecipientContextPort::shared(
-            runtime_ctx.clone(),
-        );
+            &runtime_ctx,
+            registry,
+        )?;
         extensions.insert(recipient_context);
     }
 

@@ -3,7 +3,11 @@
 /// Maximum candidate IDs per bounded event or receipt retention delete.
 pub const MAX_RETENTION_BATCH_SIZE: u64 = 10_000;
 
+/// Default bounded batch for event and owner-operation receipt retention.
+pub const DEFAULT_RETENTION_BATCH_SIZE: u64 = 500;
+
 pub mod consumers;
+pub mod drain;
 pub mod entity;
 pub mod idempotency;
 pub mod migration;

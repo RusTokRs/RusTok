@@ -4,7 +4,6 @@ use rustok_api::Permission;
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::registry::ModuleRegistry;
 use rustok_secrets::{SecretRef, SecretResolverRegistry};
-use rustok_storage::StorageRuntime;
 use sea_orm::DatabaseConnection;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -15,10 +14,14 @@ use std::{
 use tokio::sync::watch;
 use uuid::Uuid;
 
+use crate::blog_draft::{AiBlogDraftPort, SharedAiBlogDraftFactory};
+use crate::generated_image_sink::{GeneratedImageSink, SharedGeneratedImageSinkFactory};
 use crate::model::{
     AiRunDecisionTrace, ChatMessageRole, ExecutionMode, ExecutionOverride, ProviderCapability,
     ProviderUsagePolicy, ToolCall, ToolTrace,
 };
+use crate::order_status_reader::{AiOrderStatusReader, SharedAiOrderStatusReaderFactory};
+use crate::product_catalog::{AiProductCopyWriter, AiProductReader, SharedAiProductCatalogFactory};
 use crate::{AiError, AiResult, AiTaskDataClassification, ProviderSlug, ProviderTargetId};
 
 type AiRunCancellationSenders = HashMap<Uuid, watch::Sender<()>>;
@@ -41,22 +44,7 @@ pub struct SharedAiStructuredResultKeyringConfig(pub crate::AiStructuredResultKe
 
 /// Deployment-composed owner port for read-only order status enrichment.
 /// The AI runtime never constructs the owner service or mutates orders.
-#[derive(Clone)]
-pub struct SharedAiOrderStatusPort(pub Arc<dyn rustok_order::CheckoutCompletionPort>);
-
 /// Host-composed Product read port for advisory enrichment and copy generation.
-#[derive(Clone)]
-pub struct SharedAiProductCatalogReadPort(
-    pub Arc<dyn rustok_product_ports::ProductCatalogReadPort>,
-);
-
-/// Host-composed owner port for product catalog commands (e.g. AI product copy).
-#[derive(Clone)]
-pub struct SharedAiProductCatalogCommandPort(
-    pub Arc<dyn rustok_product_ports::ProductCatalogCommandPort>,
-);
-
-/// Host-composed retrieval provider used only when a task profile enables RAG.
 #[derive(Clone)]
 pub struct SharedAiRagRetrievalPort(pub Arc<dyn crate::RagRetrievalPort>);
 
@@ -65,14 +53,15 @@ pub struct AiHostRuntime {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
     module_registry: ModuleRegistry,
-    storage: Option<StorageRuntime>,
+    blog_draft_port: Option<Arc<dyn AiBlogDraftPort>>,
+    generated_image_sink: Option<Arc<dyn GeneratedImageSink>>,
     alloy_runtime: Option<alloy::SharedAlloyRuntime>,
     secret_registry: SecretResolverRegistry,
     egress_policy: crate::ProviderEgressPolicy,
     provider_targets: crate::AiProviderTargetCatalog,
-    order_status_port: Option<Arc<dyn rustok_order::CheckoutCompletionPort>>,
-    product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
-    product_catalog_command_port: Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>>,
+    order_status_port: Option<Arc<dyn AiOrderStatusReader>>,
+    product_catalog_read_port: Option<Arc<dyn AiProductReader>>,
+    product_catalog_command_port: Option<Arc<dyn AiProductCopyWriter>>,
     rag_retrieval_port: Option<Arc<dyn crate::RagRetrievalPort>>,
     #[cfg(test)]
     test_inference_engine: Option<Arc<dyn crate::engine::InferenceEngine>>,
@@ -120,14 +109,12 @@ pub fn ai_host_runtime_from_context(
         })?
         .0;
     let order_status_port = context
-        .shared_get::<SharedAiOrderStatusPort>()
-        .map(|shared| shared.0);
-    let product_catalog_read_port = context
-        .shared_get::<SharedAiProductCatalogReadPort>()
-        .map(|shared| shared.0);
-    let product_catalog_command_port = context
-        .shared_get::<SharedAiProductCatalogCommandPort>()
-        .map(|shared| shared.0);
+        .shared_get::<SharedAiOrderStatusReaderFactory>()
+        .and_then(|factory| (factory.0)(context));
+    let (product_catalog_read_port, product_catalog_command_port) = context
+        .shared_get::<SharedAiProductCatalogFactory>()
+        .and_then(|factory| (factory.0)(context))
+        .map_or((None, None), |access| (Some(access.reader), access.writer));
     let rag_retrieval_port = context
         .shared_get::<SharedAiRagRetrievalPort>()
         .map(|shared| shared.0);
@@ -140,7 +127,16 @@ pub fn ai_host_runtime_from_context(
         egress_policy,
         provider_targets,
     )
-    .with_storage(context.shared_get::<StorageRuntime>())
+    .with_blog_draft_port(
+        context
+            .shared_get::<SharedAiBlogDraftFactory>()
+            .and_then(|factory| (factory.0)(context)),
+    )
+    .with_generated_image_sink(
+        context
+            .shared_get::<SharedGeneratedImageSinkFactory>()
+            .and_then(|factory| (factory.0)(context)),
+    )
     .with_alloy_runtime(context.shared_get::<alloy::SharedAlloyRuntime>())
     .with_order_status_port(order_status_port)
     .with_product_catalog_read_port(product_catalog_read_port)
@@ -162,7 +158,8 @@ impl AiHostRuntime {
             db,
             event_bus,
             module_registry,
-            storage: None,
+            blog_draft_port: None,
+            generated_image_sink: None,
             alloy_runtime: None,
             secret_registry,
             egress_policy,
@@ -177,8 +174,20 @@ impl AiHostRuntime {
         }
     }
 
-    pub(crate) fn with_storage(mut self, storage: Option<StorageRuntime>) -> Self {
-        self.storage = storage;
+    pub(crate) fn with_blog_draft_port(mut self, port: Option<Arc<dyn AiBlogDraftPort>>) -> Self {
+        self.blog_draft_port = port;
+        self
+    }
+
+    pub(crate) fn blog_draft_port(&self) -> Option<Arc<dyn AiBlogDraftPort>> {
+        self.blog_draft_port.clone()
+    }
+
+    pub(crate) fn with_generated_image_sink(
+        mut self,
+        sink: Option<Arc<dyn GeneratedImageSink>>,
+    ) -> Self {
+        self.generated_image_sink = sink;
         self
     }
 
@@ -192,7 +201,7 @@ impl AiHostRuntime {
 
     pub(crate) fn with_order_status_port(
         mut self,
-        order_status_port: Option<Arc<dyn rustok_order::CheckoutCompletionPort>>,
+        order_status_port: Option<Arc<dyn AiOrderStatusReader>>,
     ) -> Self {
         self.order_status_port = order_status_port;
         self
@@ -200,7 +209,7 @@ impl AiHostRuntime {
 
     pub(crate) fn with_product_catalog_read_port(
         mut self,
-        product_catalog_read_port: Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>>,
+        product_catalog_read_port: Option<Arc<dyn AiProductReader>>,
     ) -> Self {
         self.product_catalog_read_port = product_catalog_read_port;
         self
@@ -208,9 +217,7 @@ impl AiHostRuntime {
 
     pub(crate) fn with_product_catalog_command_port(
         mut self,
-        product_catalog_command_port: Option<
-            Arc<dyn rustok_product_ports::ProductCatalogCommandPort>,
-        >,
+        product_catalog_command_port: Option<Arc<dyn AiProductCopyWriter>>,
     ) -> Self {
         self.product_catalog_command_port = product_catalog_command_port;
         self
@@ -252,19 +259,15 @@ impl AiHostRuntime {
         &self.provider_targets
     }
 
-    pub fn order_status_port(&self) -> Option<Arc<dyn rustok_order::CheckoutCompletionPort>> {
+    pub(crate) fn order_status_port(&self) -> Option<Arc<dyn AiOrderStatusReader>> {
         self.order_status_port.clone()
     }
 
-    pub fn product_catalog_read_port(
-        &self,
-    ) -> Option<Arc<dyn rustok_product_ports::ProductCatalogReadPort>> {
+    pub(crate) fn product_catalog_read_port(&self) -> Option<Arc<dyn AiProductReader>> {
         self.product_catalog_read_port.clone()
     }
 
-    pub fn product_catalog_command_port(
-        &self,
-    ) -> Option<Arc<dyn rustok_product_ports::ProductCatalogCommandPort>> {
+    pub(crate) fn product_catalog_command_port(&self) -> Option<Arc<dyn AiProductCopyWriter>> {
         self.product_catalog_command_port.clone()
     }
 
@@ -316,8 +319,8 @@ impl AiHostRuntime {
         self.module_registry.clone()
     }
 
-    pub fn storage(&self) -> Option<StorageRuntime> {
-        self.storage.clone()
+    pub(crate) fn generated_image_sink(&self) -> Option<&dyn GeneratedImageSink> {
+        self.generated_image_sink.as_deref()
     }
 
     pub fn scoped_alloy_runtime(&self, tenant_id: Uuid) -> Option<alloy::ScopedAlloyRuntime> {

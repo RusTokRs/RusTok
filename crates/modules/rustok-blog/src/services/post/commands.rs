@@ -11,6 +11,36 @@ impl PostService {
         security: SecurityContext,
         input: UpdatePostInput,
     ) -> BlogResult<()> {
+        self.update_post_inner(tenant_id, post_id, security, input, false)
+            .await
+    }
+
+    /// Edit only an unscheduled editorial draft. A scheduled draft has already
+    /// been approved for publication and is not an AI editorial target.
+    pub async fn update_editorial_draft(
+        &self,
+        tenant_id: Uuid,
+        post_id: Uuid,
+        security: SecurityContext,
+        input: UpdatePostInput,
+    ) -> BlogResult<()> {
+        if input.scheduled_at.is_changed() {
+            return Err(BlogError::validation(
+                "Editorial draft copy cannot change the schedule",
+            ));
+        }
+        self.update_post_inner(tenant_id, post_id, security, input, true)
+            .await
+    }
+
+    async fn update_post_inner(
+        &self,
+        tenant_id: Uuid,
+        post_id: Uuid,
+        security: SecurityContext,
+        input: UpdatePostInput,
+        editorial_draft_only: bool,
+    ) -> BlogResult<()> {
         enforce_scope(&security, Resource::BlogPosts, Action::Update)?;
         let post = self.find_post(tenant_id, post_id).await?;
         enforce_owned_scope(
@@ -19,6 +49,13 @@ impl PostService {
             Action::Update,
             post.author_id,
         )?;
+
+        if editorial_draft_only {
+            ensure_editorial_draft(
+                storage_to_status(&post.status)?,
+                post.scheduled_at.is_some(),
+            )?;
+        }
 
         let UpdatePostInput {
             locale,
@@ -191,6 +228,12 @@ impl PostService {
             .filter(blog_post::Column::TenantId.eq(tenant_id))
             .filter(blog_post::Column::AuthorId.eq(post.author_id))
             .filter(blog_post::Column::Version.eq(version));
+
+        if editorial_draft_only {
+            update = update
+                .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Draft)))
+                .filter(blog_post::Column::ScheduledAt.is_null());
+        }
 
         if let Some(ref slug) = normalized_slug {
             update = update.col_expr(
@@ -879,5 +922,14 @@ pub(super) async fn apply_status_transition_in_tx(
             .await?;
     }
 
+    Ok(())
+}
+
+pub(super) fn ensure_editorial_draft(status: BlogPostStatus, scheduled: bool) -> BlogResult<()> {
+    if status != BlogPostStatus::Draft || scheduled {
+        return Err(BlogError::conflict(
+            "Only an unscheduled Blog draft can be edited through editorial generation",
+        ));
+    }
     Ok(())
 }

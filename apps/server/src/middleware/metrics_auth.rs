@@ -51,8 +51,11 @@ pub async fn require_bearer(mut request: Request<Body>, next: Next) -> Response 
         return next.run(request).await;
     }
 
-    let Some(expected) = configured_token() else {
-        if allow_unauthenticated_without_token(is_production) {
+    let configuration = configured_token();
+    let ConfiguredToken::Present(expected) = configuration else {
+        if matches!(configuration, ConfiguredToken::Missing)
+            && allow_unauthenticated_without_token(is_production)
+        {
             strip_observability_credentials(request.headers_mut());
             return next.run(request).await;
         }
@@ -106,10 +109,11 @@ pub async fn require_bearer(mut request: Request<Body>, next: Next) -> Response 
 
 fn request_is_authorized(request: &Request<Body>, is_production: bool) -> bool {
     match configured_token() {
-        Some(expected) => {
+        ConfiguredToken::Present(expected) => {
             supplied_token(request).is_some_and(|supplied| constant_time_eq(supplied, &expected))
         }
-        None => allow_unauthenticated_without_token(is_production),
+        ConfiguredToken::Missing => allow_unauthenticated_without_token(is_production),
+        ConfiguredToken::Invalid => false,
     }
 }
 
@@ -213,14 +217,38 @@ fn sanitize_token(value: &str) -> Option<String> {
     (!trimmed.is_empty()).then(|| trimmed.to_string())
 }
 
-fn configured_token() -> Option<String> {
-    [OBSERVABILITY_TOKEN_ENV, LEGACY_METRICS_TOKEN_ENV]
-        .into_iter()
-        .find_map(|name| {
-            std::env::var(name)
-                .ok()
-                .and_then(|value| sanitize_token(&value))
-        })
+#[derive(PartialEq, Eq)]
+enum ConfiguredToken {
+    Missing,
+    Invalid,
+    Present(String),
+}
+
+fn configured_token() -> ConfiguredToken {
+    resolve_configured_token(std::env::var(OBSERVABILITY_TOKEN_ENV), || {
+        std::env::var(LEGACY_METRICS_TOKEN_ENV)
+    })
+}
+
+fn resolve_configured_token(
+    primary: Result<String, std::env::VarError>,
+    legacy: impl FnOnce() -> Result<String, std::env::VarError>,
+) -> ConfiguredToken {
+    // The legacy setting is a fallback only when the primary is absent.
+    // An explicitly configured but unusable credential must not enable
+    // anonymous development access or silently restore an older secret.
+    let selected = match primary {
+        Err(std::env::VarError::NotPresent) => legacy(),
+        other => other,
+    };
+    match selected {
+        Ok(value) => match sanitize_token(&value) {
+            Some(token) => ConfiguredToken::Present(token),
+            None => ConfiguredToken::Invalid,
+        },
+        Err(std::env::VarError::NotPresent) => ConfiguredToken::Missing,
+        Err(std::env::VarError::NotUnicode(_)) => ConfiguredToken::Invalid,
+    }
 }
 
 /// The same classification is consumed by authentication and edge policy.
@@ -373,6 +401,39 @@ mod tests {
     fn missing_token_is_fail_closed_only_for_production_environment() {
         assert!(!allow_unauthenticated_without_token(true));
         assert!(allow_unauthenticated_without_token(false));
+    }
+
+    #[test]
+    fn configured_token_distinguishes_absence_from_invalid_explicit_settings() {
+        use super::{ConfiguredToken, resolve_configured_token};
+        use std::{env::VarError, ffi::OsString};
+
+        assert!(matches!(
+            resolve_configured_token(Err(VarError::NotPresent), || Err(VarError::NotPresent)),
+            ConfiguredToken::Missing
+        ));
+        assert!(matches!(
+            resolve_configured_token(Err(VarError::NotPresent), || Ok("legacy".into())),
+            ConfiguredToken::Present(token) if token == "legacy"
+        ));
+        assert!(matches!(
+            resolve_configured_token(Ok("primary".into()), || panic!("legacy must not be read")),
+            ConfiguredToken::Present(token) if token == "primary"
+        ));
+        for invalid in [
+            Ok("  ".into()),
+            Ok("\"\"".into()),
+            Err(VarError::NotUnicode(OsString::from("invalid"))),
+        ] {
+            assert!(matches!(
+                resolve_configured_token(invalid.clone(), || panic!("legacy must not be read")),
+                ConfiguredToken::Invalid
+            ));
+            assert!(matches!(
+                resolve_configured_token(Err(VarError::NotPresent), || invalid),
+                ConfiguredToken::Invalid
+            ));
+        }
     }
 
     #[test]

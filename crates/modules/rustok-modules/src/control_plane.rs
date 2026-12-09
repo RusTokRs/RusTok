@@ -1,5 +1,8 @@
 use sea_orm::DatabaseConnection;
-use std::{collections::HashSet, sync::Arc};
+use std::{
+    collections::{BTreeSet, HashSet},
+    sync::Arc,
+};
 
 use rustok_core::ModuleRegistry;
 use rustok_sandbox::SandboxResult;
@@ -131,15 +134,16 @@ impl<'a> EffectivePolicyService<'a> {
             .await
     }
 
-    /// Returns the owner-issued browser-safe static lifecycle state for the
-    /// explicit tenant override rows in this bounded query.
+    /// Returns the owner-issued browser-safe static lifecycle state for
+    /// explicit overrides of modules in the serving composition.
     pub async fn static_tenant_module_views(
         &self,
         tenant_id: uuid::Uuid,
         limit: u32,
+        installed_module_slugs: &BTreeSet<String>,
     ) -> Result<Vec<rustok_api::StaticTenantModuleView>, crate::ModuleLifecycleDbWriterError> {
         self.lifecycle
-            .static_tenant_module_views(tenant_id, limit)
+            .static_tenant_module_views(tenant_id, limit, installed_module_slugs)
             .await
     }
 }
@@ -240,6 +244,19 @@ impl ModuleControlPlane {
             authorizer,
             source_cas,
         )
+    }
+
+    /// Reads checked inputs for a native worker's preparation step. Does not
+    /// claim the build or authorize signing or activation.
+    pub fn native_candidate_source_reader<A>(
+        &self,
+        authorizer: A,
+        source_cas: rustok_build_source::CasArchiveStore,
+    ) -> crate::NativeCandidateSourceReader<A>
+    where
+        A: crate::NativeCandidateSourceAuthorizer,
+    {
+        crate::NativeCandidateSourceReader::new(self.db.clone(), authorizer, source_cas)
     }
 
     /// Returns the separately authorized worker boundary for claiming,

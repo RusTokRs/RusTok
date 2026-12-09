@@ -19,7 +19,6 @@ use rustok_ai_order::{
     ORDER_ANALYTICS_TASK_SLUG, ORDER_ANALYTICS_TOOL_NAME, ORDER_OPS_ASSISTANT_TASK_SLUG,
     ORDER_OPS_ASSISTANT_TOOL_NAME, order_ai_execution_policy,
 };
-use rustok_order::OrderStatusRequest;
 
 const ORDER_STATUS_PORT_DEADLINE: Duration = Duration::from_secs(3);
 
@@ -50,7 +49,7 @@ async fn order_status_context(
     for order_id in order_ids {
         match tokio::time::timeout(
             ORDER_STATUS_PORT_DEADLINE,
-            port.read_order_status(context.clone(), OrderStatusRequest { order_id }),
+            port.read_order_status(context.clone(), &operator.permissions, order_id),
         )
         .await
         {

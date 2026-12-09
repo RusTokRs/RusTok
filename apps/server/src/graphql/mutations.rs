@@ -228,9 +228,8 @@ pub(crate) fn user_mutation_context(
     tenant: &TenantContext,
     locale: String,
 ) -> Result<AuthAdminMutationContext> {
-    if auth.tenant_id != tenant.id {
-        return Err(<FieldError as GraphQLError>::unauthenticated());
-    }
+    rustok_auth::require_auth_admin_tenant_match(auth.tenant_id, tenant.id)
+        .map_err(map_user_mutation_error)?;
     let principal = ctx
         .data::<rustok_api::AuthPrincipalContext>()
         .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
@@ -276,6 +275,8 @@ fn map_manifest_error(err: ManifestError) -> FieldError {
     match err {
         ManifestError::UnknownModule(_)
         | ManifestError::ModuleAlreadyInstalled(_)
+        | ManifestError::AutomaticConnectorManaged(_)
+        | ManifestError::InvalidAutomaticConnector(_)
         | ManifestError::ModuleNotInstalled(_)
         | ManifestError::RequiredModule(_)
         | ManifestError::HasDependents { .. }
@@ -940,25 +941,12 @@ impl RootMutation {
             .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
         let tenant = ctx.data::<TenantContext>()?;
         let locale = effective_request_locale(ctx, tenant);
+        let command = input
+            .into_command(id)
+            .map_err(<FieldError as GraphQLError>::bad_user_input)?;
         user_mutation_runtime(ctx)?
             .port()
-            .update_user(
-                &user_mutation_context(ctx, auth, tenant, locale)?,
-                UpdateUserCommand {
-                    id,
-                    email: input.email,
-                    password: input.password,
-                    name: input.name,
-                    expected_role_id: None,
-                    role: input
-                        .role
-                        .map(|role| rustok_core::UserRole::from(role).to_string()),
-                    status: input
-                        .status
-                        .map(|status| rustok_core::UserStatus::from(status).to_string()),
-                    custom_fields: input.custom_fields,
-                },
-            )
+            .update_user(&user_mutation_context(ctx, auth, tenant, locale)?, command)
             .await
             .map(user_from_mutation_record)
             .map_err(map_user_mutation_error)
@@ -979,8 +967,7 @@ impl RootMutation {
                     email: None,
                     password: None,
                     name: None,
-                    expected_role_id: None,
-                    role: None,
+                    role_target: None,
                     status: Some(rustok_core::UserStatus::Inactive.to_string()),
                     custom_fields: None,
                 },

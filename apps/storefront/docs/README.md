@@ -50,7 +50,7 @@ route facade and perform only HTTP composition in the host.
 - Native Leptos `#[server]` functions are used as the preferred internal data-layer path in the SSR/hydrate runtime in parallel with GraphQL.
 - CSR/WASM for Leptos storefront packages is a compatibility/debug profile. If a package must run standalone, it must have a GraphQL/REST fallback and not require `/api/fn/*`.
 - Generic storefront routes live under the `/modules/{route_segment}` and `/{locale}/modules/{route_segment}` families.
-- The localized Forum topic route lives at `/{locale}/forum/t/{short_id}/{slug}` and delegates admission to `rustok-forum-storefront` before SSR.
+- The localized Forum topic route lives at `/{locale}/forum/t/{short_id}/{slug}` and delegates admission to `rustok-forum-storefront` before SSR. The host checks the canonical descriptor against the package's topic href builder (16 hexadecimal characters derived from the topic UUID), and preserves the encoded `reply` anchor on private no-store redirects without forwarding unrelated selectors.
 - The host selects the transport path by build/runtime profile: native `#[server]` for SSR/hydrate and GraphQL for headless/CSR.
 - Host routing contexts keep their native adapters separate: enabled-module resolution,
   canonical-route resolution and SEO page-context resolution live in their respective

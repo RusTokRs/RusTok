@@ -11,7 +11,7 @@ use rustok_product_ports::grpc::{
     proto::product_catalog_read_service_server::ProductCatalogReadServiceServer,
 };
 use sea_orm::{ConnectOptions, Database, DatabaseConnection, DbBackend, Statement};
-use sea_orm_migration::{MigrationTrait, SchemaManager};
+use sea_orm_migration::SchemaManager;
 use tokio::sync::oneshot;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{

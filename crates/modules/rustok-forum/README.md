@@ -60,6 +60,27 @@
   `ForumTopicMergeService` owner, derives tenant authority from the routed
   request, requires `forum_topics:manage`, and returns the immutable merge
   receipt instead of hydrating a topic response.
+- Historical merge aliases resolve through the terminal retained topic using the
+  recorded target locale as a preference, then the platform fallback and first
+  available locale. A later merge into a topic without that preferred translation
+  does not break the original URL. The immutable alias is not rewritten; the
+  existing storefront audience authorization still governs the terminal target.
+- Active localized topic routes reject a foreign historical claim on the same
+  tenant/locale short identity, even when the requested slug differs. An exact
+  historical alias must also bind its short identity to its source UUID.
+  Ambiguous or inconsistent ownership fails closed instead of silently routing
+  an old URL to another topic. Existing history is not rewritten.
+- Delete/restore and rename-back do not reserve a second incompatible alias
+  for the same topic and route key. A prior gone or self-rename alias remains
+  immutable; a restored or subsequently merged topic resolves through current
+  canonical identity, including historical gone routes. Different owners or
+  conflicting merge destinations remain conflicts.
+- Every successful delete captures a new immutable route-disclosure generation.
+  A restored topic cannot disclose its prior gone snapshot; only the latest
+  generation of a currently deleted topic may authorize a gone response.
+  Generation-local channel scope remains sealed. Migration 49 preserves
+  existing rows as generation one, requires stopped older writers, and rejects
+  a downgrade if more than one generation exists.
 - `mergeForumTopicResolvingSolution` composes the same owner transaction for two
   valid competing accepted solutions. The manager selects one exact accepted
   reply ID; the winning marker metadata is preserved, the losing author receives
@@ -180,6 +201,57 @@ cursor read models preserve the configured engagement settings. Vote summaries
 suppress internal votes only for Reactions mode or its specific missing capability;
 other settings capability failures remain typed errors. The topic cursor read
 model also retains the selected Taxonomy provider for inherited base visibility.
+The position-based reply cursor projection now requires parent-topic read authority
+and the exact current topic audience before selecting rows. It uses the configured
+Taxonomy and settings providers, filters non-public replies by author/moderation
+before lookahead, and rechecks parent admission and bounded reply identities before
+returning content or a cursor. Anonymous requests use the public storefront gate
+without a channel; denied pages are empty, and missing external audience facts
+never grant contextless owner access. Reply previews use the canonical RichText
+plain-text projection rather than raw stored JSON.
+The contextless topic cursor and unread cursor use the canonical topic moderation
+condition, exact parent/category/topic audience admission and admitted lookahead
+before deriving a continuation. They retain the existing default open/own-pending
+non-moderator selection while explicit statuses are exact. Anonymous requests
+require the tenant public settings capability and no-channel storefront visibility.
+The bounded admitted sequence (including lookahead) is revalidated after hydration;
+contextless reads cannot grant access using absent trust or membership facts.
+The category cursor applies inherited base and richer audience constraints before
+its page/lookahead and rechecks admission and localized projections after hydration.
+The public exact-ID unread summary requires current topic admission for every unique
+ID, including deleted/missing denial; request-bound list owners use a sibling-only
+projection for their preselected IDs. The legacy storefront unread composition
+also selects through the complete audience list with local facts only.
+Request-bound topic lists bind hydrated list identities to exact persisted
+admissions and revalidate the selected page and visible lookahead after external
+facts resolve. Owner unread projections retain those request-local admissions
+through summary/materialization and recheck the selected unread lookahead;
+changed admission rejects the page with a generic retryable validation error,
+without another external facts request or a stale continuation.
+Storefront unread composition retains the same sibling-only admissions through
+aggregate hydration, including its legacy contextless route. Sparse unread scans
+retain the selected admissions across candidate batches and recheck both the
+returned sequence and the unread lookahead, rejecting duplicate selected IDs.
+Topic move, merge and reply-range move share category-before-topic counter
+scope acquisition before owner row locks. Moving a selected accepted solution
+removes its exact source relation before reply ownership changes, then restores
+the same reply, marking actor and timestamp on the target in one transaction.
+This avoids PostgreSQL's composite foreign-key cascade followed by a duplicate
+solution insert; SQLite follows the same explicit transfer path.
+Competing-solution merge reconciles the losing author's statistic only after
+the retained solution relation exists in its final location, but before source
+archival. This keeps the canonical counter guard correct when both accepted
+replies share an author, and preserves exactly-once receipt replay.
+Both merge and reply-range move append above the persisted destination
+`next_reply_position` watermark, not merely the highest occupied reply position.
+Previously vacated positions must not be reused because read-state high-water
+marks and cursors refer to allocated positions. Both paths reject an inconsistent
+watermark or an allocation that cannot reserve its successor before mutating replies.
+New merges check redirect capacity under the tenant merge lock before
+mutating owner rows: adding an edge must not extend any incoming source chain
+past the canonical reader's shared hop limit. A deep destination alone is not a
+reason to reject independent fan-in, and existing receipt replay is unchanged.
+Both SQL dialects fence reverse traversal at the reader's limit.
 Regressions are authored, not executed.
 
 See the canonical settings contract in
@@ -437,7 +509,11 @@ wrappers. Each one has an owner decision or a follow-up task in
   to Normal; it decides absence under the category-tree and topic subscription
   writer scopes, so a concurrent auto-subscribe is not missed and a merged-away
   source row is not recreated. SQLite takes its writer lock without inserting
-  a scope row for a missing topic. GraphQL category set/clear and topic
+  a scope row for a missing topic. Migration 50 admits only the exact
+  same-row Normal reset on an archived subscription; inserts, identity
+  changes and other archived preference mutations remain forbidden.
+  Explicit Normal survives topic restore and later automatic subscription.
+  GraphQL category set/clear and topic
   set, and REST category set/clear, pre-read their owner-authorized response
   before writing and overlay the resulting `isSubscribed` / `is_subscribed` flag.
 - Widget previews (`forum.topic_list`, `forum.topic_detail`, `forum.reply_stream`)
@@ -505,6 +581,9 @@ wrappers. Each one has an owner decision or a follow-up task in
   topic's `reply_count`, never a position inside posts that were not fetched. A failed page is
   named in the list that failed. Guarded by
   `scripts/verify/verify-forum-storefront-cursor-paging.mjs`.
+  Reply-list cursors are bounded to 512 raw bytes (including surrounding whitespace)
+  before Base64 decoding. The widget catalog and validation use the same owner bound;
+  valid existing cursor tokens retain their encoding.
 - Topic title and post body length limits are enforced on topic create, topic update (title or body
   supplied), topic translation upsert, reply create, and reply update (content supplied). Imports and exact
   translation apply are not limited. The check counts characters of the trimmed title and of the plain text of
@@ -597,6 +676,21 @@ wrappers. Each one has an owner decision or a follow-up task in
   topic-level preferences suppress every candidate in a category page. The continuation
   remains available until the raw category scan is exhausted; the SQLite regression is
   authored but has not been executed.
+- Subscription fanout rechecks current source placement and the selected delivery
+  preference after asynchronous recipient authorization, in one database
+  statement. A category-stage reply candidate cannot bypass a newly inserted
+  topic override, and a moved reply cannot use a stale parent subscription.
+  Raw cursor progress remains unchanged. This is a final Forum fanout check,
+  not a cross-owner delivery reservation.
+- Direct mention delivery honors the current recipient's explicit topic subscription, then
+  category subscription, then the Normal default. Muted or `notify_mentions = false`
+  suppresses description, audience and delivery eligibility; a disabled reply digest alone
+  does not suppress mentions. Historical relation provenance alone is not delivery
+  eligibility: the exact source locale must still exist and the recipient must
+  remain present throughout the later relation revisions. Removal settles the
+  old event without delivery; re-adding the recipient creates a new eligible
+  event rather than reviving the old one. Opening an existing notification
+  still depends on target access.
 - Reply notifications are delivered. `forum.topic.replied` is claimed by the host outbox
   intake decoder, described against the approved reply, and fanned out to topic-level
   watchers first and to the owning category's watchers second: an explicit topic-level row
@@ -997,3 +1091,5 @@ new reply identities, copy the current localized relation projection without
 notifications, and retain original quote targets and historical source revisions.
 Split and merge retain reply identities and their quote history. This is initial-schema work: no
 deployed project database exists, and no historical data backfill is performed.
+
+Final in-app candidate admission revalidates the exact Forum event and current recipient eligibility. Removed mentions and disabled effective subscriptions suppress queued candidates even if the target remains readable. Opening an existing inbox item is a separate access decision. Cross-owner atomicity after source admission is not claimed.

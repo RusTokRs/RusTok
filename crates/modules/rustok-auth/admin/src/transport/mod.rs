@@ -756,6 +756,38 @@ pub async fn create_user(
     }
 }
 
+const USER_ROLE_CHOICES_QUERY: &str = r#"
+query UserRoleChoices {
+    userRoleChoices { id slug displayName }
+}
+"#;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UserRoleChoicesResponse {
+    user_role_choices: Vec<crate::model::UserRoleChoice>,
+}
+
+pub async fn fetch_user_role_choices(
+    token: Option<String>,
+    tenant: Option<String>,
+) -> Result<Vec<crate::model::UserRoleChoice>, ApiError> {
+    match selected_transport_path() {
+        UiTransportPath::NativeServer => native_server_adapter::user_role_choices_native()
+            .await
+            .map_err(ApiError::from),
+        UiTransportPath::Graphql => request::<Value, UserRoleChoicesResponse>(
+            USER_ROLE_CHOICES_QUERY,
+            serde_json::json!({}),
+            token,
+            tenant,
+        )
+        .await
+        .map(|response| response.user_role_choices)
+        .map_err(|error| ApiError::Graphql(error.to_string())),
+    }
+}
+
 pub const UPDATE_USER_MUTATION: &str = r#"
 mutation UpdateUser($id: UUID!, $input: UpdateUserInput!) {
     updateUser(id: $id, input: $input) {

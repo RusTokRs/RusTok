@@ -159,7 +159,7 @@ pub(crate) async fn set_lookup_timeout<C: ConnectionTrait>(
     Ok(())
 }
 
-fn is_lookup_timeout(error: &DbErr) -> bool {
+pub(crate) fn is_lookup_timeout(error: &DbErr) -> bool {
     match error {
         DbErr::Custom(message) => message == LOOKUP_DEADLINE_ELAPSED,
         DbErr::Query(RuntimeErr::SqlxError(driver))

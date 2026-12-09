@@ -19,8 +19,11 @@ use crate::services::read_model::ForumReadModelService;
 use crate::services::read_tracking::{
     ForumTopicReadState, ForumTopicReadStateService, ForumVisibilityScopedReadStateService,
 };
-use crate::services::topic_audience_list::ForumTopicAudienceListService;
-use crate::services::topic_facade::TopicService;
+use crate::services::topic_audience_list::{
+    AdmittedTopicAudiencePage, ForumTopicAudienceListService, topic_list_changed,
+};
+use crate::services::topic_audience_visibility::ForumTopicAudienceViewer;
+use crate::services::topic_visibility::ForumTopicVisibilityScope;
 
 pub type ForumTopicUnreadSummary = TopicUnreadSummaryReadModel;
 
@@ -132,8 +135,12 @@ impl ForumStorefrontReadStateService {
                 )
                 .await;
         }
-        let page = service
-            .list_authenticated_storefront_visible_with_audience_context(
+        let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context.clone())?;
+        let scope = ForumTopicVisibilityScope::storefront_for_viewer(
+            context.channel.as_deref(), viewer.is_authenticated(),
+        )?;
+        let AdmittedTopicAudiencePage { page, admissions } = service
+            .list_authenticated_storefront_admitted(
                 tenant_id,
                 security.clone(),
                 context,
@@ -141,8 +148,10 @@ impl ForumStorefrontReadStateService {
                 fallback_locale,
             )
             .await?;
-        self.enrich_topics_with_unread(tenant_id, security, page.items, page.next_cursor)
-            .await
+        let enriched = self.enrich_topics_with_unread(tenant_id, security, page.items, page.next_cursor)
+            .await?;
+        service.recheck_admissions(tenant_id, &viewer, Some(&scope), &admissions).await?;
+        Ok(enriched)
     }
 
     async fn list_unread_topics(
@@ -156,14 +165,19 @@ impl ForumStorefrontReadStateService {
     ) -> ForumResult<ForumStorefrontUnreadTopicPage> {
         let requested = filter.per_page as usize;
         let mut items = Vec::with_capacity(requested);
+        let mut selected_admissions = Vec::with_capacity(requested + 1);
+        let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context.clone())?;
+        let scope = ForumTopicVisibilityScope::storefront_for_viewer(
+            context.channel.as_deref(), viewer.is_authenticated(),
+        )?;
         // Start with just enough visible candidates for a dense unread page;
         // widen subsequent batches for sparse unread streams. An audience page
         // can contain no unread topics, so keep scanning instead of returning a
         // false empty state or a cursor from a read topic.
         filter.per_page = filter.per_page.saturating_add(1).min(MAX_FORUM_READ_LIMIT);
         loop {
-            let page = service
-                .list_authenticated_storefront_visible_with_audience_context(
+            let AdmittedTopicAudiencePage { page, admissions } = service
+                .list_authenticated_storefront_admitted(
                     tenant_id,
                     security.clone(),
                     context.clone(),
@@ -175,7 +189,17 @@ impl ForumStorefrontReadStateService {
             let enriched = self
                 .enrich_topics_with_unread(tenant_id, security.clone(), page.items, None)
                 .await?;
-            for item in enriched.items.into_iter().filter(|item| item.is_unread) {
+            for (item, admission) in enriched.items.into_iter().zip(admissions) {
+                if !admission.matches_list_item(&item.topic) {
+                    return Err(topic_list_changed());
+                }
+                if !item.is_unread {
+                    continue;
+                }
+                if items.iter().any(|selected: &ForumStorefrontUnreadTopic| selected.topic.id == item.topic.id) {
+                    return Err(topic_list_changed());
+                }
+                selected_admissions.push(admission);
                 if items.len() == requested {
                     // The lookahead is unread and authorized; the exposed cursor
                     // belongs to the last *returned* unread topic, never a read
@@ -190,6 +214,9 @@ impl ForumStorefrontReadStateService {
                                     .to_string(),
                             )
                         })?;
+                    service.recheck_admissions(
+                        tenant_id, &viewer, Some(&scope), &selected_admissions,
+                    ).await?;
                     return Ok(ForumStorefrontUnreadTopicPage {
                         items,
                         next_cursor: Some(next_cursor),
@@ -203,6 +230,9 @@ impl ForumStorefrontReadStateService {
                     filter.per_page = MAX_FORUM_READ_LIMIT;
                 }
                 None => {
+                    service.recheck_admissions(
+                        tenant_id, &viewer, Some(&scope), &selected_admissions,
+                    ).await?;
                     return Ok(ForumStorefrontUnreadTopicPage {
                         items,
                         next_cursor: None,
@@ -228,10 +258,13 @@ impl ForumStorefrontReadStateService {
                 "Forum storefront unread page size must be between 1 and {MAX_FORUM_READ_LIMIT}"
             )));
         }
-        let page = TopicService::new(self.db.clone(), self.event_bus.clone())
+        let viewer = ForumTopicAudienceViewer::for_owner_command(security.clone(), None)?;
+        let scope = ForumTopicVisibilityScope::storefront_for_viewer(channel_slug, viewer.is_authenticated())?;
+        let service = ForumTopicAudienceListService::new(self.db.clone(), self.event_bus.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .with_settings_providers(self.settings.clone())
-            .list_storefront_visible_with_locale_fallback(
+            .with_settings_providers(self.settings.clone());
+        let AdmittedTopicAudiencePage { page, admissions } = service
+            .list_contextless_storefront_admitted(
                 tenant_id,
                 security.clone(),
                 filter,
@@ -239,8 +272,10 @@ impl ForumStorefrontReadStateService {
                 channel_slug,
             )
             .await?;
-        self.enrich_topics_with_unread(tenant_id, security, page.items, page.next_cursor)
-            .await
+        let enriched = self.enrich_topics_with_unread(tenant_id, security, page.items, page.next_cursor)
+            .await?;
+        service.recheck_admissions(tenant_id, &viewer, Some(&scope), &admissions).await?;
+        Ok(enriched)
     }
 
     async fn enrich_topics_with_unread(
@@ -252,7 +287,7 @@ impl ForumStorefrontReadStateService {
     ) -> ForumResult<ForumStorefrontUnreadTopicPage> {
         let summaries = ForumReadModelService::new(self.db.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
-            .summarize_topic_ids(
+            .summarize_admitted_topic_ids(
                 tenant_id,
                 security,
                 topics.iter().map(|topic| topic.id).collect(),

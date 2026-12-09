@@ -11,3 +11,5 @@ Next.js storefront package for RusToK community forum discussions, topic feeds, 
 - **Rich Text Composer & Quotes:** Multi-target rich text authoring (`Composer`) with quote tooltips (`QuoteTooltip`) that verify the ID delivered atomically with the rendered document against its exact published snapshot before creating a pinned relation; stale, inaccessible, missing or unsafe revision IDs safely fall back to a text-only quote. No latest-revision lookup is performed during selection quoting.
 - **Member Identity:** Hover member profiles and author badges (`AuthorBadge`, `MemberCardProvider`).
 
+
+The localized topic route accepts exactly two owner route segments or the existing single-UUID compatibility path. A missing, hidden or gone owner decision is terminal and does not fall back to an ID read. Canonical path normalization and authorized redirects preserve the reply anchor; extra path segments are rejected.

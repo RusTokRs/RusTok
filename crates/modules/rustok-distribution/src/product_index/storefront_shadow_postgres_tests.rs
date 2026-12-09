@@ -3,11 +3,10 @@ use std::{env, error::Error, sync::Arc, time::Duration};
 use rustok_api::{PortActor, PortContext};
 use rustok_core::{MigrationSource, ModuleRegistry};
 use rustok_index::{
-    EntityKey, EntityName, FieldName, FieldPath, IndexModule, IndexQueryPort,
-    IndexSourceLoadRequest, IndexValue, LocaleKey, LocalizedProjectionFallback, ModuleName,
-    MutationApplyOutcome, MutationDelivery, PostgresMutationStore, PostgresSchemaRegistrationStore,
-    SchemaRef, SchemaVersion, SharedIndexQueryRuntime, SharedIndexSchemaRegistry,
-    SharedIndexSourceRegistry, materialize_index_source_registry,
+    EntityKey, EntityName, FieldName, FieldPath, IndexModule, IndexSourceLoadRequest, IndexValue,
+    LocaleKey, ModuleName, MutationApplyOutcome, MutationDelivery, PostgresMutationStore,
+    PostgresSchemaRegistrationStore, SchemaRef, SchemaVersion, SharedIndexQueryRuntime,
+    SharedIndexSchemaRegistry, SharedIndexSourceRegistry, materialize_index_source_registry,
     materialize_postgres_index_query_runtime, materialize_postgres_index_sources,
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
@@ -249,6 +248,51 @@ VALUES ('{alt}', '{image}', 'en', 'Card photo');
         .await?;
     let runtime = index_runtime(database).await?;
     materialize_products(&runtime).await?;
+    // Compare the same priced cards through a real Product gRPC boundary. The owner
+    // has the existing native Pricing adapter; the Index consumer has no schema port.
+    use rustok_product_ports::grpc::{
+        GrpcProductCatalogReadProvider, ProductCatalogGrpcBearerInterceptor,
+        ProductCatalogGrpcService,
+        proto::product_catalog_read_service_server::ProductCatalogReadServiceServer,
+    };
+    use tokio_stream::wrappers::TcpListenerStream;
+    use tonic::transport::{Endpoint, Server};
+
+    let catalog = Arc::new(
+        rustok_product::CatalogService::new(database.owner.clone(), events.clone())
+            .with_pricing_port(pricing.clone()),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let address = listener.local_addr()?;
+    let token = "m7-priced-storefront-fixture";
+    let service = ProductCatalogReadServiceServer::with_interceptor(
+        ProductCatalogGrpcService::new(catalog.clone()).with_storefront_tag_read_port(catalog),
+        ProductCatalogGrpcBearerInterceptor::from_bearer_token(
+            token,
+            PortActor::service("m7-evidence"),
+        )?,
+    );
+    let (stop, shutdown) = tokio::sync::oneshot::channel::<()>();
+    let server = tokio::spawn(async move {
+        Server::builder()
+            .add_service(service)
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
+                let _ = shutdown.await;
+            })
+            .await
+    });
+    let remote = Arc::new(
+        GrpcProductCatalogReadProvider::connect(Endpoint::from_shared(format!(
+            "http://{address}"
+        ))?)
+        .await?
+        .with_bearer_token(token)?,
+    );
+    let external = ProductStorefrontIndexShadowExecutor::new(
+        ProductCatalogReadRuntime::external(remote.clone()).with_storefront_tag_read_port(remote),
+        runtime.query.clone(),
+    );
+
     let owner = ProductCatalogReadRuntime::in_process_with_collaborators(
         database.owner.clone(),
         events,
@@ -291,7 +335,39 @@ VALUES ('{alt}', '{image}', 'en', 'Card photo');
             details[0].price_from,
             execution.authoritative.items[0].price_from
         );
+        let external_page = external
+            .execute(
+                port_context(),
+                "en".into(),
+                Some("online".into()),
+                Some(CHANNEL_ID),
+                storefront_query(None, StorefrontProductSortDirection::Asc, 1, 1)?
+                    .with_currency_code(Some(currency.into()))?,
+            )
+            .await?;
+        assert_eq!(external_page.card_parity, Some(Ok(())));
+        let external_details = external_page
+            .card_details
+            .ok_or("missing gRPC priced card details")??;
+        assert_eq!(&external_details, details);
     }
+    let mut filtered = storefront_query(None, StorefrontProductSortDirection::Asc, 1, 1)?;
+    filtered.category_id = Some(Uuid::from_u128(0x5923));
+    let blocked = external
+        .execute_projected(
+            port_context(),
+            "en".into(),
+            Some("online".into()),
+            Some(CHANNEL_ID),
+            filtered,
+        )
+        .await;
+    assert!(matches!(
+        blocked,
+        Err(super::storefront_shadow_executor::ProductStorefrontIndexShadowProjectionError::SchemaReadPortUnavailable)
+    ));
+    let _ = stop.send(());
+    server.await??;
 
     verify_product_card_sql_deadlines(database, &owner, executor).await?;
 
@@ -1329,14 +1405,13 @@ INSERT INTO product_tags (product_id, term_id, tenant_id) VALUES ('{PRODUCT_A}',
     assert_eq!(projected_string(index_b, "title")?, Some("NeedleXFR"));
     assert_eq!(projected_string(index_b, "handle")?, Some("fallback-b"));
 
-    // C only has translations outside the preferred pair. Index and Product use the
-    // same canonical lexical choice even though the later locale was seeded first.
+    // C has two other translations, but its card must use the site default.
     let owner_c = owner_item(&execution.authoritative, PRODUCT_C)?;
     let index_c = index_item(projected, PRODUCT_C)?;
-    assert_eq!(owner_c.title, "NeedleZZ");
-    assert_eq!(owner_c.handle, "third-c");
-    assert_eq!(projected_string(index_c, "title")?, Some("NeedleZZ"));
-    assert_eq!(projected_string(index_c, "handle")?, Some("third-c"));
+    assert_eq!(owner_c.title, "Default C");
+    assert_eq!(owner_c.handle, "default-c");
+    assert_eq!(projected_string(index_c, "title")?, Some("Default C"));
+    assert_eq!(projected_string(index_c, "handle")?, Some("default-c"));
     let public = execution
         .public_projected
         .as_ref()
@@ -1458,35 +1533,22 @@ INSERT INTO product_tags (product_id, term_id, tenant_id) VALUES ('{PRODUCT_A}',
         Some("Primary image"),
     );
 
-    // The neutral default still does not expose the canonical anchor for localized fields.
-    let neutral = super::build_product_storefront_index_shadow_query(
-        TENANT_ID,
-        "fi",
-        "en",
-        Some(CHANNEL_ID),
-        &storefront_query(None, StorefrontProductSortDirection::Desc, 1, 12)?,
-        None,
-        Vec::new(),
-    )?
-    .with_localized_projection_fallback(LocalizedProjectionFallback::Null);
-    let neutral_page = runtime.query.execute_localized_query(neutral).await?;
-    assert_eq!(
-        projected_string(index_item(&neutral_page, PRODUCT_C)?, "title")?,
-        None
-    );
-
-    // Keep the old Index row for 'de' to model delayed delete delivery. Its owner
-    // translation no longer exists, so the first still-admitted 'sv' row must win.
+    // Retain the old indexed default row when the owner deletes it. Neither the stale
+    // default nor the current unrelated locales may populate the public card.
     let deleted = database.owner.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "DELETE FROM product_translations WHERE tenant_id = $1 AND product_id = $2 AND locale = 'de'",
+        "DELETE FROM product_translations WHERE tenant_id = $1 AND product_id = $2 AND locale = 'en'",
         vec![TENANT_ID.into(), PRODUCT_C.into()],
     )).await?;
     assert_eq!(deleted.rows_affected(), 1);
     embedded_relation_resolver(database.owner.clone())
         .reconcile_product(TENANT_ID, PRODUCT_C)
         .await?;
-    materialize_product_keys(&runtime, vec![product_key(PRODUCT_C, "sv")?]).await?;
+    materialize_product_keys(
+        &runtime,
+        vec![product_key(PRODUCT_C, "sv")?, product_key(PRODUCT_C, "de")?],
+    )
+    .await?;
     let after_removal = executor
         .execute(
             port_context(),
@@ -1501,17 +1563,28 @@ INSERT INTO product_tags (product_id, term_id, tenant_id) VALUES ('{PRODUCT_A}',
             .comparison
             .is_some_and(|result| result.is_match())
     );
-    let remaining = index_item(public_for_execution(&after_removal)?, PRODUCT_C)?;
+    let raw = after_removal
+        .projected
+        .as_ref()
+        .map_err(|error| error.to_string())?;
+    let remaining = index_item(raw, PRODUCT_C)?;
+    assert_eq!(projected_string(remaining, "title")?, None);
+    assert_eq!(projected_string(remaining, "handle")?, None);
     let expected = owner_item(&after_removal.authoritative, PRODUCT_C)?;
-    assert_eq!(expected.title, "Later C");
+    assert_eq!(expected.title, "Untitled product");
+    assert!(expected.handle.is_empty());
+    assert!(matches!(
+        after_removal.public_projected,
+        Some(Err(super::storefront_projection::ProductStorefrontIndexPublicProjectionError::TranslationNotCovered {
+            entity_id: PRODUCT_C,
+            field: "title",
+        }))
+    ));
     assert_eq!(
-        projected_string(remaining, "title")?,
-        Some(expected.title.as_str())
+        after_removal.card_parity,
+        Some(Err(super::storefront_projection::ProductStorefrontIndexCardDifference::PublicProjectionUnavailable))
     );
-    assert_eq!(
-        projected_string(remaining, "handle")?,
-        Some(expected.handle.as_str())
-    );
+    assert!(after_removal.card_details.is_none());
 
     // A candidate selected earlier must not receive details after losing this channel.
     database
@@ -1728,6 +1801,7 @@ async fn materialize_products(runtime: &EvidenceRuntime) -> TestResult<()> {
             product_key(PRODUCT_B, "en")?,
             product_key(PRODUCT_C, "sv")?,
             product_key(PRODUCT_C, "de")?,
+            product_key(PRODUCT_C, "en")?,
         ],
     )
     .await
@@ -1907,7 +1981,8 @@ INSERT INTO product_translations (id, product_id, tenant_id, locale, title, hand
     ('00000000-0000-0000-0000-000000005403', '{PRODUCT_A}', '{TENANT_ID}', 'fr', 'Needle_FR 50% ! \ Ångström', 'needle-a-fr'),
     ('00000000-0000-0000-0000-000000005404', '{PRODUCT_B}', '{TENANT_ID}', 'en', 'NeedleXFR', 'fallback-b'),
     ('00000000-0000-0000-0000-000000005406', '{PRODUCT_C}', '{TENANT_ID}', 'sv', 'Later C', 'later-c'),
-    ('00000000-0000-0000-0000-000000005405', '{PRODUCT_C}', '{TENANT_ID}', 'de', 'NeedleZZ', 'third-c');
+    ('00000000-0000-0000-0000-000000005405', '{PRODUCT_C}', '{TENANT_ID}', 'de', 'NeedleZZ', 'third-c'),
+    ('00000000-0000-0000-0000-000000005409', '{PRODUCT_C}', '{TENANT_ID}', 'en', 'Default C', 'default-c');
 "#
     ))
     .await?;

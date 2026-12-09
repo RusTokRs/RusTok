@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use crate::error::{Error, Result};
 use crate::graphql::auth_rate_limit::auth_graphql_rate_limiter_from_context;
@@ -16,6 +16,9 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 use crate::services::static_module_registry::static_module_registry_reader_from_context;
 use rustok_core::ModuleRuntimeExtensions;
 
+#[derive(Clone, Default)]
+struct GraphqlSchemaCompositionLock(Arc<Mutex<()>>);
+
 /// Compose the GraphQL schema from already-published host services.
 ///
 /// This function deliberately does not create providers, initialize caches,
@@ -26,10 +29,34 @@ pub fn init_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>>
             "Runtime host mode does not serve GraphQL".to_string(),
         ));
     }
+    compose_schema_once(ctx, || compose_graphql_schema(ctx))
+}
+
+fn compose_schema_once(
+    ctx: &ServerRuntimeContext,
+    compose: impl FnOnce() -> Result<Arc<AppSchema>>,
+) -> Result<Arc<AppSchema>> {
     if let Some(shared) = ctx.shared_get::<SharedGraphqlSchema>() {
-        return Ok(shared.0.clone());
+        return Ok(shared.0);
     }
 
+    // Composition reads other shared services. Never execute it while
+    // holding the typed registry's internal write lock.
+    let lock = ctx.shared_get_or_insert_with(GraphqlSchemaCompositionLock::default);
+    let _guard = lock
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(shared) = ctx.shared_get::<SharedGraphqlSchema>() {
+        return Ok(shared.0);
+    }
+
+    let schema = compose()?;
+    ctx.shared_insert(SharedGraphqlSchema(schema.clone()));
+    Ok(schema)
+}
+
+fn compose_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>> {
     tracing::debug!("Initializing GraphQL schema from the published host runtime");
 
     let registry = ctx.shared_get::<rustok_core::ModuleRegistry>().ok_or_else(|| {
@@ -123,9 +150,58 @@ pub fn init_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>>
     }));
 
     tracing::debug!("GraphQL schema composition initialized successfully");
-    ctx.shared_insert(SharedGraphqlSchema(schema.clone()));
-
     Ok(schema)
+}
+
+#[cfg(test)]
+mod composition_tests {
+    use super::*;
+    use std::sync::{Barrier, atomic::{AtomicUsize, Ordering}};
+
+    fn test_schema() -> Arc<AppSchema> {
+        use crate::graphql::schema::{Mutation, Query, Subscription};
+        Arc::new(AppSchema::build(
+            Query::default(),
+            Mutation::default(),
+            Subscription::default(),
+        ).finish())
+    }
+
+    #[test]
+    fn concurrent_schema_composition_publishes_one_identity() {
+        let ctx = ServerRuntimeContext::new(Default::default(), Default::default());
+        let barrier = Barrier::new(8);
+        let attempts = AtomicUsize::new(0);
+        let schemas = std::thread::scope(|scope| {
+            let callers: Vec<_> = (0..8)
+                .map(|_| {
+                    let ctx = &ctx;
+                    let barrier = &barrier;
+                    let attempts = &attempts;
+                    scope.spawn(move || {
+                        barrier.wait();
+                        compose_schema_once(ctx, || {
+                            attempts.fetch_add(1, Ordering::SeqCst);
+                            Ok(test_schema())
+                        }).unwrap()
+                    })
+                })
+                .collect();
+            callers.into_iter().map(|caller| caller.join().unwrap()).collect::<Vec<_>>()
+        });
+        let published = ctx.shared_get::<SharedGraphqlSchema>().unwrap();
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert!(schemas.iter().all(|schema| Arc::ptr_eq(schema, &published.0)));
+    }
+
+    #[test]
+    fn failed_schema_composition_does_not_publish_a_schema() {
+        let ctx = ServerRuntimeContext::new(Default::default(), Default::default());
+        assert!(compose_schema_once(&ctx, || Err(Error::Message("test failure".into()))).is_err());
+        assert!(!ctx.shared_contains::<SharedGraphqlSchema>());
+        let schema = compose_schema_once(&ctx, || Ok(test_schema())).unwrap();
+        assert!(Arc::ptr_eq(&schema, &ctx.shared_get::<SharedGraphqlSchema>().unwrap().0));
+    }
 }
 
 #[cfg(feature = "mod-media")]

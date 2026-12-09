@@ -167,50 +167,159 @@ requireText(service, "ChannelError::Conflict(format!(", "owner returns a typed c
 const defaultPromotionPattern =
   /map_unique_violation\(\s*error,\s*"promote the tenant default channel",?\s*\)/;
 const defaultPromotion = functionBody(service, "async fn replace_default_channel(");
-const oldestPromotion = functionBody(service, "async fn promote_oldest_active_channel(");
+const lockedPromotion = functionBody(service, "async fn promote_locked_channel(");
+const oldestSuccessor = functionBody(service, "async fn lock_oldest_active_successor(");
+const activation = functionBody(service, "pub async fn set_channel_active(");
+const creation = functionBody(service, "pub async fn create_channel_with_name_locale(");
+const missingDefault = functionBody(service, "async fn claim_missing_default_after_write(");
+for (const [operation, body, firstWrite] of [
+  ["creation", creation, "model.insert(&txn)"],
+  ["reactivation", activation, "active.update(&txn).await?"],
+]) {
+  requireOrder(
+    body, firstWrite, "Self::claim_missing_default_after_write(&txn,",
+    `${operation} checks for a default only after the transactional write`,
+  );
+  requireOrder(
+    body, "Self::claim_missing_default_after_write(&txn,", "self.publish_index_refresh(&txn,",
+    `${operation} publishes the final default state`,
+  );
+}
+requireText(creation, "is_default: Set(false)", "creation must not claim the default before writing");
+requireOrder(
+  missingDefault, ".one(txn)", "promoted.is_default = Set(true)",
+  "a missing default is claimed only after checking in the same transaction",
+);
+
 for (const [name, body] of [
-  ["replace_default_channel", defaultPromotion],
-  ["promote_oldest_active_channel", oldestPromotion],
+  ["promote_locked_channel", lockedPromotion],
+  ["claim_missing_default_after_write", missingDefault],
 ]) {
   requirePattern(body, defaultPromotionPattern, `default promotion must map conflicts in ${name}`);
 }
-for (const name of ["set_channel_active", "delete_channel"]) {
+requireText(oldestSuccessor, ".order_by_asc(channel::Column::CreatedAt)", "oldest active channel is selected");
+requireText(oldestSuccessor, ".filter(channel::Column::Id.ne(previous_id))", "outgoing default cannot be promoted");
+requireText(oldestSuccessor, "Self::lock_channel_selection(txn, selection)", "the successor row is locked before demotion");
+for (const [name, firstWrite] of [
+  ["set_channel_active", "active.update(&txn)"],
+  ["delete_channel", "channel::Entity::delete_many()"],
+]) {
   const body = functionBody(service, `pub async fn ${name}(`);
-  requireText(
-    body,
-    "self.promote_oldest_active_channel(&txn, tenant_id,",
-    `${name} must promote the oldest active channel in the same transaction`,
-  );
+  requireOrder(body, "self.begin_lifecycle_tx(tenant_id)", "Self::load_channel_for_write", `${name} locks the tenant before channel rows`);
+  requireOrder(body, "Self::lock_oldest_active_successor(&txn,", firstWrite, `${name} locks the successor before writes`);
+  requireOrder(body, firstWrite, "self.promote_locked_channel(&txn, successor,", `${name} must promote the successor after the old default is retired`);
 }
+const bootstrap = functionBody(service, "pub async fn ensure_initial_default_channel(");
+for (const [name, body, lock, firstAction] of [
+  ["bootstrap", bootstrap, "self.begin_lifecycle_tx(tenant_id)", ".execute_raw("],
+  ["creation", creation, "self.begin_lifecycle_tx(input.tenant_id)", "model.insert(&txn)"],
+  ["manual promotion", defaultPromotion, "self.begin_lifecycle_tx(tenant_id)", "Self::load_channel_for_write"],
+]) {
+  requireOrder(body, lock, firstAction, `${name} follows the tenant lifecycle lock order`);
+}
+const lifecycleTransaction = functionBody(service, "async fn begin_lifecycle_tx(");
+requireText(lifecycleTransaction, "pg_advisory_xact_lock", "PostgreSQL lifecycle updates are serialized until commit");
+requireText(lifecycleTransaction, "rustok:channel:lifecycle:", "lifecycle lock is namespaced and tenant-scoped");
 const policySites =
   service.match(
     /map_unique_violation\(\s*error,\s*"activate the tenant resolution policy set",?\s*\)/g,
   )?.length ?? 0;
 if (policySites < 1) problems.push("policy-set activation must map conflicts");
 
-const defaultClearBeforeSet =
-  "replace_default_channel clears the previous default before setting the new one";
-for (const clearWrite of ["clear.exec_with_returning(&txn).await?", "clear.exec(&txn).await?"]) {
-  requireOrder(defaultPromotion, clearWrite, "active.is_default = Set(true);", defaultClearBeforeSet);
-}
 requireOrder(
-  defaultPromotion.replace(/\s+/g, " "),
-  "active.is_default = Set(true);",
-  ".update(&txn)",
-  "replace_default_channel persists the new default in the same transaction",
+  defaultPromotion,
+  "Self::lock_channel_selection(&txn, previous)",
+  "demoted.update(&txn)",
+  "manual default replacement locks the old row before writing",
+);
+requireOrder(
+  defaultPromotion,
+  "demoted.update(&txn)",
+  "self.promote_locked_channel(&txn, target, now)",
+  "manual default replacement demotes the old default before promoting the new one",
 );
 
-const policyPromotion = functionBody(service, "async fn replace_active_policy_set_in_tx(");
-requireOrder(
-  policyPromotion,
-  "Expr::value(false)",
-  "Expr::value(true)",
-  "replace_active_policy_set_in_tx deactivates the previous set before activating the new one",
-);
+const policyPromotion = functionBody(service, "pub async fn set_active_resolution_policy_set(");
+const createPolicy = functionBody(service, "pub async fn create_resolution_policy_set_with_name_locale(");
+requireText(policyPromotion, "self.begin_lifecycle_tx(tenant_id)", "policy-set switches share tenant lifecycle admission");
+requireText(createPolicy, "self.begin_lifecycle_tx(input.tenant_id)", "policy-set creation shares tenant lifecycle admission");
+requireOrder(policyPromotion, "Self::load_policy_for_write", "Self::demote_active_policy_set", "policy-set activation locks its target before touching the old set");
+requireOrder(policyPromotion, "Self::lock_active_policy_set", "Self::demote_active_policy_set", "policy-set activation locks the old set before writing");
+requireOrder(policyPromotion, "Self::demote_active_policy_set", "active.is_active = Set(true)", "policy-set activation demotes the previous set before activating the target");
+requireOrder(policyPromotion, "self.project_policy_set(&txn, target)", "txn.commit()", "activation reports the state it committed");
+requireOrder(createPolicy, "Self::lock_active_policy_set", "Self::demote_active_policy_set", "active policy-set creation locks the old set before writing");
+requireOrder(createPolicy, "Self::demote_active_policy_set", ".insert(&txn)", "an active policy set is inserted after prior demotion");
+for (const [command, journalWriter] of [
+  ["update_channel_with_name_edit", "set_channel_name"],
+  ["rename_resolution_policy_set_with_name_edit", "set_policy_name"],
+]) {
+  requireOrder(
+    functionBody(service, `pub async fn ${command}(`), "active.update(&txn)", journalWriter,
+    `${command} must acquire resolution generation before the translation clock`,
+  );
+}
+const translationTarget = read("crates/modules/rustok-channel/src/translation_target.rs");
+for (const [branch, writer] of [
+  ["if let Some(channel) = channel", "set_channel_name("],
+  ["if let Some(policy) = policy", "set_policy_name("],
+]) {
+  requireOrder(functionBody(translationTarget, branch), "active.update(&txn)", writer,
+    `Translation's ${writer} must follow the same lock order as admin`);
+}
 
 requireText(service, "clear_primary_target(&txn, channel_id, None, now)", "add_target demotes the previous primary");
 requireText(service, "clear_primary_target(&txn, channel_id, Some(target_id), now)", "update_target demotes the previous primary");
+requireText(lifecycleTransaction, "self.begin_write_tx()", "lifecycle admission uses the shared writer transaction");
+requireText(functionBody(service, "pub(crate) async fn begin_write_tx("), "SqliteTransactionMode::Immediate", "SQLite reserves the writer before transaction reads");
+const beginChannelChildWrite = functionBody(service, "async fn begin_channel_child_write(");
+requireOrder(
+  beginChannelChildWrite, "self.begin_lifecycle_tx(tenant_id)", "Self::load_channel_for_write",
+  "target writes share lifecycle admission and revalidate the parent under lock",
+);
+for (const [name, firstAction] of [
+  ["add_target", "clear_primary_target"],
+  ["update_target", "Self::load_target_for_write"],
+  ["delete_target", "Self::load_target_for_write"],
+]) {
+  requireOrder(
+    functionBody(service, `pub async fn ${name}(`), "self.begin_channel_child_write(channel_id)", firstAction,
+    `${name} admits the parent before touching targets`,
+  );
+}
+requireOrder(
+  functionBody(service, "pub async fn update_target("),
+  "Self::load_target_for_write", "clear_primary_target",
+  "promotion locks its candidate before demotion takes the resolution-generation row",
+);
 
+const beginRuleWrite = functionBody(service, "async fn begin_policy_rule_write(");
+requireOrder(
+  beginRuleWrite, "self.begin_lifecycle_tx(tenant_id)", ".one(&txn)",
+  "policy-rule writes recheck the set after taking the shared tenant lifecycle lock",
+);
+for (const [command, readOrWrite] of [
+  ["create_resolution_rule", ".one(&txn)"],
+  ["update_resolution_rule", "Self::load_rule_for_write"],
+  ["reorder_resolution_rules", "Self::lock_rule_selection"],
+  ["remove_resolution_rule", "Self::load_rule_for_write"],
+]) {
+  requireOrder(
+    functionBody(service, `pub async fn ${command}(`), "self.begin_policy_rule_write(policy_set_id)", readOrWrite,
+    `${command} admits the transaction before reading or writing rule state`,
+  );
+}
+const patchRule = functionBody(service, "pub async fn update_resolution_rule(");
+requireOrder(patchRule, "Self::load_rule_for_write", 'require_rule_field("priority"', "rule edits check the submitted before-value against the locked row");
+requireOrder(patchRule, 'apply_rule_text_edit("locale"', "active.update(&txn)", "predicate conflicts reject the whole write before updating the row");
+requireText(read("apps/server/src/controllers/channel.rs"), '"channel_policy_rule_field_stale"', "REST reports a distinct conflict for a stale field");
+requireText(read("crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs"), "update_resolution_rule_input(UpdateResolutionRuleRequest", "native admin shares REST rule edit normalization");
+const reorderRules = functionBody(service, "pub async fn reorder_resolution_rules(");
+requireOrder(reorderRules, "validate_rule_permutation(&input.expected_rule_ids, &input.rule_ids)", "self.begin_policy_rule_write(policy_set_id)", "reorder validates both submitted sequences");
+requireOrder(reorderRules, "Self::lock_rule_selection", ".eq(input.expected_rule_ids)", "reorder compares the observed order against the locked rules");
+requireOrder(reorderRules, "ChannelError::stale_rule_order()", "active.update(&txn)", "reorder rejects a stale read before modifying priorities");
+requireOrder(reorderRules, "response.push(", "txn.commit()", "reorder returns the permutation applied by its own transaction");
+requireText(read("apps/server/src/controllers/channel.rs"), "expected_rule_ids: input.expected_rule_ids", "REST forwards the observed rule order to the owner");
+requireText(read("crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs"), '.map(|rule_id| parse_uuid(rule_id, "expected_rule_id"))', "native admin parses the observed rule order before sending it to the owner");
 const removeRule = functionBody(service, "pub async fn remove_resolution_rule(");
 requireText(removeRule, "delete_many()", "remove_resolution_rule deletes by filter, not by model");
 requireText(removeRule, "Column::PolicySetId.eq(policy_set_id)", "remove_resolution_rule is policy-set scoped");
@@ -260,14 +369,26 @@ for (const [name, signature, readBack] of [
   ["bind_oauth_app", "pub async fn bind_oauth_app(", "Column::OauthAppId.eq(input.oauth_app_id))\n            .one(&txn)"],
 ]) {
   const body = functionBody(service, signature);
-  if (!body.includes("let txn = self.db.begin().await?;"))
-    problems.push(`${name} must run the upsert inside a transaction`);
+  requireOrder(body, "self.begin_channel_child_write(channel_id)", "exec_without_returning(&txn)",
+    `${name} rechecks its channel before the binding upsert`);
   if (!body.includes("exec_without_returning(&txn)"))
     problems.push(`${name} must upsert through the transaction`);
   if (!body.includes(readBack))
     problems.push(`${name} must read the row back from the same transaction`);
   if (!body.includes("txn.commit().await?;"))
     problems.push(`${name} must commit the transaction`);
+}
+
+const oauthBind = functionBody(service, "pub async fn bind_oauth_app(");
+const oauthAppLock = functionBody(service, "async fn lock_active_oauth_app(");
+requireOrder(oauthBind, "Self::lock_active_oauth_app", "exec_without_returning(&txn)",
+  "OAuth binding locks the admitted app before the binding upsert");
+requireText(oauthAppLock, "id = $1 AND tenant_id = $2 AND is_active = TRUE", "OAuth app admission is active and tenant-scoped");
+requireText(oauthAppLock, "FOR SHARE", "OAuth app admission blocks concurrent deactivation");
+for (const name of ["remove_module_binding", "revoke_oauth_app_binding"]) {
+  const body = functionBody(service, `pub async fn ${name}(`);
+  requireOrder(body, "self.begin_channel_child_write(channel_id)", "Self::lock_channel_child_selection", `${name} rechecks the channel and locks the response row`);
+  requireOrder(body, ".exec(&txn)", "txn.commit()", `${name} deletes through the transaction that observed the row`);
 }
 
 // ---------------------------------------------------------------------------
@@ -349,12 +470,14 @@ const lifecycleTest = read(
 for (const caseName of [
   "only_one_default_channel_per_tenant",
   "only_one_active_policy_set_per_tenant",
+  "rejected_active_policy_creation_preserves_the_active_set_and_retry_is_a_noop",
   "deactivating_the_default_promotes_the_oldest_active_channel",
   "deactivating_the_last_active_channel_clears_the_default",
   "deleting_the_default_promotes_the_oldest_active_channel",
   "a_web_host_can_only_be_claimed_once_per_tenant",
   "the_same_web_host_is_allowed_in_another_tenant",
   "adding_a_second_primary_target_demotes_the_previous_one",
+  "rejected_primary_target_update_keeps_the_old_primary_and_host",
   "channel_settings_must_be_a_json_object",
   "removing_a_resolution_rule_twice_answers_not_found",
 ]) {
@@ -377,6 +500,15 @@ requireText(
   "postgres suite must apply the real migrations",
 );
 requireText(postgresTest, "verify_up_invariants(", "postgres suite must assert the up() invariants");
+requireText(postgresTest, "verify_policy_activation_locks_before_generation(&db, false)", "postgres suite covers lock ordering during policy activation");
+requireText(postgresTest, "verify_policy_activation_locks_before_generation(&db, true)", "postgres suite covers lock ordering during active policy creation");
+requireText(postgresTest, "verify_policy_rename_takes_generation_before_translation_clock(&db)", "postgres suite covers the policy rename journal lock order");
+requireText(postgresTest, "verify_policy_rule_write_order(&db).await?", "postgres suite exercises concurrent rule patches and reorder racing a channel cascade");
+requireText(postgresTest, "verify_primary_target_write_order(&db).await?", "postgres suite exercises target promotion racing another edit");
+requireText(postgresTest, "verify_child_write_after_parent_delete(&db, false)", "postgres suite exercises target admission after a cascading delete");
+requireText(postgresTest, "verify_child_write_after_parent_delete(&db, true)", "postgres suite exercises module binding admission after a cascading delete");
+requireText(postgresTest, "verify_oauth_bind_rechecks_app_after_deactivation(&db)", "postgres suite exercises OAuth binding admission after app deactivation");
+requireText(service, "async fn oauth_binding_requires_an_active_app_of_the_same_tenant(", "SQLite owner test covers OAuth binding admission and role bounds");
 requireText(
   postgresTest,
   "channel_targets.tenant_id must be NOT NULL",

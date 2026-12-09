@@ -258,7 +258,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [ADR: Media and Search Extraction Boundaries](../DECISIONS/2026-07-16-media-search-extraction-boundaries.md) — proposed whole-module remote pilots; existing adapters do not establish complete isolated deployment, and search connectors remain inside `rustok-search`
 - [Channels](./architecture/channels.md)
 - [DataLoader](./architecture/dataloader.md)
-- [Event Flow Contract](./architecture/event-flow-contract.md) — Events publication, Outbox and Iggy profiles, and the current cutover status.
+- [Event Flow Contract](./architecture/event-flow-contract.md) — Canonical Events delivery boundary, alternative Outbox/Iggy backends, host composition and remaining build isolation.
 - [Event delivery operator guide](../apps/server/docs/event-transport.md) — admin settings, broker modes, restart and retention.
 - [Matryoshka / Composition Model](./architecture/matryoshka.md)
 - [Performance Baseline](./architecture/performance-baseline.md)

@@ -55,11 +55,11 @@ impl ForumTopicReadOperation {
     }
 }
 
-/// Validate the trusted transport envelope for an exact quote read, including
-/// anonymous requests. An absent HTTP context is supported for GraphQL, but a
-/// present context must not contradict authentication or carry half a channel
-/// identity. Channel enablement remains the Channel owner's separate check.
-pub fn validate_quote_read_context(
+/// Validate the trusted transport envelope before any route or quote decision,
+/// including anonymous requests. An absent HTTP context is supported for
+/// GraphQL, but a present context must not contradict authentication or carry
+/// half a channel identity. Channel enablement remains a separate owner check.
+pub fn validate_forum_read_context(
     tenant_id: Uuid,
     auth: Option<&AuthContext>,
     request: Option<&RequestContext>,
@@ -67,19 +67,29 @@ pub fn validate_quote_read_context(
     if tenant_id.is_nil()
         || auth.is_some_and(|auth| auth.tenant_id != tenant_id || auth.user_id.is_nil())
     {
-        return Err(ForumError::forbidden("Invalid Forum quote identity"));
+        return Err(ForumError::forbidden("Invalid Forum read identity"));
     }
     if let Some(request) = request {
         if request.tenant_id != tenant_id || request.user_id != auth.map(|auth| auth.user_id) {
-            return Err(ForumError::forbidden("Forum quote request context mismatch"));
+            return Err(ForumError::forbidden("Forum read request context mismatch"));
         }
         match (request.channel_id, request.channel_slug.as_deref()) {
             (None, None) => {}
             (Some(id), Some(slug)) if !id.is_nil() && !slug.trim().is_empty() => {}
-            _ => return Err(ForumError::forbidden("Invalid Forum quote channel context")),
+            _ => return Err(ForumError::forbidden("Invalid Forum read channel context")),
         }
     }
     Ok(())
+}
+
+/// The quote transport uses the same identity and channel envelope policy as
+/// storefront route reads, including the terminal gone decision.
+pub fn validate_quote_read_context(
+    tenant_id: Uuid,
+    auth: Option<&AuthContext>,
+    request: Option<&RequestContext>,
+) -> ForumResult<()> {
+    validate_forum_read_context(tenant_id, auth, request)
 }
 
 /// Build the exact read-only caller context used by richer topic audience reads.
@@ -211,6 +221,28 @@ mod tests {
         assert!(validate_quote_read_context(tenant, None, Some(&req)).is_err());
         let nil_auth = AuthContext { user_id: Uuid::nil(), ..auth.clone() };
         assert!(validate_quote_read_context(tenant, Some(&nil_auth), None).is_err());
+    }
+
+    #[test]
+    fn route_context_rejects_inconsistent_envelopes_even_without_audience_lookup() {
+        let tenant = Uuid::new_v4();
+        let user = Uuid::new_v4();
+        let auth = auth(tenant, user);
+        let mut req = request(tenant, user);
+
+        assert!(validate_forum_read_context(tenant, Some(&auth), Some(&req)).is_ok());
+        req.user_id = None;
+        assert!(validate_forum_read_context(tenant, Some(&auth), Some(&req)).is_err());
+        assert!(validate_forum_read_context(tenant, None, Some(&req)).is_ok());
+        req.channel_id = None;
+        assert!(validate_forum_read_context(tenant, None, Some(&req)).is_err());
+        req.channel_slug = None;
+        assert!(validate_forum_read_context(tenant, None, Some(&req)).is_ok());
+        req.tenant_id = Uuid::new_v4();
+        assert!(validate_forum_read_context(tenant, None, Some(&req)).is_err());
+        assert!(validate_forum_read_context(tenant, Some(&auth), None).is_ok());
+        assert!(validate_forum_read_context(tenant, None, None).is_ok());
+        assert!(validate_forum_read_context(Uuid::nil(), None, None).is_err());
     }
 
     #[test]

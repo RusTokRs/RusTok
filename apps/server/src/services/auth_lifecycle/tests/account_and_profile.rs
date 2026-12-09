@@ -421,7 +421,7 @@ async fn custom_role_creation_has_one_membership_transition_and_no_customer_role
     let user = AuthLifecycleService::create_user_with_custom_role_in_tx(
         &tx,
         tenant.id,
-        prepared,
+        prepared.clone(),
         &role.slug,
         Some(UserStatus::Active),
     )
@@ -434,6 +434,30 @@ async fn custom_role_creation_has_one_membership_transition_and_no_customer_role
         .unwrap();
     assert_eq!(memberships.len(), 1);
     assert_eq!(memberships[0].role_id, role.id);
+    prepared
+        .verify_creation_settlement(
+            &tx,
+            tenant.id,
+            user.id,
+            &UserStatus::Active,
+            &role.slug,
+            Some(role.id),
+        )
+        .await
+        .expect("settlement retains the expected role UUID");
+    assert!(
+        prepared
+            .verify_creation_settlement(
+                &tx,
+                tenant.id,
+                user.id,
+                &UserStatus::Active,
+                &role.slug,
+                Some(Uuid::new_v4()),
+            )
+            .await
+            .is_err()
+    );
     assert_eq!(
         rustok_rbac::read_user_membership_revision_on(&tx, tenant.id, user.id)
             .await

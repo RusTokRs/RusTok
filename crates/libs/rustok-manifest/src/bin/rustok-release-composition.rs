@@ -28,7 +28,13 @@ fn features(args: &[OsString]) -> Result<Vec<String>, Box<dyn Error>> {
     validate_modules_manifest(&manifest)?;
     let installed = |slug: &str| manifest.modules.contains_key(slug);
     if let Some(server_cargo) = server_cargo {
-        return server_features(&std::fs::read_to_string(server_cargo)?, installed);
+        return server_features_with_connectors(
+            &std::fs::read_to_string(server_cargo)?,
+            installed,
+            manifest.modules.iter().filter_map(|(slug, spec)| {
+                (spec.automatic_connector == Some(true)).then_some(slug.as_str())
+            }),
+        );
     }
 
     Ok(native_build::leptos_features(
@@ -38,19 +44,30 @@ fn features(args: &[OsString]) -> Result<Vec<String>, Box<dyn Error>> {
     ))
 }
 
+#[cfg(test)]
 fn server_features(
     content: &str,
     installed: impl Fn(&str) -> bool,
 ) -> Result<Vec<String>, Box<dyn Error>> {
+    server_features_with_connectors(content, installed, std::iter::empty())
+}
+
+fn server_features_with_connectors<'a>(
+    content: &str,
+    installed: impl Fn(&str) -> bool,
+    connectors: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<String>, Box<dyn Error>> {
     let graph = native_build::ServerFeatureGraph::from_cargo_toml(content)?;
-    let roots = graph.select(&installed)?;
+    let mut roots = graph.select(&installed)?;
+    native_build::append_connector_features(&mut roots, connectors);
     let effective = graph.effective_module_slugs(&roots)?;
     let unexpected = native_build::unexpected_module_features(&effective, installed);
     if !unexpected.is_empty() {
         return Err(format!(
             "Native release features include modules absent from composition: {}",
             unexpected.join(", ")
-        ).into());
+        )
+        .into());
     }
     Ok(roots)
 }
@@ -58,6 +75,119 @@ fn server_features(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shipped_blog_connector_follows_owner_membership_without_selecting_blog() {
+        let manifest =
+            rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml"))
+                .unwrap();
+        let server = include_str!("../../../../../apps/server/Cargo.toml");
+        let connectors = manifest
+            .modules
+            .iter()
+            .filter(|(_, module)| module.automatic_connector == Some(true))
+            .map(|(slug, module)| {
+                (
+                    slug.clone(),
+                    module
+                        .depends_on
+                        .clone()
+                        .expect("automatic connector owners"),
+                )
+            })
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let mut installed = manifest
+            .modules
+            .keys()
+            .cloned()
+            .collect::<std::collections::BTreeSet<_>>();
+        let slug = "ai_blog_connector";
+        assert!(installed.remove(slug));
+        let delta = rustok_manifest::connectors::reconcile(&connectors, &installed).unwrap();
+        assert_eq!(delta.add, [slug.to_owned()].into());
+        installed.extend(delta.add);
+        assert!(
+            server_features_with_connectors(server, |name| installed.contains(name), [slug])
+                .unwrap()
+                .iter()
+                .any(|name| name == "mod-ai_blog_connector")
+        );
+
+        for owner in ["ai", "blog"] {
+            let mut selected = installed.clone();
+            assert!(selected.remove(owner));
+            let delta = rustok_manifest::connectors::reconcile(&connectors, &selected).unwrap();
+            assert!(delta.remove.contains(slug));
+            assert!(delta.add.is_empty());
+            if owner == "blog" {
+                assert_eq!(delta.remove, [slug.to_owned()].into());
+                selected.retain(|name| !delta.remove.contains(name));
+                let roots = server_features_with_connectors(
+                    server,
+                    |name| selected.contains(name),
+                    connectors
+                        .keys()
+                        .filter(|name| selected.contains(*name))
+                        .map(String::as_str),
+                )
+                .unwrap();
+                let graph = native_build::ServerFeatureGraph::from_cargo_toml(server).unwrap();
+                let modules = graph.effective_module_slugs(&roots).unwrap();
+                assert!(modules.contains("ai"));
+                assert!(!modules.contains("blog"));
+                assert!(!modules.contains(slug));
+            }
+        }
+    }
+
+    #[test]
+    fn release_preserves_explicit_digital_key_membership_without_making_it_default() {
+        let manifest =
+            rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml"))
+                .unwrap();
+        let server = include_str!("../../../../../apps/server/Cargo.toml");
+        let connectors = manifest.modules.iter().filter_map(|(slug, module)| {
+            (module.automatic_connector == Some(true)).then_some(slug.as_str())
+        });
+        let slug = "digital_key";
+        assert!(manifest.modules.contains_key(slug));
+        let with_keys = server_features_with_connectors(
+            server,
+            |name| manifest.modules.contains_key(name),
+            connectors.clone(),
+        )
+        .unwrap();
+        assert!(with_keys.iter().any(|name| name == "mod-digital_key"));
+
+        let without_keys = server_features_with_connectors(
+            server,
+            |name| name != slug && manifest.modules.contains_key(name),
+            connectors,
+        )
+        .unwrap();
+        assert!(!without_keys.iter().any(|name| name == "mod-digital_key"));
+        assert!(!native_build::supports_native_membership_candidate(slug));
+    }
+
+    #[test]
+    fn release_selects_only_reviewed_connector_features() {
+        let cargo = r#"
+[features]
+default = ["mod-blog", "mod-forum", "mod-forms", "mod-tax"]
+mod-blog = []
+mod-forum = []
+mod-forms = []
+mod-tax = []
+mod-ai_media_connector = ["mod-media"]
+mod-media = []
+"#;
+        let installed = |slug: &str| matches!(slug, "ai_media_connector" | "media");
+        assert_eq!(
+            server_features_with_connectors(cargo, installed, ["ai_media_connector"]).unwrap(),
+            ["mod-ai_media_connector"]
+        );
+        assert!(server_features_with_connectors(cargo, |_| false, ["ai_media_connector"]).is_err());
+    }
 
     #[test]
     fn release_filters_only_uninstalled_managed_modules() {
@@ -102,8 +232,12 @@ mod-tax = []
                 "mod-tax"
             ]
         );
-        assert!(server_features(defaults, |slug| slug == "blog")
-            .unwrap_err().to_string().contains("taxonomy"));
+        assert!(
+            server_features(defaults, |slug| slug == "blog")
+                .unwrap_err()
+                .to_string()
+                .contains("taxonomy")
+        );
 
         let cart = r#"
 [features]
@@ -114,10 +248,16 @@ mod-forms = []
 mod-cart = ["mod-tax"]
 mod-tax = []
 "#;
-        assert!(server_features(cart, |slug| slug == "cart")
-            .unwrap_err().to_string().contains("tax"));
-        assert_eq!(server_features(cart, |slug| matches!(slug, "cart" | "tax")).unwrap(),
-            ["mod-tax", "mod-cart"]);
+        assert!(
+            server_features(cart, |slug| slug == "cart")
+                .unwrap_err()
+                .to_string()
+                .contains("tax")
+        );
+        assert_eq!(
+            server_features(cart, |slug| matches!(slug, "cart" | "tax")).unwrap(),
+            ["mod-tax", "mod-cart"]
+        );
         assert!(
             server_features(
                 r#"[features]

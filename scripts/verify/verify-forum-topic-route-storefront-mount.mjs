@@ -15,12 +15,12 @@ const paths = {
   model: "crates/modules/rustok-forum/storefront/src/model.rs",
   packageLib: "crates/modules/rustok-forum/storefront/src/lib.rs",
   transport: "crates/modules/rustok-forum/storefront/src/transport/mod.rs",
-  graphql: "crates/modules/rustok-forum/storefront/src/transport/topic_route_graphql_adapter.rs",
-  native: "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter_topic_route.rs",
+  graphql: "crates/modules/rustok-forum/storefront/src/transport/graphql_adapter.rs",
+  native: "crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs",
   host: "apps/storefront/src/forum_topic_route.rs",
   hostLib: "apps/storefront/src/lib.rs",
   contract: "crates/modules/rustok-forum/contracts/forum-topic-route-storefront-mount.json",
-  docs: "crates/modules/rustok-forum/docs/forum-24i-topic-route-storefront-mount.md",
+  docs: "crates/modules/rustok-forum/docs/README.md",
 };
 
 function read(relativePath) {
@@ -54,7 +54,7 @@ try {
 for (const marker of [
   "pub fn topic_href(topic_id: &str, locale: &str, slug: &str) -> Option<String>",
   "Uuid::parse_str(topic_id.trim())",
-  "FORUM_TOPIC_ROUTE_SHORT_ID_LEN: usize = 12",
+  "FORUM_TOPIC_ROUTE_SHORT_ID_LEN: usize = 16",
   "Some(format!(\"/{locale}/forum/t/{short_id}/{slug}\"))",
 ]) {
   requireText(source.core, marker, paths.core);
@@ -138,6 +138,8 @@ for (const marker of [
   "StatusCode::SERVICE_UNAVAILABLE",
   "StatusCode::NOT_FOUND",
   "private_permanent_redirect(location.as_str())",
+  "rustok_forum_storefront::core::topic_href(&canonical.topic_id, locale, slug)",
+  'forum_topic_redirect_location(location, query_params.get("reply"))',
   "query_params.insert(\"topic\".to_string(), topic_id)",
 ]) {
   requireText(source.host, marker, paths.host);
@@ -164,13 +166,10 @@ for (const marker of [
 }
 
 for (const marker of [
-  "private `308 Permanent Redirect`",
-  "private `410 Gone`",
-  "private `404`",
-  "private `503`",
-  "There is no automatic fallback",
-  "host still does not authorize `GONE`",
-  "No tests, verifiers, formatting, Cargo commands",
+  "FORUM-24I composes the canonical localized topic route",
+  "native/GraphQL selected-path parity",
+  "owner-authorized tombstones to private no-store `410 Gone`",
+  "`404` for missing or unauthorized history",
 ]) {
   requireText(source.docs, marker, paths.docs);
 }
@@ -178,6 +177,12 @@ for (const marker of [
 if (contract) {
   if (contract.task !== "FORUM-24I") {
     failures.push(`${paths.contract}: task must remain FORUM-24I`);
+  }
+  if (contract.topic_card_cutover?.short_identity_length !== 16) {
+    failures.push(`${paths.contract}: short identity must match the Forum route owner`);
+  }
+  if (contract.host_composition?.reply_anchor_preserved_on_redirect !== true) {
+    failures.push(`${paths.contract}: redirects must preserve reply anchors`);
   }
   if (contract.transport?.automatic_fallback !== false) {
     failures.push(`${paths.contract}: automatic fallback must remain disabled`);

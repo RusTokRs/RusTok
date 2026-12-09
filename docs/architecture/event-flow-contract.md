@@ -32,12 +32,32 @@ typed owner port for cross-owner reads and commands that need an immediate
 response. Publish a fact through Events when a named external consumer needs a
 durable asynchronous effect. [Owner-local operations ADR](../../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md)
 
+## Architecture boundary: Events first
+
+Events is the single required platform delivery capability. Domain publishers
+use the injected transactional Events writer; independent writers resolve it
+through `rustok-events-module`. Outbox and Iggy are alternative delivery
+backends behind Events, not parallel publication paths. The host composes,
+starts and drains the admitted route. Business consumers own their effects;
+`rustok-events` owns typed contracts, not delivery. Future backends such as
+RabbitMQ must integrate behind Events and satisfy its atomic publication,
+acknowledgement, retry/replay, readiness and cutover contracts. RabbitMQ is
+not currently implemented or selectable.
+
+Current server builds still compile both backends and assemble their workers
+in `event_transport_factory.rs`; mandatory Outbox installation and direct
+host dependencies remain open native composition work. One active route is
+not evidence of single-backend build isolation.
+See the [adapter implementation plan](../../crates/modules/rustok-events-module/docs/implementation-plan.md).
+
 ## Sources of truth
 
 - `rustok-events` owns typed envelopes, payload schemas and validation.
 - Events selects one delivery profile for the deployment. Domain modules own
   their business facts and publish through the shared transaction boundary.
 - Outbox owns `sys_events`, retry and local delivery state in its profile.
+  The tenant-scoped DLQ listing and audited replay command are also Outbox-owned;
+  the server calls them through Events and supplies live operator authority.
 - Iggy Connector owns broker selection and readiness. The Iggy profile owns
   its broker stream, offsets and the PostgreSQL handoff used before broker
   acceptance. Effect owners retain their durable completion evidence.
@@ -45,7 +65,9 @@ durable asynchronous effect. [Owner-local operations ADR](../../DECISIONS/2026-1
 ## Delivery profiles
 
 The [accepted architecture](../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md)
-defines two independent routes.
+defines two alternative routes behind Events. Only one is admitted for new
+publication; the historical Outbox-to-Iggy drain is not a third steady-state
+choice.
 
 ```mermaid
 flowchart LR
@@ -148,6 +170,9 @@ The Outbox relay's root `DomainEvent` path now uses the same explicit
 `EventHandler` registry as sealed local delivery. It waits for every matching
 module handler and returns handler, capacity, or listener-lifecycle failures to
 the Outbox relay instead of acknowledging the row after an in-memory broadcast.
+Events owns this local target. A root carried in `ContractEventEnvelope` follows
+the identical acknowledged path; it cannot escape into the best-effort memory
+transport just because its wire representation is sealed.
 An initialized empty registry is valid when no module handler matches a root
 event; an absent or inactive registry is not.
 
@@ -341,9 +366,11 @@ registered consumer for that type acknowledges the canonical event ID. The
 generic Outbox owner stores registrations and acknowledgements and never reads
 consumer-owned receipt tables.
 
-Notifications registers before retention starts and commits its Outbox
-acknowledgement in the same transaction as its accepted intake receipt or
-permanent rejection. Retryable intake failures leave the event unacknowledged.
+Notifications registers through the Events intake adapter before retention
+starts and commits its Outbox acknowledgement in the same transaction as its
+accepted intake receipt or permanent rejection. The injected Events SQL source
+owns `sys_events` selection and source locking; Notifications supplies its own
+terminal-ID exclusion subqueries and never reads the source table directly. Retryable intake failures leave the event unacknowledged.
 This protects an existing row through a prolonged consumer outage; it cannot
 reconstruct historical rows already pruned before the consumer was registered.
 See the [consumer-retention decision](../../DECISIONS/2026-11-18-outbox-consumer-retention-acknowledgements.md).

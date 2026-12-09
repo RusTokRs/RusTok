@@ -131,6 +131,10 @@ The [Module presets ADR](../../DECISIONS/2026-12-08-module-presets.md) retains o
 | `calendar` | `rustok-calendar` | — |
 | `tasks` | `rustok-tasks` | — |
 | `digital_key` | `rustok-digital-key` | — |
+| `ai_media_connector` | `rustok-ai-media-connector` | `ai`, `media` |
+| `ai_order_connector` | `rustok-ai-order-connector` | `ai`, `order` |
+| `ai_product_connector` | `rustok-ai-product-connector` | `ai`, `product` |
+| `ai_blog_connector` | `rustok-ai-blog-connector` | `ai`, `blog` |
 
 ### Capability Extensions
 

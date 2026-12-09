@@ -40,6 +40,7 @@ pub async fn fetch_blog(
     .await
 }
 
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
 pub async fn create_comment(
     request: BlogCommentCreateRequest,
 ) -> Result<BlogCommentDetail, ApiError> {

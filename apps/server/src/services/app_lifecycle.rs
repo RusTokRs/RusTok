@@ -867,7 +867,7 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
                     stop.stop().await;
                     drain_iggy_journal_publisher(ctx, worker).await;
                 }
-                return Err(error);
+                return Err(error.into());
             }
         }
     } else {
@@ -1211,6 +1211,27 @@ const INSTALLER_JOB_ABORT_JOIN_GRACE: Duration = Duration::from_secs(5);
 
 struct InstallerJobTaskRegistry {
     state: Mutex<InstallerJobTaskRegistryState>,
+    drain_lock: tokio::sync::Mutex<()>,
+}
+
+/// If the actual installer drain (not its outer shutdown waiter) is
+/// cancelled, the local JoinSet aborts its remaining tasks on drop. Never
+/// allow another drain to interpret the resulting empty registry as clean.
+struct InstallerJobDrainAttempt<'a> {
+    registry: &'a InstallerJobTaskRegistry,
+    finished: bool,
+}
+
+impl Drop for InstallerJobDrainAttempt<'_> {
+    fn drop(&mut self) {
+        if !self.finished {
+            self.registry
+                .state
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .failed = true;
+        }
+    }
 }
 
 struct InstallerJobTaskRegistryState {
@@ -1227,6 +1248,7 @@ impl Default for InstallerJobTaskRegistry {
                 failed: false,
                 tasks: JoinSet::new(),
             }),
+            drain_lock: Default::default(),
         }
     }
 }
@@ -1266,6 +1288,14 @@ impl InstallerJobTaskRegistry {
     }
 
     async fn drain_with_timeout(&self, grace: Duration, abort_join_grace: Duration) -> bool {
+        // Only one caller can take ownership of accepted tasks. Waiting for
+        // this lock is harmless to cancel; cancellation after ownership is
+        // transferred must leave durable-in-runtime failure evidence.
+        let _drain_guard = self.drain_lock.lock().await;
+        let mut attempt = InstallerJobDrainAttempt {
+            registry: self,
+            finished: false,
+        };
         let (mut tasks, mut completed) = {
             let mut state = self
                 .state
@@ -1279,6 +1309,7 @@ impl InstallerJobTaskRegistry {
         };
 
         if tasks.is_empty() {
+            attempt.finished = true;
             return completed;
         }
 
@@ -1318,6 +1349,7 @@ impl InstallerJobTaskRegistry {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .failed = true;
         }
+        attempt.finished = true;
         completed
     }
 }
@@ -4386,6 +4418,40 @@ mod installer_job_task_registry_tests {
             !spawn_installer_job_task(&ctx, async {}),
             "shutdown must permanently close installer task admission"
         );
+    }
+
+    #[tokio::test]
+    async fn concurrent_installer_drains_wait_for_the_same_accepted_work() {
+        let registry = InstallerJobTaskRegistry::default();
+        let (stop, _receiver) = super::StopHandle::new();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        assert!(registry.spawn(&stop, async move {
+            release_rx.await.expect("release accepted work");
+        }));
+
+        let mut first = Box::pin(registry.drain());
+        assert!(tokio::time::timeout(Duration::from_millis(10), first.as_mut()).await.is_err());
+        assert!(registry.state.lock().unwrap().closed);
+        assert!(tokio::time::timeout(Duration::from_millis(10), registry.drain()).await.is_err(),
+            "a second drain must not report success while accepted work is running");
+
+        release_tx.send(()).unwrap();
+        assert!(first.await);
+        assert!(registry.drain().await);
+    }
+
+    #[tokio::test]
+    async fn cancelled_actual_installer_drain_cannot_report_later_clean_shutdown() {
+        let registry = InstallerJobTaskRegistry::default();
+        let (stop, _receiver) = super::StopHandle::new();
+        assert!(registry.spawn(&stop, std::future::pending::<()>()));
+        let mut drain = Box::pin(registry.drain());
+        assert!(tokio::time::timeout(Duration::from_millis(10), drain.as_mut()).await.is_err());
+        assert!(registry.state.lock().unwrap().closed);
+
+        drop(drain);
+        assert!(!registry.drain().await);
+        assert!(!registry.spawn(&stop, async {}));
     }
 
     #[tokio::test]

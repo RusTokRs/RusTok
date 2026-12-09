@@ -559,52 +559,6 @@ pub fn attach_commerce_provider_registries(
         }
     };
 
-    #[cfg(all(feature = "mod-ai", feature = "mod-order"))]
-    let host = if let Some(event_bus) =
-        server.shared_get::<rustok_core::events::TransactionalEventBus>()
-    {
-        let port = rustok_order::in_process_checkout_completion_port(server.db_clone(), event_bus);
-        host.with_shared_value(rustok_ai::SharedAiOrderStatusPort(port))
-    } else {
-        host
-    };
-
-    #[cfg(all(feature = "mod-ai", feature = "mod-product"))]
-    let host =
-        if let Some(runtime) = server.shared_get::<rustok_product::ProductCatalogReadRuntime>() {
-            host.with_shared_value(rustok_ai::SharedAiProductCatalogReadPort(
-                runtime.read_port(),
-            ))
-        } else {
-            host
-        };
-
-    #[cfg(all(feature = "mod-ai", feature = "mod-product"))]
-    let host = match (
-        server.shared_get::<rustok_product::ProductCatalogReadRuntime>(),
-        server.shared_get::<rustok_product::ProductCatalogCommandRuntime>(),
-    ) {
-        // The revision used by product_copy must come from the authority that accepts the write.
-        // External read and command runtimes selected at startup share a configured endpoint.
-        (Some(read), Some(command))
-            if matches!(
-                (read.profile(), command.profile()),
-                (
-                    rustok_product::ProductCatalogReadProfile::EmbeddedNative,
-                    rustok_product::ProductCatalogCommandProfile::EmbeddedNative
-                ) | (
-                    rustok_product::ProductCatalogReadProfile::External,
-                    rustok_product::ProductCatalogCommandProfile::External
-                )
-            ) =>
-        {
-            host.with_shared_value(rustok_ai::SharedAiProductCatalogCommandPort(
-                command.command_port(),
-            ))
-        }
-        _ => host,
-    };
-
     Ok(host)
 }
 
@@ -770,38 +724,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "mod-ai", feature = "mod-order"))]
-mod order_status_port_tests {
-    use std::sync::Arc;
-
-    use rustok_outbox::{OutboxTransport, TransactionalEventBus};
-    use sea_orm::Database;
-
-    use super::attach_commerce_provider_registries;
-    use crate::common::settings::RustokSettings;
-    use crate::services::server_runtime_context::ServerRuntimeContext;
-
-    #[tokio::test]
-    async fn attaches_order_status_port_for_ai_runtime() {
-        let db = Database::connect("sqlite::memory:")
-            .await
-            .expect("in-memory database");
-        let server = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
-        server.shared_insert(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
-            db.clone(),
-        ))));
-
-        let host =
-            attach_commerce_provider_registries(rustok_api::HostRuntimeContext::new(db), &server)
-                .expect("commerce provider registries must compose for the test");
-        assert!(
-            host.shared_get::<rustok_ai::SharedAiOrderStatusPort>()
-                .is_some()
-        );
-    }
-}
-
-#[cfg(all(test, feature = "mod-ai", feature = "mod-product"))]
+#[cfg(all(test, feature = "mod-product"))]
 mod product_catalog_read_port_tests {
     use std::sync::Arc;
 
@@ -870,11 +793,7 @@ mod product_catalog_read_port_tests {
                 .is_some()
         );
         assert!(
-            host.shared_get::<rustok_ai::SharedAiProductCatalogReadPort>()
-                .is_some()
-        );
-        assert!(
-            host.shared_get::<rustok_ai::SharedAiProductCatalogCommandPort>()
+            host.shared_get::<rustok_product::ProductCatalogCommandRuntime>()
                 .is_some()
         );
     }
@@ -901,16 +820,6 @@ mod product_catalog_read_port_tests {
         assert_eq!(
             runtime.profile(),
             rustok_product::ProductCatalogReadProfile::External
-        );
-        assert!(
-            attached
-                .shared_get::<rustok_ai::SharedAiProductCatalogReadPort>()
-                .is_some()
-        );
-        assert!(
-            attached
-                .shared_get::<rustok_ai::SharedAiProductCatalogCommandPort>()
-                .is_none()
         );
     }
 }

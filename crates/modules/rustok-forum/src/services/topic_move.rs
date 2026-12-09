@@ -23,6 +23,7 @@ use crate::state_machine::{ReplyStatus, TopicStatus};
 
 use super::category_audience::load_category_audience_policy_with_port;
 use super::category_audience::lock_category_tree_in_tx;
+use super::counter_lock::lock_counter_scopes_in_tx;
 use super::category_lifecycle::ensure_category_tree_target_is_active_in_tx;
 use super::projection_invalidation::{
     publish_forum_category_projection_in_tx, publish_forum_topic_projection_in_tx,
@@ -122,12 +123,23 @@ impl ForumTopicMoveService {
         // Match delete/restore: lock the hierarchy before any topic/counter row.
         // Exact receipt replay above intentionally does not consult current policy.
         lock_category_tree_in_tx(&txn, tenant_id).await?;
+        let preliminary = forum_topic::Entity::find_by_id(topic_id)
+            .filter(forum_topic::Column::TenantId.eq(tenant_id))
+            .one(&txn)
+            .await?
+            .ok_or(ForumError::TopicNotFound(topic_id))?;
+        lock_counter_scopes_in_tx(
+            &txn, tenant_id, &[preliminary.category_id, input.target_category_id], &[topic_id],
+        ).await?;
         lock_topic_in_tx(&txn, tenant_id, topic_id).await?;
         let topic = forum_topic::Entity::find_by_id(topic_id)
             .filter(forum_topic::Column::TenantId.eq(tenant_id))
             .one(&txn)
             .await?
             .ok_or(ForumError::TopicNotFound(topic_id))?;
+        if topic.category_id != preliminary.category_id {
+            return Err(ForumError::Validation("Forum topic move category changed concurrently".into()));
+        }
         if topic.status == TopicStatus::Archived {
             return Err(ForumError::TopicArchived);
         }
@@ -162,8 +174,12 @@ impl ForumTopicMoveService {
             ));
         }
 
-        lock_category_in_tx(&txn, tenant_id, topic.category_id).await?;
-        lock_category_in_tx(&txn, tenant_id, input.target_category_id).await?;
+        let mut categories = [topic.category_id, input.target_category_id];
+        categories.sort_unstable();
+        for category_id in categories {
+            lock_category_in_tx(&txn, tenant_id, category_id).await?;
+        }
+        super::topic_solution_lock::lock_topic_solution_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;
         ensure_category_active_in_tx(
             self.taxonomy_port.as_ref(),
             &txn,

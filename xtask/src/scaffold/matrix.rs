@@ -113,6 +113,32 @@ impl Matrix {
             }
             self.xtask(&args)?;
         }
+        self.unchanged(
+            &[
+                "scaffold",
+                "scaffold_matrix_connector",
+                "--connector",
+                "auth,missing_scaffold_owner",
+                "--dry-run",
+            ],
+            "Connector owner 'missing_scaffold_owner' is not in modules.toml",
+            false,
+        )?;
+        let connector = [
+            "scaffold",
+            "scaffold_matrix_connector",
+            "--connector",
+            "auth,tax",
+        ];
+        let mut connector_preview = connector.to_vec();
+        connector_preview.push("--dry-run");
+        self.unchanged(
+            &connector_preview,
+            "[DRY-RUN] Preview includes source files",
+            true,
+        )?;
+        self.xtask(&connector)?;
+
         let migrations_before =
             self.migration_inventory(&scratch.join("migrations-before.json"))?;
         self.xtask(&[
@@ -215,6 +241,7 @@ impl Matrix {
             "rustok-scaffold-matrix-localized",
             "rustok-scaffold-matrix-localized-cli",
             "rustok-scaffold-matrix-local-records",
+            "rustok-scaffold-matrix-connector",
         ];
         let ui_packages = [
             "rustok-scaffold-matrix-admin-admin",

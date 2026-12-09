@@ -8,8 +8,86 @@
 //! crate preserves the dependency direction and avoids a cycle.
 
 pub mod module;
+mod profile;
+pub use profile::EventDeliveryProfile;
+mod journal_settings;
+pub use journal_settings::IggyJournalSettings;
+#[cfg(feature = "iggy-publisher")]
+pub use journal_settings::{
+    admit_iggy_publisher_route, check_iggy_publisher_readiness, iggy_journal_replication,
+    journal_transport, verify_iggy_journal,
+};
+
+#[cfg(feature = "profile-read")]
+pub mod event_delivery_settings;
+#[cfg(feature = "profile-read")]
+mod profile_read;
+#[cfg(feature = "profile-read")]
+pub use profile_read::{EventDeliverySettingsError, desired_profile};
+#[cfg(feature = "profile-control")]
+mod profile_control;
+#[cfg(feature = "profile-control")]
+pub use profile_control::{
+    ProfileChange, save_profile, prepare_iggy_retirement,
+};
 
 pub use module::EventsModule;
+
+#[cfg(feature = "iggy-worker")]
+pub mod event_dlq_duplicate_alert_observer;
+#[cfg(feature = "iggy-worker")]
+pub mod iggy_module_delivery_worker;
+#[cfg(feature = "iggy-worker")]
+pub use iggy_module_delivery_worker::journal_module_delivery;
+#[cfg(feature = "iggy-worker")]
+pub use journal_settings::verify_outbox_drain_for_iggy;
+#[cfg(feature = "outbox-worker")]
+mod local_delivery;
+#[cfg(feature = "outbox-worker")]
+pub use local_delivery::{
+    EventLocalDeliveryMetricsSnapshot, LocalEventDeliveryTransport,
+    event_local_delivery_metrics_snapshot,
+};
+#[cfg(feature = "outbox-worker")]
+pub mod outbox_relay_worker;
+#[cfg(feature = "outbox-worker")]
+pub use outbox_relay_worker::{local_outbox_relay, verify_local_outbox_resume};
+#[cfg(feature = "receipt-retention")]
+pub mod outbox_retention_worker;
+#[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
+mod event_runtime;
+#[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
+pub use event_runtime::EventRuntime;
+#[cfg(feature = "iggy-worker")]
+pub use event_runtime::{open_iggy_transport, receive_delivery_until_stop, shutdown_unpublished_iggy};
+#[cfg(feature = "profile-control")]
+pub use event_runtime::legacy_iggy_relay;
+#[cfg(feature = "receipt-retention")]
+mod outbox_settings;
+#[cfg(feature = "receipt-retention")]
+pub use outbox_settings::{DlqSettings, OutboxRetentionSettings, RelayRetryPolicy, resolve_owner_receipt_retention};
+#[cfg(feature = "outbox-worker")]
+pub use outbox_settings::{resolve_outbox_relay_config, resolve_outbox_retention};
+
+#[cfg(feature = "outbox-publisher")]
+mod outbox_intake;
+#[cfg(feature = "outbox-publisher")]
+pub use outbox_intake::OutboxIntakeSource;
+
+/// Operator API for the Outbox backend; callers admit the active Events
+/// route and provide trusted request authority. No Outbox entity is exposed.
+#[cfg(feature = "outbox-worker")]
+pub mod outbox_dlq {
+    pub use rustok_outbox::dlq::{
+        DlqEvent, DlqFilter, DlqPage, DlqReplayAuthority, DlqReplayRequest,
+        list_failed_events, replay_dlq,
+    };
+}
+
+#[cfg(feature = "outbox-worker")]
+mod outbox_metrics;
+#[cfg(feature = "outbox-worker")]
+pub use outbox_metrics::OutboxMetricsScrape;
 
 #[cfg(feature = "outbox-publisher")]
 mod observation;
@@ -22,8 +100,12 @@ pub use observation::{
 mod publisher;
 #[cfg(any(feature = "outbox-publisher", feature = "iggy-publisher"))]
 pub use publisher::{
-    DatabaseEventWriter, database_publisher, database_transport, runtime_publisher,
+    DatabaseEventWriter, database_publisher, database_transport, registry_database_transport,
+    runtime_publisher,
 };
+
+#[cfg(feature = "outbox-publisher")]
+pub use publisher::outbox_database_transport;
 
 #[cfg(test)]
 mod tests;

@@ -30,7 +30,10 @@
     "permanent_failure_quarantined": true,
     "retryable_failure_has_no_terminal_record": true,
     "accepted_and_rejected_mutually_exclusive": true,
-    "postgres_terminal_outcome_advisory_lock": true
+    "postgres_terminal_outcome_advisory_lock": true,
+    "source_owned_by_events": true,
+    "owner_reads_source_table_directly": false,
+    "owner_injects_terminal_id_subqueries": true
   },
   "supported_envelopes": {
     "forum.topic.created": {
@@ -103,6 +106,9 @@
     "terminal_receipt_and_outbox_ack_same_transaction": true,
     "startup_backfills_existing_terminal_receipts": true,
     "retryable_failure_acknowledged": false,
-    "outbox_reads_notification_owned_tables": false
-  }
+    "outbox_reads_notification_owned_tables": false,
+    "server_uses_events_acknowledgement_adapter": true
+  },
+  "events_source": "crates/modules/rustok-events-module/src/outbox_intake.rs",
+  "source_port": "crates/libs/rustok-core/src/events/intake.rs"
 }

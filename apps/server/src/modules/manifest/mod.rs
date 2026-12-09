@@ -429,8 +429,8 @@ impl ManifestManager {
             return Err(ManifestError::RequiredModule(slug.to_string()));
         }
 
-        let dependents =
-            dependency_preview::installed_dependents(&resolve_module_specs(manifest)?, slug);
+        let (connectors, dependents) =
+            dependency_preview::uninstall_connector_impact(&resolve_module_specs(manifest)?, slug)?;
 
         if !dependents.is_empty() {
             return Err(ManifestError::HasDependents {
@@ -440,14 +440,22 @@ impl ManifestManager {
         }
 
         let mut candidate = manifest.clone();
-        candidate.modules.remove(slug);
+        let mut diff = ManifestDiff::default();
+        for removed in connectors
+            .iter()
+            .map(String::as_str)
+            .chain(std::iter::once(slug))
+        {
+            candidate.modules.remove(removed);
         candidate
             .settings
             .default_enabled
-            .retain(|item| item != slug);
+                .retain(|item| item != removed);
+            diff.changes.extend(ManifestDiff::removed(removed).changes);
+        }
         Self::validate(&candidate)?;
         *manifest = candidate;
-        Ok(ManifestDiff::removed(slug))
+        Ok(diff)
     }
 
     pub fn upgrade_module(
@@ -541,18 +549,17 @@ impl ManifestManager {
         let plan = Self::build_execution_plan(manifest);
         if plan.cargo_package != "rustok-server" || !plan.cargo_no_default_features {
             return Err(ManifestError::InvalidBuildSurface(
-                "Native membership candidates require the rustok-server build package"
-                    .to_owned(),
+                "Native membership candidates require the rustok-server build package".to_owned(),
             ));
         }
 
         let selected = plans::server_feature_graph()
             .effective_module_slugs(&plan.cargo_features)
             .map_err(ManifestError::InvalidBuildSurface)?;
-        let unexpected = rustok_manifest::native_build::unexpected_module_features(
-            &selected,
-            |slug| manifest.modules.contains_key(slug),
-        );
+        let unexpected =
+            rustok_manifest::native_build::unexpected_module_features(&selected, |slug| {
+                manifest.modules.contains_key(slug)
+            });
         let missing = resolve_module_specs(manifest)?
             .into_iter()
             .filter(|(slug, spec)| {

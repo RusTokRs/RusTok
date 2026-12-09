@@ -53,13 +53,23 @@ impl BootstrapAttempt {
     /// Call while holding ServerBootstrapInitializationLock. No async work
     /// occurs under the progress mutex, including during cancellation.
     pub(super) fn begin(ctx: &ServerRuntimeContext, phase: BootstrapPhase) -> Result<Self> {
+        Self::begin_validated(ctx, phase, || Ok(())).map(|(attempt, ())| attempt)
+    }
+
+    /// Validate synchronous phase inputs after checking eligibility but before
+    /// consuming the generation. The caller holds the bootstrap mutex.
+    fn begin_validated<T>(
+        ctx: &ServerRuntimeContext,
+        phase: BootstrapPhase,
+        validate: impl FnOnce() -> Result<T>,
+    ) -> Result<(Self, T)> {
         let progress = ctx.shared_get_or_insert_with(BootstrapProgress::default);
         let target = match phase {
             BootstrapPhase::Context => BootstrapStatus::ContextReady,
             BootstrapPhase::Runtime => BootstrapStatus::RuntimeReady,
             BootstrapPhase::Router => BootstrapStatus::RouterReady,
         };
-        {
+        let validated = {
             let mut status = progress
                 .0
                 .lock()
@@ -79,13 +89,18 @@ impl BootstrapAttempt {
                         .to_string(),
                 ));
             }
+            let validated = validate()?;
             *status = BootstrapStatus::Starting;
-        }
-        Ok(Self {
-            progress,
-            target,
-            completed: false,
-        })
+            validated
+        };
+        Ok((
+            Self {
+                progress,
+                target,
+                completed: false,
+            },
+            validated,
+        ))
     }
 
     pub(super) fn complete(mut self) {
@@ -395,8 +410,10 @@ pub async fn bootstrap_application_router(
     // publishing services. An invalid settings argument does not consume
     // the bootstrap generation.
     runtime_ctx.require_matching_settings(&rustok_settings)?;
-    let attempt = BootstrapAttempt::begin(&runtime_ctx, BootstrapPhase::Router)?;
-    let settings_snapshot = runtime_ctx.bind_router_settings_snapshot(settings_snapshot)?;
+    let (attempt, settings_snapshot) =
+        BootstrapAttempt::begin_validated(&runtime_ctx, BootstrapPhase::Router, || {
+            runtime_ctx.bind_router_settings_snapshot(settings_snapshot)
+        })?;
     tracing::info!("RusTok application bootstrap started");
 
     let runtime = bootstrap_app_runtime_inner(runtime_ctx.clone(), auth_config.clone()).await?;
@@ -653,6 +670,48 @@ mod tests {
         assert!(error.to_string().contains("settings do not match"));
         assert!(!ctx.shared_contains::<super::BootstrapProgress>());
         assert!(!ctx.shared_contains::<rustok_core::ModuleRegistry>());
+        assert!(super::bootstrap_readiness_failure(&ctx).is_none());
+    }
+
+    #[tokio::test]
+    async fn mismatched_raw_router_snapshot_does_not_consume_bootstrap_generation() {
+        use super::{BootstrapAttempt, BootstrapPhase, BootstrapProgress, BootstrapStatus};
+
+        let ctx = super::ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            super::RustokSettings::default(),
+        );
+        let original = serde_json::json!({"cors": {"allowed_origins": ["https://example.com"]}});
+        ctx.bind_router_settings_snapshot(original.clone()).unwrap();
+        BootstrapAttempt::begin(&ctx, BootstrapPhase::Context)
+            .unwrap()
+            .complete();
+
+        let error = super::bootstrap_application_router(
+            axum::Router::new(),
+            ctx.clone(),
+            crate::auth::test_auth_config("test-secret-must-be-at-least-32-bytes-long".into()),
+            serde_json::json!({"cors": {"allowed_origins": []}}),
+            ctx.settings().clone(),
+        )
+        .await
+        .expect_err("conflicting raw settings must be rejected");
+        assert!(error.to_string().contains("settings snapshot does not match"));
+        let progress = ctx.shared_get::<BootstrapProgress>().unwrap();
+        assert_eq!(*progress.0.lock().unwrap(), BootstrapStatus::ContextReady);
+        assert!(!ctx.shared_contains::<rustok_core::ModuleRegistry>());
+
+        // The correct snapshot can still claim the same generation. Avoid
+        // real runtime startup here; it requires deployment infrastructure.
+        let initialization = super::ServerBootstrapInitializationLock::ensure(&ctx);
+        let _guard = initialization.lock().await;
+        let (attempt, snapshot) =
+            BootstrapAttempt::begin_validated(&ctx, BootstrapPhase::Router, || {
+                ctx.bind_router_settings_snapshot(original.clone())
+            })
+            .unwrap();
+        assert_eq!(snapshot.as_ref(), &original);
+        attempt.complete();
         assert!(super::bootstrap_readiness_failure(&ctx).is_none());
     }
 

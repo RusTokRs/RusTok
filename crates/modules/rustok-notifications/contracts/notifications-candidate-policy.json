@@ -23,6 +23,7 @@
     "terminal_states": ["processed", "skipped", "failed"],
     "lease_seconds": 60,
     "expired_lease_cannot_finish": true,
+    "lease_owner_unique_per_claim": true,
     "attempt_count_persisted": true,
     "retry_schedule_persisted": true,
     "worker_contract": "crates/modules/rustok-notifications/contracts/notifications-candidate-worker.json"
@@ -72,7 +73,9 @@
     "default_enabled": false
   },
   "source_authorization": {
-    "authorize_target_open_before_creation": true,
+    "authorize_candidate_before_creation": true,
+    "target_open_is_compatible_default": true,
+    "forum_rechecks_exact_event_and_current_subscription_or_mention": true,
     "recipient_id_required": true,
     "unavailable_target_suppressed": true,
     "provider_absence_retryable": true,

@@ -264,8 +264,8 @@ pub(super) async fn begin_flex_write_tenant(
 ) -> Result<sea_orm::DatabaseTransaction, rustok_core::field_schema::FlexError> {
     use rustok_core::field_schema::FlexError;
     use sea_orm::{
-        ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, IsolationLevel, QueryFilter,
-        QuerySelect, TransactionTrait,
+        ColumnTrait, DbBackend, EntityTrait, IsolationLevel, QueryFilter, QuerySelect,
+        TransactionTrait,
     };
 
     // A waiter must see a committed disable after acquiring the lifecycle
@@ -746,10 +746,11 @@ impl EffectiveModulePolicyService {
     ) -> Result<Vec<rustok_api::StaticTenantModuleView>, PlatformCompositionError> {
         let manifest = PlatformCompositionService::active_manifest(db).await?;
         let co_requisites = ManifestManager::module_policy_corequisites(&manifest)?;
+        let installed_module_slugs = manifest.modules.into_keys().collect();
         ModuleControlPlane::new(db.clone())
             .lifecycle(registry, manifest.settings.default_enabled)
             .with_corequisites(co_requisites)
-            .static_tenant_module_views(tenant_id, limit)
+            .static_tenant_module_views(tenant_id, limit, &installed_module_slugs)
             .await
             .map_err(map_effective_policy_error)
     }

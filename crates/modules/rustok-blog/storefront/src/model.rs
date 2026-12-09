@@ -88,6 +88,7 @@ pub struct BlogCommentCreateRequest {
     pub parent_comment_id: Option<String>,
 }
 
+#[cfg(any(test, feature = "comment-island", not(feature = "ssr")))]
 impl BlogCommentCreateRequest {
     pub fn for_post_with_command_id(
         post_id: String,

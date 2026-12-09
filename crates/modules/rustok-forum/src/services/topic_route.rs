@@ -95,9 +95,10 @@ struct StoredTopicRouteAlias {
 
 /// Forum-owned topic route identity and immutable alias resolver.
 ///
-/// The short identity is the first 48 bits of the topic UUID rendered as twelve
+/// The short identity is the first 64 bits of the topic UUID rendered as sixteen
 /// lowercase hexadecimal characters. A route is canonical only when exactly one
-/// topic in the tenant/locale owns that short identity. Collisions fail closed.
+/// topic in the tenant/locale owns that short identity and no foreign topic
+/// has a historical claim on it. Collisions fail closed.
 ///
 /// This service is intentionally transport-neutral. Callers must perform the
 /// same visibility/read authorization required for the canonical topic before
@@ -238,21 +239,43 @@ impl ForumTopicRouteService {
 
         let aliases = load_route_aliases(&self.db, tenant_id, &locale, &short_id, &slug).await?;
         let alias = match aliases.as_slice() {
-            [alias] => alias,
+            [alias] if Self::short_identity(alias.topic_id) == short_id => alias,
             [] => return Err(ForumError::TopicRouteNotFound),
             _ => return Err(ForumError::TopicRouteResolutionConflict),
         };
 
         match alias.disposition {
-            StoredRouteDisposition::Gone => Ok(ForumTopicRouteResolution {
-                requested_locale: locale,
-                requested_short_id: short_id,
-                requested_slug: slug,
-                requested_topic_id: Some(alias.topic_id),
-                disposition: ForumTopicRouteDisposition::Gone,
-                canonical: None,
-                alias_id: Some(alias.alias_id),
-            }),
+            StoredRouteDisposition::Gone => {
+                // A deletion alias is immutable history, not a permanent ban
+                // on the topic's restoration or subsequent merge. Derive the
+                // current destination from the canonical merge owner.
+                match self
+                    .canonical_descriptor_with_locale_fallback(tenant_id, alias.topic_id, &locale)
+                    .await
+                {
+                    Ok(canonical) => Ok(ForumTopicRouteResolution {
+                        requested_locale: locale,
+                        requested_short_id: short_id,
+                        requested_slug: slug,
+                        requested_topic_id: Some(alias.topic_id),
+                        disposition: ForumTopicRouteDisposition::Redirect,
+                        canonical: Some(canonical),
+                        alias_id: Some(alias.alias_id),
+                    }),
+                    Err(ForumError::TopicNotFound(_)) | Err(ForumError::TopicDeleted) => {
+                        Ok(ForumTopicRouteResolution {
+                            requested_locale: locale,
+                            requested_short_id: short_id,
+                            requested_slug: slug,
+                            requested_topic_id: Some(alias.topic_id),
+                            disposition: ForumTopicRouteDisposition::Gone,
+                            canonical: None,
+                            alias_id: Some(alias.alias_id),
+                        })
+                    }
+                    Err(error) => Err(error),
+                }
+            }
             StoredRouteDisposition::Redirect => {
                 let target_topic_id = alias
                     .target_topic_id
@@ -287,8 +310,15 @@ impl ForumTopicRouteService {
                         Err(error) => return Err(error),
                     }
                 } else {
-                    self.canonical_descriptor(tenant_id, target_topic_id, target_locale)
-                        .await?
+                    // An immutable alias pins the preferred locale of the
+                    // immediate merge target, not a translation of every future
+                    // retained topic in the merge chain.
+                    self.canonical_descriptor_with_locale_fallback(
+                        tenant_id,
+                        target_topic_id,
+                        target_locale,
+                    )
+                    .await?
                 };
                 Ok(ForumTopicRouteResolution {
                     requested_locale: locale,
@@ -941,7 +971,14 @@ where
         DatabaseBackend::Postgres => Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
             r#"
-            SELECT topic.id AS topic_id, translation.slug
+            SELECT topic.id AS topic_id, translation.slug,
+                   EXISTS (
+                       SELECT 1 FROM forum_topic_route_aliases AS history
+                       WHERE history.tenant_id = topic.tenant_id
+                         AND history.locale = translation.locale
+                         AND history.short_id = $3
+                         AND history.topic_id <> topic.id
+                   ) AS historical_conflict
             FROM forum_topics topic
             JOIN forum_topic_translations translation
               ON translation.tenant_id = topic.tenant_id
@@ -960,17 +997,24 @@ where
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
             r#"
-            SELECT topic.id AS topic_id, translation.slug
+            SELECT topic.id AS topic_id, translation.slug,
+                   EXISTS (
+                       SELECT 1 FROM forum_topic_route_aliases AS history
+                       WHERE history.tenant_id = topic.tenant_id
+                         AND history.locale = translation.locale
+                         AND history.short_id = ?3
+                         AND history.topic_id <> topic.id
+                   ) AS historical_conflict
             FROM forum_topics topic
             JOIN forum_topic_translations translation
               ON translation.tenant_id = topic.tenant_id
              AND translation.topic_id = topic.id
-            WHERE topic.tenant_id = ?
+            WHERE topic.tenant_id = ?1
               AND topic.deleted_at IS NULL
-              AND translation.locale = ?
+              AND translation.locale = ?2
               AND translation.slug IS NOT NULL
               AND length(translation.slug) > 0
-              AND substr(lower(hex(topic.id)), 1, 16) = ?
+              AND substr(lower(hex(topic.id)), 1, 16) = ?3
             ORDER BY topic.id
             LIMIT 2
             "#,
@@ -981,7 +1025,15 @@ where
     db.query_all_raw(statement)
         .await?
         .into_iter()
-        .map(current_route_from_row)
+        .map(|row| {
+            // The slug is not the identity of a live topic. A foreign
+            // historical claim on the same short identity must therefore
+            // prevent every live-path redirect, not only an exact slug match.
+            if row.try_get::<bool>("", "historical_conflict")? {
+                return Err(ForumError::TopicRouteResolutionConflict);
+            }
+            current_route_from_row(row)
+        })
         .collect()
 }
 
@@ -1226,6 +1278,25 @@ async fn record_alias_in_tx(
         [alias] => alias,
         _ => return Err(ForumError::TopicRouteResolutionConflict),
     };
+    // A prior delete/restore or a rename back to an old slug can leave
+    // an immutable alias owned by this same topic. The canonical merge ledger
+    // supplies any later destination, so preserve the original history rather
+    // than requiring a second incompatible record for the same route key.
+    let preserves_source_history = existing.topic_id == params.topic_id
+        && params.disposition == StoredRouteDisposition::Redirect
+        && match existing.disposition {
+            StoredRouteDisposition::Gone => {
+                existing.target_topic_id.is_none() && existing.target_locale.is_none()
+            }
+            StoredRouteDisposition::Redirect => {
+                existing.target_topic_id == Some(params.topic_id)
+                    && existing.target_locale.as_deref() == Some(locale.as_str())
+                    && existing.reason == FORUM_TOPIC_RENAMED_ROUTE_REASON
+            }
+        };
+    if preserves_source_history {
+        return Ok(existing.alias_id);
+    }
     if existing.topic_id != params.topic_id
         || existing.disposition != params.disposition
         || existing.target_topic_id != params.target_topic_id

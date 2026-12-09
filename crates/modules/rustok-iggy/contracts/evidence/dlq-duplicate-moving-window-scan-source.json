@@ -10,7 +10,7 @@
   "classifier_source": "crates/modules/rustok-iggy/src/dlq_duplicate_inspection.rs",
   "server_observer_contract": "crates/modules/rustok-iggy/contracts/evidence/dlq-duplicate-alert-server-observer-source.json",
   "iggy_observer_source": "crates/modules/rustok-iggy/src/dlq_duplicate_alert_observer.rs",
-  "server_source": "apps/server/src/services/event_dlq_duplicate_alert_observer.rs",
+  "server_source": "crates/modules/rustok-events-module/src/event_dlq_duplicate_alert_observer.rs",
   "verifier": "scripts/verify/verify-iggy-dlq-duplicate-moving-window-scan.mjs",
   "documentation": "crates/modules/rustok-iggy/docs/dlq-duplicate-moving-window-scan.md",
   "profiles_checkpoint": "crates/modules/rustok-profiles/docs/poison-duplicate-moving-window-scan-checkpoint.md",

@@ -134,8 +134,9 @@ profile the acknowledged consumer calls `NotificationEventIntake` for the
 delivered envelope and commits its broker offset after the delivery chain succeeds.
 Both profiles keep the same Notifications receipt identity.
 
-`NotificationOutboxIntakeWorker` selects committed supported `sys_events` rows in
-stable `created_at/id` order, 32 by default and 64 maximum. It does not inspect or
+`NotificationOutboxIntakeWorker` uses the injected `SqlEventIntakeSource` port.
+Events owns selection of committed supported `sys_events` rows in stable
+`created_at/id` order, 32 by default and 64 maximum. It does not inspect or
 mutate relay status. Platform envelope decoding is injected by the executable
 server; the owner has no direct `rustok-events`, `rustok-outbox`, or Forum
 dependency.
@@ -464,8 +465,8 @@ immutable relation and current topic/reply visibility. Moderator audience expans
 deferred until a bounded owner directory
 port exists.
 
-Outbox intake does not know this vocabulary: `pending_outbox_event_ids` builds its
-`event_type` pre-filter from `NotificationOutboxEnvelopeDecoder::accepted_event_types`,
+Outbox intake does not know this vocabulary: the worker passes its
+`NotificationOutboxEnvelopeDecoder::accepted_event_types` claims to the Events source,
 which the host decoder implements to match its own decode arms. A claim list an
 executor leaves empty selects every committed row and relies on decode-time
 filtering. See
@@ -526,3 +527,5 @@ does not cover external effects, broker replay after event retention, or
 unregistered consumers. Existing late ACK/backfill semantics remain intact.
 This does not automatically make arbitrary module handlers idempotent.
 SQLite and PostgreSQL regression sources are authored, not executed.
+
+Source materialization publishes the descriptor job and completed inbox link atomically. Source, fanout and candidate lease ownership is fenced per claim, even when a worker name is reused. Existing orphan jobs from older writers require separate reconciliation. Runtime verification pending.

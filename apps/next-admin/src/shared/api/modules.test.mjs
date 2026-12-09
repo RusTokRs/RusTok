@@ -27,7 +27,7 @@ const js =
     )
     .replace(/export async function /g, 'async function ')
     .replace(/export const /g, 'const ') +
-  '\nmodule.exports = { fetchEnabledModules, fetchRegistryPublishRequestStatus, holdRegistryPublishRequest, rollbackModuleTransition, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
+  '\nmodule.exports = { fetchEnabledModules, fetchRegistryPublishRequestStatus, getModuleDependencyPreview, holdRegistryPublishRequest, rollbackModuleTransition, updateModuleSettings, yankRegistryRelease, unyankRegistryRelease };';
 
 function client(
   graphqlResult = { rollbackModuleTransition: { operationId: 'operation' } },
@@ -338,4 +338,28 @@ test('registry signals the dispatched session on a marked 401 without replaying 
     if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
     else delete globalThis.window;
   }
+});
+
+test('native install preview requests automatic connectors separately from prerequisites', async () => {
+  const plan = {
+    revision: 23,
+    missingDependencies: [],
+    blockingDependents: [],
+    retainedDependencies: [],
+    addedConnectors: ['ai_blog_connector'],
+    removedConnectors: [],
+    blockedReason: null
+  };
+  const { api, graphqlCalls } = client({ moduleDependencyPreview: plan });
+  assert.deepEqual(
+    await api.getModuleDependencyPreview('blog', 'INSTALL', { token: 'token' }, '0.1.0'),
+    plan
+  );
+  assert.equal(graphqlCalls.length, 1);
+  const [[document, variables]] = graphqlCalls;
+  assert.match(document, /^\s*query ModuleDependencyPreview/);
+  assert.match(document, /\bmissingDependencies\b/);
+  assert.match(document, /\baddedConnectors\b/);
+  assert.match(document, /\bremovedConnectors\b/);
+  assert.deepEqual(variables, { slug: 'blog', action: 'INSTALL', version: '0.1.0' });
 });

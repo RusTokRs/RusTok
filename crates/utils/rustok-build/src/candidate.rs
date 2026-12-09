@@ -138,6 +138,7 @@ pub(crate) fn release_input(build: &Build) -> anyhow::Result<crate::BuildCandida
     Ok(crate::BuildCandidateReleaseInput::new(
         handoff(build.id, build.manifest_hash.clone(), binding),
         manifest_toml,
+        plan,
     ))
 }
 

@@ -7,16 +7,14 @@
   "consumer_profile": "ai_order_operator_context",
   "provider_dependencies": [
     {
-      "module": "order",
-      "registry": "crates/modules/rustok-order/contracts/order-fba-registry.json",
-      "contract_version": "order.checkout_completion.v1",
-      "port": "CheckoutCompletionPort",
+      "module": "ai_order_connector",
+      "contract_version": "ai.order_status_reader.v1",
+      "port": "AiOrderStatusReader",
       "operations": [
         "read_order_status"
       ],
       "required_profiles": [
-        "in_process",
-        "remote_adapter_placeholder"
+        "in_process"
       ],
       "fallback_profiles": [
         "embedded_native"
@@ -27,7 +25,9 @@
         "skip_prefill_execution"
       ],
       "context": "rustok_api::ports::PortContext",
-      "error": "rustok_api::ports::PortError"
+      "error": "rustok_api::ports::PortError",
+      "source": "crates/modules/rustok-ai/src/ports/order_status_reader.rs",
+      "adapter_source": "crates/modules/rustok-ai-order-connector/src/integrations/mod.rs"
     }
   ],
   "support_adapter": {
@@ -60,12 +60,11 @@
     "source": "crates/modules/rustok-ai-order/contracts/ai-order-fba-registry.json",
     "runner": "scripts/verify/verify-ai-fba-baseline.mjs",
     "profiles": [
-      "in_process",
-      "remote_adapter_placeholder"
+      "in_process"
     ],
     "cases": [
       {
-        "provider": "order",
+        "provider": "ai_order_connector",
         "operation": "read_order_status",
         "assertions": [
           "typed_port_error_mapping",

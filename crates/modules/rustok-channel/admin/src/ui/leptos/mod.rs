@@ -14,13 +14,13 @@ use crate::core::{
     channel_admin_section_for_subpath, channel_lifecycle_toggle, channel_policy_selection_cleanup,
     channel_rename_command, channel_selection_exists, channel_status_badge,
     policy_rule_active_update_payload, policy_rule_create_form_state, policy_rule_edit_form_state,
-    reorder_policy_rule_ids, selection_matches,
+    policy_rule_reorder_payload, selection_matches,
 };
 use crate::i18n::t;
 use crate::model::{
     BindChannelModulePayload, BindChannelOauthAppPayload, ChannelAdminOption, ChannelAdminPage,
     ChannelResolutionPolicySetDetail, CreateChannelPayload, CreateChannelTargetPayload,
-    CreateResolutionPolicySetPayload, ReorderResolutionRulesPayload,
+    CreateResolutionPolicySetPayload,
 };
 use crate::transport;
 
@@ -443,6 +443,57 @@ pub fn ChannelAdmin() -> impl IntoView {
     }
 }
 
+fn missing_name_notice(
+    ui_locale: Option<&str>,
+    editable_locale: &str,
+    has_exact_name: bool,
+    displayed_source: Option<&crate::model::ChannelNameDisplaySource>,
+) -> Option<String> {
+    use crate::core::MissingNameDisplay;
+    let source =
+        crate::core::missing_name_display(editable_locale, has_exact_name, displayed_source)?;
+    let (key, fallback, args) = match source {
+        MissingNameDisplay::Translation(source) => (
+            "channel.nameFallback.translation",
+            "The name is not translated in {locale}. The displayed name is from {source}.",
+            rustok_ui_i18n::fluent_args!("locale" => editable_locale.to_owned(), "source" => source.to_owned()),
+        ),
+        MissingNameDisplay::Slug => (
+            "channel.nameFallback.slug",
+            "The name is not translated in {locale}. The identifier is shown instead.",
+            rustok_ui_i18n::fluent_args!("locale" => editable_locale.to_owned()),
+        ),
+        MissingNameDisplay::Unspecified => (
+            "channel.nameFallback.missing",
+            "The name is not translated in {locale}. The displayed name is not an exact translation.",
+            rustok_ui_i18n::fluent_args!("locale" => editable_locale.to_owned()),
+        ),
+    };
+    Some(crate::i18n::format(ui_locale, key, Some(&args), fallback))
+}
+
+#[component]
+fn OpenTranslationLink(
+    target: Option<rustok_ui_core::translation_workflow_route::TranslationWorkflowSeed>,
+) -> impl IntoView {
+    let route = use_context::<UiRouteContext>().unwrap_or_default();
+    let label = t(
+        route.locale.as_deref(),
+        "channel.name.openTranslation",
+        "Open in Translation",
+    );
+    target.and_then(|target| target.admin_href(&route)).map(|href| view! {
+        <a href=href class="basis-full text-sm text-primary underline-offset-4 hover:underline">{label}</a>
+    })
+}
+
+#[component]
+fn MissingNameNotice(text: Option<String>) -> impl IntoView {
+    text.map(|text| view! {
+        <p data-channel-name-fallback class="basis-full text-sm text-muted-foreground">{text}</p>
+    })
+}
+
 #[component]
 fn LegacyNameReview(
     name: Option<String>,
@@ -578,6 +629,19 @@ pub(crate) struct PolicyRuleFormSignals {
 }
 
 impl PolicyRuleFormSignals {
+    pub fn snapshot(&self) -> PolicyRuleFormState {
+        PolicyRuleFormState {
+            priority: self.priority.get(),
+            is_active: self.is_active.get(),
+            action_channel_id: self.action_channel_id.get(),
+            host_equals: self.host_equals.get(),
+            host_suffix: self.host_suffix.get(),
+            locale: self.locale.get(),
+            surface: self.surface.get(),
+            oauth_app_id: self.oauth_app_id.get(),
+        }
+    }
+
     pub fn apply(&self, state: &PolicyRuleFormState) {
         self.priority.set(state.priority);
         self.is_active.set(state.is_active);

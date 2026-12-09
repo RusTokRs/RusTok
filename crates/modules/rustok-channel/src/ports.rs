@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 pub use rustok_api::{PortActor, PortCallPolicy, PortContext, PortError, PortErrorKind};
 
-use crate::dto::ChannelDetailResponse;
+use crate::{dto::ChannelDetailResponse, services::channel_service::ChannelLookupSelector};
 
 /// Transport-neutral selector for channel read-projection consumers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -153,21 +153,26 @@ impl ChannelReadPort for crate::ChannelService {
         validate_channel_read_request(&request)?;
 
         let detail = match request.selector {
-            ChannelReadSelector::Id(channel_id) => {
-                match within_deadline(budget, service.get_channel_detail(channel_id)).await {
-                    Ok(detail) if detail.channel.tenant_id == tenant_id => {
-                        ensure_tenant_scope(tenant_id, &detail)?;
-                        Some(detail)
-                    }
-                    Ok(_) => None,
-                    Err(error) if error.kind == PortErrorKind::NotFound => None,
-                    Err(error) => return Err(error),
-                }
-            }
-            ChannelReadSelector::Slug(slug) => {
-                within_deadline(budget, service.get_channel_detail_by_slug(tenant_id, &slug))
-                    .await?
-            }
+            ChannelReadSelector::Id(channel_id) => within_deadline(
+                budget,
+                service.lookup_channel_detail(
+                    tenant_id,
+                    ChannelLookupSelector::Id(channel_id),
+                    request.include_inactive,
+                ),
+            )
+            .await?
+            .into_detail(),
+            ChannelReadSelector::Slug(slug) => within_deadline(
+                budget,
+                service.lookup_channel_detail(
+                    tenant_id,
+                    ChannelLookupSelector::Slug(&slug),
+                    request.include_inactive,
+                ),
+            )
+            .await?
+            .into_detail(),
             ChannelReadSelector::HostTargetValue(target_value) => {
                 within_deadline(
                     budget,
@@ -183,6 +188,7 @@ impl ChannelReadPort for crate::ChannelService {
         let Some(detail) = detail else {
             return Ok(None);
         };
+        ensure_tenant_scope(tenant_id, &detail)?;
         if !request.include_inactive && !detail.channel.is_active {
             return Ok(None);
         }

@@ -34,6 +34,48 @@ impl PostService {
         .await
     }
 
+    /// Authorize creating a draft whose saved copy can be returned to the
+    /// caller. This is a preflight only; the create command still owns writes.
+    pub fn authorize_editorial_draft_creation(security: &SecurityContext) -> BlogResult<()> {
+        enforce_create_author(security, Resource::BlogPosts, Action::Create)?;
+        if can_read_non_public_posts(security)
+            || security.get_scope(Resource::BlogPosts, Action::Read) == PermissionScope::Own
+        {
+            return Ok(());
+        }
+        Err(BlogError::forbidden("Permission denied"))
+    }
+
+    /// Authorize an editorial update before exporting its source. Use the same
+    /// owner identity and scopes as the writer, plus the canonical draft read.
+    pub async fn read_editable_editorial_draft(
+        &self,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        post_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+    ) -> BlogResult<PostResponse> {
+        enforce_scope(&security, Resource::BlogPosts, Action::Update)?;
+        let post = self
+            .get_post_with_locale_fallback(
+                tenant_id,
+                security.clone(),
+                post_id,
+                locale,
+                fallback_locale,
+            )
+            .await?;
+        enforce_owned_scope(
+            &security,
+            Resource::BlogPosts,
+            Action::Update,
+            post.author_id,
+        )?;
+        super::super::commands::ensure_editorial_draft(post.status, post.scheduled_at.is_some())?;
+        Ok(post)
+    }
+
     /// Public readers are scoped to the channel and its enabled Blog module;
     /// tenant-wide editors are independent of storefront channel visibility.
     #[instrument(skip(self, security))]

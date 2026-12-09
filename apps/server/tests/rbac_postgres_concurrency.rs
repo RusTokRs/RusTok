@@ -657,9 +657,11 @@ async fn role_mutation_write_mode_rejects_late_table_upgrade() {
             "SELECT id FROM users WHERE id IN ('{first}', '{second}') ORDER BY id FOR UPDATE"
         )).await?;
         rustok_rbac::lock_actor_role_grants_on(&tx, tenant, first).await?;
-        assert!(rustok_rbac::lock_invite_role_grant_binding_on(
+        let binding = rustok_rbac::lock_invite_role_grant_binding_on(
             &tx, tenant, first, "super_admin",
-        ).await?.is_some());
+        ).await?.expect("present invitation destination");
+        assert_eq!(binding.target_role_id(), role.id);
+        assert!(binding.ledger_value().starts_with(&format!("v1:{};", role.id)));
         assert!(rustok_rbac::lock_role_definition_authority_on(
             &tx, tenant, first, Some(role.id),
         ).await?);

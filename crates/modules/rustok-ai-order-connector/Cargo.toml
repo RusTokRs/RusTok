@@ -1,0 +1,35 @@
+[package]
+name = "rustok-ai-order-connector"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+description = "Tenant-scoped read-only order status for AI through the Order owner"
+repository.workspace = true
+readme = "README.md"
+
+[lints]
+workspace = true
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+async-trait.workspace = true
+rustok-ai = { workspace = true, features = ["order-status-reader"] }
+rustok-api.workspace = true
+rustok-order.workspace = true
+rustok-rbac.workspace = true
+sea-orm.workspace = true
+uuid.workspace = true
+rustok-core.workspace = true
+sea-orm-migration.workspace = true
+
+[dev-dependencies]
+rust_decimal.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[features]
+default = []

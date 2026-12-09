@@ -1,8 +1,9 @@
 use crate::comments_pagination::{COMMENTS_PAGE_SIZE, bounded_comments_request_page};
 use crate::core::BlogStorefrontFetchRequest;
-use crate::model::{
-    BlogCommentCreateRequest, BlogCommentDetail, BlogPostDetail, BlogPostList, StorefrontBlogData,
-};
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
+use crate::model::{BlogCommentCreateRequest, BlogCommentDetail};
+use crate::model::{BlogPostDetail, BlogPostList, StorefrontBlogData};
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
 use rustok_api::RichTextDocument;
 use rustok_graphql::{GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
@@ -10,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::{ApiError, configured_tenant_slug};
 
 const STOREFRONT_BLOG_QUERY: &str = "query StorefrontBlog($postSlug: String!, $filter: PublicPostsFilter, $locale: String, $commentsPage: Int!, $commentsPerPage: Int!) { selectedPost: postBySlug(slug: $postSlug, locale: $locale) { id version effectiveLocale title slug excerpt categoryId categoryName authorProfile { userId handle displayName tags avatarMediaId } content { document html } contentPlainText status publishedAt tags featuredImageUrl publicComments(locale: $locale, page: $commentsPage, perPage: $commentsPerPage) { availability cachedSnapshot total items { id effectiveLocale authorId contentPreview parentCommentId createdAt } } } posts: publicBlogPosts(filter: $filter) { nextCursor items { id title effectiveLocale slug excerpt categoryId categoryName status publishedAt tags featuredImageUrl authorProfile { userId handle displayName tags avatarMediaId } } } }";
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
 const CREATE_BLOG_COMMENT_MUTATION: &str = "mutation CreateBlogComment($postId: UUID!, $input: CreateBlogCommentInput!) { createBlogComment(postId: $postId, input: $input) { id requestedLocale effectiveLocale postId authorId content { document html } contentPlainText status parentCommentId createdAt updatedAt } }";
 const POST_BY_PREVIEW_TOKEN_QUERY: &str = "query PostByPreviewToken($token: String!, $locale: String) { postByPreviewToken(token: $token, locale: $locale) { id version effectiveLocale title slug excerpt categoryId categoryName authorProfile { userId handle displayName tags avatarMediaId } content { document html } contentPlainText status publishedAt tags featuredImageUrl } }";
 
@@ -32,12 +34,14 @@ struct StorefrontBlogVariables {
     comments_per_page: u64,
 }
 
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
 #[derive(Debug, Deserialize)]
 struct CreateBlogCommentResponse {
     #[serde(rename = "createBlogComment")]
     create_blog_comment: BlogCommentDetail,
 }
 
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
 #[derive(Debug, Serialize)]
 struct CreateBlogCommentVariables {
     #[serde(rename = "postId")]
@@ -45,6 +49,7 @@ struct CreateBlogCommentVariables {
     input: CreateBlogCommentInput,
 }
 
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
 #[derive(Debug, Serialize)]
 struct CreateBlogCommentInput {
     #[serde(rename = "commandId")]
@@ -113,6 +118,7 @@ pub async fn fetch_blog(
     })
 }
 
+#[cfg(any(feature = "comment-island", not(feature = "ssr")))]
 pub async fn create_comment(
     token: Option<String>,
     request_data: BlogCommentCreateRequest,

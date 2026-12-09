@@ -275,9 +275,13 @@ fn scaffold_in_workspace(
 ) -> Result<()> {
     // This renderer has native-only composition semantics. Never allow a
     // support crate or Component Model guest into native module registration.
-    if options.profile != options::ScaffoldProfile::NativeModule {
+    if !matches!(
+        &options.profile,
+        options::ScaffoldProfile::NativeModule | options::ScaffoldProfile::NativeConnector(_)
+    ) {
         anyhow::bail!("cargo xtask scaffold only generates native runtime modules");
     }
+    options.validate_connector()?;
     // There is no safe generic owner schema or UI business contract. Fail
     // before writing anything instead of registering fake storage or routes.
     if options.with_db && options.entity.is_none() {
@@ -1611,6 +1615,100 @@ mod tests {
             assert!(!module.exists());
             fs::remove_dir_all(root).unwrap();
         }
+    }
+
+    #[test]
+    fn connector_plan_aligns_runtime_manifest_and_build_edges_without_writing() {
+        let root = temp_root();
+        copy_scaffold_inputs(&root);
+        let mut request = options();
+        request.profile = ScaffoldProfile::NativeConnector(["ai".into(), "media".into()]);
+        let module_dir = root.join("crates/modules/rustok-example");
+        let plan = build_scaffold_plan(&root, &module_dir, &request, "Example").unwrap();
+        let content = |path: &Path| &plan.iter().find(|file| file.path == path).unwrap().content;
+        let package: toml::Value =
+            toml::from_str(content(&module_dir.join("rustok-module.toml"))).unwrap();
+        for owner in ["ai", "media"] {
+            assert_eq!(
+                package["dependencies"][owner]["version_req"].as_str(),
+                Some("*")
+            );
+        }
+        let manifest_before = fs::read_to_string(root.join("modules.toml")).unwrap();
+        let original = rustok_manifest::parse_modules_manifest(&manifest_before).unwrap();
+        let composition =
+            rustok_manifest::parse_modules_manifest(content(&root.join("modules.toml"))).unwrap();
+        let entry = &composition.modules["example"];
+        assert!(!entry.required);
+        assert_eq!(
+            entry.depends_on.as_deref(),
+            Some(request.connector_dependencies())
+        );
+        assert_eq!(composition.settings, original.settings);
+        assert!(
+            content(&root.join("docs/modules/registry.md"))
+                .contains("| `example` | `rustok-example` | `ai`, `media` |")
+        );
+        assert!(content(&module_dir.join("src/module.rs")).contains("&[\"ai\", \"media\"]"));
+        assert!(!plan.iter().any(|file| {
+            file.path
+                .starts_with(root.join("crates/utils/rustok-migrations"))
+        }));
+        let cargo = content(&module_dir.join("Cargo.toml"));
+        assert!(!cargo.contains("rustok-ai") && !cargo.contains("rustok-media"));
+        for relative in [
+            super::registration_toml::SERVER,
+            super::registration_toml::DISTRIBUTION,
+        ] {
+            let path = root.join(relative);
+            let before: toml::Value = toml::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            let after: toml::Value = toml::from_str(content(&path)).unwrap();
+            let features = after["features"]["mod-example"].as_array().unwrap();
+            for owner in ["mod-ai", "mod-media"] {
+                assert!(features.iter().any(|edge| edge.as_str() == Some(owner)));
+            }
+            assert_eq!(
+                before["features"].get("default"),
+                after["features"].get("default")
+            );
+            for owner in ["mod-ai", "mod-media"] {
+                assert_eq!(before["features"][owner], after["features"][owner]);
+            }
+        }
+        assert!(!module_dir.exists());
+        assert_eq!(
+            fs::read_to_string(root.join("modules.toml")).unwrap(),
+            manifest_before
+        );
+
+        request.profile = ScaffoldProfile::NativeConnector(["auth".into(), "media".into()]);
+        let core_plan = build_scaffold_plan(&root, &module_dir, &request, "Example").unwrap();
+        let server = core_plan
+            .iter()
+            .find(|file| file.path == root.join(super::registration_toml::SERVER))
+            .unwrap();
+        let server: toml::Value = toml::from_str(&server.content).unwrap();
+        assert!(
+            !server["features"]["mod-example"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|edge| edge.as_str() == Some("mod-auth"))
+        );
+
+        request.profile =
+            ScaffoldProfile::NativeConnector(["media".into(), "nonexistent_owner".into()]);
+        let error = build_scaffold_plan(&root, &module_dir, &request, "Example").unwrap_err();
+        assert!(
+            format!("{error:#}")
+                .contains("Connector owner 'nonexistent_owner' is not in modules.toml")
+        );
+        assert!(!module_dir.exists());
+        assert_eq!(
+            fs::read_to_string(root.join("modules.toml")).unwrap(),
+            manifest_before
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

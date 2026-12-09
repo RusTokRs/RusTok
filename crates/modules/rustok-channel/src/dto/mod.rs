@@ -135,20 +135,36 @@ pub struct CreateChannelResolutionRuleInput {
     pub definition: ChannelResolutionRuleDefinition,
 }
 
+/// Compare-and-set values for one changed rule field. Text predicates use
+/// an empty value to represent an absent predicate, including on clear.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChannelRuleFieldEdit<T> {
+    pub expected: T,
+    pub value: T,
+}
+
+impl<T> ChannelRuleFieldEdit<T> {
+    pub fn new(expected: T, value: T) -> Self {
+        Self { expected, value }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateChannelResolutionRuleInput {
-    pub priority: Option<i32>,
-    pub is_active: Option<bool>,
-    pub action_channel_id: Option<Uuid>,
-    pub host_equals: Option<String>,
-    pub host_suffix: Option<String>,
-    pub oauth_app_id: Option<String>,
-    pub surface: Option<String>,
-    pub locale: Option<String>,
+    pub priority: Option<ChannelRuleFieldEdit<i32>>,
+    pub is_active: Option<ChannelRuleFieldEdit<bool>>,
+    pub action_channel_id: Option<ChannelRuleFieldEdit<Uuid>>,
+    pub host_equals: Option<ChannelRuleFieldEdit<String>>,
+    pub host_suffix: Option<ChannelRuleFieldEdit<String>>,
+    pub oauth_app_id: Option<ChannelRuleFieldEdit<String>>,
+    pub surface: Option<ChannelRuleFieldEdit<String>>,
+    pub locale: Option<ChannelRuleFieldEdit<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReorderChannelResolutionRulesInput {
+    /// Rule IDs in the order observed before the proposed move.
+    pub expected_rule_ids: Vec<Uuid>,
     pub rule_ids: Vec<Uuid>,
 }
 
@@ -253,18 +269,20 @@ pub struct CreateResolutionRuleRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UpdateResolutionRuleRequest {
-    pub priority: Option<i32>,
-    pub is_active: Option<bool>,
-    pub action_channel_id: Option<Uuid>,
-    pub host_equals: Option<String>,
-    pub host_suffix: Option<String>,
-    pub oauth_app_id: Option<String>,
-    pub surface: Option<String>,
-    pub locale: Option<String>,
+    pub priority: Option<ChannelRuleFieldEdit<i32>>,
+    pub is_active: Option<ChannelRuleFieldEdit<bool>>,
+    pub action_channel_id: Option<ChannelRuleFieldEdit<Uuid>>,
+    pub host_equals: Option<ChannelRuleFieldEdit<String>>,
+    pub host_suffix: Option<ChannelRuleFieldEdit<String>>,
+    pub oauth_app_id: Option<ChannelRuleFieldEdit<String>>,
+    pub surface: Option<ChannelRuleFieldEdit<String>>,
+    pub locale: Option<ChannelRuleFieldEdit<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ReorderResolutionRulesRequest {
+    /// Rule IDs in the order observed before the proposed move.
+    pub expected_rule_ids: Vec<Uuid>,
     pub rule_ids: Vec<Uuid>,
 }
 
@@ -358,8 +376,15 @@ pub fn update_resolution_rule_input(
     }
 }
 
-fn normalize_optional_patch_string(value: Option<String>) -> Option<String> {
-    value.map(|value| value.trim().to_lowercase())
+fn normalize_optional_patch_string(
+    edit: Option<ChannelRuleFieldEdit<String>>,
+) -> Option<ChannelRuleFieldEdit<String>> {
+    edit.map(|edit| {
+        ChannelRuleFieldEdit::new(
+            edit.expected.trim().to_lowercase(),
+            edit.value.trim().to_lowercase(),
+        )
+    })
 }
 
 fn parse_target_surface(surface: &str) -> ChannelResult<TargetSurface> {
@@ -448,10 +473,23 @@ pub struct ChannelResolutionRuleResponse {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Source of a rendered name; this is presentation metadata, not an editable value.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ChannelNameDisplaySource {
+    Translation { locale: String },
+    Slug,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChannelResolutionPolicySetDetailResponse {
     pub policy_set: ChannelResolutionPolicySetResponse,
     pub rules: Vec<ChannelResolutionRuleResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name_source: Option<ChannelNameDisplaySource>,
+    /// Owner identity for the Translation workflow; absent in older payloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_resource: Option<rustok_translation_targets::TranslationResourceIdentity>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -460,6 +498,11 @@ pub struct ChannelDetailResponse {
     pub targets: Vec<ChannelTargetResponse>,
     pub module_bindings: Vec<ChannelModuleBindingResponse>,
     pub oauth_apps: Vec<ChannelOauthAppResponse>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name_source: Option<ChannelNameDisplaySource>,
+    /// Owner identity for the Translation workflow; absent in older payloads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translation_resource: Option<rustok_translation_targets::TranslationResourceIdentity>,
 }
 
 #[cfg(test)]
@@ -516,41 +559,43 @@ mod tests {
     }
 
     #[test]
-    fn update_resolution_rule_input_trims_patch_fields() {
-        let payload = update_resolution_rule_input(UpdateResolutionRuleRequest {
-            priority: Some(40),
-            is_active: Some(false),
-            action_channel_id: Some(Uuid::new_v4()),
-            host_equals: Some(" SHOP.EXAMPLE.TEST ".to_string()),
-            host_suffix: Some("   ".to_string()),
-            oauth_app_id: Some(" 550e8400-e29b-41d4-a716-446655440000 ".to_string()),
-            surface: Some(" HTTP ".to_string()),
-            locale: Some(" EN_US ".to_string()),
-        });
-
-        assert_eq!(payload.priority, Some(40));
-        assert_eq!(payload.is_active, Some(false));
-        assert_eq!(payload.host_equals.as_deref(), Some("shop.example.test"));
-        assert_eq!(payload.host_suffix.as_deref(), Some(""));
+    fn update_resolution_rule_input_normalizes_both_sides_of_an_edit() {
+        let request: UpdateResolutionRuleRequest = serde_json::from_value(serde_json::json!({
+            "priority": {"expected": 10, "value": 40},
+            "host_equals": {"expected": " OLD.EXAMPLE.TEST ", "value": " SHOP.EXAMPLE.TEST "},
+            "host_suffix": {"expected": "example.test", "value": "  "},
+            "surface": {"expected": "", "value": " HTTP "},
+            "locale": {"expected": "", "value": " EN_US "}
+        }))
+        .unwrap();
+        let payload = update_resolution_rule_input(request);
         assert_eq!(
-            payload.oauth_app_id.as_deref(),
-            Some("550e8400-e29b-41d4-a716-446655440000")
+            payload.priority,
+            Some(super::ChannelRuleFieldEdit::new(10, 40))
         );
-        assert_eq!(payload.surface.as_deref(), Some("http"));
-        assert_eq!(payload.locale.as_deref(), Some("en_us"));
-
-        let omitted = update_resolution_rule_input(UpdateResolutionRuleRequest {
-            priority: None,
-            is_active: None,
-            action_channel_id: None,
-            host_equals: None,
-            host_suffix: Some(String::new()),
-            oauth_app_id: None,
-            surface: None,
-            locale: None,
-        });
-        assert_eq!(omitted.host_equals, None);
-        assert_eq!(omitted.host_suffix.as_deref(), Some(""));
+        assert_eq!(
+            payload.host_equals,
+            Some(super::ChannelRuleFieldEdit::new(
+                "old.example.test".into(),
+                "shop.example.test".into()
+            ))
+        );
+        assert_eq!(
+            payload.host_suffix,
+            Some(super::ChannelRuleFieldEdit::new(
+                "example.test".into(),
+                String::new()
+            ))
+        );
+        assert_eq!(payload.is_active, None);
+        assert_eq!(payload.surface.unwrap().value, "http");
+        assert_eq!(payload.locale.unwrap().value, "en_us");
+        assert!(
+            serde_json::from_value::<UpdateResolutionRuleRequest>(
+                serde_json::json!({"priority": 50})
+            )
+            .is_err()
+        );
     }
 
     #[test]

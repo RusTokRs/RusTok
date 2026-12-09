@@ -26,6 +26,7 @@
 ## Primary Public Types and Signatures
 - `pub struct MediaModule`
 - `pub struct MediaService`
+- `MediaService::upload_localized`: embedded bytes ingress with initial translation in the asset transaction.
 - `pub trait MediaAssetReadPort`
 - `pub trait MediaAssetWritePort`
 - `pub struct MediaAssetPorts`

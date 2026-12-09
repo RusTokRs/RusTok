@@ -127,7 +127,7 @@ pub fn Header(
                             let label = crumb.label;
                             let is_last = index == last_index;
                             let content = if let Some(href) = crumb.href {
-                                view! { <A href=mounted_href(&href) attr:class="hover:text-foreground transition-colors">{label}</A> }.into_any()
+                                view! { <A href=mounted_href(href) attr:class="hover:text-foreground transition-colors">{label}</A> }.into_any()
                             } else {
                                 view! { <span class="text-foreground">{label}</span> }.into_any()
                             };

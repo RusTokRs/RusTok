@@ -38,15 +38,20 @@
 - `LoginRequest`: payload with tenant, email, and password.
 - `RegisterRequest`: payload with tenant, email, password, and optional full name.
 - `CreateUserInput`: operator command creating a new tenant user.
-- `UpdateUserInput`: sparse operator patch. Omit unchanged names, roles, and
-  statuses on both transports; explicit access changes retain the Auth owner
-  permission checks.
+- `UpdateUserInput`: sparse operator patch. Omit unchanged values. A role
+  change supplies `roleTarget: { id, slug }` from `userRoleChoices` (GraphQL)
+  or `admin/user-role-choices` (native). Both transports submit the patch
+  once; the owner checks the role identity and authorization in the write
+  transaction. GraphQL `updateUser(input: { role: ... })` is deprecated and
+  rejected; migrate existing role changes to `roleTarget` or `assignUserRole`.
 - `CreateOAuthAppInput`: payload defining new OAuth application parameters.
 - `UpdateOAuthAppInput`: payload updating registered OAuth client properties.
 
 ### Domain Invariants
 - **Non-Swallowed Errors**: Authentication and mutation failures must yield typed UI errors and avoid silent fallback.
-- **Tenant Scope Enforcement**: User management and authentication requests strictly enforce tenant boundaries.
+- **Tenant Scope Enforcement**: User and OAuth administration on native
+  and GraphQL transports require an independently resolved, matching tenant
+  before binding credentials or invoking an admin operation.
 - **Credential Hygiene**: Passwords and secrets are never logged or exposed in client error states.
 
 ### Events / Outbox Side Effects

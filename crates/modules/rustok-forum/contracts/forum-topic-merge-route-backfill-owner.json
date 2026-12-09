@@ -29,6 +29,7 @@
     "append_only_aliases": true,
     "exact_page_replay_idempotent": true,
     "existing_exact_alias_is_verified": true,
+    "same_source_gone_or_self_rename_alias_preserved": true,
     "payload_drift_fails_closed": true,
     "new_merges_already_compose_aliases": true
   },
@@ -49,7 +50,7 @@
       "next_cursor",
       "exhausted"
     ],
-    "ensured_alias_count_semantics": "inserted_or_exactly_verified_routes"
+    "ensured_alias_count_semantics": "inserted_exactly_verified_or_same_source_history_preserved_routes"
   },
   "out_of_scope": [
     "delete-history recovery after localized rows were removed",

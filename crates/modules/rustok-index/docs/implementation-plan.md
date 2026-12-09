@@ -929,7 +929,10 @@ capability presence does not establish persisted schema readiness. Incremental e
 delivery and relation convergence still need end-to-end evidence before consumer
 cutover. Local PostgreSQL 16.13 coverage now includes the retained relation
 convergence, delete/recreate, linked target availability and checkpoint retry,
-locale absence and key4 promotion packets. These replay packets are not broker
+locale absence and key4 promotion packets. The
+[isolated PostgreSQL 16.14 rerun](m7-product-sales-channel-convergence.md#isolated-postgresql-1614-execution)
+passed all six selected stale-mutation, relation/identity, and linked-target scenarios.
+These replay packets are not broker
 acknowledgement or release-load evidence. The separate
 [Product transport evidence](m5-product-refresh-postgres-iggy-redelivery-evidence.md)
 covers local Product/ProductVariant broker redelivery and the Product journal/legacy

@@ -1,0 +1,20 @@
+[module]
+slug = "ai_product_connector"
+name = "Ai Product Connector"
+version = "0.1.0"
+description = "Tenant-scoped AI catalogue enrichment and localized copy through Product"
+ownership = "first_party"
+trust_level = "private"
+ui_classification = "no_ui"
+recommended_admin_surfaces = []
+
+[marketplace]
+category = "collaboration"
+tags = ["ai_product_connector"]
+
+[crate]
+entry_type = "AiProductConnectorModule"
+
+[dependencies]
+ai = { version_req = "*" }
+product = { version_req = "*" }

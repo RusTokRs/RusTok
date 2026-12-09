@@ -49,6 +49,7 @@ members = [
     "crates/modules/rustok-region/storefront",
     "crates/modules/rustok-order/admin",
     "crates/modules/rustok-order/storefront",
+    "crates/modules/rustok-pricing/ports",
     "crates/modules/rustok-pricing/admin",
     "crates/modules/rustok-pricing/storefront",
     "crates/modules/rustok-channel/admin",
@@ -392,6 +393,7 @@ rustok-social-graph = { path = "crates/modules/rustok-social-graph" }
 rustok-comments = { path = "crates/modules/rustok-comments", default-features = false }
 rustok-region = { path = "crates/modules/rustok-region" }
 rustok-pricing = { path = "crates/modules/rustok-pricing" }
+rustok-pricing-ports = { path = "crates/modules/rustok-pricing/ports" }
 rustok-pricing-storefront = { path = "crates/modules/rustok-pricing/storefront", default-features = false }
 rustok-tax = { path = "crates/modules/rustok-tax" }
 rustok-inventory = { path = "crates/modules/rustok-inventory" }
@@ -508,6 +510,10 @@ alloy = { path = "crates/modules/alloy" }
 rustok-workflow = { path = "crates/modules/rustok-workflow" }
 schemars = "1.2"
 rustok-digital-key = { path = "crates/modules/rustok-digital-key", default-features = false }
+rustok-ai-media-connector = { path = "crates/modules/rustok-ai-media-connector" }
+rustok-ai-order-connector = { path = "crates/modules/rustok-ai-order-connector" }
+rustok-ai-product-connector = { path = "crates/modules/rustok-ai-product-connector" }
+rustok-ai-blog-connector = { path = "crates/modules/rustok-ai-blog-connector" }
 
 [profile.dev]
 debug = 0

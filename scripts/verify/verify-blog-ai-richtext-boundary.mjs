@@ -38,10 +38,6 @@ function assertNotContains(text, marker, label) {
   if (text.includes(marker)) fail(`${label}: forbidden ${marker}`);
 }
 
-function sameList(actual, expected) {
-  return JSON.stringify([...actual].sort()) === JSON.stringify([...expected].sort());
-}
-
 const evidencePath = 'crates/modules/rustok-blog/contracts/evidence/blog-ai-richtext-boundary.json';
 const planPath = 'crates/modules/rustok-blog/docs/implementation-plan.md';
 const registryPath = 'crates/modules/rustok-blog/contracts/blog-fba-registry.json';
@@ -60,17 +56,12 @@ for (const requiredPath of [
 
 const evidence = readJson(evidencePath);
 if (
-  evidence.schema_version !== 1 ||
+  evidence.schema_version !== 2 ||
   evidence.module !== 'blog' ||
-  evidence.surface !== 'ai_blog_draft_richtext_boundary'
+  evidence.surface !== 'ai_blog_draft_richtext_boundary' ||
+  evidence.status !== 'source_contract'
 ) {
   fail('evidence identity drift');
-}
-if (
-  evidence.status !== 'source_verified_no_compile' ||
-  evidence.compile_policy !== 'not_run_by_request'
-) {
-  fail('evidence status drift');
 }
 if (
   evidence.guardrail !== 'scripts/verify/verify-blog-ai-richtext-boundary.mjs' ||
@@ -79,49 +70,39 @@ if (
   fail('evidence guardrail path drift');
 }
 
-const shimPath = evidence.shim?.path;
-const writerPath = evidence.writer?.path;
-if (shimPath !== 'crates/modules/rustok-ai/src/rustok_blog.rs') fail('evidence shim path drift');
-if (writerPath !== 'crates/modules/rustok-ai/src/direct.rs') fail('evidence writer path drift');
-for (const sourcePath of [shimPath, writerPath]) {
-  if (sourcePath) assertExists(sourcePath);
-}
-
-if (shimPath && existsSync(repoPath(shimPath))) {
-  const shim = readRepo(shimPath);
-  const productionShim = shim.split('#[cfg(test)]', 1)[0];
-  const reexport = shim.match(/pub use rustok_blog_owner::\{([\s\S]*?)\};/);
-  if (!reexport) {
-    fail(`${shimPath}: missing rustok_blog_owner re-export`);
-  } else {
-    const actualReexports = reexport[1]
-      .split(',')
-      .map((value) => value.trim())
-      .filter(Boolean);
-    const expectedReexports = evidence.shim?.allowed_reexports ?? [];
-    if (!sameList(actualReexports, expectedReexports)) {
-      fail(
-        `${shimPath}: owner re-export drift; expected ${expectedReexports.join('|')}, got ${actualReexports.join('|')}`,
-      );
-    }
+const ai = 'crates/modules/rustok-ai';
+const blog = 'crates/modules/rustok-blog';
+const connector = 'crates/modules/rustok-ai-blog-connector';
+const expectedSources = {
+  ai_handler: `${ai}/src/direct.rs`,
+  connector_writer: `${connector}/src/integrations/mod.rs`,
+  blog_writer: `${blog}/src/services/post/commands.rs`,
+};
+for (const [key, sourcePath] of Object.entries(expectedSources)) {
+  const descriptor = evidence.sources?.[key];
+  if (descriptor?.path !== sourcePath) fail(`evidence ${key} path drift`);
+  if (!existsSync(repoPath(sourcePath))) {
+    assertExists(sourcePath);
+    continue;
   }
-  for (const forbidden of evidence.shim?.forbidden_reexports ?? []) {
-    if (new RegExp(`\\b${forbidden}\\b`).test(productionShim)) {
-      fail(`${shimPath}: forbidden owner re-export ${forbidden}`);
-    }
+  const source = readRepo(sourcePath).split('#[cfg(test)]', 1)[0];
+  for (const marker of descriptor?.required_markers ?? []) {
+    assertContains(source, marker, sourcePath);
+  }
+  for (const marker of descriptor?.forbidden_markers ?? []) {
+    assertNotContains(source, marker, sourcePath);
   }
 }
-
-if (writerPath && existsSync(repoPath(writerPath))) {
-  const writer = readRepo(writerPath);
-  const productionWriter = writer.split('#[cfg(test)]', 1)[0];
-  for (const marker of evidence.writer?.required_markers ?? []) {
-    assertContains(productionWriter, marker, `${writerPath}: canonical AI Blog draft writer`);
-  }
-  for (const marker of evidence.writer?.forbidden_markers ?? []) {
-    assertNotContains(productionWriter, marker, `${writerPath}: canonical AI Blog draft writer`);
-  }
-}
+if (evidence.runtime_test !== `${connector}/src/tests/draft.rs`) fail('runtime test path drift');
+assertExists(`${connector}/src/tests/draft.rs`);
+if (existsSync(repoPath(`${ai}/src/rustok_blog.rs`))) fail('obsolete AI Blog owner shim');
+assertNotContains(readRepo(`${ai}/Cargo.toml`), 'rustok-blog', 'AI dependency manifest');
+assertNotContains(readRepo(`${blog}/Cargo.toml`), 'rustok-ai', 'Blog dependency manifest');
+assertNotContains(
+  readRepo('crates/modules/rustok-distribution/Cargo.toml'),
+  'rustok-ai?/mod-blog',
+  'distribution dependency manifest',
+);
 
 const packageJson = readJson(packagePath);
 if (
@@ -169,7 +150,7 @@ for (const marker of [
   evidencePath,
   'scripts/verify/verify-blog-ai-richtext-boundary.mjs',
   'scripts/verify/verify-blog-ai-richtext-boundary.test.mjs',
-  'AI Blog owner shim',
+  'AI Blog connector boundary',
   '35.',
 ]) {
   assertContains(plan, marker, `${planPath}: audited AI richtext plan`);

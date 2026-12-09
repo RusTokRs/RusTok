@@ -1,5 +1,7 @@
 use async_graphql::{FieldError, Result};
-use rustok_api::{AuthContext, AuthPrincipalContext, graphql::GraphQLError};
+use rustok_api::{
+    AuthContext, AuthPrincipalContext, RequestContext, StoredLocale, graphql::GraphQLError,
+};
 use sea_orm::{DbBackend, Statement, Value};
 use uuid::Uuid;
 
@@ -28,11 +30,31 @@ pub(super) fn prepare_statement(backend: DbBackend, sql: &str, values: Vec<Value
 pub(super) async fn availability_snapshot(
     ctx: &async_graphql::Context<'_>,
     tenant_id: Uuid,
-) -> Option<crate::PermissionAvailability> {
+) -> Result<Option<crate::PermissionAvailability>> {
     match ctx.data_opt::<super::RbacModuleAvailabilityHandle>() {
-        Some(handle) => handle.0.permission_availability(&tenant_id).await,
-        None => None,
+        Some(handle) => handle
+            .0
+            .permission_availability(&tenant_id)
+            .await
+            .map(Some)
+            .map_err(|error| <FieldError as GraphQLError>::internal_error(&error.to_string())),
+        None => Ok(None),
     }
+}
+
+/// Use the host-routed content locale without reducing region/script tags to
+/// the enum used for translatable runtime error messages.
+pub(super) fn requested_role_locale(
+    ctx: &async_graphql::Context<'_>,
+) -> std::result::Result<StoredLocale, sea_orm::DbErr> {
+    let locale = ctx
+        .data_opt::<RequestContext>()
+        .map(|request| request.locale.as_str())
+        .or_else(|| {
+            ctx.data_opt::<rustok_core::i18n::Locale>()
+                .map(|locale| locale.as_str())
+        });
+    crate::control_plane::role_presentation_locale(locale)
 }
 
 pub(super) fn require_direct_control_plane_user(

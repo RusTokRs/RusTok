@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError};
 use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+use uuid::Uuid;
 
 use crate::dto::ProductResponse;
 use crate::entities::product_variant;
@@ -119,11 +120,13 @@ impl ProductCatalogReadPort for crate::CatalogService {
         context: PortContext,
         request: FilteredPublishedProductsRequest,
     ) -> Result<StorefrontProductList, PortError> {
+        let started = std::time::Instant::now();
         let owner_operation = LIST_FILTERED_PUBLISHED_PRODUCTS_OPERATION;
         context.require_policy(PortCallPolicy::read())?;
         let tenant_id = parse_port_tenant_id(&context, owner_operation)?;
         let locale = request.locale.as_deref().unwrap_or(context.locale.as_str());
-        crate::CatalogService::list_published_products_in_brand_scope(
+        let currencies = request.query.currency_code.clone();
+        let mut page = crate::CatalogService::list_published_products_in_brand_scope(
             self,
             tenant_id,
             locale,
@@ -144,7 +147,28 @@ impl ProductCatalogReadPort for crate::CatalogService {
                 )
             }
             _ => product_error_to_port_error(&context, owner_operation, error),
-        })
+        })?;
+        if self.storefront_card_price_port.is_some() && !page.items.is_empty() {
+            let channel = request.public_channel_slug.as_deref().ok_or_else(|| {
+                PortError::validation(
+                    "product.storefront_card_pricing_channel_required",
+                    "storefront pricing requires a public channel",
+                )
+            })?;
+            let prices = self
+                .read_external_storefront_prices(
+                    &context,
+                    started,
+                    channel.to_owned(),
+                    page.items.iter().map(|item| item.id).collect(),
+                    currencies,
+                )
+                .await?;
+            for (item, price) in page.items.iter_mut().zip(prices) {
+                item.price_from = price;
+            }
+        }
+        Ok(page)
     }
 
     async fn load_storefront_product_card_details(
@@ -192,6 +216,16 @@ impl ProductCatalogReadPort for crate::CatalogService {
         if request.product_ids.is_empty() {
             return Ok(Vec::new());
         }
+        let external_pricing = self.storefront_card_price_port.as_ref();
+        if currency.currency_code.is_some()
+            && self.pricing_port.is_none()
+            && external_pricing.is_none()
+        {
+            return Err(PortError::unavailable(
+                "product.storefront_card_pricing_unavailable",
+                "Product card pricing is unavailable for this storefront",
+            ));
+        }
         use crate::{
             error::CommerceError,
             services::catalog::helpers::{
@@ -199,7 +233,8 @@ impl ProductCatalogReadPort for crate::CatalogService {
                 is_catalog_read_sql_timeout,
             },
         };
-        let sql_deadline = catalog_sql_deadline(std::time::Instant::now(), context.deadline_ms);
+        let started = std::time::Instant::now();
+        let sql_deadline = catalog_sql_deadline(started, context.deadline_ms);
         let map_card_error = |error| match &error {
             CommerceError::Database(error) if is_catalog_read_sql_timeout(error) => {
                 PortError::timeout(
@@ -244,8 +279,10 @@ impl ProductCatalogReadPort for crate::CatalogService {
                 )
                 .await
                 .map_err(&map_card_error)?;
-            let mut prices = self
-                .load_storefront_product_list_prices(
+            let mut prices = if external_pricing.is_some() {
+                std::collections::HashMap::new()
+            } else {
+                self.load_storefront_product_list_prices(
                     &tx,
                     tenant_id,
                     &request.product_ids,
@@ -254,7 +291,8 @@ impl ProductCatalogReadPort for crate::CatalogService {
                     sql_deadline,
                 )
                 .await
-                .map_err(&map_card_error)?;
+                .map_err(&map_card_error)?
+            };
             Ok(request
                 .product_ids
                 .into_iter()
@@ -263,14 +301,29 @@ impl ProductCatalogReadPort for crate::CatalogService {
                     primary_image: media.remove(&product_id),
                     price_from: prices.remove(&product_id),
                 })
-                .collect())
+                .collect::<Vec<_>>())
         }
         .await;
         match result {
-            Ok(details) => {
+            Ok(mut details) => {
                 tx.commit()
                     .await
                     .map_err(|error| product_storage_error(&context, OPERATION, error))?;
+                // No RPC or reentrant Product identity read under the Product snapshot.
+                if external_pricing.is_some() {
+                    let prices = self
+                        .read_external_storefront_prices(
+                            &context,
+                            started,
+                            normalized_channel,
+                            details.iter().map(|card| card.product_id).collect(),
+                            currency.currency_code,
+                        )
+                        .await?;
+                    for (card, price) in details.iter_mut().zip(prices) {
+                        card.price_from = price;
+                    }
+                }
                 Ok(details)
             }
             Err(error) => {
@@ -526,6 +579,84 @@ impl ProductCatalogReadPort for crate::CatalogService {
 }
 
 // ── Tests ────────────────────────────────────────────────────────────
+
+impl crate::CatalogService {
+    async fn read_external_storefront_prices(
+        &self,
+        context: &PortContext,
+        started: std::time::Instant,
+        channel: String,
+        product_ids: Vec<Uuid>,
+        currency_code: Option<String>,
+    ) -> Result<Vec<Option<crate::StorefrontProductListPrice>>, PortError> {
+        let port = self.storefront_card_price_port.as_ref().ok_or_else(|| {
+            PortError::unavailable(
+                "product.storefront_card_pricing_unavailable",
+                "Product card pricing is unavailable for this storefront",
+            )
+        })?;
+        let channel = canonical_channel_slug(&channel).map_err(|_| invalid_pricing_channel())?;
+        if let Some(trusted) = context.channel.as_deref() {
+            let trusted = canonical_channel_slug(trusted).map_err(|_| invalid_pricing_channel())?;
+            if trusted != channel {
+                return Err(invalid_pricing_channel());
+            }
+        }
+        let budget = std::time::Duration::from_millis(context.deadline_ms.unwrap_or_default())
+            .saturating_sub(started.elapsed());
+        let timeout = || {
+            PortError::timeout(
+                "product.storefront_card_pricing_deadline",
+                "Product card pricing deadline elapsed",
+            )
+        };
+        if budget.as_millis() == 0 {
+            return Err(timeout());
+        }
+        let lookup_context = context.clone().with_channel(channel).with_deadline(budget);
+        let prices = tokio::time::timeout(
+            budget,
+            port.read_storefront_card_prices(
+                lookup_context,
+                rustok_pricing_ports::StorefrontCardPriceRequest {
+                    product_ids: product_ids.clone(),
+                    currency_code,
+                },
+            ),
+        )
+        .await
+        .map_err(|_| timeout())??;
+        if prices.len() != product_ids.len()
+            || prices
+                .iter()
+                .zip(product_ids)
+                .any(|(price, id)| price.product_id != id)
+        {
+            return Err(PortError::invariant_violation(
+                "product.storefront_card_pricing_response_invalid",
+                "Pricing returned an inconsistent Product page",
+            ));
+        }
+        Ok(prices
+            .into_iter()
+            .map(|item| {
+                item.price.map(|price| crate::StorefrontProductListPrice {
+                    currency_code: price.currency_code,
+                    amount: price.amount,
+                    compare_at_amount: price.compare_at_amount,
+                    on_sale: price.on_sale,
+                })
+            })
+            .collect())
+    }
+}
+
+fn invalid_pricing_channel() -> PortError {
+    PortError::validation(
+        "product.storefront_card_pricing_channel_mismatch",
+        "Pricing channel does not match the storefront context",
+    )
+}
 
 #[cfg(test)]
 mod tests {

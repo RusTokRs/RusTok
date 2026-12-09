@@ -27,7 +27,7 @@
     {
       "module": "server-hosts",
       "profile": "outbox_relay_worker_control",
-      "consumer_source": "apps/server/src/services/event_transport_factory.rs",
+      "consumer_source": "crates/modules/rustok-events-module/src/outbox_relay_worker.rs",
       "consumer_operation": "OutboxRelayPort::process_pending_once",
       "degraded_modes": [
         "pause_relay_worker",

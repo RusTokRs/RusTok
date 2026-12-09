@@ -77,6 +77,9 @@ pub struct ModuleSpec {
     pub path: Option<String>,
     #[serde(default)]
     pub required: bool,
+    /// Reviewed stateless native connector, included only with both owners.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_connector: Option<bool>,
     #[serde(default)]
     pub version: Option<String>,
     #[serde(default)]

@@ -98,6 +98,72 @@ impl ForumTopicCanonicalResolutionService {
     }
 }
 
+/// The caller holds the tenant merge lock. Every existing predecessor of the
+/// source gains exactly one hop when the new edge is appended. Reject the
+/// write if that would exceed the same limit used by the reader. UNION (rather
+/// than UNION ALL) and the depth fence also bound traversal of corrupt cycles.
+/// The target and source must still be terminal nodes.
+pub(super) async fn ensure_merge_redirect_capacity_in<C: ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    source_topic_id: Uuid,
+    target_topic_id: Uuid,
+) -> ForumResult<()> {
+    for topic_id in [source_topic_id, target_topic_id] {
+        let step = load_resolution_step(db, tenant_id, topic_id, topic_id).await?;
+        if !step.topic_exists || !step.edges.is_empty() {
+            return Err(ForumError::TopicCanonicalResolutionConflict(topic_id));
+        }
+    }
+
+    // The target-history index starts with (tenant_id, target_topic_id).
+    // Traverse only incoming edges of the source, not the entire tenant graph.
+    let sql = match db.get_database_backend() {
+        DatabaseBackend::Postgres => r#"
+            WITH RECURSIVE predecessors(topic_id, depth) AS (
+                SELECT CAST($2 AS UUID), 0
+                UNION
+                SELECT edge.source_topic_id, predecessor.depth + 1
+                FROM predecessors predecessor
+                JOIN forum_topic_merge_operations edge
+                  ON edge.tenant_id = $1 AND edge.target_topic_id = predecessor.topic_id
+                WHERE predecessor.depth < $3
+            )
+            SELECT EXISTS (
+                SELECT 1 FROM predecessors WHERE depth >= $3
+            ) AS exceeds_limit
+        "#,
+        DatabaseBackend::Sqlite => r#"
+            WITH RECURSIVE predecessors(topic_id, depth) AS (
+                SELECT ?2, 0
+                UNION
+                SELECT edge.source_topic_id, predecessor.depth + 1
+                FROM predecessors predecessor
+                JOIN forum_topic_merge_operations edge
+                  ON edge.tenant_id = ?1 AND edge.target_topic_id = predecessor.topic_id
+                WHERE predecessor.depth < ?3
+            )
+            SELECT EXISTS (
+                SELECT 1 FROM predecessors WHERE depth >= ?3
+            ) AS exceeds_limit
+        "#,
+        backend => return Err(ForumError::Validation(format!(
+            "Forum topic merge redirect capacity does not support {backend:?}"
+        ))),
+    };
+    let limit = MAX_FORUM_TOPIC_CANONICAL_REDIRECT_HOPS as i32;
+    let row = db.query_one_raw(Statement::from_sql_and_values(
+        db.get_database_backend(), sql,
+        vec![tenant_id.into(), source_topic_id.into(), limit.into()],
+    )).await?.ok_or(ForumError::TopicCanonicalResolutionConflict(source_topic_id))?;
+    if row.try_get::<bool>("", "exceeds_limit")? {
+        return Err(ForumError::Validation(format!(
+            "Forum topic merge would exceed the canonical redirect limit of {limit} hops"
+        )));
+    }
+    Ok(())
+}
+
 async fn load_resolution_step<C: ConnectionTrait>(
     db: &C,
     tenant_id: Uuid,

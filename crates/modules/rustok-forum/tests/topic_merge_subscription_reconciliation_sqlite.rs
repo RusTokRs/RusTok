@@ -335,15 +335,25 @@ async fn merge_subscription_reconciliation_is_atomic_idempotent_and_target_autho
         &db,
         tenant_id,
         source_topic_id,
+        target_topic_id,
         source_only_user,
         raw_guard_user,
     )
     .await?;
 
-    let operation_id = Uuid::new_v4();
+    // The merge owner now composes reconciliation in the original transaction.
+    // Read the immutable receipt rather than attempting a second operation.
+    assert_eq!(reconciliation_count(&db, tenant_id).await?, 1);
+    assert_eq!(subscription_count(&db, tenant_id, source_topic_id).await?, 0);
+    let receipt = db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "SELECT operation_id, reason FROM forum_topic_merge_subscription_reconciliations WHERE tenant_id = ? AND merge_operation_id = ?",
+        vec![tenant_id.into(), merge_operation_id.into()],
+    )).await?.ok_or("automatic merge reconciliation receipt missing")?;
+    let operation_id: Uuid = receipt.try_get("", "operation_id")?;
     let input = ReconcileForumTopicMergeSubscriptionsInput {
         operation_id,
-        reason: "Retain target subscription authority after topic merge".to_string(),
+        reason: receipt.try_get("", "reason")?,
     };
     let service = ForumTopicMergeSubscriptionReconciliationService::new(db.clone());
     let reconciled = service
@@ -539,6 +549,7 @@ async fn assert_archived_subscription_database_guards(
     db: &DatabaseConnection,
     tenant_id: Uuid,
     source_topic_id: Uuid,
+    target_topic_id: Uuid,
     existing_user_id: Uuid,
     new_user_id: Uuid,
 ) -> TestResult<()> {
@@ -547,12 +558,13 @@ async fn assert_archived_subscription_database_guards(
             DbBackend::Sqlite,
             r#"
             UPDATE forum_topic_subscriptions
-            SET revision = revision + 1, updated_at = CURRENT_TIMESTAMP
+            SET topic_id = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
             WHERE tenant_id = ? AND topic_id = ? AND user_id = ?
             "#,
             vec![
-                tenant_id.into(),
                 source_topic_id.into(),
+                tenant_id.into(),
+                target_topic_id.into(),
                 existing_user_id.into(),
             ],
         ))

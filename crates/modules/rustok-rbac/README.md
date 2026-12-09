@@ -185,9 +185,12 @@ deletes or hides roles or their grants — the module's grants become
   dormant grant to an existing role, is rejected. Dormant grants already on
   a role are preserved across saves — removing them is an explicit operator
   decision, never a side effect of saving.
-- Hosts that register no `RbacModuleAvailabilityProvider` treat every
-  permission as platform-core; availability resolution failures on the
-  authentication path fail closed.
+- Native role bootstrap and GraphQL role and permission reads use the same
+  uncached host policy provider for the routed tenant. A composed host that cannot
+  resolve ownership or effective tenant policy rejects the reads rather than
+  presenting every grant as dormant, missing, or core. A deliberately
+  uncomposed GraphQL host may omit the provider and use its core catalog.
+  Authentication and write-time policy checks are unchanged.
 
 ## Known Limitations / Pending Implementation
 

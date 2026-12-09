@@ -9,7 +9,7 @@ use super::{
 };
 use rustok_api::PortError;
 use rustok_outbox_storage::idempotency;
-use sea_orm::{ConnectionTrait, DatabaseConnection, FromQueryResult, Statement};
+use sea_orm::{ConnectionTrait, FromQueryResult, Statement};
 use serde::Serialize;
 use std::collections::HashMap;
 use tracing::instrument;
@@ -343,55 +343,98 @@ impl ProductCatalogSchemaService {
         fallback_locale: &str,
         filters: &[ProductAttributeFilter],
     ) -> CommerceResult<Vec<ProductResolvedAttributeFilter>> {
+        self.resolve_storefront_attribute_filter_terms_before(
+            tenant_id,
+            requested_locale,
+            fallback_locale,
+            filters,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn resolve_storefront_attribute_filter_terms_before(
+        &self,
+        tenant_id: Uuid,
+        requested_locale: &str,
+        fallback_locale: &str,
+        filters: &[ProductAttributeFilter],
+        budget_ms: Option<u64>,
+    ) -> CommerceResult<Vec<ProductResolvedAttributeFilter>> {
+        use crate::services::catalog::helpers::{
+            begin_catalog_read_snapshot, catalog_sql_deadline, configure_catalog_read_sql,
+        };
+
+        let deadline = catalog_sql_deadline(std::time::Instant::now(), budget_ms);
         validate_product_attribute_filters(filters)?;
         if filters.is_empty() {
             return Ok(Vec::new());
         }
 
         let selections = group_product_attribute_filters(filters);
-        let definitions = load_storefront_filter_definitions(&self.db, tenant_id, filters).await?;
-        let mut resolved = Vec::with_capacity(selections.len());
-        for selection in &selections {
-            let definition = definitions
-                .get(&selection.code.to_ascii_lowercase())
-                .ok_or_else(|| {
-                    CommerceError::Validation(format!(
-                        "attribute {} is not available as a product filter",
-                        selection.code
-                    ))
-                })?;
-            let value_type = AttributeValueType::from_storage(definition.value_type.as_str())
-                .map_err(|_| {
+        let tx = begin_catalog_read_snapshot(&self.db).await?;
+        let result = async {
+            configure_catalog_read_sql(&tx, deadline).await?;
+            let definitions = load_storefront_filter_definitions(&tx, tenant_id, filters).await?;
+            let mut resolved = Vec::with_capacity(selections.len());
+            for selection in &selections {
+                let definition = definitions
+                    .get(&selection.code.to_ascii_lowercase())
+                    .ok_or_else(|| {
+                        CommerceError::Validation(format!(
+                            "attribute {} is not available as a product filter",
+                            selection.code
+                        ))
+                    })?;
+                let value_type = AttributeValueType::from_storage(definition.value_type.as_str())
+                    .map_err(|_| {
                     CommerceError::Validation(format!(
                         "attribute {} has an unsupported stored value type",
                         definition.code
                     ))
                 })?;
-            let mut predicates = Vec::with_capacity(selection.values.len());
-            for raw_value in &selection.values {
-                let predicate = resolve_storefront_filter_predicate(
-                    &self.db,
-                    tenant_id,
-                    definition,
-                    value_type,
-                    raw_value.as_str(),
-                    requested_locale,
-                    fallback_locale,
-                )
-                .await?;
-                predicates.push(predicate);
+                let mut predicates = Vec::with_capacity(selection.values.len());
+                for raw_value in &selection.values {
+                    configure_catalog_read_sql(&tx, deadline).await?;
+                    let predicate = resolve_storefront_filter_predicate(
+                        &tx,
+                        tenant_id,
+                        definition,
+                        value_type,
+                        raw_value.as_str(),
+                        requested_locale,
+                        fallback_locale,
+                    )
+                    .await?;
+                    predicates.push(predicate);
+                }
+                let predicate = if predicates.len() == 1 {
+                    predicates.remove(0)
+                } else {
+                    ProductAttributeTermExpr::Or(predicates)
+                };
+                resolved.push(ProductResolvedAttributeFilter {
+                    code: selection.code.clone(),
+                    predicate,
+                });
             }
-            let predicate = if predicates.len() == 1 {
-                predicates.remove(0)
-            } else {
-                ProductAttributeTermExpr::Or(predicates)
-            };
-            resolved.push(ProductResolvedAttributeFilter {
-                code: selection.code.clone(),
-                predicate,
-            });
+            Ok::<_, CommerceError>(resolved)
         }
-        Ok(resolved)
+        .await;
+        match result {
+            Ok(resolved) => {
+                tx.commit().await?;
+                Ok(resolved)
+            }
+            Err(error) => {
+                if tx.rollback().await.is_err() {
+                    tracing::warn!(
+                        "Failed to roll back Product Storefront attribute filter snapshot"
+                    );
+                }
+                Err(error)
+            }
+        }
     }
 }
 
@@ -409,7 +452,7 @@ struct StorefrontAttributeFilterOptionRow {
 }
 
 async fn load_storefront_filter_definitions(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     tenant_id: Uuid,
     filters: &[ProductAttributeFilter],
 ) -> CommerceResult<HashMap<String, StorefrontAttributeFilterDefinitionRow>> {
@@ -452,7 +495,7 @@ async fn load_storefront_filter_definitions(
 }
 
 async fn resolve_storefront_filter_predicate(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     tenant_id: Uuid,
     definition: &StorefrontAttributeFilterDefinitionRow,
     value_type: AttributeValueType,
@@ -507,7 +550,7 @@ async fn resolve_storefront_filter_predicate(
 }
 
 async fn load_active_option_id(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     tenant_id: Uuid,
     attribute_id: Uuid,
     selector: &str,

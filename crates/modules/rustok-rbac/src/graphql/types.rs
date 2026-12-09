@@ -7,6 +7,8 @@ pub struct RoleInfo {
     pub id: Option<String>,
     /// Opaque identity and revision of the persisted static grant set.
     pub grant_snapshot: String,
+    /// Opaque compare-and-set token for role metadata in the routed locale.
+    pub metadata_snapshot: String,
     /// Role slug, e.g. "super_admin", "admin", "manager", "customer"
     pub slug: String,
     /// Human-readable display name
@@ -58,6 +60,8 @@ pub struct UpdateRoleInput {
     pub permissions: Option<Vec<String>>,
     /// Required with permissions, including an empty list; omit for metadata-only edits.
     pub expected_grant_snapshot: Option<String>,
+    /// Required when editing name or description; omit for grant-only edits.
+    pub expected_metadata_snapshot: Option<String>,
 }
 
 #[derive(Debug, Clone, SimpleObject)]

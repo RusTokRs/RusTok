@@ -8,6 +8,138 @@
 ### Public modules
 - `module`: Module definition and RusToKModule lifecycle trait implementation.
 
+### Delivery profile ownership
+
+`EventDeliveryProfile` is defined by Events, not server settings. `parse`
+accepts only new `outbox` and `iggy` selections; `parse_persisted` also reads
+the exact legacy `outbox_iggy` value for draining historical work. Serde
+configuration continues to reject that historical choice.
+
+`registry_database_transport` admits the writer for registry-only hosts;
+`outbox_database_transport` requires the SQL writer for an explicit Outbox
+runtime. Neither starts workers or silently switches an explicit Iggy
+selection to Outbox. The host still admits the configured standalone Iggy
+journal and composes workers; full backend build isolation remains open.
+
+### Profile persistence and cutover
+
+The `profile-read` feature exposes the `event_delivery_settings` model and
+`desired_profile` without either backend. The `profile-control` feature
+adds `save_profile` and both transport implementations. Events selects and executes the required
+preflight and owns the private commit step. It preserves the
+relay-policy/profile/journal/Outbox transaction fences and commits journal
+retirement with the profile singleton, including the operator actor. Host
+composition still supplies connector readiness, journal settings, the admitted
+broker and consumer-group requirements through lazy host callbacks. Events
+owns journal settings validation, checkpoint verification, reverse-cutover
+Outbox drain admission and retirement-proof construction. Existing migration ownership is
+unchanged. This feature intentionally includes both delivery implementations
+for cross-backend cutover; independent publisher features do not enable it.
+The server model path re-exports the owner entity for existing callers.
+
+### Iggy publisher route admission
+
+`admit_iggy_publisher_route` validates the exact configured journal/broker
+route. Only a designated worker host may admit an unbound route, and only
+with an empty dedicated stream across all canonical event topics. The
+separate `check_iggy_publisher_readiness` requires a bound route and never
+initializes it. Neither API starts delivery workers or owns connector
+shutdown. `iggy-publisher` exposes these checks without enabling Outbox.
+
+### Outbox operator boundary
+
+The `outbox_dlq` facade under `outbox-worker` exposes only the owner DTOs,
+listing and audited replay command, with the trusted `DlqReplayAuthority` seam.
+The host admits the active route and supplies credential authority; it never
+updates Outbox rows or settles replay receipts directly.
+
+### SQL intake boundary
+
+`OutboxIntakeSource` is available under `outbox-publisher`. It implements
+`rustok_core::events::SqlEventIntakeSource`, selecting bounded committed rows
+with caller-owned terminal-ID exclusions and retaining the source row lock in
+the caller's transaction. It also exposes registration, historical receipt
+backfill and transactional acknowledgement through the canonical Outbox ledger.
+No Notifications schema or decoder is embedded in Events. Streaming delivery
+uses the existing acknowledged envelope contract rather than SQL polling.
+
+### Acknowledged local SQL delivery
+
+`LocalEventDeliveryTransport::new(listener_bus)` composes the local Outbox target
+before the host starts its dispatcher. Both root envelopes and roots carried in
+`ContractEventEnvelope` await the canonical acknowledged listener registry;
+sealed-family delivery preserves the existing matching-handler requirement.
+An absent or stopped registry and handler failures propagate to the relay.
+The ordinary memory transport remains best-effort. Events owns the existing
+`event_local_delivery_metrics_snapshot` counter and failure diagnostics.
+`RelayRuntimeConfig::new`, `verify_startup_route`, and `metrics` expose relay
+configuration, startup admission and observation through Events.
+
+### Delivery worker supervision
+
+`iggy-worker` enables standalone Iggy journal publisher supervision and
+per-topic module delivery without Outbox. `outbox-worker` enables SQL relay,
+Outbox retention without Iggy. Both worker features enable shared
+`receipt-retention`, which uses the existing receipt persistence library
+without requiring the full SQL relay crate or a broker.
+`profile-control` enables both worker features and the historical
+Outbox-to-Iggy route. The host supplies
+concrete configuration, decorated listeners and a stop watch, then owns
+registration, joins and connector shutdown. Existing server module paths
+re-export the same owner types. Workers use the shared `rustok-runtime`
+shutdown admission/retry functions, and topic failure tests exercise the
+same join observer as production. The relay owns admitted passes to completion,
+retains panic evidence until the next admitted pass, and exposes its existing
+restart metric. The historical service actor identity is preserved. No transport-specific worker is enabled
+by publisher-only features. The current combined host still requires both
+backends; single-backend host runtime and installation composition remain open.
+The independent feature graph and its tests are not yet build-verified.
+
+### SQL delivery policy
+
+`RelayRetryPolicy`, `DlqSettings` and `OutboxRetentionSettings` are owned by
+Events under `receipt-retention`. SQL-specific resolution requires
+`outbox-worker`. The host's existing settings paths re-export
+these types without changing their serialized field names or defaults.
+Events resolves the relay execution configuration and validates bounded
+retention separately for SQL delivery and for owner-operation receipts in
+standalone Iggy. Receipt retention remains independent of event-row retention.
+The shared storage crate is still linked for receipt persistence and its clock
+fences; this does not install or prune `sys_events` on an Iggy-only database.
+
+The `iggy-worker` feature exposes `event_dlq_duplicate_alert_observer::start`.
+The host passes the admitted runtime, a lazy connector resolver and shutdown
+watch, retains the returned handle and joins its task. Outbox and standalone
+Iggy never resolve the connector for this historical physical DLQ observer.
+
+### Delivery runtime composition
+
+`EventRuntime` is the Events-owned runtime value, available with either
+worker feature. Only compiled backend fields are present. Its readiness
+check takes an explicit optional journal publisher with `iggy-worker` and
+no publisher argument otherwise, never the server context.
+`EventDeliveryProfile::worker_is_compiled` reports compile-time availability;
+readiness fails closed for unsupported profiles and historical drains
+without `profile-control`. Availability does not imply runtime admission. Events
+constructs journal publishers and canonical journal module routes, local
+SQL relays and historical broker-only relays with their matching module
+consumer routes. The host supplies the database, admitted broker and effect
+decorators; stable route identities remain unchanged. The host still
+orchestrates preparation, shutdown fencing and publication of the runtime.
+`journal_transport` is available with `iggy-publisher`, the canonical
+`journal_module_delivery` constructor with `iggy-worker`, and
+`local_outbox_relay` and `verify_local_outbox_resume` with `outbox-worker`.
+The local resume check shares the storage-level consumer-obligation query
+with the historical Iggy cutover implementation; an Outbox-only worker can
+reject outstanding obligations on another route without linking Iggy.
+Conversely, `verify_outbox_drain_for_iggy` is available under `iggy-worker`
+without linking the full SQL relay. It accepts a fresh database without an
+Outbox queue, or verifies its actual drain using the shared storage-level
+transaction fences, dispatch-attempt and consumer-acknowledgement predicates.
+Existing reverse-cutover and retention paths reuse those predicates. Historical `legacy_iggy_relay`
+requires `profile-control`, which also provides profile switching. The
+current server still uses that combined feature.
+
 ### Optional publisher composition
 
 Select `outbox-publisher` or `iggy-publisher` to compile the corresponding
@@ -31,14 +163,21 @@ full snapshot, the admin status reads only pending and failed counts, and
 readiness reads only the oldest pending timestamp. The tenant operator view
 uses `tenant_counters(tenant_id)`; the server exposes it to the native admin
 through the read-only `rustok-api` diagnostics port after tenant authorization.
+With `outbox-worker`, `EventRuntime::scrape_outbox_metrics` projects the
+existing queue and relay Prometheus series without exposing the relay to the
+host's metrics endpoint. An inactive transport contributes no series; an
+unavailable admitted queue reports an unknown (`NaN`) backlog, not zero.
 
 ## Platform Capability Bindings
 - Runtime module adapter for platform events capability.
 - Core lifecycle integration with `rustok-core::module::RusToKModule`.
 
 ## Domain Collaborations
-- Registers the Events capability and delegates profile assembly to the host.
-- Binds with platform event brokers and event dispatchers.
+- Registers the required Events delivery capability and resolves the admitted publisher.
+- Delegates concrete profile assembly and lifecycle to the host.
+- Exposes alternative delivery backends through one Events boundary; business
+  owners never select a transport. Future brokers require contract-compatible
+  implementation and admission before becoming selectable.
 
 ## Minimum Contract Set
 

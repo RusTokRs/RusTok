@@ -66,6 +66,7 @@ mod native_candidate_admission;
 pub use native_candidate_admission::{
     NativeCandidateBuildAdmission, NativeCandidateBuildAdmissionAuthorizer,
     NativeCandidateBuildAdmissionCommand, NativeCandidateBuildAdmissionError,
+    NativeCandidateSource, NativeCandidateSourceAuthorizer, NativeCandidateSourceReader,
     SeaOrmNativeCandidateBuildAdmissionService,
 };
 #[cfg(feature = "oci-distribution")]

@@ -22,8 +22,8 @@
 use rustok_channel::{
     ChannelError, ChannelResolutionRuleDefinition, ChannelResponse, ChannelService,
     CreateChannelInput, CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
-    CreateChannelTargetInput, ResolutionAction, ResolutionPredicate, UpdateChannelInput,
-    migrations,
+    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, ResolutionAction,
+    ResolutionPredicate, UpdateChannelInput, UpdateChannelTargetInput, migrations,
 };
 use rustok_test_utils::setup_test_db;
 use sea_orm::{ConnectionTrait, DatabaseConnection, Statement};
@@ -146,6 +146,11 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
         .await
         .expect("French admin catalog");
     assert_eq!(french.channels[0].channel.name, "Boutique");
+    let french_source = Some(rustok_channel::ChannelNameDisplaySource::Translation {
+        locale: "fr-CA".into(),
+    });
+    assert_eq!(french.channels[0].display_name_source, french_source);
+    assert_eq!(french.policy_sets[0].display_name_source, french_source);
     assert_eq!(french.channel_options[0].name, "Boutique");
     assert_eq!(french.policy_sets[0].policy_set.name, "Règles");
     let german = base
@@ -168,15 +173,36 @@ async fn localized_channel_and_policy_names_keep_exact_translations_and_fallback
         "Default policy"
     );
 
+    let english_fallback = german
+        .read_admin_catalog(tenant, Default::default())
+        .await
+        .expect("English fallback catalog");
+    let english_source = Some(rustok_channel::ChannelNameDisplaySource::Translation {
+        locale: "en".into(),
+    });
+    assert_eq!(
+        english_fallback.channels[0].display_name_source,
+        english_source
+    );
+    assert_eq!(
+        english_fallback.policy_sets[0].display_name_source,
+        english_source
+    );
+    assert!(english_fallback.exact_names.channels.is_empty());
+    assert!(english_fallback.exact_names.policy_sets.is_empty());
+
     // A request snapshot can outlive a site-default change. Admin display must
     // use that snapshot, not reread a different default from the database.
-    let admission = rustok_api::SiteLocaleAdmission::new(["de", "fr-CA"], "fr-CA".into());
-    let snapshot = german.clone().with_site_locale_admission(Some(&admission));
+    let snapshot = german.clone().with_name_fallback_locale(
+        rustok_api::TenantLocale::new("fr-CA").expect("host fallback locale"),
+    );
     let catalog = snapshot
         .read_admin_catalog(tenant, Default::default())
         .await
         .expect("host snapshot");
     assert_eq!(catalog.channels[0].channel.name, "Boutique");
+    assert_eq!(catalog.channels[0].display_name_source, french_source);
+    assert_eq!(catalog.policy_sets[0].display_name_source, french_source);
     assert_eq!(catalog.channel_options[0].name, "Boutique");
     assert_eq!(catalog.policy_sets[0].policy_set.name, "Règles");
     assert_eq!(catalog.exact_names.locale, "de");
@@ -322,6 +348,14 @@ async fn legacy_channel_and_policy_names_are_preserved_but_not_runtime_fallbacks
         .await
         .expect("legacy review");
     assert_eq!(review.channels[0].channel.name, "web");
+    assert_eq!(
+        review.channels[0].display_name_source,
+        Some(rustok_channel::ChannelNameDisplaySource::Slug)
+    );
+    assert_eq!(
+        review.policy_sets[0].display_name_source,
+        Some(rustok_channel::ChannelNameDisplaySource::Slug)
+    );
     assert_eq!(review.policy_sets[0].policy_set.name, "rules");
     assert_eq!(
         review
@@ -485,6 +519,74 @@ async fn only_one_active_policy_set_per_tenant() {
 }
 
 #[tokio::test]
+async fn rejected_active_policy_creation_preserves_the_active_set_and_retry_is_a_noop() {
+    let db = setup_channel_db().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id, "policy-rollback").await;
+    let service = ChannelService::new(db.clone());
+    let input = |slug: &str, name: &str, is_active| CreateChannelResolutionPolicySetInput {
+        tenant_id,
+        slug: slug.into(),
+        name: name.into(),
+        is_active,
+    };
+    let original = service
+        .create_resolution_policy_set(input("active", "Original", true))
+        .await
+        .unwrap();
+    let draft = service
+        .create_resolution_policy_set(input("draft", "Draft", false))
+        .await
+        .unwrap();
+    let before = rustok_channel::read_resolution_invalidation_generation(&db)
+        .await
+        .unwrap();
+    let error = service
+        .create_resolution_policy_set(input("draft", "Conflict", true))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, ChannelError::PolicySetSlugAlreadyExists(slug) if slug == "draft"));
+    assert!(
+        service
+            .get_resolution_policy_set(original.id)
+            .await
+            .unwrap()
+            .is_active
+    );
+    assert!(
+        !service
+            .get_resolution_policy_set(draft.id)
+            .await
+            .unwrap()
+            .is_active
+    );
+    let unchanged = service
+        .set_active_resolution_policy_set(original.id)
+        .await
+        .unwrap();
+    assert_eq!(unchanged.updated_at, original.updated_at);
+    assert_eq!(
+        rustok_channel::read_resolution_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        before
+    );
+
+    let switched = service
+        .set_active_resolution_policy_set(draft.id)
+        .await
+        .unwrap();
+    assert!(switched.is_active);
+    assert!(
+        !service
+            .get_resolution_policy_set(original.id)
+            .await
+            .unwrap()
+            .is_active
+    );
+}
+
+#[tokio::test]
 async fn deactivating_the_default_promotes_the_oldest_active_channel() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
@@ -543,6 +645,53 @@ async fn deactivating_the_last_active_channel_clears_the_default() {
             .expect("default lookup should succeed")
             .is_none(),
         "a tenant without active channels has no default"
+    );
+}
+
+#[tokio::test]
+async fn reactivation_restores_only_a_missing_default() {
+    let db = setup_channel_db().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id, "tenant").await;
+    let service = ChannelService::new(db.clone());
+    let first = create_channel(&db, tenant_id, "first").await;
+    let second = create_channel(&db, tenant_id, "second").await;
+
+    service
+        .set_channel_active(tenant_id, second.id, false)
+        .await
+        .unwrap();
+    service
+        .set_channel_active(tenant_id, first.id, false)
+        .await
+        .unwrap();
+    assert!(
+        service
+            .get_default_channel(tenant_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let restored = service
+        .set_channel_active(tenant_id, second.id, true)
+        .await
+        .unwrap();
+    assert!(restored.is_active && restored.is_default);
+    let additional = service
+        .set_channel_active(tenant_id, first.id, true)
+        .await
+        .unwrap();
+    assert!(additional.is_active && !additional.is_default);
+    assert_eq!(
+        service
+            .get_default_channel(tenant_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .channel
+            .id,
+        second.id,
     );
 }
 
@@ -646,6 +795,54 @@ async fn adding_a_second_primary_target_demotes_the_previous_one() {
 }
 
 #[tokio::test]
+async fn rejected_primary_target_update_keeps_the_old_primary_and_host() {
+    let db = setup_channel_db().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&db, tenant_id, "target-update").await;
+    let service = ChannelService::new(db.clone());
+    let channel = create_channel(&db, tenant_id, "channel").await;
+    let other = create_channel(&db, tenant_id, "other").await;
+    add_web_target(&db, channel.id, "old.example.test", true).await;
+    add_web_target(&db, channel.id, "candidate.example.test", false).await;
+    add_web_target(&db, other.id, "claimed.example.test", true).await;
+
+    let detail = service.get_channel_detail(channel.id).await.unwrap();
+    let candidate = detail
+        .targets
+        .iter()
+        .find(|target| target.value == "candidate.example.test")
+        .unwrap();
+    let error = service
+        .update_target(
+            channel.id,
+            candidate.id,
+            UpdateChannelTargetInput {
+                target_type: "web_domain".into(),
+                value: "claimed.example.test".into(),
+                is_primary: true,
+                settings: None,
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(error, ChannelError::TargetAlreadyExists(_, value) if value == "claimed.example.test")
+    );
+
+    let detail = service.get_channel_detail(channel.id).await.unwrap();
+    assert_eq!(detail.targets.len(), 2);
+    assert!(
+        detail
+            .targets
+            .iter()
+            .any(|target| target.is_primary && target.value == "old.example.test")
+    );
+    assert!(detail.targets.iter().any(|target| target.id == candidate.id
+        && !target.is_primary
+        && target.value == "candidate.example.test"));
+}
+
+#[tokio::test]
 async fn channel_settings_must_be_a_json_object() {
     let db = setup_channel_db().await;
     let tenant_id = Uuid::new_v4();
@@ -740,6 +937,20 @@ async fn removing_a_resolution_rule_twice_answers_not_found() {
     assert!(
         matches!(second, Err(ChannelError::NotFound(id)) if id == rule.id),
         "a rule that is already gone must answer NotFound, not a storage error"
+    );
+
+    let stale_reorder = service
+        .reorder_resolution_rules(
+            policy_set.id,
+            ReorderChannelResolutionRulesInput {
+                expected_rule_ids: vec![rule.id],
+                rule_ids: vec![rule.id],
+            },
+        )
+        .await;
+    assert!(
+        stale_reorder.unwrap_err().is_stale_rule_order(),
+        "a stale permutation conflicts even when the policy set has no rules left"
     );
 }
 

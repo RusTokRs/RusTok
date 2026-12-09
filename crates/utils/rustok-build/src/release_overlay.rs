@@ -209,6 +209,17 @@ mod tests {
                 },
             },
             "schema = 2\n[modules]\n".to_string(),
+            crate::BuildExecutionPlan {
+                runtime_mode: crate::BuildRuntimeMode::Full,
+                cargo_package: "rustok-server".into(),
+                cargo_profile: "release".into(),
+                cargo_target: Some("x86_64-unknown-linux-gnu".into()),
+                cargo_no_default_features: true,
+                cargo_features: vec!["mod-blog".into()],
+                cargo_command: "cargo build".into(),
+                admin_build: None,
+                storefront_build: None,
+            },
         )
     }
 

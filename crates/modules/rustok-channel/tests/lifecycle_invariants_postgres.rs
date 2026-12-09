@@ -23,14 +23,22 @@
 //!   --test lifecycle_invariants_postgres -- --ignored
 //! ```
 
-use std::{env, error::Error};
+use std::{env, error::Error, time::Duration};
 
-use rustok_channel::ChannelService;
+use rustok_channel::{
+    BindChannelModuleInput, BindChannelOauthAppInput, ChannelError, ChannelResolutionOrigin,
+    ChannelResolutionRuleDefinition, ChannelResolver, ChannelRuleFieldEdit, ChannelService,
+    CreateChannelInput, CreateChannelResolutionPolicySetInput, CreateChannelResolutionRuleInput,
+    CreateChannelTargetInput, ReorderChannelResolutionRulesInput, RequestFacts, ResolutionAction,
+    ResolutionPredicate, UpdateChannelResolutionRuleInput, UpdateChannelTargetInput,
+};
 use rustok_test_utils::{
     connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
     postgres_database_url, unique_postgres_database_name,
 };
-use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, sea_query::Value};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait, sea_query::Value,
+};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -50,6 +58,20 @@ async fn channel_lifecycle_invariants_hold_on_postgres() -> TestResult {
         let url = postgres_database_url(&admin_url, &name);
         let db = connect_postgres(&url).await?;
         install_owner_schema(&db).await?;
+        verify_initial_channel_provisioning(&db).await?;
+        verify_concurrent_reactivation(&db).await?;
+        verify_creation_waiting_on_default_deactivation(&db).await?;
+        verify_manual_default_order(&db, false).await?;
+        verify_manual_default_order(&db, true).await?;
+        verify_primary_target_write_order(&db).await?;
+        verify_child_write_after_parent_delete(&db, false).await?;
+        verify_child_write_after_parent_delete(&db, true).await?;
+        verify_oauth_bind_rechecks_app_after_deactivation(&db).await?;
+        verify_policy_rule_write_order(&db).await?;
+        verify_policy_activation_locks_before_generation(&db, false).await?;
+        verify_policy_activation_locks_before_generation(&db, true).await?;
+        verify_policy_rename_takes_generation_before_translation_clock(&db).await?;
+        verify_resolution_reads_one_committed_snapshot(&db).await?;
         verify_up_invariants(&db).await?;
         verify_down_restores_the_retired_column(&db).await
     }
@@ -97,6 +119,733 @@ async fn install_owner_schema(db: &DatabaseConnection) -> TestResult {
         migration.up(&manager).await?;
     }
     Ok(())
+}
+
+async fn verify_initial_channel_provisioning(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "initial-channel").await?;
+    let service = ChannelService::new(db.clone());
+    let (left, right) = tokio::join!(
+        service.ensure_initial_default_channel(tenant),
+        service.ensure_initial_default_channel(tenant),
+    );
+    left?;
+    right?;
+    let (channels, count) = service.list_channels(tenant, 1, 10).await?;
+    assert_eq!(count, 1);
+    assert_eq!(channels[0].slug, "default");
+    assert_eq!(channels[0].name, "Default Channel");
+    assert!(channels[0].is_active && channels[0].is_default);
+    Ok(())
+}
+
+async fn verify_concurrent_reactivation(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "reactivation").await?;
+    let service = ChannelService::new(db.clone());
+    let mut ids = Vec::new();
+    for slug in ["first", "second"] {
+        let channel = service
+            .create_channel(CreateChannelInput {
+                tenant_id: tenant,
+                slug: slug.into(),
+                name: slug.into(),
+                settings: None,
+            })
+            .await?;
+        ids.push(channel.id);
+    }
+    service.set_channel_active(tenant, ids[1], false).await?;
+    service.set_channel_active(tenant, ids[0], false).await?;
+    assert!(service.get_default_channel(tenant).await?.is_none());
+
+    let (left, right) = tokio::join!(
+        service.set_channel_active(tenant, ids[0], true),
+        service.set_channel_active(tenant, ids[1], true),
+    );
+    let (left, right) = (left?, right?);
+    assert!(left.is_active && right.is_active);
+    assert_ne!(left.is_default, right.is_default);
+    let default = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("default was not restored")?;
+    assert_eq!(
+        default.channel.id,
+        if left.is_default { left.id } else { right.id }
+    );
+    Ok(())
+}
+
+async fn verify_creation_waiting_on_default_deactivation(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "create-during-deactivation").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let old = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("test needs an initial default")?;
+
+    // Hold the final write of deactivating the only active channel open so
+    // normal creation starts while the old default is still visible to readers.
+    let deactivation = db.begin().await?;
+    let pid: i32 = deactivation
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await?
+        .ok_or("missing PostgreSQL backend pid")?
+        .try_get("", "pid")?;
+    deactivation
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE channels SET is_active = FALSE, is_default = FALSE WHERE tenant_id = $1 AND id = $2",
+            [tenant.into(), old.channel.id.into()],
+        ))
+        .await?;
+
+    let commit_when_insert_waits = async move {
+        wait_for_blocked_backend(db, pid, None).await?;
+        deactivation.commit().await?;
+        Ok::<(), Box<dyn Error>>(())
+    };
+
+    let (created, committed) = tokio::join!(
+        service.create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "replacement".into(),
+            name: "Replacement".into(),
+            settings: None,
+        }),
+        commit_when_insert_waits,
+    );
+    committed?;
+    let created = created?;
+    assert!(created.is_active && created.is_default);
+    let default = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("default was lost")?;
+    assert_eq!(default.channel.id, created.id);
+    Ok(())
+}
+
+async fn verify_manual_default_order(db: &DatabaseConnection, delete: bool) -> TestResult {
+    let tenant = Uuid::new_v4();
+    let slug = if delete {
+        "default-delete"
+    } else {
+        "default-deactivate"
+    };
+    seed_tenant(db, tenant, slug).await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let previous_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing initial default")?
+        .channel
+        .id;
+    let target_id = service
+        .create_channel(CreateChannelInput {
+            tenant_id: tenant,
+            slug: "replacement".into(),
+            name: "Replacement".into(),
+            settings: None,
+        })
+        .await?
+        .id;
+
+    // Pause explicit promotion after it enters the lifecycle critical section
+    // but before it locks its target. The outgoing command must queue without
+    // taking the old default's row lock.
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_backend_pid() AS pid FROM channels WHERE tenant_id = $1 AND id = $2 FOR UPDATE",
+        [tenant.into(), target_id.into()],
+    )).await?.ok_or("missing target row")?.try_get("", "pid")?;
+    let setter = service.clone();
+    let promote = tokio::spawn(async move {
+        setter
+            .set_default_channel_for_tenant(tenant, target_id)
+            .await
+    });
+    let setter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
+    let mutator = service.clone();
+    let retire = tokio::spawn(async move {
+        if delete {
+            mutator.delete_channel(tenant, previous_id).await
+        } else {
+            mutator.set_channel_active(tenant, previous_id, false).await
+        }
+    });
+    wait_for_blocked_backend(db, setter_pid, Some("advisory")).await?;
+    gate.commit().await?;
+    promote.await??;
+    retire.await??;
+    let default = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("default was lost")?;
+    assert_eq!(default.channel.id, target_id);
+    assert!(default.channel.is_active);
+    Ok(())
+}
+
+async fn verify_primary_target_write_order(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "primary-target-order").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+    let previous = service
+        .add_target(channel_id, web_target("old.example.test", true))
+        .await?;
+    let candidate = service
+        .add_target(channel_id, web_target("new.example.test", false))
+        .await?;
+
+    // Pause promotion before it acquires the candidate row. An edit of the
+    // old primary must queue on admission rather than taking an overlapping row.
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid FROM channel_targets WHERE id = $1 FOR UPDATE",
+            [candidate.id.into()],
+        ))
+        .await?
+        .ok_or("missing target row")?
+        .try_get("", "pid")?;
+    let promoter = service.clone();
+    let promote = tokio::spawn(async move {
+        promoter
+            .update_target(
+                channel_id,
+                candidate.id,
+                UpdateChannelTargetInput {
+                    target_type: "web_domain".into(),
+                    value: "new.example.test".into(),
+                    is_primary: true,
+                    settings: None,
+                },
+            )
+            .await
+    });
+    let promoter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
+    let editor = service.clone();
+    let edit = tokio::spawn(async move {
+        editor
+            .update_target(
+                channel_id,
+                previous.id,
+                UpdateChannelTargetInput {
+                    target_type: "web_domain".into(),
+                    value: "renamed.example.test".into(),
+                    is_primary: false,
+                    settings: None,
+                },
+            )
+            .await
+    });
+    wait_for_blocked_backend(db, promoter_pid, Some("advisory")).await?;
+    gate.commit().await?;
+    assert!(promote.await??.is_primary);
+    assert!(!edit.await??.is_primary);
+    let detail = service.get_channel_detail(channel_id).await?;
+    assert_eq!(detail.targets.len(), 2);
+    assert!(
+        detail
+            .targets
+            .iter()
+            .any(|target| target.id == candidate.id && target.is_primary)
+    );
+    assert!(detail.targets.iter().any(|target| target.id == previous.id
+        && target.value == "renamed.example.test"
+        && !target.is_primary));
+    Ok(())
+}
+
+async fn verify_child_write_after_parent_delete(
+    db: &DatabaseConnection,
+    bind_module: bool,
+) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(
+        db,
+        tenant,
+        if bind_module {
+            "module-after-delete"
+        } else {
+            "target-after-delete"
+        },
+    )
+    .await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid FROM channels WHERE id = $1 FOR UPDATE",
+            [channel_id.into()],
+        ))
+        .await?
+        .ok_or("missing channel row")?
+        .try_get("", "pid")?;
+    let deleter = service.clone();
+    let delete = tokio::spawn(async move { deleter.delete_channel(tenant, channel_id).await });
+    let deleter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
+    let add = tokio::spawn(async move {
+        if bind_module {
+            service
+                .bind_module(
+                    channel_id,
+                    BindChannelModuleInput {
+                        module_slug: "blog".into(),
+                        is_enabled: true,
+                        settings: None,
+                    },
+                )
+                .await
+                .map(|_| ())
+        } else {
+            service
+                .add_target(channel_id, web_target("deleted.example.test", true))
+                .await
+                .map(|_| ())
+        }
+    });
+    wait_for_blocked_backend(db, deleter_pid, Some("advisory")).await?;
+    gate.commit().await?;
+    delete.await??;
+    assert!(matches!(add.await?, Err(ChannelError::NotFound(id)) if id == channel_id));
+    Ok(())
+}
+
+async fn verify_oauth_bind_rechecks_app_after_deactivation(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "oauth-after-deactivation").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let channel_id = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+    let app_id = Uuid::new_v4();
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO oauth_apps (id, tenant_id, name, slug) VALUES ($1, $2, 'App', 'app')",
+        [app_id.into(), tenant.into()],
+    ))
+    .await?;
+
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE oauth_apps SET is_active = FALSE WHERE id = $1 RETURNING pg_backend_pid() AS pid",
+        [app_id.into()],
+    )).await?.ok_or("missing OAuth app")?.try_get("", "pid")?;
+    let binder = service.clone();
+    let bind = tokio::spawn(async move {
+        binder
+            .bind_oauth_app(
+                channel_id,
+                BindChannelOauthAppInput {
+                    oauth_app_id: app_id,
+                    role: None,
+                },
+            )
+            .await
+    });
+    wait_for_blocked_backend(db, gate_pid, None).await?;
+    gate.commit().await?;
+    assert!(matches!(bind.await?, Err(ChannelError::NotFound(id)) if id == app_id));
+    assert!(
+        service
+            .get_channel_detail(channel_id)
+            .await?
+            .oauth_apps
+            .is_empty()
+    );
+    Ok(())
+}
+
+fn web_target(host: &str, is_primary: bool) -> CreateChannelTargetInput {
+    CreateChannelTargetInput {
+        target_type: "web_domain".into(),
+        value: host.into(),
+        is_primary,
+        settings: None,
+    }
+}
+
+async fn verify_policy_rule_write_order(db: &DatabaseConnection) -> TestResult {
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(db, tenant_id, "rule-write-order").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant_id).await?;
+    let retained = service
+        .get_default_channel(tenant_id)
+        .await?
+        .ok_or("missing default")?
+        .channel
+        .id;
+    let retired = service
+        .create_channel(CreateChannelInput {
+            tenant_id,
+            slug: "retired".into(),
+            name: "Retired".into(),
+            settings: None,
+        })
+        .await?
+        .id;
+    let set_id = service
+        .create_resolution_policy_set(CreateChannelResolutionPolicySetInput {
+            tenant_id,
+            slug: "routes".into(),
+            name: "Routes".into(),
+            is_active: true,
+        })
+        .await?
+        .id;
+
+    let create_rule = |channel_id, host: &str, priority| CreateChannelResolutionRuleInput {
+        priority,
+        is_active: true,
+        definition: ChannelResolutionRuleDefinition {
+            predicates: vec![ResolutionPredicate::HostEquals(host.into())],
+            action: ResolutionAction::ResolveToChannel { channel_id },
+        },
+    };
+    let kept_rule = service
+        .create_resolution_rule(set_id, create_rule(retained, "initial.example.test", 70))
+        .await?
+        .id;
+    let dropped_rule = service
+        .create_resolution_rule(set_id, create_rule(retired, "retired.example.test", 80))
+        .await?
+        .id;
+
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_backend_pid() AS pid FROM channel_resolution_policy_rules WHERE id = $1 FOR UPDATE",
+        [kept_rule.into()],
+    )).await?.ok_or("missing policy rule")?.try_get("", "pid")?;
+    let host_editor = service.clone();
+    let host_patch = tokio::spawn(async move {
+        host_editor
+            .update_resolution_rule(
+                set_id,
+                kept_rule,
+                patch_rule(Some("renamed.example.test"), None),
+            )
+            .await
+    });
+    let host_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
+    let locale_editor = service.clone();
+    let locale_patch = tokio::spawn(async move {
+        locale_editor
+            .update_resolution_rule(set_id, kept_rule, patch_rule(None, Some("fr")))
+            .await
+    });
+    wait_for_blocked_backend(db, host_pid, Some("advisory")).await?;
+    gate.commit().await?;
+    host_patch.await??;
+    assert_eq!(
+        locale_patch.await??.definition.predicates,
+        vec![
+            ResolutionPredicate::HostEquals("renamed.example.test".into()),
+            ResolutionPredicate::LocaleEquals("fr".into()),
+        ],
+    );
+
+    let stale = service
+        .update_resolution_rule(
+            set_id,
+            kept_rule,
+            patch_rule(Some("stale.example.test"), None),
+        )
+        .await
+        .unwrap_err();
+    assert!(stale.is_stale_rule_field());
+    assert!(stale.to_string().contains("host_equals"));
+
+    // A channel deletion cascades to its rules. Reorder must validate its
+    // submitted permutation after that deletion, without updating survivors.
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid FROM channels WHERE id = $1 FOR UPDATE",
+            [retired.into()],
+        ))
+        .await?
+        .ok_or("missing retiring channel")?
+        .try_get("", "pid")?;
+    let deleter = service.clone();
+    let delete = tokio::spawn(async move { deleter.delete_channel(tenant_id, retired).await });
+    let deleter_pid = wait_for_blocked_backend(db, gate_pid, None).await?;
+    let reorderer = service.clone();
+    let reorder = tokio::spawn(async move {
+        reorderer
+            .reorder_resolution_rules(
+                set_id,
+                ReorderChannelResolutionRulesInput {
+                    expected_rule_ids: vec![kept_rule, dropped_rule],
+                    rule_ids: vec![dropped_rule, kept_rule],
+                },
+            )
+            .await
+    });
+    wait_for_blocked_backend(db, deleter_pid, Some("advisory")).await?;
+    gate.commit().await?;
+    delete.await??;
+    assert!(reorder.await?.unwrap_err().is_stale_rule_order());
+    let rules = service.list_active_resolution_rules(tenant_id).await?;
+    assert_eq!(rules.len(), 1);
+    assert_eq!((rules[0].id, rules[0].priority), (kept_rule, 70));
+    Ok(())
+}
+
+fn patch_rule(host: Option<&str>, locale: Option<&str>) -> UpdateChannelResolutionRuleInput {
+    UpdateChannelResolutionRuleInput {
+        priority: None,
+        is_active: None,
+        action_channel_id: None,
+        host_equals: host
+            .map(|value| ChannelRuleFieldEdit::new("initial.example.test".into(), value.into())),
+        host_suffix: None,
+        oauth_app_id: None,
+        surface: None,
+        locale: locale.map(|value| ChannelRuleFieldEdit::new(String::new(), value.into())),
+    }
+}
+
+async fn verify_policy_activation_locks_before_generation(
+    db: &DatabaseConnection,
+    create: bool,
+) -> TestResult {
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(
+        db,
+        tenant_id,
+        if create {
+            "policy-create-order"
+        } else {
+            "policy-activation-order"
+        },
+    )
+    .await?;
+    let service = ChannelService::new(db.clone());
+    let previous = service
+        .create_resolution_policy_set(policy_set(tenant_id, "previous", true))
+        .await?;
+    let target = service
+        .create_resolution_policy_set(policy_set(tenant_id, "target", false))
+        .await?;
+
+    // A rename holds a policy row before it can advance the resolution
+    // generation. Pause activation on that row and verify it has not already
+    // taken the generation lock in the opposite order.
+    let gate = db.begin().await?;
+    let blocked_id = if create { previous.id } else { target.id };
+    let gate_pid: i32 = gate.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "SELECT pg_backend_pid() AS pid FROM channel_resolution_policy_sets WHERE id = $1 FOR UPDATE",
+        [blocked_id.into()],
+    )).await?.ok_or("missing policy set")?.try_get("", "pid")?;
+    let activator = service.clone();
+    let activation = tokio::spawn(async move {
+        if create {
+            activator
+                .create_resolution_policy_set(policy_set(tenant_id, "new", true))
+                .await
+        } else {
+            activator.set_active_resolution_policy_set(target.id).await
+        }
+    });
+    wait_for_blocked_backend(db, gate_pid, None).await?;
+    let generation = gate.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT generation FROM channel_resolution_invalidation_state WHERE scope = 'resolution' FOR UPDATE NOWAIT",
+    )).await?;
+    assert!(generation.is_some());
+    gate.commit().await?;
+
+    let activated = activation.await??;
+    assert!(activated.is_active);
+    assert_eq!(activated.slug, if create { "new" } else { "target" });
+    assert!(
+        !service
+            .get_resolution_policy_set(previous.id)
+            .await?
+            .is_active
+    );
+    Ok(())
+}
+
+async fn verify_policy_rename_takes_generation_before_translation_clock(
+    db: &DatabaseConnection,
+) -> TestResult {
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(db, tenant_id, "policy-rename-order").await?;
+    let service = ChannelService::new(db.clone());
+    let set = service
+        .create_resolution_policy_set(policy_set(tenant_id, "routes", true))
+        .await?;
+
+    // Creation locks the generation before writing the localized name. A
+    // concurrent rename waiting on the generation must not own the clock.
+    let gate = db.begin().await?;
+    let gate_pid: i32 = gate.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT pg_backend_pid() AS pid FROM channel_resolution_invalidation_state WHERE scope = 'resolution' FOR UPDATE",
+    )).await?.ok_or("missing resolution generation")?.try_get("", "pid")?;
+    let rename = tokio::spawn(async move {
+        service
+            .rename_resolution_policy_set(tenant_id, set.id, "Renamed")
+            .await
+    });
+    wait_for_blocked_backend(db, gate_pid, None).await?;
+    let clock = gate
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT position FROM channel_translation_clock WHERE tenant_id = $1 FOR UPDATE NOWAIT",
+            [tenant_id.into()],
+        ))
+        .await?;
+    assert!(clock.is_some());
+    gate.commit().await?;
+    assert_eq!(rename.await??.name, "Renamed");
+    Ok(())
+}
+
+fn policy_set(
+    tenant_id: Uuid,
+    slug: &str,
+    is_active: bool,
+) -> CreateChannelResolutionPolicySetInput {
+    CreateChannelResolutionPolicySetInput {
+        tenant_id,
+        slug: slug.into(),
+        name: slug.into(),
+        is_active,
+    }
+}
+
+async fn verify_resolution_reads_one_committed_snapshot(db: &DatabaseConnection) -> TestResult {
+    let tenant = Uuid::new_v4();
+    seed_tenant(db, tenant, "resolution-snapshot").await?;
+    let service = ChannelService::new(db.clone());
+    service.ensure_initial_default_channel(tenant).await?;
+    let default = service
+        .get_default_channel(tenant)
+        .await?
+        .ok_or("missing default channel")?
+        .channel
+        .id;
+    let binding = service
+        .bind_module(
+            default,
+            BindChannelModuleInput {
+                module_slug: "blog".into(),
+                is_enabled: true,
+                settings: None,
+            },
+        )
+        .await?;
+
+    // Pause hydration on the bindings table after selection has read the
+    // old active default. Publish both changes together while it is paused.
+    let gate = db.begin().await?;
+    gate.execute_unprepared("LOCK TABLE channel_module_bindings IN ACCESS EXCLUSIVE MODE")
+        .await?;
+    let gate_pid: i32 = gate
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await?
+        .ok_or("missing gate backend")?
+        .try_get("", "pid")?;
+    let resolver = ChannelResolver::new(db.clone());
+    let facts = RequestFacts {
+        tenant_id: tenant,
+        ..Default::default()
+    };
+    let reader = resolver.clone();
+    let pending_facts = facts.clone();
+    let read = tokio::spawn(async move { reader.resolve(&pending_facts).await });
+    wait_for_blocked_backend(db, gate_pid, None).await?;
+
+    gate.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE channels SET is_active = FALSE, is_default = FALSE WHERE id = $1",
+        [default.into()],
+    ))
+    .await?;
+    gate.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "UPDATE channel_module_bindings SET is_enabled = FALSE WHERE id = $1",
+        [binding.id.into()],
+    ))
+    .await?;
+    gate.commit().await?;
+
+    let old = read.await??;
+    assert_eq!(old.source, Some(ChannelResolutionOrigin::Default));
+    let detail = old.detail.ok_or("in-flight decision lost its snapshot")?;
+    assert_eq!(detail.channel.id, default);
+    assert!(detail.channel.is_active);
+    assert_eq!(detail.module_bindings.len(), 1);
+    assert!(detail.module_bindings[0].is_enabled);
+    assert!(resolver.resolve(&facts).await?.detail.is_none());
+    Ok(())
+}
+
+async fn wait_for_blocked_backend(
+    db: &DatabaseConnection,
+    blocker_pid: i32,
+    wait_event: Option<&str>,
+) -> TestResult<i32> {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            let waiting = db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT pid FROM pg_stat_activity WHERE datname = current_database() \
+                 AND CAST($1 AS INTEGER) = ANY(pg_blocking_pids(pid)) \
+                 AND ($2::text IS NULL OR wait_event = $2) LIMIT 1",
+                    [blocker_pid.into(), wait_event.map(str::to_string).into()],
+                ))
+                .await?;
+            if let Some(waiting) = waiting {
+                return Ok(waiting.try_get("", "pid")?);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .map_err(|_| "expected PostgreSQL lock wait did not occur")?
 }
 
 async fn seed_tenant(db: &DatabaseConnection, tenant_id: Uuid, slug: &str) -> TestResult {

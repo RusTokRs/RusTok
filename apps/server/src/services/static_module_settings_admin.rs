@@ -68,6 +68,9 @@ impl StaticModuleSettingsAdminReader for ServerStaticModuleSettingsAdminReader {
         let manifest = PlatformCompositionService::active_manifest(&self.db)
             .await
             .map_err(unavailable)?;
+        if !manifest.modules.contains_key(module_slug) {
+            return Err(PortError::not_found("NOT_FOUND", "Static module not found"));
+        }
         let co_requisites =
             ManifestManager::module_policy_corequisites(&manifest).map_err(unavailable)?;
         ModuleControlPlane::new(self.db.clone())

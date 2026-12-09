@@ -326,6 +326,44 @@ retain owner recovery rules. Readiness reports an observed incomplete or
 failed bootstrap as critical. Contexts constructed by lower-level callers
 without a bootstrap claim retain their existing readiness contract.
 
+The runtime-owned Build Control and Marketplace adapters retain only their
+actual dependencies (database, selected catalog providers and module registry
+as applicable), not a strong reference back to their owning runtime. This
+removes two reference-counting cycles without changing domain ownership or
+provider selection. Marketplace fallback lookup atomically reuses the runtime
+catalog; bootstrap configures the provider chain before publishing the adapter.
+The focused ownership and concurrent lookup regressions have not been run.
+
+The RBAC module-availability adapter likewise retains the composed module
+registry, permission ownership, database and shared revision-bound policy
+cache rather than its parent server context. Tenant availability is still
+resolved per call; missing ownership for a composed registry denies all
+permissions, and policy resolution failure keeps known module permissions
+dormant. A failed immutable ownership catalog requires a fresh composition.
+The focused ownership and fail-closed regressions are authored but unrun.
+The Forum notification-recipient adapter uses the same composed registry,
+permission ownership and revision-bound policy cache without owning the
+server context. It requires ownership resolution at composition and does
+not treat a missing registry as unrestricted recipient permissions.
+Auth lifecycle and administrative adapters published by host composition
+hold a non-owning link to the same runtime generation. Operations requiring
+runtime services resolve one strong reference before work starts and retain
+it through settlement and post-commit email dispatch. An expired runtime is
+an error, never a new service registry. Standalone adapter constructors
+retain their existing ownership contract. Ownership regressions are unrun.
+The Events delivery graph also uses non-owning links for its runtime-owned
+cache generation gate and Iggy delivery decorators; notification intake
+captures only the database. An admitted root or contract delivery retains
+its runtime generation while in flight; an expired owner fails closed.
+The standalone gate constructor still owns its supplied runtime.
+The static module registry reader retains the composed catalog, database and
+module registry, not the owning server context. GraphQL and native Admin
+reuse one published reader and the same marketplace projection implementation.
+GraphQL schema composition uses a dedicated per-runtime lock, rechecks the
+published schema after admission, and publishes only a successful build.
+Concurrent callers share the same schema identity; composition does not hold
+the typed registry write lock. Focused concurrency regressions are unrun.
+
 Manifest validation runs before configuring Product and Profile Media
 deployment providers, publishing application service identities, or opening
 storage. Standalone runtime and full router bootstrap execute the same
@@ -482,7 +520,10 @@ snapshotting a partially drained runtime. After a clean drain, later calls do
 not restart shutdown or re-enter startup barriers. A failed drain may still
 be retried to take remaining registered handles, without erasing its failure
 evidence. Existing per-worker deadlines and abort-on-drop guards remain in
-force. This is process-local ordering, not a crash guarantee or protection
+force. The installer task registry also serializes its own drain callers.
+Cancellation before drain ownership is acquired is harmless; cancellation of
+an actual installer drain aborts its local JoinSet and records a sticky
+failure, so a later empty drain cannot report clean shutdown. This is process-local ordering, not a crash guarantee or protection
 against runtime destruction.
 
 Regressions hold the bootstrap lock across concurrent shutdown attempts and
@@ -1794,8 +1835,10 @@ tests for long chains and context-sensitive cycles are present but unrun.
   through the durable generation record.
 - The event runtime composes the cache-generation, local cache gate, and
   artifact projection chain in `with_delivery_effects`. Local `outbox`
-  runs that chain inside the relay target. Server `outbox_iggy` runs it
-  inside the independent module consumer. The relay starts after the saved
+  runs that chain inside the relay target. Both `iggy` and `outbox_iggy`
+  run it inside their acknowledged module consumer, not in the broker publisher.
+  The source guards check that all three routes retain the shared chain and that
+  SQL appends remain separate from delivery. The relay starts after the saved
   Iggy transition and all topic cursors are admitted. The
   `iggy_module_delivery` worker appears separately in runtime readiness.
   The Iggy connection account must be able to publish, read each delivery
@@ -2019,8 +2062,10 @@ before the event forwarder. The Outbox relay supervisor directly owns and gracef
   it does not compose host providers or start cache workers.
 - `services/host_runtime.rs` owns the single provider snapshot and explicit serving-only cache
   service initialization used by GraphQL and background module work.
-- Server event runtime builds the regular and transactional event bus from `ServerRuntimeContext`; `rustok-outbox`
-  exposes no framework-specific composition adapter.
+- Events is the single platform delivery capability. `apps/server` composes the admitted
+  Events profile, injects its regular and transactional publisher from `ServerRuntimeContext`,
+  and supervises the selected route. Outbox and Iggy implement delivery behind Events;
+  domain modules never choose a backend. See [event transport](./event-transport.md).
 - GraphQL HTTP and WebSocket handlers extract `ServerRuntimeContext`/`ServerAuthRuntime` as Axum
   substate and do not pass framework context into request/connection data.
 - GraphQL WebSocket transport requires explicit subprotocol negotiation, bounds frames/messages and its incoming queue, caps active operation ids (32, 128-byte ids; duplicate 4409, overflow 4429, invalid id 4400), and admits operations as the protocol engine consumes the queue rather than when the socket receives them. Slots are released on engine `complete` before the engine consumes subsequent input. The `graphql-transport-ws` surface suppresses the engine's completion response to an active client cancellation, while legacy `graphql-ws` forwards it. Messages already in flight before cancellation can still arrive; immediate ID reuse cannot disambiguate those messages. It revalidates the connection lease on a 30-second interval and before delivery, schedules closure at signed access-token expiry, bounds outbound writes to five seconds or the remaining token lifetime, fails closed with a 10-second `connection_init` wait (close code 4408) and a separate 15-second initialization-validation limit, and never logs the raw tenant slug from the initialization payload. Operation cancellation/id-reuse behavior depends on the locked GraphQL protocol engine's completion ordering and must be exercised by the protocol regression tests when upgrading it.
@@ -2863,6 +2908,11 @@ Compilation, formatting and tests were not run at the maintainer's request.
 
 ## Server follow-up — single-owner event delivery runtime (2026-11-25)
 
+Historical implementation note: this predates standalone Iggy. Read the
+[current Events contract](../../../docs/architecture/event-flow-contract.md)
+and [operator guide](./event-transport.md) for active ownership and admission.
+The historical Outbox-only assumptions below do not apply to new Iggy publication.
+
 EventRuntime initialization now serializes construction per host context and
 reuses a published runtime rather than replacing its relay/listener bus or
 re-reading the desired profile. Shutdown fences direct initialization before
@@ -3148,8 +3198,11 @@ The common extractor retains its original coherent static actor revision.
 Scope-aware permission and role decisions and GraphQL root admission now
 compare it with the owner read, failing closed on drift or unavailable evidence.
 WebSocket revalidation compares the revision as well as effective grants.
-The original ceiling is never refreshed. Service OAuth, module availability,
-non-scope consumers and in-flight effects are separate; source regressions unrun.
+After execution, an authenticated HTTP GraphQL query revalidates the original
+scope before returning data or resolver headers. A failed observation discards
+the query response. It does not erase receipts from committed mutations or
+fence changes after the observation. The original ceiling is never refreshed.
+Non-scope consumers and in-flight effects are separate; source regressions unrun.
 
 Direct-session rechecks observe the tenant, account and session with one
 joined read. OAuth request-scope rechecks observe client policy, registration

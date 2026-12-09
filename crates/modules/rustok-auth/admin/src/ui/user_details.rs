@@ -9,7 +9,10 @@ use rustok_ui_leptos::{Select, SelectOption};
 
 use crate::core::{UserEditFormValues, graphql_user_view, prepare_update_user_input};
 use crate::i18n::{auth_transport_error_message, t};
-use crate::transport::{delete_user_details, fetch_user, update_user_details};
+use crate::model::{UserRoleChoice, UserRoleTarget};
+use crate::transport::{
+    delete_user_details, fetch_user, fetch_user_role_choices, update_user_details,
+};
 use crate::ui::components::{Button, Input, PageHeader};
 
 /// Builds a resource the response resolves.
@@ -29,12 +32,8 @@ where
     Resource::new(source, fetcher)
 }
 
-const ROLE_OPTIONS: &[(&str, &str)] = &[
-    ("CUSTOMER", "Customer"),
-    ("MANAGER", "Manager"),
-    ("ADMIN", "Admin"),
-    ("SUPER_ADMIN", "Super Admin"),
-];
+const KEEP_CURRENT_ROLE: &str = "keep-current-role";
+
 const STATUS_OPTIONS: &[(&str, &str)] = &[
     ("ACTIVE", "Active"),
     ("INACTIVE", "Inactive"),
@@ -63,6 +62,22 @@ fn edit_choices(current: &str, choices: &[(&str, &str)]) -> Vec<SelectOption> {
         options.insert(0, SelectOption::new(current, current));
     }
     options
+}
+
+#[derive(Clone)]
+struct UserEditBaseline {
+    id: String,
+    form: UserEditFormValues,
+    tenant: Option<String>,
+    token: Option<String>,
+    revision: u64,
+}
+
+#[derive(Clone)]
+enum RoleChoicesState {
+    Loading,
+    Unavailable,
+    Ready(Vec<UserRoleChoice>),
 }
 
 #[derive(Params, PartialEq)]
@@ -103,7 +118,9 @@ pub fn UserDetails() -> impl IntoView {
     let edit_name = signal(String::new());
     let edit_role = signal(String::new());
     let edit_status = signal(String::new());
-    let (edit_baseline, set_edit_baseline) = signal(None::<(String, UserEditFormValues)>);
+    let (edit_baseline, set_edit_baseline) = signal(None::<UserEditBaseline>);
+    let (edit_revision, set_edit_revision) = signal(0_u64);
+    let (role_choices, set_role_choices) = signal(RoleChoicesState::Loading);
     let (form_state, set_form_state) = signal(FormState::idle());
 
     let (show_delete_confirm, set_show_delete_confirm) = signal(false);
@@ -125,25 +142,55 @@ pub fn UserDetails() -> impl IntoView {
         if form_state.get_untracked().is_submitting {
             return;
         }
-        let Some((user_id, original)) = edit_baseline.get_untracked() else {
+        let Some(baseline) = edit_baseline.get_untracked() else {
             return;
         };
         let current_user_id = params.with(|p| p.as_ref().ok().and_then(|p| p.id.clone()));
-        if current_user_id.as_deref() != Some(user_id.as_str()) {
+        if current_user_id.as_deref() != Some(baseline.id.as_str())
+            || token.get_untracked() != baseline.token
+            || tenant.get_untracked() != baseline.tenant
+        {
             close_edit();
             return;
         }
-        let draft = UserEditFormValues {
-            name: edit_name.0.get_untracked(),
-            role: edit_role.0.get_untracked(),
-            status: edit_status.0.get_untracked(),
+        let selected = edit_role.0.get_untracked();
+        let role_target = if selected == KEEP_CURRENT_ROLE {
+            None
+        } else {
+            let target = role_choices.with_untracked(|state| match state {
+                RoleChoicesState::Ready(choices) => {
+                    let id = uuid::Uuid::parse_str(&selected).ok()?;
+                    choices
+                        .iter()
+                        .find(|choice| choice.id == id)
+                        .map(|choice| UserRoleTarget {
+                            id: choice.id,
+                            slug: choice.slug.clone(),
+                        })
+                }
+                RoleChoicesState::Loading | RoleChoicesState::Unavailable => None,
+            });
+            let Some(target) = target else {
+                set_form_state.set(FormState::with_form_error(t_local(
+                    "users.detail.roleSelectionExpired",
+                    "Role selection is unavailable. Reopen the editor and select again.",
+                )));
+                return;
+            };
+            Some(target)
         };
-        let Some(input) = prepare_update_user_input(&original, draft) else {
+        let Some(input) = prepare_update_user_input(
+            &baseline.form,
+            edit_name.0.get_untracked(),
+            edit_status.0.get_untracked(),
+            role_target,
+        ) else {
             close_edit();
             return;
         };
-        let token_val = token.get();
-        let tenant_val = tenant.get();
+        let user_id = baseline.id;
+        let token_val = baseline.token;
+        let tenant_val = baseline.tenant;
 
         set_form_state.set(FormState::submitting());
 
@@ -221,11 +268,39 @@ pub fn UserDetails() -> impl IntoView {
                                     let (_, set_r) = edit_role;
                                     let (_, set_s) = edit_status;
                                     set_n.set(user.edit_form.name.clone());
-                                    set_r.set(choice_value(&user.edit_form.role, ROLE_OPTIONS));
+                                    set_r.set(KEEP_CURRENT_ROLE.to_string());
                                     set_s.set(choice_value(&user.edit_form.status, STATUS_OPTIONS));
-                                    set_edit_baseline.set(Some((user.id, user.edit_form)));
+                                    let revision = edit_revision.get_untracked().wrapping_add(1);
+                                    set_edit_revision.set(revision);
+                                    let token_value = token.get_untracked();
+                                    let tenant_value = tenant.get_untracked();
+                                    set_edit_baseline.set(Some(UserEditBaseline {
+                                        id: user.id,
+                                        form: user.edit_form,
+                                        tenant: tenant_value.clone(),
+                                        token: token_value.clone(),
+                                        revision,
+                                    }));
+                                    set_role_choices.set(RoleChoicesState::Loading);
                                     set_form_state.set(FormState::idle());
                                     set_is_editing.set(true);
+                                    spawn_local(async move {
+                                        let result = fetch_user_role_choices(
+                                            token_value.clone(), tenant_value.clone(),
+                                        ).await;
+                                        let current = edit_baseline.try_with_untracked(|baseline|
+                                            baseline.as_ref().is_some_and(|baseline| baseline.revision == revision)
+                                        ) == Some(true);
+                                        if current
+                                            && token.try_get_untracked() == Some(token_value)
+                                            && tenant.try_get_untracked() == Some(tenant_value)
+                                        {
+                                            set_role_choices.set(match result {
+                                                Ok(choices) => RoleChoicesState::Ready(choices),
+                                                Err(_) => RoleChoicesState::Unavailable,
+                                            });
+                                        }
+                                    });
                                 }
                             }
                             class="border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
@@ -380,14 +455,41 @@ pub fn UserDetails() -> impl IntoView {
                                             >
                                                 <div class="mt-1">
                                                     <Select
-                                                        options=Signal::derive(move || edit_baseline.with(|baseline| {
-                                                            let current = baseline.as_ref()
-                                                                .map_or("", |(_, form)| form.role.as_str());
-                                                            edit_choices(current, ROLE_OPTIONS)
-                                                        }))
+                                                        options=Signal::derive(move || {
+                                                            let current = edit_baseline.with(|baseline| {
+                                                                baseline.as_ref().map(|baseline| baseline.form.role.clone())
+                                                            }).unwrap_or_default();
+                                                            let mut options = vec![SelectOption::new(
+                                                                KEEP_CURRENT_ROLE,
+                                                                format!(
+                                                                    "{} ({current})",
+                                                                    t_local("users.detail.keepRole", "Keep current role"),
+                                                                ),
+                                                            )];
+                                                            role_choices.with(|state| {
+                                                                if let RoleChoicesState::Ready(choices) = state {
+                                                                    options.extend(choices.iter()
+                                                                        .filter(|choice| !choice.slug.eq_ignore_ascii_case(&current))
+                                                                        .map(|choice| SelectOption::new(
+                                                                            choice.id.to_string(), choice.display_name.clone(),
+                                                                        )));
+                                                                }
+                                                            });
+                                                            options
+                                                        })
+                                                        disabled=Signal::derive(move || role_choices.with(|state|
+                                                            !matches!(state, RoleChoicesState::Ready(_))
+                                                        ) || form_state.get().is_submitting)
                                                         value=edit_role.0
                                                         set_value=edit_role.1
                                                     />
+                                                    <Show when=move || role_choices.with(|state|
+                                                        matches!(state, RoleChoicesState::Unavailable)
+                                                    )>
+                                                        <p class="mt-1 text-xs text-muted-foreground">
+                                                            {t_local("users.detail.roleChoicesUnavailable", "Role changes are unavailable. Other fields can still be saved.")}
+                                                        </p>
+                                                    </Show>
                                                 </div>
                                             </Show>
                                         </div>
@@ -406,7 +508,7 @@ pub fn UserDetails() -> impl IntoView {
                                                     <Select
                                                         options=Signal::derive(move || edit_baseline.with(|baseline| {
                                                             let current = baseline.as_ref()
-                                                                .map_or("", |(_, form)| form.status.as_str());
+                                                                .map_or("", |baseline| baseline.form.status.as_str());
                                                             edit_choices(current, STATUS_OPTIONS)
                                                         }))
                                                         value=edit_status.0

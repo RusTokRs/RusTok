@@ -45,6 +45,14 @@ pub struct InstallPlanResponse {
 }
 
 #[derive(Debug, Serialize)]
+struct InstallCompositionPreviewResponse {
+    modules: Vec<String>,
+    automatic_connectors: Vec<String>,
+    review_hash: String,
+    build_blocked: bool,
+}
+
+#[derive(Debug, Serialize)]
 pub struct InstallPreflightResponse {
     pub passed: bool,
     pub report: rustok_installer::PreflightReport,
@@ -222,6 +230,38 @@ async fn plan(
     let plan = bind_host_install_plan(&ctx, plan).await?;
     Ok(Json(InstallPlanResponse {
         redacted_plan: redact_install_plan(&plan),
+    }))
+}
+
+/// Calculate the target before building or binding an immutable release.
+/// The install apply endpoint still requires an admitted host distribution.
+async fn composition_preview(
+    headers: HeaderMap,
+    State(ctx): State<ServerRuntimeContext>,
+    Json(selection): Json<rustok_modules::ModulePresetSelection>,
+) -> Result<Json<InstallCompositionPreviewResponse>> {
+    use crate::modules::manifest::{ManifestManager, NativePresetPreviewError};
+    require_setup_token(&headers)?;
+    ensure_setup_not_completed(&ctx).await?;
+    let template = ManifestManager::load()
+        .map_err(|error| installer_storage_failure("load composition template", error))?;
+    let preview = ManifestManager::preview_initial_presets(&template, &selection).map_err(
+        |error| match error {
+            NativePresetPreviewError::Selection(error) => bad_request_error(error.to_string()),
+            error => installer_storage_failure("preview composition", error),
+        },
+    )?;
+    Ok(Json(InstallCompositionPreviewResponse {
+        automatic_connectors: preview
+            .modules
+            .iter()
+            .filter_map(|(slug, spec)| {
+                (spec.automatic_connector == Some(true)).then_some(slug.clone())
+            })
+            .collect(),
+        modules: preview.modules.into_keys().collect(),
+        review_hash: preview.review_hash,
+        build_blocked: preview.build_blocker.is_some(),
     }))
 }
 
@@ -1243,6 +1283,10 @@ pub fn router() -> crate::routes::ServerRouter {
         .route("/api/install/jobs/{job_id}", get(job_status))
         .route("/api/install/sessions/{session_id}/receipts", get(receipts))
         .route("/api/install/plan", post(plan))
+        .route(
+            "/api/install/composition/preview",
+            post(composition_preview),
+        )
         .route("/api/install/preflight", post(preflight))
         .route("/api/install/apply", post(apply))
 }

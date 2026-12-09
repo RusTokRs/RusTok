@@ -20,6 +20,7 @@ pub mod navigation;
 pub mod pagination;
 pub mod route_selection;
 pub mod selection;
+pub mod translation_workflow_route;
 pub mod ui;
 
 pub use badges::{UiBadgeTone, status_badge_class, status_badge_tone, ui_badge_container_class};

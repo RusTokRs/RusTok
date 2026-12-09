@@ -1181,6 +1181,12 @@ async fn storefront_category_route_native(
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
+        rustok_forum::topic_read_transport::validate_forum_read_context(
+            tenant.id,
+            auth.as_ref(),
+            Some(&request),
+        )
+        .map_err(server_error)?;
         let db = runtime_ctx.db_clone();
         let settings_providers =
             super::native_server_adapter::forum_settings_providers(&runtime_ctx);
@@ -1339,6 +1345,12 @@ async fn storefront_topic_route_native(
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
+        rustok_forum::topic_read_transport::validate_forum_read_context(
+            tenant.id,
+            auth.as_ref(),
+            Some(&request),
+        )
+        .map_err(server_error)?;
         let db = runtime_ctx.db_clone();
         let settings_providers =
             super::native_server_adapter::forum_settings_providers(&runtime_ctx);
@@ -1519,15 +1531,6 @@ pub async fn fetch_storefront_reply_current_revision_server(
     locale: Option<String>,
 ) -> Result<Option<String>, ApiError> {
     storefront_reply_current_revision_native(reply_id, locale)
-        .await
-        .map_err(|error| ApiError::ServerFn(error.to_string()))
-}
-
-pub async fn fetch_storefront_reply_quote_revision_server(
-    reply_id: String,
-    locale: Option<String>,
-) -> Result<Option<String>, ApiError> {
-    storefront_reply_quote_revision_native(reply_id, locale)
         .await
         .map_err(|error| ApiError::ServerFn(error.to_string()))
 }

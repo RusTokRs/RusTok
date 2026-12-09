@@ -30,9 +30,18 @@ evidence before it can be called verified:
 - **A broken invalidation runtime degrades, it does not fail the replica.** The
   `channel resolution durable invalidation runtime` guardrail is `Degraded`, and
   the channel middleware stops serving resolution from the process cache while
-  the durable listener is not ready (`channel_resolution_cache_bypassed`), so
-  stale routing decisions are impossible without taking the replica out of
-  rotation. See `rustok-cache/docs/operations.md`.
+  the durable listener is not ready (`channel_resolution_cache_bypassed`).
+  The database read is bounded and the cache's last verified observation
+  expires independently of worker liveness. A worker restart or lag requires
+  a fresh observation; a reconciliation already in flight cannot undo a later
+  failure. See `rustok-cache/docs/operations.md`.
+- **Uncached resolution uses one committed snapshot.** PostgreSQL uses a
+  read-only repeatable-read transaction; SQLite opens a read transaction.
+  Runtime selection, policy evaluation and detail hydration use that same
+  connection. Point reads through the Channel port use the same snapshot
+  boundary. This does not change precedence or the cache invalidation
+  window. The PostgreSQL regression pauses hydration across a concurrent
+  commit; execution remains with the maintainer.
 - **Detail reads are set-based.** `build_channel_details` assembles targets,
   module bindings and OAuth apps with three `IN (...)` queries per page instead
   of three per channel. `list_channel_options(tenant_id, include_inactive)`
@@ -49,7 +58,8 @@ evidence before it can be called verified:
   values and keeps only view state. The admin DTOs carry no `status` field.
 - **Concurrency outcomes are typed, not `500`.** Every write that can lose a race
   against the 000013 partial unique indexes (default promotion, policy-set
-  activation, create-as-default) maps the unique violation to
+  activation, restoring a missing default after creation or reactivation)
+  maps the unique violation to
   `ChannelError::Conflict`; the REST controller answers `409` and the Commerce
   GraphQL shim answers `CHANNEL_CONCURRENT_CONFLICT` with `retryable: true`.
 - **Owner reads are set-based, including policy sets.** `build_channel_details`
@@ -63,19 +73,52 @@ evidence before it can be called verified:
   repair-before-index order, the clear-before-set order of the default and
   policy-set pointers, the conflict mapping of every racy write, and the absence
   of any reader of the retired `channels.status`.
-- **Lost races answer `404`, never `500`.** `remove_resolution_rule` deletes with
-  one `policy_set_id`-scoped `delete_many()` and reports a zero row count as
-  `NotFound`; `ActiveModel::delete()` (whose `DbErr::RecordNotDeleted` surfaced
-  as a `500`) is no longer used anywhere in the owner.
+- **Policy-set activation takes row locks before the resolution generation.**
+  Creating an active set locks the current one before the first write.
+  Switching locks both existing rows, demotes before promoting, and returns
+  the new state from the same transaction. Repeating an activation does not
+  dirty its row or the generation. Name edits through either admin or the
+  Translation provider acquire the resolution generation before the name
+  journal clock, matching creation and deletion. Regression scenarios pin
+  the PostgreSQL lock ordering and SQLite rollback and retry semantics;
+  runtime execution remains with the maintainer.
+- **Rule mutations read and write under shared lifecycle admission.** Create,
+  patch, reorder and remove reuse the tenant fence taken by channel deletion.
+  Partial patches merge into the live definition. The admin now submits only
+  fields changed since opening the editor, so a stale form does not restore an
+  old priority or overwrite another editor's changes to untouched fields.
+  Each edited field carries its original value, checked under the same row
+  lock. Competing edits to the same field conflict atomically; independent
+  fields can still be saved from separate editors. Reorder locks all participating
+  rows before the first generation-advancing write and compares the observed
+  permutation against the locked order, rejecting both membership and priority
+  changes that affect the order. The response is built before commit. Remove locks and deletes within the
+  same policy set and still answers `NotFound` if the rule is gone. PostgreSQL
+  regression scenarios cover concurrent partial patches and reorder after a
+  channel cascade; SQLite covers a stale order after the last rule is removed.
+  Runtime execution remains with the maintainer.
+- **Target writes share lifecycle admission.** PostgreSQL takes the tenant
+  lifecycle lock before rechecking and locking the channel. Updates lock the
+  candidate before demoting the old primary, since demotion also locks the
+  durable resolution-generation row. SQLite begins the lifecycle transaction
+  in immediate write mode. The PostgreSQL suite covers promotion against an
+  edit and creation after parent deletion; SQLite covers rollback on a duplicate
+  web-host claim. These scenarios require maintainer execution.
 - **A target conflict is classified from state, not from the driver message.**
   `classify_target_conflict` decides between a real duplicate
   (`uq_channel_targets_tenant_host` → `TargetAlreadyExists`) and a lost primary
   slot (`uq_channel_targets_channel_primary` → retryable `Conflict`) by querying
-  the tenant-scoped state after the rollback, because SQLite names columns while
+  the tenant-scoped state after the rollback (excluding the row being edited),
+  because SQLite names columns while
   PostgreSQL names the index in its unique-violation message.
-- **Bind upserts and their read-back are one transaction.** `bind_module` and
-  `bind_oauth_app` read the row they just upserted through the same transaction,
-  so a concurrent unbind cannot turn a successful bind into a `500`.
+- **Binding writes recheck the channel under lifecycle admission.** Bind and
+  unbind serialize with channel deletion; removals lock the row used in the
+  response. Both upserts keep their read-back inside the write transaction.
+  OAuth binding also stabilizes the existing Auth FK parent and admits only
+  an active app in the channel's tenant. This is a persistence relationship
+  check, not an OAuth app or token lifecycle; the transaction-aware Auth port
+  remains follow-up work. PostgreSQL scenarios cover bind after a cascade and
+  deactivation racing a bind; the SQLite owner test covers scope and role bounds.
 - **A foreign identifier answers `404` everywhere.** The controller's OAuth-app
   guard now matches the channel and policy-set guards: a `400` for "belongs to
   another tenant" told the caller that the app exists elsewhere.
@@ -150,8 +193,11 @@ policy-only fallback.
 
 The built-in host fast-path is retained: explicit selectors -> built-in host slice -> typed policies -> explicit default -> unresolved.
 
-Server middleware supplies locale and OAuth-app request facts, and the cache key
-includes both. The admin package keeps a Leptos-free core, owner transport
+The cache key exhaustively covers server-admitted request facts, including the
+surface, OAuth app, effective locale and name fallback locale. Unbounded text
+is represented by fixed-size digests. Canonical host aliases share a key,
+but rejected hosts retain exact diagnostic identity. Target fallback order
+is primary first, then creation timestamp and UUID. The admin package keeps a Leptos-free core, owner transport
 facade, native server adapter, and REST secondary adapter; it is host-neutral.
 
 Channel Admin binds authenticated authority to the middleware-resolved tenant

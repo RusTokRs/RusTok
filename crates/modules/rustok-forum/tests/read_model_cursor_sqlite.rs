@@ -1,4 +1,6 @@
 mod support;
+#[path = "support/forum_public_settings.rs"]
+mod forum_public_settings;
 
 use rustok_core::MigrationSource;
 use rustok_forum::ForumModule;
@@ -22,8 +24,8 @@ async fn sqlite_forum_read_model_respects_category_visibility_for_public_and_sys
 -> TestResult<()> {
     use rustok_core::{SecurityContext, UserRole};
     use rustok_forum::{
-        ForumCategoryVisibility, ForumCategoryVisibilityPolicyService, ForumReadModelService,
-        SetForumCategoryVisibilityPolicyInput, TopicCursorQuery,
+        CategoryCursorQuery, ForumCategoryVisibility, ForumCategoryVisibilityPolicyService, ForumReadModelService,
+        ForumSettingsProviders, SetForumCategoryVisibilityPolicyInput, TopicCursorQuery,
     };
     use support::read_model::{seed_category, seed_topics};
 
@@ -50,7 +52,16 @@ async fn sqlite_forum_read_model_respects_category_visibility_for_public_and_sys
     let topics = seed_topics(&db, tenant_id, category_id, 1).await?;
     let topic_id = topics[0];
 
-    let read_service = ForumReadModelService::new(db.clone());
+    let read_service = ForumReadModelService::new(db.clone()).with_settings_providers(
+        ForumSettingsProviders::default().with_static_reader(forum_public_settings::default_settings_reader()),
+    );
+
+    let categories = read_service.list_categories(
+        tenant_id, SecurityContext::public_read(), CategoryCursorQuery::default(),
+    ).await?;
+    assert!(categories.items.is_empty());
+    assert!(!categories.has_more);
+    assert!(categories.next_cursor.is_none());
 
     // Public reader must NOT see the topic in the authenticated-only category
     let public_page = read_service

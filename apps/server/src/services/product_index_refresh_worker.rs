@@ -352,31 +352,15 @@ async fn product_index_refresh_worker_loop(
             record_worker_termination("shutdown");
             break;
         }
-        let received = tokio::select! {
-            result = runtime.group.receive_delivery() => Some(result),
-            changed = stop_rx.changed() => {
-                if changed.is_err() || *stop_rx.borrow() {
-                    None
-                } else {
-                    continue;
-                }
-            }
-        };
-        let Some(received) = received else {
+        let Some(received) = rustok_events_module::receive_delivery_until_stop(
+            &mut stop_rx,
+            runtime.group.receive_delivery(),
+        )
+        .await
+        else {
             record_worker_termination("shutdown");
             break;
         };
-        // The broker receive and shutdown notification may become ready
-        // simultaneously. Never admit a new projection/DLQ side effect after
-        // stop, even if select returned the delivery branch.
-        if !may_admit_next_worker_operation(&stop_rx) {
-            record_worker_termination("shutdown");
-            tracing::info!(
-                worker = METRICS_CONSUMER,
-                "Broker delivery arrived during shutdown; leaving its source offset uncommitted"
-            );
-            break;
-        }
         match received {
             Ok(Some(PersistentContractDelivery::Event(consumed))) => {
                 let consumed = *consumed;

@@ -10,11 +10,12 @@ use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError};
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
-    CategoryService, CreateCategoryInput, CreateTopicInput, ForumAudienceConstraints,
+    CategoryCursorQuery, CategoryService, CreateCategoryInput, CreateTopicInput, ForumAudienceConstraints,
     ForumAudienceFacts, ForumAudienceFactsPort, ForumAudienceFactsRequest,
     ForumCategoryAudiencePolicyService, ForumError, ForumModule, ForumSettingsProviders,
-    ForumTopicAudienceListService, ForumTopicAudienceReadService, ListTopicsFilter,
-    SetForumCategoryAudiencePolicyInput, TopicService, TopicUnreadCursorQuery,
+    ForumReadModelService, ForumTopicAudienceListService, ForumTopicAudienceReadService,
+    ListTopicsFilter, SetForumCategoryAudiencePolicyInput, TopicCursorQuery, TopicService,
+    TopicUnreadCursorQuery,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -1039,4 +1040,83 @@ async fn owner_unread_topic_list_applies_audience_before_unread_filter_and_pagin
         .expect("trusted unread page should resolve");
     assert_eq!(trusted.items.len(), 4);
     assert!(trusted.items.iter().all(|item| item.is_unread));
+}
+
+#[tokio::test]
+async fn contextless_topic_cursor_and_unread_pages_exclude_unproved_audience() {
+    let fixture = fixture().await;
+    let service = ForumReadModelService::new(fixture.db.clone())
+        .with_settings_providers(default_public_settings());
+    let reader = SecurityContext::new(UserRole::Customer, Some(fixture.low_trust_user_id));
+    let first = service.list_topics(
+        fixture.tenant_id, reader.clone(),
+        TopicCursorQuery { limit: Some(1), ..Default::default() },
+    ).await.expect("first owner cursor");
+    assert_eq!(first.items.len(), 1);
+    assert_eq!(first.items[0].category_id, fixture.public_category);
+    assert!(first.has_more);
+    let second = service.list_topics(
+        fixture.tenant_id, reader.clone(),
+        TopicCursorQuery { limit: Some(1), cursor: first.next_cursor.clone(), ..Default::default() },
+    ).await.expect("second owner cursor");
+    assert_eq!(second.items.len(), 1);
+    assert_eq!(second.items[0].category_id, fixture.public_category);
+    assert_ne!(first.items[0].id, second.items[0].id);
+    assert!(!second.has_more);
+    assert!(second.next_cursor.is_none());
+
+    for unread_only in [false, true] {
+        let page = service.list_topics_with_unread(
+            fixture.tenant_id, reader.clone(),
+            TopicUnreadCursorQuery { limit: Some(2), unread_only, ..Default::default() },
+        ).await.expect("owner unread cursor");
+        assert_eq!(page.items.len(), 2);
+        assert!(page.items.iter().all(|item| item.topic.category_id == fixture.public_category));
+        assert!(!page.has_more);
+        assert!(page.next_cursor.is_none());
+    }
+
+    // Every fixture topic is restricted to the web channel. The contextless
+    // anonymous projection must not pretend it has an exact channel identity.
+    let anonymous = service.list_topics(
+        fixture.tenant_id, SecurityContext::public_read(), TopicCursorQuery::default(),
+    ).await.expect("anonymous cursor");
+    assert!(anonymous.items.is_empty());
+    assert!(!anonymous.has_more);
+    assert!(anonymous.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn contextless_category_cursor_and_exact_unread_summary_respect_audience() {
+    let fixture = fixture().await;
+    let service = ForumReadModelService::new(fixture.db.clone())
+        .with_settings_providers(default_public_settings());
+    let reader = SecurityContext::new(UserRole::Customer, Some(fixture.low_trust_user_id));
+    for security in [reader.clone(), SecurityContext::public_read()] {
+        let page = service.list_categories(
+            fixture.tenant_id, security,
+            CategoryCursorQuery { limit: Some(1), ..Default::default() },
+        ).await.expect("visible category page");
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].id, fixture.public_category);
+        assert!(!page.has_more);
+        assert!(page.next_cursor.is_none());
+    }
+    let raw = TopicService::new(fixture.db.clone(), fixture.event_bus.clone())
+        .list(fixture.tenant_id, SecurityContext::system(), list_filter(10, None))
+        .await.expect("fixture topic IDs");
+    let allowed = raw.items.iter().find(|topic| topic.category_id == fixture.public_category)
+        .expect("public topic").id;
+    let denied = raw.items.iter().find(|topic| topic.category_id == fixture.restricted_category)
+        .expect("restricted topic").id;
+    let summaries = service.summarize_topic_ids(fixture.tenant_id, reader.clone(), vec![allowed, allowed])
+        .await.expect("deduplicated visible summary");
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].topic_id, allowed);
+    for unavailable in [denied, Uuid::new_v4()] {
+        assert!(matches!(
+            service.summarize_topic_ids(fixture.tenant_id, reader.clone(), vec![allowed, unavailable]).await,
+            Err(ForumError::TopicNotFound(id)) if id == unavailable
+        ));
+    }
 }

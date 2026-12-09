@@ -28,6 +28,23 @@ Separate backend activation, admin visibility and storefront activation where su
 
 Modules owns the preset catalog and reviewed module selection; Manifest owns composition validation and dependency graph semantics. The selected manifest and admitted release remain composition authorities. Installer consumes the exact reviewed composition, not a parallel build or module lifecycle authority. Existing deployment profiles/topology and seed profiles keep their current meanings. UI and CLI consume shared catalog and preview results; owners retain their own seed/data and runtime capabilities.
 
+### Automatic native connectors
+
+An operational, reviewed stateless connector is an Optional native module, not
+a third kind or preset root. Mark it with `automatic_connector = true` in the
+first-party shipped manifest only after it implements a real adapter. Its two
+distinct non-connector owners are its ordinary dependencies, declared by its
+package and runtime. Owners never depend on the connector. Resolve ordinary
+selection first, then include each reviewed connector when both owners are
+present. The rule must not pull in either owner or activate a tenant capability.
+
+When an owner leaves the desired composition, its automatic connectors leave
+with it. Ordinary dependents of the owner or one of its connectors still block
+removal; never cascade ordinary modules. Show connector changes in the reviewed
+plan. Release admission and lifecycle/drain policy still govern execution; do
+not treat computed removal as completed uninstall. A generated connector is not
+eligible for automatic selection merely because it has scaffolded dependencies.
+
 ## Invariants
 
 ### Allowed states

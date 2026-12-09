@@ -201,14 +201,38 @@ impl CatalogService {
             if let Some(category_id) = list_query.category_id {
                 // A storefront category filter selects the category and its live
                 // descendant subtree, mirroring the storefront navigation tree.
-                let taxonomy_port = self.taxonomy();
                 configure_catalog_read_sql(&tx, sql_deadline).await?;
-                let subtree =
-                    load_category_filter_subtree(&tx, taxonomy_port.as_ref(), tenant_id, category_id)
-                        .await?;
+                let subtree = if let Some(port) = &self.category_parents_port {
+                    let context = context.ok_or_else(|| {
+                        CommerceError::Validation(
+                            "Product remote category filters require the catalog read context"
+                                .into(),
+                        )
+                    })?;
+                    helpers::load_remote_category_filter_subtree(
+                        &tx,
+                        port.as_ref(),
+                        context,
+                        tenant_id,
+                        category_id,
+                        sql_deadline,
+                    )
+                    .await?
+                } else {
+                    let taxonomy_port = self.taxonomy();
+                    load_category_filter_subtree(
+                        &tx,
+                        taxonomy_port.as_ref(),
+                        tenant_id,
+                        category_id,
+                    )
+                    .await?
+                };
                 query = if subtree.is_empty() {
                     // Unknown or deleted category: the filter matches no products.
-                    query.filter(sea_orm::Condition::all().add(sea_orm::sea_query::Expr::cust("1 = 0")))
+                    query.filter(
+                        sea_orm::Condition::all().add(sea_orm::sea_query::Expr::cust("1 = 0")),
+                    )
                 } else {
                     query.filter(entities::product::Column::PrimaryCategoryId.is_in(subtree))
                 };

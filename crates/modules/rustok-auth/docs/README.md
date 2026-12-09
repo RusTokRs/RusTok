@@ -277,8 +277,10 @@ fence. Membership removal/reassignment ABA cannot revive an older invitation.
 The binding migration revokes previously unbound pending invites, preserving
 consumption history. The ledger also binds the exact IDs and static grant revisions of every issuer
 membership role and the destination role. Those roles are locked before grant
-reads; missing or changed bindings deny acceptance. Missing built-in destinations
-are initialized by RBAC at issuance without rewriting existing grants. Legacy
+reads; missing or changed bindings deny acceptance. An unbound ledger is
+rejected before password preparation. Before commit, acceptance verifies that
+the new account has exactly the locked destination UUID and slug. Missing
+built-in destinations are initialized by RBAC at issuance without rewriting existing grants. Legacy
 unbound invites are revoked at cutover. Invites also bind the static module policy digest, platform composition revision,
 and tenant lifecycle cursor sequence under owner transaction locks. Issuance
 and acceptance filter current grants using this uncached policy. The tenant-wide

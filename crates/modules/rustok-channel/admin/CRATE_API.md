@@ -6,10 +6,18 @@
 - `channel_selection_exists`: Verifies if a selected channel ID is present in bootstrap data.
 - `channel_policy_selection_cleanup`: Normalizes query parameters for policy sets and rules.
 - `PolicyRuleFormState`: State management for channel policy rule forms.
-- `reorder_policy_rule_ids`: Calculates reordered rule ID sequences.
+- `PolicyRuleFormState::update_payload`: Diffs the submitted form against the
+  state observed when the rule editor opened. Each changed field sends its
+  observed value and the proposed one. No changes produce no command. A changed
+  blank predicate clears it; unchanged predicates are omitted. On a conflict,
+  reload the rule before reapplying the edit.
+- `policy_rule_reorder_payload`: Builds a move with the observed and proposed order; a concurrent change requires reloading the policy set.
 
 ### Models
 - `ChannelAdminBootstrap`: Complete bootstrap payload for channel administration, including exact name revisions for conditional renames.
+- `ChannelDetail` and `ChannelResolutionPolicySetDetail`: optional
+  `display_name_source` reports a translated display name's locale or slug-only
+  display. It never replaces the exact editable name in bootstrap.
 - `CreateChannelPayload` and `CreateResolutionPolicySetPayload`: the optional
   expected name locale only checks the observed form language against the host
   locale; it is not a locale override.

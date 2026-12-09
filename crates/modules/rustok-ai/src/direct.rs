@@ -4,15 +4,15 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-#[cfg(feature = "mod-blog")]
-use crate::rustok_blog::{CreatePostInput, PostService, UpdatePostInput};
+use crate::product_catalog::{
+    AiProductCopyUpdate, AiProductReadRequest, AiProductSnapshot, AiProductTranslation,
+    AiProductTranslationInput,
+};
 use alloy::ScriptRegistry;
 use alloy::utils::{dynamic_to_json, json_to_dynamic};
 use async_trait::async_trait;
-use bytes::Bytes;
 use chrono::Utc;
 use rustok_ai_alloy::AlloyOperation;
-#[cfg(feature = "mod-blog")]
 use rustok_ai_content::{
     BLOG_DRAFT_TASK_SLUG, BLOG_DRAFT_TOOL_NAME, GeneratedBlogDraft,
     blog_draft_must_remain_unpublished, validate_blog_draft_payload,
@@ -22,18 +22,14 @@ use rustok_ai_product::{
     GeneratedProductAttributes, GeneratedProductCopy, PRODUCT_COPY_TASK_SLUG,
     PRODUCT_COPY_TOOL_NAME, validate_product_attributes_payload, validate_product_copy_payload,
 };
-use rustok_api::{Patch, PortActor, PortContext};
-#[cfg(feature = "mod-blog")]
-use rustok_core::infer_user_role_from_permissions;
-use rustok_media::{MediaService, UploadInput, UpsertTranslationInput};
-use rustok_product_ports::dto::{ProductTranslationInput, UpdateProductInput};
-use rustok_storage::StorageRuntime;
+use rustok_api::{PortActor, PortContext};
 use serde::Serialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::blog_draft::{AiBlogDraftCopy, AiBlogDraftRevision, AiBlogDraftSnapshot};
 use crate::engine::InferenceEngine;
-#[cfg(feature = "mod-blog")]
+use crate::generated_image_sink::{GeneratedImage, GeneratedImageActor, GeneratedImageReceipt};
 use crate::model::AiBlogDraftTaskInput;
 use crate::model::{
     AiAlloyTaskInput, AiContentModerationTaskInput, AiImageAssetTaskInput,
@@ -43,8 +39,6 @@ use crate::model::{
 };
 use crate::service::{AiHostRuntime, AiOperatorContext};
 use crate::{AiError, AiResult};
-#[cfg(feature = "mod-blog")]
-use rustok_core::SecurityContext;
 #[path = "direct_content_moderation.rs"]
 mod direct_content_moderation;
 #[path = "direct_domain_alloy.rs"]
@@ -71,6 +65,7 @@ use direct_domain_orders::register_order_direct_handlers;
 pub(crate) use direct_order_generation::{generate_order_analytics, generate_order_ops_assistant};
 
 pub struct DirectExecutionRequest {
+    pub run_id: Uuid,
     pub task_slug: String,
     pub task_input_json: Value,
     pub requested_locale: Option<String>,
@@ -390,7 +385,6 @@ pub struct MediaImageAssetHandler;
 
 pub struct ProductCopyHandler;
 
-#[cfg(feature = "mod-blog")]
 pub struct BlogDraftHandler;
 
 #[async_trait]
@@ -418,6 +412,18 @@ impl DirectTaskHandler for MediaImageAssetHandler {
             .clone()
             .unwrap_or_else(|| "1024x1024".to_string());
 
+        let sink = runtime.generated_image_sink().ok_or_else(|| {
+            AiError::Runtime("AI Media connector is unavailable".to_string())
+        })?;
+        let actor = GeneratedImageActor {
+            tenant_id: operator.tenant_id,
+            user_id: operator.user_id,
+            permissions: &operator.permissions,
+        };
+        sink.check_admission(&actor)
+            .await
+            .map_err(|error| AiError::Runtime(error.message))?;
+
         let started = std::time::Instant::now();
         let provider_image = request
             .provider
@@ -429,54 +435,24 @@ impl DirectTaskHandler for MediaImageAssetHandler {
             input.title.as_deref(),
             &provider_image.mime_type,
         );
-        let media_service = MediaService::new(runtime.db_clone(), storage_from_runtime(runtime)?);
-        let media_item = media_service
-            .upload(UploadInput {
-                tenant_id: operator.tenant_id,
-                uploaded_by: Some(operator.user_id),
-                original_name: file_name.clone(),
-                content_type: provider_image.mime_type.clone(),
-                data: Bytes::from(provider_image.bytes),
-                owner_module: Some("ai".to_string()),
+        let GeneratedImageReceipt { media_item, translation } = sink
+            .save(&actor, GeneratedImage {
+                file_name,
+                mime_type: provider_image.mime_type,
+                bytes: provider_image.bytes,
+                locale: request.resolved_locale.clone(),
+                title: normalize_optional_text(input.title)
+                    .or_else(|| Some(default_image_title(&request.resolved_locale))),
+                alt_text: normalize_optional_text(input.alt_text)
+                    .or_else(|| Some(prompt.clone())),
+                caption: normalize_optional_text(input.caption),
             })
             .await
-            .map_err(|err| AiError::Runtime(err.to_string()))?;
-
-        let translation = media_service
-            .upsert_translation(
-                operator.tenant_id,
-                media_item.id,
-                UpsertTranslationInput {
-                    locale: request.resolved_locale.clone(),
-                    title: normalize_optional_text(input.title)
-                        .or_else(|| Some(default_image_title(&request.resolved_locale))),
-                    alt_text: normalize_optional_text(input.alt_text)
-                        .or_else(|| Some(prompt.clone())),
-                    caption: normalize_optional_text(input.caption),
-                },
-            )
-            .await
-            .map_err(|err| AiError::Runtime(err.to_string()))?;
+            .map_err(|error| AiError::Runtime(error.message))?;
 
         let operation_payload = json!({
-            "media_item": {
-                "id": media_item.id,
-                "filename": media_item.filename,
-                "original_name": media_item.original_name,
-                "mime_type": media_item.mime_type,
-                "public_url": media_item.public_url,
-                "size": media_item.size,
-                "width": media_item.width,
-                "height": media_item.height,
-                "metadata": media_item.metadata,
-            },
-            "translation": {
-                "id": translation.id,
-                "locale": translation.locale,
-                "title": translation.title,
-                "alt_text": translation.alt_text,
-                "caption": translation.caption,
-            },
+            "media_item": &media_item,
+            "translation": &translation,
             "image_generation": {
                 "provider_slug": request.provider_config.provider_slug.as_str(),
                 "model": request.provider_config.model,
@@ -558,10 +534,15 @@ impl DirectTaskHandler for ProductCopyHandler {
             PRODUCT_COPY_TASK_SLUG,
             Duration::from_secs(30),
         );
+        command_port
+            .check_copy_admission(&port_context, &operator.permissions)
+            .await
+            .map_err(|err| AiError::Runtime(err.to_string()))?;
         let product = read_port
             .read_product_projection(
                 port_context.clone(),
-                rustok_product_ports::ProductProjectionRequest {
+                &operator.permissions,
+                AiProductReadRequest {
                     product_id: input.product_id,
                     locale: Some(request.resolved_locale.clone()),
                     fallback_locale: request.requested_locale.clone(),
@@ -624,7 +605,7 @@ impl DirectTaskHandler for ProductCopyHandler {
             .translations
             .iter()
             .filter(|translation| !locale_matches(&translation.locale, &target_locale))
-            .map(|translation| ProductTranslationInput {
+            .map(|translation| AiProductTranslationInput {
                 locale: translation.locale.clone(),
                 title: translation.title.clone(),
                 handle: Some(translation.handle.clone()),
@@ -633,7 +614,7 @@ impl DirectTaskHandler for ProductCopyHandler {
                 meta_description: translation.meta_description.clone(),
             })
             .collect::<Vec<_>>();
-        translations.push(ProductTranslationInput {
+        translations.push(AiProductTranslationInput {
             locale: target_locale.clone(),
             title: title.clone(),
             handle: target_handle.clone(),
@@ -642,19 +623,10 @@ impl DirectTaskHandler for ProductCopyHandler {
             meta_description: meta_description.clone(),
         });
 
-        let update_input = UpdateProductInput {
-            attribute_values: Default::default(),
-            translations: Some(translations),
-            seller_id: Patch::Keep,
-            vendor: Patch::Keep,
-            product_type: Patch::Keep,
-            shipping_profile_slug: Patch::Keep,
-            primary_category_id: Patch::Keep,
-            brands: None,
-            tags: None,
-            metadata: None,
-            status: None,
-            expected_revision: Some(expected_revision),
+        let update_input = AiProductCopyUpdate {
+            product_id: product.id,
+            expected_revision,
+            translations,
         };
 
         let command_ctx = port_context.with_idempotency_key(format!(
@@ -662,7 +634,7 @@ impl DirectTaskHandler for ProductCopyHandler {
             product.id
         ));
         let updated = command_port
-            .update_product(command_ctx, product.id, update_input)
+            .update_product_copy(command_ctx, &operator.permissions, update_input)
             .await
             .map_err(|err| AiError::Runtime(err.to_string()))?;
 
@@ -679,7 +651,7 @@ impl DirectTaskHandler for ProductCopyHandler {
         let operation_payload = json!({
             "product": {
                 "id": updated.id,
-                "status": format!("{:?}", updated.status).to_lowercase(),
+                "status": updated.status,
                 "vendor": updated.vendor,
                 "product_type": updated.product_type,
                 "shipping_profile_slug": updated.shipping_profile_slug,
@@ -743,7 +715,6 @@ impl DirectTaskHandler for ProductCopyHandler {
     }
 }
 
-#[cfg(feature = "mod-blog")]
 #[async_trait]
 impl DirectTaskHandler for BlogDraftHandler {
     fn task_slug(&self) -> &'static str {
@@ -759,27 +730,37 @@ impl DirectTaskHandler for BlogDraftHandler {
         let input: AiBlogDraftTaskInput =
             serde_json::from_value(request.task_input_json.clone()).map_err(AiError::Json)?;
         let started = std::time::Instant::now();
-        let service = PostService::new(runtime.db_clone(), runtime.event_bus());
-        let security = ai_security_context(operator);
-        let source_locale = normalize_locale_hint(input.source_locale.as_deref());
-        let source_lookup_locale = source_locale
-            .clone()
+        let port = runtime.blog_draft_port().ok_or_else(|| {
+            AiError::Validation("Blog draft requires the installed AI Blog connector".into())
+        })?;
+        if !blog_draft_must_remain_unpublished() {
+            return Err(AiError::InvalidConfig(
+                "blog_draft policy must require draft review before persistence".into(),
+            ));
+        }
+        let source_lookup_locale = normalize_locale_hint(input.source_locale.as_deref())
             .unwrap_or_else(|| request.resolved_locale.clone());
-        let existing_post = match input.post_id {
-            Some(post_id) => Some(
-                service
-                    .get_post_with_locale_fallback(
-                        operator.tenant_id,
-                        security.clone(),
-                        post_id,
-                        &source_lookup_locale,
-                        Some("en"),
-                    )
-                    .await
-                    .map_err(|err| AiError::Runtime(err.to_string()))?,
-            ),
-            None => None,
+        let context = |locale: &str| {
+            direct_operator_port_context(
+                operator,
+                locale,
+                BLOG_DRAFT_TASK_SLUG,
+                Duration::from_secs(10),
+            )
         };
+        let existing_post = port
+            .prepare(
+                context(&source_lookup_locale),
+                &operator.permissions,
+                input.post_id,
+            )
+            .await
+            .map_err(|error| AiError::Runtime(error.to_string()))?;
+        if input.post_id != existing_post.as_ref().map(|post| post.id) {
+            return Err(AiError::Runtime(
+                "Blog draft connector returned an unexpected source".into(),
+            ));
+        }
         let source =
             resolve_blog_source_content(existing_post.as_ref(), &input, &request.resolved_locale)?;
         let generated = generate_blog_draft(
@@ -813,71 +794,29 @@ impl DirectTaskHandler for BlogDraftHandler {
         let slug = normalize_optional_text(generated.slug);
         let tags = normalize_tag_list(&input.tags);
 
-        let post_id = if let Some(existing_post) = existing_post.as_ref() {
-            service
-                .update_post(
-                    operator.tenant_id,
-                    existing_post.id,
-                    security.clone(),
-                    UpdatePostInput {
-                        locale: Some(request.resolved_locale.clone()),
-                        title: Some(title.clone()),
-                        content: Some(
-                            crate::rustok_blog::richtext::article_document_from_plain_text(&body),
-                        ),
-                        excerpt: rustok_api::Patch::from(excerpt.clone()),
-                        slug: slug.clone(),
-                        tags: if tags.is_empty() {
-                            None
-                        } else {
-                            Some(tags.clone())
-                        },
-                        category_id: rustok_api::Patch::from(input.category_id),
-                        featured_image_url: rustok_api::Patch::from(
-                            input.featured_image_url.clone(),
-                        ),
-                        seo_title: rustok_api::Patch::from(seo_title.clone()),
-                        seo_description: rustok_api::Patch::from(seo_description.clone()),
-                        channel_slugs: None,
-                        metadata: None,
-                        version: existing_post.version,
-                        scheduled_at: rustok_api::Patch::Keep,
-                    },
-                )
-                .await
-                .map_err(|err| AiError::Runtime(err.to_string()))?;
-            existing_post.id
-        } else {
-            service
-                .create_post(
-                    operator.tenant_id,
-                    security.clone(),
-                    build_blog_draft_create_input(BlogDraftCreateRequest {
-                        task_input: &input,
-                        locale: &request.resolved_locale,
-                        title: &title,
-                        body: &body,
-                        excerpt: excerpt.as_deref(),
-                        slug: slug.as_deref(),
-                        tags: &tags,
-                        seo_title: seo_title.as_deref(),
-                        seo_description: seo_description.as_deref(),
-                    })?,
-                )
-                .await
-                .map_err(|err| AiError::Runtime(err.to_string()))?
-        };
-
-        let saved_post = service
-            .get_post_with_locale_fallback(
-                operator.tenant_id,
-                security,
-                post_id,
-                &request.resolved_locale,
-                Some("en"),
+        let saved_post = port
+            .save(
+                context(&request.resolved_locale),
+                &operator.permissions,
+                AiBlogDraftCopy {
+                    target: existing_post.as_ref().map(|post| AiBlogDraftRevision {
+                        id: post.id,
+                        version: post.version,
+                    }),
+                    command_id: request.run_id,
+                    title,
+                    body,
+                    excerpt,
+                    seo_title,
+                    seo_description,
+                    slug,
+                    tags,
+                    category_id: input.category_id,
+                    featured_image_url: input.featured_image_url,
+                },
             )
             .await
-            .map_err(|err| AiError::Runtime(err.to_string()))?;
+            .map_err(|error| AiError::Runtime(error.to_string()))?;
 
         let operation_payload = json!({
             "post": {
@@ -886,7 +825,7 @@ impl DirectTaskHandler for BlogDraftHandler {
                 "slug": saved_post.slug,
                 "locale": saved_post.locale,
                 "effective_locale": saved_post.effective_locale,
-                "status": format!("{:?}", saved_post.status).to_lowercase(),
+                "status": "draft",
                 "excerpt": saved_post.excerpt,
                 "seo_title": saved_post.seo_title,
                 "seo_description": saved_post.seo_description,
@@ -963,7 +902,7 @@ struct ProductSourceTranslation {
 }
 
 fn resolve_product_source_translation(
-    product: &rustok_product_ports::dto::ProductResponse,
+    product: &AiProductSnapshot,
     source_locale: Option<&str>,
     target_locale: &str,
     input: &AiProductCopyTaskInput,
@@ -1019,7 +958,6 @@ fn resolve_product_source_translation(
 }
 
 #[derive(Debug, Clone, Serialize)]
-#[cfg(feature = "mod-blog")]
 struct BlogSourceContent {
     locale: String,
     title: Option<String>,
@@ -1029,9 +967,8 @@ struct BlogSourceContent {
     seo_description: Option<String>,
 }
 
-#[cfg(feature = "mod-blog")]
 fn resolve_blog_source_content(
-    existing_post: Option<&crate::rustok_blog::PostResponse>,
+    existing_post: Option<&AiBlogDraftSnapshot>,
     input: &AiBlogDraftTaskInput,
     target_locale: &str,
 ) -> AiResult<BlogSourceContent> {
@@ -1044,7 +981,7 @@ fn resolve_blog_source_content(
         title: normalize_optional_text(input.source_title.clone())
             .or_else(|| existing_post.map(|post| post.title.clone())),
         body: normalize_optional_text(input.source_body.clone())
-            .or_else(|| existing_post.map(|post| post.content_plain_text.clone())),
+            .or_else(|| existing_post.map(|post| post.body.clone())),
         excerpt: normalize_optional_text(input.source_excerpt.clone())
             .or_else(|| existing_post.and_then(|post| post.excerpt.clone())),
         seo_title: normalize_optional_text(input.source_seo_title.clone())
@@ -1069,13 +1006,12 @@ fn resolve_blog_source_content(
     Ok(candidate)
 }
 
-#[cfg(feature = "mod-blog")]
 async fn generate_blog_draft(
     provider: &Arc<dyn InferenceEngine>,
     provider_config: &AiProviderConfig,
     system_prompt: Option<&str>,
     target_locale: &str,
-    existing_post: Option<&crate::rustok_blog::PostResponse>,
+    existing_post: Option<&AiBlogDraftSnapshot>,
     source: &BlogSourceContent,
     copy_instructions: Option<&str>,
 ) -> AiResult<GeneratedBlogDraft> {
@@ -1095,7 +1031,7 @@ async fn generate_blog_draft(
         "existing_post": existing_post.map(|post| json!({
             "id": post.id,
             "slug": post.slug,
-            "status": format!("{:?}", post.status).to_lowercase(),
+            "status": "draft",
             "tags": post.tags,
             "category_id": post.category_id,
             "featured_image_url": post.featured_image_url,
@@ -1228,7 +1164,7 @@ pub(crate) async fn generate_product_attributes(
     system_prompt: Option<&str>,
     target_locale: &str,
     input: &AiProductAttributesTaskInput,
-    product: Option<&rustok_product_ports::dto::ProductResponse>,
+    product: Option<&AiProductSnapshot>,
 ) -> AiResult<GeneratedProductAttributes> {
     let locale_instruction = concat!(
         "Return valid JSON only with keys: `brand`, `material`, `color`, `size`, `dimensions`, ",
@@ -1298,9 +1234,9 @@ struct ProductCopyGenerationRequest<'a> {
     provider_config: &'a AiProviderConfig,
     system_prompt: Option<&'a str>,
     target_locale: &'a str,
-    product: &'a rustok_product_ports::dto::ProductResponse,
+    product: &'a AiProductSnapshot,
     source_translation: &'a ProductSourceTranslation,
-    current_target_translation: Option<&'a rustok_product_ports::dto::ProductTranslationResponse>,
+    current_target_translation: Option<&'a AiProductTranslation>,
     copy_instructions: Option<&'a str>,
 }
 
@@ -1407,62 +1343,11 @@ fn locale_matches(left: &str, right: &str) -> bool {
         .is_some_and(|(left, right)| left.eq_ignore_ascii_case(&right))
 }
 
-#[cfg(feature = "mod-blog")]
-fn ai_security_context(operator: &AiOperatorContext) -> SecurityContext {
-    SecurityContext::from_permissions(
-        infer_user_role_from_permissions(&operator.permissions),
-        Some(operator.user_id),
-        operator.permissions.iter().copied(),
-    )
-}
-
-#[cfg(feature = "mod-blog")]
 fn normalize_tag_list(tags: &[String]) -> Vec<String> {
     tags.iter()
         .map(|tag| tag.trim().to_string())
         .filter(|tag| !tag.is_empty())
         .collect()
-}
-
-#[cfg(feature = "mod-blog")]
-struct BlogDraftCreateRequest<'a> {
-    task_input: &'a AiBlogDraftTaskInput,
-    locale: &'a str,
-    title: &'a str,
-    body: &'a str,
-    excerpt: Option<&'a str>,
-    slug: Option<&'a str>,
-    tags: &'a [String],
-    seo_title: Option<&'a str>,
-    seo_description: Option<&'a str>,
-}
-
-#[cfg(feature = "mod-blog")]
-fn build_blog_draft_create_input(request: BlogDraftCreateRequest<'_>) -> AiResult<CreatePostInput> {
-    if !blog_draft_must_remain_unpublished() {
-        return Err(AiError::InvalidConfig(
-            "blog_draft policy must require draft review before persistence".to_string(),
-        ));
-    }
-    let body = request.body;
-
-    Ok(CreatePostInput {
-        command_id: uuid::Uuid::new_v4(),
-        locale: request.locale.to_string(),
-        title: request.title.to_string(),
-        content: crate::rustok_blog::richtext::article_document_from_plain_text(body),
-        excerpt: request.excerpt.map(ToString::to_string),
-        slug: request.slug.map(ToString::to_string),
-        publish: false,
-        tags: request.tags.to_vec(),
-        category_id: request.task_input.category_id,
-        featured_image_url: request.task_input.featured_image_url.clone(),
-        seo_title: request.seo_title.map(ToString::to_string),
-        seo_description: request.seo_description.map(ToString::to_string),
-        channel_slugs: None,
-        metadata: None,
-        scheduled_at: None,
-    })
 }
 
 fn build_image_provider_request(
@@ -1484,12 +1369,6 @@ fn build_image_provider_request(
         size: rustok_ai_media::normalize_image_size(task_input.size.clone())
             .map_err(|err| AiError::Validation(err.to_string()))?,
         locale: Some(resolved_locale.to_string()),
-    })
-}
-
-fn storage_from_runtime(runtime: &AiHostRuntime) -> AiResult<StorageRuntime> {
-    runtime.storage().ok_or_else(|| {
-        AiError::Runtime("StorageRuntime is not registered in AI runtime".to_string())
     })
 }
 
@@ -1706,20 +1585,18 @@ mod tests {
 
     use super::direct_order_tasks::{OrderAnalyticsHandler, OrderOpsAssistantHandler};
     use super::direct_product_attributes::ProductAttributesHandler;
-    #[cfg(feature = "mod-blog")]
-    use super::{
-        BlogDraftCreateRequest, BlogDraftHandler, build_blog_draft_create_input, normalize_tag_list,
-    };
+    use super::{BlogDraftHandler, normalize_tag_list};
     use super::{
         DirectExecutionRequest, DirectTaskHandler, MediaImageAssetHandler, ProductCopyHandler,
         build_generated_file_name, build_image_provider_request, locale_matches,
     };
-    #[cfg(feature = "mod-blog")]
     use crate::model::AiBlogDraftTaskInput;
+    use crate::product_catalog_test_support as product_ports;
     use crate::{
         AiError, AiHostRuntime, AiOperatorContext, AiProviderTargetCatalog, ProviderEgressPolicy,
         ProviderSlug, ProviderTargetAuth,
         engine::InferenceEngine,
+        generated_image_sink::GeneratedImageActor,
         model::{
             AiImageAssetTaskInput, AiOrderAnalyticsTaskInput, AiOrderOpsAssistantTaskInput,
             AiProductAttributesTaskInput, AiProductCopyTaskInput, AiProviderConfig, ChatMessage,
@@ -1727,6 +1604,7 @@ mod tests {
             ProviderImageRequest, ProviderImageResponse, ProviderStructuredRequest,
             ProviderTestResult,
         },
+        order_status_reader::{AiOrderStatusReader, AiOrderStatusSnapshot},
     };
     use async_trait::async_trait;
     use base64::Engine as _;
@@ -1736,26 +1614,67 @@ mod tests {
     use rustok_ai_order::order_ai_verticals;
     use rustok_ai_product::product_ai_verticals;
     use rustok_api::{PortActor, PortContext, PortError};
-    #[cfg(feature = "mod-blog")]
-    use rustok_core::MigrationSource;
     use rustok_core::{Rbac, UserRole, registry::ModuleRegistry};
-    use rustok_order::{
-        CheckoutCompletionPort, CheckoutCompletionSnapshot, CheckoutResultRequest,
-        CompleteCheckoutPortRequest, OrderStatusRequest, OrderStatusSnapshot,
-    };
     use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
     use rustok_product::{CatalogService, ProductCatalogReadPort, ProductProjectionRequest};
     use rustok_secrets::SecretResolverRegistry;
-    use rustok_storage::{LocalStorageConfig, StorageRuntime};
-    #[cfg(feature = "mod-blog")]
-    use rustok_taxonomy::TaxonomyModule;
     use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
     use serde_json::json;
     use uuid::Uuid;
 
-    #[cfg(feature = "mod-blog")]
-    struct BlogDraftEngine;
+    struct BlogDraftEngine {
+        generations: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    struct RecordingBlogDraftPort {
+        admitted: bool,
+        saved: Mutex<Option<crate::blog_draft::AiBlogDraftCopy>>,
+    }
+
+    #[async_trait]
+    impl crate::blog_draft::AiBlogDraftPort for RecordingBlogDraftPort {
+        async fn prepare(
+            &self,
+            _: PortContext,
+            _: &[rustok_api::Permission],
+            _: Option<Uuid>,
+        ) -> Result<Option<crate::blog_draft::AiBlogDraftSnapshot>, PortError> {
+            if self.admitted {
+                Ok(None)
+            } else {
+                Err(PortError::forbidden(
+                    "ai_blog.denied",
+                    "Blog draft access is denied",
+                ))
+            }
+        }
+
+        async fn save(
+            &self,
+            context: PortContext,
+            _: &[rustok_api::Permission],
+            copy: crate::blog_draft::AiBlogDraftCopy,
+        ) -> Result<crate::blog_draft::AiBlogDraftSnapshot, PortError> {
+            let result = crate::blog_draft::AiBlogDraftSnapshot {
+                id: Uuid::new_v4(),
+                version: 1,
+                locale: context.locale.clone(),
+                effective_locale: context.locale,
+                title: copy.title.clone(),
+                body: copy.body.clone(),
+                slug: copy.slug.clone().unwrap(),
+                excerpt: copy.excerpt.clone(),
+                seo_title: copy.seo_title.clone(),
+                seo_description: copy.seo_description.clone(),
+                tags: copy.tags.clone(),
+                category_id: copy.category_id,
+                featured_image_url: copy.featured_image_url.clone(),
+            };
+            *self.saved.lock().unwrap() = Some(copy);
+            Ok(result)
+        }
+    }
 
     struct ImageAssetEngine {
         captured_request: Arc<Mutex<Option<ProviderImageRequest>>>,
@@ -1769,9 +1688,11 @@ mod tests {
 
     struct OrderOpsAssistantEngine;
 
+    type RecordedOrderStatusCall = (PortContext, Vec<rustok_api::Permission>, Uuid);
+
     struct RecordingOrderStatusPort {
-        calls: Arc<Mutex<Vec<(PortContext, OrderStatusRequest)>>>,
-        response: Result<OrderStatusSnapshot, PortError>,
+        calls: Arc<Mutex<Vec<RecordedOrderStatusCall>>>,
+        response: Result<AiOrderStatusSnapshot, PortError>,
         delay: Option<std::time::Duration>,
     }
 
@@ -1816,40 +1737,17 @@ mod tests {
     }
 
     #[async_trait]
-    impl CheckoutCompletionPort for RecordingOrderStatusPort {
-        async fn complete_checkout(
-            &self,
-            _context: PortContext,
-            _request: CompleteCheckoutPortRequest,
-        ) -> Result<CheckoutCompletionSnapshot, PortError> {
-            unreachable!("AI order enrichment performs only read_order_status")
-        }
-
-        async fn read_checkout_result(
-            &self,
-            _context: PortContext,
-            _request: CheckoutResultRequest,
-        ) -> Result<CheckoutCompletionSnapshot, PortError> {
-            unreachable!("AI order enrichment performs only read_order_status")
-        }
-
-        async fn read_checkout_result_by_operation(
-            &self,
-            _context: PortContext,
-            _request: rustok_order::CheckoutResultByOperationRequest,
-        ) -> Result<CheckoutCompletionSnapshot, PortError> {
-            unreachable!("AI order enrichment performs only read_order_status")
-        }
-
+    impl AiOrderStatusReader for RecordingOrderStatusPort {
         async fn read_order_status(
             &self,
             context: PortContext,
-            request: OrderStatusRequest,
-        ) -> Result<OrderStatusSnapshot, PortError> {
+            permissions: &[rustok_api::Permission],
+            order_id: Uuid,
+        ) -> Result<AiOrderStatusSnapshot, PortError> {
             self.calls
                 .lock()
                 .expect("order status calls lock")
-                .push((context, request));
+                .push((context, permissions.to_vec(), order_id));
             if let Some(delay) = self.delay {
                 tokio::time::sleep(delay).await;
             }
@@ -1857,7 +1755,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "mod-blog")]
     #[async_trait]
     impl InferenceEngine for BlogDraftEngine {
         async fn test_connection(
@@ -1899,6 +1796,8 @@ mod tests {
             &self,
             _request: ProviderStructuredRequest,
         ) -> crate::AiResult<crate::ProviderStructuredResponse> {
+            self.generations
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(crate::ProviderStructuredResponse {
                 output: json!({
                     "title": "Generated draft",
@@ -2213,34 +2112,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "mod-blog")]
-    async fn blog_runtime() -> (AiHostRuntime, AiOperatorContext) {
-        let database = Database::connect("sqlite::memory:")
-            .await
-            .expect("blog draft database");
-        let manager = SchemaManager::new(&database);
-        SysEventsMigration
-            .up(&manager)
-            .await
-            .expect("outbox migration");
-        for migration in TaxonomyModule.migrations() {
-            migration.up(&manager).await.expect("taxonomy migration");
-        }
-        for migration in crate::rustok_blog::migrations::migrations() {
-            migration.up(&manager).await.expect("blog migration");
-        }
-
-        let runtime = AiHostRuntime::new(
-            database.clone(),
-            TransactionalEventBus::new(Arc::new(OutboxTransport::new(database))),
-            ModuleRegistry::new(),
-            SecretResolverRegistry::builder().build(),
-            ProviderEgressPolicy::default(),
-            AiProviderTargetCatalog::default(),
-        );
-        (runtime, admin_operator())
-    }
-
     async fn order_test_runtime() -> (AiHostRuntime, AiOperatorContext) {
         let database = Database::connect("sqlite::memory:")
             .await
@@ -2256,48 +2127,52 @@ mod tests {
         (runtime, admin_operator())
     }
 
-    async fn media_runtime(storage: StorageRuntime) -> (AiHostRuntime, AiOperatorContext) {
-        let database = Database::connect("sqlite::memory:")
-            .await
-            .expect("media image database");
-        database
-            .execute_unprepared(
-                "PRAGMA foreign_keys = ON; \
-                 CREATE TABLE tenants (id UUID PRIMARY KEY); \
-                 CREATE TABLE users (id UUID PRIMARY KEY)",
-            )
-            .await
-            .expect("media owner fixture schema");
-        let manager = SchemaManager::new(&database);
-        SysEventsMigration
-            .up(&manager)
-            .await
-            .expect("outbox migration");
-        for migration in rustok_media::migrations::migrations() {
-            migration.up(&manager).await.expect("media migration");
-        }
-        let operator = admin_operator();
-        for (table, id) in [("tenants", operator.tenant_id), ("users", operator.user_id)] {
-            database
-                .execute_raw(Statement::from_sql_and_values(
-                    DbBackend::Sqlite,
-                    format!("INSERT INTO {table} (id) VALUES (?)"),
-                    vec![id.into()],
-                ))
-                .await
-                .expect("media owner fixture");
+    struct RecordingImageSink {
+        admitted: bool,
+        saved: Mutex<Option<crate::generated_image_sink::GeneratedImage>>,
+    }
+
+    #[async_trait]
+    impl crate::generated_image_sink::GeneratedImageSink for RecordingImageSink {
+        async fn check_admission(&self, _: &GeneratedImageActor<'_>) -> Result<(), rustok_api::PortError> {
+            if self.admitted {
+                Ok(())
+            } else {
+                Err(rustok_api::PortError::forbidden("media_disabled", "Media is disabled"))
+            }
         }
 
-        let runtime = AiHostRuntime::new(
-            database.clone(),
-            TransactionalEventBus::new(Arc::new(OutboxTransport::new(database))),
-            ModuleRegistry::new(),
-            SecretResolverRegistry::builder().build(),
-            ProviderEgressPolicy::default(),
-            AiProviderTargetCatalog::default(),
-        )
-        .with_storage(Some(storage));
-        (runtime, operator)
+        async fn save(
+            &self,
+            _: &GeneratedImageActor<'_>,
+            image: crate::generated_image_sink::GeneratedImage,
+        ) -> Result<crate::generated_image_sink::GeneratedImageReceipt, rustok_api::PortError> {
+            use crate::generated_image_sink::{
+                GeneratedImageReceipt, StoredImage, StoredImageTranslation,
+            };
+            let receipt = GeneratedImageReceipt {
+                media_item: StoredImage {
+                    id: Uuid::new_v4(),
+                    filename: image.file_name.clone(),
+                    original_name: image.file_name.clone(),
+                    mime_type: image.mime_type.clone(),
+                    public_url: "https://assets.example.test/media/image.png".into(),
+                    size: image.bytes.len() as i64,
+                    width: None,
+                    height: None,
+                    metadata: json!({}),
+                },
+                translation: StoredImageTranslation {
+                    id: Uuid::new_v4(),
+                    locale: image.locale.clone(),
+                    title: image.title.clone(),
+                    alt_text: image.alt_text.clone(),
+                    caption: image.caption.clone(),
+                },
+            };
+            *self.saved.lock().unwrap() = Some(image);
+            Ok(receipt)
+        }
     }
 
     async fn product_runtime() -> (AiHostRuntime, AiOperatorContext, Uuid) {
@@ -2317,14 +2192,15 @@ mod tests {
                 title TEXT NOT NULL, handle TEXT NOT NULL, description TEXT NULL, meta_title TEXT NULL, \
                 meta_description TEXT NULL\
              )",
-            "CREATE TABLE product_variant_axes (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, product_id TEXT NOT NULL, attribute_id TEXT NOT NULL, position INTEGER NOT NULL)",
-            "CREATE TABLE product_variant_axis_values (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, axis_id TEXT NOT NULL, option_id TEXT NOT NULL, position INTEGER NOT NULL)",
+            "CREATE TABLE product_variant_axes (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, product_id TEXT NOT NULL, attribute_id TEXT NOT NULL, position INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
+            "CREATE TABLE product_variant_axis_values (id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, axis_id TEXT NOT NULL, option_id TEXT NOT NULL, position INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE product_variants (\
                 id TEXT PRIMARY KEY, product_id TEXT NOT NULL, tenant_id TEXT NOT NULL, sku TEXT NULL, \
                 barcode TEXT NULL, shipping_profile_slug TEXT NULL, ean TEXT NULL, upc TEXT NULL, \
                 inventory_policy TEXT NOT NULL, inventory_management TEXT NOT NULL, inventory_quantity INTEGER NOT NULL, \
                 weight TEXT NULL, weight_unit TEXT NULL, combination_identity TEXT NULL, \
-                position INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL\
+                position INTEGER NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, \
+                revision INTEGER NOT NULL DEFAULT 1, index_revision INTEGER NOT NULL DEFAULT 1\
              )",
             "CREATE TABLE product_images (id TEXT PRIMARY KEY, product_id TEXT NOT NULL, media_id TEXT NOT NULL, position INTEGER NOT NULL, alt_text TEXT NULL)",
             "CREATE TABLE prices (\
@@ -2475,8 +2351,8 @@ mod tests {
             ProviderEgressPolicy::default(),
             AiProviderTargetCatalog::default(),
         )
-        .with_product_catalog_read_port(Some(product_port.clone()))
-        .with_product_catalog_command_port(Some(product_port));
+        .with_product_catalog_read_port(Some(product_ports::reader(product_port.clone())))
+        .with_product_catalog_command_port(Some(product_ports::writer(product_port)));
         (runtime, operator, product_id)
     }
 
@@ -2562,7 +2438,6 @@ mod tests {
     }
 
     #[test]
-    #[cfg(feature = "mod-blog")]
     fn normalize_tag_list_trims_and_filters_empty_values() {
         let normalized = normalize_tag_list(&[
             " alpha ".to_string(),
@@ -2573,43 +2448,21 @@ mod tests {
         assert_eq!(normalized, vec!["alpha".to_string(), "beta".to_string()]);
     }
 
-    #[test]
-    #[cfg(feature = "mod-blog")]
-    fn generated_blog_content_is_always_created_as_a_draft() {
-        let input = AiBlogDraftTaskInput {
-            category_id: Some(uuid::Uuid::new_v4()),
-            featured_image_url: Some("https://cdn.example.test/hero.webp".to_string()),
-            ..Default::default()
-        };
-        let create = build_blog_draft_create_input(BlogDraftCreateRequest {
-            task_input: &input,
-            locale: "ru",
-            title: "Generated title",
-            body: "Generated body",
-            excerpt: Some("Excerpt"),
-            slug: Some("generated-title"),
-            tags: &["ai".to_string()],
-            seo_title: Some("SEO title"),
-            seo_description: Some("SEO description"),
-        })
-        .unwrap();
-
-        assert!(!create.publish);
-        assert_eq!(create.locale, "ru");
-        assert_eq!(create.title, "Generated title");
-        assert_eq!(create.tags, vec!["ai".to_string()]);
-        assert_eq!(create.category_id, input.category_id);
-        assert_eq!(
-            create.content.content[0].content[0].text.as_deref(),
-            Some("Generated body")
-        );
-    }
-
     #[tokio::test]
-    #[cfg(feature = "mod-blog")]
-    async fn direct_blog_draft_persists_an_unpublished_owner_draft() {
-        let (runtime, operator) = blog_runtime().await;
-        let request = DirectExecutionRequest {
+    async fn direct_blog_draft_requires_admission_before_inference_and_sends_editorial_copy() {
+        let (runtime, operator) = order_test_runtime().await;
+        let denied = Arc::new(RecordingBlogDraftPort {
+            admitted: false,
+            saved: Mutex::new(None),
+        });
+        let allowed = Arc::new(RecordingBlogDraftPort {
+            admitted: true,
+            saved: Mutex::new(None),
+        });
+        let generations = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let run_id = Uuid::new_v4();
+        let request = || DirectExecutionRequest {
+            run_id,
             task_slug: BLOG_DRAFT_TASK_SLUG.to_string(),
             task_input_json: json!(AiBlogDraftTaskInput {
                 source_locale: Some("ru".to_string()),
@@ -2622,14 +2475,44 @@ mod tests {
             resolved_locale: "ru".to_string(),
             system_prompt: None,
             provider_config: provider_config(),
-            provider: Arc::new(BlogDraftEngine),
+            provider: Arc::new(BlogDraftEngine {
+                generations: generations.clone(),
+            }),
             stream_emitter: None,
         };
+        assert!(
+            BlogDraftHandler
+                .execute(&runtime, &operator, request())
+                .await
+                .is_err()
+        );
+        assert!(
+            BlogDraftHandler
+                .execute(
+                    &runtime.clone().with_blog_draft_port(Some(denied.clone())),
+                    &operator,
+                    request()
+                )
+                .await
+                .is_err()
+        );
+        assert_eq!(generations.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(denied.saved.lock().unwrap().is_none());
 
         let result = BlogDraftHandler
-            .execute(&runtime, &operator, request)
+            .execute(
+                &runtime.with_blog_draft_port(Some(allowed.clone())),
+                &operator,
+                request(),
+            )
             .await
             .unwrap();
+        assert_eq!(generations.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let saved = allowed.saved.lock().unwrap();
+        let saved = saved.as_ref().unwrap();
+        assert!(saved.target.is_none());
+        assert_eq!(saved.command_id, run_id);
+        assert_eq!(saved.title, "Generated draft");
 
         assert_eq!(result.execution_target, DirectExecutionTarget::Blog);
         assert_eq!(result.metadata["operation"], json!("create_draft"));
@@ -2646,18 +2529,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn direct_image_asset_persists_media_and_localized_owner_translation() {
-        let storage_dir =
-            std::env::temp_dir().join(format!("rustok-ai-image-test-{}", Uuid::new_v4()));
-        let storage = StorageRuntime::local(&LocalStorageConfig {
-            base_dir: storage_dir.to_string_lossy().into_owned(),
-            base_url: "https://assets.example.test/media".to_string(),
-            fsync: false,
-        })
-        .expect("media fixture storage");
-        let (runtime, operator) = media_runtime(storage).await;
+    async fn direct_image_asset_requires_admission_before_provider_and_preserves_receipt() {
+        let (runtime, operator) = order_test_runtime().await;
         let captured_request = Arc::new(Mutex::new(None));
-        let request = DirectExecutionRequest {
+        let rejection = Arc::new(RecordingImageSink {
+            admitted: false,
+            saved: Mutex::new(None),
+        });
+        let sink = Arc::new(RecordingImageSink {
+            admitted: true,
+            saved: Mutex::new(None),
+        });
+        let request = || DirectExecutionRequest {
+            run_id: Uuid::new_v4(),
             task_slug: rustok_ai_media::IMAGE_ASSET_TASK_SLUG.to_string(),
             task_input_json: json!(AiImageAssetTaskInput {
                 prompt: "  editorial hero image  ".to_string(),
@@ -2679,8 +2563,15 @@ mod tests {
             stream_emitter: None,
         };
 
+        for denied in [runtime.clone(), runtime.clone().with_generated_image_sink(Some(rejection.clone()))] {
+            let result = MediaImageAssetHandler.execute(&denied, &operator, request()).await;
+            assert!(matches!(result, Err(AiError::Runtime(_))));
+            assert!(captured_request.lock().unwrap().is_none());
+        }
+        assert!(rejection.saved.lock().unwrap().is_none());
+        let runtime = runtime.with_generated_image_sink(Some(sink.clone()));
         let result = MediaImageAssetHandler
-            .execute(&runtime, &operator, request)
+            .execute(&runtime, &operator, request())
             .await
             .unwrap();
 
@@ -2714,7 +2605,12 @@ mod tests {
         assert_eq!(provider_request.size.as_deref(), Some("1024x768"));
         assert_eq!(provider_request.locale.as_deref(), Some("ru"));
 
-        std::fs::remove_dir_all(&storage_dir).expect("media fixture storage cleanup");
+        let saved = sink.saved.lock().unwrap();
+        let image = saved.as_ref().unwrap();
+        assert_eq!(image.file_name, "editorial-hero.png");
+        assert_eq!(image.locale, "ru");
+        assert_eq!(image.alt_text.as_deref(), Some("A localized editorial hero"));
+        assert!(!image.bytes.is_empty());
     }
 
     #[tokio::test]
@@ -2808,8 +2704,8 @@ mod tests {
             ProviderEgressPolicy::default(),
             AiProviderTargetCatalog::default(),
         )
-        .with_product_catalog_read_port(Some(Arc::new(read_port)))
-        .with_product_catalog_command_port(Some(Arc::new(command_port)));
+        .with_product_catalog_read_port(Some(product_ports::reader(Arc::new(read_port))))
+        .with_product_catalog_command_port(Some(product_ports::writer(Arc::new(command_port))));
 
         assert_product_copy_updates_target_locale(&runtime, &operator, product_id, &catalog).await;
         drop(runtime);
@@ -2822,6 +2718,7 @@ mod tests {
 
     fn product_copy_request(product_id: Uuid) -> DirectExecutionRequest {
         DirectExecutionRequest {
+            run_id: Uuid::new_v4(),
             task_slug: rustok_ai_product::PRODUCT_COPY_TASK_SLUG.to_string(),
             task_input_json: json!(AiProductCopyTaskInput {
                 product_id,
@@ -2895,14 +2792,15 @@ mod tests {
             .await
             .expect("catalog owner product projection");
         let calls = Arc::new(Mutex::new(Vec::new()));
-        let runtime = runtime.with_product_catalog_read_port(Some(Arc::new(
-            RecordingProductCatalogReadPort {
+        let runtime = runtime.with_product_catalog_read_port(Some(product_ports::reader(
+            Arc::new(RecordingProductCatalogReadPort {
                 calls: Arc::clone(&calls),
                 response: Ok(product),
                 delay: None,
-            },
+            }),
         )));
         let request = DirectExecutionRequest {
+            run_id: Uuid::new_v4(),
             task_slug: rustok_ai_product::PRODUCT_ATTRIBUTES_TASK_SLUG.to_string(),
             task_input_json: json!(AiProductAttributesTaskInput {
                 product_id,
@@ -2971,17 +2869,18 @@ mod tests {
     #[tokio::test]
     async fn direct_product_attributes_degrades_when_catalog_port_is_unavailable() {
         let (runtime, operator, product_id) = product_runtime().await;
-        let runtime = runtime.with_product_catalog_read_port(Some(Arc::new(
-            RecordingProductCatalogReadPort {
+        let runtime = runtime.with_product_catalog_read_port(Some(product_ports::reader(
+            Arc::new(RecordingProductCatalogReadPort {
                 calls: Arc::new(Mutex::new(Vec::new())),
                 response: Err(PortError::unavailable(
                     "product.remote_unavailable",
                     "product catalog adapter is unavailable",
                 )),
                 delay: None,
-            },
+            }),
         )));
         let request = DirectExecutionRequest {
+            run_id: Uuid::new_v4(),
             task_slug: rustok_ai_product::PRODUCT_ATTRIBUTES_TASK_SLUG.to_string(),
             task_input_json: json!(AiProductAttributesTaskInput {
                 product_id,
@@ -3025,14 +2924,15 @@ mod tests {
             .get_product(operator.tenant_id, product_id)
             .await
             .expect("catalog owner product projection");
-        let runtime = runtime.with_product_catalog_read_port(Some(Arc::new(
-            RecordingProductCatalogReadPort {
+        let runtime = runtime.with_product_catalog_read_port(Some(product_ports::reader(
+            Arc::new(RecordingProductCatalogReadPort {
                 calls: Arc::new(Mutex::new(Vec::new())),
                 response: Ok(product),
                 delay: Some(std::time::Duration::from_secs(4)),
-            },
+            }),
         )));
         let request = DirectExecutionRequest {
+            run_id: Uuid::new_v4(),
             task_slug: rustok_ai_product::PRODUCT_ATTRIBUTES_TASK_SLUG.to_string(),
             task_input_json: json!(AiProductAttributesTaskInput {
                 product_id,
@@ -3071,7 +2971,7 @@ mod tests {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let runtime = runtime.with_order_status_port(Some(Arc::new(RecordingOrderStatusPort {
             calls: Arc::clone(&calls),
-            response: Ok(OrderStatusSnapshot {
+            response: Ok(AiOrderStatusSnapshot {
                 order_id,
                 status: "pending".to_string(),
                 paid: false,
@@ -3082,6 +2982,7 @@ mod tests {
             delay: None,
         })));
         let request = DirectExecutionRequest {
+            run_id: Uuid::new_v4(),
             task_slug: rustok_ai_order::ORDER_ANALYTICS_TASK_SLUG.to_string(),
             task_input_json: json!(AiOrderAnalyticsTaskInput {
                 order_ids: vec![order_id],
@@ -3124,7 +3025,8 @@ mod tests {
         );
         let calls = calls.lock().expect("order status calls lock");
         assert_eq!(calls.len(), 1);
-        assert_eq!(calls[0].1.order_id, order_id);
+        assert_eq!(calls[0].1, operator.permissions);
+        assert_eq!(calls[0].2, order_id);
         assert_eq!(calls[0].0.deadline_ms, Some(3_000));
         assert_eq!(calls[0].0.tenant_id, operator.tenant_id.to_string());
     }
@@ -3142,6 +3044,7 @@ mod tests {
             delay: None,
         })));
         let request = DirectExecutionRequest {
+            run_id: Uuid::new_v4(),
             task_slug: rustok_ai_order::ORDER_OPS_ASSISTANT_TASK_SLUG.to_string(),
             task_input_json: json!(AiOrderOpsAssistantTaskInput {
                 order_id: Uuid::new_v4(),
@@ -3196,7 +3099,7 @@ mod tests {
         let calls = Arc::new(Mutex::new(Vec::new()));
         let runtime = runtime.with_order_status_port(Some(Arc::new(RecordingOrderStatusPort {
             calls: Arc::clone(&calls),
-            response: Ok(OrderStatusSnapshot {
+            response: Ok(AiOrderStatusSnapshot {
                 order_id,
                 status: "pending".to_string(),
                 paid: false,
@@ -3207,6 +3110,7 @@ mod tests {
             delay: Some(std::time::Duration::from_secs(4)),
         })));
         let request = DirectExecutionRequest {
+            run_id: Uuid::new_v4(),
             task_slug: rustok_ai_order::ORDER_ANALYTICS_TASK_SLUG.to_string(),
             task_input_json: json!(AiOrderAnalyticsTaskInput {
                 order_ids: vec![order_id],
@@ -3280,10 +3184,7 @@ mod tests {
     fn defaults_include_domain_handlers() {
         let registry = super::DirectExecutionRegistry::with_defaults();
         assert!(registry.handler("alloy_code").is_some());
-        assert_eq!(
-            registry.handler(BLOG_DRAFT_TASK_SLUG).is_some(),
-            cfg!(feature = "mod-blog"),
-        );
+        assert!(registry.handler(BLOG_DRAFT_TASK_SLUG).is_some());
 
         for vertical in media_ai_verticals() {
             assert!(
@@ -3295,8 +3196,7 @@ mod tests {
 
         for vertical in content_ai_verticals() {
             assert!(
-                registry.handler(vertical.task_slug).is_some()
-                    == (vertical.task_slug != BLOG_DRAFT_TASK_SLUG || cfg!(feature = "mod-blog")),
+                registry.handler(vertical.task_slug).is_some(),
                 "unexpected handler selection for content task `{}`",
                 vertical.task_slug
             );

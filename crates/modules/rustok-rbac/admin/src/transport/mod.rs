@@ -7,7 +7,7 @@ use rustok_ui_transport::{
     UiTransportPath, UiTransportResult, UiTransportRetrySafety, execute_transport_policy,
 };
 
-use crate::model::{RbacAdminBootstrap, RbacGrantReplacement, RbacRoleInfo, RbacRoleTarget};
+use crate::model::{RbacAdminBootstrap, RbacRoleDeletion, RbacRoleInfo, RbacRoleUpdate};
 
 pub use native_server_adapter::{
     create_role_native, delete_role_native, fetch_bootstrap_native, update_role_native,
@@ -89,39 +89,16 @@ pub async fn update_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    target: RbacRoleTarget,
-    name: String,
-    description: Option<String>,
-    grant_replacement: Option<RbacGrantReplacement>,
+    update: RbacRoleUpdate,
 ) -> UiTransportResult<RbacRoleInfo> {
-    let native_target = target.clone();
-    let native_name = name.clone();
-    let native_description = description.clone();
-    let native_grant_replacement = grant_replacement.clone();
+    let native_update = update.clone();
     execute_transport_policy(
         "rbac.update_role",
         selected_transport_path(),
         UiTransportRetrySafety::AtMostOnce,
         false,
-        || {
-            update_role_native(
-                native_target,
-                native_name,
-                native_description,
-                native_grant_replacement,
-            )
-        },
-        || {
-            graphql_adapter::update_role(
-                token,
-                tenant_slug,
-                locale,
-                target,
-                name,
-                description,
-                grant_replacement,
-            )
-        },
+        || update_role_native(native_update),
+        || graphql_adapter::update_role(token, tenant_slug, locale, update),
     )
     .await
 }
@@ -130,7 +107,7 @@ pub async fn delete_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    target: RbacRoleTarget,
+    target: RbacRoleDeletion,
 ) -> UiTransportResult<()> {
     let native_target = target.clone();
     execute_transport_policy(

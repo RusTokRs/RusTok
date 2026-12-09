@@ -55,18 +55,16 @@ fn require_auth_admin_tenant_scope(
     auth_tenant_id: Uuid,
     resolved_tenant_id: Uuid,
 ) -> Result<(), ServerFnError> {
-    if auth_tenant_id == resolved_tenant_id && !auth_tenant_id.is_nil() {
-        return Ok(());
-    }
-
-    tracing::warn!(
-        auth_tenant_id = %auth_tenant_id,
-        resolved_tenant_id = %resolved_tenant_id,
-        code = "auth.admin_tenant_scope_mismatch",
-        boundary = "auth_admin_native_transport",
-        "auth admin permissions cannot cross the resolved tenant boundary"
-    );
-    Err(ServerFnError::new("Auth admin access is denied"))
+    rustok_auth::require_auth_admin_tenant_match(auth_tenant_id, resolved_tenant_id).map_err(|_| {
+        tracing::warn!(
+            auth_tenant_id = %auth_tenant_id,
+            resolved_tenant_id = %resolved_tenant_id,
+            code = "auth.admin_tenant_scope_mismatch",
+            boundary = "auth_admin_native_transport",
+            "auth admin permissions cannot cross the resolved tenant boundary"
+        );
+        ServerFnError::new("Auth admin access is denied")
+    })
 }
 
 #[cfg(feature = "ssr")]
@@ -527,6 +525,19 @@ async fn bind_admin_credential(
 }
 
 #[cfg(feature = "ssr")]
+async fn extract_auth_admin_tenant()
+-> Result<(rustok_api::AuthContext, rustok_api::TenantContext), ServerFnError> {
+    let auth = leptos_axum::extract::<rustok_api::AuthContext>()
+        .await
+        .map_err(|_| ServerFnError::new("Auth admin access is denied"))?;
+    let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
+        .await
+        .map_err(|_| ServerFnError::new("Auth admin access is denied"))?;
+    require_auth_admin_tenant_scope(auth.tenant_id, tenant.id)?;
+    Ok((auth, tenant))
+}
+
+#[cfg(feature = "ssr")]
 async fn user_mutation_context() -> Result<
     (
         rustok_auth::AuthAdminMutationContext,
@@ -535,20 +546,13 @@ async fn user_mutation_context() -> Result<
     ServerFnError,
 > {
     use leptos::prelude::expect_context;
-    use rustok_api::AuthContext;
 
-    let auth = leptos_axum::extract::<AuthContext>()
+    let (auth, tenant_context) = extract_auth_admin_tenant().await?;
+    let locale = leptos_axum::extract::<rustok_api::RequestContext>()
         .await
-        .map_err(|error| server_error(error.to_string()))?;
-    let request_context = leptos_axum::extract::<rustok_api::RequestContext>()
-        .await
-        .ok();
-    let tenant_context = leptos_axum::extract::<rustok_api::TenantContext>()
-        .await
-        .ok();
-    let locale = request_context
-        .map(|request_context| request_context.locale)
-        .or_else(|| tenant_context.map(|tenant_context| tenant_context.default_locale));
+        .map_or(tenant_context.default_locale, |request_context| {
+            request_context.locale
+        });
     let app_ctx = AuthAdminRuntime::from_host(expect_context::<HostRuntimeContext>());
     let extensions = app_ctx.module_runtime_extensions()?;
     let runtime = extensions
@@ -560,7 +564,7 @@ async fn user_mutation_context() -> Result<
             )
         })?;
     Ok((
-        bind_admin_credential(&extensions, &auth, locale).await?,
+        bind_admin_credential(&extensions, &auth, Some(locale)).await?,
         runtime,
     ))
 }
@@ -599,6 +603,43 @@ pub async fn create_user_native(
     }
 }
 
+#[server(prefix = "/api/fn", endpoint = "admin/user-role-choices")]
+pub async fn user_role_choices_native() -> Result<Vec<crate::model::UserRoleChoice>, ServerFnError>
+{
+    #[cfg(feature = "ssr")]
+    {
+        let (context, runtime) = user_mutation_context().await?;
+        runtime
+            .port()
+            .list_user_role_choices(&context)
+            .await
+            .map(|roles| {
+                roles
+                    .into_iter()
+                    .map(|role| crate::model::UserRoleChoice {
+                        id: role.id,
+                        slug: role.slug,
+                        display_name: role.display_name,
+                    })
+                    .collect()
+            })
+            .map_err(|error| {
+                if matches!(error, rustok_auth::AuthAdminMutationError::Internal(_)) {
+                    tracing::error!(%error, "User role choices lookup failed");
+                    server_error("User role choices are temporarily unavailable")
+                } else {
+                    server_error(error.to_string())
+                }
+            })
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        Err(ServerFnError::new(
+            "admin/user-role-choices requires the `ssr` feature",
+        ))
+    }
+}
+
 #[server(prefix = "/api/fn", endpoint = "admin/update-user")]
 pub async fn update_user_native(
     id: String,
@@ -620,8 +661,12 @@ pub async fn update_user_native(
                     email: None,
                     password: None,
                     name: input.name,
-                    expected_role_id: None,
-                    role: input.role,
+                    role_target: input
+                        .role_target
+                        .map(|role| rustok_auth::UpdateUserRoleTarget {
+                            id: role.id,
+                            slug: role.slug,
+                        }),
                     status: input.status,
                     custom_fields: None,
                 },
@@ -959,11 +1004,9 @@ async fn oauth_mutation_context() -> Result<
     ServerFnError,
 > {
     use leptos::prelude::expect_context;
-    use rustok_api::{AuthContext, RequestContext};
+    use rustok_api::RequestContext;
 
-    let auth = leptos_axum::extract::<AuthContext>()
-        .await
-        .map_err(|error| server_error(error.to_string()))?;
+    let (auth, _) = extract_auth_admin_tenant().await?;
     let request_context = leptos_axum::extract::<RequestContext>()
         .await
         .map_err(|error| server_error(error.to_string()))?;

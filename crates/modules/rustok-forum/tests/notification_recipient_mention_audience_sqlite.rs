@@ -16,11 +16,14 @@ use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput,
     ForumAudienceConstraints, ForumModule, ForumNotificationRecipientContextPort,
     ForumNotificationRecipientContextRequest, ForumTopicAudiencePolicyService, ReplyService,
-    SetForumTopicAudiencePolicyInput, SharedForumNotificationRecipientContextPort, TopicService,
+    ForumSubscriptionLevel, SetForumTopicAudiencePolicyInput,
+    SharedForumNotificationRecipientContextPort, SubscriptionService, TopicService,
+    UpdateForumSubscriptionInput,
 };
 use rustok_notifications::NotificationsModule;
 use rustok_notifications::{
-    DescribeNotificationRequest, NotificationSourceEventRef, ResolveNotificationAudienceRequest,
+    AuthorizeNotificationCandidateRequest, DescribeNotificationRequest, NotificationSourceEventRef,
+    ResolveNotificationAudienceRequest,
     materialize_notification_source_registry,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
@@ -253,6 +256,126 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     assert_eq!(reply_page.recipients()[0].recipient_id, customer_id);
     assert!(reply_page.is_complete());
 
+    let subscriptions = SubscriptionService::new(db.clone());
+    let customer = SecurityContext::new(UserRole::Customer, Some(customer_id));
+    let context = || {
+        PortContext::new(
+            tenant_id.to_string(),
+            PortActor::user(customer_id.to_string()),
+            "en",
+            "forum-mention-subscription-test",
+        )
+    };
+    let input = |level, notify_mentions, revision| UpdateForumSubscriptionInput {
+        level,
+        notify_mentions,
+        notify_replies: None,
+        notify_new_topics: None,
+        digest_mode: None,
+        expected_revision: Some(revision),
+    };
+    subscriptions
+        .update_category_subscription(
+            tenant_id,
+            category.id,
+            customer.clone(),
+            context(),
+            input(ForumSubscriptionLevel::Muted, None, 0),
+        )
+        .await
+        .expect("category mute should be stored");
+
+    assert!(
+        provider
+            .describe_event(DescribeNotificationRequest {
+                event: topic_customer_ref.clone(),
+            })
+            .await
+            .expect("muted mention description")
+            .is_none()
+    );
+    let muted_page = provider
+        .resolve_audience(ResolveNotificationAudienceRequest {
+            event: reply_customer_ref.clone(),
+            descriptor: reply_descriptor.clone(),
+            cursor: None,
+            limit: 1,
+        })
+        .await
+        .expect("stale descriptor should recheck category mute");
+    assert!(muted_page.recipients().is_empty());
+    assert!(muted_page.is_complete());
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(reply_customer_ref.clone(), customer_id)
+            .await
+            .expect("delivery should recheck category mute"),
+        None,
+    );
+
+    let tracking = subscriptions
+        .update_topic_subscription(
+            tenant_id,
+            topic.id,
+            customer.clone(),
+            context(),
+            input(ForumSubscriptionLevel::Tracking, None, 0),
+        )
+        .await
+        .expect("explicit topic preference should override category");
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(reply_customer_ref.clone(), customer_id)
+            .await
+            .expect("tracking should allow direct mentions despite disabled digest"),
+        Some(reply_customer_event.created_at.timestamp_micros()),
+    );
+
+    let disabled = subscriptions
+        .update_topic_subscription(
+            tenant_id,
+            topic.id,
+            customer.clone(),
+            context(),
+            input(ForumSubscriptionLevel::Normal, Some(false), tracking.revision),
+        )
+        .await
+        .expect("explicit mention opt-out should be stored");
+    for (event, descriptor) in [
+        (topic_customer_ref.clone(), topic_descriptor.clone()),
+        (reply_customer_ref.clone(), reply_descriptor.clone()),
+    ] {
+        let page = provider
+            .resolve_audience(ResolveNotificationAudienceRequest {
+                event: event.clone(),
+                descriptor,
+                cursor: None,
+                limit: 1,
+            })
+            .await
+            .expect("mention audience must recheck the topic opt-out");
+        assert!(page.recipients().is_empty());
+        assert!(page.is_complete());
+        assert_eq!(
+            provider
+                .visible_mention_occurred_at(event, customer_id)
+                .await
+                .expect("delivery must recheck the topic opt-out"),
+            None,
+        );
+    }
+
+    subscriptions
+        .update_topic_subscription(
+            tenant_id,
+            topic.id,
+            customer,
+            context(),
+            input(ForumSubscriptionLevel::Normal, Some(true), disabled.revision),
+        )
+        .await
+        .expect("mention opt-in should restore delivery eligibility");
+
     reply_read.store(false, Ordering::SeqCst);
     assert!(
         provider
@@ -317,7 +440,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         .set(
             tenant_id,
             topic.id,
-            admin,
+            admin.clone(),
             SetForumTopicAudiencePolicyInput {
                 constraints: role_only(UserRole::Manager),
             },
@@ -327,7 +450,7 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     let stale_page = provider
         .resolve_audience(ResolveNotificationAudienceRequest {
             event: topic_customer_ref.clone(),
-            descriptor: topic_descriptor,
+            descriptor: topic_descriptor.clone(),
             cursor: None,
             limit: 1,
         })
@@ -337,11 +460,125 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     assert!(stale_page.is_complete());
     assert_eq!(
         provider
-            .visible_mention_occurred_at(topic_customer_ref, customer_id)
+            .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
             .await
             .expect("delivery must recheck the current audience"),
         None,
     );
+
+    ForumTopicAudiencePolicyService::new(db.clone())
+        .set(
+            tenant_id,
+            topic.id,
+            admin,
+            SetForumTopicAudiencePolicyInput {
+                constraints: role_only(UserRole::Customer),
+            },
+        )
+        .await
+        .expect("restore the customer's audience");
+
+    // An ordinary content revision can inherit the previous projection.
+    // The historical event remains eligible when the mention is retained.
+    append_mention_revision(&db, tenant_id, topic.id, "unmaterialized".to_string()).await;
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
+            .await
+            .expect("retained mention remains eligible"),
+        Some(topic_customer_event.created_at.timestamp_micros()),
+    );
+
+    let candidate = AuthorizeNotificationCandidateRequest {
+        tenant_id,
+        recipient_id: customer_id,
+        source_event_id: topic_customer_ref.event_id(),
+        source_revision: topic_customer_ref.source_revision(),
+        descriptor: topic_descriptor.clone(),
+    };
+    assert!(provider.authorize_candidate(candidate.clone()).await.expect("retained candidate"));
+
+    // A materialized empty projection represents removal of all mentions.
+    append_mention_revision(&db, tenant_id, topic.id, "1".repeat(64)).await;
+    assert!(
+        provider
+            .describe_event(DescribeNotificationRequest {
+                event: topic_customer_ref.clone(),
+            })
+            .await
+            .expect("historical mention still has valid provenance")
+            .is_none()
+    );
+    let removed = provider
+        .resolve_audience(ResolveNotificationAudienceRequest {
+            event: topic_customer_ref.clone(),
+            descriptor: topic_descriptor.clone(),
+            cursor: None,
+            limit: 1,
+        })
+        .await
+        .expect("removed mention settles without delivery");
+    assert!(removed.recipients().is_empty());
+    assert!(removed.is_complete());
+    assert!(!provider.authorize_candidate(candidate.clone()).await.expect("removed candidate"));
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
+            .await
+            .expect("removed mention delivery eligibility"),
+        None,
+    );
+
+    append_mention_revision(&db, tenant_id, topic.id, "2".repeat(64)).await;
+    let readded = seed_user_mention_event(
+        &db, tenant_id, author_id, "topic", topic.id, customer_id,
+    ).await;
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(source_event_ref(&readded), customer_id)
+            .await
+            .expect("new mention is independently eligible"),
+        Some(readded.created_at.timestamp_micros()),
+    );
+    assert_eq!(
+        provider
+            .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
+            .await
+            .expect("old mention must not revive after re-addition"),
+        None,
+    );
+    assert!(!provider.authorize_candidate(candidate).await.expect("old candidate must not revive"));
+    let old_page = provider
+        .resolve_audience(ResolveNotificationAudienceRequest {
+            event: topic_customer_ref,
+            descriptor: topic_descriptor,
+            cursor: None,
+            limit: 1,
+        })
+        .await
+        .expect("old fanout must not revive");
+    assert!(old_page.recipients().is_empty());
+    assert!(old_page.is_complete());
+}
+
+async fn append_mention_revision(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    topic_id: Uuid,
+    fingerprint: String,
+) {
+    forum_relation_revision::ActiveModel {
+        revision_id: NotSet,
+        tenant_id: Set(tenant_id),
+        target_kind: Set("topic".to_string()),
+        target_id: Set(topic_id),
+        locale: Set("en".to_string()),
+        projection_fingerprint: Set(fingerprint),
+        created_at: Set(Utc::now().into()),
+    }
+    .insert(db)
+    .await
+    .expect("append exact topic relation revision");
 }
 
 fn role_only(role: UserRole) -> ForumAudienceConstraints {

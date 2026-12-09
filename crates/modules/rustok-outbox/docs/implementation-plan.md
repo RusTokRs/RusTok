@@ -73,7 +73,7 @@ incident runbooks remain separate release work.
 - `npm run verify:outbox:admin-boundary` and `npm run verify:outbox:fba` lock
   the UI boundary, provider metadata, owner-service invocation order, and
   tenant/RBAC invariants for DLQ administration.
-- The server relay worker consumes `OutboxRelayPort::process_pending_once` with
+- The Events relay supervisor consumes `OutboxRelayPort::process_pending_once` with
   a service actor, deadline, and per-tick idempotency key; it does not invoke
   the relay service method directly.
 - Transactional outbox integration tests live in this owner crate; the
@@ -1009,7 +1009,7 @@ reinstallation and successful retry; execution evidence remains pending.
 
 ### DLQ replay refusal versus persistence failure (source only)
 
-Under the tenant-scoped source lock, the HTTP replay helper explicitly checks
+Under the tenant-scoped source lock, the Outbox replay helper explicitly checks
 for an unresolved dispatch attempt before its conditional FAILED-to-PENDING
 write. Only confirmed missing, stale-generation or ineligible source evidence
 is a terminal command refusal. The UPDATE retains its eligibility predicates;
@@ -1064,6 +1064,22 @@ No migration or HTTP wire change. SQLite regression source injects otherwise
 legal ACK writes at both mutation boundaries. PostgreSQL fixture regression
 source covers nonempty histories, multiple pages and same-count rewrites.
 Compilation and runtime verification remain pending.
+
+### DLQ owner boundary (2026-12-09; source only)
+
+The HTTP controller delegates listing and replay to the Outbox owner through
+`rustok_events_module::outbox_dlq`. Outbox owns the tenant-qualified query,
+generation fence, source and history readback, command receipt, and append-only
+audit. The host supplies `DlqReplayAuthority`, which binds tenant, actor and
+OAuth client to the live credential, locks the existing authority chain before
+source/receipt locks and rechecks it before settlement. An unavailable or
+denied authority cannot return a retained successful command. REST fields,
+status codes, audit/receipt identity and migrations are unchanged.
+
+Storage regressions (including the opt-in PostgreSQL temporary-table fixture)
+now live in `rustok-outbox/src/dlq/tests.rs`; the server retains the real
+credential-revocation integration regression. Source and regression changes
+are authored but runtime verification is pending.
 
 ### Live operator authority at DLQ replay settlement (source only)
 
@@ -1276,9 +1292,10 @@ extended; compilation, migration execution and tests remain unrun.
 
 ## Acknowledged local module delivery boundary (2026-12-01; source only)
 
-The server's `LocalEventDeliveryTransport` and
-`LocalDeliveryFanoutTransport` use the acknowledged root/sealed delivery
-methods on the `EventRuntime.listener_bus`. The `rustok-core`
+Events' `LocalEventDeliveryTransport` uses the acknowledged root/sealed delivery
+methods on the `EventRuntime.listener_bus`, including contract-wrapped root
+envelopes. The server's test-only `LocalDeliveryFanoutTransport` reuses that
+same target rather than maintaining a second local acknowledgement path. The `rustok-core`
 `ContractListenerSet` awaits matching module handlers and propagates handler
 errors to the transport. Outbox local delivery therefore does not depend on
 the lossy broadcast receive queue. A missing/stopped registry fails closed;
@@ -1295,6 +1312,7 @@ not per-handler exactly-once. Handler-owned effects must be idempotent.
 Source regressions in
 `apps/server/src/services/event_transport_factory.rs` include
 `single_node_outbox_target_waits_for_root_projection_completion`,
+`single_node_contract_wrapped_root_requires_acknowledged_handlers`,
 `fanout_transport_waits_for_local_root_handler_after_primary_acceptance`,
 `durable_fanout_retries_local_projection_without_republishing_confirmed_primary`,
 `local_root_projection_failure_is_returned_to_the_outbox_relay`,

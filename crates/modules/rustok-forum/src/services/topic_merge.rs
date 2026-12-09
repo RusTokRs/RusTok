@@ -23,6 +23,8 @@ use crate::error::{ForumError, ForumResult};
 use crate::state_machine::{ReplyStatus, TopicStatus};
 
 use super::category_audience::lock_category_tree_in_tx;
+use super::counter_lock::lock_counter_scopes_in_tx;
+use super::reply_move_position::{ensure_moved_reply_position_has_successor, next_moved_reply_position_in_tx};
 use super::category_lifecycle::ensure_category_tree_target_is_active_in_tx;
 use super::category_owner::CategoryService;
 use super::projection_invalidation::{
@@ -30,6 +32,7 @@ use super::projection_invalidation::{
 };
 use super::rbac::enforce_scope;
 use super::topic_audience::load_policy_for_topic_with_port;
+use super::topic_canonical_resolution::ensure_merge_redirect_capacity_in;
 use super::topic_merge_follow_up_reconciliation::reconcile_topic_merge_follow_up_relations_in_tx;
 use super::topic_route::ForumTopicRouteService;
 use super::user_stats::UserStatsService;
@@ -213,15 +216,11 @@ impl ForumTopicMergeService {
         lock_category_tree_in_tx(&txn, tenant_id).await?;
         let preliminary_source = find_topic_in_tx(&txn, tenant_id, input.source_topic_id).await?;
         let preliminary_target = find_topic_in_tx(&txn, tenant_id, target_topic_id).await?;
-        lock_merge_counter_scopes_in_tx(
+        lock_counter_scopes_in_tx(
             &txn,
             tenant_id,
-            &[
-                preliminary_source.category_id,
-                preliminary_target.category_id,
-            ],
-            input.source_topic_id,
-            target_topic_id,
+            &[preliminary_source.category_id, preliminary_target.category_id],
+            &[input.source_topic_id, target_topic_id],
         )
         .await?;
         lock_topics_in_tx(&txn, tenant_id, input.source_topic_id, target_topic_id).await?;
@@ -241,6 +240,7 @@ impl ForumTopicMergeService {
             ));
         }
         source.status.validate_transition(&TopicStatus::Archived)?;
+        ensure_merge_redirect_capacity_in(&txn, tenant_id, source.id, target.id).await?;
         let source_category_id = source.category_id;
         let target_category_id = target.category_id;
         let source_author_id = source.author_id;
@@ -311,28 +311,22 @@ impl ForumTopicMergeService {
                 )
             })?;
 
-        let position_offset = max_reply_position_in_tx(&txn, tenant_id, target.id).await?;
+        let position_offset = next_moved_reply_position_in_tx(&txn, tenant_id, target.id).await? - 1;
         let source_max_position = max_reply_position_in_tx(&txn, tenant_id, source.id).await?;
-        position_offset
+        let last_moved_position = position_offset
             .checked_add(source_max_position)
             .ok_or_else(|| {
                 ForumError::Validation("Forum merged reply position overflow".to_string())
             })?;
+        if source_reply_count > 0 {
+            ensure_moved_reply_position_has_successor(last_moved_position)?;
+        }
 
         if solution_plan.delete_source_solution {
             delete_solution_in_tx(&txn, tenant_id, source.id, "source").await?;
         }
         if solution_plan.delete_target_solution {
             delete_solution_in_tx(&txn, tenant_id, target.id, "target").await?;
-        }
-        if solution_plan.audit.is_some() {
-            UserStatsService::adjust_solution_count_in_tx(
-                &txn,
-                tenant_id,
-                solution_plan.losing_solution_author_id,
-                -1,
-            )
-            .await?;
         }
 
         move_replies_in_tx(
@@ -362,6 +356,21 @@ impl ForumTopicMergeService {
                     "Forum transferred accepted solution metadata changed".to_string(),
                 ));
             }
+        }
+
+        // The user-statistics guard recomputes every counter from the current
+        // owner rows on a write. Both accepted relations may belong to the same
+        // author; do not reconcile while the winning relation is temporarily
+        // absent. Keep this before archiving the source, so a shared topic
+        // author is not reconciled ahead of the subsequent topic-count delta.
+        if solution_plan.audit.is_some() {
+            UserStatsService::adjust_solution_count_in_tx(
+                &txn,
+                tenant_id,
+                solution_plan.losing_solution_author_id,
+                -1,
+            )
+            .await?;
         }
 
         let now = Utc::now();
@@ -692,47 +701,6 @@ pub(super) async fn lock_topic_merge_tenant_in_tx(
             ))
             .await?;
         }
-        backend => {
-            return Err(ForumError::Validation(format!(
-                "Forum topic merge does not support database backend {backend:?}"
-            )));
-        }
-    }
-    Ok(())
-}
-
-async fn lock_merge_counter_scopes_in_tx(
-    txn: &DatabaseTransaction,
-    tenant_id: Uuid,
-    category_ids: &[Uuid],
-    source_topic_id: Uuid,
-    target_topic_id: Uuid,
-) -> ForumResult<()> {
-    match txn.get_database_backend() {
-        DatabaseBackend::Postgres => {
-            let mut categories = category_ids.to_vec();
-            categories.sort();
-            categories.dedup();
-            let mut topic_ids = [source_topic_id, target_topic_id];
-            topic_ids.sort();
-            let mut scopes = categories
-                .into_iter()
-                .map(|category_id| format!("forum:category:{tenant_id}:{category_id}"))
-                .collect::<Vec<_>>();
-            scopes.extend([
-                format!("forum:topic:{tenant_id}:{}", topic_ids[0]),
-                format!("forum:topic:{tenant_id}:{}", topic_ids[1]),
-            ]);
-            for scope in scopes {
-                txn.execute_raw(Statement::from_sql_and_values(
-                    DatabaseBackend::Postgres,
-                    "SELECT forum_counter_lock($1)",
-                    vec![scope.into()],
-                ))
-                .await?;
-            }
-        }
-        DatabaseBackend::Sqlite => {}
         backend => {
             return Err(ForumError::Validation(format!(
                 "Forum topic merge does not support database backend {backend:?}"

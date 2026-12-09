@@ -6,8 +6,8 @@
 use crate::model::{
     ChannelAdminBootstrap, ChannelAdminBootstrapRequest, ChannelAdminOption, ChannelAdminPage,
     ChannelResolutionPolicySetDetail, ChannelResolutionPredicateRecord,
-    ChannelResolutionRuleRecord, CreateResolutionRulePayload, UpdateChannelPayload,
-    UpdateResolutionRulePayload,
+    ChannelResolutionRuleRecord, CreateResolutionRulePayload, PolicyRuleFieldEdit,
+    ReorderResolutionRulesPayload, UpdateChannelPayload, UpdateResolutionRulePayload,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +38,52 @@ impl CreateNameDraft {
             Self::Bound(scope) => Some(scope),
             Self::Empty | Self::Unbound => None,
         }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum MissingNameDisplay<'a> {
+    Translation(&'a str),
+    Slug,
+    Unspecified,
+}
+
+/// Exact editable data and presentation are independent. Do not infer the
+/// translation language from the text, tenant default, or interface language.
+pub(crate) fn missing_name_display<'a>(
+    editable_locale: &str,
+    has_exact_name: bool,
+    displayed_source: Option<&'a crate::model::ChannelNameDisplaySource>,
+) -> Option<MissingNameDisplay<'a>> {
+    if editable_locale.is_empty() || has_exact_name {
+        return None;
+    }
+    use crate::model::ChannelNameDisplaySource;
+    match displayed_source {
+        // A concurrent refresh may see an exact display row after an earlier
+        // read found no editable row. Do not describe that display as fallback.
+        Some(ChannelNameDisplaySource::Translation { locale }) if locale == editable_locale => None,
+        Some(ChannelNameDisplaySource::Translation { locale }) => {
+            Some(MissingNameDisplay::Translation(locale))
+        }
+        Some(ChannelNameDisplaySource::Slug) => Some(MissingNameDisplay::Slug),
+        None => Some(MissingNameDisplay::Unspecified),
+    }
+}
+
+pub(crate) fn missing_name_translation_target(
+    editable_locale: &str,
+    has_exact_name: bool,
+    displayed_source: Option<&crate::model::ChannelNameDisplaySource>,
+    resource: Option<&rustok_ui_core::translation_workflow_route::TranslationWorkflowSeed>,
+) -> Option<rustok_ui_core::translation_workflow_route::TranslationWorkflowSeed> {
+    if matches!(
+        missing_name_display(editable_locale, has_exact_name, displayed_source),
+        Some(MissingNameDisplay::Translation(_))
+    ) {
+        resource.cloned()
+    } else {
+        None
     }
 }
 
@@ -167,17 +213,28 @@ impl PolicyRuleFormState {
         }
     }
 
-    pub(crate) fn update_payload(&self) -> UpdateResolutionRulePayload {
-        UpdateResolutionRulePayload {
-            priority: Some(self.priority),
-            is_active: Some(self.is_active),
-            action_channel_id: Some(self.action_channel_id.clone()),
-            host_equals: Some(self.host_equals.clone()),
-            host_suffix: Some(self.host_suffix.clone()),
-            oauth_app_id: Some(self.oauth_app_id.clone()),
-            surface: Some(self.surface.clone()),
-            locale: Some(self.locale.clone()),
+    pub(crate) fn update_payload(&self, before: &Self) -> Option<UpdateResolutionRulePayload> {
+        fn changed_text(before: &str, after: &str) -> Option<PolicyRuleFieldEdit<String>> {
+            let before = before.trim();
+            let after = after.trim();
+            // The wire contract distinguishes leaving a predicate untouched
+            // (None) from clearing it (Some with an empty string).
+            (before != after).then(|| PolicyRuleFieldEdit::new(before.to_owned(), after.to_owned()))
         }
+
+        let patch = UpdateResolutionRulePayload {
+            priority: (self.priority != before.priority)
+                .then_some(PolicyRuleFieldEdit::new(before.priority, self.priority)),
+            is_active: (self.is_active != before.is_active)
+                .then_some(PolicyRuleFieldEdit::new(before.is_active, self.is_active)),
+            action_channel_id: changed_text(&before.action_channel_id, &self.action_channel_id),
+            host_equals: changed_text(&before.host_equals, &self.host_equals),
+            host_suffix: changed_text(&before.host_suffix, &self.host_suffix),
+            oauth_app_id: changed_text(&before.oauth_app_id, &self.oauth_app_id),
+            surface: changed_text(&before.surface, &self.surface),
+            locale: changed_text(&before.locale, &self.locale),
+        };
+        (patch != UpdateResolutionRulePayload::default()).then_some(patch)
     }
 }
 
@@ -302,14 +359,8 @@ pub(crate) fn channel_rename_command(
 
 pub(crate) fn policy_rule_active_update_payload(is_active: bool) -> UpdateResolutionRulePayload {
     UpdateResolutionRulePayload {
-        priority: None,
-        is_active: Some(is_active),
-        action_channel_id: None,
-        host_equals: None,
-        host_suffix: None,
-        oauth_app_id: None,
-        surface: None,
-        locale: None,
+        is_active: Some(PolicyRuleFieldEdit::new(!is_active, is_active)),
+        ..Default::default()
     }
 }
 
@@ -377,7 +428,10 @@ pub(crate) fn reorder_policy_rule_ids(
         if index == 0 || index >= rule_ids.len() {
             return None;
         }
-    } else if index + 1 >= rule_ids.len() {
+    } else if index
+        .checked_add(1)
+        .is_none_or(|next| next >= rule_ids.len())
+    {
         return None;
     }
 
@@ -388,6 +442,18 @@ pub(crate) fn reorder_policy_rule_ids(
         reordered.swap(index, index + 1);
     }
     Some(reordered)
+}
+
+pub(crate) fn policy_rule_reorder_payload(
+    rule_ids: &[String],
+    index: usize,
+    move_up: bool,
+) -> Option<ReorderResolutionRulesPayload> {
+    let proposed = reorder_policy_rule_ids(rule_ids, index, move_up)?;
+    Some(ReorderResolutionRulesPayload {
+        expected_rule_ids: rule_ids.to_vec(),
+        rule_ids: proposed,
+    })
 }
 
 /// Which workspace of the Channel admin the route subpath names.
@@ -502,6 +568,10 @@ mod tests {
     fn bootstrap_with_channel(id: &str) -> ChannelAdminBootstrap {
         ChannelAdminBootstrap {
             channels: vec![ChannelDetail {
+                translation_resource: None,
+                display_name_source: Some(crate::model::ChannelNameDisplaySource::Translation {
+                    locale: "en".into(),
+                }),
                 channel: ChannelRecord {
                     id: id.to_string(),
                     tenant_id: "tenant".to_string(),
@@ -557,6 +627,10 @@ mod tests {
     #[test]
     fn normalizes_policy_set_and_rule_selection_cleanup() {
         let policy_sets = vec![ChannelResolutionPolicySetDetail {
+            translation_resource: None,
+            display_name_source: Some(crate::model::ChannelNameDisplaySource::Translation {
+                locale: "en".into(),
+            }),
             policy_set: ChannelResolutionPolicySetRecord {
                 id: "set-a".to_string(),
                 tenant_id: "tenant".to_string(),
@@ -635,12 +709,48 @@ mod tests {
         assert_eq!(create.surface.as_deref(), Some("http"));
         assert_eq!(create.locale.as_deref(), Some("ru-by"));
 
-        let update = state.update_payload();
-        assert_eq!(update.priority, Some(20));
-        assert_eq!(update.host_equals.as_deref(), Some(" shop.example.test "));
+        assert_eq!(state.update_payload(&state), None);
+        let changed_host = PolicyRuleFormState {
+            host_equals: "other.example.test".into(),
+            ..state.clone()
+        };
+        assert_eq!(
+            changed_host.update_payload(&state),
+            Some(UpdateResolutionRulePayload {
+                host_equals: Some(PolicyRuleFieldEdit::new(
+                    "shop.example.test".into(),
+                    "other.example.test".into()
+                )),
+                ..Default::default()
+            })
+        );
+        let mut edited = state.clone();
+        edited.priority = 50;
+        edited.host_equals = "new.example.test ".into();
+        edited.locale = " ".into();
+        edited.surface = "http".into();
+        let update = edited.update_payload(&state).unwrap();
+        assert_eq!(
+            update,
+            UpdateResolutionRulePayload {
+                priority: Some(PolicyRuleFieldEdit::new(20, 50)),
+                host_equals: Some(PolicyRuleFieldEdit::new(
+                    "shop.example.test".into(),
+                    "new.example.test".into()
+                )),
+                locale: Some(PolicyRuleFieldEdit::new("ru-by".into(), String::new())),
+                ..Default::default()
+            }
+        );
+        edited = state.clone();
+        edited.host_equals = "shop.example.test".into();
+        assert_eq!(edited.update_payload(&state), None);
 
         let active = policy_rule_active_update_payload(false);
-        assert_eq!(active.is_active, Some(false));
+        assert_eq!(
+            active.is_active,
+            Some(PolicyRuleFieldEdit::new(true, false))
+        );
         assert_eq!(active.priority, None);
     }
 
@@ -666,6 +776,62 @@ mod tests {
         let inactive = channel_status_badge(false);
         assert_eq!(inactive.label_key, "channel.card.statusInactive");
         assert_eq!(inactive.label_fallback, "Inactive");
+    }
+
+    #[test]
+    fn missing_name_notice_depends_on_exact_storage_and_actual_display_source() {
+        use crate::model::ChannelNameDisplaySource;
+        let english = ChannelNameDisplaySource::Translation {
+            locale: "en".into(),
+        };
+        let french = ChannelNameDisplaySource::Translation {
+            locale: "fr".into(),
+        };
+        assert_eq!(
+            missing_name_display("fr", false, Some(&english)),
+            Some(MissingNameDisplay::Translation("en"))
+        );
+        assert_eq!(
+            missing_name_display("fr", false, Some(&ChannelNameDisplaySource::Slug)),
+            Some(MissingNameDisplay::Slug)
+        );
+        assert_eq!(
+            missing_name_display("fr", false, None),
+            Some(MissingNameDisplay::Unspecified)
+        );
+        assert_eq!(missing_name_display("fr", true, Some(&french)), None);
+        assert_eq!(missing_name_display("fr", false, Some(&french)), None);
+    }
+
+    #[test]
+    fn translation_shortcut_does_not_treat_a_slug_as_a_source() {
+        use crate::model::ChannelNameDisplaySource;
+        let resource =
+            rustok_ui_core::translation_workflow_route::TranslationWorkflowSeed::from_query(
+                Some("channel"),
+                Some("control_plane_copy"),
+                Some("1:550e8400-e29b-41d4-a716-446655440000"),
+            )
+            .unwrap();
+        let english = ChannelNameDisplaySource::Translation {
+            locale: "en".into(),
+        };
+        assert_eq!(
+            missing_name_translation_target("fr", false, Some(&english), Some(&resource)),
+            Some(resource.clone())
+        );
+        assert!(
+            missing_name_translation_target(
+                "fr",
+                false,
+                Some(&ChannelNameDisplaySource::Slug),
+                Some(&resource)
+            )
+            .is_none()
+        );
+        assert!(
+            missing_name_translation_target("en", true, Some(&english), Some(&resource)).is_none()
+        );
     }
 
     #[test]

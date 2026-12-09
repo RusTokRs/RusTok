@@ -3,8 +3,10 @@
 ## Purpose
 
 `rustok-events-module` is the cycle-free RusToK runtime and manifest adapter
-for the event capability. Canonical event contracts remain in
-`rustok-events`; the host composes the selected delivery implementation.
+for the required Events delivery capability. Canonical contracts remain in
+`rustok-events`; this module exposes profile control and publisher resolution.
+Outbox and Iggy are alternative backends; the host composes and supervises
+one admitted route, not parallel publication pipelines.
 
 ## Responsibilities
 
@@ -12,7 +14,11 @@ for the event capability. Canonical event contracts remain in
 - Own the Events module manifest and module-owned Leptos/Next admin packages.
 - Preserve the dependency direction when `rustok-core` consumes event
   contracts.
-- Delegate concrete runtime readiness to the host event runtime.
+- Resolve the admitted transactional publisher and expose route-specific diagnostics.
+- Expose committed SQL intake and durable consumer acknowledgement through the selected delivery backend.
+- Own physical DLQ observer configuration, profile admission and read-only scanning for the historical Iggy route.
+- Own the acknowledged local SQL delivery target and its failure accounting; the host binds module listeners and supervises workers.
+- Delegate concrete runtime readiness and worker lifecycle to host composition.
 
 ## Interactions
 
@@ -30,7 +36,10 @@ for the event capability. Canonical event contracts remain in
 
 ## Known Limitations / Pending Implementation
 
-The admin selector offers Outbox and standalone Iggy. Iggy requires PostgreSQL
+The admin selector offers Outbox and standalone Iggy. Future backends (e.g.
+RabbitMQ) must integrate behind Events; no such profile exists today. Current
+server builds still link both and the shipped manifest requires Outbox;
+single-backend composition remains open in the adapter plan. Iggy requires PostgreSQL
 with an initialized journal. Outbox supports SQLite and PostgreSQL. See the
 [operator guide](../../../apps/server/docs/event-transport.md)
 and the [separate delivery profiles decision](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).

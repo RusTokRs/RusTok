@@ -137,15 +137,21 @@ impl std::fmt::Debug for CreateUserCommand {
     }
 }
 
+/// Exact persisted destination for an existing user's role change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UpdateUserRoleTarget {
+    pub id: Uuid,
+    pub slug: String,
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct UpdateUserCommand {
     pub id: Uuid,
     pub email: Option<String>,
     pub password: Option<String>,
     pub name: Option<String>,
-    pub role: Option<String>,
-    /// If supplied, the role slug must still name this persisted UUID under the write lock.
-    pub expected_role_id: Option<Uuid>,
+    /// The owner verifies the UUID and slug together under the write lock.
+    pub role_target: Option<UpdateUserRoleTarget>,
     pub status: Option<String>,
     pub custom_fields: Option<serde_json::Value>,
 }
@@ -158,8 +164,7 @@ impl std::fmt::Debug for UpdateUserCommand {
             .field("email", &self.email)
             .field("password", &self.password.as_ref().map(|_| "<redacted>"))
             .field("name", &self.name)
-            .field("role", &self.role)
-            .field("expected_role_id", &self.expected_role_id)
+            .field("role_target", &self.role_target)
             .field("status", &self.status)
             .field("custom_fields", &self.custom_fields)
             .finish()
@@ -322,8 +327,34 @@ pub enum AuthAdminMutationError {
     Internal(String),
 }
 
+/// Persisted destination offered to a user administrator. This is a read
+/// projection, not evidence that the actor may grant the role to a target.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UserRoleChoice {
+    pub id: Uuid,
+    pub slug: String,
+    pub display_name: String,
+}
+
+/// Bind an authenticated Auth admin transport to the independently resolved
+/// tenant before binding credentials or invoking an administration operation.
+pub fn require_auth_admin_tenant_match(
+    authenticated_tenant_id: Uuid,
+    resolved_tenant_id: Uuid,
+) -> Result<(), AuthAdminMutationError> {
+    if authenticated_tenant_id.is_nil() || authenticated_tenant_id != resolved_tenant_id {
+        return Err(AuthAdminMutationError::Unauthorized);
+    }
+    Ok(())
+}
+
 #[async_trait]
 pub trait UserAdminMutationPort: Send + Sync {
+    async fn list_user_role_choices(
+        &self,
+        context: &AuthAdminMutationContext,
+    ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError>;
+
     async fn create_user(
         &self,
         context: &AuthAdminMutationContext,
@@ -456,6 +487,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn auth_admin_requires_the_same_non_nil_resolved_tenant() {
+        let tenant = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        assert_eq!(require_auth_admin_tenant_match(tenant, tenant), Ok(()));
+        for (authenticated, resolved) in [
+            (tenant, other_tenant),
+            (tenant, Uuid::nil()),
+            (Uuid::nil(), tenant),
+            (Uuid::nil(), Uuid::nil()),
+        ] {
+            assert_eq!(
+                require_auth_admin_tenant_match(authenticated, resolved),
+                Err(AuthAdminMutationError::Unauthorized)
+            );
+        }
+    }
+
+    #[test]
     fn credential_debug_never_exposes_registration_digest() {
         let authority = CredentialAuthority::ServiceOAuth {
             registration: OAuthAdminCredentialEvidence {
@@ -540,8 +589,7 @@ mod tests {
             email: None,
             password: Some("new-secret-password-456".to_string()),
             name: None,
-            expected_role_id: None,
-            role: None,
+            role_target: None,
             status: None,
             custom_fields: None,
         };

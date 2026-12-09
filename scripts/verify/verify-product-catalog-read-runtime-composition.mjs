@@ -37,6 +37,7 @@ const protoPath = "crates/modules/rustok-product/ports/proto/rustok/product/prod
 const deploymentPath = "apps/server/src/services/product_catalog_deployment.rs";
 const servicePath = "crates/modules/rustok-product/src/bin/service.rs";
 const tagPortPath = "crates/modules/rustok-product/src/storefront_tag_read_port.rs";
+const publishedTagPath = "crates/modules/rustok-product/ports/src/storefront_tags.rs";
 const hostPath = "apps/server/src/services/commerce_provider_runtime.rs";
 const registryPath = "crates/modules/rustok-product/contracts/product-fba-registry.json";
 const planPath = "crates/modules/rustok-product/docs/implementation-plan.md";
@@ -100,10 +101,12 @@ if (!/\.load_product_tag_map\(\s*tenant_id,\s*&products,\s*locale,\s*Some\(fallb
   failures.push("Product HTTP list must forward its context to tag projection");
 }
 
-requireAll(tagPort, [
+requireAll(read(publishedTagPath), [
   "pub trait ProductStorefrontTagReadPort",
-  "impl ProductStorefrontTagReadPort for CatalogService",
   "MAX_STOREFRONT_TAG_HYDRATION_PRODUCTS: usize = 48",
+], "Published Product Storefront tag capability");
+requireAll(tagPort, [
+  "impl ProductStorefrontTagReadPort for CatalogService",
   ".load_product_tag_map(",
 ], "Product optional Storefront tag capability");
 requireAll(host, [
@@ -116,10 +119,9 @@ requireAll(host, [
   "preserves_host_selected_external_product_catalog_runtime",
   "ProductCatalogReadProfile::External",
 ], "host composition");
-// rustfmt wraps the port composition as soon as the call grows; match the shape, not one line.
-if (!/SharedAiProductCatalogReadPort\(\s*runtime\.read_port\(\),?\s*\)/.test(host)) {
-  failures.push("host composition: missing SharedAiProductCatalogReadPort(runtime.read_port())");
-}
+const connector = read('crates/modules/rustok-ai-product-connector/src/integrations/mod.rs');
+requireAll(connector, ["shared_get::<ProductCatalogReadRuntime>()", "read.read_port()"], "AI Product connector's selected read owner");
+forbid(host, "SharedAiProductCatalogReadPort", "host must not bind Product directly to AI");
 forbid(
   host,
   "let product_reader: Arc<dyn rustok_product::ProductCatalogReadPort> = Arc::new(",

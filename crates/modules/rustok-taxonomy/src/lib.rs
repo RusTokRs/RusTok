@@ -20,6 +20,7 @@ mod owner_category_route_sync;
 mod owner_category_sync;
 mod owner_identity;
 mod owner_read;
+mod product_category_parents;
 mod route_key_registry;
 pub mod seo_targets;
 pub mod services;

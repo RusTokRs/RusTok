@@ -25,6 +25,12 @@ use rustok_product_ports::grpc::{
     proto::product_catalog_read_service_server::ProductCatalogReadServiceServer,
 };
 use rustok_product_ports::{ProductAttachedValuesReadPort, ProductAttachedValuesWritePort};
+use rustok_product_ports::{
+    ProductStorefrontTagHydration, ProductStorefrontTagHydrationItem,
+    ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort,
+    StorefrontProductCardDetails, StorefrontProductCardDetailsRequest, StorefrontProductListImage,
+    StorefrontProductListPrice,
+};
 use tokio::sync::oneshot;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::{Endpoint, Server};
@@ -102,7 +108,54 @@ impl ProductAttachedValuesReadPort for MockProductCatalogReadPort {
 }
 
 #[async_trait]
+impl ProductStorefrontTagReadPort for MockProductCatalogReadPort {
+    async fn hydrate_storefront_product_tags(
+        &self,
+        context: PortContext,
+        input: ProductStorefrontTagHydrationRequest,
+    ) -> Result<ProductStorefrontTagHydration, PortError> {
+        self.validate_context(&context)?;
+        assert_eq!(input.fallback_locale, "en-GB");
+        assert_eq!(input.product_ids, [self.product_id]);
+        Ok(ProductStorefrontTagHydration {
+            items: vec![ProductStorefrontTagHydrationItem {
+                product_id: self.product_id,
+                tags: vec!["remote".into()],
+            }],
+        })
+    }
+}
+
+#[async_trait]
 impl ProductCatalogReadPort for MockProductCatalogReadPort {
+    async fn load_storefront_product_card_details(
+        &self,
+        context: PortContext,
+        input: StorefrontProductCardDetailsRequest,
+    ) -> Result<Vec<StorefrontProductCardDetails>, PortError> {
+        self.validate_context(&context)?;
+        assert_eq!(input.public_channel_slug, "web");
+        assert_eq!(input.currency_code.as_deref(), Some("USD"));
+        assert_eq!(input.product_ids, [self.product_id]);
+        Ok(vec![StorefrontProductCardDetails {
+            product_id: self.product_id,
+            primary_image: Some(StorefrontProductListImage {
+                media_id: self.variant_id,
+                url: "/fixture-image".into(),
+                alt_text: Some("Owner photo".into()),
+                position: 2,
+            }),
+            price_from: Some(StorefrontProductListPrice {
+                currency_code: "USD".into(),
+                amount: rust_decimal::Decimal::from_str_exact("90071992547409.12345").unwrap(),
+                compare_at_amount: Some(
+                    rust_decimal::Decimal::from_str_exact("90071992547410.12345").unwrap(),
+                ),
+                on_sale: true,
+            }),
+        }])
+    }
+
     async fn read_storefront_variant_product_projection(
         &self,
         context: PortContext,
@@ -258,6 +311,8 @@ async fn loopback_grpc_provider_executes_the_product_catalog_port_contract() {
         ProductCatalogGrpcOperation::ReadVariantIdentities,
         ProductCatalogGrpcOperation::ListProductVariantIdentities,
         ProductCatalogGrpcOperation::ReadStorefrontVariantProductProjection,
+        ProductCatalogGrpcOperation::LoadStorefrontCardDetails,
+        ProductCatalogGrpcOperation::HydrateStorefrontTags,
     ]);
     let expected_identity = provider.identity();
     let attached_token =
@@ -270,6 +325,7 @@ async fn loopback_grpc_provider_executes_the_product_catalog_port_contract() {
     let server_service = ProductCatalogReadServiceServer::with_interceptor(
         ProductCatalogGrpcService::new(provider.clone())
             .with_variant_identity_read_port(provider.clone())
+            .with_storefront_tag_read_port(provider.clone())
             .with_attached_values_read_port(provider),
         ProductCatalogGrpcBearerInterceptor::new(authentication)
             .with_additional_authenticator(attached_authentication),
@@ -302,6 +358,16 @@ async fn loopback_grpc_provider_executes_the_product_catalog_port_contract() {
     assert_eq!(unauthenticated.kind, PortErrorKind::Forbidden);
     assert!(!unauthenticated.retryable);
 
+    let tag_request = ProductStorefrontTagHydrationRequest {
+        product_ids: vec![product_id],
+        fallback_locale: "en-GB".into(),
+    };
+    let unauthenticated_tags = remote
+        .hydrate_storefront_product_tags(read_context(tenant_id), tag_request.clone())
+        .await
+        .expect_err("post-page tags still require the authenticated Product boundary");
+    assert_eq!(unauthenticated_tags.kind, PortErrorKind::Forbidden);
+
     let missing = remote
         .read_attached_values(read_context(tenant_id), product_id, "ru")
         .await
@@ -321,6 +387,11 @@ async fn loopback_grpc_provider_executes_the_product_catalog_port_contract() {
         .await
         .expect_err("attached values authority may not query SKU identities");
     assert_eq!(forbidden.kind, PortErrorKind::Forbidden);
+    let forbidden_tags = remote
+        .hydrate_storefront_product_tags(read_context(tenant_id), tag_request.clone())
+        .await
+        .expect_err("attached-value authority must not grant post-page tags");
+    assert_eq!(forbidden_tags.kind, PortErrorKind::Forbidden);
 
     let remote = Arc::new(
         remote
@@ -328,6 +399,52 @@ async fn loopback_grpc_provider_executes_the_product_catalog_port_contract() {
             .expect("test credential must be valid")
             .with_attached_values_authentication(attached_token),
     );
+    let request = StorefrontProductCardDetailsRequest {
+        product_ids: vec![product_id],
+        fallback_locale: Some("en-GB".into()),
+        public_channel_slug: "web".into(),
+        currency_code: Some("USD".into()),
+    };
+    let card = remote
+        .load_storefront_product_card_details(read_context(tenant_id), request.clone())
+        .await
+        .expect("typed gRPC details are available")
+        .remove(0);
+    assert_eq!(card.product_id, product_id);
+    assert_eq!(
+        card.primary_image.unwrap().alt_text.as_deref(),
+        Some("Owner photo")
+    );
+    let price = card.price_from.unwrap();
+    assert_eq!(price.amount.to_string(), "90071992547409.12345");
+    assert_eq!(
+        price.compare_at_amount.unwrap().to_string(),
+        "90071992547410.12345"
+    );
+    let tags = remote
+        .hydrate_storefront_product_tags(
+            read_context(tenant_id),
+            ProductStorefrontTagHydrationRequest {
+                product_ids: vec![product_id],
+                fallback_locale: "en-GB".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(tags.items[0].tags, ["remote"]);
+    let duplicate = StorefrontProductCardDetailsRequest {
+        product_ids: vec![product_id, product_id],
+        ..request
+    };
+    assert_eq!(
+        remote
+            .load_storefront_product_card_details(read_context(tenant_id), duplicate)
+            .await
+            .unwrap_err()
+            .kind,
+        PortErrorKind::Validation
+    );
+
     let runtime = ProductCatalogReadRuntime::external(remote.clone())
         .with_variant_identity_read_port(remote.clone())
         .with_attached_values_read_port(remote.clone());

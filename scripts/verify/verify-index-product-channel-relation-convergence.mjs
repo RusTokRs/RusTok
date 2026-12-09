@@ -217,12 +217,12 @@ requireMarkers('crates/modules/rustok-product/docs/index-sales-channel-relation-
   'source-read -> mutation-apply',
 ]);
 requireMarkers('crates/modules/rustok-index/docs/m7-product-sales-channel-convergence.md', [
-  'Status: `source_and_query_fence_complete_runtime_evidence_pending`',
+  'Status: `isolated_postgres_16_14_passed_serving_admission_pending`',
   'Generic ModuleWork composition',
   'Multi-host and restart behavior',
   'Automatic relation convergence is now source complete',
   'materialized/query freshness fence is also source complete',
-  'PostgreSQL execution evidence',
+  'Isolated PostgreSQL 16.14 execution',
 ]);
 requireMarkers('crates/modules/rustok-index/docs/m7-product-sales-channel-resolver.md', [
   'Status: `automatic_convergence_and_query_fence_source_complete_runtime_evidence_pending`',

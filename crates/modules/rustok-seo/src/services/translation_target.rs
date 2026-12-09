@@ -1474,10 +1474,10 @@ fn parse_change_cursor(cursor: &OpaqueCursor) -> Result<(u64, u64), PortError> {
     let after = parts.next();
     match (version, through, after, parts.next()) {
         (Some(CHANGE_CURSOR_VERSION), Some(through), Some(after), None) => {
-            if let (Some(through), Some(after)) = (parse_position(through), parse_position(after)) {
-                if after <= through {
-                    return Ok((through, after));
-                }
+            if let (Some(through), Some(after)) = (parse_position(through), parse_position(after))
+                && after <= through
+            {
+                return Ok((through, after));
             }
         }
         // A legacy pre-commit identity may have skipped evidence; replay from zero.

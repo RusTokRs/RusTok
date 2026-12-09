@@ -38,8 +38,8 @@
 - `listRoles(opts)`: Queries tenant roles with session auth context.
 - `listPlatformPermissions(opts)`: Queries catalog of platform permissions.
 - `createRole(input, opts)`: Validates name, slug (min 2 chars, non-reserved), and executes creation mutation.
-- `updateRole(input, opts)`: Requires the selected role UUID and slug, and accepts only a matching update receipt.
-- `deleteRole(slug, roleId, opts)`: Validates the confirmed slug and UUID, protects `super_admin`, and accepts only a matching deletion receipt.
+- `updateRole(input, opts)`: Requires the selected role UUID and slug, the opened metadata snapshot when changing name or description, and the opened grant snapshot when replacing permissions. Accepts only a matching update receipt.
+- `deleteRole(confirmation, opts)`: Requires the confirmed slug, UUID, grant snapshot and metadata snapshot. Protects `super_admin` and accepts only a matching deletion receipt.
 - `assignUserRole(input, opts)`: Validates the user UUID, selected role UUID and canonical slug, then requires a successful owner response matching all three.
 
 ## 3. Dependencies & Architecture Boundaries

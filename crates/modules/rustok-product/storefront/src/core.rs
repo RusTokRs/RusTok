@@ -5,8 +5,6 @@ use rustok_pricing_storefront::{
     StorefrontPricingQueryError, parse_optional_currency_code, parse_optional_uuid_string,
     parse_pricing_route_quantity, parse_resolution_quantity, pricing_context_matches_request,
 };
-#[cfg(feature = "ssr")]
-use rustok_ui_core::normalize_optional_ui_text;
 use rustok_ui_core::normalize_ui_text;
 use rustok_ui_core::{UiRouteContext, apply_ui_query_pairs, encode_ui_query_pairs};
 

@@ -25,6 +25,11 @@
   `list_storefront_product_pricing`, `read_price_list_projection`,
   `list_active_price_list_projections`, `read_admin_product_pricing_projection`,
   `read_storefront_product_pricing_projection`, `preview_variant_discount`.
+- `rustok-pricing-ports::StorefrontCardPriceReadPort` is the separately scoped
+  storefront display-price read. It accepts 1–48 Product IDs from a delegated
+  catalog caller, checks the active tenant Channel and all SKU identities, and
+  returns one ordered optional price per Product. Exact decimal gRPC is opt-in;
+  quotation and write ports are not exposed by this service.
 - `PricingWritePort` operations: `upsert_variant_price`, `set_price_list_scope`,
   `apply_variant_discount`, `set_price_list_percentage_rule`.
 

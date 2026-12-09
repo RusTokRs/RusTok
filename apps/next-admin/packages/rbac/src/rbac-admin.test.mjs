@@ -95,7 +95,7 @@ test('GraphQL queries and mutations expose required RBAC schema types and operat
   );
   assert.match(
     api.DELETE_ROLE_MUTATION,
-    /mutation DeleteRole\(\$slug: String!, \$roleId: UUID!\)/
+    /mutation DeleteRole\(\$slug: String!, \$roleId: UUID!, \$expectedGrantSnapshot: String!, \$expectedMetadataSnapshot: String!\)/
   );
   assert.match(
     api.ASSIGN_USER_ROLE_MUTATION,
@@ -187,6 +187,7 @@ test('updateRole validates slug and preserves super_admin permission immutabilit
     slug: 'super_admin',
     roleId: '11111111-1111-4111-8111-111111111111',
     name: 'Root Administrator',
+    expectedMetadataSnapshot: 'opened-metadata',
     permissions: [] // Attempting to clear permissions
   });
   assert.equal(capturedVars.input.permissions, undefined);
@@ -197,6 +198,7 @@ test('updateRole validates slug and preserves super_admin permission immutabilit
     slug: 'moderator',
     roleId: '11111111-1111-4111-8111-111111111111',
     name: 'Lead Moderator',
+    expectedMetadataSnapshot: 'opened-metadata',
     permissions: ['content:delete'],
     expectedGrantSnapshot: '11111111-1111-4111-8111-111111111111:9223372036854775807'
   });
@@ -228,6 +230,7 @@ test('updateRole rejects blank name and preserves explicit null description clea
     slug: 'editor',
     roleId: '11111111-1111-4111-8111-111111111111',
     name: '  Content Editor  ',
+    expectedMetadataSnapshot: 'opened-metadata',
     description: '   ',
   });
   assert.deepEqual(capturedVars?.input, {
@@ -236,7 +239,15 @@ test('updateRole rejects blank name and preserves explicit null description clea
     name: 'Content Editor',
     description: null,
     permissions: undefined,
+    expectedMetadataSnapshot: 'opened-metadata',
   });
+});
+
+test('updateRole requires the opened metadata snapshot when clearing a description', async () => {
+  const roleId = '123e4567-e89b-12d3-a456-426614174000';
+  const api = createApiModule(async () => assert.fail('must not send an unbound edit'));
+  await assert.rejects(() => api.updateRole({ slug: 'editor', roleId, description: null }),
+    /Reopen the role/);
 });
 
 test('updateRole rejects missing identity or a receipt for a different role', async () => {
@@ -249,7 +260,7 @@ test('updateRole rejects missing identity or a receipt for a different role', as
   await assert.rejects(() => api.updateRole({ slug: 'editor', name: 'Updated' }), /Role ID must be/);
   assert.equal(calls, 0);
   await assert.rejects(
-    () => api.updateRole({ slug: 'editor', roleId, name: 'Updated' }), /not confirmed/
+    () => api.updateRole({ slug: 'editor', roleId, name: 'Updated', expectedMetadataSnapshot: 'opened-metadata' }), /not confirmed/
   );
   assert.equal(calls, 1);
 });
@@ -270,31 +281,37 @@ test('roles-page fails closed without hardcoded fallback permissions and permiss
 
 test('deleteRole binds the requested identity and protects super_admin', async () => {
   const roleId = '123e4567-e89b-12d3-a456-426614174000';
+  const intent = {
+    slug: 'custom_role', roleId,
+    expectedGrantSnapshot: 'opened-grants',
+    expectedMetadataSnapshot: 'opened-metadata'
+  };
   let capturedVars = null;
   const api = createApiModule(async (_query, vars) => {
     capturedVars = vars;
     return { deleteRole: { success: true, slug: vars.slug, roleId: vars.roleId } };
   });
 
-  await assert.rejects(() => api.deleteRole('', roleId), /Role slug is required/);
+  await assert.rejects(() => api.deleteRole({ ...intent, slug: '' }), /Role slug is required/);
   for (const slug of ['super_admin', '  SUPER_ADMIN  ']) {
-    await assert.rejects(() => api.deleteRole(slug, roleId), /Cannot delete protected system role/);
+    await assert.rejects(() => api.deleteRole({ ...intent, slug }), /Cannot delete protected system role/);
   }
   for (const invalid of ['', 'not-a-uuid', '00000000-0000-0000-0000-000000000000']) {
-    await assert.rejects(() => api.deleteRole('editor', invalid), /Role ID must be a non-nil UUID/);
+    await assert.rejects(() => api.deleteRole({ ...intent, roleId: invalid }), /Role ID must be a non-nil UUID/);
   }
+  await assert.rejects(() => api.deleteRole({ ...intent, expectedMetadataSnapshot: '' }), /confirm deletion again/);
   assert.equal(capturedVars, null);
 
-  const res = await api.deleteRole('custom_role', roleId.toUpperCase());
+  const res = await api.deleteRole({ ...intent, roleId: roleId.toUpperCase() });
   assert.equal(res.success, true);
-  assert.deepEqual(capturedVars, { slug: 'custom_role', roleId });
+  assert.deepEqual(capturedVars, intent);
 
   for (const deleteRole of [
     { ...res, success: false }, { ...res, slug: 'other' },
     { ...res, roleId: '11111111-1111-4111-8111-111111111111' }
   ]) {
     const unconfirmed = createApiModule(async () => ({ deleteRole }));
-    await assert.rejects(() => unconfirmed.deleteRole('custom_role', roleId), /not confirmed/);
+    await assert.rejects(() => unconfirmed.deleteRole(intent), /not confirmed/);
   }
 });
 
@@ -487,8 +504,11 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
   await api.listRoles(opts);
   await api.listPlatformPermissions(opts);
   await api.createRole({ name: 'Editor', slug: 'editor', permissions: [] }, opts);
-  await api.updateRole({ slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111', name: 'Editor' }, opts);
-  await api.deleteRole('editor', '11111111-1111-4111-8111-111111111111', opts);
+  await api.updateRole({ slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111', name: 'Editor', expectedMetadataSnapshot: 'opened-metadata' }, opts);
+  await api.deleteRole({
+    slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111',
+    expectedGrantSnapshot: 'opened-grants', expectedMetadataSnapshot: 'opened-metadata'
+  }, opts);
   await api.assignUserRole({ userId: '11111111-1111-4111-8111-111111111111', roleId: '11111111-1111-4111-8111-111111111111', roleSlug: 'editor' }, opts);
   assert.equal(calls.length, 7);
   for (const call of calls) {

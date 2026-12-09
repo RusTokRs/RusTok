@@ -47,3 +47,49 @@ pub trait TaxonomyTermNamesReadPort: Send + Sync {
         request: ReadTaxonomyTermNamesRequest,
     ) -> Result<BTreeMap<Uuid, String>, PortError>;
 }
+
+pub const TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM: &str =
+    "taxonomy.product_category_parents.read";
+/// Bound for a single membership snapshot, including Product rows retained after deletion.
+pub const MAX_PRODUCT_CATEGORY_PARENT_IDS: usize = 10_000;
+
+pub fn validate_product_category_parent_ids(ids: &[Uuid]) -> Result<(), PortError> {
+    let mut seen = std::collections::HashSet::new();
+    if ids.len() > MAX_PRODUCT_CATEGORY_PARENT_IDS
+        || ids.iter().any(|id| id.is_nil() || !seen.insert(*id))
+    {
+        return Err(PortError::validation(
+            "taxonomy.product_category_ids_invalid",
+            "Taxonomy requires bounded distinct Product category identities",
+        ));
+    }
+    Ok(())
+}
+
+pub fn authorize_product_category_parents_read(context: &PortContext) -> Result<(), PortError> {
+    context.require_policy(PortCallPolicy::read())?;
+    if context.actor.kind != PortActorKind::Service
+        || context.actor.id.trim().is_empty()
+        || !context
+            .claims
+            .iter()
+            .any(|claim| claim == TAXONOMY_PRODUCT_CATEGORY_PARENTS_READ_CLAIM)
+    {
+        return Err(PortError::forbidden(
+            "taxonomy.product_category_parents_forbidden",
+            "Taxonomy Product category hierarchy access denied",
+        ));
+    }
+    Ok(())
+}
+
+/// Every requested identity appears exactly once. A missing parent identity is
+/// a root only when the owner explicitly returns it with no parent.
+#[async_trait]
+pub trait ProductCategoryParentsReadPort: Send + Sync {
+    async fn read_product_category_parents(
+        &self,
+        context: PortContext,
+        category_ids: Vec<Uuid>,
+    ) -> Result<BTreeMap<Uuid, Option<Uuid>>, PortError>;
+}

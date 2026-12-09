@@ -5,7 +5,7 @@
 `rustok-ai-product` owns descriptors and generated-payload validation for
 `product_copy` and `product_attributes`. `rustok-ai` consumes the registration
 API and composes execution. Product attributes receive product context through
-the host-composed public `ProductCatalogReadPort`; this support crate must not
+the connector-provided `AiProductReader`, backed by the public `ProductCatalogReadPort`; this support crate must not
 own catalog persistence or provider routing. Product copy continues to call the
 product owner's explicit localized update service, rather than introducing an
 AI-owned write path.
@@ -49,7 +49,7 @@ and preserves the source locale. This covers the handler and its Product ports.
 
 `direct::tests::direct_product_attributes_returns_review_only_suggestions_without_product_write`
 proves the complementary attributes boundary. It reads the product through the
-host-composed `ProductCatalogReadPort`, returns validated suggestions marked
+connector-provided `AiProductReader`, returns validated suggestions marked
 `review_required=true` and `persistence=none`, and verifies that the localized
 product record is unchanged. The same direct path has explicit unavailable-port
 and deadline tests: it generates from submitted prompt context, records a

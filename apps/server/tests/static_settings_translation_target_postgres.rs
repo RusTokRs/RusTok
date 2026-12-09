@@ -24,7 +24,7 @@ use rustok_modules::{
 };
 #[cfg(feature = "mod-translation")]
 use rustok_server::{
-    modules::manifest::{ManifestManager, ManifestModuleSpec, ModulesManifest, builtin_module_catalog},
+    modules::{ManifestManager, ManifestModuleSpec, ModulesManifest},
     static_settings_translation_target::StaticSettingsTranslationTargetProvider,
 };
 #[cfg(feature = "mod-translation")]
@@ -293,9 +293,11 @@ fn run_with_cursor_manifest() -> TestResult<()> {
     let workspace = tempfile::tempdir()?;
     // The host discovers all built-ins; make their package contracts present,
     // but give localization metadata only to the fixture module.
-    for (slug, spec) in builtin_module_catalog() {
-        let path = spec.path.ok_or_else(|| format!("{slug} has no package path"))?;
-        write_package(&workspace.path().join(path), slug, "")?;
+    for module in ManifestManager::catalog_modules(&ModulesManifest::default())? {
+        let path = module
+            .path
+            .ok_or_else(|| format!("{} has no package path", module.slug))?;
+        write_package(&workspace.path().join(path), &module.slug, "")?;
     }
     let package_path = "fixture-storefront";
     write_package(

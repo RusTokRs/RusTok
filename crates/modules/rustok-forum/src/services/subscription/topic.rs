@@ -167,7 +167,9 @@ impl SubscriptionService {
 
     /// Persists the subscription row. Set/update authorizes on transaction-scoped
     /// Forum policy rows while holding the category-tree writer lock. Blind
-    /// clear needs no audience gate and may run after topic archival.
+    /// clear needs no audience gate and may run after topic archival. The
+    /// database permits only the same-row Normal reset on an archived target;
+    /// it still rejects new subscriptions and arbitrary preference changes.
     async fn write_topic_subscription(
         &self,
         tenant_id: Uuid,

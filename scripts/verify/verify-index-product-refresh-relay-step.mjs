@@ -75,7 +75,11 @@ requireMarkers('crates/modules/rustok-product/src/bin/service.rs', [
 requireMarkers('crates/modules/rustok-events-module/src/publisher.rs', [
   'pub async fn database_publisher(',
   'let transport = database_transport(db).await?;',
-  'PostgresJournalTransport::from_bound_checkpoint(db.clone()).await?',
+  'PostgresEventJournal::from_bound_checkpoint(db).await?',
+  'return Ok(Self::Iggy(journal));',
+  'match DatabasePublisher::resolve(db).await?',
+  'DatabasePublisher::Iggy(journal) => Ok(Arc::new(PostgresJournalTransport::new(',
+  'reject_unretired_iggy_checkpoint(db).await?',
   'OutboxTransport::new(db.clone())',
 ]);
 requireMarkers('crates/modules/rustok-product/src/bin/index_refresh.rs', [

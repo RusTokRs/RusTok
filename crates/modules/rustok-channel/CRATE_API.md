@@ -13,6 +13,10 @@
     `ensure_channel_for_tenant`. Deactivating or deleting the tenant default promotes the
     oldest remaining active channel inside the same transaction, so a tenant never keeps a
     default pointer at an inactive channel.
+  - `ensure_initial_default_channel(tenant_id)` provisions the active `default`
+    channel and its English source name, `Default Channel`, in one transaction
+    for an empty tenant during installation. It never replaces existing channels
+    or promotes an existing channel merely because the tenant has no default.
   - `ChannelStatus` (`active`/`inactive`) is the typed projection of `channels.is_active`.
     There is no separate stored status column: `dto::ChannelResponse::status` and the index
     projection in `index_projection::SALES_CHANNEL_ROWS_CTE` are both derived, so the Sales
@@ -97,12 +101,12 @@ are unexecuted and mounted/provider/runtime evidence remains open.
 - `SetChannelActiveRequest` (`is_active`).
 - `CreateChannelTargetInput` / `UpdateChannelTargetInput` (`target_type`, `value`, `is_primary`, `settings`).
 - `BindChannelModuleInput` (`module_slug`, `is_enabled`, `settings`) and `BindChannelOauthAppInput` (`oauth_app_id`, `role`); binding is an upsert on the binding's unique key.
-- `CreateChannelResolutionPolicySetInput` (`tenant_id`, `slug`, `name`, `is_active`), `CreateChannelResolutionRuleInput` (`priority`, `is_active`, `definition`), `UpdateChannelResolutionRuleInput` (`priority`, `is_active`, `action_channel_id`, `host_equals`, `host_suffix`, `oauth_app_id`, `surface`, `locale`; an explicitly empty predicate field clears that predicate and the remaining rule must stay a valid conjunction), `ReorderChannelResolutionRulesInput` (`rule_ids`, which must list every rule of the set exactly once).
+- `CreateChannelResolutionPolicySetInput` (`tenant_id`, `slug`, `name`, `is_active`), `CreateChannelResolutionRuleInput` (`priority`, `is_active`, `definition`), `UpdateChannelResolutionRuleInput` (optional edits to `priority`, `is_active`, `action_channel_id`, `host_equals`, `host_suffix`, `oauth_app_id`, `surface` or `locale`; each edit carries `expected` from the last read and the new `value`. For text predicates an empty value represents absence. A stale edited field rejects the entire patch; unrelated edits are preserved), `ReorderChannelResolutionRulesInput` (required `expected_rule_ids` in the order last read and `rule_ids` in the desired order; both must list every rule exactly once). A stale order conflicts without changing priorities.
 - `ChannelReadRequest` (`selector`, `include_inactive`), `ChannelListRequest` (`page`, `per_page`, `include_inactive`), `RequestFacts` (`tenant_id`, `surface`, `header_channel_id`, `header_channel_slug`, `query_channel_slug`, `host`, `oauth_app_id`, `locale`).
 
 ### Domain Invariants
 - Unique channel slugs: Slugs must be unique within a tenant; attempting to create an existing slug returns `ChannelError::SlugAlreadyExists`. Slugs are immutable afterwards.
-- Single default channel: Only one channel per tenant can be marked default, the default must be active, and promoting a new default demotes the previous default atomically. Deactivating or deleting the default promotes the oldest remaining active channel in the same transaction.
+- Single default channel: Only one channel per tenant can be marked default, the default must be active, and promoting a new default demotes the previous default atomically. Deactivating or deleting the default promotes the oldest remaining active channel in the same transaction. Creating or reactivating a channel fills an empty default slot after the initial write, in the same transaction, without replacing an existing active default. PostgreSQL serializes these lifecycle commands per tenant, and takes the outgoing and successor row locks before writing. SQLite retains its transaction write locking.
 - Unique target claims: A `web_domain` value is claimed by at most one channel per tenant (`uq_channel_targets_tenant_host`) and a channel has at most one primary target (`uq_channel_targets_channel_primary`); both are database invariants, and target writes carry the owning `tenant_id` denormalized so the composite foreign key proves the channel belongs to that tenant.
 - Scoped removals: Target, module-binding and OAuth-binding removals are single channel-scoped statements, so a row can only be removed through the channel that owns it. Resolution rules are removed the same way: one `policy_set_id`-scoped delete whose zero row count means the rule is already gone, answered as `NotFound` rather than a storage failure.
 - Bounded pagination: `ChannelListRequest` requires non-zero `page` and `per_page` values; zero values result in `PortError::validation`. Option lists use `list_channel_options` and are never truncated.

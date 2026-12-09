@@ -27,8 +27,7 @@ async function resolveTopicId(
   tenantSlug?: string | null,
   token?: string
 ): Promise<{ topicId: string | null; shouldRedirectTo?: string }> {
-  // Case 1: [shortId, slug] e.g. /t/123456789abc/welcome-to-the-community
-  if (slugParts.length >= 2) {
+  if (slugParts.length === 2) {
     const [shortId, slug] = slugParts;
     const decision = await resolveStorefrontTopicRoute({
       tenantId: tenantId ?? undefined,
@@ -43,36 +42,24 @@ async function resolveTopicId(
       return { topicId: decision.canonical.topicId, shouldRedirectTo: decision.canonical.path };
     }
 
-    if (decision?.canonical?.topicId) {
-      return { topicId: decision.canonical.topicId };
+    if (decision?.disposition === 'CANONICAL' && decision.canonical?.topicId && decision.canonical.path) {
+      const requestedPath = `/${locale}/forum/t/${shortId}/${slug}`;
+      return {
+        topicId: decision.canonical.topicId,
+        shouldRedirectTo: decision.canonical.path !== requestedPath ? decision.canonical.path : undefined,
+      };
     }
+
+    // Missing, hidden, and gone are terminal route decisions. Never turn
+    // a denied route into a different read using its first path segment.
+    return { topicId: null };
   }
 
-  // Case 2: [topicIdOrSlug]
-  const singlePart = slugParts[0];
-  if (singlePart) {
-    // If it looks like a full UUID (36 chars with dashes)
-    if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(singlePart)) {
-      return { topicId: singlePart };
-    }
-
-    // Attempt shortId / slug resolution for canonical redirect
-    const decision = await resolveStorefrontTopicRoute({
-      tenantId: tenantId ?? undefined,
-      tenantSlug: tenantSlug ?? undefined,
-      token,
-      locale,
-      shortId: singlePart,
-      slug: '',
-    });
-
-    if (decision?.disposition === 'REDIRECT' && decision.canonical?.path) {
-      return { topicId: decision.canonical.topicId, shouldRedirectTo: decision.canonical.path };
-    }
-
-    if (decision?.canonical?.topicId) {
-      return { topicId: decision.canonical.topicId };
-    }
+  // The explicitly supported UUID compatibility path is exactly one segment.
+  // A short identity without its slug is not an owner-supported route.
+  const singlePart = slugParts.length === 1 ? slugParts[0] : undefined;
+  if (singlePart && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(singlePart)) {
+    return { topicId: singlePart };
   }
 
   return { topicId: null };

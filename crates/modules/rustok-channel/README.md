@@ -59,6 +59,8 @@ This crate intentionally ships a minimal v0 model:
 Current v0 wiring also includes:
 
 - server-side channel resolution middleware now delegates to the domain-owned pipeline `explicit selectors -> built-in host slice -> typed policies -> explicit default -> unresolved`, where `explicit default` means the tenant's explicit default channel and the built-in host fast-path intentionally remains a compatibility/performance layer before policy-only evaluation; runtime keeps active-only resolution semantics across all selectors plus typed `resolution_source + resolution_trace` diagnostics,
+
+
 - the first typed domain resolution seam for the final architecture: `RequestFacts`, `ResolutionDecision`, `ResolutionTraceStep`, and a `ChannelResolver` that keeps precedence inside `rustok-channel`,
 - persisted tenant-scoped typed resolution policies via `channel_resolution_policy_sets` and `channel_resolution_policy_rules`, with versioned JSON definitions, action-channel foreign keys, and deterministic rule order by `priority`,
 - a trigger-backed `channel_resolution_invalidation_state` generation that advances in the same database transaction as mutations to channel, target, binding, OAuth-app binding, policy-set, and policy-rule tables; the server uses local/Redis publication as a fast path and periodically reconciles the persisted generation to recover missed delivery,
@@ -91,11 +93,43 @@ It does not yet provide:
 - storefront UI,
 - GraphQL transport adapters.
 
+ID and slug lookups scope the base row to the request tenant before reading
+localized names, targets, or bindings. An out-of-tenant ID is indistinguishable
+from a missing ID; unavailable explicit selections and policy targets continue
+through the original resolution order. Inactive candidates are not hydrated
+unless the read explicitly includes them.
+
+Uncached request resolution and single-channel detail lookups read one
+committed snapshot. Selector precedence, channel status, localized names
+and bindings cannot mix data from opposite sides of a concurrent commit.
+An in-flight read can finish against the old snapshot; cache generation
+checks and cross-replica reconciliation still govern cache freshness.
+
+The host cache partitions decisions by all admitted request facts. Valid host
+aliases share a canonical key; rejected hosts are keyed separately by their
+exact input because the resolution trace reports it. When a non-host route
+has no primary target, ties in target creation time are resolved by ID.
+
+Target and binding mutations share the tenant lifecycle transaction with
+channel deletion. PostgreSQL takes the tenant advisory lock, then locks
+the parent and the edited target before changing the primary pointer. SQLite
+reserves the writer before the first transaction read. If channel deletion wins,
+a queued target write reports the missing channel; a duplicate web-host claim
+rolls back any primary demotion. A new or updated OAuth binding requires an
+active app in the channel's tenant. The owner checks that FK parent inside
+the write transaction, so an unavailable, inactive or foreign app is treated
+as not found. Unbinding remains available even after app deactivation.
+
 ## Interactions
 
 - `apps/server` registers the module as a core module, starts the supervised channel-cache invalidation runtime, and exposes its terminal state through critical runtime guardrails.
 - `apps/server` resolves the active channel and exposes the thin transport surface, while the module keeps domain logic and durable generation ownership locally.
 - `rustok-cache` supplies bounded invalidation transport; Redis PubSub is an acceleration path rather than the durable source of truth.
+  A newer notification is reconciled with the owner before the listener can
+  serve cached results again. After readiness loss, recovery clears previously
+  cached decisions even if the durable generation number is unchanged.
+  A hung reconciliation cannot keep the cache eligible indefinitely: the
+  last successful database observation expires independently of the workers.
 - `rustok-api` hosts the shared `ChannelContext` and request-level contracts.
 - `rustok-auth` remains the source of truth for OAuth applications and tokens.
 - `rustok-distribution` consumes the neutral selection marker and Channel-owned live/tombstone/identity-generation table contracts to publish generic SalesChannel Index capabilities and Product-to-SalesChannel freshness composition; Index core and server remain Channel-agnostic.
@@ -127,7 +161,9 @@ The authenticated admin bootstrap exposes legacy text separately for the loaded
 cards. Operators can copy it into a draft and explicitly save a translation;
 ordinary reads still exclude it. Saving a translation does not modify the source.
 The edit field displays only the exact request locale; a runtime fallback is
-never prefilled into it. The separate display name can still use fallback.
+never prefilled into it. When no exact name exists, the editor distinguishes
+the locale of the displayed fallback from a slug-only display; older read
+payloads without provenance do not invent a source language.
 Both admin transports submit the locale and exact name revision observed by the
 form (or its explicit absence). Under the owner write lock, either a changed
 effective locale or a changed exact row rejects a stale edit. The locale is a
@@ -139,6 +175,12 @@ the owner creates neither the resource nor its name. In the Channel form a
 non-empty draft remains bound to its original site and locale until cleared.
 Programmatic creates without the optional language assertion remain compatible.
 
+
+When an exact editable name is missing and a name from another language is
+shown, the editor can open Translation with this Channel resource already
+entered. It does not choose a job, use the displayed fallback as an exact
+source, or apply a translation. Slug-only displays and older payloads without
+provenance do not offer the shortcut.
 
 The Translation provider exposes `name` for two typed identities (channel and
 resolution policy set). Exact source and target names live in the same owner
@@ -170,6 +212,24 @@ Rule predicates are a conjunction. An exact host and a host suffix may coexist
 only when the exact host equals the suffix or is its subdomain on a label
 boundary. A partial update preserves the relative order of existing predicate
 kinds; new kinds are appended.
+
+Policy-set activation and creation of an active set serialize per tenant.
+The owner locks existing policy rows before any write, then demotes the old
+set and promotes or inserts its replacement atomically. Activating the
+already-active set is a no-op. Name edits advance the resolution generation
+before taking the translation journal clock, without changing locale selection
+or publication semantics.
+
+The owner applies partial rule patches to the latest committed definition.
+Each submitted field contains its observed and desired values. The owner
+compares the observed value under lock: a stale field rejects the whole edit,
+while changes to omitted fields are preserved.
+Rule creation, edits, removal and reorder share transaction admission with
+channel deletion, which can remove rules through a cascade. Reorder takes the
+observed order and proposed order. Both must list the same rules exactly once;
+if the locked order no longer matches the observed order, the command returns a
+conflict without changing priorities. This catches moves from another admin
+even when the rule IDs have not changed.
 
 ## Entry points
 

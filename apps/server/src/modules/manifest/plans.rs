@@ -25,6 +25,12 @@ pub(super) fn server_baseline_features(manifest: &ModulesManifest) -> Vec<String
     let mut features = server_feature_graph()
         .select(|slug| manifest.modules.contains_key(slug))
         .expect("rustok-server Cargo.toml must declare managed module features");
+    native_build::append_connector_features(
+        &mut features,
+        manifest.modules.iter().filter_map(|(slug, spec)| {
+            (spec.automatic_connector == Some(true)).then_some(slug.as_str())
+        }),
+    );
     features.retain(|feature| !matches!(feature.as_str(), "embed-admin" | "embed-storefront"));
     features
 }

@@ -176,13 +176,18 @@ pub struct CatalogService {
     pub(crate) shipping_profile_port: Option<std::sync::Arc<dyn crate::ProductShippingProfilePort>>,
     pub(crate) media_reference_port: Option<std::sync::Arc<dyn crate::ProductMediaReferencePort>>,
     pub(crate) pricing_port: Option<std::sync::Arc<dyn ProductPricingPort>>,
+    pub(crate) storefront_card_price_port:
+        Option<std::sync::Arc<dyn rustok_pricing_ports::StorefrontCardPriceReadPort>>,
     pub(crate) inventory_port: Option<std::sync::Arc<dyn crate::ports::ProductInventoryPort>>,
     pub(crate) taxonomy_port: Option<std::sync::Arc<dyn crate::ports::ProductTaxonomyPort>>,
+    pub(crate) category_parents_port:
+        Option<std::sync::Arc<dyn rustok_taxonomy_ports::ProductCategoryParentsReadPort>>,
     taxonomy_term_names_port:
         Option<std::sync::Arc<dyn rustok_taxonomy_ports::TaxonomyTermNamesReadPort>>,
     flex_schema_read_port: Option<std::sync::Arc<dyn flex_ports::FlexAttachedSchemaReadPort>>,
     flex_schema_source: ProductFlexSchemaSource,
-    attached_values_write_admission: Option<std::sync::Arc<dyn ProductAttachedValuesWriteAdmission>>,
+    attached_values_write_admission:
+        Option<std::sync::Arc<dyn ProductAttachedValuesWriteAdmission>>,
 }
 
 impl CatalogService {
@@ -193,8 +198,10 @@ impl CatalogService {
             media_reference_port: None,
             shipping_profile_port: None,
             pricing_port: None,
+            storefront_card_price_port: None,
             inventory_port: None,
             taxonomy_port: None,
+            category_parents_port: None,
             taxonomy_term_names_port: None,
             flex_schema_read_port: None,
             flex_schema_source: ProductFlexSchemaSource::Shared,
@@ -237,6 +244,15 @@ impl CatalogService {
         self
     }
 
+    /// Selects the read-only card Pricing provider; does not authorize Product price writes.
+    pub fn with_storefront_card_price_port(
+        mut self,
+        port: std::sync::Arc<dyn rustok_pricing_ports::StorefrontCardPriceReadPort>,
+    ) -> Self {
+        self.storefront_card_price_port = Some(port);
+        self
+    }
+
     pub fn with_inventory_port(
         mut self,
         port: std::sync::Arc<dyn crate::ports::ProductInventoryPort>,
@@ -254,6 +270,14 @@ impl CatalogService {
     }
 
     /// Selects the provider for reads outside the Product write transaction.
+    pub fn with_category_parents_port(
+        mut self,
+        port: std::sync::Arc<dyn rustok_taxonomy_ports::ProductCategoryParentsReadPort>,
+    ) -> Self {
+        self.category_parents_port = Some(port);
+        self
+    }
+
     pub fn with_taxonomy_term_names_port(
         mut self,
         port: std::sync::Arc<dyn rustok_taxonomy_ports::TaxonomyTermNamesReadPort>,

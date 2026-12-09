@@ -56,6 +56,7 @@ impl AuthLifecycleService {
                 user.id,
                 &rustok_core::UserStatus::Active,
                 "customer",
+                None,
             )
             .await?;
         let (prepared_tokens, expected_session) =
@@ -78,6 +79,7 @@ impl AuthLifecycleService {
                 user.id,
                 &rustok_core::UserStatus::Active,
                 "customer",
+                None,
             )
             .await?;
         Self::verify_new_session_settlement(&tx, &expected_session).await?;

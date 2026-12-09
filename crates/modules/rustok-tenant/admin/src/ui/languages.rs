@@ -68,7 +68,8 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
                         let form_add = add_language.clone();
                         let form_save = save_language.clone();
                         let cancel_label = cancel_edit.clone();
-                        let rows = all.iter().cloned().map(|language| {
+                        let rows = all.iter().map(|language| {
+                            let is_enabled = language.is_enabled;
                             let toggle_label = if language.is_enabled { disable.clone() } else { enable.clone() };
                             let default_source = all.clone();
                             let default_code = language.locale.clone();
@@ -116,7 +117,7 @@ pub(super) fn LanguagesPanel(locale: Option<String>) -> impl IntoView {
                                                     if entry.locale == toggle_code {
                                                         entry.is_enabled = !entry.is_enabled;
                                                     }
-                                                    if language.is_enabled
+                                                    if is_enabled
                                                         && entry.fallback_locale.as_deref() == Some(toggle_code.as_str())
                                                     {
                                                         entry.fallback_locale = None;

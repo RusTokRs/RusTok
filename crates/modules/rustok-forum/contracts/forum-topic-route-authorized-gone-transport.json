@@ -38,6 +38,7 @@
     "forum_module_required": true,
     "gone_requires_current_channel_module_enabled": true,
     "gone_requires_deletion_time_public_snapshot": true,
+    "gone_requires_latest_generation_of_currently_deleted_topic": true,
     "gone_requires_exact_snapshot_channel_match_when_restricted": true,
     "authenticated_requests_do_not_broaden_public_snapshot": true,
     "missing_snapshot_hidden": true,
@@ -75,8 +76,9 @@
   "historical_policy": {
     "topics_deleted_before_FORUM_24J": "hidden",
     "formerly_private_topics": "hidden",
-    "formerly_public_unrestricted_topics": "eligible_for_gone",
-    "formerly_public_channel_restricted_topics": "eligible_only_on_snapshotted_channel",
+    "formerly_public_unrestricted_topics": "eligible_for_gone_only_in_current_deletion_generation",
+    "formerly_public_channel_restricted_topics": "eligible_only_on_current_generation_snapshotted_channel",
+    "restored_topics": "previous_gone_snapshot_ineligible",
     "cross_topic_redirect_target_disappearance": "hidden_without_source_route_snapshot_proof"
   },
   "verification": {

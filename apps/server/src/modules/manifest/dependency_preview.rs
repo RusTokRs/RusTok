@@ -19,6 +19,8 @@ pub(crate) struct ModuleDependencyImpact {
     pub missing_dependencies: Vec<String>,
     pub blocking_dependents: Vec<String>,
     pub retained_dependencies: Vec<String>,
+    pub added_connectors: Vec<String>,
+    pub removed_connectors: Vec<String>,
 }
 
 /// First-party initial or additive composition preview. This contains local package
@@ -111,11 +113,23 @@ impl ManifestManager {
         };
 
         policy.validate_additive_selection(selection, &retained_modules, std::iter::empty())?;
-        let additions = builtin_selection_specs(
-            &candidate,
-            &catalog,
-            reasons.keys().cloned().collect(),
-        )?;
+        for slug in reasons.keys() {
+            if catalog
+                .get(slug.as_str())
+                .is_some_and(|spec| spec.automatic_connector == Some(true))
+            {
+                return Err(ManifestError::AutomaticConnectorManaged(slug.clone()).into());
+            }
+        }
+        let additions =
+            builtin_selection_specs(&candidate, &catalog, reasons.keys().cloned().collect())?;
+        for (slug, spec) in &additions {
+            if spec.automatic_connector == Some(true) {
+                reasons.entry(slug.clone()).or_default().insert(
+                    ModulePresetReason::AutomaticConnector(spec.depends_on.clone()),
+                );
+            }
+        }
         policy.validate_additive_selection(
             selection, &retained_modules, additions.keys().map(String::as_str),
         )?;
@@ -140,12 +154,14 @@ impl ManifestManager {
             let raw = resolved.version.as_deref().ok_or_else(|| {
                 NativePresetPreviewError::MissingPackageVersion(slug.clone())
             })?;
-            if retained {
-                if let Some(installed) = spec.version.as_deref().filter(|installed| *installed != raw) {
-                    return Err(NativePresetPreviewError::RetainedVersionMismatch {
-                        slug: slug.clone(), installed: installed.to_owned(), available: raw.to_owned(),
-                    });
-                }
+            if retained
+                && let Some(installed) = spec.version.as_deref().filter(|installed| *installed != raw)
+            {
+                return Err(NativePresetPreviewError::RetainedVersionMismatch {
+                    slug: slug.clone(),
+                    installed: installed.to_owned(),
+                    available: raw.to_owned(),
+                });
             }
             let version = semver::Version::parse(raw).map_err(|_| {
                 NativePresetPreviewError::InvalidPackageVersion {
@@ -188,7 +204,12 @@ impl ManifestManager {
             // dependency into the serving deployment.
             let unsupported = added_modules
                 .iter()
-                .filter(|slug| !rustok_manifest::native_build::supports_native_membership_candidate(slug))
+                .filter(|slug| {
+                    !rustok_manifest::native_build::supports_native_membership_candidate(slug)
+                        && modules
+                            .get(*slug)
+                            .is_none_or(|spec| spec.automatic_connector != Some(true))
+                })
                 .cloned()
                 .collect::<Vec<_>>();
             if unsupported.is_empty() {
@@ -245,13 +266,18 @@ impl ManifestManager {
         manifest: &ModulesManifest,
         slug: &str,
     ) -> Result<ModuleDependencyImpact, ManifestError> {
-        Ok(ModuleDependencyImpact {
-            missing_dependencies: builtin_install_specs(manifest, slug)?
-                .into_keys()
-                .filter(|dependency| dependency != slug)
-                .collect(),
-            ..Default::default()
-        })
+        let mut impact = ModuleDependencyImpact::default();
+        for (name, spec) in builtin_install_specs(manifest, slug)? {
+            if name == slug {
+                continue;
+            }
+            if spec.automatic_connector == Some(true) {
+                impact.added_connectors.push(name);
+            } else {
+                impact.missing_dependencies.push(name);
+            }
+        }
+        Ok(impact)
     }
 
     pub(crate) fn preview_uninstall_dependencies(
@@ -269,8 +295,11 @@ impl ManifestManager {
         let root = installed
             .get(slug)
             .ok_or_else(|| ManifestError::ModuleNotInstalled(slug.to_owned()))?;
+        let (removed_connectors, blocking_dependents) =
+            uninstall_connector_impact(&installed, slug)?;
         Ok(ModuleDependencyImpact {
-            blocking_dependents: installed_dependents(&installed, slug),
+            blocking_dependents,
+            removed_connectors,
             retained_dependencies: dependency_closure(slug, root, |dependency| {
                 Ok(installed
                     .get(dependency)
@@ -296,11 +325,14 @@ pub(super) fn builtin_install_specs(
     if manifest.modules.contains_key(slug) {
         return Err(ManifestError::ModuleAlreadyInstalled(slug.to_owned()));
     }
-    builtin_selection_specs(
-        manifest,
-        &builtin_module_catalog(),
-        BTreeSet::from([slug.to_owned()]),
-    )
+    let catalog = builtin_module_catalog();
+    if catalog
+        .get(slug)
+        .is_some_and(|spec| spec.automatic_connector == Some(true))
+    {
+        return Err(ManifestError::AutomaticConnectorManaged(slug.to_owned()));
+    }
+    builtin_selection_specs(manifest, &catalog, BTreeSet::from([slug.to_owned()]))
 }
 
 fn builtin_selection_specs(
@@ -359,7 +391,76 @@ fn builtin_selection_specs(
         }
     }
 
+    let selected = installed.keys().chain(additions.keys()).cloned().collect();
+    let rules = connector_rules(catalog.iter().map(|(slug, spec)| (*slug, spec)))?;
+    let delta = connector_delta(&rules, &selected)?;
+    for slug in delta.add {
+        let spec = select(&slug)?;
+        let declared = &rules[&slug];
+        // Package metadata cannot turn a derived connector into a new root
+        // or expand its owner's already reviewed selection.
+        if spec.depends_on.iter().collect::<BTreeSet<_>>() != declared.iter().collect::<BTreeSet<_>>()
+            || !load_package_corequisites(&spec)?.is_empty()
+        {
+            return Err(ManifestError::InvalidAutomaticConnector(slug));
+        }
+        additions.insert(slug, spec);
+    }
     Ok(additions)
+}
+
+fn connector_rules<'a>(
+    specs: impl IntoIterator<Item = (&'a str, &'a ManifestModuleSpec)>,
+) -> Result<BTreeMap<String, Vec<String>>, ManifestError> {
+    let mut rules = BTreeMap::new();
+    for (slug, spec) in specs {
+        if spec.automatic_connector != Some(true) {
+            continue;
+        }
+        if spec.required
+            || spec.source != "path"
+            || spec
+                .runtime
+                .as_deref()
+                .is_some_and(|runtime| runtime != "module")
+        {
+            return Err(ManifestError::InvalidAutomaticConnector(slug.to_owned()));
+        }
+        rules.insert(slug.to_owned(), spec.depends_on.clone());
+    }
+    Ok(rules)
+}
+
+fn connector_delta(
+    rules: &BTreeMap<String, Vec<String>>,
+    selected: &BTreeSet<String>,
+) -> Result<rustok_manifest::connectors::ConnectorDelta, ManifestError> {
+    rustok_manifest::connectors::reconcile(rules, selected)
+        .map_err(|error| ManifestError::InvalidBuildSurface(error.to_string()))
+}
+
+pub(super) fn uninstall_connector_impact(
+    installed: &HashMap<String, ManifestModuleSpec>,
+    slug: &str,
+) -> Result<(Vec<String>, Vec<String>), ManifestError> {
+    let rules = connector_rules(installed.iter().map(|(name, spec)| (name.as_str(), spec)))?;
+    if rules.contains_key(slug) {
+        return Err(ManifestError::AutomaticConnectorManaged(slug.to_owned()));
+    }
+    let mut remaining = installed.keys().cloned().collect::<BTreeSet<_>>();
+    remaining.remove(slug);
+    let connectors = connector_delta(&rules, &remaining)?.remove;
+    // A regular dependent of either the owner or a derived connector
+    // remains a blocker; do not silently cascade ordinary modules.
+    let blockers = std::iter::once(slug)
+        .chain(connectors.iter().map(String::as_str))
+        .flat_map(|removed| installed_dependents(installed, removed))
+        .filter(|dependent| !connectors.contains(dependent) && dependent != slug)
+        .collect::<BTreeSet<_>>();
+    Ok((
+        connectors.into_iter().collect(),
+        blockers.into_iter().collect(),
+    ))
 }
 
 /// Keep the preview and the mutation's mandatory dependency guard identical.
@@ -423,6 +524,85 @@ fn dependency_closure(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[serial_test::serial]
+    fn ai_media_fixture_follows_owner_selection_without_reverse_dependencies() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("rustok-module.toml"),
+            r#"
+[module]
+slug = "ai_media_connector"
+version = "0.1.0"
+ownership = "first_party"
+trust_level = "private"
+ui_classification = "no_ui"
+
+[crate]
+entry_type = "AiMediaConnectorModule"
+
+[dependencies]
+ai = { version_req = "*" }
+media = { version_req = "*" }
+"#,
+        )
+        .unwrap();
+        let mut catalog = builtin_module_catalog();
+        catalog.insert(
+            "ai_media_connector",
+            ManifestModuleSpec {
+                crate_name: "rustok-ai-media-connector".into(),
+                source: "path".into(),
+                path: Some(directory.path().to_string_lossy().into_owned()),
+                automatic_connector: Some(true),
+                depends_on: vec!["ai".into(), "media".into()],
+                ..Default::default()
+            },
+        );
+        let mut target = ModulesManifest::default();
+        for owner in ["media", "ai"] {
+            let additions =
+                builtin_selection_specs(&target, &catalog, BTreeSet::from([owner.into()])).unwrap();
+            assert_eq!(additions.contains_key("ai_media_connector"), owner == "ai");
+            target.modules.extend(additions);
+        }
+        let installed = resolve_module_specs(&target).unwrap();
+        assert_eq!(
+            uninstall_connector_impact(&installed, "ai").unwrap(),
+            (
+                vec![String::from("ai_media_connector")],
+                Vec::<String>::new()
+            )
+        );
+        assert_eq!(
+            uninstall_connector_impact(&installed, "media").unwrap(),
+            (
+                vec![String::from("ai_media_connector")],
+                Vec::<String>::new()
+            )
+        );
+        let mut installed = installed;
+        installed.insert(
+            "ordinary".into(),
+            ManifestModuleSpec {
+                depends_on: vec!["ai_media_connector".into()],
+                ..Default::default()
+            },
+        );
+        assert_eq!(
+            uninstall_connector_impact(&installed, "ai").unwrap(),
+            (
+                vec![String::from("ai_media_connector")],
+                vec![String::from("ordinary")]
+            )
+        );
+        assert!(matches!(
+            uninstall_connector_impact(&installed, "ai_media_connector"),
+            Err(ManifestError::AutomaticConnectorManaged(_))
+        ));
+    }
+
 
     #[test]
     #[serial_test::serial]

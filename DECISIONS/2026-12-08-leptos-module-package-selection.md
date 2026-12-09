@@ -186,14 +186,20 @@ identity reuse is rejected. PostgreSQL and SQLite reject inserts against a
 stale serving base and forbid replacing admitted inputs.
 
 Native intake is deliberately separate from promoted-module work claims.
-There is not yet a production host adapter or a native signing worker claim;
-the old worker cannot consume these records. A future native claim and release
-activation must each recheck the base and verify exact role-bundle evidence.
+An authorized preparation reader now rechecks the serving base and durable
+build, then verifies the exact CAS overlay. The worker's separate preparation
+entrypoint materializes the pinned code archive and candidate TOML without
+changing the archive's default manifest. There is not yet a production host
+adapter or a native signing worker claim; preparation does not run the old
+promoted-module launcher, sign, or activate the release. A future native
+claim and release activation must each recheck the base and verify exact
+role-bundle evidence.
 
 The static publisher signs an OCI root whose configuration binds the trusted
 platform CAS source, generated distribution manifest bytes, and validated test
-payload. A managed native candidate still needs a trusted source preparation path that
-materializes its pinned target and builds the exact Leptos feature selection.
+payload. Native candidate preparation provides the pinned manifest and plan;
+the claim-consuming pipeline must still build the exact Leptos feature
+selection and bind that execution into its provenance.
 The static publisher's generated distribution manifest is not the native candidate's target
 snapshot. Release admission and rollout must not infer the target from
 these digests or accept the local handoff as evidence that the trusted worker

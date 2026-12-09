@@ -206,6 +206,61 @@ async fn successful_provisioning_commits_identity_and_role_together() {
 }
 
 #[tokio::test]
+async fn installation_without_demo_provisions_one_initial_channel_and_preserves_existing_choices() {
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let registry = ModuleRegistry::new().register(rustok_channel::ChannelModule);
+    let ports = SeaOrmInstallerBootstrapPorts::new(db.clone(), &registry, Vec::new());
+    let mut plan = test_plan("admin@example.test");
+    plan.seed_profile = SeedProfile::None;
+    let first = ports.apply_seed_profile(&plan, "installer").await.unwrap();
+    assert!(first.tenant_created);
+    assert!(!first.demo_customer_created);
+
+    let service = rustok_channel::ChannelService::new(db);
+    let default = service
+        .get_default_channel(first.tenant_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(default.channel.slug, "default");
+    assert_eq!(default.channel.name, "Default Channel");
+    assert!(default.channel.is_active);
+    assert!(default.channel.is_default);
+    assert_eq!(default.channel.settings, serde_json::json!({}));
+
+    let retry = ports
+        .apply_seed_profile(&plan, "rustok-cli install apply")
+        .await
+        .unwrap();
+    assert!(!retry.tenant_created);
+    assert_eq!(retry.tenant_id, first.tenant_id);
+    let (channels, count) = service.list_channels(first.tenant_id, 1, 10).await.unwrap();
+    assert_eq!(count, 1);
+    assert_eq!(channels[0].id, default.channel.id);
+
+    let custom = service
+        .create_channel(rustok_channel::CreateChannelInput {
+            tenant_id: first.tenant_id,
+            slug: "storefront".into(),
+            name: "Storefront".into(),
+            settings: None,
+        })
+        .await
+        .unwrap();
+    service
+        .set_default_channel_for_tenant(first.tenant_id, custom.id)
+        .await
+        .unwrap();
+    ports.apply_seed_profile(&plan, "installer").await.unwrap();
+    let current = service
+        .get_default_channel(first.tenant_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.channel.id, custom.id);
+}
+
+#[tokio::test]
 async fn seed_module_retry_reuses_original_revision_and_detects_later_change() {
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let tenant_id = Uuid::parse_str("aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa").unwrap();

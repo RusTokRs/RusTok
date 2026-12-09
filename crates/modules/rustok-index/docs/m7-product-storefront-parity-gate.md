@@ -34,6 +34,12 @@ absence and key4 promotion (15 PostgreSQL tests across the retained packets). Re
 checkpoint redelivery uses the attached Index source; this is not broker delivery,
 production admission or a full serving-readiness claim.
 
+The standalone Product filtered list has an opt-in read of strict Product
+category parent identities over the Taxonomy gRPC boundary. Product remains the
+owner of category lifecycle and subtree selection; Taxonomy is the owner of
+parent links. This does not yet expose category-subtree resolution on the Product
+gRPC port used by materialized Index comparison, and mounts no new route.
+
 ## Query Graph Direct — isolated execution evidence
 
 The authoritative read in the isolated parity harness now uses the same
@@ -215,18 +221,23 @@ Taxonomy requested->fallback/canonical-key semantics via the Product-owned tag a
 These layers remain separate; post-page errors cannot replace the authoritative owner result or mutate the raw
 Index page.
 
-The Product shadow explicitly opts into `FirstAdmittedLocale` for title and handle:
-requested locale, configured fallback, then the deterministic first admitted locale
-in binary lexical order. It uses the same owner-freshness admission as the existing
-Index fold, without a second query or Product runtime lookup. The generic default still returns
-null when neither preferred row is admitted. `TranslationNotCovered` still rejects
-unresolved/null public fields rather than manufacturing placeholders.
+Product title and handle use the requested locale, then the current site default.
+The Product shadow uses the generic null policy for missing requested/default values:
+`TranslationNotCovered` leaves the page owner-native rather than substituting an
+unrelated locale or manufacturing a title or handle. It keeps exactly the same raw
+identity, ordering, count and freshness admission.
 
 The retained fixture compares all covered scalar card fields and Product-owned tag
-hydration against the authoritative page. It exercises two non-preferred locales,
-the unchanged generic default, and delayed removal of the previously selected locale.
+hydration against the authoritative page. It exercises two unrelated locales and
+delayed deletion of the site-default locale while an obsolete Index row remains.
 The updated Storefront core, EAV, collation and materialized-freshness packets passed
 on isolated PostgreSQL 16.13.
+On 2026-12-09, after aligning the public locale policy, the Distribution library suite
+on isolated PostgreSQL 16.14 (`C.UTF-8`, UTF8) passed with 92 tests and two ignored
+by default. The separately selected embedded cancellation fixture and collation
+matrix also passed. The Index SQL lock probe returned at 225 ms and did not leave
+a backend waiting on the still-held lock. This does not qualify standalone owners
+or authorize serving traffic.
 The unbudgeted shadow also sends just the selected page IDs to the embedded Product
 card-details port. Product checks current tenant, publication and channel visibility
 and reads media and prices in one read-only PostgreSQL snapshot. It reuses the mounted
@@ -240,6 +251,18 @@ This does not establish a shared owner/Index snapshot, facet parity, or latency
 admission for card details. The budgeted adapter bounds the card lookup separately.
 A live owner translation not yet materialized can
 still prevent equivalence; this is not serving admission.
+
+## Separate Product attribute filter resolution
+
+The isolated Distribution comparison can use the typed Product gRPC resolver for
+an attribute-only request. The Product owner resolves terms and option identities
+using the current tenant, requested/default locale and one read-only owner
+snapshot. Product returns a bounded typed expression, not a SQL fragment or
+an Index query. The comparison rejects an unsupported or failed remote call;
+it does not read Product storage from the Index process. This does not qualify
+remote category or combined filters: standalone Taxonomy exposes term names,
+not the category ancestry needed by Product. Mounted behavior and serving
+admission are unchanged.
 
 ## Facet evidence and ownership
 
@@ -419,9 +442,51 @@ cargo test --locked -p rustok-taxonomy --features service --test owner_read \
 
 This covers the selected external Taxonomy adapter on an isolated profile only.
 The native Pricing collaborator reads on the Product connection; this run does
-not bound that SQL or imply a remote Pricing adapter. External Product still
-lacks the separate shadow tag/card enrichment capabilities. Production serving
-admission remains open.
+not bound that SQL or imply a remote Pricing adapter. The external Product
+boundary now exposes typed, bounded post-selection tag and card calls. Priced
+cards still require a configured Pricing owner adapter; an explicit currency
+without that adapter returns unavailable rather than an unpriced success.
+The isolated PostgreSQL 16.14 fixture also compared a selected Index page against
+Product over gRPC with native Pricing wired into the owner: channel USD (including
+compare-at), base EUR, media, and public fields matched; a category filter without
+a remote schema resolver was rejected. This is not a standalone Pricing
+deployment or serving admission.
+
+## Separate Product and Pricing read profile
+
+The standalone Product catalog and Pricing service can be configured as two
+processes on the current migrated PostgreSQL schema. Product selects or checks
+the page before making one typed Pricing batch call. Pricing resolves the active
+Channel and selected Product SKU identities, performs its own bounded SQL read,
+and returns exact decimal prices. Price absence and provider failure are
+distinct outcomes. No Product snapshot is held across this RPC, and no
+distributed snapshot, remote price writes, traffic change or production
+serving admission is implied. See the [Pricing service configuration](../../rustok-pricing/README.md#standalone-storefront-price-reads).
+
+The separate-process regression requires a disposable PostgreSQL admin URL,
+builds the two owner binaries and uses a minimal read schema in an isolated
+database (not a platform migration rehearsal):
+
+```sh
+cargo build --locked -p rustok-product -p rustok-pricing \
+  --features rustok-product/service,rustok-pricing/service --bins
+export RUSTOK_PRICING_EVIDENCE_PRODUCT_BIN="$PWD/target/debug/rustok-product-catalog-service"
+: "${RUSTOK_PRICING_EVIDENCE_DATABASE_URL:?set a disposable PostgreSQL admin URL}"
+export RUSTOK_PRICING_EVIDENCE_DATABASE_URL
+cargo test --locked -p rustok-pricing --features service,rustok-product/service \
+  --test storefront_process -- --ignored --nocapture
+```
+
+When `CARGO_TARGET_DIR` is overridden, use its `debug` directory for the binary.
+
+On 2026-12-09 the two binaries passed on PostgreSQL 16.14 (`C.UTF-8`, UTF8).
+With one Product database connection the card batch preserved order and an
+unpriced Product, matched the Direct catalog price in USD (including compare-at),
+and resolved EUR. A real PostgreSQL lock wait ended before lock release, the
+request returned a timeout and the next read recovered. Stopping Pricing returned
+unavailable instead of dropping prices. This isolated profile did not exercise a
+browser, production traffic, or a full migration/rollout.
+
 
 ## Product media and native Pricing SQL deadlines
 

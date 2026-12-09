@@ -34,6 +34,18 @@ The current separate-process profile uses the platform-migrated schema. A Produc
 database still requires separating the historical Tenant and Taxonomy migration
 boundaries and providing the remaining owner capabilities.
 
+For bounded storefront cards and filtered catalog pages, optionally configure
+`RUSTOK_PRODUCT_PRICING_GRPC_ENDPOINT` and the dedicated
+`RUSTOK_PRICING_STOREFRONT_GRPC_BEARER_TOKEN`. Use HTTPS, with optional
+`RUSTOK_PRODUCT_PRICING_GRPC_CA_CERT_PATH`; test-only IP loopback plaintext
+requires `RUSTOK_PRODUCT_PRICING_GRPC_ALLOW_INSECURE_LOOPBACK=true`.
+A selected Pricing provider is authoritative: Product sends the verified public
+channel and the selected Product IDs after committing its read snapshot. An
+unavailable remote provider does not become an unpriced response or trigger an
+embedded fallback. This read-only binding does not configure price writes,
+Product detail pricing, or legacy list pricing. See
+[Pricing service configuration](../rustok-pricing/README.md#standalone-storefront-price-reads).
+
 ## Known Limitations / Pending Implementation
 
 The host defaults to embedded Product for both reads and commands. Set
@@ -43,6 +55,16 @@ either capability. The original read selector alone keeps commands embedded. Bot
 providers use the same service endpoint and separate credentials. See the
 [deployment configuration](ports/README.md).
 
+For category filters on the standalone Product filtered list, configure the
+existing Taxonomy gRPC endpoint and also set
+`RUSTOK_TAXONOMY_PRODUCT_CATEGORY_PARENTS_GRPC_BEARER_TOKEN` to the dedicated
+credential configured on Taxonomy. Product retains lifecycle policy and selects
+live structural descendants from the strict Taxonomy parent projection; an
+unavailable hierarchy does not become an unfiltered page. This only wires the
+standalone Product list: remote facet/category projection in Index and serving
+admission are separate.
+
+
 | Surface | Current selected remote profile |
 |---|---|
 | Product projection, variant-to-product projection, basic published list | Implemented by the three gRPC RPCs. |
@@ -51,9 +73,8 @@ providers use the same service endpoint and separate credentials. See the
 | SKU identity lookup and enumeration | Both Product identity-port operations use the same remote Product owner. |
 | Index replay and serving | Product and ProductVariant replay support gRPC to the owner. Channel convergence can run with separate databases. Absence watermarks and query admission still require the shared PostgreSQL profile. |
 | Flex attached values | Locale-aware gRPC reads use a dedicated credential. Embedded update/delete require transaction-bound Modules policy; the standalone daemon rejects writes until that authority is wired. |
-| Flex attached values | Locale-aware gRPC reads use a dedicated credential. Embedded update/delete require transaction-bound Modules policy; the standalone daemon rejects writes until that authority is wired. |
 | Flex schema reads | The host injects the embedded Flex schema-read port for Product and variant catalog projections. The standalone service can instead use a local, versioned projection of Flex definitions for catalog reads, commands and attached values. |
-| Schema reads and Index tag hydration | Consumers requiring these capabilities still receive typed unavailable in the default external runtime. |
+| Storefront filter resolution and schema reads | The authenticated, typed attribute filter RPC uses the same Product vocabulary and locale rules as the catalog. It does not expose administrative schema reads. The separate-process category hierarchy still needs a Taxonomy read capability; combined category and attribute shapes remain outside remote Index evidence. |
 | Native admin list/facets and schema operations | Some paths still construct embedded owner services. |
 | Product commands | Fifteen RPCs delegate to the same owner service when explicitly enabled. Separate-process write parity and recovery are still open. |
 | Product/Pricing/Inventory transactions and external capabilities | Inventory still requires local Product identity in shared transactions. The standalone owner lacks the embedded Pricing, Shipping Profile and Media bindings. |
@@ -207,11 +228,15 @@ and on the host selecting the gRPC read provider to enable `ReadAttachedValues`.
 This credential must differ from both catalog credentials and is authorized only
 for this RPC. The host authorizes Flex callers before delegation. The Product
 service uses its configured service actor and validates the delegated tenant.
-For `UpdateAttachedValues` and `DeleteAttachedValues`, enable catalog commands
-and set `RUSTOK_PRODUCT_ATTACHED_VALUES_WRITE_GRPC_BEARER_TOKEN` on both processes.
-Use a credential distinct from the configured catalog and attached-value read
-credentials. Retrying a command uses the original key and payload. See the
-[caller contract](ports/README.md#deployment-configuration).
+`UpdateAttachedValues` and `DeleteAttachedValues` require transaction-bound
+Modules admission. Embedded Product locks the active tenant, composition and
+Modules lifecycle cursor before the Product row and checks both Flex and Product
+in that transaction. Successful retries on a configured owner replay the receipt
+without a new write. The standalone daemon currently has no commit-time Modules
+authority: authenticated mutations return `product.attached_values_policy_unavailable`
+before receipt admission. A write credential or schema projection is not a
+lifecycle authority. Attached reads and other catalog commands are unchanged.
+See the [caller contract](ports/README.md#deployment-configuration).
 
 ### Schema preflight
 

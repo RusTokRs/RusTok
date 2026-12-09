@@ -1,19 +1,13 @@
 use rustok_iggy::{
     IggyTransport,
-    postgres_journal::{JournalRetirement, PostgresEventJournal, PostgresJournalTransport},
+    postgres_journal::{JournalRetirement, PostgresJournalTransport},
 };
-use rustok_outbox::IggyCutover;
-use sea_orm::{
-    ConnectionTrait, DbBackend, EntityTrait, Set, TransactionTrait, sea_query::OnConflict,
-};
+use rustok_events_module::{ProfileChange, desired_profile};
 use uuid::Uuid;
 
 use crate::common::settings::EventDeliveryProfile;
-use crate::models::_entities::event_delivery_settings::{self, Entity};
-use crate::services::event_transport_factory::{iggy_journal_is_bound, outbox_relay_config};
+use crate::services::event_transport_factory::outbox_relay_config;
 use crate::services::server_runtime_context::ServerRuntimeContext;
-
-const SINGLETON_ID: i32 = 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EventDeliveryConfiguration {
@@ -23,55 +17,7 @@ pub struct EventDeliveryConfiguration {
     pub iggy_journal_ready: bool,
 }
 
-#[derive(Debug)]
-pub enum EventDeliverySettingsError {
-    InvalidProfile(String),
-    IggyNotConfigured(String),
-    JournalUnavailable,
-    OutboxDrainRequired,
-    ReverseCutoverRequired,
-    Database(sea_orm::DbErr),
-}
-
-impl std::fmt::Display for EventDeliverySettingsError {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::InvalidProfile(value) => write!(
-                formatter,
-                "invalid event delivery profile `{value}`; select outbox or iggy"
-            ),
-            Self::IggyNotConfigured(reason) => write!(
-                formatter,
-                "Configure the Iggy connector before selecting this profile: {reason}"
-            ),
-            Self::JournalUnavailable => write!(
-                formatter,
-                "Configure the PostgreSQL journal and initialize its checkpoint before selecting Iggy"
-            ),
-            Self::OutboxDrainRequired => {
-                write!(
-                    formatter,
-                    "Finish processing pending Outbox deliveries before selecting Iggy"
-                )
-            }
-            Self::ReverseCutoverRequired => {
-                write!(
-                    formatter,
-                    "Returning from Iggy to Outbox requires a reverse cutover"
-                )
-            }
-            Self::Database(error) => {
-                write!(formatter, "event delivery settings database error: {error}")
-            }
-        }
-    }
-}
-
-impl From<sea_orm::DbErr> for EventDeliverySettingsError {
-    fn from(value: sea_orm::DbErr) -> Self {
-        Self::Database(value)
-    }
-}
+pub use rustok_events_module::EventDeliverySettingsError;
 
 pub struct EventDeliverySettingsService;
 
@@ -101,17 +47,7 @@ impl EventDeliverySettingsService {
     pub async fn desired_profile(
         ctx: &ServerRuntimeContext,
     ) -> Result<EventDeliveryProfile, EventDeliverySettingsError> {
-        Self::desired_profile_on(ctx, ctx.db()).await
-    }
-
-    async fn desired_profile_on(
-        ctx: &ServerRuntimeContext,
-        db: &impl ConnectionTrait,
-    ) -> Result<EventDeliveryProfile, EventDeliverySettingsError> {
-        match Entity::find_by_id(SINGLETON_ID).one(db).await? {
-            Some(row) => parse_persisted_profile(&row.profile),
-            None => Ok(ctx.settings().events.delivery_profile),
-        }
+        desired_profile(ctx.db(), ctx.settings().events.delivery_profile).await
     }
 
     pub async fn save_profile(
@@ -119,120 +55,31 @@ impl EventDeliverySettingsService {
         profile: EventDeliveryProfile,
         actor_id: Uuid,
     ) -> Result<(), EventDeliverySettingsError> {
-        if profile == EventDeliveryProfile::OutboxIggy {
-            return Err(EventDeliverySettingsError::InvalidProfile(
-                profile.as_str().to_owned(),
-            ));
-        }
-        let active_profile = Self::active_profile(ctx);
-        if profile == EventDeliveryProfile::Iggy {
-            verify_iggy_journal(ctx).await.map_err(|error| {
-                tracing::warn!(%error, "Iggy profile requires an initialized PostgreSQL checkpoint");
-                EventDeliverySettingsError::JournalUnavailable
-            })?;
-        }
-        if profile.requires_iggy()
-            && let Some(reason) =
-                crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::readiness_error(ctx)
-                    .await
-        {
-            return Err(EventDeliverySettingsError::IggyNotConfigured(reason));
-        }
-        if profile == EventDeliveryProfile::Iggy && active_profile != EventDeliveryProfile::Iggy {
-            crate::services::event_transport_factory::verify_outbox_drain_for_iggy(ctx.db())
-                .await
-                .map_err(|error| {
-                    tracing::warn!(%error, "Outbox drain check refused Iggy activation");
-                    EventDeliverySettingsError::OutboxDrainRequired
+        rustok_events_module::save_profile(
+            ctx.db(),
+            ProfileChange {
+                default_profile: ctx.settings().events.delivery_profile,
+                active_profile: Self::active_profile(ctx),
+                profile,
+                actor_id,
+            },
+            &outbox_relay_config(ctx.settings()),
+            async {
+                verify_iggy_journal(ctx).await.map_err(|error| {
+                    tracing::warn!(%error, "Iggy profile requires an initialized PostgreSQL checkpoint");
+                    EventDeliverySettingsError::JournalUnavailable
                 })?;
-        }
-
-        let retirement = if profile == EventDeliveryProfile::Outbox
-            && iggy_journal_is_bound(ctx.db())
-                .await
-                .map_err(reverse_error)?
-        {
-            Some(prepare_outbox_return(ctx).await.map_err(reverse_error)?)
-        } else {
-            None
-        };
-
-        let txn = ctx.db().begin().await?;
-        if retirement.is_some() {
-            // The relay policy acquires its fence at READ COMMITTED before
-            // examining other rows in this transaction.
-            outbox_relay_config(ctx.settings())
-                .verify_execution_admission_in_tx(&txn)
-                .await
-                .map_err(reverse_error)?;
-        }
-        if txn.get_database_backend() == DbBackend::Postgres {
-            txn.execute_unprepared("SELECT pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('rustok.events.profile', 0))").await?;
-        }
-        let retired = PostgresEventJournal::is_retired(&txn)
-            .await
-            .map_err(reverse_error)?;
-        if profile == EventDeliveryProfile::Iggy && retired {
-            return Err(EventDeliverySettingsError::JournalUnavailable);
-        }
-        if let Some((transport, proof)) = retirement {
-            if retired {
-                // A parallel return committed the same transition.
-                if Self::desired_profile_on(ctx, &txn).await? == EventDeliveryProfile::Outbox {
-                    txn.commit().await?;
-                    return Ok(());
+                if let Some(reason) =
+                    crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::readiness_error(ctx)
+                        .await
+                {
+                    return Err(EventDeliverySettingsError::IggyNotConfigured(reason));
                 }
-                return Err(EventDeliverySettingsError::ReverseCutoverRequired);
-            }
-            IggyCutover::verify_standalone_drain_in_tx(&txn)
-                .await
-                .map_err(reverse_error)?;
-            IggyCutover::verify_local_resume(&txn)
-                .await
-                .map_err(reverse_error)?;
-            transport
-                .retire_in_transaction(&txn, proof, actor_id)
-                .await
-                .map_err(reverse_error)?;
-        } else if profile == EventDeliveryProfile::Outbox
-            && !retired
-            && (active_profile == EventDeliveryProfile::Iggy
-                || Self::desired_profile_on(ctx, &txn).await? == EventDeliveryProfile::Iggy
-                || iggy_journal_is_bound(&txn).await.map_err(reverse_error)?)
-        {
-            return Err(EventDeliverySettingsError::ReverseCutoverRequired);
-        }
-
-        let now: chrono::DateTime<chrono::FixedOffset> = chrono::Utc::now().into();
-        Entity::insert(event_delivery_settings::ActiveModel {
-            id: Set(SINGLETON_ID),
-            profile: Set(profile.as_str().to_string()),
-            updated_by: Set(Some(actor_id)),
-            created_at: Set(now),
-            updated_at: Set(now),
-        })
-        .on_conflict(
-            OnConflict::column(event_delivery_settings::Column::Id)
-                .update_columns([
-                    event_delivery_settings::Column::Profile,
-                    event_delivery_settings::Column::UpdatedBy,
-                    event_delivery_settings::Column::UpdatedAt,
-                ])
-                .to_owned(),
+                Ok(())
+            },
+            async { prepare_outbox_return(ctx).await.map_err(reverse_error) },
         )
-        .exec_without_returning(&txn)
-        .await?;
-        let saved = Entity::find_by_id(SINGLETON_ID).one(&txn).await?;
-        if !saved
-            .is_some_and(|row| row.profile == profile.as_str() && row.updated_by == Some(actor_id))
-        {
-            return Err(sea_orm::DbErr::Custom(
-                "Events delivery profile write did not persist the requested state".into(),
-            )
-            .into());
-        }
-        txn.commit().await?;
-        Ok(())
+        .await
     }
 }
 
@@ -244,8 +91,6 @@ fn reverse_error(error: impl std::fmt::Display) -> EventDeliverySettingsError {
 async fn prepare_outbox_return(
     ctx: &ServerRuntimeContext,
 ) -> crate::error::Result<(PostgresJournalTransport, JournalRetirement)> {
-    // A fresh Iggy installation must provision Outbox before attempting a return.
-    IggyCutover::verify_standalone_drain(ctx.db()).await?;
     let settings = ctx.settings().events.iggy_journal.as_ref().ok_or_else(|| {
         crate::error::Error::BadRequest("Iggy journal settings are missing".into())
     })?;
@@ -254,8 +99,6 @@ async fn prepare_outbox_return(
         .ok_or_else(|| {
             crate::error::Error::BadRequest("Run the reverse cutover on an active Iggy host".into())
         })?;
-    let transport =
-        PostgresJournalTransport::new(ctx.db_clone(), PostgresEventJournal::new(&settings.slot)?)?;
     let mut groups = settings.required_consumer_groups.clone();
     #[cfg(feature = "mod-product")]
     {
@@ -284,40 +127,14 @@ async fn prepare_outbox_return(
             .or_default()
             .push(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.into());
     }
-    for topic_groups in groups.values_mut() {
-        topic_groups.sort_unstable();
-        topic_groups.dedup();
-    }
-    let proof = transport
-        .prepare_retirement(&settings.publication, &broker, &groups)
-        .await?;
-    Ok((transport, proof))
+    Ok(rustok_events_module::prepare_iggy_retirement(ctx.db(), settings, &broker, groups).await?)
 }
 
 async fn verify_iggy_journal(ctx: &ServerRuntimeContext) -> crate::error::Result<()> {
     let journal = ctx.settings().events.iggy_journal.as_ref().ok_or_else(|| {
         crate::error::Error::BadRequest("PostgreSQL event journal configuration is missing".into())
     })?;
-    if ctx.db().get_database_backend() != sea_orm::DbBackend::Postgres {
-        return Err(crate::error::Error::BadRequest(
-            "The Iggy event journal requires PostgreSQL".into(),
-        ));
-    }
-    crate::services::event_transport_factory::iggy_journal_replication(journal)?;
-    rustok_iggy::postgres_journal::PostgresEventJournal::new(&journal.slot)?
-        .verify_initialized_checkpoint(ctx.db(), &journal.publication)
-        .await?;
-    Ok(())
-}
-
-fn parse_persisted_profile(
-    value: &str,
-) -> Result<EventDeliveryProfile, EventDeliverySettingsError> {
-    if value == EventDeliveryProfile::OutboxIggy.as_str() {
-        return Ok(EventDeliveryProfile::OutboxIggy);
-    }
-    EventDeliveryProfile::parse(value)
-        .ok_or_else(|| EventDeliverySettingsError::InvalidProfile(value.to_string()))
+    Ok(rustok_events_module::verify_iggy_journal(ctx.db(), journal).await?)
 }
 
 #[cfg(test)]
@@ -343,9 +160,13 @@ pub(crate) async fn event_delivery_settings_test_db() -> sea_orm::DatabaseConnec
 mod tests {
     use super::*;
     use crate::common::settings::RustokSettings;
+    use crate::models::_entities::event_delivery_settings::Entity;
+    use sea_orm::EntityTrait;
     use crate::services::event_transport_factory::EventRuntime;
     use rustok_core::events::MemoryTransport;
     use std::sync::Arc;
+
+    const SINGLETON_ID: i32 = 1;
 
     #[tokio::test]
     async fn singleton_profile_saves_preserve_creation_and_replace_actor() {
@@ -395,7 +216,7 @@ mod tests {
     #[test]
     fn legacy_profile_is_only_recognized_from_persisted_state() {
         assert_eq!(
-            parse_persisted_profile("outbox_iggy").unwrap(),
+            EventDeliveryProfile::parse_persisted("outbox_iggy").unwrap(),
             EventDeliveryProfile::OutboxIggy,
         );
         assert_eq!(EventDeliveryProfile::parse("outbox_iggy"), None);

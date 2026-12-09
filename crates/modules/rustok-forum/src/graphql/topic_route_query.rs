@@ -3,6 +3,7 @@ use rustok_api::graphql::require_module_enabled;
 use rustok_api::{AuthContext, RequestContext, TenantContext};
 use rustok_channel::ChannelService;
 use rustok_core::SecurityContext;
+use crate::topic_read_transport::validate_forum_read_context;
 use rustok_core::events::TransactionalEventBus;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
@@ -102,6 +103,11 @@ async fn resolve_authorized_public_route(
     let db = ctx.data::<DatabaseConnection>()?;
     let tenant = ctx.data::<TenantContext>()?;
     let tenant_id = super::resolve_tenant_scope(tenant, requested_tenant_id)?;
+    validate_forum_read_context(
+        tenant_id,
+        ctx.data_opt::<AuthContext>(),
+        ctx.data_opt::<RequestContext>(),
+    )?;
     if ctx.data_opt::<AuthContext>().is_none()
         && !super::forum_graphql_runtime(ctx)
             .anonymous_reading_allowed(tenant_id)
@@ -109,12 +115,8 @@ async fn resolve_authorized_public_route(
     {
         return Ok(None);
     }
-    let channel_enabled = forum_channel_enabled(ctx).await?;
-    if !channel_enabled {
-        return Err(
-            async_graphql::Error::new("Forum module is not enabled for this channel")
-                .extend_with(|_, extension| extension.set("code", "FORBIDDEN")),
-        );
+    if !forum_channel_enabled(ctx).await? {
+        return Ok(None);
     }
 
     let resolution = match ForumTopicRouteService::new(db.clone())

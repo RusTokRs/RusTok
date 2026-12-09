@@ -15,6 +15,9 @@ pub mod agent;
 mod agent_safety;
 #[cfg(feature = "server")]
 pub mod direct;
+#[cfg(feature = "blog-draft-access")]
+pub use ports::blog_draft;
+pub use ports::{generated_image_sink, order_status_reader, product_catalog};
 pub mod engine;
 #[cfg(feature = "server")]
 pub mod entities;
@@ -31,12 +34,12 @@ pub mod migrations;
 pub mod model;
 pub mod policy;
 pub mod ports;
+#[cfg(all(test, feature = "server"))]
+mod product_catalog_test_support;
 pub mod rag;
 pub mod router;
 #[cfg(feature = "server")]
 mod runtime_extensions;
-#[cfg(feature = "mod-blog")]
-mod rustok_blog;
 #[cfg(feature = "server")]
 pub mod scheduler;
 #[cfg(feature = "server")]
@@ -60,11 +63,9 @@ pub use agent::{
     AgentCatalog, AgentDescriptor, AgentKind, AgentPrincipal, AgentStageStatus,
     AgentWorkflowDescriptor, AgentWorkflowStage, AgentWorkflowStatus,
 };
-#[cfg(feature = "mod-blog")]
-pub use direct::BlogDraftHandler;
 #[cfg(feature = "server")]
 pub use direct::{
-    AlloyScriptAssistHandler, DirectExecutionRegistry, DirectExecutionRequest,
+    AlloyScriptAssistHandler, BlogDraftHandler, DirectExecutionRegistry, DirectExecutionRequest,
     DirectExecutionResult, DirectTaskHandler, MediaImageAssetHandler, ProductCopyHandler,
 };
 #[cfg(feature = "server")]
@@ -138,7 +139,6 @@ pub use service::{
     CreateAiTaskProfileInput, CreateAiToolProfileInput, PutAiStructuredBudgetPolicyInput,
     PutAiStructuredProviderPolicyInput, ResolveAiAgentWorkflowStageApprovalInput,
     ResumeAiApprovalInput, RunAiTaskJobInput, SendAiChatMessageInput, SharedAiEgressPolicy,
-    SharedAiOrderStatusPort, SharedAiProductCatalogCommandPort, SharedAiProductCatalogReadPort,
     SharedAiProviderTargetCatalog, SharedAiRagRetrievalPort, SharedAiSecretResolverRegistry,
     SharedAiStructuredResultKeyringConfig, StartAiChatSessionInput,
     UpdateAiAgentModelAssignmentInput, UpdateAiAgentPrincipalInput, UpdateAiProviderProfileInput,

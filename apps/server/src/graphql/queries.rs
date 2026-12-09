@@ -842,6 +842,8 @@ impl RootQuery {
             missing_dependencies: preview.impact.missing_dependencies,
             blocking_dependents: preview.impact.blocking_dependents,
             retained_dependencies: preview.impact.retained_dependencies,
+            added_connectors: preview.impact.added_connectors,
+            removed_connectors: preview.impact.removed_connectors,
             blocked_reason: preview.blocked_error.map(|error| {
                 map_platform_composition_error(PlatformCompositionError::from(error)).message
             }),
@@ -1077,6 +1079,39 @@ impl RootQuery {
             .map_err(|err| graphql_internal_error("Unable to load current user", err))?;
 
         Ok(user.as_ref().map(User::from))
+    }
+
+    /// Persisted role destinations for the user profile editor.
+    async fn user_role_choices(
+        &self,
+        ctx: &Context<'_>,
+    ) -> Result<Vec<super::types::UserRoleChoice>> {
+        use super::mutations::{
+            effective_request_locale, map_user_mutation_error, user_mutation_context,
+            user_mutation_runtime,
+        };
+
+        let auth = ctx
+            .data::<AuthContext>()
+            .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
+        let tenant = ctx.data::<TenantContext>()?;
+        let context =
+            user_mutation_context(ctx, auth, tenant, effective_request_locale(ctx, tenant))?;
+        user_mutation_runtime(ctx)?
+            .port()
+            .list_user_role_choices(&context)
+            .await
+            .map(|roles| {
+                roles
+                    .into_iter()
+                    .map(|role| super::types::UserRoleChoice {
+                        id: role.id,
+                        slug: role.slug,
+                        display_name: role.display_name,
+                    })
+                    .collect()
+            })
+            .map_err(map_user_mutation_error)
     }
 
     async fn user(&self, ctx: &Context<'_>, id: uuid::Uuid) -> Result<Option<User>> {

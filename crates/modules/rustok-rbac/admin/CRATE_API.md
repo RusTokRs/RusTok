@@ -20,7 +20,7 @@
 - FFA boundary separation: `core/` contains no UI framework types.
 - Native server functions consume host-provided `HostRuntimeContext`, including the same role writer and module-availability handles used by GraphQL.
 - Both native and GraphQL mutations invoke the exact same `rustok-rbac::graphql::RbacMutation` owner resolvers; the UI adapters contain no direct SQL or parallel role-write policy.
-- Role catalog and permission metadata are resolved strictly from tenant-persisted RBAC state via `rustok-rbac`, `ModuleRegistry`, and effective module policy without hardcoded defaults or shadow storage.
+- Role and permission metadata use the RBAC owner reads and the same tenant policy provider as GraphQL. An unavailable policy rejects bootstrap rather than returning misleading permission states.
 - Permission editor input is normalized in the framework-agnostic core; permission ownership, availability, actor-ceiling and dormant-grant checks remain owner-enforced.
 
 ### Events / Outbox Side Effects
@@ -28,7 +28,8 @@
 
 ### Errors / Failure Codes
 - Native/GraphQL transport errors are preserved through `UiTransportError`; owner errors are surfaced through the role editor's error signal.
-- Both transports forward the editor's original grant snapshot with a changed grant set. A conflict keeps the editor open for manual reconciliation.
-- Editing requires the selected role UUID and slug; either transport checks the update receipt.
-- Deletion sends the confirmed role UUID and slug through either transport and requires a matching owner receipt.
+- Both transports forward the editor's original metadata snapshot with changed names or descriptions, and original grant snapshot with a changed grant set. A conflict keeps the editor open for manual reconciliation.
+- Both transports preserve the full routed content locale so saved role names match the role directory.
+- Editing requires the selected role UUID and slug; either transport checks the update receipt. Both Leptos transports omit unchanged metadata. A removed description is explicit null and leaving a form unchanged sends no mutation.
+- Deletion sends the confirmed UUID, slug, grant snapshot and metadata snapshot through either transport and requires a matching owner receipt.
 - Mutations are at-most-once and never retry through the other adapter after an uncertain result.
