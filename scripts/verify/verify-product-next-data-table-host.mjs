@@ -62,12 +62,12 @@ export const PAGINATED_TABLES = [
     debounceMs: undefined,
   },
   {
-    file: "apps/next-admin/src/features/users/components/users-table/users-table.tsx",
+    file: "apps/next-admin/packages/auth/src/users/components/users-table/users-table.tsx",
     pageSize: 12,
     debounceMs: undefined,
   },
   {
-    file: "apps/next-admin/src/widgets/oauth-apps-table/oauth-apps-table.tsx",
+    file: "apps/next-admin/packages/auth/src/oauth-apps/table/oauth-apps-table.tsx",
     pageSize: 10,
     debounceMs: 300,
   },
@@ -81,6 +81,14 @@ export const PAGINATED_TABLES = [
     pageSize: 10,
     debounceMs: 300,
   },
+  ...[
+    "apps/next-admin/packages/blog/src/pages/categories-page.tsx",
+    "apps/next-admin/packages/commerce/src/components/fulfillments-table/fulfillments-table.tsx",
+    "apps/next-admin/packages/commerce/src/components/payments-table/payments-table.tsx",
+    "apps/next-admin/packages/commerce/src/components/refunds-table/refunds-table.tsx",
+    "apps/next-admin/packages/digital-key/src/inventory.tsx",
+    "apps/next-admin/packages/digital-key/src/orders.tsx",
+  ].map((file) => ({ file })),
 ];
 
 /** Tables that render through the static host instead of the stateful pair. */
@@ -89,6 +97,10 @@ export const STATIC_TABLES = [
   "apps/next-admin/packages/rustok-product/src/components/attributes/attributes-table.tsx",
   "apps/next-admin/packages/product-bundles/src/components/bundles/bundles-table.tsx",
   "apps/next-admin/packages/rbac/src/components/permissions-table.tsx",
+  "apps/next-admin/packages/brand/src/components/brands/brands-table.tsx",
+  "apps/next-admin/packages/commerce/src/components/order-detail/order-detail-view.tsx",
+  "apps/next-admin/packages/rustok-product/src/components/attributes/schema-authoring-card.tsx",
+  "apps/next-admin/src/features/modules/components/modules-list.tsx",
 ];
 
 /** Server-paginated surfaces that use the shared bar instead of hand-rolled buttons. */
@@ -106,6 +118,10 @@ export const PAGINATION_BAR_CONSUMERS = [
  * or extend this list deliberately.
  */
 export const RAW_TABLE_RATCHET = [
+  "apps/next-admin/packages/forms/src/pages/forms-page.tsx",
+  "apps/next-admin/packages/media/src/pages/media-page.tsx",
+  "apps/next-admin/packages/pages/src/pages/pages-page.tsx",
+  "apps/next-admin/src/app/dashboard/billing/page.tsx",
   "apps/next-admin/packages/commerce/src/components/CartPromotionsTemplate.tsx",
   "apps/next-admin/packages/commerce/src/components/OrderChangesTemplate.tsx",
   "apps/next-admin/packages/commerce/src/components/ShippingProfilesTemplate.tsx",
@@ -117,6 +133,7 @@ export const RAW_TABLE_RATCHET = [
   "apps/next-admin/packages/translation/src/index.tsx",
 ];
 
+const RAW_TABLE_TAG = /<(?:table|Table)(?=[\s>/])/;
 const NEXT_SOURCE_ROOT = "apps/next-admin";
 const CRATE_ROOT = "crates";
 
@@ -182,9 +199,9 @@ export function evaluateHostRules({ files, manifests }) {
   }
   const shell = source(SHELL) ?? "";
   for (const marker of [
-    "Math.max(1, Math.ceil(",
-    "shallow: false",
-    "parseAsInteger.withDefault(defaultPageSize)",
+    "calculatePageCount(",
+    "shallow: clientPagination",
+    "parseAsPositiveSafeInteger.withDefault(defaultPageSize)",
   ]) {
     if (!shell.includes(marker)) failures.push(`${SHELL}: missing ${marker}`);
   }
@@ -259,7 +276,7 @@ export function evaluateHostRules({ files, manifests }) {
     if (!content.includes("DataTableStatic")) {
       failures.push(`${file}: must render through DataTableStatic`);
     }
-    if (/<Table(?=[\s>\n])/.test(content)) {
+    if (RAW_TABLE_TAG.test(content)) {
       failures.push(`${file}: still builds its own <Table> markup`);
     }
   }
@@ -290,7 +307,7 @@ export function evaluateHostRules({ files, manifests }) {
   }
 
   // 5. Raw table markup is a ratchet: convert or extend the list on purpose.
-  const rawTableFiles = filesMatching(/<Table(?=[\s>\n])/)
+  const rawTableFiles = filesMatching(RAW_TABLE_TAG)
     .filter((relative) => !isHostPrimitive(relative))
     .sort();
   const ratchet = [...RAW_TABLE_RATCHET].sort();
@@ -298,7 +315,7 @@ export function evaluateHostRules({ files, manifests }) {
   const staleEntries = ratchet.filter((relative) => !rawTableFiles.includes(relative));
   if (newOffenders.length > 0) {
     failures.push(
-      `new files build raw <Table> markup instead of the host: ${newOffenders.join(", ")}`,
+      `new files build raw table markup instead of the host: ${newOffenders.join(", ")}`,
     );
   }
   if (staleEntries.length > 0) {

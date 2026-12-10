@@ -72,12 +72,8 @@ export const columns: ColumnDef<StockFeatures, AdminFulfillment, any>[] = [
       );
     },
     meta: {
-      label: 'Fulfillment ID',
-      placeholder: 'Filter by ID...',
-      variant: 'text',
-      icon: Text
-    },
-    enableColumnFilter: true
+      label: 'Fulfillment ID'
+    }
   },
   {
     id: 'orderId',
@@ -165,7 +161,7 @@ export const columns: ColumnDef<StockFeatures, AdminFulfillment, any>[] = [
     enableColumnFilter: true,
     meta: {
       label: 'Status',
-      variant: 'multiSelect',
+      variant: 'select',
       options: FULFILLMENT_STATUS_OPTIONS
     }
   },

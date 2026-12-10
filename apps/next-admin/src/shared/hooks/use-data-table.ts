@@ -12,6 +12,11 @@ import {
   type TableOptions,
   type TableState,
   type Updater,
+  createFilteredRowModel,
+  createPaginatedRowModel,
+  createSortedRowModel,
+  filterFns,
+  sortFns,
   stockFeatures,
   useTable
 } from '@tanstack/react-table';
@@ -26,6 +31,7 @@ import {
 import * as React from 'react';
 
 import { useDebouncedCallback } from '@/shared/hooks/use-debounced-callback';
+import { calculatePageCount } from '@rustok/ui-grid';
 import {
   getSortingStateParser,
   parseAsPositiveSafeInteger
@@ -66,9 +72,7 @@ function mergeTableStateIntoRouteQuery(
     if (value === null) {
       delete query[key];
     } else {
-      query[key] = Array.isArray(value)
-        ? value.join(ARRAY_SEPARATOR)
-        : value;
+      query[key] = Array.isArray(value) ? value.join(ARRAY_SEPARATOR) : value;
     }
   }
 
@@ -280,15 +284,9 @@ export function useDataTable<TData extends RowData = any>(
       pendingLocalRouteSignatures.current = [];
       pendingLocalColumnFilterSignature.current = null;
     };
-    window.addEventListener(
-      'popstate',
-      invalidatePendingFilterNavigation
-    );
+    window.addEventListener('popstate', invalidatePendingFilterNavigation);
     return () =>
-      window.removeEventListener(
-        'popstate',
-        invalidatePendingFilterNavigation
-      );
+      window.removeEventListener('popstate', invalidatePendingFilterNavigation);
   }, []);
 
   const initialColumnFilters: ColumnFiltersState = React.useMemo(() => {
@@ -410,7 +408,10 @@ export function useDataTable<TData extends RowData = any>(
         // whose debounce has not yet reached the router.
         // This navigation supersedes every older local write. Keep only
         // newer signatures that are still expected to reach the router.
-        pendingLocalRouteSignatures.current.splice(0, matchedLocalNavigation + 1);
+        pendingLocalRouteSignatures.current.splice(
+          0,
+          matchedLocalNavigation + 1
+        );
         if (
           pendingLocalColumnFilterSignature.current ===
           columnFiltersSignature(initialColumnFilters)
@@ -437,7 +438,8 @@ export function useDataTable<TData extends RowData = any>(
             ? updaterOrValue(prev)
             : updaterOrValue;
 
-        pendingLocalColumnFilterSignature.current = columnFiltersSignature(next);
+        pendingLocalColumnFilterSignature.current =
+          columnFiltersSignature(next);
 
         const filterUpdates = next.reduce<
           Record<string, string | string[] | null>
@@ -459,19 +461,49 @@ export function useDataTable<TData extends RowData = any>(
           }
         }
 
-        debouncedSetFilterValues(filterUpdates, filterNavigationVersion.current);
+        debouncedSetFilterValues(
+          filterUpdates,
+          filterNavigationVersion.current
+        );
         return next;
       });
     },
     [debouncedSetFilterValues, filterableColumns, enableAdvancedFilter]
   );
 
+  const clientFeatures = React.useMemo(
+    () => ({
+      ...stockFeatures,
+      filterFns,
+      sortFns,
+      filteredRowModel: createFilteredRowModel<StockFeatures, TData>(),
+      sortedRowModel: createSortedRowModel<StockFeatures, TData>(),
+      paginatedRowModel: createPaginatedRowModel<StockFeatures, TData>()
+    }),
+    []
+  );
+  const resolvedColumns = React.useMemo(
+    (): ColumnDef<StockFeatures, TData, any>[] =>
+      clientPagination
+        ? columns.map((column) =>
+            column.meta?.options && !column.filterFn
+              ? {
+                  ...column,
+                  filterFn: (row, id, values: string[]) =>
+                    values.includes(String(row.getValue(id)))
+                }
+              : column
+          )
+        : columns,
+    [clientPagination, columns]
+  );
+
   const table = useTable({
     ...tableProps,
-    features: stockFeatures,
-    columns,
+    features: clientPagination ? clientFeatures : stockFeatures,
+    columns: resolvedColumns,
     initialState,
-    pageCount,
+    pageCount: clientPagination ? undefined : pageCount,
     state: {
       pagination,
       sorting,
@@ -489,10 +521,26 @@ export function useDataTable<TData extends RowData = any>(
     onSortingChange,
     onColumnFiltersChange,
     onColumnVisibilityChange: setColumnVisibility,
+    // Route filter writes reset the page when they commit. An eager reset from
+    // a local row model can otherwise cancel the filter debounce.
+    autoResetPageIndex: false,
     manualPagination: !clientPagination,
-    manualSorting: true,
-    manualFiltering: true
+    manualSorting: !clientPagination,
+    manualFiltering: !clientPagination
   });
+
+  const clientPageCount = clientPagination
+    ? calculatePageCount(table.getRowCount(), perPage)
+    : undefined;
+  React.useEffect(() => {
+    if (
+      clientPageCount !== undefined &&
+      page > clientPageCount &&
+      pendingLocalColumnFilterSignature.current === null
+    ) {
+      void setPage(clientPageCount);
+    }
+  }, [clientPageCount, page, setPage]);
 
   return { table, shallow, debounceMs, throttleMs };
 }

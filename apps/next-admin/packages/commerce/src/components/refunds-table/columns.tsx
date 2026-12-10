@@ -68,12 +68,8 @@ export const columns: ColumnDef<StockFeatures, AdminRefund, any>[] = [
       );
     },
     meta: {
-      label: 'Refund ID',
-      placeholder: 'Filter by ID...',
-      variant: 'text',
-      icon: Text
-    },
-    enableColumnFilter: true
+      label: 'Refund ID'
+    }
   },
   {
     id: 'status',
@@ -126,7 +122,7 @@ export const columns: ColumnDef<StockFeatures, AdminRefund, any>[] = [
     enableColumnFilter: true,
     meta: {
       label: 'Status',
-      variant: 'multiSelect',
+      variant: 'select',
       options: REFUND_STATUS_OPTIONS
     }
   },
@@ -154,9 +150,7 @@ export const columns: ColumnDef<StockFeatures, AdminRefund, any>[] = [
     cell: ({ getValue }) => {
       const val = getValue() as string | null;
       return (
-        <span className='text-muted-foreground text-xs'>
-          {val ?? '—'}
-        </span>
+        <span className='text-muted-foreground text-xs'>{val ?? '—'}</span>
       );
     }
   },

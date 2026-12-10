@@ -147,7 +147,7 @@ export const columns: ColumnDef<StockFeatures, User, any>[] = [
     enableColumnFilter: true,
     meta: {
       label: 'Role',
-      variant: 'multiSelect',
+      variant: 'select',
       options: ROLE_OPTIONS
     }
   },
@@ -175,7 +175,7 @@ export const columns: ColumnDef<StockFeatures, User, any>[] = [
     enableColumnFilter: true,
     meta: {
       label: 'Status',
-      variant: 'multiSelect',
+      variant: 'select',
       options: STATUS_OPTIONS
     }
   },

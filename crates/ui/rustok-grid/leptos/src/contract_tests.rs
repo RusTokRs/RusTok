@@ -84,6 +84,7 @@ fn cursor_grid_renders_the_complete_server_page_without_a_total() {
         assert!(html.contains("Next"));
         assert!(!html.contains("Total items"));
         assert!(!html.contains("Rows per page"));
+        assert!(!html.contains("Sort by ID"));
     });
     owner.cleanup();
 }

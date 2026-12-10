@@ -30,6 +30,8 @@ export function OAuthAppsTable({
 
   return (
     <DataTableShell
+      clientPagination
+      getRowId={(app) => app.id}
       data={apps}
       columns={columns}
       defaultPageSize={10}

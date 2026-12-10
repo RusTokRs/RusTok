@@ -121,11 +121,13 @@ test("a static table that goes back to its own markup is rejected", () => {
 
 test("the raw-markup ratchet rejects new copies and flags stale entries", () => {
   const offender = "apps/next-admin/src/features/example/legacy-table.tsx";
-  const added = failuresAfter((files) => {
-    files.set(offender, "export const Legacy = () => <Table><TableBody /></Table>;\n");
-  });
-  assert.ok(find(added, "new files build raw <Table> markup"));
-  assert.ok(find(added, offender));
+  for (const markup of ["<Table><TableBody /></Table>", "<table><tbody /></table>"]) {
+    const added = failuresAfter((files) => {
+      files.set(offender, `export const Legacy = () => ${markup};\n`);
+    });
+    assert.ok(find(added, "new files build raw table markup"));
+    assert.ok(find(added, offender));
+  }
 
   const stale = failuresAfter((files) => {
     files.delete(RAW_TABLE_RATCHET[0]);

@@ -38,7 +38,7 @@ use rustok_grid::{
 /// * `sort_cell` provided — the grid orders the client-side rows by the active
 ///   [`SortState`] before slicing, using the caller's
 ///   [`CellValue`] vocabulary and the core comparator;
-/// * `on_sort_change` or a server-side `on_page_change` — the caller re-queries,
+/// * `on_sort_change` — the caller applies the requested order,
 ///   and the grid only reports the state;
 /// * neither — headers render as plain labels.
 ///
@@ -180,10 +180,9 @@ where
     };
 
     // Sorting is advertised only when it can actually reorder rows: the grid
-    // sorts client-side, or the caller answered with `on_sort_change`, or a
-    // server-side caller owns the query anyway.
+    // sorts client-side, or the caller applies the order through `on_sort_change`.
     let sort_enabled =
-        Signal::derive(move || sort_cell.is_some() || on_sort_change.is_some() || !client_side);
+        Signal::derive(move || (client_side && sort_cell.is_some()) || on_sort_change.is_some());
 
     let visible_colspan = move || visible_column_count(&local_columns.get()).max(1);
 

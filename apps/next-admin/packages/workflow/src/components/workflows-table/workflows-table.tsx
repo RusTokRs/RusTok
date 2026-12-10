@@ -11,6 +11,8 @@ interface WorkflowsTableProps {
 export function WorkflowsTable({ data }: WorkflowsTableProps) {
   return (
     <DataTableShell
+      clientPagination
+      getRowId={(workflow) => workflow.id}
       data={data}
       columns={columns}
       defaultPageSize={10}

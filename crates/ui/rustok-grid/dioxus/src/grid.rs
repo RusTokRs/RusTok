@@ -192,6 +192,8 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
         .iter()
         .cloned()
         .map(|mut column| {
+            // Dioxus reports the chosen order to the owner, which supplies the ordered rows.
+            column.sortable &= on_sort_change.is_some();
             if let Some(visible) = overrides.get(column.id.as_str()) {
                 column.visible = *visible;
             }

@@ -12,7 +12,6 @@ import {
   Truck,
   XCircle,
   Package,
-  Text,
   CreditCard
 } from 'lucide-react';
 import Link from 'next/link';
@@ -79,12 +78,8 @@ export const columns: ColumnDef<StockFeatures, OrderListItem, any>[] = [
       );
     },
     meta: {
-      label: 'Order ID',
-      placeholder: 'Filter by ID...',
-      variant: 'text',
-      icon: Text
-    },
-    enableColumnFilter: true
+      label: 'Order ID'
+    }
   },
   {
     id: 'customerId',
@@ -102,11 +97,8 @@ export const columns: ColumnDef<StockFeatures, OrderListItem, any>[] = [
       );
     },
     meta: {
-      label: 'Customer ID',
-      placeholder: 'Filter customer...',
-      variant: 'text'
-    },
-    enableColumnFilter: true
+      label: 'Customer ID'
+    }
   },
   {
     id: 'status',
@@ -179,7 +171,7 @@ export const columns: ColumnDef<StockFeatures, OrderListItem, any>[] = [
     enableColumnFilter: true,
     meta: {
       label: 'Status',
-      variant: 'multiSelect',
+      variant: 'select',
       options: STATUS_OPTIONS
     }
   },

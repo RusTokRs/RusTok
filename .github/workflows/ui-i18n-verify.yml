@@ -42,7 +42,10 @@ on:
       - "apps/storefront/locales/**"
       - "apps/next-admin/messages/**"
       - "apps/next-admin/package.json"
-      - "apps/next-admin/packages/digital-key/src/**"
+      - "apps/next-admin/packages/**"
+      - "apps/next-admin/src/widgets/data-table/**"
+      - "apps/next-admin/src/shared/hooks/use-data-table.ts"
+      - "scripts/verify/verify-product-next-data-table-host*.mjs"
       - "apps/next-admin/src/i18n/**"
       - "apps/next-frontend/messages/**"
       - "apps/next-frontend/package.json"
@@ -98,7 +101,10 @@ on:
       - "apps/storefront/locales/**"
       - "apps/next-admin/messages/**"
       - "apps/next-admin/package.json"
-      - "apps/next-admin/packages/digital-key/src/**"
+      - "apps/next-admin/packages/**"
+      - "apps/next-admin/src/widgets/data-table/**"
+      - "apps/next-admin/src/shared/hooks/use-data-table.ts"
+      - "scripts/verify/verify-product-next-data-table-host*.mjs"
       - "apps/next-admin/src/i18n/**"
       - "apps/next-frontend/messages/**"
       - "apps/next-frontend/package.json"
@@ -200,6 +206,8 @@ jobs:
         # that differed in styling plus five prop-level divergences. Every one-sided
         # prop now needs a reason, and an exception that stopped being true fails.
         run: node scripts/verify/verify-ui-grid-adapter-parity.mjs
+      - name: Next admin table host
+        run: node --test scripts/verify/verify-product-next-data-table-host.test.mjs
       - name: Digital key admin grid adoption
         run: node scripts/verify/verify-ui-digital-key-grid.mjs
       - name: Design-token parity

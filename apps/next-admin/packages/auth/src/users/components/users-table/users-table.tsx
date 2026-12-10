@@ -13,6 +13,8 @@ export function UsersTable({ data, totalItems }: UsersTableProps) {
   return (
     <DataTableShell
       data={data}
+      getRowId={(user) => user.id}
+      enableSorting={false}
       columns={columns}
       totalItems={totalItems}
       defaultPageSize={12}

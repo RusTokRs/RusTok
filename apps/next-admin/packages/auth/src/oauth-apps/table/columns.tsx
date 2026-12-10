@@ -7,10 +7,12 @@ import { Button } from '@/shared/ui/shadcn/button';
 import { DataTableColumnHeader } from '@/widgets/data-table/data-table-column-header';
 import { OAuthApp, OAuthAppTypeBadge } from '../model';
 
-export const APP_TYPE_OPTIONS = [
-  { label: 'Public', value: 'PUBLIC' },
-  { label: 'Confidential', value: 'CONFIDENTIAL' },
-  { label: 'System', value: 'SYSTEM' }
+const APP_TYPE_OPTIONS: { label: string; value: OAuthApp['appType'] }[] = [
+  { label: 'Embedded', value: 'Embedded' },
+  { label: 'First Party', value: 'FirstParty' },
+  { label: 'Mobile', value: 'Mobile' },
+  { label: 'Service', value: 'Service' },
+  { label: 'Third Party', value: 'ThirdParty' }
 ];
 
 function formatDate(value?: string): string {
@@ -80,7 +82,8 @@ export function getOAuthAppsColumns({
       },
       enableColumnFilter: true,
       meta: {
-        label: 'App Name'
+        label: 'App Name',
+        variant: 'text'
       }
     },
     {

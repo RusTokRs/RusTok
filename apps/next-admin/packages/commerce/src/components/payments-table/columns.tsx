@@ -71,12 +71,8 @@ export const columns: ColumnDef<StockFeatures, AdminPaymentCollection, any>[] = 
       );
     },
     meta: {
-      label: 'Collection ID',
-      placeholder: 'Filter by ID...',
-      variant: 'text',
-      icon: Text
-    },
-    enableColumnFilter: true
+      label: 'Collection ID'
+    }
   },
   {
     id: 'status',
@@ -139,7 +135,7 @@ export const columns: ColumnDef<StockFeatures, AdminPaymentCollection, any>[] = 
     enableColumnFilter: true,
     meta: {
       label: 'Status',
-      variant: 'multiSelect',
+      variant: 'select',
       options: PAYMENT_STATUS_OPTIONS
     }
   },

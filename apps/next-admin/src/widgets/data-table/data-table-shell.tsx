@@ -31,6 +31,8 @@ export interface DataTableShellProps<TData extends RowData = any> {
   columns: ColumnDef<StockFeatures, TData, any>[];
   ariaLabel?: string;
   emptyMessage?: string;
+  /** Enable header sorting only when its order can be applied to the data. */
+  enableSorting?: boolean;
   /**
    * Server-reported row total when the table paginates on the server; defaults to the rows given,
    * so a client-paginated table needs no second source of truth.
@@ -65,6 +67,7 @@ export function DataTableShell<TData extends RowData = any>({
   columns,
   ariaLabel,
   emptyMessage,
+  enableSorting,
   totalItems,
   clientPagination = false,
   defaultPageSize = 20,
@@ -92,6 +95,7 @@ export function DataTableShell<TData extends RowData = any>({
   const { table } = useDataTable({
     data,
     columns,
+    enableSorting,
     getRowId,
     routeQuery,
     pageCount,

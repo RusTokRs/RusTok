@@ -346,6 +346,9 @@ after logout, or failure during local cookie cleanup.
   leaves the tenant's default size in effect until the operator selects a size.
   The shared table and pagination controls read their UI copy from the host
   Fluent catalogs. Modules provide their own column labels and filter values.
+  For an already loaded collection, `clientPagination` applies Grid filtering,
+  ordering and page slicing to that collection. Pass the row's stable owner ID
+  through `getRowId`.
 
 ## SEO operator readiness evidence
 

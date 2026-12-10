@@ -4046,6 +4046,18 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
 
 - **Fast detection:** run `node scripts/verify/verify-ui-digital-key-grid.mjs` for the Digital Keys admin surfaces.
 
+### P-NEXT-LOCAL-ROW-MODELS — Apply local grid operations through registered row models
+
+- **Category / logic dimensions:** UI state, calculation and order of operations.
+- **Observed failure:** Blog categories, App Connections and Workflow could advance the page counter while rendering the same rows. The Next table wrapper used stock TanStack features without the row-model factories. App Connections and Workflow also asked for server pagination on results that their queries supplied as collections.
+- **Canonical remediation:** pass `clientPagination` for a collection the caller has already loaded. The shared hook registers filtering, sorting and pagination row models. Apply column filters before counting and paging. The route write commits filter values with the first page so an eager row-model reset cannot cancel a pending filter update.
+
+  ```tsx
+  <DataTableShell data={rows} columns={columns} clientPagination getRowId={(row) => row.id} />
+  ```
+
+- **Fast detection:** compare every `DataTableShell` caller with its owner query. For a local collection, set a filter from the last page and confirm the page, count and first visible row all change. For an owner page, confirm the owner response supplies its filtered total, page and size.
+
 ### P-POSTGRES-BLOCK-DELIMITERS — Run procedural SQL fixtures against PostgreSQL
 
 - **Category / logic dimensions:** migration and fixture integrity, branch completeness.

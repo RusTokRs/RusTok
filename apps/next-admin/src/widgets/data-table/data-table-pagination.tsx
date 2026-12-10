@@ -74,7 +74,10 @@ export function DataTablePagination<TData extends RowData = any>({
           </Select>
         </div>
         <div className='flex items-center justify-center text-sm font-medium'>
-          {t('page-of', { page: pageIndex + 1, pages: table.getPageCount() })}
+          {t('page-of', {
+            page: pageIndex + 1,
+            pages: Math.max(1, table.getPageCount())
+          })}
         </div>
         <div className='flex items-center space-x-2'>
           <Button

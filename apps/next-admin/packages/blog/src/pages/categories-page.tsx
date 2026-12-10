@@ -182,7 +182,9 @@ export default function CategoriesPage({
               {t('categories.loading')}
             </div>
           ) : result.status === 'error' ? (
-            <p role='alert' className='p-4'>{result.message}</p>
+            <p role='alert' className='p-4'>
+              {result.message}
+            </p>
           ) : filteredCategories.length === 0 ? (
             <div className='flex h-48 flex-col items-center justify-center gap-2 text-center'>
               <Folder className='text-muted-foreground h-8 w-8' />
@@ -203,6 +205,7 @@ export default function CategoriesPage({
               data={filteredCategories}
               columns={columns}
               clientPagination
+              getRowId={(category) => category.id}
             />
           )}
         </CardContent>

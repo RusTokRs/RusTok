@@ -46,7 +46,8 @@ export const columns: ColumnDef<StockFeatures, WorkflowSummary, any>[] = [
     },
     enableColumnFilter: true,
     meta: {
-      label: 'Name'
+      label: 'Name',
+      variant: 'text'
     }
   },
   {

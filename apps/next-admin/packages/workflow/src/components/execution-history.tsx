@@ -125,6 +125,8 @@ export function ExecutionHistory({ executions }: ExecutionHistoryProps) {
 
   return (
     <DataTableShell
+      clientPagination
+      getRowId={(execution) => execution.id}
       data={executions}
       columns={executionColumns}
       defaultPageSize={10}
