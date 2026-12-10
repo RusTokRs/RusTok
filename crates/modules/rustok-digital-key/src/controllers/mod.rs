@@ -10,7 +10,7 @@ use axum::{
         DefaultBodyLimit, Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
     routing::{get, post},
 };
 use rustok_api::{
@@ -26,7 +26,7 @@ use uuid::Uuid;
 use crate::{
     dto::{
         DisclosedKey, ImportQuery, Invoice, InvoiceView, PoolReportQuery, PoolReportRow, Receipt,
-        ReceiptStatus, StockQuery, StockRow, label,
+        ReceiptStatus, StockQuery, StockRow, UnitsPage, UnitsQuery, label,
     },
     error::DigitalKeyError,
     integrations::StockPostingPortFactory,
@@ -100,6 +100,7 @@ fn router(state: HttpState) -> Router {
         .route("/api/digital-keys/invoices/{id}/approve", post(approve))
         .route("/api/digital-keys/invoices/{id}/disclose", post(disclose))
         .route("/api/digital-keys/stock", get(stock))
+        .route("/api/digital-keys/units", get(units))
         .route(
             "/api/digital-keys/accounting/{operation}/{id}",
             post(post_stock),
@@ -261,6 +262,32 @@ async fn stock(
         query.map_err(|_| error(DigitalKeyError::Invalid("invalid stock parameters")))?;
     Ok(Json(
         state.vault.stock(tenant.id, query).await.map_err(error)?,
+    ))
+}
+
+async fn units(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    query: Result<Query<UnitsQuery>, QueryRejection>,
+) -> HttpResult<([(HeaderName, HeaderValue); 1], Json<UnitsPage>)> {
+    state
+        .admit(
+            &tenant,
+            &auth,
+            principal,
+            Access::Operator(Permission::DIGITAL_KEYS_READ),
+            &headers,
+        )
+        .await?;
+    let Query(query) =
+        query.map_err(|_| error(DigitalKeyError::Invalid("invalid inventory filters")))?;
+    let page = state.vault.units(tenant.id, query).await.map_err(error)?;
+    Ok((
+        [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
+        Json(page),
     ))
 }
 

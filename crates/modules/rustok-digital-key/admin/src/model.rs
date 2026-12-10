@@ -40,3 +40,38 @@ pub struct FieldDefinition {
     pub kind: String,
     pub required: bool,
 }
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Unit {
+    pub id: String,
+    pub pool: String,
+    pub source: String,
+    pub location: String,
+    pub received_at: i64,
+    pub currency: String,
+    pub unit_cost: String,
+    pub issued_at: Option<i64>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct UnitsPage {
+    pub units: Vec<Unit>,
+    pub next_before_id: Option<String>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct UnitFilter {
+    pub pool: String,
+    pub batch_id: Option<String>,
+    pub cursors: Vec<String>,
+}
+
+#[derive(serde::Serialize)]
+pub struct ReceiptInput {
+    pub id: uuid::Uuid,
+    pub pool: String,
+    pub source: String,
+    pub location: String,
+    pub currency: String,
+    pub unit_cost: String,
+}

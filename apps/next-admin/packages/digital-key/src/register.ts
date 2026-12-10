@@ -5,12 +5,12 @@ registerAdminModule({
   name: 'Digital Keys',
   navItems: [
     {
-      title: 'Digital key accounting',
+      title: 'Digital keys',
       url: '/dashboard/digital-keys',
       i18nKey: 'digitalKeys',
       group: 'modulePlugins',
       icon: 'product',
-      access: { permission: 'accounting:read' }
+      access: { permission: 'digital_keys:read' }
     }
   ]
 });

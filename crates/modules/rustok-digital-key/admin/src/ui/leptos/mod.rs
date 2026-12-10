@@ -11,11 +11,27 @@ use crate::{
     transport::{self, Scope},
 };
 
+mod inventory;
+
 #[component]
 pub fn DigitalKeyAdmin() -> impl IntoView {
     let locale = use_context::<UiRouteContext>()
         .and_then(|route| route.locale)
         .unwrap_or_else(|| "en".into());
+    view! {
+        <div class="space-y-6 p-4 md:p-6">
+            <h1 class="text-2xl font-semibold">{t(&locale, "digital-keys-inventory", "Digital keys")}</h1>
+            <inventory::Inventory locale=locale.clone() />
+            <details class="rounded-lg border p-4">
+                <summary class="cursor-pointer font-medium">{t(&locale, "digital-keys-title", "Digital key accounting")}</summary>
+                <Accounting locale=locale />
+            </details>
+        </div>
+    }
+}
+
+#[component]
+fn Accounting(locale: String) -> impl IntoView {
     let locale = StoredValue::new(locale);
     let text = move |key, fallback| locale.with_value(|locale| t(locale, key, fallback));
 
@@ -231,8 +247,7 @@ pub fn DigitalKeyAdmin() -> impl IntoView {
     };
 
     view! {
-        <section class="space-y-6 p-4 md:p-6" aria-busy=move || busy.get()>
-            <h1 class="text-2xl font-semibold">{text("digital-keys-title", "Digital key accounting")}</h1>
+        <section class="space-y-6 pt-4" aria-busy=move || busy.get()>
             {move || feedback.get().map(|message| match message {
                 Ok(()) => view! { <p role="status">{text("digital-keys-saved", "Saved")}</p> }.into_any(),
                 Err(error) => view! { <p role="alert" class="text-destructive">{error}</p> }.into_any(),

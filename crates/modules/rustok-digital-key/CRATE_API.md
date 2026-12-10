@@ -27,6 +27,7 @@ All paths use the `/api/digital-keys` prefix and the resolved active tenant.
 | `POST /api/digital-keys/invoices/{id}/disclose` | Direct user | `digital_keys:resolve` |
 | `POST /api/digital-keys/imports` | Direct user | `digital_keys:update` |
 | `GET /api/digital-keys/stock` | Direct user | `digital_keys:read` |
+| `GET /api/digital-keys/units` | Direct user | `digital_keys:read` |
 | `POST /api/digital-keys/accounting/{operation}/{id}` | Direct operator | `digital_keys:execute` and `accounting:update` |
 | `POST /api/digital-keys/availability` | Bound OAuth service app | `digital_keys:read` |
 | `POST /api/digital-keys/pool-report` | Bound OAuth service app | `digital_keys:read` |
@@ -62,6 +63,10 @@ in the implementation plan.
 - List invoices with `offset` and inspect a receipt UUID for line and batch
   allocations. Stock requires `pool`, accepts `offset` and an optional UTC
   millisecond interval `[from_ms, until_ms)`. Lists return up to 100 rows.
+- List inventory units with optional exact `pool` and `batch_id` filters.
+  The response contains up to 100 unit IDs and their acquisition and issue
+  metadata. Pass `next_before_id` as `before_id` with the same filters for
+  the next page. `unit_cost` is an exact decimal string in the row currency.
 - Approve atomically assigns keys. Reject terminates an unapproved request.
   Disclose returns only assigned keys and commits an audit row before response.
 - Availability accepts `{}` to list all pools bound to the calling OAuth

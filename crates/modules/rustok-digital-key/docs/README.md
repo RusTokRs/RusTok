@@ -89,6 +89,25 @@ return the same assignments on retry.
 
 ## Receiving stock
 
+Open **Digital keys** in either admin client. Each row represents one unit and
+shows its internal ID, pool, status, supplier or document reference, location,
+receipt date and acquisition cost. Filter by the exact pool code or SKU.
+After a successful receipt the list opens that batch. Use **All keys** to
+return to the whole inventory.
+
+Choose **Add keys** to enter one key per line, or **Import file** to select a
+CSV, XLSX or XML file. Set the pool, source reference, receiving location,
+currency and unit cost once per batch. For Magento, use the product's
+`productkey_pool` value, or its exact SKU when that attribute is unset. The
+code also needs to be authorized for the store's OAuth app. The table uses
+internal unit IDs. Cleartext delivery requires a scoped invoice and an audit
+record.
+
+The inventory requires `digital_keys:read`. Receiving new stock also requires
+`digital_keys:update`.
+
+### Receiving through the API
+
 Use a direct operator access token through the Authorization header. Send
 raw file bytes. Record one receiving location, source reference, pool and
 unit cost per batch. A retry sends the same UUID and metadata.
@@ -148,8 +167,8 @@ existing journal UUID. A direct operator with `digital_keys:execute` and
 
 ## Accounting workspace
 
-Enable Digital Keys, Accounting and Flex for the tenant. Open **Digital key
-accounting** in the admin menu. The workspace lists posted Digital Keys
+Enable Digital Keys, Accounting and Flex for the tenant. Expand **Digital key
+accounting** below the inventory table. The workspace lists posted Digital Keys
 movements, supports exact journal-number search and opens the selected
 document's Flex fields.
 

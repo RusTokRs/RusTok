@@ -762,36 +762,90 @@ export type AppMessageKey =
   | 'data.table.view'
   | 'digital-keys-add'
   | 'digital.keys.add'
+  | 'digital-keys-addKeys'
+  | 'digital.keys.addKeys'
+  | 'digital-keys-allKeys'
+  | 'digital.keys.allKeys'
+  | 'digital-keys-available'
+  | 'digital.keys.available'
   | 'digital-keys-boolean'
   | 'digital.keys.boolean'
+  | 'digital-keys-cancelImport'
+  | 'digital.keys.cancelImport'
+  | 'digital-keys-conflict'
+  | 'digital.keys.conflict'
+  | 'digital-keys-currency'
+  | 'digital.keys.currency'
+  | 'digital-keys-denied'
+  | 'digital.keys.denied'
   | 'digital-keys-empty'
   | 'digital.keys.empty'
   | 'digital-keys-error'
   | 'digital.keys.error'
   | 'digital-keys-fields'
   | 'digital.keys.fields'
+  | 'digital-keys-fileFormats'
+  | 'digital.keys.fileFormats'
+  | 'digital-keys-fileTooLarge'
+  | 'digital.keys.fileTooLarge'
+  | 'digital-keys-filterPool'
+  | 'digital.keys.filterPool'
   | 'digital-keys-find'
   | 'digital.keys.find'
   | 'digital-keys-help'
   | 'digital.keys.help'
+  | 'digital-keys-imported'
+  | 'digital.keys.imported'
+  | 'digital-keys-importedBatch'
+  | 'digital.keys.importedBatch'
+  | 'digital-keys-importFile'
+  | 'digital.keys.importFile'
   | 'digital-keys-integer'
   | 'digital.keys.integer'
   | 'digital-keys-invalid'
   | 'digital.keys.invalid'
+  | 'digital-keys-invalidImport'
+  | 'digital.keys.invalidImport'
+  | 'digital-keys-inventory'
+  | 'digital.keys.inventory'
+  | 'digital-keys-issued'
+  | 'digital.keys.issued'
   | 'digital-keys-journal'
   | 'digital.keys.journal'
   | 'digital-keys-key'
   | 'digital.keys.key'
+  | 'digital-keys-keyId'
+  | 'digital.keys.keyId'
   | 'digital-keys-label'
   | 'digital.keys.label'
+  | 'digital-keys-loadingKeys'
+  | 'digital.keys.loadingKeys'
+  | 'digital-keys-location'
+  | 'digital.keys.location'
   | 'digital-keys-next'
   | 'digital.keys.next'
   | 'digital-keys-no'
   | 'digital.keys.no'
+  | 'digital-keys-noKeys'
+  | 'digital.keys.noKeys'
+  | 'digital-keys-onePerLine'
+  | 'digital.keys.onePerLine'
   | 'digital-keys-open'
   | 'digital.keys.open'
+  | 'digital-keys-pool'
+  | 'digital.keys.pool'
+  | 'digital-keys-poolHint'
+  | 'digital.keys.poolHint'
+  | 'digital-keys-previous'
+  | 'digital.keys.previous'
+  | 'digital-keys-receivedAt'
+  | 'digital.keys.receivedAt'
+  | 'digital-keys-receiveKeys'
+  | 'digital.keys.receiveKeys'
   | 'digital-keys-recent'
   | 'digital.keys.recent'
+  | 'digital-keys-requestFailed'
+  | 'digital.keys.requestFailed'
   | 'digital-keys-required'
   | 'digital.keys.required'
   | 'digital-keys-reversal'
@@ -802,6 +856,10 @@ export type AppMessageKey =
   | 'digital.keys.saved'
   | 'digital-keys-search'
   | 'digital.keys.search'
+  | 'digital-keys-source'
+  | 'digital.keys.source'
+  | 'digital-keys-stockStatus'
+  | 'digital.keys.stockStatus'
   | 'digital-keys-text'
   | 'digital.keys.text'
   | 'digital-keys-title'
@@ -810,6 +868,8 @@ export type AppMessageKey =
   | 'digital.keys.type'
   | 'digital-keys-unavailable'
   | 'digital.keys.unavailable'
+  | 'digital-keys-unitCost'
+  | 'digital.keys.unitCost'
   | 'digital-keys-unset'
   | 'digital.keys.unset'
   | 'digital-keys-unsupported'
@@ -3828,36 +3888,90 @@ export interface AppMessageArgs {
   'data.table.view'?: Record<string, never>;
   'digital-keys-add'?: Record<string, never>;
   'digital.keys.add'?: Record<string, never>;
+  'digital-keys-addKeys'?: Record<string, never>;
+  'digital.keys.addKeys'?: Record<string, never>;
+  'digital-keys-allKeys'?: Record<string, never>;
+  'digital.keys.allKeys'?: Record<string, never>;
+  'digital-keys-available'?: Record<string, never>;
+  'digital.keys.available'?: Record<string, never>;
   'digital-keys-boolean'?: Record<string, never>;
   'digital.keys.boolean'?: Record<string, never>;
+  'digital-keys-cancelImport'?: Record<string, never>;
+  'digital.keys.cancelImport'?: Record<string, never>;
+  'digital-keys-conflict'?: Record<string, never>;
+  'digital.keys.conflict'?: Record<string, never>;
+  'digital-keys-currency'?: Record<string, never>;
+  'digital.keys.currency'?: Record<string, never>;
+  'digital-keys-denied'?: Record<string, never>;
+  'digital.keys.denied'?: Record<string, never>;
   'digital-keys-empty'?: Record<string, never>;
   'digital.keys.empty'?: Record<string, never>;
   'digital-keys-error'?: Record<string, never>;
   'digital.keys.error'?: Record<string, never>;
   'digital-keys-fields'?: Record<string, never>;
   'digital.keys.fields'?: Record<string, never>;
+  'digital-keys-fileFormats'?: Record<string, never>;
+  'digital.keys.fileFormats'?: Record<string, never>;
+  'digital-keys-fileTooLarge'?: Record<string, never>;
+  'digital.keys.fileTooLarge'?: Record<string, never>;
+  'digital-keys-filterPool'?: Record<string, never>;
+  'digital.keys.filterPool'?: Record<string, never>;
   'digital-keys-find'?: Record<string, never>;
   'digital.keys.find'?: Record<string, never>;
   'digital-keys-help'?: Record<string, never>;
   'digital.keys.help'?: Record<string, never>;
+  'digital-keys-imported'?: Record<string, never>;
+  'digital.keys.imported'?: Record<string, never>;
+  'digital-keys-importedBatch'?: Record<string, never>;
+  'digital.keys.importedBatch'?: Record<string, never>;
+  'digital-keys-importFile'?: Record<string, never>;
+  'digital.keys.importFile'?: Record<string, never>;
   'digital-keys-integer'?: Record<string, never>;
   'digital.keys.integer'?: Record<string, never>;
   'digital-keys-invalid'?: Record<string, never>;
   'digital.keys.invalid'?: Record<string, never>;
+  'digital-keys-invalidImport'?: Record<string, never>;
+  'digital.keys.invalidImport'?: Record<string, never>;
+  'digital-keys-inventory'?: Record<string, never>;
+  'digital.keys.inventory'?: Record<string, never>;
+  'digital-keys-issued'?: Record<string, never>;
+  'digital.keys.issued'?: Record<string, never>;
   'digital-keys-journal'?: Record<string, never>;
   'digital.keys.journal'?: Record<string, never>;
   'digital-keys-key'?: Record<string, never>;
   'digital.keys.key'?: Record<string, never>;
+  'digital-keys-keyId'?: Record<string, never>;
+  'digital.keys.keyId'?: Record<string, never>;
   'digital-keys-label'?: Record<string, never>;
   'digital.keys.label'?: Record<string, never>;
+  'digital-keys-loadingKeys'?: Record<string, never>;
+  'digital.keys.loadingKeys'?: Record<string, never>;
+  'digital-keys-location'?: Record<string, never>;
+  'digital.keys.location'?: Record<string, never>;
   'digital-keys-next'?: Record<string, never>;
   'digital.keys.next'?: Record<string, never>;
   'digital-keys-no'?: Record<string, never>;
   'digital.keys.no'?: Record<string, never>;
+  'digital-keys-noKeys'?: Record<string, never>;
+  'digital.keys.noKeys'?: Record<string, never>;
+  'digital-keys-onePerLine'?: Record<string, never>;
+  'digital.keys.onePerLine'?: Record<string, never>;
   'digital-keys-open'?: Record<string, never>;
   'digital.keys.open'?: Record<string, never>;
+  'digital-keys-pool'?: Record<string, never>;
+  'digital.keys.pool'?: Record<string, never>;
+  'digital-keys-poolHint'?: Record<string, never>;
+  'digital.keys.poolHint'?: Record<string, never>;
+  'digital-keys-previous'?: Record<string, never>;
+  'digital.keys.previous'?: Record<string, never>;
+  'digital-keys-receivedAt'?: Record<string, never>;
+  'digital.keys.receivedAt'?: Record<string, never>;
+  'digital-keys-receiveKeys'?: Record<string, never>;
+  'digital.keys.receiveKeys'?: Record<string, never>;
   'digital-keys-recent'?: Record<string, never>;
   'digital.keys.recent'?: Record<string, never>;
+  'digital-keys-requestFailed'?: Record<string, never>;
+  'digital.keys.requestFailed'?: Record<string, never>;
   'digital-keys-required'?: Record<string, never>;
   'digital.keys.required'?: Record<string, never>;
   'digital-keys-reversal'?: Record<string, never>;
@@ -3868,6 +3982,10 @@ export interface AppMessageArgs {
   'digital.keys.saved'?: Record<string, never>;
   'digital-keys-search'?: Record<string, never>;
   'digital.keys.search'?: Record<string, never>;
+  'digital-keys-source'?: Record<string, never>;
+  'digital.keys.source'?: Record<string, never>;
+  'digital-keys-stockStatus'?: Record<string, never>;
+  'digital.keys.stockStatus'?: Record<string, never>;
   'digital-keys-text'?: Record<string, never>;
   'digital.keys.text'?: Record<string, never>;
   'digital-keys-title'?: Record<string, never>;
@@ -3876,6 +3994,8 @@ export interface AppMessageArgs {
   'digital.keys.type'?: Record<string, never>;
   'digital-keys-unavailable'?: Record<string, never>;
   'digital.keys.unavailable'?: Record<string, never>;
+  'digital-keys-unitCost'?: Record<string, never>;
+  'digital.keys.unitCost'?: Record<string, never>;
   'digital-keys-unset'?: Record<string, never>;
   'digital.keys.unset'?: Record<string, never>;
   'digital-keys-unsupported'?: Record<string, never>;
@@ -6895,36 +7015,90 @@ export interface AppMessages {
   'data.table.view': Record<string, never>;
   'digital-keys-add': Record<string, never>;
   'digital.keys.add': Record<string, never>;
+  'digital-keys-addKeys': Record<string, never>;
+  'digital.keys.addKeys': Record<string, never>;
+  'digital-keys-allKeys': Record<string, never>;
+  'digital.keys.allKeys': Record<string, never>;
+  'digital-keys-available': Record<string, never>;
+  'digital.keys.available': Record<string, never>;
   'digital-keys-boolean': Record<string, never>;
   'digital.keys.boolean': Record<string, never>;
+  'digital-keys-cancelImport': Record<string, never>;
+  'digital.keys.cancelImport': Record<string, never>;
+  'digital-keys-conflict': Record<string, never>;
+  'digital.keys.conflict': Record<string, never>;
+  'digital-keys-currency': Record<string, never>;
+  'digital.keys.currency': Record<string, never>;
+  'digital-keys-denied': Record<string, never>;
+  'digital.keys.denied': Record<string, never>;
   'digital-keys-empty': Record<string, never>;
   'digital.keys.empty': Record<string, never>;
   'digital-keys-error': Record<string, never>;
   'digital.keys.error': Record<string, never>;
   'digital-keys-fields': Record<string, never>;
   'digital.keys.fields': Record<string, never>;
+  'digital-keys-fileFormats': Record<string, never>;
+  'digital.keys.fileFormats': Record<string, never>;
+  'digital-keys-fileTooLarge': Record<string, never>;
+  'digital.keys.fileTooLarge': Record<string, never>;
+  'digital-keys-filterPool': Record<string, never>;
+  'digital.keys.filterPool': Record<string, never>;
   'digital-keys-find': Record<string, never>;
   'digital.keys.find': Record<string, never>;
   'digital-keys-help': Record<string, never>;
   'digital.keys.help': Record<string, never>;
+  'digital-keys-imported': Record<string, never>;
+  'digital.keys.imported': Record<string, never>;
+  'digital-keys-importedBatch': Record<string, never>;
+  'digital.keys.importedBatch': Record<string, never>;
+  'digital-keys-importFile': Record<string, never>;
+  'digital.keys.importFile': Record<string, never>;
   'digital-keys-integer': Record<string, never>;
   'digital.keys.integer': Record<string, never>;
   'digital-keys-invalid': Record<string, never>;
   'digital.keys.invalid': Record<string, never>;
+  'digital-keys-invalidImport': Record<string, never>;
+  'digital.keys.invalidImport': Record<string, never>;
+  'digital-keys-inventory': Record<string, never>;
+  'digital.keys.inventory': Record<string, never>;
+  'digital-keys-issued': Record<string, never>;
+  'digital.keys.issued': Record<string, never>;
   'digital-keys-journal': Record<string, never>;
   'digital.keys.journal': Record<string, never>;
   'digital-keys-key': Record<string, never>;
   'digital.keys.key': Record<string, never>;
+  'digital-keys-keyId': Record<string, never>;
+  'digital.keys.keyId': Record<string, never>;
   'digital-keys-label': Record<string, never>;
   'digital.keys.label': Record<string, never>;
+  'digital-keys-loadingKeys': Record<string, never>;
+  'digital.keys.loadingKeys': Record<string, never>;
+  'digital-keys-location': Record<string, never>;
+  'digital.keys.location': Record<string, never>;
   'digital-keys-next': Record<string, never>;
   'digital.keys.next': Record<string, never>;
   'digital-keys-no': Record<string, never>;
   'digital.keys.no': Record<string, never>;
+  'digital-keys-noKeys': Record<string, never>;
+  'digital.keys.noKeys': Record<string, never>;
+  'digital-keys-onePerLine': Record<string, never>;
+  'digital.keys.onePerLine': Record<string, never>;
   'digital-keys-open': Record<string, never>;
   'digital.keys.open': Record<string, never>;
+  'digital-keys-pool': Record<string, never>;
+  'digital.keys.pool': Record<string, never>;
+  'digital-keys-poolHint': Record<string, never>;
+  'digital.keys.poolHint': Record<string, never>;
+  'digital-keys-previous': Record<string, never>;
+  'digital.keys.previous': Record<string, never>;
+  'digital-keys-receivedAt': Record<string, never>;
+  'digital.keys.receivedAt': Record<string, never>;
+  'digital-keys-receiveKeys': Record<string, never>;
+  'digital.keys.receiveKeys': Record<string, never>;
   'digital-keys-recent': Record<string, never>;
   'digital.keys.recent': Record<string, never>;
+  'digital-keys-requestFailed': Record<string, never>;
+  'digital.keys.requestFailed': Record<string, never>;
   'digital-keys-required': Record<string, never>;
   'digital.keys.required': Record<string, never>;
   'digital-keys-reversal': Record<string, never>;
@@ -6935,6 +7109,10 @@ export interface AppMessages {
   'digital.keys.saved': Record<string, never>;
   'digital-keys-search': Record<string, never>;
   'digital.keys.search': Record<string, never>;
+  'digital-keys-source': Record<string, never>;
+  'digital.keys.source': Record<string, never>;
+  'digital-keys-stockStatus': Record<string, never>;
+  'digital.keys.stockStatus': Record<string, never>;
   'digital-keys-text': Record<string, never>;
   'digital.keys.text': Record<string, never>;
   'digital-keys-title': Record<string, never>;
@@ -6943,6 +7121,8 @@ export interface AppMessages {
   'digital.keys.type': Record<string, never>;
   'digital-keys-unavailable': Record<string, never>;
   'digital.keys.unavailable': Record<string, never>;
+  'digital-keys-unitCost': Record<string, never>;
+  'digital.keys.unitCost': Record<string, never>;
   'digital-keys-unset': Record<string, never>;
   'digital.keys.unset': Record<string, never>;
   'digital-keys-unsupported': Record<string, never>;

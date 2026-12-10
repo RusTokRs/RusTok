@@ -1,12 +1,16 @@
 use std::collections::BTreeSet;
 
 use chrono::Utc;
+use rustok_core::money::from_minor_units;
 use rustok_secrets::ExposeSecret;
 use sea_orm::{ConnectionTrait, TransactionTrait};
 use uuid::Uuid;
 
 use crate::{
-    dto::{ImportQuery, PoolReportQuery, PoolReportRow, Receipt, StockQuery, StockRow, label},
+    dto::{
+        ImportQuery, PoolReportQuery, PoolReportRow, Receipt, StockQuery, StockRow, UnitRow,
+        UnitsPage, UnitsQuery, label,
+    },
     error::DigitalKeyError,
 };
 
@@ -18,6 +22,63 @@ use super::{
 };
 
 impl Vault {
+    pub async fn units(
+        &self,
+        tenant: Uuid,
+        query: UnitsQuery,
+    ) -> Result<UnitsPage, DigitalKeyError> {
+        const PAGE_SIZE: usize = 100;
+        if query.pool.as_deref().is_some_and(|pool| !label(pool)) {
+            return Err(DigitalKeyError::Invalid("invalid pool code"));
+        }
+        let rows = self
+            .db
+            .query_all_raw(statement(
+                &self.db,
+                "SELECT u.id,u.batch_id,u.pool,u.issued_at,b.source,b.location,b.received_at,b.currency,b.unit_cost
+                 FROM digital_key_units u
+                 JOIN digital_key_batches b ON b.tenant_id=u.tenant_id AND b.id=u.batch_id
+                 WHERE u.tenant_id=$1 AND ($2 IS NULL OR u.pool=$2)
+                   AND ($3 IS NULL OR u.batch_id=$3) AND ($4 IS NULL OR u.id<$4)
+                 ORDER BY u.id DESC LIMIT $5",
+                [
+                    tenant.into(),
+                    query.pool.into(),
+                    query.batch_id.into(),
+                    query.before_id.into(),
+                    (PAGE_SIZE as i64 + 1).into(),
+                ],
+            ))
+            .await?;
+        let has_next = rows.len() > PAGE_SIZE;
+        let units = rows
+            .into_iter()
+            .take(PAGE_SIZE)
+            .map(|row| {
+                let currency: String = row.try_get_by("currency")?;
+                let unit_cost = from_minor_units(row.try_get_by("unit_cost")?, &currency)
+                    .map_err(|_| DigitalKeyError::Storage)?
+                    .to_string();
+                Ok(UnitRow {
+                    id: row.try_get_by("id")?,
+                    batch_id: row.try_get_by("batch_id")?,
+                    pool: row.try_get_by("pool")?,
+                    source: row.try_get_by("source")?,
+                    location: row.try_get_by("location")?,
+                    received_at: row.try_get_by("received_at")?,
+                    issued_at: row.try_get_by("issued_at")?,
+                    currency,
+                    unit_cost,
+                })
+            })
+            .collect::<Result<Vec<_>, DigitalKeyError>>()?;
+        let next_before_id = units.last().filter(|_| has_next).map(|unit| unit.id);
+        Ok(UnitsPage {
+            units,
+            next_before_id,
+        })
+    }
+
     pub async fn import(
         &self,
         tenant: Uuid,

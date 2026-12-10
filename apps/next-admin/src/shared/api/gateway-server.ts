@@ -210,8 +210,13 @@ export async function gatewaySessionHeaders(
 export const MAX_BODY_BYTES = 1024 * 1024;
 
 export async function readBoundedBody(request: Request): Promise<string | null> {
+  const bytes = await readBoundedBytes(request, MAX_BODY_BYTES);
+  return bytes === null ? null : new TextDecoder().decode(bytes);
+}
+
+export async function readBoundedBytes(request: Request, limit: number) {
   const reader = request.body?.getReader();
-  if (!reader) return '';
+  if (!reader) return new Uint8Array(0);
 
   const chunks: Uint8Array[] = [];
   let size = 0;
@@ -220,7 +225,7 @@ export async function readBoundedBody(request: Request): Promise<string | null> 
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_BODY_BYTES) {
+      if (size > limit) {
         await reader.cancel();
         return null;
       }
@@ -236,6 +241,6 @@ export async function readBoundedBody(request: Request): Promise<string | null> 
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
-  return new TextDecoder().decode(bytes);
+  return bytes;
 }
 

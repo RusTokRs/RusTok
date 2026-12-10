@@ -1,0 +1,92 @@
+use std::sync::OnceLock;
+
+use serde::{Deserialize, de::DeserializeOwned};
+
+use super::Scope;
+use crate::model::{ReceiptInput, UnitFilter, UnitsPage};
+
+#[derive(Clone, Copy)]
+pub enum ImportError {
+    Invalid,
+    Denied,
+    Conflict,
+    TooLarge,
+    Unavailable,
+}
+
+fn request(
+    scope: &Scope,
+    method: reqwest::Method,
+    path: &str,
+) -> Result<reqwest::RequestBuilder, ImportError> {
+    static CLIENT: OnceLock<Result<reqwest::Client, reqwest::Error>> = OnceLock::new();
+    let client = CLIENT
+        .get_or_init(|| {
+            let builder = reqwest::Client::builder();
+            #[cfg(not(target_arch = "wasm32"))]
+            let builder = builder
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(rustok_graphql::DEFAULT_TIMEOUT);
+            builder.build()
+        })
+        .as_ref()
+        .map_err(|_| ImportError::Unavailable)?;
+    let url = reqwest::Url::parse(&rustok_graphql::graphql_url())
+        .and_then(|base| base.join(path))
+        .map_err(|_| ImportError::Unavailable)?;
+    Ok(client
+        .request(method, url)
+        .bearer_auth(&scope.token)
+        .header(rustok_graphql::TENANT_HEADER, &scope.tenant)
+        .header(rustok_graphql::ACCEPT_LANGUAGE_HEADER, &scope.locale))
+}
+
+async fn execute<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, ImportError> {
+    let response = request.send().await.map_err(|_| ImportError::Unavailable)?;
+    match response.status().as_u16() {
+        200 => response.json().await.map_err(|_| ImportError::Unavailable),
+        400 | 422 => Err(ImportError::Invalid),
+        401 | 403 => Err(ImportError::Denied),
+        409 => Err(ImportError::Conflict),
+        413 => Err(ImportError::TooLarge),
+        _ => Err(ImportError::Unavailable),
+    }
+}
+
+pub async fn units(scope: &Scope, filter: &UnitFilter) -> Result<UnitsPage, ImportError> {
+    let mut request = request(scope, reqwest::Method::GET, "/api/digital-keys/units")?;
+    if !filter.pool.is_empty() {
+        request = request.query(&[("pool", filter.pool.as_str())]);
+    }
+    if let Some(id) = &filter.batch_id {
+        request = request.query(&[("batch_id", id)]);
+    }
+    if let Some(cursor) = filter.cursors.last() {
+        request = request.query(&[("before_id", cursor)]);
+    }
+    execute(request).await
+}
+
+pub async fn receive(
+    scope: &Scope,
+    input: &ReceiptInput,
+    format: &str,
+    bytes: Vec<u8>,
+) -> Result<(), ImportError> {
+    #[derive(Deserialize)]
+    struct Receipt {
+        id: uuid::Uuid,
+    }
+    let receipt: Receipt = execute(
+        request(scope, reqwest::Method::POST, "/api/digital-keys/imports")?
+            .query(input)
+            .query(&[("format", format)])
+            .header(reqwest::header::CONTENT_TYPE, "application/octet-stream")
+            .body(bytes),
+    )
+    .await?;
+    if receipt.id != input.id {
+        return Err(ImportError::Unavailable);
+    }
+    Ok(())
+}

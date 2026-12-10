@@ -48,3 +48,23 @@ pub fn set_edit(patch: &mut FieldValues, field: &Field, raw: &str) -> Result<(),
     patch.insert(field.field_key.clone(), value);
     Ok(())
 }
+
+pub fn manual_csv(input: &str) -> Vec<u8> {
+    let mut csv = String::from("product_key\n");
+    for key in input.lines().filter(|line| !line.is_empty()) {
+        csv.push('"');
+        csv.push_str(&key.replace('"', "\"\""));
+        csv.push_str("\"\n");
+    }
+    csv.into_bytes()
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn file_format(name: &str) -> Option<&'static str> {
+    match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
+        "csv" => Some("csv"),
+        "xlsx" => Some("xlsx"),
+        "xml" => Some("xml"),
+        _ => None,
+    }
+}

@@ -26,6 +26,7 @@ enum Caller {
     Magento,
     AutoStore,
     OtherTenant,
+    OtherOperator,
 }
 
 struct Matrix {
@@ -82,6 +83,7 @@ impl Matrix {
                 ],
             ),
             Caller::ReadOnly => (None, self.tenant, vec![Permission::DIGITAL_KEYS_READ]),
+            Caller::OtherOperator => (None, self.other_tenant, vec![Permission::DIGITAL_KEYS_READ]),
             Caller::Magento | Caller::AutoStore | Caller::OtherTenant => {
                 let client = if matches!(caller, Caller::AutoStore) {
                     self.auto_store
@@ -230,6 +232,52 @@ async fn run_storage_matrix(db: DatabaseConnection) {
             .await,
         imported
     );
+    let batch_id = imported["id"].as_str().unwrap();
+    let units_query = format!("/api/digital-keys/units?pool=WINDOWS&batch_id={batch_id}");
+    let page = matrix.get(ReadOnly, &units_query, S::OK).await;
+    let units = page["units"].as_array().unwrap();
+    assert_eq!(units.len(), 1);
+    assert_eq!(units[0]["pool"], "WINDOWS");
+    assert_eq!(units[0]["unit_cost"], "1.25");
+    assert_eq!(units[0]["issued_at"], Value::Null);
+    assert_eq!(page["next_before_id"], Value::Null);
+    assert!(!page.to_string().contains(WIN));
+    assert!(units[0].get("ciphertext").is_none());
+    assert!(units[0].get("fingerprint").is_none());
+    matrix.get(Magento, &units_query, S::FORBIDDEN).await;
+    assert_eq!(
+        matrix.get(OtherOperator, &units_query, S::OK).await["units"],
+        json!([])
+    );
+    let csv_page = (0..101).fold(String::from("product_key\n"), |mut csv, index| {
+        csv.push_str(&format!("DEMO-PAGE-{index}\n"));
+        csv
+    });
+    matrix
+        .request(
+            Operator,
+            Method::POST,
+            &batch("csv", "PAGINATION", "USD", "1.25"),
+            csv_page,
+            S::OK,
+        )
+        .await;
+    let first = matrix
+        .get(Operator, "/api/digital-keys/units?pool=PAGINATION", S::OK)
+        .await;
+    assert_eq!(first["units"].as_array().unwrap().len(), 100);
+    let cursor = first["next_before_id"].as_str().unwrap();
+    let last = matrix
+        .get(
+            Operator,
+            &format!("/api/digital-keys/units?pool=PAGINATION&before_id={cursor}"),
+            S::OK,
+        )
+        .await;
+    let rows = last["units"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_ne!(rows[0]["id"], cursor);
+    assert_eq!(last["next_before_id"], Value::Null);
     let csv = format!("type,sku,product_key\nserial,WINDOWS,{WIN_2}\n");
     matrix
         .request(
@@ -465,6 +513,7 @@ async fn run_storage_matrix(db: DatabaseConnection) {
         .await;
     matrix.post(Operator, &approve, json!({}), S::OK).await;
     matrix.post(Operator, &approve, json!({}), S::OK).await;
+    assert!(matrix.get(Operator, &units_query, S::OK).await["units"][0]["issued_at"].is_i64());
     matrix.post(Operator, &reject, json!({}), S::CONFLICT).await;
     matrix
         .post(AutoStore, &delivery, json!({}), S::NOT_FOUND)

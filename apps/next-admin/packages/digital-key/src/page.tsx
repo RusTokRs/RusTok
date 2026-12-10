@@ -26,6 +26,7 @@ import {
   type JournalPage,
   type Values
 } from './api';
+import { Inventory } from './inventory';
 
 export function DigitalKeyPage() {
   const { enabledModules } = useEnabledModulesContext();
@@ -38,20 +39,20 @@ export function DigitalKeyPage() {
         …
       </p>
     );
-  if (
-    !graphqlScope ||
-    !['digital_key', 'accounting', 'flex'].every((module) =>
-      enabledModules.includes(module)
-    )
-  ) {
+  if (!scope || !graphqlScope || !enabledModules.includes('digital_key')) {
     return <p role='alert'>{t('unavailable')}</p>;
   }
   return (
-    <Workspace
-      key={JSON.stringify([scope?.key, locale])}
-      opts={{ ...graphqlScope, locale }}
-      locale={locale}
-    />
+    <div key={scope.key} className='space-y-6 p-4 md:p-6'>
+      <h1 className='text-2xl font-semibold'>{t('inventory')}</h1>
+      <Inventory scope={scope} />
+      {['accounting', 'flex'].every((module) => enabledModules.includes(module)) && (
+        <details className='rounded-lg border p-4'>
+          <summary className='cursor-pointer font-medium'>{t('title')}</summary>
+          <Workspace key={locale} opts={{ ...graphqlScope, locale }} locale={locale} />
+        </details>
+      )}
+    </div>
   );
 }
 
@@ -192,8 +193,7 @@ function Workspace({ opts, locale }: { opts: GqlOpts; locale: string }) {
   }
 
   return (
-    <section className='space-y-6 p-4 md:p-6' aria-busy={busy}>
-      <h1 className='text-2xl font-semibold'>{t('title')}</h1>
+    <section className='space-y-6 pt-4' aria-busy={busy}>
       {feedback && (
         <p role={feedback.ok ? 'status' : 'alert'}>{feedback.text}</p>
       )}

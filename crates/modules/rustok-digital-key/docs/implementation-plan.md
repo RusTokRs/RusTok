@@ -11,8 +11,10 @@ documents through tenant posting rules.
 
 ## FFA/FBA status
 
-- FFA status: `in_progress`. The Accounting workspace is mounted in Leptos
-  and Next.js. Leptos transport is in single-adapter state, GraphQL, native parity plan pending.
+- FFA status: `in_progress`. Leptos and Next.js both expose inventory, manual
+  entry, file imports and the Accounting workspace. Inventory uses the owner
+  HTTP API. The Leptos Accounting transport is in single-adapter state,
+  GraphQL, native parity plan pending.
 - FBA status: `not_started`. The current profile is embedded. The Magento
   HTTP adapter is an external integration.
 - Owner: `digital_key`.
@@ -65,8 +67,8 @@ documents through tenant posting rules.
 - `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<test database> cargo test -p rustok-digital-key --lib postgres_competing -- --ignored`
 - `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<disposable PostgreSQL database> cargo test -p rustok-digital-key --lib postgres_imports_and_delivery_matrix -- --ignored`
   verifies HTTP imports for XLSX, CSV and XML, the negative import cases,
-  payment intake, manual and automatic issue, repeat requests, tenant and
-  app isolation, acknowledgement, analytics and issue cost.
+  the operator inventory, payment intake, manual and automatic issue, repeat
+  requests, tenant and app isolation, acknowledgement, analytics and issue cost.
 - `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<disposable PostgreSQL database> MAGENTO_PRODUCTKEYS_PATH=<path to Dart/Productkeys> cargo test -p rustok-digital-key --lib postgres_magento_client_over_https -- --ignored`
   runs the Magento PHP client over loopback HTTPS against the Digital Keys
   routes and PostgreSQL. Requires OpenSSL, Python 3 and PHP with cURL.

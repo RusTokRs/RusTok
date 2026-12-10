@@ -160,6 +160,33 @@ pub(crate) struct StockQuery {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(crate) struct UnitsQuery {
+    pub pool: Option<String>,
+    pub batch_id: Option<Uuid>,
+    pub before_id: Option<Uuid>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct UnitRow {
+    pub id: Uuid,
+    pub batch_id: Uuid,
+    pub pool: String,
+    pub source: String,
+    pub location: String,
+    pub received_at: i64,
+    pub currency: String,
+    pub unit_cost: String,
+    pub issued_at: Option<i64>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct UnitsPage {
+    pub units: Vec<UnitRow>,
+    pub next_before_id: Option<Uuid>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct PoolReportQuery {
     pub from_ms: Option<i64>,
     pub until_ms: Option<i64>,
