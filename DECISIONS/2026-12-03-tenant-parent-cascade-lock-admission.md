@@ -18,10 +18,10 @@ the tenant tuple while later cascade triggers encountered a busy child owned by
 another transaction. The nested NOWAIT fences were not a substitute for an
 outer tenant admission boundary.
 
-RBAC artifact grants are owner-managed rows rather than ordinary FK children.
-Deleting a role or tenant while such a grant remains would orphan live
-authorization state. Their operation receipts and permanent witnesses are
-different: they are immutable history and must survive parent cleanup.
+RBAC artifact grants are owner-managed rows with restrictive tenant-scoped
+parent foreign keys, not cascading children. Role and tenant teardown
+must not implicitly revoke them. Retained operation receipts still restrict
+role and actor deletion; permanent witnesses are not cascade targets.
 
 The module security command also crossed two established orders. Host
 authorization locked tenant/user/session and RBAC role rows before the Modules
@@ -202,6 +202,10 @@ is replayed inside the transaction.
 
 - Auth migration: `m20261203_000005_fence_auth_tenant_parent_cascade`.
 - RBAC migration: `m20261203_000006_fence_rbac_tenant_parent_cascades`.
+- PostgreSQL installations with the original function use the forward maintenance
+  migration `m20261210_000002_refresh_rbac_parent_cascade_function` to replace it
+  with the canonical artifact-permission-ID ordering without recreating triggers
+  or touching rows. SQLite is unchanged.
 - Modules security authorization is split into identity admission before the
   platform slug and RBAC authority after it.
 
