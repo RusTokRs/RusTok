@@ -198,6 +198,7 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
         ("digital-keys-source", "Source"),
         ("digital-keys-location", "Location"),
         ("digital-keys-receivedAt", "Received"),
+        ("digital-keys-issuedAt", "Issued at (UTC)"),
         ("digital-keys-unitCost", "Unit cost"),
     ];
 
@@ -272,6 +273,9 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
                                         let id = unit.id.chars().take(8).collect::<String>();
                                         let date = chrono::DateTime::from_timestamp_millis(unit.received_at)
                                             .map(|date| date.format("%Y-%m-%d").to_string());
+                                        let issued = unit.issued_at.and_then(chrono::DateTime::from_timestamp_millis)
+                                            .map(|date| date.format("%Y-%m-%d %H:%M").to_string())
+                                            .unwrap_or_else(|| "—".into());
                                         let status = if unit.issued_at.is_some() {
                                             text("digital-keys-issued", "Issued")
                                         } else {
@@ -292,10 +296,12 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
                                             <td class=CELL>{unit.pool}</td><td class=CELL>{status}</td>
                                             <td class=CELL>{sale}</td>
                                             <td class=CELL>{unit.source}</td><td class=CELL>{unit.location}</td>
-                                            <td class=CELL>{date}</td><td class=CELL>{unit.unit_cost} " " {unit.currency}</td>
+                                            <td class=CELL>{date}</td>
+                                            <td class="whitespace-nowrap px-3 py-2">{issued}</td>
+                                            <td class=CELL>{unit.unit_cost} " " {unit.currency}</td>
                                         </tr> }
                                     }).collect_view()}
-                                    {empty.then(|| view! { <tr><td class=CELL colspan="8">{text("digital-keys-noKeys", "No keys match.")}</td></tr> })}
+                                    {empty.then(|| view! { <tr><td class=CELL colspan=columns.len()>{text("digital-keys-noKeys", "No keys match.")}</td></tr> })}
                                 </tbody>
                             </table>
                         </div>

@@ -47,6 +47,7 @@ digital-keys-loadingKeys = Загружаем ключи…
 digital-keys-keyId = ID ключа
 digital-keys-stockStatus = Статус
 digital-keys-receivedAt = Дата прихода
+digital-keys-issuedAt = Дата выдачи (UTC)
 digital-keys-issued = Выдан
 digital-keys-available = В наличии
 digital-keys-noKeys = Ключей не найдено.

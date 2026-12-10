@@ -810,6 +810,8 @@ export type AppMessageKey =
   | 'digital.keys.inventory'
   | 'digital-keys-issued'
   | 'digital.keys.issued'
+  | 'digital-keys-issuedAt'
+  | 'digital.keys.issuedAt'
   | 'digital-keys-journal'
   | 'digital.keys.journal'
   | 'digital-keys-key'
@@ -3944,6 +3946,8 @@ export interface AppMessageArgs {
   'digital.keys.inventory'?: Record<string, never>;
   'digital-keys-issued'?: Record<string, never>;
   'digital.keys.issued'?: Record<string, never>;
+  'digital-keys-issuedAt'?: Record<string, never>;
+  'digital.keys.issuedAt'?: Record<string, never>;
   'digital-keys-journal'?: Record<string, never>;
   'digital.keys.journal'?: Record<string, never>;
   'digital-keys-key'?: Record<string, never>;
@@ -7079,6 +7083,8 @@ export interface AppMessages {
   'digital.keys.inventory': Record<string, never>;
   'digital-keys-issued': Record<string, never>;
   'digital.keys.issued': Record<string, never>;
+  'digital-keys-issuedAt': Record<string, never>;
+  'digital.keys.issuedAt': Record<string, never>;
   'digital-keys-journal': Record<string, never>;
   'digital.keys.journal': Record<string, never>;
   'digital-keys-key': Record<string, never>;

@@ -1708,6 +1708,7 @@ digital-keys-loadingKeys = Loading keys…
 digital-keys-keyId = Key ID
 digital-keys-stockStatus = Status
 digital-keys-receivedAt = Received
+digital-keys-issuedAt = Issued at (UTC)
 digital-keys-issued = Issued
 digital-keys-available = Available
 digital-keys-noKeys = No keys match.

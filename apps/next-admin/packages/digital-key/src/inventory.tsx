@@ -122,6 +122,7 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
     'source',
     'location',
     'receivedAt',
+    'issuedAt',
     'unitCost'
   ] as const;
   return (
@@ -321,6 +322,18 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
                       {new Date(unit.received_at).toLocaleDateString(locale, {
                         timeZone: 'UTC'
                       })}
+                    </td>
+                    <td className='px-3 py-2 whitespace-nowrap'>
+                      {unit.issued_at === null
+                        ? '—'
+                        : new Date(unit.issued_at).toLocaleString(locale, {
+                            timeZone: 'UTC',
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: 'numeric',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })}
                     </td>
                     <td className='px-3 py-2 whitespace-nowrap'>
                       {unit.unit_cost} {unit.currency}

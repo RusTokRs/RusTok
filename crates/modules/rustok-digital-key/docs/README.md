@@ -98,8 +98,10 @@ return the same assignments on retry.
 
 Open **Digital keys** in either admin client. Each row represents one unit and
 shows its internal ID, pool, status, supplier or document reference, location,
-receipt date and acquisition cost. Issued units also show the sales channel,
-external store and order ID. Filter by the exact pool code or SKU.
+receipt date and acquisition cost. Issued units also show their allocation
+timestamp in UTC, sales channel, external store and order ID. The allocation
+timestamp records the moment RusToK assigned the unit to its invoice. Filter
+by the exact pool code or SKU.
 After a successful receipt the list opens that batch. Use **All keys** to
 return to the whole inventory.
 
