@@ -7,6 +7,7 @@ use rustok_channel::{
     translation_target::register_channel_translation_target_provider,
 };
 use rustok_core::ModuleRuntimeExtensions;
+use rustok_outbox_storage::migration::prepare_owner_operation_receipt_schema;
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OwnerSlug, ReadTranslationResourceRequest, ResourceKind,
     TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
@@ -21,10 +22,7 @@ pub async fn round_trip(
     tenant: Uuid,
     other_tenant: Uuid,
 ) -> Result<(), Box<dyn Error>> {
-    rustok_outbox_storage::migration::create_owner_operation_receipts_table(&SchemaManager::new(
-        db,
-    ))
-    .await?;
+    prepare_owner_operation_receipt_schema(&SchemaManager::new(db)).await?;
     let owner = ChannelService::new(db.clone());
     let english = owner
         .clone()

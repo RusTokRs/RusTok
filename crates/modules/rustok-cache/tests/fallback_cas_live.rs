@@ -110,7 +110,14 @@ async fn fallback_cas_fails_closed_during_redis_outage_and_recovers() {
     backend
         .set("primary-cas".to_string(), original.clone())
         .await
-        .expect("initial shared value should be written and mirrored");
+        .expect("initial shared value should be written");
+    assert_eq!(
+        backend
+            .get("primary-cas")
+            .await
+            .expect("healthy shared value should be readable before the outage"),
+        Some(original.clone())
+    );
 
     stop_redis(&mut redis_process).await;
 
@@ -122,9 +129,9 @@ async fn fallback_cas_fails_closed_during_redis_outage_and_recovers() {
         backend
             .get("primary-cas")
             .await
-            .expect("bounded fallback should remain readable"),
-        Some(original.clone()),
-        "failed shared CAS must not mutate the local mirror"
+            .expect("an unconfirmed mirror should produce a cache miss during an outage"),
+        None,
+        "an outage must not expose the pre-outage mirror or the failed CAS replacement"
     );
 
     let degraded_value = vec![0x10, 0x00, 0xff, 0x11];

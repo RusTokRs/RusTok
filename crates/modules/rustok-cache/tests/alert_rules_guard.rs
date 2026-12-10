@@ -155,8 +155,9 @@ fn live_fallback_cas_outage_evidence_remains_wired() {
     for required in [
         "fallback_cas_fails_closed_during_redis_outage_and_recovers",
         "CacheService::from_url_with_options(Some(&url), fast_recovery_options())",
+        "healthy shared value should be readable before the outage",
         "CAS must fail while the shared primary is unavailable",
-        "failed shared CAS must not mutate the local mirror",
+        "an outage must not expose the pre-outage mirror or the failed CAS replacement",
         "bounded degraded write should remain locally available",
         "CAS must reject unsynchronized local and shared state",
         "local and shared state are unsynchronized",
