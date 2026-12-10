@@ -86,6 +86,7 @@ pub fn ModuleAdminPage() -> impl IntoView {
                                 <ModuleRequestProvider
                                     route_segment=Some(route_segment_value)
                                     subpath=subpath_value
+                                    enabled_modules=enabled.clone()
                                 >
                                     {if pages_route {
                                         view! {

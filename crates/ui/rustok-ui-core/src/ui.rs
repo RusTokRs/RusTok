@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct UiRouteContext {
@@ -7,6 +7,11 @@ pub struct UiRouteContext {
     pub subpath: Option<String>,
     pub query: BTreeMap<String, String>,
 }
+
+/// Tenant-effective module slugs provided by the admin host for page composition.
+/// Owner endpoints still authorize each operation.
+#[derive(Clone, Debug)]
+pub struct UiEnabledModules(pub HashSet<String>);
 
 /// Per-response Content Security Policy nonce that a host hands to module surfaces.
 ///

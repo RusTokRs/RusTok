@@ -35,6 +35,7 @@ evidence; sanitizing a nested selection is not permission to rotate an unresolve
 - `UiSelectionState`: Selection state tracker across item sets.
 - `UiFilterRule`, `UiFilterOperator`: Search filter conditions (`Equals`, `Contains`, `StartsWith`, `In`, `Between`, `GreaterThan`, `LessThan`).
 - `UiRouteContext`, `UiRouteQueryIntent`, `UiRouteQueryUpdate`, `UiRouteQueryWrite`: Framework-agnostic route query synchronization commands.
+- `UiEnabledModules`: Host-provided tenant module slugs for composing optional admin panels. Service calls still require backend admission.
 
 ### Methods & Helpers
 - `status_badge_tone(status: &str) -> UiBadgeTone`: Maps domain status strings to UI tones.

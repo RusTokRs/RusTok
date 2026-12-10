@@ -37,6 +37,10 @@ or proof of a physically Core-only binary.
 
 `apps/admin` must not become the owner of module business logic. If a module provides its own admin UI, that surface remains alongside the module and is connected via a manifest-driven contract.
 
+The module route provides the tenant's effective module slugs via
+`UiEnabledModules`. Module pages use the same host policy result to mount
+optional panels. Each owner authorizes its own requests independently.
+
 FFA classification: `apps/admin` is an `FFA-compatible composition host`, not a module-owned UI package. Its FFA responsibility is to maintain shell/routing/context composition and not move module-specific workflows from owner packages into the host.
 
 The first host-level FFA slice has already been applied to app shell navigation: a portable sidebar policy

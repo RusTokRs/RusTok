@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use leptos::prelude::*;
 use leptos_router::NavigateOptions;
 use leptos_router::hooks::{use_location, use_navigate, use_query_map};
 use leptos_ui_routing::{RouteLocale, RouteQueryPolicy};
-use rustok_ui_core::{UiRouteContext, sanitize_admin_route_query};
+use rustok_ui_core::{UiEnabledModules, UiRouteContext, sanitize_admin_route_query};
 
 use crate::{Locale, use_admin_locale};
 
@@ -12,6 +12,7 @@ use crate::{Locale, use_admin_locale};
 pub fn ModuleRequestProvider(
     route_segment: Option<String>,
     subpath: Option<String>,
+    enabled_modules: HashSet<String>,
     children: Children,
 ) -> impl IntoView {
     let query_map = use_query_map();
@@ -76,6 +77,7 @@ pub fn ModuleRequestProvider(
 
     provide_context(RouteLocale(reactive_locale));
     provide_context(RouteQueryPolicy::new(sanitize_admin_route_query));
+    provide_context(UiEnabledModules(enabled_modules));
     provide_context(UiRouteContext {
         locale: reactive_locale.get_untracked(),
         route_segment,

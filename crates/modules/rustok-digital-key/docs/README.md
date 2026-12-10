@@ -182,6 +182,10 @@ accounting** below the inventory table. The workspace lists posted Digital Keys
 movements, supports exact journal-number search and opens the selected
 document's Flex fields.
 
+The Accounting section loads on first open when both Accounting and Flex are
+enabled. Inventory queries and receiving are available through Digital Keys
+independently of that section.
+
 Use **Add field** for shared text, whole number and yes/no fields. A definition
 applies across Accounting documents. Use **Required** when the value must be
 present when annotations are saved. Enter the values for the selected journal
