@@ -118,6 +118,7 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
     'keyId',
     'pool',
     'stockStatus',
+    'salesChannel',
     'source',
     'location',
     'receivedAt',
@@ -298,6 +299,21 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
                     <td className='px-3 py-2 font-medium'>{unit.pool}</td>
                     <td className='px-3 py-2'>
                       {t(unit.issued_at === null ? 'available' : 'issued')}
+                    </td>
+                    <td className='px-3 py-2'>
+                      {unit.sale ? (
+                        <>
+                          <span className='font-medium'>
+                            {unit.sale.channel ?? t('unknownSalesChannel')}
+                          </span>
+                          <span className='text-muted-foreground block text-xs'>
+                            {t('saleStore')} {unit.sale.store_id} ·{' '}
+                            {t('saleOrder')} {unit.sale.order_id}
+                          </span>
+                        </>
+                      ) : (
+                        '—'
+                      )}
                     </td>
                     <td className='px-3 py-2'>{unit.source}</td>
                     <td className='px-3 py-2'>{unit.location}</td>

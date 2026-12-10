@@ -51,6 +51,14 @@ pub struct Unit {
     pub currency: String,
     pub unit_cost: String,
     pub issued_at: Option<i64>,
+    pub sale: Option<UnitSale>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct UnitSale {
+    pub channel: Option<String>,
+    pub store_id: String,
+    pub order_id: String,
 }
 
 #[derive(Clone, Debug, Deserialize)]

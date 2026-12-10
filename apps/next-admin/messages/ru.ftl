@@ -1707,3 +1707,7 @@ digital-keys-denied = У вас нет прав на эту операцию.
 digital-keys-conflict = Эта партия или один из ключей уже зарегистрированы.
 digital-keys-fileTooLarge = Размер загрузки не должен превышать 2 МиБ.
 digital-keys-requestFailed = Не удалось подтвердить операцию. Повторите без изменения формы.
+digital-keys-salesChannel = Канал продажи
+digital-keys-unknownSalesChannel = Не указан
+digital-keys-saleStore = Магазин
+digital-keys-saleOrder = Заказ

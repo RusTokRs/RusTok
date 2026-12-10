@@ -105,6 +105,7 @@ pub(crate) struct InvoiceView {
     pub invoice_number: String,
     pub order_id: String,
     pub store_id: String,
+    pub sales_channel: Option<String>,
     pub received_at: i64,
     pub approved_at: Option<i64>,
     pub rejected_at: Option<i64>,
@@ -177,6 +178,14 @@ pub(crate) struct UnitRow {
     pub currency: String,
     pub unit_cost: String,
     pub issued_at: Option<i64>,
+    pub sale: Option<UnitSale>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct UnitSale {
+    pub channel: Option<String>,
+    pub store_id: String,
+    pub order_id: String,
 }
 
 #[derive(Serialize)]

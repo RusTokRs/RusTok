@@ -1,4 +1,5 @@
 mod m20261209_000001_create_digital_key_stock;
+mod m20261210_000001_add_invoice_sales_channel;
 
 use rustok_core::{MigrationDependencyDescriptor, MigrationSource};
 use sea_orm_migration::MigrationTrait;
@@ -8,22 +9,37 @@ pub struct DigitalKeyMigrationSource;
 
 impl MigrationSource for DigitalKeyMigrationSource {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        vec![Box::new(
-            m20261209_000001_create_digital_key_stock::Migration,
-        )]
+        vec![
+            Box::new(m20261209_000001_create_digital_key_stock::Migration),
+            Box::new(m20261210_000001_add_invoice_sales_channel::Migration),
+        ]
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        vec![MigrationDependencyDescriptor::new(
-            "m20261209_000001_create_digital_key_stock",
-            vec!["m20250101_000001_create_tenants"],
-        )]
+        vec![
+            MigrationDependencyDescriptor::new(
+                "m20261209_000001_create_digital_key_stock",
+                vec!["m20250101_000001_create_tenants"],
+            ),
+            MigrationDependencyDescriptor::new(
+                "m20261210_000001_add_invoice_sales_channel",
+                vec!["m20261209_000001_create_digital_key_stock"],
+            ),
+        ]
     }
     fn migration_safety_metadata(&self) -> Vec<rustok_core::MigrationSafetyMetadata> {
-        vec![rustok_core::MigrationSafetyMetadata::new(
+        [
             "m20261209_000001_create_digital_key_stock",
-            rustok_core::MigrationSafetyClass::AdditiveOnly,
-            rustok_core::MigrationPhaseConstraint::PreActivation,
-        )]
+            "m20261210_000001_add_invoice_sales_channel",
+        ]
+        .into_iter()
+        .map(|name| {
+            rustok_core::MigrationSafetyMetadata::new(
+                name,
+                rustok_core::MigrationSafetyClass::AdditiveOnly,
+                rustok_core::MigrationPhaseConstraint::PreActivation,
+            )
+        })
+        .collect()
     }
 }

@@ -37,6 +37,7 @@ impl Vault {
         tenant: Uuid,
         client: Uuid,
         mut invoice: Invoice,
+        sales_channel: Option<&str>,
     ) -> Result<Receipt, DigitalKeyError> {
         invoice.normalize()?;
         let tx = self.db.begin().await?;
@@ -45,8 +46,8 @@ impl Vault {
             .execute_raw(statement(
                 &tx,
                 "INSERT INTO digital_key_invoices
-                (tenant_id,id,client_id,invoice_id,invoice_number,order_id,store_id,received_at)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+                (tenant_id,id,client_id,invoice_id,invoice_number,order_id,store_id,received_at,sales_channel)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
              ON CONFLICT (tenant_id,client_id,invoice_id) DO NOTHING",
                 [
                     tenant.into(),
@@ -57,6 +58,7 @@ impl Vault {
                     invoice.order_id.clone().into(),
                     invoice.store_id.clone().into(),
                     Utc::now().timestamp_millis().into(),
+                    sales_channel.into(),
                 ],
             ))
             .await?;
@@ -432,6 +434,7 @@ fn view(
         invoice_number: row.try_get_by("invoice_number")?,
         order_id: row.try_get_by("order_id")?,
         store_id: row.try_get_by("store_id")?,
+        sales_channel: row.try_get_by("sales_channel")?,
         received_at: row.try_get_by("received_at")?,
         approved_at: row.try_get_by("approved_at")?,
         rejected_at: row.try_get_by("rejected_at")?,

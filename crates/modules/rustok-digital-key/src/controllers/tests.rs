@@ -136,6 +136,7 @@ async fn bridge_router_bounds_receipt_and_delivery_to_the_authenticated_oauth_cl
                 client,
                 StoreBinding {
                     store_id: "1".into(),
+                    sales_channel: None,
                     pools: BTreeSet::from(["POOL".into(), empty_pool.into()]),
                     issue_on_delivery: true,
                 },

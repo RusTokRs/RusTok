@@ -6,6 +6,8 @@ The embedded native module owns encrypted stock, bounded file imports, invoice
 intake, atomic approval or rejection, audited disclosure, and stock and issue
 reporting. Its Magento adapter reads live pool counts, submits committed invoices, and sends
 email from transient per-invoice disclosure followed by acknowledgement.
+Issued units show the store binding's recorded sales channel and the external
+store and order in both operator inventory views.
 When Accounting is selected, an operator can post acquisition and issue
 documents through tenant posting rules.
 
@@ -24,7 +26,8 @@ documents through tenant posting rules.
 - Runtime kind: Optional
 - Rollback unit: Component
 - Data boundary owner: `digital_key`.
-- Native migrations: `m20261209_000001_create_digital_key_stock` (additive, pre-activation).
+- Native migrations: `m20261209_000001_create_digital_key_stock` and
+  `m20261210_000001_add_invoice_sales_channel` (additive, pre-activation).
 - Rollback eligibility: `DeniedMaintenanceOnly`. Disabling the optional
   feature preserves data. Destructive schema rollback is denied.
 - Recovery invariants: retain the deployment keyring, fingerprint secret,
@@ -68,7 +71,8 @@ documents through tenant posting rules.
 - `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<disposable PostgreSQL database> cargo test -p rustok-digital-key --lib postgres_imports_and_delivery_matrix -- --ignored`
   verifies HTTP imports for XLSX, CSV and XML, the negative import cases,
   the operator inventory, payment intake, manual and automatic issue, repeat
-  requests, tenant and app isolation, acknowledgement, analytics and issue cost.
+  requests, tenant and app isolation, sales channel attribution, acknowledgement,
+  analytics and issue cost.
 - `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<disposable PostgreSQL database> MAGENTO_PRODUCTKEYS_PATH=<path to Dart/Productkeys> cargo test -p rustok-digital-key --lib postgres_magento_client_over_https -- --ignored`
   runs the Magento PHP client over loopback HTTPS against the Digital Keys
   routes and PostgreSQL. Requires OpenSSL, Python 3 and PHP with cURL.

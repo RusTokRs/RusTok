@@ -194,6 +194,7 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
         ("digital-keys-keyId", "Key ID"),
         ("digital-keys-pool", "Pool or SKU"),
         ("digital-keys-stockStatus", "Status"),
+        ("digital-keys-salesChannel", "Sales channel"),
         ("digital-keys-source", "Source"),
         ("digital-keys-location", "Location"),
         ("digital-keys-receivedAt", "Received"),
@@ -276,14 +277,25 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
                                         } else {
                                             text("digital-keys-available", "Available")
                                         };
+                                        let sale = unit.sale.map(|sale| {
+                                            let channel = sale.channel.unwrap_or_else(|| text("digital-keys-unknownSalesChannel", "Unknown"));
+                                            view! {
+                                                <span class="font-medium">{channel}</span>
+                                                <span class="block text-xs text-muted-foreground">
+                                                    {text("digital-keys-saleStore", "Store")} " " {sale.store_id}
+                                                    " · " {text("digital-keys-saleOrder", "Order")} " " {sale.order_id}
+                                                </span>
+                                            }.into_any()
+                                        }).unwrap_or_else(|| "—".into_any());
                                         view! { <tr>
                                             <td class="whitespace-nowrap px-3 py-2 font-mono" title=unit.id>{id}</td>
                                             <td class=CELL>{unit.pool}</td><td class=CELL>{status}</td>
+                                            <td class=CELL>{sale}</td>
                                             <td class=CELL>{unit.source}</td><td class=CELL>{unit.location}</td>
                                             <td class=CELL>{date}</td><td class=CELL>{unit.unit_cost} " " {unit.currency}</td>
                                         </tr> }
                                     }).collect_view()}
-                                    {empty.then(|| view! { <tr><td class=CELL colspan="7">{text("digital-keys-noKeys", "No keys match.")}</td></tr> })}
+                                    {empty.then(|| view! { <tr><td class=CELL colspan="8">{text("digital-keys-noKeys", "No keys match.")}</td></tr> })}
                                 </tbody>
                             </table>
                         </div>

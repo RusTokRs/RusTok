@@ -49,6 +49,14 @@ impl Matrix {
                     client,
                     StoreBinding {
                         store_id: store.into(),
+                        sales_channel: Some(
+                            if client == MAGENTO {
+                                "Magento"
+                            } else {
+                                "Digiseller"
+                            }
+                            .into(),
+                        ),
                         pools: ["WINDOWS", "XBOX", "CREDIT"].map(str::to_owned).into(),
                         issue_on_delivery: auto,
                     },
@@ -240,6 +248,7 @@ async fn run_storage_matrix(db: DatabaseConnection) {
     assert_eq!(units[0]["pool"], "WINDOWS");
     assert_eq!(units[0]["unit_cost"], "1.25");
     assert_eq!(units[0]["issued_at"], Value::Null);
+    assert_eq!(units[0]["sale"], Value::Null);
     assert_eq!(page["next_before_id"], Value::Null);
     assert!(!page.to_string().contains(WIN));
     assert!(units[0].get("ciphertext").is_none());
@@ -513,7 +522,12 @@ async fn run_storage_matrix(db: DatabaseConnection) {
         .await;
     matrix.post(Operator, &approve, json!({}), S::OK).await;
     matrix.post(Operator, &approve, json!({}), S::OK).await;
-    assert!(matrix.get(Operator, &units_query, S::OK).await["units"][0]["issued_at"].is_i64());
+    let magento_unit = matrix.get(Operator, &units_query, S::OK).await;
+    assert!(magento_unit["units"][0]["issued_at"].is_i64());
+    assert_eq!(
+        magento_unit["units"][0]["sale"],
+        json!({"channel":"Magento","store_id":"1","order_id":"matrix-1"})
+    );
     matrix.post(Operator, &reject, json!({}), S::CONFLICT).await;
     matrix
         .post(AutoStore, &delivery, json!({}), S::NOT_FOUND)
@@ -626,6 +640,12 @@ async fn run_storage_matrix(db: DatabaseConnection) {
     assert_eq!(
         matrix.post(AutoStore, &auto_url, json!({}), S::OK).await[0]["product_key"],
         ZERO
+    );
+    assert_eq!(
+        matrix
+            .get(Operator, "/api/digital-keys/units?pool=CREDIT", S::OK)
+            .await["units"][0]["sale"],
+        json!({"channel":"Digiseller","store_id":"2","order_id":"matrix-auto"})
     );
     assert_eq!(
         matrix.available(Magento).await,

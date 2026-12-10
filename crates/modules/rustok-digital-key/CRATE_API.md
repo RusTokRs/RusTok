@@ -67,6 +67,10 @@ in the implementation plan.
   The response contains up to 100 unit IDs and their acquisition and issue
   metadata. Pass `next_before_id` as `before_id` with the same filters for
   the next page. `unit_cost` is an exact decimal string in the row currency.
+  `sale` is null until issue. Once issued, it contains the external `store_id`,
+  `order_id` and the nullable `channel` recorded on invoice intake from
+  the authorized store binding. Operator invoice views expose the same label
+  as `sales_channel`.
 - Approve atomically assigns keys. Reject terminates an unapproved request.
   Disclose returns only assigned keys and commits an audit row before response.
 - Availability accepts `{}` to list all pools bound to the calling OAuth

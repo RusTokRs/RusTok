@@ -11,6 +11,7 @@ export type Unit = {
   currency: string;
   unit_cost: string;
   issued_at: number | null;
+  sale: { channel: string | null; store_id: string; order_id: string } | null;
 };
 
 export type UnitsPage = { units: Unit[]; next_before_id: string | null };

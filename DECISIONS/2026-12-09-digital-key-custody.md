@@ -63,8 +63,12 @@ fingerprints support tenant-wide deduplication.
 ## Context dimensions
 
 A dedicated OAuth service app receives distinct intake, stock read and
-delivery scopes. Its deployment binding contains the Magento store ID and
-allowed pools. Direct users have separately assigned operator permissions.
+delivery scopes. Its deployment binding contains the external store ID,
+allowed pools and an optional operator-configured sales channel label. Digital
+Keys records the label on the first successful invoice intake and uses it
+with the existing store and order references in the operator inventory.
+Retries retain the original label. Receipts without a recorded label retain
+unknown channel attribution. Direct users have separately assigned operator permissions.
 Operator approval is the default. An explicit trusted binding enables
 issuance from Magento's paid-invoice assertion, which grants the store
 authority over enrolled stock. Timestamps use UTC and monetary amounts use

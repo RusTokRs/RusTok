@@ -47,6 +47,7 @@ struct HttpState {
 struct StoreBinding {
     store_id: String,
     pools: BTreeSet<String>,
+    sales_channel: Option<String>,
     #[serde(default)]
     issue_on_delivery: bool,
 }
@@ -68,6 +69,10 @@ fn store_bindings() -> Result<BTreeMap<Uuid, StoreBinding>, DigitalKeyError> {
         || stores.iter().any(|(id, binding)| {
             id.is_nil()
                 || !label(&binding.store_id)
+                || binding
+                    .sales_channel
+                    .as_deref()
+                    .is_some_and(|channel| !label(channel))
                 || binding.pools.is_empty()
                 || binding.pools.len() > 128
                 || !binding.pools.iter().all(|pool| label(pool))
@@ -206,7 +211,7 @@ async fn submit(
     Ok(Json(
         state
             .vault
-            .submit(tenant.id, actor, invoice)
+            .submit(tenant.id, actor, invoice, binding.sales_channel.as_deref())
             .await
             .map_err(error)?,
     ))

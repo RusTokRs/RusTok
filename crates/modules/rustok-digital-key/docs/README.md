@@ -51,6 +51,7 @@ Magento sells and sends emails using only the per-invoice delivery response.
    {
      "00000000-0000-4000-8000-000000000001": {
        "store_id": "1",
+       "sales_channel": "Magento",
        "pools": ["SKU-POOL"],
        "issue_on_delivery": false
      }
@@ -61,6 +62,12 @@ Magento sells and sends emails using only the per-invoice delivery response.
    invoice replay identity. Configure `issue_on_delivery: true` only when
    the rebuilt Magento installation is trusted to assert payment and the
    buyer for its enrolled pools.
+
+   Set `sales_channel` on each binding to the label operators should see
+   for that integration, for example `Magento`, `Digiseller`, or a custom
+   channel name. The first accepted invoice captures that label. Changing
+   the configuration applies to new invoices. Older receipts without a
+   captured value show an unknown channel and keep their store and order IDs.
 
 ## Magento 2 configuration
 
@@ -91,7 +98,8 @@ return the same assignments on retry.
 
 Open **Digital keys** in either admin client. Each row represents one unit and
 shows its internal ID, pool, status, supplier or document reference, location,
-receipt date and acquisition cost. Filter by the exact pool code or SKU.
+receipt date and acquisition cost. Issued units also show the sales channel,
+external store and order ID. Filter by the exact pool code or SKU.
 After a successful receipt the list opens that batch. Use **All keys** to
 return to the whole inventory.
 

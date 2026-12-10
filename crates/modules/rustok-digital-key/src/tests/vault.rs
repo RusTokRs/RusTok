@@ -89,20 +89,29 @@ async fn stock_stays_atomic_and_issued_keys_are_scoped() {
     let batch_id = Uuid::new_v4();
     let csv = Bytes::from_static(b"type,sku,product_key\nserial,GAME-1,001234\n");
     let intake = vault
-        .submit(tenant, client, invoice("A", 2))
+        .submit(tenant, client, invoice("A", 2), Some("Magento"))
         .await
         .unwrap()
         .id;
     assert_eq!(
         vault
-            .submit(tenant, client, invoice("A", 2))
+            .submit(tenant, client, invoice("A", 2), Some("Reconfigured"))
             .await
             .unwrap()
             .id,
         intake
     );
+    assert_eq!(
+        vault
+            .invoice(tenant, intake)
+            .await
+            .unwrap()
+            .sales_channel
+            .as_deref(),
+        Some("Magento")
+    );
     assert!(matches!(
-        vault.submit(tenant, client, invoice("A", 3)).await,
+        vault.submit(tenant, client, invoice("A", 3), None).await,
         Err(DigitalKeyError::Conflict)
     ));
     vault
@@ -257,11 +266,25 @@ async fn excel_preserves_text_and_rejects_numbers_and_formulas() {
         Err(DigitalKeyError::Invalid(_))
     ));
     let receipt = vault
-        .submit(tenant, Uuid::new_v4(), invoice("B", 1))
+        .submit(tenant, Uuid::new_v4(), invoice("B", 1), None)
         .await
         .unwrap()
         .id;
     vault.approve(tenant, actor, receipt).await.unwrap();
+    let inventory = vault
+        .units(
+            tenant,
+            crate::dto::UnitsQuery {
+                pool: None,
+                batch_id: None,
+                before_id: None,
+            },
+        )
+        .await
+        .unwrap();
+    let sale = inventory.units[0].sale.as_ref().unwrap();
+    assert_eq!(sale.channel, None);
+    assert_eq!(sale.order_id, "OB");
     assert_eq!(
         vault.disclose(tenant, actor, receipt).await.unwrap()[0].product_key,
         "007300"
@@ -274,7 +297,7 @@ async fn magento_gets_only_its_assigned_keys_until_acknowledgement() {
     let actor = Uuid::new_v4();
     let client = Uuid::new_v4();
     let receipt = vault
-        .submit(tenant, client, invoice("M", 1))
+        .submit(tenant, client, invoice("M", 1), None)
         .await
         .unwrap()
         .id;
@@ -381,12 +404,12 @@ async fn postgres_competing_invoices_allocate_distinct_keys() {
         .await
         .unwrap();
     let first = vault
-        .submit(tenant, client, invoice("PG-1", 1))
+        .submit(tenant, client, invoice("PG-1", 1), None)
         .await
         .unwrap()
         .id;
     let second = vault
-        .submit(tenant, client, invoice("PG-2", 1))
+        .submit(tenant, client, invoice("PG-2", 1), None)
         .await
         .unwrap()
         .id;

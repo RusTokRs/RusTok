@@ -1717,3 +1717,7 @@ digital-keys-denied = You do not have permission for this operation.
 digital-keys-conflict = This batch or one of its keys is already registered.
 digital-keys-fileTooLarge = The import must be 2 MiB or smaller.
 digital-keys-requestFailed = The operation could not be confirmed. Retry without changing the form.
+digital-keys-salesChannel = Sales channel
+digital-keys-unknownSalesChannel = Unknown
+digital-keys-saleStore = Store
+digital-keys-saleOrder = Order

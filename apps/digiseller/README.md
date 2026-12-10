@@ -15,7 +15,8 @@ Run one independently configured instance per seller and RusToK store binding.
    `client_credentials`. Grant `digital_keys:read`, `digital_keys:create` and
    `digital_keys:resolve` as scopes and permissions. Bind its OAuth client ID
    in `RUSTOK_DIGITAL_KEY_STORES` to a store ID such as `digiseller:70` and the
-   mapped pool codes. Choose `issue_on_delivery: true` for automatic allocation
+   mapped pool codes. Set `sales_channel: "Digiseller"` on the binding to
+   record the channel on new invoices. Choose `issue_on_delivery: true` for automatic allocation
    after the adapter's verified payment, or leave it off for operator approval.
 2. In the Digiseller seller cabinet create an API key with invoice details
    permission. Configure the Supplier API own key. Use separate secrets for

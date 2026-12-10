@@ -850,6 +850,12 @@ export type AppMessageKey =
   | 'digital.keys.required'
   | 'digital-keys-reversal'
   | 'digital.keys.reversal'
+  | 'digital-keys-saleOrder'
+  | 'digital.keys.saleOrder'
+  | 'digital-keys-salesChannel'
+  | 'digital.keys.salesChannel'
+  | 'digital-keys-saleStore'
+  | 'digital.keys.saleStore'
   | 'digital-keys-save'
   | 'digital.keys.save'
   | 'digital-keys-saved'
@@ -870,6 +876,8 @@ export type AppMessageKey =
   | 'digital.keys.unavailable'
   | 'digital-keys-unitCost'
   | 'digital.keys.unitCost'
+  | 'digital-keys-unknownSalesChannel'
+  | 'digital.keys.unknownSalesChannel'
   | 'digital-keys-unset'
   | 'digital.keys.unset'
   | 'digital-keys-unsupported'
@@ -3976,6 +3984,12 @@ export interface AppMessageArgs {
   'digital.keys.required'?: Record<string, never>;
   'digital-keys-reversal'?: Record<string, never>;
   'digital.keys.reversal'?: Record<string, never>;
+  'digital-keys-saleOrder'?: Record<string, never>;
+  'digital.keys.saleOrder'?: Record<string, never>;
+  'digital-keys-salesChannel'?: Record<string, never>;
+  'digital.keys.salesChannel'?: Record<string, never>;
+  'digital-keys-saleStore'?: Record<string, never>;
+  'digital.keys.saleStore'?: Record<string, never>;
   'digital-keys-save'?: Record<string, never>;
   'digital.keys.save'?: Record<string, never>;
   'digital-keys-saved'?: Record<string, never>;
@@ -3996,6 +4010,8 @@ export interface AppMessageArgs {
   'digital.keys.unavailable'?: Record<string, never>;
   'digital-keys-unitCost'?: Record<string, never>;
   'digital.keys.unitCost'?: Record<string, never>;
+  'digital-keys-unknownSalesChannel'?: Record<string, never>;
+  'digital.keys.unknownSalesChannel'?: Record<string, never>;
   'digital-keys-unset'?: Record<string, never>;
   'digital.keys.unset'?: Record<string, never>;
   'digital-keys-unsupported'?: Record<string, never>;
@@ -7103,6 +7119,12 @@ export interface AppMessages {
   'digital.keys.required': Record<string, never>;
   'digital-keys-reversal': Record<string, never>;
   'digital.keys.reversal': Record<string, never>;
+  'digital-keys-saleOrder': Record<string, never>;
+  'digital.keys.saleOrder': Record<string, never>;
+  'digital-keys-salesChannel': Record<string, never>;
+  'digital.keys.salesChannel': Record<string, never>;
+  'digital-keys-saleStore': Record<string, never>;
+  'digital.keys.saleStore': Record<string, never>;
   'digital-keys-save': Record<string, never>;
   'digital.keys.save': Record<string, never>;
   'digital-keys-saved': Record<string, never>;
@@ -7123,6 +7145,8 @@ export interface AppMessages {
   'digital.keys.unavailable': Record<string, never>;
   'digital-keys-unitCost': Record<string, never>;
   'digital.keys.unitCost': Record<string, never>;
+  'digital-keys-unknownSalesChannel': Record<string, never>;
+  'digital.keys.unknownSalesChannel': Record<string, never>;
   'digital-keys-unset': Record<string, never>;
   'digital.keys.unset': Record<string, never>;
   'digital-keys-unsupported': Record<string, never>;

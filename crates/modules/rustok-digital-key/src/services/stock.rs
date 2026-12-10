@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::{
     dto::{
         ImportQuery, PoolReportQuery, PoolReportRow, Receipt, StockQuery, StockRow, UnitRow,
-        UnitsPage, UnitsQuery, label,
+        UnitSale, UnitsPage, UnitsQuery, label,
     },
     error::DigitalKeyError,
 };
@@ -35,9 +35,11 @@ impl Vault {
             .db
             .query_all_raw(statement(
                 &self.db,
-                "SELECT u.id,u.batch_id,u.pool,u.issued_at,b.source,b.location,b.received_at,b.currency,b.unit_cost
+                "SELECT u.id,u.batch_id,u.pool,u.issued_at,b.source,b.location,b.received_at,b.currency,b.unit_cost,
+                        i.sales_channel,i.store_id,i.order_id
                  FROM digital_key_units u
                  JOIN digital_key_batches b ON b.tenant_id=u.tenant_id AND b.id=u.batch_id
+                 LEFT JOIN digital_key_invoices i ON i.tenant_id=u.tenant_id AND i.id=u.invoice_id
                  WHERE u.tenant_id=$1 AND ($2 IS NULL OR u.pool=$2)
                    AND ($3 IS NULL OR u.batch_id=$3) AND ($4 IS NULL OR u.id<$4)
                  ORDER BY u.id DESC LIMIT $5",
@@ -59,6 +61,16 @@ impl Vault {
                 let unit_cost = from_minor_units(row.try_get_by("unit_cost")?, &currency)
                     .map_err(|_| DigitalKeyError::Storage)?
                     .to_string();
+                let issued_at: Option<i64> = row.try_get_by("issued_at")?;
+                let sale = issued_at
+                    .map(|_| {
+                        Ok::<_, DigitalKeyError>(UnitSale {
+                            channel: row.try_get_by("sales_channel")?,
+                            store_id: row.try_get_by("store_id")?,
+                            order_id: row.try_get_by("order_id")?,
+                        })
+                    })
+                    .transpose()?;
                 Ok(UnitRow {
                     id: row.try_get_by("id")?,
                     batch_id: row.try_get_by("batch_id")?,
@@ -66,7 +78,8 @@ impl Vault {
                     source: row.try_get_by("source")?,
                     location: row.try_get_by("location")?,
                     received_at: row.try_get_by("received_at")?,
-                    issued_at: row.try_get_by("issued_at")?,
+                    issued_at,
+                    sale,
                     currency,
                     unit_cost,
                 })

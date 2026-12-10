@@ -12,8 +12,21 @@ fn native_contract_matches_the_declared_module() {
     );
     assert_eq!(module.kind(), ModuleKind::Optional);
     assert!(module.dependencies().is_empty());
-    assert_eq!(module.migrations().len(), 1);
-    assert_eq!(module.migration_dependencies().len(), 1);
+    let migrations = module.migrations();
+    assert_eq!(
+        migrations
+            .iter()
+            .map(|migration| migration.name())
+            .collect::<Vec<_>>(),
+        [
+            "m20261209_000001_create_digital_key_stock",
+            "m20261210_000001_add_invoice_sales_channel",
+        ]
+    );
+    let dependencies = module.migration_dependencies();
+    assert_eq!(dependencies.len(), migrations.len());
+    assert_eq!(dependencies[1].migration, migrations[1].name());
+    assert_eq!(dependencies[1].after, [migrations[0].name()]);
 }
 
 #[test]
