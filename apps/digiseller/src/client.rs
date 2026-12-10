@@ -4,7 +4,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDateTime, TimeZone, Utc};
 use reqwest::{Client, Response, StatusCode, header};
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, de::DeserializeOwned};
@@ -73,6 +73,7 @@ struct Purchase {
     invoice_state: u32,
     cnt_goods: Option<Box<RawValue>>,
     unique_code_state: Option<UniqueCodeState>,
+    date_pay: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -83,6 +84,7 @@ struct UniqueCodeState {
 pub struct VerifiedPurchase {
     quantity: u32,
     already_delivered: bool,
+    paid_at: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -162,6 +164,11 @@ impl Upstream {
             already_delivered: record
                 .unique_code_state
                 .is_some_and(|code| matches!(code.state, 2..=4)),
+            paid_at: record
+                .date_pay
+                .as_ref()
+                .and_then(serde_json::Value::as_str)
+                .and_then(|date| payment_time(date, self.config.payment_time_offset)),
         })
     }
 
@@ -201,31 +208,36 @@ impl Upstream {
             )
             .await?;
         let quantity = purchase.quantity;
-        let id =
-            if lookup.status() == StatusCode::NOT_FOUND {
-                if read_json::<ApiFailure>(lookup, Failure::Rustok).await?.code
-                    != "DIGITAL_KEYS_NOT_FOUND"
-                {
-                    return Err(Failure::Rustok);
-                }
-                if purchase.already_delivered {
-                    return Err(Failure::InvalidPurchase);
-                }
-                let submitted = self.rustok_post("api/digital-keys/invoices", &token, json!({
+        let id = if lookup.status() == StatusCode::NOT_FOUND {
+            if read_json::<ApiFailure>(lookup, Failure::Rustok).await?.code
+                != "DIGITAL_KEYS_NOT_FOUND"
+            {
+                return Err(Failure::Rustok);
+            }
+            if purchase.already_delivered {
+                return Err(Failure::InvalidPurchase);
+            }
+            let mut input = json!({
                 "invoice_id": invoice_id,
                 "invoice_number": invoice_id,
                 "order_id": invoice_id,
                 "store_id": self.config.store_id,
                 "lines": [{"line_id": line_id, "pool": product.pool, "quantity": quantity}],
-            })).await?;
-                success::<Receipt>(submitted, Failure::Rustok).await?.id
-            } else {
-                let receipt: ReceiptStatus = success(lookup, Failure::Rustok).await?;
-                if purchase.already_delivered && !receipt.issued {
-                    return Err(Failure::InvalidPurchase);
-                }
-                receipt.id
-            };
+            });
+            if let Some(paid_at) = purchase.paid_at {
+                input["paid_at"] = json!(paid_at);
+            }
+            let submitted = self
+                .rustok_post("api/digital-keys/invoices", &token, input)
+                .await?;
+            success::<Receipt>(submitted, Failure::Rustok).await?.id
+        } else {
+            let receipt: ReceiptStatus = success(lookup, Failure::Rustok).await?;
+            if purchase.already_delivered && !receipt.issued {
+                return Err(Failure::InvalidPurchase);
+            }
+            receipt.id
+        };
 
         let response = self
             .rustok_post(
@@ -364,6 +376,24 @@ impl Upstream {
             .join(path)
             .map_err(|_| Failure::Rustok)
     }
+}
+
+fn payment_time(raw: &str, offset: Option<FixedOffset>) -> Option<i64> {
+    let value = raw.trim();
+    let millis = if let Ok(date) = DateTime::parse_from_rfc3339(value) {
+        date.timestamp_millis()
+    } else {
+        let offset = offset?;
+        let date = NaiveDateTime::parse_from_str(value, "%Y-%m-%d %H:%M:%S%.f")
+            .or_else(|_| NaiveDateTime::parse_from_str(value, "%Y-%m-%dT%H:%M:%S%.f"))
+            .ok()?;
+        offset
+            .from_local_datetime(&date)
+            .single()?
+            .timestamp_millis()
+    };
+    (millis > 0 && millis <= Utc::now().timestamp_millis().saturating_add(300_000))
+        .then_some(millis)
 }
 
 fn invoice_quantity(raw: Option<&RawValue>, mode: Quantity) -> Result<u32, Failure> {

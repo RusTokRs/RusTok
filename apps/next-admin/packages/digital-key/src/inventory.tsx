@@ -12,15 +12,21 @@ import {
   listUnits,
   receive,
   type ImportMode,
+  type UnitFilters,
   type UnitsPage
 } from './inventory-api';
 
-type Selection = {
-  pool: string;
+type Selection = UnitFilters & {
   batchId: string | null;
   cursors: (string | null)[];
 };
-const allUnits = { pool: '', batchId: null, cursors: [null] };
+const emptyFilters = {
+  pool: '',
+  salesChannel: '',
+  issuedFrom: '',
+  issuedThrough: ''
+};
+const allUnits = { ...emptyFilters, batchId: null, cursors: [null] };
 
 function errorKey(error: unknown) {
   if (error instanceof InventoryError) {
@@ -44,7 +50,7 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
   const t = useTranslations('digital.keys');
   const locale = useLocale();
   const [mode, setMode] = useState<ImportMode | null>(null);
-  const [filter, setFilter] = useState('');
+  const [filters, setFilters] = useState<UnitFilters>(emptyFilters);
   const [selection, setSelection] = useState<Selection>(allUnits);
   const [result, setResult] = useState<{
     selection: Selection;
@@ -61,10 +67,10 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    const { pool, batchId, cursors } = selection;
+    const { batchId, cursors } = selection;
     listUnits(
       scope,
-      pool,
+      selection,
       batchId,
       cursors.at(-1) ?? null,
       controller.signal
@@ -103,8 +109,8 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
       );
       importId.current = null;
       setMode(null);
-      setFilter(pool);
-      setSelection({ pool, batchId: id, cursors: [null] });
+      setFilters({ ...emptyFilters, pool });
+      setSelection({ ...allUnits, pool, batchId: id });
       setFeedback('imported');
     } catch (error) {
       setFeedback(errorKey(error));
@@ -119,12 +125,22 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
     'pool',
     'stockStatus',
     'salesChannel',
+    'paidAt',
+    'handoff',
     'source',
     'location',
     'receivedAt',
     'issuedAt',
     'unitCost'
   ] as const;
+  const time = new Intl.DateTimeFormat(locale, {
+    timeZone: 'UTC',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
   return (
     <section className='space-y-4' aria-label={t('inventory')}>
       <div className='flex flex-wrap gap-2'>
@@ -243,15 +259,54 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
         className='flex flex-wrap items-end gap-2'
         onSubmit={(event) => {
           event.preventDefault();
-          setSelection({ pool: filter.trim(), batchId: null, cursors: [null] });
+          setSelection({
+            ...allUnits,
+            ...filters,
+            pool: filters.pool.trim(),
+            salesChannel: filters.salesChannel.trim()
+          });
         }}
       >
         <label className='grid gap-1'>
           {t('filterPool')}
           <Input
-            value={filter}
+            value={filters.pool}
             maxLength={128}
-            onChange={(event) => setFilter(event.target.value)}
+            onChange={(event) =>
+              setFilters({ ...filters, pool: event.target.value })
+            }
+          />
+        </label>
+        <label className='grid gap-1'>
+          {t('filterChannel')}
+          <Input
+            value={filters.salesChannel}
+            maxLength={128}
+            onChange={(event) =>
+              setFilters({ ...filters, salesChannel: event.target.value })
+            }
+          />
+        </label>
+        <label className='grid gap-1'>
+          {t('issuedFrom')}
+          <Input
+            type='date'
+            value={filters.issuedFrom}
+            max={filters.issuedThrough || undefined}
+            onChange={(event) =>
+              setFilters({ ...filters, issuedFrom: event.target.value })
+            }
+          />
+        </label>
+        <label className='grid gap-1'>
+          {t('issuedThrough')}
+          <Input
+            type='date'
+            value={filters.issuedThrough}
+            min={filters.issuedFrom || undefined}
+            onChange={(event) =>
+              setFilters({ ...filters, issuedThrough: event.target.value })
+            }
           />
         </label>
         <Button type='submit' variant='outline'>
@@ -261,7 +316,7 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
           type='button'
           variant='outline'
           onClick={() => {
-            setFilter('');
+            setFilters(emptyFilters);
             setSelection({ ...allUnits });
           }}
         >
@@ -316,7 +371,58 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
                         '—'
                       )}
                     </td>
-                    <td className='px-3 py-2'>{unit.source}</td>
+                    <td className='px-3 py-2 whitespace-nowrap'>
+                      {unit.sale?.paid_at != null
+                        ? time.format(unit.sale.paid_at)
+                        : '—'}
+                    </td>
+                    <td className='px-3 py-2'>
+                      {unit.sale ? (
+                        unit.sale.delivered_at != null ? (
+                          <>
+                            {t('handoffConfirmed')}
+                            <div className='text-xs whitespace-nowrap'>
+                              {time.format(unit.sale.delivered_at)}
+                            </div>
+                          </>
+                        ) : unit.sale.delivery_started_at != null ? (
+                          <>
+                            {t('handoffFetched')}
+                            <div className='text-xs whitespace-nowrap'>
+                              {time.format(unit.sale.delivery_started_at)}
+                            </div>
+                          </>
+                        ) : (
+                          t('handoffWaiting')
+                        )
+                      ) : (
+                        '—'
+                      )}
+                    </td>
+                    <td className='px-3 py-2'>
+                      {unit.source}
+                      <details className='mt-1 text-xs'>
+                        <summary className='cursor-pointer'>
+                          {t('trace')}
+                        </summary>
+                        <dl className='space-y-1 break-all'>
+                          <dt>{t('batchId')}</dt>
+                          <dd className='font-mono'>{unit.batch_id}</dd>
+                          <dt>{t('recordedBy')}</dt>
+                          <dd className='font-mono'>{unit.recorded_by}</dd>
+                          {unit.sale && (
+                            <>
+                              <dt>{t('invoiceNumber')}</dt>
+                              <dd>{unit.sale.invoice_number}</dd>
+                              <dt>{t('approvedBy')}</dt>
+                              <dd className='font-mono'>
+                                {unit.sale.approved_by}
+                              </dd>
+                            </>
+                          )}
+                        </dl>
+                      </details>
+                    </td>
                     <td className='px-3 py-2'>{unit.location}</td>
                     <td className='px-3 py-2 whitespace-nowrap'>
                       {new Date(unit.received_at).toLocaleDateString(locale, {
@@ -326,14 +432,7 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
                     <td className='px-3 py-2 whitespace-nowrap'>
                       {unit.issued_at === null
                         ? '—'
-                        : new Date(unit.issued_at).toLocaleString(locale, {
-                            timeZone: 'UTC',
-                            day: '2-digit',
-                            month: '2-digit',
-                            year: 'numeric',
-                            hour: '2-digit',
-                            minute: '2-digit'
-                          })}
+                        : time.format(unit.issued_at)}
                     </td>
                     <td className='px-3 py-2 whitespace-nowrap'>
                       {unit.unit_cost} {unit.currency}

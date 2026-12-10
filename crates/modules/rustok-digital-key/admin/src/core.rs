@@ -59,6 +59,30 @@ pub fn manual_csv(input: &str) -> Vec<u8> {
     csv.into_bytes()
 }
 
+pub fn issue_interval(from: &str, through: &str) -> Result<(Option<i64>, Option<i64>), ()> {
+    let midnight = |value: &str, add_day: bool| -> Result<Option<i64>, ()> {
+        if value.is_empty() {
+            return Ok(None);
+        }
+        let mut day = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| ())?;
+        if add_day {
+            day = day.succ_opt().ok_or(())?;
+        }
+        Ok(Some(
+            day.and_hms_opt(0, 0, 0)
+                .ok_or(())?
+                .and_utc()
+                .timestamp_millis(),
+        ))
+    };
+    let from = midnight(from, false)?;
+    let until = midnight(through, true)?;
+    if from.zip(until).is_some_and(|(from, until)| from >= until) {
+        return Err(());
+    }
+    Ok((from, until))
+}
+
 #[cfg(target_arch = "wasm32")]
 pub fn file_format(name: &str) -> Option<&'static str> {
     match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {

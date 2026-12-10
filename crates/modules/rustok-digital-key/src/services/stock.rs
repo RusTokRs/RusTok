@@ -28,26 +28,42 @@ impl Vault {
         query: UnitsQuery,
     ) -> Result<UnitsPage, DigitalKeyError> {
         const PAGE_SIZE: usize = 100;
-        if query.pool.as_deref().is_some_and(|pool| !label(pool)) {
-            return Err(DigitalKeyError::Invalid("invalid pool code"));
+        if query.pool.as_deref().is_some_and(|pool| !label(pool))
+            || query
+                .sales_channel
+                .as_deref()
+                .is_some_and(|channel| !label(channel))
+            || query.issued_from_ms.is_some_and(|value| value < 0)
+            || query.issued_until_ms.is_some_and(|value| value <= 0)
+            || query
+                .issued_from_ms
+                .zip(query.issued_until_ms)
+                .is_some_and(|(from, until)| from >= until)
+        {
+            return Err(DigitalKeyError::Invalid("invalid inventory filters"));
         }
         let rows = self
             .db
             .query_all_raw(statement(
                 &self.db,
-                "SELECT u.id,u.batch_id,u.pool,u.issued_at,b.source,b.location,b.received_at,b.currency,b.unit_cost,
-                        i.sales_channel,i.store_id,i.order_id
+                "SELECT u.id,u.batch_id,u.pool,u.issued_at,b.source,b.location,b.received_at,b.recorded_by,b.currency,b.unit_cost,
+                        i.sales_channel,i.store_id,i.order_id,i.invoice_number,i.paid_at,i.approved_by,i.delivery_started_at,i.delivered_at
                  FROM digital_key_units u
                  JOIN digital_key_batches b ON b.tenant_id=u.tenant_id AND b.id=u.batch_id
                  LEFT JOIN digital_key_invoices i ON i.tenant_id=u.tenant_id AND i.id=u.invoice_id
                  WHERE u.tenant_id=$1 AND ($2 IS NULL OR u.pool=$2)
                    AND ($3 IS NULL OR u.batch_id=$3) AND ($4 IS NULL OR u.id<$4)
-                 ORDER BY u.id DESC LIMIT $5",
+                   AND ($5 IS NULL OR i.sales_channel=$5)
+                   AND ($6 IS NULL OR u.issued_at >= $6) AND ($7 IS NULL OR u.issued_at < $7)
+                 ORDER BY u.id DESC LIMIT $8",
                 [
                     tenant.into(),
                     query.pool.into(),
                     query.batch_id.into(),
                     query.before_id.into(),
+                    query.sales_channel.into(),
+                    query.issued_from_ms.into(),
+                    query.issued_until_ms.into(),
                     (PAGE_SIZE as i64 + 1).into(),
                 ],
             ))
@@ -68,6 +84,11 @@ impl Vault {
                             channel: row.try_get_by("sales_channel")?,
                             store_id: row.try_get_by("store_id")?,
                             order_id: row.try_get_by("order_id")?,
+                            invoice_number: row.try_get_by("invoice_number")?,
+                            paid_at: row.try_get_by("paid_at")?,
+                            approved_by: row.try_get_by("approved_by")?,
+                            delivery_started_at: row.try_get_by("delivery_started_at")?,
+                            delivered_at: row.try_get_by("delivered_at")?,
                         })
                     })
                     .transpose()?;
@@ -78,6 +99,7 @@ impl Vault {
                     source: row.try_get_by("source")?,
                     location: row.try_get_by("location")?,
                     received_at: row.try_get_by("received_at")?,
+                    recorded_by: row.try_get_by("recorded_by")?,
                     issued_at,
                     sale,
                     currency,

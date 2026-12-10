@@ -49,11 +49,20 @@ async function forward(request: Request) {
     admission.headers.set('content-type', 'application/octet-stream');
   }
 
-  const resource = write ? 'imports' : 'units';
-  const query = new URL(request.url).search;
+  const search = new URL(request.url).searchParams;
+  const view = search.get('view');
+  if (
+    view !== null &&
+    (write || view !== 'orders' || search.getAll('view').length !== 1)
+  ) {
+    return failure(400, 'BAD_USER_INPUT');
+  }
+  search.delete('view');
+  const resource = write ? 'imports' : view === 'orders' ? 'invoices' : 'units';
+  const query = search.toString();
   try {
     const upstream = await fetch(
-      `${RUSTOK_API_BASE_URL}/api/digital-keys/${resource}${query}`,
+      `${RUSTOK_API_BASE_URL}/api/digital-keys/${resource}?${query}`,
       {
         method: request.method,
         headers: admission.headers,

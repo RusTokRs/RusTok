@@ -3,7 +3,10 @@ use sea_orm::{ConnectionTrait, DbBackend, QueryResult, TransactionTrait};
 use uuid::Uuid;
 
 use crate::{
-    dto::{Allocation, DisclosedKey, Invoice, InvoiceLine, InvoiceView, Receipt, ReceiptStatus},
+    dto::{
+        Allocation, DisclosedKey, Invoice, InvoiceLine, InvoiceQuery, InvoiceView, Receipt,
+        ReceiptStatus, label,
+    },
     error::DigitalKeyError,
 };
 
@@ -40,14 +43,21 @@ impl Vault {
         sales_channel: Option<&str>,
     ) -> Result<Receipt, DigitalKeyError> {
         invoice.normalize()?;
+        let received_at = Utc::now().timestamp_millis();
+        if invoice
+            .paid_at
+            .is_some_and(|paid_at| paid_at <= 0 || paid_at > received_at.saturating_add(300_000))
+        {
+            return Err(DigitalKeyError::Invalid("invalid payment timestamp"));
+        }
         let tx = self.db.begin().await?;
         let id = Uuid::new_v4();
         let created = tx
             .execute_raw(statement(
                 &tx,
                 "INSERT INTO digital_key_invoices
-                (tenant_id,id,client_id,invoice_id,invoice_number,order_id,store_id,received_at,sales_channel)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)
+                (tenant_id,id,client_id,invoice_id,invoice_number,order_id,store_id,received_at,sales_channel,paid_at)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
              ON CONFLICT (tenant_id,client_id,invoice_id) DO NOTHING",
                 [
                     tenant.into(),
@@ -57,8 +67,9 @@ impl Vault {
                     invoice.invoice_number.clone().into(),
                     invoice.order_id.clone().into(),
                     invoice.store_id.clone().into(),
-                    Utc::now().timestamp_millis().into(),
+                    received_at.into(),
                     sales_channel.into(),
+                    invoice.paid_at.into(),
                 ],
             ))
             .await?;
@@ -82,6 +93,14 @@ impl Vault {
                 || lines(&tx, tenant, id).await? != invoice.lines
             {
                 return Err(DigitalKeyError::Conflict);
+            }
+            if let Some(paid_at) = invoice.paid_at {
+                tx.execute_raw(statement(
+                    &tx,
+                    "UPDATE digital_key_invoices SET paid_at=$1 WHERE tenant_id=$2 AND id=$3 AND paid_at IS NULL",
+                    [paid_at.into(), tenant.into(), id.into()],
+                ))
+                .await?;
             }
             id
         };
@@ -185,18 +204,30 @@ impl Vault {
     pub async fn invoices(
         &self,
         tenant: Uuid,
-        offset: u32,
+        query: InvoiceQuery,
     ) -> Result<Vec<InvoiceView>, DigitalKeyError> {
-        if offset > 100_000 {
-            return Err(DigitalKeyError::Invalid("invalid invoice offset"));
+        if query.offset > 100_000
+            || query
+                .sales_channel
+                .as_deref()
+                .is_some_and(|channel| !label(channel))
+        {
+            return Err(DigitalKeyError::Invalid("invalid invoice filters"));
         }
         let rows = self
             .db
             .query_all_raw(statement(
                 &self.db,
                 "SELECT * FROM digital_key_invoices WHERE tenant_id=$1
-             ORDER BY received_at DESC,id DESC LIMIT 100 OFFSET $2",
-                [tenant.into(), i64::from(offset).into()],
+                 AND ($2 IS NULL OR sales_channel=$2)
+                 AND (NOT $3 OR (approved_at IS NULL AND rejected_at IS NULL))
+                 ORDER BY received_at DESC,id DESC LIMIT 100 OFFSET $4",
+                [
+                    tenant.into(),
+                    query.sales_channel.into(),
+                    query.pending_only.into(),
+                    i64::from(query.offset).into(),
+                ],
             ))
             .await?;
         rows.iter()
@@ -436,8 +467,10 @@ fn view(
         store_id: row.try_get_by("store_id")?,
         sales_channel: row.try_get_by("sales_channel")?,
         received_at: row.try_get_by("received_at")?,
+        paid_at: row.try_get_by("paid_at")?,
         approved_at: row.try_get_by("approved_at")?,
         rejected_at: row.try_get_by("rejected_at")?,
+        delivery_started_at: row.try_get_by("delivery_started_at")?,
         delivered_at: row.try_get_by("delivered_at")?,
         lines,
         allocations,

@@ -54,6 +54,7 @@ fn config(origin: Url, pool: &str) -> Arc<Config> {
         seller_id: 70,
         seller_api_key: "test-api-key".into(),
         supplier_key: "test-supplier-key".into(),
+        payment_time_offset: Some("+03:00".parse().unwrap()),
         products: BTreeMap::from([
             (
                 "game-8".into(),
@@ -149,6 +150,7 @@ async fn purchase(
         "invoice_state": state,
         "item_id": item,
         "cnt_goods": count,
+        "date_pay": "2026-01-01 03:00:00",
         "unique_code_state": {"state": if delivered { 2 } else { 1 }}
     }}))
 }
@@ -198,6 +200,7 @@ async fn submit(
         body,
         json!({
             "invoice_id": "42", "invoice_number": "42", "order_id": "42", "store_id": "digiseller:70",
+            "paid_at": 1_767_225_600_000_i64,
             "lines": [{"line_id": "8", "pool": "POOL", "quantity": 2}]
         })
     );

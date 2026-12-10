@@ -5,6 +5,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
+use chrono::FixedOffset;
 use secrecy::SecretString;
 use serde::Deserialize;
 use url::Url;
@@ -19,6 +20,7 @@ pub struct Config {
     pub seller_id: u64,
     pub seller_api_key: SecretString,
     pub supplier_key: SecretString,
+    pub payment_time_offset: Option<FixedOffset>,
     pub products: BTreeMap<String, Product>,
 }
 
@@ -80,6 +82,15 @@ impl Config {
                 }),
             "DIGISELLER_PRODUCTS must map unique product IDs to valid pools"
         );
+        let payment_time_offset = match env::var("DIGISELLER_PAYMENT_TIME_OFFSET") {
+            Ok(value) => Some(
+                value
+                    .parse()
+                    .context("Invalid DIGISELLER_PAYMENT_TIME_OFFSET")?,
+            ),
+            Err(env::VarError::NotPresent) => None,
+            Err(error) => return Err(error).context("Invalid DIGISELLER_PAYMENT_TIME_OFFSET"),
+        };
 
         Ok(Self {
             bind: env::var("DIGISELLER_BIND")
@@ -93,6 +104,7 @@ impl Config {
             seller_id,
             seller_api_key: required("DIGISELLER_SELLER_API_KEY")?.into(),
             supplier_key: required("DIGISELLER_SUPPLIER_KEY")?.into(),
+            payment_time_offset,
             products,
         })
     }

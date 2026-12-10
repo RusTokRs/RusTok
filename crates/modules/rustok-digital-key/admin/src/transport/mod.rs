@@ -2,7 +2,7 @@ mod graphql_adapter;
 mod rest_adapter;
 
 pub use graphql_adapter::{Scope, add_field, fields, values, write_values};
-pub use rest_adapter::{ImportError, receive, units};
+pub use rest_adapter::{ImportError, orders, receive, units};
 
 use crate::model::JournalPage;
 

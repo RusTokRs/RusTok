@@ -33,6 +33,7 @@ Run one independently configured instance per seller and RusToK store binding.
 | `DIGISELLER_SELLER_ID` | Digiseller account ID |
 | `DIGISELLER_SELLER_API_KEY` | Digiseller seller API key with invoice details access |
 | `DIGISELLER_SUPPLIER_KEY` | Supplier API own key used to verify callbacks |
+| `DIGISELLER_PAYMENT_TIME_OFFSET` | Optional confirmed UTC offset for zone-less seller `date_pay` values, for example `+03:00` |
 | `DIGISELLER_PRODUCTS` | Map from signed supplier product identifiers to marketplace product IDs and vault pools |
 | `DIGISELLER_BIND` | Private listen address. Defaults to `127.0.0.1:8080`. |
 
@@ -50,6 +51,10 @@ Digiseller invoice contains the authoritative unit count. Counts must be whole
 units from 1 through 500. Use dedicated Digiseller products for separate pools.
 Callback options are outside the supplier signature and do not select a pool
 or quantity.
+
+The adapter passes a verified seller payment date when the timestamp includes
+an offset or the deployment supplies the correct offset. Deploy the RusToK
+payment timestamp support before upgrading the adapter.
 
 ## Run and connect
 

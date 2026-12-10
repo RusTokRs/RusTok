@@ -101,9 +101,17 @@ shows its internal ID, pool, status, supplier or document reference, location,
 receipt date and acquisition cost. Issued units also show their allocation
 timestamp in UTC, sales channel, external store and order ID. The allocation
 timestamp records the moment RusToK assigned the unit to its invoice. Filter
-by the exact pool code or SKU.
+by exact pool code, sales channel and an inclusive range of UTC issue dates.
+Expand **Batch and activity** in the source column for batch, invoice and
+actor IDs.
 After a successful receipt the list opens that batch. Use **All keys** to
 return to the whole inventory.
+
+Open **Orders and handoff** for accepted invoices, including those still
+awaiting issue. The payment timestamp comes from the external system.
+The handoff status records waiting for pickup, connector retrieval and
+explicit confirmation. Magento confirms its mail handoff. Digiseller's
+retrieval remains visible while its external delivery is unconfirmed in RusToK.
 
 Choose **Add keys** to enter one key per line, or **Import file** to select a
 CSV, XLSX or XML file. Set the pool, source reference, receiving location,

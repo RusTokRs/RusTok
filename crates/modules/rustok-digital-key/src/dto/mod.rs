@@ -40,6 +40,8 @@ pub(crate) struct Invoice {
     pub invoice_number: String,
     pub order_id: String,
     pub store_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paid_at: Option<i64>,
     pub lines: Vec<InvoiceLine>,
 }
 
@@ -107,13 +109,25 @@ pub(crate) struct InvoiceView {
     pub store_id: String,
     pub sales_channel: Option<String>,
     pub received_at: i64,
+    pub paid_at: Option<i64>,
     pub approved_at: Option<i64>,
     pub rejected_at: Option<i64>,
+    pub delivery_started_at: Option<i64>,
     pub delivered_at: Option<i64>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub lines: Vec<InvoiceLine>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub allocations: Vec<Allocation>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct InvoiceQuery {
+    #[serde(default)]
+    pub offset: u32,
+    #[serde(default)]
+    pub pending_only: bool,
+    pub sales_channel: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -159,12 +173,15 @@ pub(crate) struct StockQuery {
     pub offset: Option<u32>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct UnitsQuery {
     pub pool: Option<String>,
     pub batch_id: Option<Uuid>,
     pub before_id: Option<Uuid>,
+    pub sales_channel: Option<String>,
+    pub issued_from_ms: Option<i64>,
+    pub issued_until_ms: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -175,6 +192,7 @@ pub(crate) struct UnitRow {
     pub source: String,
     pub location: String,
     pub received_at: i64,
+    pub recorded_by: Uuid,
     pub currency: String,
     pub unit_cost: String,
     pub issued_at: Option<i64>,
@@ -186,6 +204,11 @@ pub(crate) struct UnitSale {
     pub channel: Option<String>,
     pub store_id: String,
     pub order_id: String,
+    pub invoice_number: String,
+    pub paid_at: Option<i64>,
+    pub approved_by: Uuid,
+    pub delivery_started_at: Option<i64>,
+    pub delivered_at: Option<i64>,
 }
 
 #[derive(Serialize)]

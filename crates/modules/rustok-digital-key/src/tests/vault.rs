@@ -64,6 +64,7 @@ fn invoice(id: &str, quantity: i32) -> Invoice {
         invoice_number: format!("N{id}"),
         order_id: format!("O{id}"),
         store_id: "1".into(),
+        paid_at: None,
         lines: vec![InvoiceLine {
             line_id: "1".into(),
             pool: "GAME-1".into(),
@@ -272,14 +273,7 @@ async fn excel_preserves_text_and_rejects_numbers_and_formulas() {
         .id;
     vault.approve(tenant, actor, receipt).await.unwrap();
     let inventory = vault
-        .units(
-            tenant,
-            crate::dto::UnitsQuery {
-                pool: None,
-                batch_id: None,
-                before_id: None,
-            },
-        )
+        .units(tenant, crate::dto::UnitsQuery::default())
         .await
         .unwrap();
     let sale = inventory.units[0].sale.as_ref().unwrap();

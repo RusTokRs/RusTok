@@ -69,6 +69,9 @@ Keys records the label on the first successful invoice intake and uses it
 with the existing store and order references in the operator inventory.
 Retries retain the original label. Receipts without a recorded label retain
 unknown channel attribution. Direct users have separately assigned operator permissions.
+External clients may attach a verified payment timestamp to the invoice.
+Digital Keys preserves the first supplied value. It records allocation,
+disclosure and handoff acknowledgement separately from the external payment.
 Operator approval is the default. An explicit trusted binding enables
 issuance from Magento's paid-invoice assertion, which grants the store
 authority over enrolled stock. Timestamps use UTC and monetary amounts use

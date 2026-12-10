@@ -422,7 +422,9 @@ async fn run_storage_matrix(db: DatabaseConnection) {
     );
 
     let lines = json!([{"line_id":"B","pool":"XBOX","quantity":1},{"line_id":"A","pool":"WINDOWS","quantity":2}]);
-    let paid_invoice = invoice("matrix-1", "1", lines.clone());
+    let mut paid_invoice = invoice("matrix-1", "1", lines.clone());
+    let paid_at = 1_767_225_600_000_i64;
+    paid_invoice["paid_at"] = json!(paid_at);
     let submitted = matrix
         .post(
             Magento,
@@ -492,6 +494,16 @@ async fn run_storage_matrix(db: DatabaseConnection) {
     let approve = format!("{detail}/approve");
     let acknowledge = format!("{detail}/delivered");
     let reject = format!("{detail}/reject");
+    let pending = matrix
+        .get(
+            Operator,
+            "/api/digital-keys/invoices?pending_only=true&sales_channel=Magento",
+            S::OK,
+        )
+        .await;
+    assert_eq!(pending.as_array().unwrap().len(), 1);
+    assert_eq!(pending[0]["id"], submitted["id"]);
+    assert_eq!(pending[0]["paid_at"], paid_at);
     matrix
         .post(Magento, &delivery, json!({}), S::CONFLICT)
         .await;
@@ -522,11 +534,47 @@ async fn run_storage_matrix(db: DatabaseConnection) {
         .await;
     matrix.post(Operator, &approve, json!({}), S::OK).await;
     matrix.post(Operator, &approve, json!({}), S::OK).await;
+    assert_eq!(
+        matrix
+            .get(
+                Operator,
+                "/api/digital-keys/invoices?pending_only=true&sales_channel=Magento",
+                S::OK
+            )
+            .await,
+        json!([])
+    );
     let magento_unit = matrix.get(Operator, &units_query, S::OK).await;
     assert!(magento_unit["units"][0]["issued_at"].is_i64());
+    let unit = &magento_unit["units"][0];
+    assert_eq!(unit["sale"]["channel"], "Magento");
+    assert_eq!(unit["sale"]["store_id"], "1");
+    assert_eq!(unit["sale"]["order_id"], "matrix-1");
+    assert_eq!(unit["sale"]["paid_at"], paid_at);
+    assert_eq!(unit["sale"]["delivery_started_at"], Value::Null);
+    let issue_time = unit["issued_at"].as_i64().unwrap();
     assert_eq!(
-        magento_unit["units"][0]["sale"],
-        json!({"channel":"Magento","store_id":"1","order_id":"matrix-1"})
+        matrix
+            .get(
+                Operator,
+                &format!("{units_query}&sales_channel=Magento&issued_from_ms={issue_time}"),
+                S::OK
+            )
+            .await["units"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        matrix
+            .get(
+                Operator,
+                &format!("{units_query}&issued_until_ms={issue_time}"),
+                S::OK
+            )
+            .await["units"],
+        json!([])
     );
     matrix.post(Operator, &reject, json!({}), S::CONFLICT).await;
     matrix
@@ -580,6 +628,8 @@ async fn run_storage_matrix(db: DatabaseConnection) {
     );
     matrix.post(Magento, &acknowledge, json!({}), S::OK).await;
     matrix.post(Magento, &acknowledge, json!({}), S::OK).await;
+    let acknowledged = matrix.get(Operator, &units_query, S::OK).await;
+    assert!(acknowledged["units"][0]["sale"]["delivered_at"].is_i64());
     matrix
         .post(Magento, &delivery, json!({}), S::CONFLICT)
         .await;
@@ -641,12 +691,18 @@ async fn run_storage_matrix(db: DatabaseConnection) {
         matrix.post(AutoStore, &auto_url, json!({}), S::OK).await[0]["product_key"],
         ZERO
     );
-    assert_eq!(
-        matrix
-            .get(Operator, "/api/digital-keys/units?pool=CREDIT", S::OK)
-            .await["units"][0]["sale"],
-        json!({"channel":"Digiseller","store_id":"2","order_id":"matrix-auto"})
-    );
+    let other_sale = matrix
+        .get(
+            Operator,
+            "/api/digital-keys/units?pool=CREDIT&sales_channel=Digiseller",
+            S::OK,
+        )
+        .await;
+    assert_eq!(other_sale["units"][0]["sale"]["channel"], "Digiseller");
+    assert_eq!(other_sale["units"][0]["sale"]["store_id"], "2");
+    assert_eq!(other_sale["units"][0]["sale"]["order_id"], "matrix-auto");
+    assert!(other_sale["units"][0]["sale"]["delivery_started_at"].is_i64());
+    assert_eq!(other_sale["units"][0]["sale"]["delivered_at"], Value::Null);
     assert_eq!(
         matrix.available(Magento).await,
         json!({"WINDOWS":0,"XBOX":0,"CREDIT":0})

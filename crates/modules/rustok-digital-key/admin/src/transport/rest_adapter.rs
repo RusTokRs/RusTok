@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 use serde::{Deserialize, de::DeserializeOwned};
 
 use super::Scope;
-use crate::model::{ReceiptInput, UnitFilter, UnitsPage};
+use crate::model::{OrderFilter, ReceiptInput, SaleOrder, UnitFilter, UnitsPage};
 
 #[derive(Clone, Copy)]
 pub enum ImportError {
@@ -64,7 +64,20 @@ pub async fn units(scope: &Scope, filter: &UnitFilter) -> Result<UnitsPage, Impo
     if let Some(cursor) = filter.cursors.last() {
         request = request.query(&[("before_id", cursor)]);
     }
+    if !filter.sales_channel.is_empty() {
+        request = request.query(&[("sales_channel", filter.sales_channel.as_str())]);
+    }
+    if let Some(from) = filter.issued_from_ms {
+        request = request.query(&[("issued_from_ms", from)]);
+    }
+    if let Some(until) = filter.issued_until_ms {
+        request = request.query(&[("issued_until_ms", until)]);
+    }
     execute(request).await
+}
+
+pub async fn orders(scope: &Scope, filter: &OrderFilter) -> Result<Vec<SaleOrder>, ImportError> {
+    execute(request(scope, reqwest::Method::GET, "/api/digital-keys/invoices")?.query(filter)).await
 }
 
 pub async fn receive(

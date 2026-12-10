@@ -25,8 +25,8 @@ use uuid::Uuid;
 
 use crate::{
     dto::{
-        DisclosedKey, ImportQuery, Invoice, InvoiceView, PoolReportQuery, PoolReportRow, Receipt,
-        ReceiptStatus, StockQuery, StockRow, UnitsPage, UnitsQuery, label,
+        DisclosedKey, ImportQuery, Invoice, InvoiceQuery, InvoiceView, PoolReportQuery,
+        PoolReportRow, Receipt, ReceiptStatus, StockQuery, StockRow, UnitsPage, UnitsQuery, label,
     },
     error::DigitalKeyError,
     integrations::StockPostingPortFactory,
@@ -296,19 +296,13 @@ async fn units(
     ))
 }
 
-#[derive(Deserialize)]
-struct InvoiceQuery {
-    #[serde(default)]
-    offset: u32,
-}
-
 async fn invoices(
     State(state): State<HttpState>,
     tenant: TenantContext,
     auth: AuthContext,
     principal: AuthPrincipalContext,
     headers: HeaderMap,
-    Query(query): Query<InvoiceQuery>,
+    query: Result<Query<InvoiceQuery>, QueryRejection>,
 ) -> HttpResult<Json<Vec<InvoiceView>>> {
     state
         .admit(
@@ -319,10 +313,12 @@ async fn invoices(
             &headers,
         )
         .await?;
+    let Query(query) =
+        query.map_err(|_| error(DigitalKeyError::Invalid("invalid invoice filters")))?;
     Ok(Json(
         state
             .vault
-            .invoices(tenant.id, query.offset)
+            .invoices(tenant.id, query)
             .await
             .map_err(error)?,
     ))

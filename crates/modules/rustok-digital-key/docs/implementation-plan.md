@@ -26,8 +26,9 @@ documents through tenant posting rules.
 - Runtime kind: Optional
 - Rollback unit: Component
 - Data boundary owner: `digital_key`.
-- Native migrations: `m20261209_000001_create_digital_key_stock` and
-  `m20261210_000001_add_invoice_sales_channel` (additive, pre-activation).
+- Native migrations: `m20261209_000001_create_digital_key_stock`,
+  `m20261210_000001_add_invoice_sales_channel` and
+  `m20261210_000002_add_invoice_paid_at` (additive, pre-activation).
 - Rollback eligibility: `DeniedMaintenanceOnly`. Disabling the optional
   feature preserves data. Destructive schema rollback is denied.
 - Recovery invariants: retain the deployment keyring, fingerprint secret,
@@ -37,6 +38,9 @@ documents through tenant posting rules.
 
 ## Remaining delivery work
 
+- Reconcile externally settled revenue, gateway fees and refunds through
+  their accounting owners. Invoice totals and allocation cost alone do not
+  establish realized margin, especially for mixed orders or different currencies.
 - Verify host installation, role bootstrap, and Magento staging cutover with
   operator credentials and representative stock. Reconcile legacy history and
   verify which previously available keys must be replaced after the incident.

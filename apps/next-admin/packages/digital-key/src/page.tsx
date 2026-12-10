@@ -5,6 +5,7 @@ import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-s
 import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
 import { AccountingSection } from './accounting';
 import { Inventory } from './inventory';
+import { Orders } from './orders';
 
 export function DigitalKeyPage() {
   const { enabledModules } = useEnabledModulesContext();
@@ -23,6 +24,7 @@ export function DigitalKeyPage() {
     <div key={scope.key} className='space-y-6 p-4 md:p-6'>
       <h1 className='text-2xl font-semibold'>{t('inventory')}</h1>
       <Inventory scope={scope} />
+      <Orders scope={scope} />
       {enabledModules.includes('accounting') &&
         enabledModules.includes('flex') && (
           <AccountingSection scope={graphqlScope} />

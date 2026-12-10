@@ -5,6 +5,7 @@ use crate::i18n::t;
 
 mod accounting;
 mod inventory;
+mod orders;
 
 #[component]
 pub fn DigitalKeyAdmin() -> impl IntoView {
@@ -17,6 +18,7 @@ pub fn DigitalKeyAdmin() -> impl IntoView {
         <div class="space-y-6 p-4 md:p-6">
             <h1 class="text-2xl font-semibold">{t(&locale, "digital-keys-inventory", "Digital keys")}</h1>
             <inventory::Inventory locale=locale.clone() />
+            <orders::Orders locale=locale.clone() />
             {accounting_available.then(|| view! { <AccountingSection locale=locale /> })}
         </div>
     }

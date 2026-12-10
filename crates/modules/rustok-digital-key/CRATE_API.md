@@ -55,22 +55,31 @@ in the implementation plan.
 
 - Submit `invoice_id`, `invoice_number`, `order_id`, `store_id`, and `lines`.
   Each line has `line_id`, `pool`, and whole-unit `quantity`. An invoice can
-  request up to 500 units. Intake returns `{"id":"<receipt UUID>"}`.
+  request up to 500 units. Intake returns `{"id":"<receipt UUID>"}`. Optional
+  `paid_at` is the external payment-confirmation timestamp in UTC milliseconds.
+  An identical receipt replay can fill a missing timestamp and preserves an
+  existing timestamp.
 - Import sends the exact file bytes with batch UUID, format, supplier or
   source document, destination location, pool, a three-letter uppercase
   currency code and decimal unit cost. Minor-unit precision follows the
   platform money contract, including its default for unlisted codes.
-- List invoices with `offset` and inspect a receipt UUID for line and batch
+- List invoices with `offset`, optional exact `sales_channel`, and
+  `pending_only=true` to queue unassigned, unrejected orders. Inspect a
+  receipt UUID for line and batch
   allocations. Stock requires `pool`, accepts `offset` and an optional UTC
   millisecond interval `[from_ms, until_ms)`. Lists return up to 100 rows.
-- List inventory units with optional exact `pool` and `batch_id` filters.
+- List inventory units with optional exact `pool`, `batch_id` and
+  `sales_channel` filters, and millisecond issue bounds
+  `[issued_from_ms, issued_until_ms)`.
   The response contains up to 100 unit IDs and their acquisition and issue
   metadata. Pass `next_before_id` as `before_id` with the same filters for
   the next page. `unit_cost` is an exact decimal string in the row currency.
   `sale` is null until issue. Once issued, it contains the external `store_id`,
   `order_id` and the nullable `channel` recorded on invoice intake from
   the authorized store binding. Operator invoice views expose the same label
-  as `sales_channel`.
+  as `sales_channel`. A row identifies the actor who received the batch and
+  the actor who authorized allocation. The sale contains the payment timestamp,
+  first connector retrieval, and handoff acknowledgement when recorded.
 - Approve atomically assigns keys. Reject terminates an unapproved request.
   Disclose returns only assigned keys and commits an audit row before response.
 - Availability accepts `{}` to list all pools bound to the calling OAuth
