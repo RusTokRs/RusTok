@@ -29,6 +29,8 @@ import { DataTableToolbar } from './data-table-toolbar';
 export interface DataTableShellProps<TData extends RowData = any> {
   data: TData[];
   columns: ColumnDef<StockFeatures, TData, any>[];
+  ariaLabel?: string;
+  emptyMessage?: string;
   /**
    * Server-reported row total when the table paginates on the server; defaults to the rows given,
    * so a client-paginated table needs no second source of truth.
@@ -61,6 +63,8 @@ export interface DataTableShellProps<TData extends RowData = any> {
 export function DataTableShell<TData extends RowData = any>({
   data,
   columns,
+  ariaLabel,
+  emptyMessage,
   totalItems,
   clientPagination = false,
   defaultPageSize = 20,
@@ -111,7 +115,12 @@ export function DataTableShell<TData extends RowData = any>({
   }
 
   return (
-    <DataTable table={table} pagination={pagination}>
+    <DataTable
+      table={table}
+      pagination={pagination}
+      ariaLabel={ariaLabel}
+      emptyMessage={emptyMessage}
+    >
       <DataTableToolbar table={table}>{children}</DataTableToolbar>
     </DataTable>
   );

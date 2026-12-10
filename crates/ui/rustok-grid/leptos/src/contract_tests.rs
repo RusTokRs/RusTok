@@ -24,13 +24,17 @@ fn test_reexported_types_contract() {
     assert_eq!(CHECKBOX_COLUMN_ID, "__checkbox");
 }
 
+fn init_executor() {
+    static EXECUTOR: std::sync::Once = std::sync::Once::new();
+    EXECUTOR.call_once(|| {
+        any_spawner::Executor::init_futures_executor().expect("init grid render executor");
+    });
+}
+
 #[test]
 fn client_grid_renders_second_page_once_and_localizes_its_chrome() {
     use leptos::prelude::*;
-    // Rendering the real grid constructs reactive effects. Use the same
-    // executor abstraction as Leptos, backed by a native local test pool.
-    any_spawner::Executor::init_futures_executor()
-        .expect("one grid render executor per test binary");
+    init_executor();
     let owner = Owner::new();
     owner.with(|| {
         let rows = RwSignal::new((1..=25).collect::<Vec<u64>>());
@@ -53,6 +57,33 @@ fn client_grid_renders_second_page_once_and_localizes_its_chrome() {
         let third = render();
         assert!(third.contains("row-21</span>"));
         assert!(!third.contains("row-11</span>"));
+    });
+    owner.cleanup();
+}
+
+#[test]
+fn cursor_grid_renders_the_complete_server_page_without_a_total() {
+    use leptos::prelude::*;
+
+    init_executor();
+    let owner = Owner::new();
+    owner.with(|| {
+        let rows = RwSignal::new((1..=100).collect::<Vec<u64>>());
+        let navigation = GridCursorPagination {
+            on_previous: None,
+            on_next: Some(Callback::new(|()| {})),
+        };
+        let html = view! {
+            <DataGrid columns=vec![GridColumnDef::new("id", "ID")]
+                data=rows.into() key_fn=|id: &u64| *id
+                cell_renderer=Callback::new(|(id, _): (u64, String)| format!("test-row-{id}").into_any())
+                cursor_pagination=navigation />
+        }.to_html();
+        assert_eq!(html.matches("test-row-").count(), 100);
+        assert!(html.contains("Previous"));
+        assert!(html.contains("Next"));
+        assert!(!html.contains("Total items"));
+        assert!(!html.contains("Rows per page"));
     });
     owner.cleanup();
 }

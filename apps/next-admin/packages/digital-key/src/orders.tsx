@@ -1,10 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
 import type { DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
+import { DataTableCursorPagination } from '@/widgets/data-table/data-table-pagination';
+import { DataTableShell } from '@/widgets/data-table/data-table-shell';
 import { listOrders, type SaleOrder } from './inventory-api';
 
 function orderStatus(order: SaleOrder) {
@@ -48,11 +51,6 @@ function OrderList({ scope }: { scope: DashboardSessionScope }) {
     orders: SaleOrder[] | null;
   }>();
   const orders = result?.filter === filter ? result.orders : undefined;
-  const time = new Intl.DateTimeFormat(locale, {
-    timeZone: 'UTC',
-    dateStyle: 'short',
-    timeStyle: 'short'
-  });
 
   useEffect(() => {
     const controller = new AbortController();
@@ -66,6 +64,65 @@ function OrderList({ scope }: { scope: DashboardSessionScope }) {
     );
     return () => controller.abort();
   }, [scope, filter]);
+
+  const columns = useMemo(() => {
+    const time = new Intl.DateTimeFormat(locale, {
+      timeZone: 'UTC',
+      dateStyle: 'short',
+      timeStyle: 'short'
+    });
+    const definitions = [
+      { accessorKey: 'invoice_number', header: t('invoiceNumber') },
+      { accessorKey: 'order_id', header: t('saleOrder') },
+      {
+        id: 'salesChannel',
+        accessorKey: 'sales_channel',
+        header: t('salesChannel'),
+        cell: ({ row: { original: order } }) =>
+          order.sales_channel ?? t('unknownSalesChannel')
+      },
+      {
+        id: 'orderReceived',
+        accessorKey: 'received_at',
+        header: t('orderReceived'),
+        cell: ({ row: { original: order } }) => time.format(order.received_at)
+      },
+      {
+        id: 'paidAt',
+        accessorKey: 'paid_at',
+        header: t('paidAt'),
+        cell: ({ row: { original: order } }) =>
+          order.paid_at == null ? '—' : time.format(order.paid_at)
+      },
+      {
+        id: 'stockStatus',
+        accessorFn: orderStatus,
+        header: t('stockStatus'),
+        cell: ({ row: { original: order } }) => t(orderStatus(order))
+      }
+    ] satisfies ColumnDef<StockFeatures, SaleOrder>[];
+    return definitions.map((column) => ({
+      ...column,
+      meta: { label: column.header },
+      enableColumnFilter: false,
+      enableSorting: false
+    }));
+  }, [locale, t]);
+
+  const pagination = (
+    <DataTableCursorPagination
+      onPrevious={
+        filter.offset > 0
+          ? () => setFilter({ ...filter, offset: filter.offset - 100 })
+          : undefined
+      }
+      onNext={
+        orders?.length === 100 && filter.offset < 100_000
+          ? () => setFilter({ ...filter, offset: filter.offset + 100 })
+          : undefined
+      }
+    />
+  );
 
   return (
     <section className='space-y-3 pt-4'>
@@ -98,75 +155,18 @@ function OrderList({ scope }: { scope: DashboardSessionScope }) {
       </form>
       {orders === undefined && <p role='status'>{t('loadingOrders')}</p>}
       {orders === null && <p role='alert'>{t('error')}</p>}
-      {orders?.length === 0 && <p>{t('noOrders')}</p>}
-      {orders && orders.length > 0 && (
-        <div className='overflow-x-auto rounded-lg border'>
-          <table className='w-full text-left text-sm'>
-            <thead className='bg-muted text-muted-foreground'>
-              <tr>
-                {(
-                  [
-                    'invoiceNumber',
-                    'saleOrder',
-                    'salesChannel',
-                    'orderReceived',
-                    'paidAt',
-                    'stockStatus'
-                  ] as const
-                ).map((key) => (
-                  <th scope='col' className='px-3 py-2' key={key}>
-                    {t(key)}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody className='divide-y'>
-              {orders.map((order) => (
-                <tr key={order.id}>
-                  <td className='px-3 py-2 font-medium'>
-                    {order.invoice_number}
-                  </td>
-                  <td className='px-3 py-2'>{order.order_id}</td>
-                  <td className='px-3 py-2'>
-                    {order.sales_channel ?? t('unknownSalesChannel')}
-                  </td>
-                  <td className='px-3 py-2'>
-                    {time.format(order.received_at)}
-                  </td>
-                  <td className='px-3 py-2'>
-                    {order.paid_at == null ? '—' : time.format(order.paid_at)}
-                  </td>
-                  <td className='px-3 py-2'>{t(orderStatus(order))}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+      {orders ? (
+        <DataTableShell
+          columns={columns}
+          ariaLabel={t('orderQueue')}
+          emptyMessage={t('noOrders')}
+          data={orders}
+          getRowId={(order) => order.id}
+          pagination={pagination}
+        />
+      ) : (
+        filter.offset > 0 && pagination
       )}
-      <div className='flex gap-2'>
-        {filter.offset > 0 && (
-          <Button
-            type='button'
-            variant='outline'
-            onClick={() =>
-              setFilter({ ...filter, offset: filter.offset - 100 })
-            }
-          >
-            {t('previous')}
-          </Button>
-        )}
-        {orders?.length === 100 && filter.offset < 100_000 && (
-          <Button
-            type='button'
-            variant='outline'
-            onClick={() =>
-              setFilter({ ...filter, offset: filter.offset + 100 })
-            }
-          >
-            {t('next')}
-          </Button>
-        )}
-      </div>
     </section>
   );
 }

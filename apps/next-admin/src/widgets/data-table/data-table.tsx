@@ -23,6 +23,8 @@ interface DataTableProps<
 > extends React.ComponentProps<'div'> {
   table: ReactTable<StockFeatures, TData>;
   actionBar?: React.ReactNode;
+  ariaLabel?: string;
+  emptyMessage?: string;
   /** Replaces the count-based pagination, for lists paged by cursor. */
   pagination?: React.ReactNode;
 }
@@ -30,6 +32,8 @@ interface DataTableProps<
 export function DataTable<TData extends RowData = any>({
   table,
   actionBar,
+  ariaLabel,
+  emptyMessage,
   children,
   pagination
 }: DataTableProps<TData>) {
@@ -40,7 +44,7 @@ export function DataTable<TData extends RowData = any>({
       <div className='relative flex min-h-[400px] flex-1'>
         <div className='absolute inset-0 flex overflow-hidden rounded-lg border'>
           <ScrollArea className='h-full w-full'>
-            <Table>
+            <Table aria-label={ariaLabel}>
               <TableHeader className='bg-muted sticky top-0 z-10'>
                 {table.getHeaderGroups().map((headerGroup) => (
                   <TableRow key={headerGroup.id}>
@@ -80,7 +84,7 @@ export function DataTable<TData extends RowData = any>({
                       colSpan={table.getAllColumns().length}
                       className='h-24 text-center'
                     >
-                      {t('empty')}
+                      {emptyMessage ?? t('empty')}
                     </TableCell>
                   </TableRow>
                 )}

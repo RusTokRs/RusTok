@@ -18,6 +18,7 @@
 - `GridFilterCell`: Input component for column-level filter values.
 - `GridRow`: Table row component rendering cell items and selection checkboxes.
 - `GridPaginationBar`: Bottom pagination bar rendering page navigation and page-size selector.
+- `GridCursorPagination`: Previous/next callbacks for a server page without a known total. Pass it to `DataGrid` via `cursor_pagination`.
 - `GridToolbar`: Grid action bar for global search, bulk selection actions, and facet toggles.
 - `ColumnResizeHandle`: Pointer and keyboard accessible resize gripper.
 

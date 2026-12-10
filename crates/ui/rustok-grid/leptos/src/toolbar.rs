@@ -8,6 +8,9 @@ use rustok_grid::GridColumnDef;
 #[component]
 pub fn GridToolbar(
     total_count: Signal<u64>,
+    /// A cursor-backed page has no known row total.
+    #[prop(default = false)]
+    hide_total: bool,
     selected_count: Signal<usize>,
     has_active_filters: Signal<bool>,
     on_clear_filters: Callback<()>,
@@ -48,7 +51,7 @@ pub fn GridToolbar(
                             </div>
                         }
                             .into_any()
-                    } else {
+                    } else if !hide_total {
                         view! {
                             <div class="flex items-center gap-2 text-muted-foreground text-xs">
                                 <span>{messages.get_value().text("grid.total")}</span>
@@ -56,6 +59,8 @@ pub fn GridToolbar(
                             </div>
                         }
                             .into_any()
+                    } else {
+                        ().into_any()
                     }
                 }}
 

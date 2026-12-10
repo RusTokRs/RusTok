@@ -12,7 +12,7 @@ use rustok_grid::{
 
 use crate::filter_inputs::FilterCommitMode;
 use crate::header::GridHeader;
-use crate::pagination::GridPaginationBar;
+use crate::pagination::{GridCursorPagination, GridCursorPaginationBar, GridPaginationBar};
 use crate::row::GridRow;
 use crate::toolbar::GridToolbar;
 
@@ -39,13 +39,15 @@ pub struct GridCell<T> {
 ///   source of truth, the grid only reports intents;
 /// * value passed without a handler — it seeds the internal state once.
 ///
-/// Pagination has two modes, selected implicitly:
+/// Pagination follows the caller’s data contract:
 ///
-/// * **client-side** (no `on_page_change`): the grid owns `total` (derived from
+/// * **client-side** (default): the grid owns `total` (derived from
 ///   `data`) and slices `data` itself;
-/// * **server-side** (`on_page_change` provided): the caller owns `data` and
+/// * **numbered server pages** (`on_page_change` provided): the caller owns `data` and
 ///   must keep `pagination.total` up to date; the grid never slices and reports
 ///   the *clamped, effective* page number back.
+/// * **cursor-backed server pages** (`cursor_pagination` provided): the grid renders
+///   all received rows and invokes the provided previous/next callbacks.
 ///
 /// In server-side mode a filter or sort change does **not** emit a page reset:
 /// you get `on_filter_change` / `on_sort_change` and decide yourself what the
@@ -77,6 +79,9 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
     /// Pagination state.
     #[props(default)]
     pagination: Option<GridPagination>,
+    /// Render a server page with previous/next navigation and no assumed total.
+    #[props(default)]
+    cursor_pagination: Option<GridCursorPagination>,
     /// Emitted with the effective page number; its presence switches the grid
     /// into server-side mode.
     #[props(default)]
@@ -141,7 +146,7 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
     // list stays a prop, so a re-labelled or re-ordered set flows straight in.
     let mut visibility = use_signal(BTreeMap::<String, bool>::new);
 
-    let client_side = on_page_change.is_none();
+    let client_side = on_page_change.is_none() && cursor_pagination.is_none();
     let filters_controlled = filters.is_some() && on_filter_change.is_some();
     let sort_controlled = sort_state.is_some() && on_sort_change.is_some();
     let selection_controlled = selection.is_some() && on_selection_change.is_some();
@@ -333,6 +338,7 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
 
             GridToolbar {
                 total_count: current_pagination.total,
+                hide_total: cursor_pagination.is_some(),
                 selected_count: selected_count,
                 has_active_filters: has_active_filters,
                 columns: effective_columns.clone(),
@@ -421,51 +427,55 @@ pub fn DataGrid<T: Clone + PartialEq + 'static>(
                 }
             }
 
-            GridPaginationBar {
-                pagination: current_pagination,
-                page_size_options: page_size_options,
-                on_page_change: move |requested: usize| {
-                    let mut next = current_pagination;
-                    next.set_page(requested);
-                    let applied = apply_pagination(next);
-                    if let Some(handler) = on_page_change {
-                        handler.call(applied.page);
-                    }
-                },
-                on_page_size_change: move |size: usize| {
-                    let mut next = current_pagination;
-                    next.set_page_size(size);
-                    let applied = apply_pagination(next);
-                    if let Some(handler) = on_page_size_change {
-                        handler.call(applied.page_size);
-                    }
-                    // A new page size sends the user back to page 1; a
-                    // server-side consumer has to learn about that too — but
-                    // only when it actually happened.
-                    if applied.page != current_pagination.page
-                        && let Some(handler) = on_page_change
-                    {
-                        handler.call(applied.page);
-                    }
-                },
-                on_mode_change: move |mode: PaginationMode| {
-                    let mut next = current_pagination;
-                    next.set_mode(mode);
-                    apply_pagination(next);
-                },
-                on_load_more: move |_| {
-                    if !current_pagination.has_next {
-                        return;
-                    }
-                    let mut next = current_pagination;
-                    next.next_page();
-                    let applied = apply_pagination(next);
-                    if let Some(handler) = on_load_more {
-                        handler.call(());
-                    } else if let Some(handler) = on_page_change {
-                        handler.call(applied.page);
-                    }
-                },
+            if let Some(navigation) = cursor_pagination {
+                GridCursorPaginationBar { navigation }
+            } else {
+                GridPaginationBar {
+                    pagination: current_pagination,
+                    page_size_options: page_size_options,
+                    on_page_change: move |requested: usize| {
+                        let mut next = current_pagination;
+                        next.set_page(requested);
+                        let applied = apply_pagination(next);
+                        if let Some(handler) = on_page_change {
+                            handler.call(applied.page);
+                        }
+                    },
+                    on_page_size_change: move |size: usize| {
+                        let mut next = current_pagination;
+                        next.set_page_size(size);
+                        let applied = apply_pagination(next);
+                        if let Some(handler) = on_page_size_change {
+                            handler.call(applied.page_size);
+                        }
+                        // A new page size sends the user back to page 1; a
+                        // server-side consumer has to learn about that too — but
+                        // only when it actually happened.
+                        if applied.page != current_pagination.page
+                            && let Some(handler) = on_page_change
+                        {
+                            handler.call(applied.page);
+                        }
+                    },
+                    on_mode_change: move |mode: PaginationMode| {
+                        let mut next = current_pagination;
+                        next.set_mode(mode);
+                        apply_pagination(next);
+                    },
+                    on_load_more: move |_| {
+                        if !current_pagination.has_next {
+                            return;
+                        }
+                        let mut next = current_pagination;
+                        next.next_page();
+                        let applied = apply_pagination(next);
+                        if let Some(handler) = on_load_more {
+                            handler.call(());
+                        } else if let Some(handler) = on_page_change {
+                            handler.call(applied.page);
+                        }
+                    },
+                }
             }
         }
     }

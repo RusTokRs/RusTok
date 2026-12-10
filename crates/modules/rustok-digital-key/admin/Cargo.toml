@@ -11,14 +11,15 @@ workspace = true
 
 [features]
 default = []
-csr = ["leptos/csr"]
-hydrate = ["leptos/hydrate"]
-ssr = ["leptos/ssr"]
+csr = ["leptos/csr", "rustok-grid-leptos/csr"]
+hydrate = ["leptos/hydrate", "rustok-grid-leptos/hydrate"]
+ssr = ["leptos/ssr", "rustok-grid-leptos/ssr"]
 
 [dependencies]
 leptos.workspace = true
 rustok-auth-ui = { workspace = true, default-features = false }
 rustok-graphql.workspace = true
+rustok-grid-leptos = { workspace = true, default-features = false }
 rustok-ui-core.workspace = true
 rustok-ui-i18n.workspace = true
 serde.workspace = true

@@ -1,7 +1,10 @@
 use leptos::prelude::*;
 
 use crate::{
-    header::GridHeader, pagination::GridPaginationBar, row::GridRow, toolbar::GridToolbar,
+    header::GridHeader,
+    pagination::{GridCursorPagination, GridCursorPaginationBar, GridPaginationBar},
+    row::GridRow,
+    toolbar::GridToolbar,
     use_grid_locale,
 };
 use rustok_grid::{
@@ -17,13 +20,15 @@ use rustok_grid::{
 /// every piece of state (filters, sort, selection, pagination) can be handed
 /// in as an `RwSignal` and is otherwise created locally.
 ///
-/// Pagination has two modes, selected implicitly:
+/// Pagination follows the caller’s data contract:
 ///
-/// * **client-side** (no `on_page_change`): the grid owns `total` (derived
+/// * **client-side** (default): the grid owns `total` (derived
 ///   from `data`) and slices `data` itself.
-/// * **server-side** (`on_page_change` provided): the caller owns `data` and
+/// * **numbered server pages** (`on_page_change` provided): the caller owns `data` and
 ///   must keep `pagination.total` up to date; the grid never slices and
 ///   reports the *clamped, effective* page number back.
+/// * **cursor-backed server pages** (`cursor_pagination` provided): the grid renders
+///   all received rows and invokes the provided previous/next callbacks.
 ///
 /// # Sorting
 ///
@@ -55,6 +60,9 @@ pub fn DataGrid<T, K, KF>(
     #[prop(optional)] empty_message: Option<String>,
     #[prop(optional)] on_row_click: Option<Callback<T>>,
     #[prop(optional)] pagination: Option<RwSignal<GridPagination>>,
+    /// Render a server page with previous/next navigation and no assumed total.
+    #[prop(optional)]
+    cursor_pagination: Option<GridCursorPagination>,
     #[prop(optional)] on_page_change: Option<Callback<usize>>,
     #[prop(optional)] on_page_size_change: Option<Callback<usize>>,
     /// Selectable page sizes for the footer's "rows per page" picker. The current size is always
@@ -112,9 +120,8 @@ where
     let table_label = aria_label.unwrap_or_else(|| messages.text("grid.name"));
     let loading_signal = is_loading.unwrap_or_else(|| Signal::derive(|| false));
 
-    // Without `on_page_change` the caller hands us the full data set, so the
-    // grid owns totals and slicing.
-    let client_side = on_page_change.is_none();
+    // Without server page navigation the grid owns totals and slicing.
+    let client_side = on_page_change.is_none() && cursor_pagination.is_none();
 
     // Pagination as it should be rendered. Deriving `total` (instead of only
     // patching it from an `Effect`) keeps the first SSR paint correct —
@@ -337,6 +344,7 @@ where
         <div class="w-full rounded-xl border border-border/80 bg-card shadow-sm flex flex-col overflow-hidden">
             <GridToolbar
                 total_count=total_count
+                hide_total=cursor_pagination.is_some()
                 selected_count=selected_count
                 has_active_filters=has_active_filters
                 on_clear_filters=handle_clear_filters
@@ -445,14 +453,20 @@ where
                 </table>
             </div>
 
-            <GridPaginationBar
-                pagination=effective_pagination
-                on_page_change=handle_page_change
-                on_page_size_change=handle_page_size_change
-                on_mode_change=handle_mode_change
-                on_load_more=handle_load_more
-                page_size_options=page_size_options
-            />
+            {if let Some(navigation) = cursor_pagination {
+                view! { <GridCursorPaginationBar navigation=navigation /> }.into_any()
+            } else {
+                view! {
+                    <GridPaginationBar
+                        pagination=effective_pagination
+                        on_page_change=handle_page_change
+                        on_page_size_change=handle_page_size_change
+                        on_mode_change=handle_mode_change
+                        on_load_more=handle_load_more
+                        page_size_options=page_size_options
+                    />
+                }.into_any()
+            }}
         </div>
     }
 }

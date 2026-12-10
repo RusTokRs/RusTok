@@ -76,6 +76,7 @@ pub struct UnitsPage {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct SaleOrder {
+    pub id: String,
     pub invoice_number: String,
     pub order_id: String,
     pub sales_channel: Option<String>,

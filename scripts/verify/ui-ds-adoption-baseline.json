@@ -1,7 +1,7 @@
 {
   "note": "Ratchet baseline: `raw` and `svg` may only go down, `ds` may only go up. Regenerate with --update-baseline after a migration.",
   "totals": {
-    "raw": 1322,
+    "raw": 1355,
     "svg": 21,
     "ds": 44
   },
@@ -73,6 +73,11 @@
     },
     "crates/modules/rustok-deal/admin": {
       "raw": 4,
+      "svg": 0,
+      "ds": 0
+    },
+    "crates/modules/rustok-digital-key/admin": {
+      "raw": 33,
       "svg": 0,
       "ds": 0
     },

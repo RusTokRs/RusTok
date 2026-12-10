@@ -172,3 +172,35 @@ pub fn GridPaginationBar(
         }
     }
 }
+
+/// Navigation for a server page whose absolute position and total are unknown.
+#[derive(Clone, Copy, PartialEq)]
+pub struct GridCursorPagination {
+    /// Request the previous page when available.
+    pub on_previous: Option<EventHandler<()>>,
+    /// Request the next page when available.
+    pub on_next: Option<EventHandler<()>>,
+}
+
+#[component]
+pub(crate) fn GridCursorPaginationBar(navigation: GridCursorPagination) -> Element {
+    let messages = try_consume_context::<rustok_grid::GridMessages>().unwrap_or_default();
+    let button =
+        "rounded border border-border px-2 py-1 font-medium hover:bg-muted disabled:opacity-40";
+    rsx! {
+        nav { class: "flex justify-end gap-2", "aria-label": messages.text("grid.pagination"),
+            button { r#type: "button", class: button, disabled: navigation.on_previous.is_none(),
+                onclick: move |_| {
+                    if let Some(action) = navigation.on_previous { action.call(()); }
+                },
+                {messages.text("grid.previous")}
+            }
+            button { r#type: "button", class: button, disabled: navigation.on_next.is_none(),
+                onclick: move |_| {
+                    if let Some(action) = navigation.on_next { action.call(()); }
+                },
+                {messages.text("grid.next")}
+            }
+        }
+    }
+}

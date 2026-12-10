@@ -38,7 +38,7 @@ pub mod toolbar;
 pub use filter_inputs::GridFilterCell;
 pub use grid::DataGrid;
 pub use header::GridHeader;
-pub use pagination::{DEFAULT_PAGE_SIZE_OPTIONS, GridPaginationBar};
+pub use pagination::{DEFAULT_PAGE_SIZE_OPTIONS, GridCursorPagination, GridPaginationBar};
 pub use resize_handle::ColumnResizeHandle;
 pub use row::GridRow;
 pub use toolbar::GridToolbar;
@@ -96,7 +96,9 @@ pub mod prelude {
     pub use crate::filter_inputs::GridFilterCell;
     pub use crate::grid::DataGrid;
     pub use crate::header::GridHeader;
-    pub use crate::pagination::{DEFAULT_PAGE_SIZE_OPTIONS, GridPaginationBar};
+    pub use crate::pagination::{
+        DEFAULT_PAGE_SIZE_OPTIONS, GridCursorPagination, GridPaginationBar,
+    };
     pub use crate::resize_handle::ColumnResizeHandle;
     pub use crate::row::GridRow;
     pub use crate::toolbar::GridToolbar;

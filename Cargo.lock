@@ -15977,6 +15977,7 @@ dependencies = [
  "reqwest 0.13.5",
  "rustok-auth-ui",
  "rustok-graphql",
+ "rustok-grid-leptos",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "serde",

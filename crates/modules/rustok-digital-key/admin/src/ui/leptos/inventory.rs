@@ -1,16 +1,16 @@
 use leptos::{html, prelude::*, task::spawn_local};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_grid_leptos::{DataGrid, GridColumnDef, GridCursorPagination};
 
 use crate::{
-    core::{issue_interval, manual_csv},
+    core::{handoff_status, issue_interval, manual_csv, stock_status},
     i18n::t,
-    model::{ReceiptInput, UnitFilter, UnitsPage},
+    model::{ReceiptInput, Unit, UnitFilter, UnitsPage},
     transport::{self, ImportError, Scope},
 };
 
 const CONTROL: &str = "rounded border bg-background px-3 py-2";
 const BUTTON: &str = "rounded border px-3 py-2 disabled:opacity-50";
-const CELL: &str = "px-3 py-2";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -203,18 +203,26 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
         });
     };
     let columns = [
-        ("digital-keys-keyId", "Key ID"),
-        ("digital-keys-pool", "Pool or SKU"),
-        ("digital-keys-stockStatus", "Status"),
-        ("digital-keys-salesChannel", "Sales channel"),
-        ("digital-keys-paidAt", "Paid at (UTC)"),
-        ("digital-keys-handoff", "Handoff (UTC)"),
-        ("digital-keys-source", "Source"),
-        ("digital-keys-location", "Location"),
-        ("digital-keys-receivedAt", "Received"),
-        ("digital-keys-issuedAt", "Issued at (UTC)"),
-        ("digital-keys-unitCost", "Unit cost"),
-    ];
+        ("keyId", "digital-keys-keyId", "Key ID"),
+        ("pool", "digital-keys-pool", "Pool or SKU"),
+        ("stockStatus", "digital-keys-stockStatus", "Status"),
+        ("salesChannel", "digital-keys-salesChannel", "Sales channel"),
+        ("paidAt", "digital-keys-paidAt", "Paid at (UTC)"),
+        ("handoff", "digital-keys-handoff", "Handoff (UTC)"),
+        ("source", "digital-keys-source", "Source"),
+        ("location", "digital-keys-location", "Location"),
+        ("receivedAt", "digital-keys-receivedAt", "Received"),
+        ("issuedAt", "digital-keys-issuedAt", "Issued at (UTC)"),
+        ("unitCost", "digital-keys-unitCost", "Unit cost"),
+    ]
+    .into_iter()
+    .map(|(id, key, fallback)| GridColumnDef::new(id, text(key, fallback)).not_sortable())
+    .collect::<Vec<_>>();
+    let columns = StoredValue::new(columns);
+    let render_cell = Callback::new(move |(unit, column): (Unit, String)| {
+        let locale = locale.get_value();
+        unit_cell(unit, &column, &locale)
+    });
 
     view! {
         <section class="space-y-4" aria-label=text("digital-keys-inventory", "Digital keys")>
@@ -295,89 +303,92 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
                 None => view! { <p role="status">{text("digital-keys-loadingKeys", "Loading keys…")}</p> }.into_any(),
                 Some(Err(error)) => view! { <p role="alert">{locale.with_value(|locale| error_text(locale, error))}</p> }.into_any(),
                 Some(Ok(page)) => {
-                    let empty = page.units.is_empty();
-                    let next = page.next_before_id;
+                    let navigation = GridCursorPagination {
+                        on_previous: filter.with_untracked(|filter| !filter.cursors.is_empty()).then(|| {
+                            Callback::new(move |()| filter.update(|filter| { filter.cursors.pop(); }))
+                        }),
+                        on_next: page.next_before_id.map(|cursor| Callback::new(move |()| {
+                            filter.update(|filter| filter.cursors.push(cursor.clone()));
+                        })),
+                    };
                     view! {
-                        <div class="overflow-x-auto rounded-lg border">
-                            <table class="w-full text-left text-sm">
-                                <thead class="bg-muted text-muted-foreground"><tr>
-                                    {columns.iter().map(|(key, fallback)| view! { <th class=CELL scope="col">{text(key, fallback)}</th> }).collect_view()}
-                                </tr></thead>
-                                <tbody class="divide-y">
-                                    {page.units.into_iter().map(|unit| {
-                                        let id = unit.id.chars().take(8).collect::<String>();
-                                        let as_time = |millis: Option<i64>| millis
-                                            .and_then(chrono::DateTime::from_timestamp_millis)
-                                            .map(|date| date.format("%Y-%m-%d %H:%M").to_string());
-                                        let date = chrono::DateTime::from_timestamp_millis(unit.received_at)
-                                            .map(|date| date.format("%Y-%m-%d").to_string());
-                                        let issued = as_time(unit.issued_at).unwrap_or_else(|| "—".into());
-                                        let status = if unit.issued_at.is_some() {
-                                            text("digital-keys-issued", "Issued")
-                                        } else {
-                                            text("digital-keys-available", "Available")
-                                        };
-                                        let paid = as_time(unit.sale.as_ref().and_then(|sale| sale.paid_at)).unwrap_or_else(|| "—".into());
-                                        let handoff = unit.sale.as_ref().map(|sale| {
-                                            let (label, moment) = if let Some(delivered) = sale.delivered_at {
-                                                (text("digital-keys-handoffConfirmed", "Handoff confirmed"), Some(delivered))
-                                            } else if let Some(started) = sale.delivery_started_at {
-                                                (text("digital-keys-handoffFetched", "Fetched, awaiting confirmation"), Some(started))
-                                            } else {
-                                                (text("digital-keys-handoffWaiting", "Awaiting pickup"), None)
-                                            };
-                                            view! { {label} <div class="whitespace-nowrap text-xs">{as_time(moment)}</div> }.into_any()
-                                        }).unwrap_or_else(|| "—".into_any());
-                                        let sale = unit.sale.as_ref().map(|sale| {
-                                            let channel = sale.channel.clone().unwrap_or_else(|| text("digital-keys-unknownSalesChannel", "Unknown"));
-                                            let store = sale.store_id.clone();
-                                            let order = sale.order_id.clone();
-                                            view! {
-                                                <span class="font-medium">{channel}</span>
-                                                <span class="block text-xs text-muted-foreground">
-                                                    {text("digital-keys-saleStore", "Store")} " " {store}
-                                                    " · " {text("digital-keys-saleOrder", "Order")} " " {order}
-                                                </span>
-                                            }.into_any()
-                                        }).unwrap_or_else(|| "—".into_any());
-                                        view! { <tr>
-                                            <td class="whitespace-nowrap px-3 py-2 font-mono" title=unit.id>{id}</td>
-                                            <td class=CELL>{unit.pool}</td><td class=CELL>{status}</td>
-                                            <td class=CELL>{sale}</td><td class="whitespace-nowrap px-3 py-2">{paid}</td>
-                                            <td class=CELL>{handoff}</td>
-                                            <td class=CELL>{unit.source}
-                                                <details class="mt-1 text-xs">
-                                                    <summary class="cursor-pointer">{text("digital-keys-trace", "Batch and activity")}</summary>
-                                                    <dl class="space-y-1 break-all">
-                                                        <dt>{text("digital-keys-batchId", "Batch ID")}</dt><dd class="font-mono">{unit.batch_id}</dd>
-                                                        <dt>{text("digital-keys-recordedBy", "Recorded by")}</dt><dd class="font-mono">{unit.recorded_by}</dd>
-                                                        {unit.sale.map(|sale| view! {
-                                                            <dt>{text("digital-keys-invoiceNumber", "Invoice")}</dt><dd>{sale.invoice_number}</dd>
-                                                            <dt>{text("digital-keys-approvedBy", "Approved by")}</dt><dd class="font-mono">{sale.approved_by}</dd>
-                                                        })}
-                                                    </dl>
-                                                </details>
-                                            </td><td class=CELL>{unit.location}</td>
-                                            <td class=CELL>{date}</td>
-                                            <td class="whitespace-nowrap px-3 py-2">{issued}</td>
-                                            <td class=CELL>{unit.unit_cost} " " {unit.currency}</td>
-                                        </tr> }
-                                    }).collect_view()}
-                                    {empty.then(|| view! { <tr><td class=CELL colspan=columns.len()>{text("digital-keys-noKeys", "No keys match.")}</td></tr> })}
-                                </tbody>
-                            </table>
-                        </div>
-                        <div class="flex gap-2">
-                            <Show when=move || filter.with(|filter| !filter.cursors.is_empty())>
-                                <button class=BUTTON type="button" on:click=move |_| filter.update(|filter| filter.cursors.truncate(filter.cursors.len().saturating_sub(1)))>{text("digital-keys-previous", "Previous page")}</button>
-                            </Show>
-                            {next.map(|cursor| view! {
-                                <button class=BUTTON type="button" on:click=move |_| filter.update(|filter| filter.cursors.push(cursor.clone()))>{text("digital-keys-next", "Next page")}</button>
-                            })}
-                        </div>
+                        <DataGrid
+                            columns=columns.get_value()
+                            data=RwSignal::new(page.units).into()
+                            key_fn=|unit: &Unit| unit.id.clone()
+                            cell_renderer=render_cell
+                            empty_message=text("digital-keys-noKeys", "No keys match.")
+                            aria_label=text("digital-keys-inventory", "Key inventory")
+                            cursor_pagination=navigation
+                        />
                     }.into_any()
                 }
             }}
         </section>
+    }
+}
+
+fn unit_cell(unit: Unit, column: &str, locale: &str) -> AnyView {
+    let text = |key, fallback| t(locale, key, fallback);
+    let as_time = |millis: Option<i64>| {
+        millis
+            .and_then(chrono::DateTime::from_timestamp_millis)
+            .map(|date| date.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| "—".into())
+    };
+    match column {
+        "keyId" => {
+            let id = unit.id.chars().take(8).collect::<String>();
+            view! { <span class="font-mono" title=unit.id>{id}</span> }.into_any()
+        }
+        "pool" => unit.pool.into_any(),
+        "stockStatus" => {
+            let (key, fallback) = stock_status(&unit);
+            text(key, fallback).into_any()
+        }
+        "salesChannel" => match unit.sale {
+            Some(sale) => view! {
+                <span class="font-medium">
+                    {sale.channel.unwrap_or_else(|| text("digital-keys-unknownSalesChannel", "Unknown"))}
+                </span>
+                <span class="block text-xs text-muted-foreground">
+                    {text("digital-keys-saleStore", "Store")} " " {sale.store_id}
+                    " · " {text("digital-keys-saleOrder", "Order")} " " {sale.order_id}
+                </span>
+            }.into_any(),
+            None => "—".into_any(),
+        },
+        "paidAt" => as_time(unit.sale.and_then(|sale| sale.paid_at)).into_any(),
+        "handoff" => match unit.sale {
+            Some(sale) => {
+                let ((key, fallback), moment) =
+                    handoff_status(sale.delivered_at, sale.delivery_started_at);
+                let label = text(key, fallback);
+                view! { {label} {moment.map(|time| view! {
+                    <div class="whitespace-nowrap text-xs">{as_time(Some(time))}</div>
+                })} }.into_any()
+            }
+            None => "—".into_any(),
+        },
+        "source" => view! {
+            {unit.source}
+            <details class="mt-1 text-xs">
+                <summary class="cursor-pointer">{text("digital-keys-trace", "Batch and activity")}</summary>
+                <dl class="space-y-1 break-all">
+                    <dt>{text("digital-keys-batchId", "Batch ID")}</dt><dd class="font-mono">{unit.batch_id}</dd>
+                    <dt>{text("digital-keys-recordedBy", "Recorded by")}</dt><dd class="font-mono">{unit.recorded_by}</dd>
+                    {unit.sale.map(|sale| view! {
+                        <dt>{text("digital-keys-invoiceNumber", "Invoice")}</dt><dd>{sale.invoice_number}</dd>
+                        <dt>{text("digital-keys-approvedBy", "Approved by")}</dt><dd class="font-mono">{sale.approved_by}</dd>
+                    })}
+                </dl>
+            </details>
+        }.into_any(),
+        "location" => unit.location.into_any(),
+        "receivedAt" => chrono::DateTime::from_timestamp_millis(unit.received_at)
+            .map(|date| date.format("%Y-%m-%d").to_string()).into_any(),
+        "issuedAt" => as_time(unit.issued_at).into_any(),
+        "unitCost" => format!("{} {}", unit.unit_cost, unit.currency).into_any(),
+        _ => ().into_any(),
     }
 }

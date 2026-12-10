@@ -96,9 +96,10 @@ return the same assignments on retry.
 
 ## Receiving stock
 
-Open **Digital keys** in either admin client. Each row represents one unit and
-shows its internal ID, pool, status, supplier or document reference, location,
-receipt date and acquisition cost. Issued units also show their allocation
+Open **Digital keys** in either admin client. Both the inventory and the order
+queue use the platform Grid and load pages from RusToK. Each inventory row
+shows one unit’s internal ID, pool, status, supplier or document reference,
+location, receipt date and acquisition cost. Issued units also show their allocation
 timestamp in UTC, sales channel, external store and order ID. The allocation
 timestamp records the moment RusToK assigned the unit to its invoice. Filter
 by exact pool code, sales channel and an inclusive range of UTC issue dates.

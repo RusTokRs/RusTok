@@ -1,17 +1,21 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
 import type { DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Card, CardContent } from '@/shared/ui/shadcn/card';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Textarea } from '@/shared/ui/shadcn/textarea';
+import { DataTableCursorPagination } from '@/widgets/data-table/data-table-pagination';
+import { DataTableShell } from '@/widgets/data-table/data-table-shell';
 import {
   InventoryError,
   listUnits,
   receive,
   type ImportMode,
+  type Unit,
   type UnitFilters,
   type UnitsPage
 } from './inventory-api';
@@ -120,27 +124,156 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
     }
   }
 
-  const columns = [
-    'keyId',
-    'pool',
-    'stockStatus',
-    'salesChannel',
-    'paidAt',
-    'handoff',
-    'source',
-    'location',
-    'receivedAt',
-    'issuedAt',
-    'unitCost'
-  ] as const;
-  const time = new Intl.DateTimeFormat(locale, {
-    timeZone: 'UTC',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit'
-  });
+  const columns = useMemo(() => {
+    const time = new Intl.DateTimeFormat(locale, {
+      timeZone: 'UTC',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    const definitions = [
+      {
+        id: 'keyId',
+        accessorKey: 'id',
+        header: t('keyId'),
+        cell: ({ row: { original: unit } }) => (
+          <span className='font-mono' title={unit.id}>
+            {unit.id.slice(0, 8)}
+          </span>
+        )
+      },
+      { accessorKey: 'pool', header: t('pool') },
+      {
+        id: 'stockStatus',
+        accessorKey: 'issued_at',
+        header: t('stockStatus'),
+        cell: ({ row: { original: unit } }) =>
+          t(unit.issued_at === null ? 'available' : 'issued')
+      },
+      {
+        id: 'salesChannel',
+        accessorFn: (unit) => unit.sale?.channel,
+        header: t('salesChannel'),
+        cell: ({
+          row: {
+            original: { sale }
+          }
+        }) =>
+          sale ? (
+            <>
+              <span className='font-medium'>
+                {sale.channel ?? t('unknownSalesChannel')}
+              </span>
+              <span className='text-muted-foreground block text-xs'>
+                {t('saleStore')} {sale.store_id} · {t('saleOrder')}{' '}
+                {sale.order_id}
+              </span>
+            </>
+          ) : (
+            '—'
+          )
+      },
+      {
+        id: 'paidAt',
+        accessorFn: (unit) => unit.sale?.paid_at,
+        header: t('paidAt'),
+        cell: ({
+          row: {
+            original: { sale }
+          }
+        }) => (sale?.paid_at != null ? time.format(sale.paid_at) : '—')
+      },
+      {
+        id: 'handoff',
+        accessorFn: (unit) => unit.sale?.delivered_at,
+        header: t('handoff'),
+        cell: ({
+          row: {
+            original: { sale }
+          }
+        }) => {
+          if (!sale) return '—';
+          if (sale.delivered_at != null)
+            return (
+              <>
+                {t('handoffConfirmed')}
+                <div className='text-xs'>{time.format(sale.delivered_at)}</div>
+              </>
+            );
+          if (sale.delivery_started_at != null)
+            return (
+              <>
+                {t('handoffFetched')}
+                <div className='text-xs'>
+                  {time.format(sale.delivery_started_at)}
+                </div>
+              </>
+            );
+          return t('handoffWaiting');
+        }
+      },
+      {
+        id: 'source',
+        accessorKey: 'source',
+        header: t('source'),
+        cell: ({ row: { original: unit } }) => (
+          <>
+            {unit.source}
+            <details className='mt-1 text-xs'>
+              <summary className='cursor-pointer'>{t('trace')}</summary>
+              <dl className='space-y-1 break-all'>
+                <dt>{t('batchId')}</dt>
+                <dd className='font-mono'>{unit.batch_id}</dd>
+                <dt>{t('recordedBy')}</dt>
+                <dd className='font-mono'>{unit.recorded_by}</dd>
+                {unit.sale && (
+                  <>
+                    <dt>{t('invoiceNumber')}</dt>
+                    <dd>{unit.sale.invoice_number}</dd>
+                    <dt>{t('approvedBy')}</dt>
+                    <dd className='font-mono'>{unit.sale.approved_by}</dd>
+                  </>
+                )}
+              </dl>
+            </details>
+          </>
+        )
+      },
+      { accessorKey: 'location', header: t('location') },
+      {
+        id: 'receivedAt',
+        accessorKey: 'received_at',
+        header: t('receivedAt'),
+        cell: ({ row: { original: unit } }) =>
+          new Date(unit.received_at).toLocaleDateString(locale, {
+            timeZone: 'UTC'
+          })
+      },
+      {
+        id: 'issuedAt',
+        accessorKey: 'issued_at',
+        header: t('issuedAt'),
+        cell: ({ row: { original: unit } }) =>
+          unit.issued_at === null ? '—' : time.format(unit.issued_at)
+      },
+      {
+        id: 'unitCost',
+        accessorKey: 'unit_cost',
+        header: t('unitCost'),
+        cell: ({ row: { original: unit } }) =>
+          `${unit.unit_cost} ${unit.currency}`
+      }
+    ] satisfies ColumnDef<StockFeatures, Unit>[];
+    return definitions.map((column) => ({
+      ...column,
+      meta: { label: column.header },
+      enableColumnFilter: false,
+      enableSorting: false
+    }));
+  }, [locale, t]);
+  const nextCursor = current?.page?.next_before_id;
   return (
     <section className='space-y-4' aria-label={t('inventory')}>
       <div className='flex flex-wrap gap-2'>
@@ -331,158 +464,35 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
       {!current && <p role='status'>{t('loadingKeys')}</p>}
       {current?.error && <p role='alert'>{t(current.error)}</p>}
       {current?.page && (
-        <>
-          <div className='overflow-x-auto rounded-lg border'>
-            <table className='w-full text-left text-sm'>
-              <thead className='bg-muted text-muted-foreground'>
-                <tr>
-                  {columns.map((column) => (
-                    <th key={column} scope='col' className='px-3 py-2'>
-                      {t(column)}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className='divide-y'>
-                {current.page.units.map((unit) => (
-                  <tr key={unit.id}>
-                    <td
-                      className='px-3 py-2 font-mono whitespace-nowrap'
-                      title={unit.id}
-                    >
-                      {unit.id.slice(0, 8)}
-                    </td>
-                    <td className='px-3 py-2 font-medium'>{unit.pool}</td>
-                    <td className='px-3 py-2'>
-                      {t(unit.issued_at === null ? 'available' : 'issued')}
-                    </td>
-                    <td className='px-3 py-2'>
-                      {unit.sale ? (
-                        <>
-                          <span className='font-medium'>
-                            {unit.sale.channel ?? t('unknownSalesChannel')}
-                          </span>
-                          <span className='text-muted-foreground block text-xs'>
-                            {t('saleStore')} {unit.sale.store_id} ·{' '}
-                            {t('saleOrder')} {unit.sale.order_id}
-                          </span>
-                        </>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                    <td className='px-3 py-2 whitespace-nowrap'>
-                      {unit.sale?.paid_at != null
-                        ? time.format(unit.sale.paid_at)
-                        : '—'}
-                    </td>
-                    <td className='px-3 py-2'>
-                      {unit.sale ? (
-                        unit.sale.delivered_at != null ? (
-                          <>
-                            {t('handoffConfirmed')}
-                            <div className='text-xs whitespace-nowrap'>
-                              {time.format(unit.sale.delivered_at)}
-                            </div>
-                          </>
-                        ) : unit.sale.delivery_started_at != null ? (
-                          <>
-                            {t('handoffFetched')}
-                            <div className='text-xs whitespace-nowrap'>
-                              {time.format(unit.sale.delivery_started_at)}
-                            </div>
-                          </>
-                        ) : (
-                          t('handoffWaiting')
-                        )
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                    <td className='px-3 py-2'>
-                      {unit.source}
-                      <details className='mt-1 text-xs'>
-                        <summary className='cursor-pointer'>
-                          {t('trace')}
-                        </summary>
-                        <dl className='space-y-1 break-all'>
-                          <dt>{t('batchId')}</dt>
-                          <dd className='font-mono'>{unit.batch_id}</dd>
-                          <dt>{t('recordedBy')}</dt>
-                          <dd className='font-mono'>{unit.recorded_by}</dd>
-                          {unit.sale && (
-                            <>
-                              <dt>{t('invoiceNumber')}</dt>
-                              <dd>{unit.sale.invoice_number}</dd>
-                              <dt>{t('approvedBy')}</dt>
-                              <dd className='font-mono'>
-                                {unit.sale.approved_by}
-                              </dd>
-                            </>
-                          )}
-                        </dl>
-                      </details>
-                    </td>
-                    <td className='px-3 py-2'>{unit.location}</td>
-                    <td className='px-3 py-2 whitespace-nowrap'>
-                      {new Date(unit.received_at).toLocaleDateString(locale, {
-                        timeZone: 'UTC'
-                      })}
-                    </td>
-                    <td className='px-3 py-2 whitespace-nowrap'>
-                      {unit.issued_at === null
-                        ? '—'
-                        : time.format(unit.issued_at)}
-                    </td>
-                    <td className='px-3 py-2 whitespace-nowrap'>
-                      {unit.unit_cost} {unit.currency}
-                    </td>
-                  </tr>
-                ))}
-                {current.page.units.length === 0 && (
-                  <tr>
-                    <td className='px-3 py-4' colSpan={columns.length}>
-                      {t('noKeys')}
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-          <div className='flex gap-2'>
-            {selection.cursors.length > 1 && (
-              <Button
-                variant='outline'
-                type='button'
-                onClick={() =>
-                  setSelection({
-                    ...selection,
-                    cursors: selection.cursors.slice(0, -1)
-                  })
-                }
-              >
-                {t('previous')}
-              </Button>
-            )}
-            {current.page.next_before_id && (
-              <Button
-                variant='outline'
-                type='button'
-                onClick={() =>
-                  setSelection({
-                    ...selection,
-                    cursors: [
-                      ...selection.cursors,
-                      current.page?.next_before_id ?? null
-                    ]
-                  })
-                }
-              >
-                {t('next')}
-              </Button>
-            )}
-          </div>
-        </>
+        <DataTableShell
+          columns={columns}
+          ariaLabel={t('inventory')}
+          emptyMessage={t('noKeys')}
+          data={current.page.units}
+          getRowId={(unit) => unit.id}
+          pagination={
+            <DataTableCursorPagination
+              onPrevious={
+                selection.cursors.length > 1
+                  ? () =>
+                      setSelection({
+                        ...selection,
+                        cursors: selection.cursors.slice(0, -1)
+                      })
+                  : undefined
+              }
+              onNext={
+                nextCursor
+                  ? () =>
+                      setSelection({
+                        ...selection,
+                        cursors: [...selection.cursors, nextCursor]
+                      })
+                  : undefined
+              }
+            />
+          }
+        />
       )}
     </section>
   );

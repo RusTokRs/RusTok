@@ -1,7 +1,9 @@
 use leptos::{html, prelude::*, task::spawn_local};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_grid_leptos::{DataGrid, GridColumnDef, GridCursorPagination};
 
 use crate::{
+    core::order_status,
     i18n::t,
     model::{OrderFilter, SaleOrder},
     transport::{self, ImportError, Scope},
@@ -68,13 +70,25 @@ fn OrderList(locale: String) -> impl IntoView {
         }
     });
     let columns = [
-        ("digital-keys-invoiceNumber", "Invoice"),
-        ("digital-keys-saleOrder", "Order"),
-        ("digital-keys-salesChannel", "Sales channel"),
-        ("digital-keys-orderReceived", "Accepted at (UTC)"),
-        ("digital-keys-paidAt", "Paid at (UTC)"),
-        ("digital-keys-stockStatus", "Status"),
-    ];
+        ("invoiceNumber", "digital-keys-invoiceNumber", "Invoice"),
+        ("saleOrder", "digital-keys-saleOrder", "Order"),
+        ("salesChannel", "digital-keys-salesChannel", "Sales channel"),
+        (
+            "orderReceived",
+            "digital-keys-orderReceived",
+            "Accepted at (UTC)",
+        ),
+        ("paidAt", "digital-keys-paidAt", "Paid at (UTC)"),
+        ("stockStatus", "digital-keys-stockStatus", "Status"),
+    ]
+    .into_iter()
+    .map(|(id, key, fallback)| GridColumnDef::new(id, text(key, fallback)).not_sortable())
+    .collect::<Vec<_>>();
+    let columns = StoredValue::new(columns);
+    let render_cell = Callback::new(move |(order, column): (SaleOrder, String)| {
+        let locale = locale.get_value();
+        order_cell(order, &column, &locale).into_any()
+    });
     let button = "rounded border px-3 py-2";
     view! {
         <section class="space-y-3 pt-4">
@@ -100,63 +114,52 @@ fn OrderList(locale: String) -> impl IntoView {
                 None => view! { <p role="status">{text("digital-keys-loadingOrders", "Loading orders…")}</p> }.into_any(),
                 Some(Err(_)) => view! { <p role="alert">{text("digital-keys-error", "Could not load orders.")}</p> }.into_any(),
                 Some(Ok(orders)) => {
-                    let has_next = orders.len() == 100;
-                    let empty = orders.is_empty();
-                    let cell = "px-3 py-2";
+                    let offset = filter.with_untracked(|query| query.offset);
+                    let navigation = GridCursorPagination {
+                        on_previous: (offset > 0).then(|| Callback::new(move |()| {
+                            filter.update(|query| query.offset = offset.saturating_sub(100));
+                        })),
+                        on_next: (orders.len() == 100 && offset < 100_000).then(|| Callback::new(move |()| {
+                            filter.update(|query| query.offset = offset + 100);
+                        })),
+                    };
                     view! {
-                        <Show when=move || empty>
-                            <p>{text("digital-keys-noOrders", "No orders match.")}</p>
-                        </Show>
-                        {(!empty).then(|| view! {
-                            <div class="overflow-x-auto rounded-lg border">
-                                <table class="w-full text-left text-sm">
-                                    <thead class="bg-muted text-muted-foreground"><tr>
-                                        {columns.iter().map(|(key, fallback)| view! {
-                                            <th scope="col" class=cell>{text(key, fallback)}</th>
-                                        }).collect_view()}
-                                    </tr></thead>
-                                    <tbody class="divide-y">
-                                        {orders.into_iter().map(|order| {
-                                            let (key, fallback) = if order.rejected_at.is_some() {
-                                                ("digital-keys-orderRejected", "Rejected")
-                                            } else if order.approved_at.is_none() {
-                                                ("digital-keys-orderAwaitingIssue", "Awaiting issue")
-                                            } else if order.delivered_at.is_some() {
-                                                ("digital-keys-handoffConfirmed", "Handoff confirmed")
-                                            } else if order.delivery_started_at.is_some() {
-                                                ("digital-keys-handoffFetched", "Fetched, awaiting confirmation")
-                                            } else {
-                                                ("digital-keys-handoffWaiting", "Awaiting pickup")
-                                            };
-                                            let as_time = |millis| chrono::DateTime::from_timestamp_millis(millis)
-                                                .map(|date| date.format("%Y-%m-%d %H:%M").to_string());
-                                            view! { <tr>
-                                                <td class=cell>{order.invoice_number}</td><td class=cell>{order.order_id}</td>
-                                                <td class=cell>{order.sales_channel.unwrap_or_else(|| text("digital-keys-unknownSalesChannel", "Unknown"))}</td>
-                                                <td class=cell>{as_time(order.received_at)}</td>
-                                                <td class=cell>{order.paid_at.and_then(as_time).unwrap_or_else(|| "—".into())}</td>
-                                                <td class=cell>{text(key, fallback)}</td>
-                                            </tr> }
-                                        }).collect_view()}
-                                    </tbody>
-                                </table>
-                            </div>
-                        })}
-                        <div class="flex gap-2">
-                            <Show when=move || filter.with(|query| query.offset > 0)>
-                                <button type="button" class=button on:click=move |_| filter.update(|query| query.offset = query.offset.saturating_sub(100))>
-                                    {text("digital-keys-previous", "Previous page")}
-                                </button>
-                            </Show>
-                            <Show when=move || has_next && filter.with(|query| query.offset < 100_000)>
-                                <button type="button" class=button on:click=move |_| filter.update(|query| query.offset += 100)>
-                                    {text("digital-keys-next", "Next page")}
-                                </button>
-                            </Show>
-                        </div>
+                        <DataGrid
+                            columns=columns.get_value()
+                            data=RwSignal::new(orders).into()
+                            key_fn=|order: &SaleOrder| order.id.clone()
+                            cell_renderer=render_cell
+                            empty_message=text("digital-keys-noOrders", "No orders match.")
+                            aria_label=text("digital-keys-orderQueue", "Orders and handoff")
+                            cursor_pagination=navigation
+                        />
                     }.into_any()
                 }
             }}
         </section>
+    }
+}
+
+fn order_cell(order: SaleOrder, column: &str, locale: &str) -> String {
+    let as_time = |millis| {
+        chrono::DateTime::from_timestamp_millis(millis)
+            .map(|date| date.format("%Y-%m-%d %H:%M").to_string())
+    };
+    match column {
+        "invoiceNumber" => order.invoice_number,
+        "saleOrder" => order.order_id,
+        "salesChannel" => order
+            .sales_channel
+            .unwrap_or_else(|| t(locale, "digital-keys-unknownSalesChannel", "Unknown")),
+        "orderReceived" => as_time(order.received_at).unwrap_or_default(),
+        "paidAt" => order
+            .paid_at
+            .and_then(as_time)
+            .unwrap_or_else(|| "—".into()),
+        "stockStatus" => {
+            let (key, fallback) = order_status(&order);
+            t(locale, key, fallback)
+        }
+        _ => String::new(),
     }
 }

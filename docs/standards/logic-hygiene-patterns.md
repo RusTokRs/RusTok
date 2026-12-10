@@ -4033,6 +4033,19 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
 - **Fast detection:** inspect every `DataGrid` / `DataTableShell` with server pagination and trace each filter control to the request input. Confirm that `count` and page rows share the same filter set and that the UI does not run a local-only second filter.
 - **Verification:** seed matching and nonmatching products across multiple pages; filter on page 2; verify total, last page, Back/Forward restoration, clear-all, and parity between native and GraphQL/Next transports. Tests added for this case have not been executed.
 
+### P-UI-MANUAL-SERVER-GRID — Render server pages through the platform Grid
+
+- **Category / logic dimensions:** UI ownership, pagination bounds and cross-client parity.
+- **Observed failure:** Digital Keys rendered inventory and order rows with parallel HTML tables and pagination controls in Next and Leptos. Neither client inherited the shared Grid behavior.
+- **Canonical remediation:** pass the server rows and stable owner IDs to the canonical table. When only previous and next are known, keep paging tokens in the module query and use the shared navigation controls.
+
+  ```rust
+  <DataGrid columns=columns data=rows key_fn=key_fn cell_renderer=render_cell
+      cursor_pagination=GridCursorPagination { on_previous, on_next } />
+  ```
+
+- **Fast detection:** run `node scripts/verify/verify-ui-digital-key-grid.mjs` for the Digital Keys admin surfaces.
+
 ### P-POSTGRES-BLOCK-DELIMITERS — Run procedural SQL fixtures against PostgreSQL
 
 - **Category / logic dimensions:** migration and fixture integrity, branch completeness.

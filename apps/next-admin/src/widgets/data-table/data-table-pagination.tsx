@@ -122,3 +122,35 @@ export function DataTablePagination<TData extends RowData = any>({
     </div>
   );
 }
+
+/** Server-provided pages without a row total or a selectable page size. */
+export function DataTableCursorPagination({
+  onPrevious,
+  onNext
+}: {
+  onPrevious?: () => void;
+  onNext?: () => void;
+}) {
+  const t = useTranslations('data-table');
+
+  return (
+    <div className='flex justify-end gap-2'>
+      <Button
+        type='button'
+        variant='outline'
+        onClick={onPrevious}
+        disabled={!onPrevious}
+      >
+        {t('previous-page')}
+      </Button>
+      <Button
+        type='button'
+        variant='outline'
+        onClick={onNext}
+        disabled={!onNext}
+      >
+        {t('next-page')}
+      </Button>
+    </div>
+  );
+}

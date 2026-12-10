@@ -83,6 +83,10 @@ domain module never renders. The contract in between is this crate:
 - [`rustok-grid-leptos`](./leptos): SSR-first Leptos 0.8 `<DataGrid />` UI adapter.
 - [`rustok-grid-dioxus`](./dioxus): Dioxus 0.7 `DataGrid` UI adapter with the same component set, props and markup.
 
+For a server page without a total, pass `cursor_pagination` with the available
+previous/next callbacks. The adapters render every received row and show the
+shared navigation controls. The caller owns paging tokens and server queries.
+
 Both adapters render this crate's state and compute nothing of their own: the page-size picker list
 comes from `DEFAULT_PAGE_SIZE_OPTIONS` (re-exported, not repeated), a resize handle is drawn only for
 a column that is both `resizable` and flexible, `aria-sort` comes from `SortState::aria_sort_for`, and

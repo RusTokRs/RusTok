@@ -10,6 +10,9 @@ use rustok_grid::GridColumnDef;
 pub fn GridToolbar(
     /// Number of records behind the grid (not just the current page).
     total_count: u64,
+    /// A cursor-backed page has no known row total.
+    #[props(default = false)]
+    hide_total: bool,
     /// Number of currently selected rows.
     selected_count: usize,
     /// Whether at least one filter is applied.
@@ -46,13 +49,15 @@ pub fn GridToolbar(
                 {actions}
             }
         }
-    } else {
+    } else if !hide_total {
         rsx! {
             div { class: "flex items-center gap-2 text-muted-foreground text-xs",
                 span { {messages.text("grid.total")} }
                 span { class: "font-bold text-foreground", "{total_count}" }
             }
         }
+    } else {
+        rsx! {}
     };
 
     let column_items = toggleable.into_iter().map(|col| {

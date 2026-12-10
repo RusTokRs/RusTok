@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use crate::model::{Field, FieldValues};
+use crate::model::{Field, FieldValues, SaleOrder, Unit};
 
 const MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 
@@ -90,5 +90,47 @@ pub fn file_format(name: &str) -> Option<&'static str> {
         "xlsx" => Some("xlsx"),
         "xml" => Some("xml"),
         _ => None,
+    }
+}
+
+type StatusText = (&'static str, &'static str);
+
+pub fn stock_status(unit: &Unit) -> StatusText {
+    if unit.issued_at.is_some() {
+        ("digital-keys-issued", "Issued")
+    } else {
+        ("digital-keys-available", "Available")
+    }
+}
+
+pub fn handoff_status(
+    delivered_at: Option<i64>,
+    started_at: Option<i64>,
+) -> (StatusText, Option<i64>) {
+    if let Some(delivered) = delivered_at {
+        (
+            ("digital-keys-handoffConfirmed", "Handoff confirmed"),
+            Some(delivered),
+        )
+    } else if let Some(started) = started_at {
+        (
+            (
+                "digital-keys-handoffFetched",
+                "Fetched, awaiting confirmation",
+            ),
+            Some(started),
+        )
+    } else {
+        (("digital-keys-handoffWaiting", "Awaiting pickup"), None)
+    }
+}
+
+pub fn order_status(order: &SaleOrder) -> StatusText {
+    if order.rejected_at.is_some() {
+        ("digital-keys-orderRejected", "Rejected")
+    } else if order.approved_at.is_none() {
+        ("digital-keys-orderAwaitingIssue", "Awaiting issue")
+    } else {
+        handoff_status(order.delivered_at, order.delivery_started_at).0
     }
 }
