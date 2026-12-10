@@ -778,6 +778,10 @@ mod tests {
             .up(&SchemaManager::new(db))
             .await
             .unwrap();
+        crate::migrations::m20261210_000001_native_candidate_lease_renewals::Migration
+            .up(&SchemaManager::new(db))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -858,6 +862,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn native_candidate_renewal_extends_the_current_lease_once_per_deadline() {
+        use crate::{NativeCandidateLeaseError, NativeCandidateLeaseRequest};
+        let (db, base_hash) = setup().await;
+        install_lease_schema(&db).await;
+        let cas = tempfile::tempdir().unwrap();
+        let command = candidate(&db, cas.path(), &base_hash, 4).await;
+        let request = NativeCandidateLeaseRequest {
+            build_id: command.build_id,
+            request_id: Uuid::new_v4(),
+        };
+        intake(&db, cas.path(), true).admit(command).await.unwrap();
+        let worker = Uuid::new_v4();
+        let lease_id = Uuid::new_v4();
+        let inserted = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO module_native_candidate_build_leases
+             (lease_id, request_id, build_id, worker_id, issued_at_ms, expires_at_ms)
+             SELECT ?1, ?2, ?3, ?4, now_ms - 10000, now_ms + 890000 FROM
+                (SELECT CAST(ROUND((julianday('now') - 2440587.5) * 86400000) AS INTEGER) AS now_ms)
+             RETURNING expires_at_ms",
+                [
+                    lease_id.to_string().into(),
+                    request.request_id.to_string().into(),
+                    request.build_id.to_string().into(),
+                    worker.to_string().into(),
+                ],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let initial: i64 = inserted.try_get("", "expires_at_ms").unwrap();
+        let first = leases(&db, cas.path(), Some(worker));
+        let other = leases(&db, cas.path(), Some(Uuid::new_v4()));
+        assert!(matches!(
+            other.renew(request.clone(), lease_id, initial).await,
+            Err(NativeCandidateLeaseError::RequestConflict)
+        ));
+        let extended = first
+            .renew(request.clone(), lease_id, initial)
+            .await
+            .unwrap();
+        assert_eq!(extended.lease_id, lease_id);
+        assert!(extended.expires_at_ms > initial);
+        assert_eq!(
+            extended,
+            first
+                .renew(request.clone(), lease_id, initial)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            &extended,
+            first.claim(request.clone()).await.unwrap().lease()
+        );
+        assert!(matches!(
+            first.renew(request.clone(), lease_id, initial - 1).await,
+            Err(NativeCandidateLeaseError::RequestConflict)
+        ));
+        assert!(
+            db.execute_unprepared("DELETE FROM module_native_candidate_lease_renewals")
+                .await
+                .is_err()
+        );
+        assert!(
+            db.execute_unprepared(
+                "INSERT OR REPLACE INTO module_native_candidate_lease_renewals
+                 SELECT lease_id, previous_expires_at_ms, renewed_at_ms, expires_at_ms
+                 FROM module_native_candidate_lease_renewals"
+            )
+            .await
+            .is_err()
+        );
+        db.execute_unprepared("UPDATE platform_state SET revision = 5 WHERE id = 'active'")
+            .await
+            .unwrap();
+        assert!(matches!(
+            first.renew(request, lease_id, extended.expires_at_ms).await,
+            Err(NativeCandidateLeaseError::Source(
+                NativeCandidateBuildAdmissionError::Composition(
+                    ModuleCompositionError::RevisionConflict {
+                        expected: 4,
+                        current: 5
+                    }
+                )
+            ))
+        ));
+    }
+
+    #[tokio::test]
     async fn native_candidate_lease_reclaims_expiry_but_never_a_stale_base() {
         use crate::{NativeCandidateLeaseError, NativeCandidateLeaseRequest};
         let (db, base_hash) = setup().await;
@@ -908,6 +1002,19 @@ mod tests {
             ))
         ));
         let replacement = first.claim(request.clone()).await.unwrap();
+        assert!(matches!(
+            first
+                .renew(
+                    NativeCandidateLeaseRequest {
+                        build_id,
+                        request_id: old_request
+                    },
+                    old_lease,
+                    900001
+                )
+                .await,
+            Err(NativeCandidateLeaseError::Expired)
+        ));
         assert_ne!(replacement.lease().lease_id, old_lease);
         assert!(replacement.lease().issued_at_ms >= 900001);
         db.execute_unprepared("UPDATE platform_state SET revision = 5 WHERE id = 'active'")

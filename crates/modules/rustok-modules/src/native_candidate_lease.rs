@@ -1,4 +1,4 @@
-//! Native candidate lease issuance. These records are not a build receipt or
+//! Native candidate lease issuance and renewal. These records are not a build receipt or
 //! authority to sign, publish, or activate a release.
 
 use async_trait::async_trait;
@@ -131,6 +131,89 @@ impl<A: NativeCandidateLeaseAuthorizer> NativeCandidateLeaseService<A> {
         })
     }
 
+    /// Extend the latest live lease for the same authenticated worker.
+    /// The observed deadline acts as an idempotency key and prevents stale
+    /// retries from extending the lease a second time.
+    pub async fn renew(
+        &self,
+        request: NativeCandidateLeaseRequest,
+        lease_id: Uuid,
+        previous_expires_at_ms: i64,
+    ) -> Result<NativeCandidateLease, NativeCandidateLeaseError> {
+        if request.build_id.is_nil()
+            || request.request_id.is_nil()
+            || lease_id.is_nil()
+            || previous_expires_at_ms <= 0
+        {
+            return Err(NativeCandidateLeaseError::InvalidRequest);
+        }
+
+        let (transaction, worker_id) = self.authorize(&request).await?;
+        read_bound_source(&transaction, request.build_id, true).await?;
+        let backend = SupportedBackend::new(transaction.get_database_backend())
+            .map_err(sea_orm::DbErr::from)?;
+        let now_ms = database_time_ms(&transaction, backend).await?;
+        let mut lease = current_lease(&transaction, backend, request.build_id)
+            .await?
+            .filter(|lease| lease.lease_id == lease_id)
+            .ok_or(NativeCandidateLeaseError::Expired)?;
+        if lease.request_id != request.request_id || lease.worker_id != worker_id {
+            return Err(NativeCandidateLeaseError::RequestConflict);
+        }
+        if !(lease.issued_at_ms..lease.expires_at_ms).contains(&now_ms) {
+            return Err(NativeCandidateLeaseError::Expired);
+        }
+
+        if previous_expires_at_ms != lease.expires_at_ms {
+            let replay = transaction
+                .query_one_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "SELECT 1 FROM module_native_candidate_lease_renewals
+                         WHERE lease_id = {} AND previous_expires_at_ms = {}",
+                        backend.placeholder(1),
+                        backend.placeholder(2),
+                    ),
+                    [lease_id.to_string().into(), previous_expires_at_ms.into()],
+                ))
+                .await?;
+            if replay.is_none() {
+                return Err(NativeCandidateLeaseError::RequestConflict);
+            }
+        } else {
+            let expires_at_ms = now_ms
+                .checked_add(LEASE_MILLIS)
+                .ok_or(NativeCandidateLeaseError::InvalidLease)?;
+            // An immediate heartbeat or a backwards clock jump must not
+            // shorten the current deadline.
+            if expires_at_ms > lease.expires_at_ms {
+                let args = (1..=4)
+                    .map(|param| backend.placeholder(param))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                transaction
+                    .execute_raw(Statement::from_sql_and_values(
+                        backend.db_backend(),
+                        format!(
+                            "INSERT INTO module_native_candidate_lease_renewals
+                             (lease_id, previous_expires_at_ms, renewed_at_ms, expires_at_ms)
+                             VALUES ({args})"
+                        ),
+                        [
+                            lease_id.to_string().into(),
+                            previous_expires_at_ms.into(),
+                            now_ms.into(),
+                            expires_at_ms.into(),
+                        ],
+                    ))
+                    .await?;
+                lease.expires_at_ms = expires_at_ms;
+            }
+        }
+        transaction.commit().await?;
+        Ok(lease)
+    }
+
     async fn authorize(
         &self,
         request: &NativeCandidateLeaseRequest,
@@ -179,20 +262,7 @@ async fn issue_lease(
     worker_id: Uuid,
     now_ms: i64,
 ) -> Result<NativeCandidateLease, NativeCandidateLeaseError> {
-    let latest = transaction
-        .query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT expires_at_ms FROM module_native_candidate_build_leases
-                 WHERE build_id = {} ORDER BY expires_at_ms DESC LIMIT 1",
-                backend.placeholder(1)
-            ),
-            [request.build_id.to_string().into()],
-        ))
-        .await?;
-    let latest_expiry = latest
-        .map(|row| row.try_get::<i64>("", "expires_at_ms"))
-        .transpose()?;
+    let latest = current_lease(transaction, backend, request.build_id).await?;
 
     let replay = transaction
         .query_one_raw(Statement::from_sql_and_values(
@@ -212,15 +282,15 @@ async fn issue_lease(
         }
         // An older request must never become current again, even if the
         // database wall clock subsequently moves back into its interval.
-        if latest_expiry != Some(lease.expires_at_ms)
-            || !(lease.issued_at_ms..lease.expires_at_ms).contains(&now_ms)
-        {
-            return Err(NativeCandidateLeaseError::Expired);
-        }
-        return Ok(lease);
+        return latest
+            .filter(|latest| {
+                latest.lease_id == lease.lease_id
+                    && (latest.issued_at_ms..latest.expires_at_ms).contains(&now_ms)
+            })
+            .ok_or(NativeCandidateLeaseError::Expired);
     }
 
-    if latest_expiry.is_some_and(|expiry| expiry > now_ms) {
+    if latest.is_some_and(|lease| lease.expires_at_ms > now_ms) {
         return Err(NativeCandidateLeaseError::Busy);
     }
 
@@ -260,6 +330,35 @@ async fn issue_lease(
         return Err(NativeCandidateLeaseError::RequestConflict);
     }
     Ok(lease)
+}
+
+async fn current_lease(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    build_id: Uuid,
+) -> Result<Option<NativeCandidateLease>, NativeCandidateLeaseError> {
+    let row = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT l.lease_id, l.request_id, l.build_id, l.worker_id, l.issued_at_ms,
+                        l.expires_at_ms,
+                        COALESCE((SELECT MAX(r.expires_at_ms)
+                            FROM module_native_candidate_lease_renewals r
+                            WHERE r.lease_id = l.lease_id), l.expires_at_ms) AS effective_expiry
+                 FROM module_native_candidate_build_leases l WHERE l.build_id = {}
+                 ORDER BY l.expires_at_ms DESC LIMIT 1",
+                backend.placeholder(1)
+            ),
+            [build_id.to_string().into()],
+        ))
+        .await?;
+    row.map(|row| {
+        let mut lease = decode_lease(&row)?;
+        lease.expires_at_ms = row.try_get("", "effective_expiry")?;
+        Ok(lease)
+    })
+    .transpose()
 }
 
 fn decode_lease(row: &QueryResult) -> Result<NativeCandidateLease, NativeCandidateLeaseError> {

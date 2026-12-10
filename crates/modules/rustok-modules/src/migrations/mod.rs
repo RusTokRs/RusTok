@@ -128,6 +128,7 @@ mod m20261208_000301_storage_principal_registry;
 mod m20261208_000302_storage_credential_issuance;
 mod m20261208_000303_storage_credential_dispatch;
 pub(crate) mod m20261209_000001_native_candidate_build_leases;
+pub(crate) mod m20261210_000001_native_candidate_lease_renewals;
 
 use sea_orm_migration::prelude::MigrationTrait;
 
@@ -263,6 +264,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261208_000302_storage_credential_issuance::Migration),
         Box::new(m20261208_000303_storage_credential_dispatch::Migration),
         Box::new(m20261209_000001_native_candidate_build_leases::Migration),
+        Box::new(m20261210_000001_native_candidate_lease_renewals::Migration),
     ]
 }
 

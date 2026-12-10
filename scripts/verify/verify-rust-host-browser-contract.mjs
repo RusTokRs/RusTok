@@ -97,7 +97,12 @@ requireMarkers(workflow, [
   "npx --no-install playwright install --with-deps chromium",
   "RUSTOK_ENV: browser-smoke",
   "SUPERADMIN_TENANT_SLUG: default",
-  "cargo run --locked -p rustok-server --bin rustok-server",
+  "scripts/build/release-composition-input.sh",
+  "release_composition_features server",
+  "RUSTOK_MODULES_MANIFEST: ${{ github.workspace }}/modules.toml",
+  "cargo build --locked -p rustok-server --bin rustok-server",
+  '--no-default-features --features "$server_features"',
+  '"$CARGO_TARGET_DIR/debug/rustok-server" > rust-host-browser.log',
   "curl --fail --silent --show-error http://127.0.0.1:5150/health",
   "playwright.rust-hosts.config.ts",
   "Upload Rust-host browser evidence",
@@ -116,6 +121,7 @@ forbidMarkers(workflow, [
   "postgres://postgres:postgres@",
   "RUSTOK_MIGRATION_SMOKE_ADMIN_URL: postgres://postgres",
   "cargo run -p rustok-server",
+  "cargo run --locked -p rustok-server",
   "npx playwright test",
   "npm install",
   "actions/checkout@v",
@@ -218,7 +224,7 @@ requireMarkers("scripts/build/build-embedded-admin.sh", [
 ]);
 requireMarkers("apps/server/src/services/app_router.rs", [
   "dispatch_embedded_admin_fallback(admin_router, request)",
-  "router.merge(storefront_router)",
+  "router.merge(storefront_router.layer(",
   "nonce_trusted_admin_elements",
 ]);
 
