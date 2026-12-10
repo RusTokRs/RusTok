@@ -409,6 +409,10 @@ jobs:
       - name: Product package tests
         working-directory: ${{ matrix.app }}
         run: npm run test:product
+      - name: Shared React grid tests
+        if: matrix.app == 'apps/next-admin'
+        working-directory: ${{ matrix.app }}
+        run: npm run test:grid
       - name: Format
         working-directory: ${{ matrix.app }}
         run: npm run format:check --if-present

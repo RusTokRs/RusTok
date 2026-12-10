@@ -1,5 +1,6 @@
 use leptos::prelude::*;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_grid_leptos::{DataGrid, GridColumnDef};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{
     Alert, AlertVariant, Badge, BadgeVariant, Card, CardContent, CardDescription, CardHeader,
@@ -224,51 +225,20 @@ pub fn MessengerAdmin() -> impl IntoView {
                                         </div>
                                     </CardHeader>
                                     <CardContent>
-                                        <div class="overflow-x-auto">
-                                            <table class="w-full text-left text-sm">
-                                                <thead class="border-b border-border bg-muted/50 text-xs uppercase text-muted-foreground">
-                                                    <tr>
-                                                        <th class="p-3">{lbl.channels_id.clone()}</th>
-                                                        <th class="p-3">{lbl.channels_type.clone()}</th>
-                                                        <th class="p-3">{lbl.channels_title_col.clone()}</th>
-                                                        <th class="p-3">{lbl.channels_topic_col.clone()}</th>
-                                                        <th class="p-3">{lbl.channels_created.clone()}</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody class="divide-y divide-border">
-                                                    {
-                                                        move || {
-                                                            let channels = channels_resource.get().and_then(|r| r.ok()).unwrap_or_default();
-                                                            let l = labels.get_value();
-                                                            if channels.is_empty() {
-                                                                view! {
-                                                                    <tr>
-                                                                        <td colspan="5" class="p-4 text-center text-muted-foreground">
-                                                                            {l.channels_empty}
-                                                                        </td>
-                                                                    </tr>
-                                                                }.into_any()
-                                                            } else {
-                                                                channels.into_iter().map(|c| {
-                                                                    let vm = ChannelListItemViewModel::from_payload(&c);
-                                                                    view! {
-                                                                        <tr class="hover:bg-muted/30">
-                                                                            <td class="p-3 font-mono text-xs">{vm.id_display}</td>
-                                                                            <td class="p-3">
-                                                                                <Badge variant=BadgeVariant::Outline>{vm.type_label}</Badge>
-                                                                            </td>
-                                                                            <td class="p-3 font-medium">{vm.title_display}</td>
-                                                                            <td class="p-3 text-muted-foreground">{vm.topic_display}</td>
-                                                                            <td class="p-3 text-xs">{vm.created_at_display}</td>
-                                                                        </tr>
-                                                                    }
-                                                                }).collect::<Vec<_>>().into_any()
-                                                            }
-                                                        }
-                                                    }
-                                                </tbody>
-                                            </table>
-                                        </div>
+                                        {
+                                            move || match channels_resource.get() {
+                                                Some(Ok(channels)) => view! { <ChannelsGrid
+                                                    rows=channels.iter().map(ChannelListItemViewModel::from_payload).collect()
+                                                    labels=labels.get_value()
+                                                /> }.into_any(),
+                                                Some(Err(_)) => view! {
+                                                    <Alert variant=AlertVariant::Destructive>
+                                                        {labels.get_value().channels_error}
+                                                    </Alert>
+                                                }.into_any(),
+                                                None => view! { <ChannelsGrid rows=Vec::new() labels=labels.get_value() loading=true /> }.into_any(),
+                                            }
+                                        }
                                     </CardContent>
                                 </Card>
                             }.into_any()
@@ -291,52 +261,23 @@ pub fn MessengerAdmin() -> impl IntoView {
                                             <CardDescription>"Public identity keys and one-time prekeys (OTK) pool inspection"</CardDescription>
                                         </CardHeader>
                                         <CardContent>
-                                            <div class="overflow-x-auto">
-                                                <table class="w-full text-left text-sm">
-                                                    <thead class="border-b border-border bg-muted/50 text-xs uppercase text-muted-foreground">
-                                                        <tr>
-                                                            <th class="p-3">{lbl.e2ee_device_id.clone()}</th>
-                                                            <th class="p-3">{lbl.e2ee_user_id.clone()}</th>
-                                                            <th class="p-3">"Identity Keys"</th>
-                                                            <th class="p-3">{lbl.e2ee_otk_pool.clone()}</th>
-                                                        </tr>
-                                                    </thead>
-                                                    <tbody class="divide-y divide-border">
-                                                        {
-                                                            move || {
-                                                                let devices = devices_resource.get().and_then(|r| r.ok()).unwrap_or_default();
-                                                                let l = labels.get_value();
-                                                                if devices.is_empty() {
-                                                                    view! {
-                                                                        <tr>
-                                                                            <td colspan="4" class="p-4 text-center text-muted-foreground">
-                                                                                {l.e2ee_empty}
-                                                                            </td>
-                                                                        </tr>
-                                                                    }.into_any()
-                                                                } else {
-                                                                    devices.into_iter().map(|d| {
-                                                                        let vm = E2eeDeviceAuditViewModel::from_payload(&d);
-                                                                        view! {
-                                                                            <tr class="hover:bg-muted/30">
-                                                                                <td class="p-3 font-mono text-xs">{vm.device_id}</td>
-                                                                                <td class="p-3 font-mono text-xs">{vm.user_id_display}</td>
-                                                                                <td class="p-3">
-                                                                                    <Badge variant=BadgeVariant::Outline>{vm.has_keys_badge}</Badge>
-                                                                                </td>
-                                                                                <td class="p-3 text-xs">
-                                                                                    <span class="font-bold mr-1">{vm.otk_count}</span>
-                                                                                    <Badge variant=BadgeVariant::Secondary>{vm.otk_status}</Badge>
-                                                                                </td>
-                                                                            </tr>
-                                                                        }
-                                                                    }).collect::<Vec<_>>().into_any()
-                                                                }
-                                                            }
-                                                        }
-                                                    </tbody>
-                                                </table>
-                                            </div>
+                                            {
+                                                move || match devices_resource.get() {
+                                                    Some(Ok(devices)) => view! { <DevicesGrid
+                                                        rows=devices.into_iter().map(|device| {
+                                                            let id = (device.user_id, device.device_id.clone());
+                                                            (id, E2eeDeviceAuditViewModel::from_payload(&device))
+                                                        }).collect()
+                                                        labels=labels.get_value()
+                                                    /> }.into_any(),
+                                                    Some(Err(_)) => view! {
+                                                        <Alert variant=AlertVariant::Destructive>
+                                                            {labels.get_value().e2ee_error}
+                                                        </Alert>
+                                                    }.into_any(),
+                                                    None => view! { <DevicesGrid rows=Vec::new() labels=labels.get_value() loading=true /> }.into_any(),
+                                                }
+                                            }
                                         </CardContent>
                                     </Card>
                                 </div>
@@ -370,5 +311,93 @@ pub fn MessengerAdmin() -> impl IntoView {
                 }
             }
         </div>
+    }
+}
+
+#[component]
+fn ChannelsGrid(
+    rows: Vec<ChannelListItemViewModel>,
+    labels: MessengerAdminLabels,
+    #[prop(default = false)] loading: bool,
+) -> impl IntoView {
+    let columns = [
+        ("id", labels.channels_id),
+        ("type", labels.channels_type),
+        ("title", labels.channels_title_col),
+        ("topic", labels.channels_topic_col),
+        ("created", labels.channels_created),
+    ]
+    .into_iter()
+    .map(|(id, title)| GridColumnDef::new(id, title).not_sortable())
+    .collect();
+    let cell_renderer =
+        Callback::new(
+            |(row, column): (ChannelListItemViewModel, String)| match column.as_str() {
+                "id" => {
+                    view! { <span class="font-mono text-xs">{row.id_display}</span> }.into_any()
+                }
+                "type" => view! { <Badge variant=BadgeVariant::Outline>{row.type_label}</Badge> }
+                    .into_any(),
+                "title" => row.title_display.into_any(),
+                "topic" => row.topic_display.into_any(),
+                "created" => row.created_at_display.into_any(),
+                _ => ().into_any(),
+            },
+        );
+    view! {
+        <DataGrid
+            columns=columns
+            data=RwSignal::new(rows).into()
+            key_fn=|row: &ChannelListItemViewModel| row.raw_id
+            cell_renderer=cell_renderer
+            aria_label=labels.channels_title
+            empty_message=labels.channels_empty
+            is_loading=Signal::derive(move || loading)
+        />
+    }
+}
+
+type DeviceAuditRow = ((uuid::Uuid, String), E2eeDeviceAuditViewModel);
+
+#[component]
+fn DevicesGrid(
+    rows: Vec<DeviceAuditRow>,
+    labels: MessengerAdminLabels,
+    #[prop(default = false)] loading: bool,
+) -> impl IntoView {
+    let columns = [
+        ("device", labels.e2ee_device_id),
+        ("user", labels.e2ee_user_id),
+        ("identity", labels.e2ee_identity_keys),
+        ("prekeys", labels.e2ee_otk_pool),
+    ]
+    .into_iter()
+    .map(|(id, title)| GridColumnDef::new(id, title).not_sortable())
+    .collect();
+    let cell_renderer = Callback::new(|((_, row), column): (DeviceAuditRow, String)| match column
+        .as_str()
+    {
+        "device" => view! { <span class="font-mono text-xs">{row.device_id}</span> }.into_any(),
+        "user" => view! { <span class="font-mono text-xs">{row.user_id_display}</span> }.into_any(),
+        "identity" => {
+            view! { <Badge variant=BadgeVariant::Outline>{row.has_keys_badge}</Badge> }.into_any()
+        }
+        "prekeys" => view! {
+            <span class="mr-1 font-bold">{row.otk_count}</span>
+            <Badge variant=BadgeVariant::Secondary>{row.otk_status}</Badge>
+        }
+        .into_any(),
+        _ => ().into_any(),
+    });
+    view! {
+        <DataGrid
+            columns=columns
+            data=RwSignal::new(rows).into()
+            key_fn=|(id, _): &DeviceAuditRow| format!("{}:{}", id.0, id.1)
+            cell_renderer=cell_renderer
+            aria_label=labels.e2ee_title
+            empty_message=labels.e2ee_empty
+            is_loading=Signal::derive(move || loading)
+        />
     }
 }

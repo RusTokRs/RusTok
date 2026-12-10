@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @config "../../tailwind.config.ts";
 @source "../../../../packages/rustok-ui-controls/src";
+@source "../../../../UI/next/components/StaticGrid.tsx";
 
 @custom-variant dark (&:is(.dark *));
 

@@ -31,14 +31,7 @@ import {
   TabsTrigger
 } from '@/shared/ui/shadcn/tabs';
 import { Textarea } from '@/shared/ui/shadcn/textarea';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow
-} from '@/widgets/data-table';
+import { DataTableStatic } from '@/widgets/data-table';
 import { registerAdminModule } from '@/modules/registry';
 
 import { executeTranslationOperation } from './api';
@@ -176,7 +169,11 @@ export function TranslationAdminPage({
       seenWorkflowLink.current = null;
       return;
     }
-    const identity = JSON.stringify([workflowOwner, workflowKind, workflowResource]);
+    const identity = JSON.stringify([
+      workflowOwner,
+      workflowKind,
+      workflowResource
+    ]);
     if (tab !== 'workflow' || seenWorkflowLink.current === identity) return;
     seenWorkflowLink.current = identity;
     setOwnerSlug(workflowOwner);
@@ -391,8 +388,10 @@ export function TranslationAdminPage({
           setProposalId(response.value.id);
         }
         if (response.kind === 'machine_proposal') {
-          if (operation.kind === 'generate_machine_proposal' ||
-              pendingGeneration.current === response.value.operationId) {
+          if (
+            operation.kind === 'generate_machine_proposal' ||
+            pendingGeneration.current === response.value.operationId
+          ) {
             delete idempotencyKeys.current['generate-machine-proposal'];
             pendingGeneration.current = null;
           }
@@ -407,8 +406,10 @@ export function TranslationAdminPage({
           }
           // Provider completion alone does not mean the proposal was saved.
           // Keep the generation key until a proposal or local cancellation.
-          if (response.value.status === 'cancelled' &&
-              pendingGeneration.current === response.value.operationId) {
+          if (
+            response.value.status === 'cancelled' &&
+            pendingGeneration.current === response.value.operationId
+          ) {
             delete idempotencyKeys.current['generate-machine-proposal'];
             pendingGeneration.current = null;
           }
@@ -416,9 +417,11 @@ export function TranslationAdminPage({
           setMachineExpectedUpdatedAt(response.value.updatedAt);
           setItemId(response.value.itemId);
         }
-        if (response.kind === 'machine_cancellation' &&
-            response.value.status === 'cancelled' &&
-            pendingGeneration.current === response.value.operationId) {
+        if (
+          response.kind === 'machine_cancellation' &&
+          response.value.status === 'cancelled' &&
+          pendingGeneration.current === response.value.operationId
+        ) {
           delete idempotencyKeys.current['generate-machine-proposal'];
           pendingGeneration.current = null;
         }
@@ -445,8 +448,13 @@ export function TranslationAdminPage({
           setItemId(response.value.itemId);
           setProposalId(response.value.proposalId);
         }
-        if (keyName && !(operation.kind === 'generate_machine_proposal' &&
-            response.kind === 'machine_operation_status')) {
+        if (
+          keyName &&
+          !(
+            operation.kind === 'generate_machine_proposal' &&
+            response.kind === 'machine_operation_status'
+          )
+        ) {
           delete idempotencyKeys.current[keyName];
         }
       } catch (error: unknown) {
@@ -615,51 +623,54 @@ export function TranslationAdminPage({
                 </CardHeader>
                 <CardContent>
                   {targets.length ? (
-                    <div className='overflow-x-auto rounded-xl border'>
-                      <Table className='w-full text-sm'>
-                        <TableHeader className='bg-muted/50 text-muted-foreground text-left text-xs uppercase'>
-                          <TableRow>
-                            <TableHead className='px-4 py-3'>
-                              {t('targets.provider')}
-                            </TableHead>
-                            <TableHead className='px-4 py-3'>
-                              {t('targets.target')}
-                            </TableHead>
-                            <TableHead className='px-4 py-3'>
-                              {t('targets.capabilities')}
-                            </TableHead>
-                          </TableRow>
-                        </TableHeader>
-                        <TableBody className='divide-y'>
-                          {targets.map((target) => (
-                            <TableRow
-                              key={`${target.ownerSlug}/${target.resourceKind}`}
-                            >
-                              <TableCell className='px-4 py-3 font-medium'>
-                                {target.ownerSlug}
-                              </TableCell>
-                              <TableCell className='px-4 py-3'>
-                                <div className='font-medium'>
-                                  {target.displayName}
-                                </div>
-                                <div className='text-muted-foreground text-xs'>
-                                  {target.resourceKind}
-                                </div>
-                              </TableCell>
-                              <TableCell className='px-4 py-3'>
-                                <div className='flex flex-wrap gap-1'>
-                                  {target.capabilities.map((capability) => (
-                                    <Badge key={capability} variant='outline'>
-                                      {capability}
-                                    </Badge>
-                                  ))}
-                                </div>
-                              </TableCell>
-                            </TableRow>
-                          ))}
-                        </TableBody>
-                      </Table>
-                    </div>
+                    <DataTableStatic
+                      className='overflow-x-auto rounded-xl border'
+                      rows={targets}
+                      getRowKey={(target) =>
+                        `${target.ownerSlug}/${target.resourceKind}`
+                      }
+                      ariaLabel={t('targets.title')}
+                      columns={[
+                        {
+                          id: 'provider',
+                          header: t('targets.provider'),
+                          headerClassName: 'px-4 py-3',
+                          cellClassName: 'px-4 py-3 font-medium',
+                          cell: (target) => target.ownerSlug
+                        },
+                        {
+                          id: 'target',
+                          header: t('targets.target'),
+                          headerClassName: 'px-4 py-3',
+                          cellClassName: 'px-4 py-3',
+                          cell: (target) => (
+                            <>
+                              <div className='font-medium'>
+                                {target.displayName}
+                              </div>
+                              <div className='text-muted-foreground text-xs'>
+                                {target.resourceKind}
+                              </div>
+                            </>
+                          )
+                        },
+                        {
+                          id: 'capabilities',
+                          header: t('targets.capabilities'),
+                          headerClassName: 'px-4 py-3',
+                          cellClassName: 'px-4 py-3',
+                          cell: (target) => (
+                            <div className='flex flex-wrap gap-1'>
+                              {target.capabilities.map((capability) => (
+                                <Badge key={capability} variant='outline'>
+                                  {capability}
+                                </Badge>
+                              ))}
+                            </div>
+                          )
+                        }
+                      ]}
+                    />
                   ) : (
                     <EmptyState message={t('targets.empty')} />
                   )}
@@ -889,47 +900,47 @@ export function TranslationAdminPage({
                       <EmptyState message={t('jobs.reviewersEmpty')} />
                     ) : (
                       <div className='overflow-x-auto rounded-xl border'>
-                        <Table
-                          className='w-full text-sm'
-                          data-testid='translation-reviewer-queue'
-                        >
-                          <TableHeader className='bg-muted/50 text-muted-foreground text-left text-xs tracking-wide uppercase'>
-                            <TableRow>
-                              <TableHead className='px-3 py-2'>
-                                {t('field.itemId')}
-                              </TableHead>
-                              <TableHead className='px-3 py-2'>
-                                {t('field.reviewer')}
-                              </TableHead>
-                              <TableHead className='px-3 py-2'>
-                                {t('field.status')}
-                              </TableHead>
-                              <TableHead className='px-3 py-2'>
-                                {t('field.submittedAt')}
-                              </TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody className='divide-y'>
-                            {reviewerQueue.map((entry) => (
-                              <TableRow key={entry.proposalId}>
-                                <TableCell className='px-3 py-2 font-mono text-xs'>
-                                  {entry.item.id}
-                                </TableCell>
-                                <TableCell className='px-3 py-2'>
-                                  {entry.item.assignee
+                        <div data-testid='translation-reviewer-queue'>
+                          <DataTableStatic
+                            rows={reviewerQueue}
+                            getRowKey={(entry) => entry.proposalId}
+                            ariaLabel={t('receipt.reviewerQueue')}
+                            columns={[
+                              {
+                                id: 'item',
+                                header: t('field.itemId'),
+                                headerClassName: 'px-3 py-2',
+                                cellClassName: 'px-3 py-2 font-mono text-xs',
+                                cell: (entry) => entry.item.id
+                              },
+                              {
+                                id: 'target',
+                                header: t('field.reviewer'),
+                                headerClassName: 'px-3 py-2',
+                                cellClassName: 'px-3 py-2',
+                                cell: (entry) =>
+                                  entry.item.assignee
                                     ? actorLabel(entry.item.assignee)
-                                    : t('field.unassigned')}
-                                </TableCell>
-                                <TableCell className='px-3 py-2'>
-                                  {entry.item.status}
-                                </TableCell>
-                                <TableCell className='text-muted-foreground px-3 py-2 text-xs whitespace-nowrap'>
-                                  {entry.submittedAt}
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
+                                    : t('field.unassigned')
+                              },
+                              {
+                                id: 'status',
+                                header: t('field.status'),
+                                headerClassName: 'px-3 py-2',
+                                cellClassName: 'px-3 py-2',
+                                cell: (entry) => entry.item.status
+                              },
+                              {
+                                id: 'assigned',
+                                header: t('field.submittedAt'),
+                                headerClassName: 'px-3 py-2',
+                                cellClassName:
+                                  'text-muted-foreground px-3 py-2 text-xs whitespace-nowrap',
+                                cell: (entry) => entry.submittedAt
+                              }
+                            ]}
+                          />
+                        </div>
                       </div>
                     )}
                   </div>
@@ -941,71 +952,71 @@ export function TranslationAdminPage({
                       <EmptyState message={t('jobs.reviewersEmpty')} />
                     ) : (
                       <div className='overflow-x-auto rounded-xl border'>
-                        <Table
-                          className='w-full text-sm'
-                          data-testid='translation-reviewer-workload'
-                        >
-                          <TableHeader className='bg-muted/50 text-muted-foreground text-left text-xs tracking-wide uppercase'>
-                            <TableRow>
-                              <TableHead className='px-3 py-2'>
-                                {t('field.reviewer')}
-                              </TableHead>
-                              <TableHead className='px-3 py-2'>
-                                {t('field.openItems')}
-                              </TableHead>
-                              <TableHead className='px-3 py-2'>
-                                {t('field.inReviewItems')}
-                              </TableHead>
-                              <TableHead className='px-3 py-2'>
-                                {t('field.approvedItems')}
-                              </TableHead>
-                              <TableHead className='px-3 py-2'>
-                                {t('field.rebaseRequiredItems')}
-                              </TableHead>
-                              <TableHead className='px-3 py-2'>
-                                {t('field.blockedItems')}
-                              </TableHead>
-                              <TableHead className='px-3 py-2'>
-                                {t('field.sourceCharacters')}
-                              </TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody className='divide-y'>
-                            {reviewerWorkload.map((workload) => (
-                              <TableRow
-                                key={
+                        <div data-testid='translation-reviewer-workload'>
+                          <DataTableStatic
+                            rows={reviewerWorkload}
+                            getRowKey={(workload) =>
+                              workload.assignee
+                                ? `${workload.assignee.kind}:${workload.assignee.id}`
+                                : 'unassigned'
+                            }
+                            ariaLabel={t('receipt.reviewerWorkload')}
+                            columns={[
+                              {
+                                id: 'reviewer',
+                                header: t('field.reviewer'),
+                                headerClassName: 'px-3 py-2',
+                                cellClassName: 'px-3 py-2',
+                                cell: (workload) =>
                                   workload.assignee
-                                    ? `${workload.assignee.kind}:${workload.assignee.id}`
-                                    : 'unassigned'
-                                }
-                              >
-                                <TableCell className='px-3 py-2'>
-                                  {workload.assignee
                                     ? actorLabel(workload.assignee)
-                                    : t('field.unassigned')}
-                                </TableCell>
-                                <TableCell className='px-3 py-2'>
-                                  {workload.openItems}
-                                </TableCell>
-                                <TableCell className='px-3 py-2'>
-                                  {workload.inReviewItems}
-                                </TableCell>
-                                <TableCell className='px-3 py-2'>
-                                  {workload.approvedItems}
-                                </TableCell>
-                                <TableCell className='px-3 py-2'>
-                                  {workload.rebaseRequiredItems}
-                                </TableCell>
-                                <TableCell className='px-3 py-2'>
-                                  {workload.blockedItems}
-                                </TableCell>
-                                <TableCell className='px-3 py-2'>
-                                  {workload.sourceCharacters}
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
+                                    : t('field.unassigned')
+                              },
+                              {
+                                id: 'open',
+                                header: t('field.openItems'),
+                                headerClassName: 'px-3 py-2',
+                                cellClassName: 'px-3 py-2',
+                                cell: (workload) => workload.openItems
+                              },
+                              {
+                                id: 'in-review',
+                                header: t('field.inReviewItems'),
+                                headerClassName: 'px-3 py-2',
+                                cellClassName: 'px-3 py-2',
+                                cell: (workload) => workload.inReviewItems
+                              },
+                              {
+                                id: 'approved',
+                                header: t('field.approvedItems'),
+                                headerClassName: 'px-3 py-2',
+                                cellClassName: 'px-3 py-2',
+                                cell: (workload) => workload.approvedItems
+                              },
+                              {
+                                id: 'rebase-required',
+                                header: t('field.rebaseRequiredItems'),
+                                headerClassName: 'px-3 py-2',
+                                cellClassName: 'px-3 py-2',
+                                cell: (workload) => workload.rebaseRequiredItems
+                              },
+                              {
+                                id: 'blocked',
+                                header: t('field.blockedItems'),
+                                headerClassName: 'px-3 py-2',
+                                cellClassName: 'px-3 py-2',
+                                cell: (workload) => workload.blockedItems
+                              },
+                              {
+                                id: 'characters',
+                                header: t('field.sourceCharacters'),
+                                headerClassName: 'px-3 py-2',
+                                cellClassName: 'px-3 py-2',
+                                cell: (workload) => workload.sourceCharacters
+                              }
+                            ]}
+                          />
+                        </div>
                       </div>
                     )}
                   </div>
@@ -1243,71 +1254,72 @@ export function TranslationAdminPage({
                 {interchangeArtifacts.length === 0 ? (
                   <EmptyState message={t('jobs.interchangeArtifactsEmpty')} />
                 ) : (
-                  <div className='overflow-x-auto rounded-xl border'>
-                    <Table
-                      className='w-full text-sm'
-                      data-testid='translation-interchange-artifacts'
-                    >
-                      <TableHeader className='bg-muted/50 text-muted-foreground text-left text-xs tracking-wide uppercase'>
-                        <TableRow>
-                          <TableHead className='px-3 py-2'>
-                            {t('field.interchangeArtifactId')}
-                          </TableHead>
-                          <TableHead className='px-3 py-2'>
-                            {t('field.interchangeDirection')}
-                          </TableHead>
-                          <TableHead className='px-3 py-2'>
-                            {t('field.status')}
-                          </TableHead>
-                          <TableHead className='px-3 py-2'>
-                            {t('field.expiresAt')}
-                          </TableHead>
-                          <TableHead className='px-3 py-2'>
-                            {t('field.totalItems')}
-                          </TableHead>
-                          <TableHead className='px-3 py-2'>
-                            {t('field.actions')}
-                          </TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody className='divide-y'>
-                        {interchangeArtifacts.map((artifact) => (
-                          <TableRow key={artifact.id}>
-                            <TableCell className='px-3 py-2 font-mono text-xs'>
-                              {artifact.id}
-                            </TableCell>
-                            <TableCell className='px-3 py-2'>
-                              {artifact.direction}
-                            </TableCell>
-                            <TableCell className='px-3 py-2'>
-                              <Badge variant='outline'>{artifact.status}</Badge>
-                            </TableCell>
-                            <TableCell className='px-3 py-2'>
-                              {artifact.expiresAt}
-                            </TableCell>
-                            <TableCell className='px-3 py-2'>
-                              {artifact.report?.totalItems ?? '—'}
-                            </TableCell>
-                            <TableCell className='px-3 py-2'>
-                              <Button
-                                size='sm'
-                                variant='ghost'
-                                disabled={pending}
-                                onClick={() =>
-                                  safeRun(() => ({
-                                    kind: 'read_interchange_artifact',
-                                    artifactId: artifact.id
-                                  }))
-                                }
-                              >
-                                {t('action.readInterchangeArtifact')}
-                              </Button>
-                            </TableCell>
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
+                  <DataTableStatic
+                    className='overflow-x-auto rounded-xl border'
+                    rows={interchangeArtifacts}
+                    getRowKey={(artifact) => artifact.id}
+                    ariaLabel={t('jobs.interchange')}
+                    columns={[
+                      {
+                        id: 'id',
+                        header: t('field.interchangeArtifactId'),
+                        headerClassName: 'px-3 py-2',
+                        cellClassName: 'px-3 py-2 font-mono text-xs',
+                        cell: (artifact) => artifact.id
+                      },
+                      {
+                        id: 'direction',
+                        header: t('field.interchangeDirection'),
+                        headerClassName: 'px-3 py-2',
+                        cellClassName: 'px-3 py-2',
+                        cell: (artifact) => artifact.direction
+                      },
+                      {
+                        id: 'status',
+                        header: t('field.status'),
+                        headerClassName: 'px-3 py-2',
+                        cellClassName: 'px-3 py-2',
+                        cell: (artifact) => (
+                          <Badge variant='outline'>{artifact.status}</Badge>
+                        )
+                      },
+                      {
+                        id: 'expiry',
+                        header: t('field.expiresAt'),
+                        headerClassName: 'px-3 py-2',
+                        cellClassName: 'px-3 py-2',
+                        cell: (artifact) => artifact.expiresAt
+                      },
+                      {
+                        id: 'total',
+                        header: t('field.totalItems'),
+                        headerClassName: 'px-3 py-2',
+                        cellClassName: 'px-3 py-2',
+                        cell: (artifact) => artifact.report?.totalItems ?? '—'
+                      },
+                      {
+                        id: 'actions',
+                        header: t('field.actions'),
+                        headerClassName: 'px-3 py-2',
+                        cellClassName: 'px-3 py-2',
+                        cell: (artifact) => (
+                          <Button
+                            size='sm'
+                            variant='ghost'
+                            disabled={pending}
+                            onClick={() =>
+                              safeRun(() => ({
+                                kind: 'read_interchange_artifact',
+                                artifactId: artifact.id
+                              }))
+                            }
+                          >
+                            {t('action.readInterchangeArtifact')}
+                          </Button>
+                        )
+                      }
+                    ]}
+                  />
                 )}
               </CardContent>
             </Card>

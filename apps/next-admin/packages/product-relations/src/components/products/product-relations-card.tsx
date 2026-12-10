@@ -21,14 +21,7 @@ import {
 } from '@/shared/ui/shadcn/card';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Badge } from '@/shared/ui/shadcn/badge';
-import {
-  Table,
-  TableHeader,
-  TableRow,
-  TableHead,
-  TableBody,
-  TableCell
-} from '@/widgets/data-table';
+import { DataTableStatic } from '@/widgets/data-table';
 import {
   Plus,
   GitFork,
@@ -121,6 +114,18 @@ export function ProductRelationsCard({
     return list.sort((a, b) => a.position - b.position);
   }, [relations, activeFilter]);
 
+  const relationIdsByType = React.useMemo(() => {
+    const groups = new Map<ProductRelationType, string[]>();
+    for (const relation of [...relations].sort(
+      (a, b) => a.position - b.position
+    )) {
+      const ids = groups.get(relation.relationType) ?? [];
+      ids.push(relation.id);
+      groups.set(relation.relationType, ids);
+    }
+    return groups;
+  }, [relations]);
+
   // Counts by type
   const counts = React.useMemo(() => {
     const map: Record<string, number> = { ALL: relations.length };
@@ -146,23 +151,20 @@ export function ProductRelationsCard({
   };
 
   const handleMove = async (
-    index: number,
+    relationId: string,
     direction: 'up' | 'down',
     type: ProductRelationType
   ) => {
     if (!onReorderRelations) return;
-    const sameTypeRelations = relations
-      .filter((r) => r.relationType === type)
-      .sort((a, b) => a.position - b.position);
+    const orderedIds = [...(relationIdsByType.get(type) ?? [])];
+    const index = orderedIds.indexOf(relationId);
+    if (index < 0) return;
 
     const targetIndex = direction === 'up' ? index - 1 : index + 1;
-    if (targetIndex < 0 || targetIndex >= sameTypeRelations.length) return;
+    if (targetIndex < 0 || targetIndex >= orderedIds.length) return;
 
-    const reordered = [...sameTypeRelations];
-    const [moved] = reordered.splice(index, 1);
-    reordered.splice(targetIndex, 0, moved);
-
-    const orderedIds = reordered.map((r) => r.id);
+    orderedIds.splice(index, 1);
+    orderedIds.splice(targetIndex, 0, relationId);
     setIsReordering(true);
     try {
       await onReorderRelations(productId, type, orderedIds);
@@ -262,8 +264,8 @@ export function ProductRelationsCard({
                 No related products
               </p>
               <p className='text-muted-foreground mx-auto mt-0.5 max-w-sm text-[11px]'>
-                Add cross-sells or accessories to raise the average order
-                value and help shoppers find the right set.
+                Add cross-sells or accessories to raise the average order value
+                and help shoppers find the right set.
               </p>
               {onAddRelation && (
                 <Button
@@ -280,140 +282,162 @@ export function ProductRelationsCard({
               )}
             </div>
           ) : (
-            <div className='border-border overflow-x-auto rounded-xl border'>
-              <Table>
-                <TableHeader>
-                  <TableRow className='bg-muted/30 text-[11px]'>
-                    <TableHead className='w-16 text-center'>Order</TableHead>
-                    <TableHead>Related Product</TableHead>
-                    <TableHead className='w-32'>Type</TableHead>
-                    <TableHead className='w-28'>Added</TableHead>
-                    <TableHead className='w-20 text-right'>Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {filteredRelations.map((rel, idx) => {
-                    const badge = RELATION_TYPE_BADGES[rel.relationType];
-                    const relProduct = rel.relatedProduct;
-                    const isDeleting = deletingId === rel.id;
-
+            <DataTableStatic
+              className='border-border overflow-x-auto rounded-xl border'
+              rows={filteredRelations}
+              getRowKey={(rel) => rel.id}
+              ariaLabel={'Related products'}
+              rowClassName='text-xs'
+              columns={[
+                {
+                  id: 'position',
+                  header: 'Order',
+                  headerClassName: 'w-16 text-center',
+                  cellClassName: 'py-2 text-center',
+                  cell: (rel) => {
+                    const siblings =
+                      relationIdsByType.get(rel.relationType) ?? [];
+                    const idx = siblings.indexOf(rel.id);
                     return (
-                      <TableRow key={rel.id} className='text-xs'>
-                        {/* Position / Reorder Controls */}
-                        <TableCell className='py-2 text-center'>
-                          <div className='flex items-center justify-center gap-0.5'>
-                            <Button
-                              type='button'
-                              variant='ghost'
-                              size='icon'
-                              className='text-muted-foreground hover:text-foreground h-6 w-6 rounded-md'
-                              disabled={disabled || isReordering || idx === 0}
-                              onClick={() =>
-                                handleMove(idx, 'up', rel.relationType)
-                              }
-                              title='Move up'
-                            >
-                              <ArrowUp className='h-3 w-3' />
-                            </Button>
-                            <span className='text-muted-foreground w-4 text-center font-mono text-[11px]'>
-                              {rel.position}
-                            </span>
-                            <Button
-                              type='button'
-                              variant='ghost'
-                              size='icon'
-                              className='text-muted-foreground hover:text-foreground h-6 w-6 rounded-md'
-                              disabled={
-                                disabled ||
-                                isReordering ||
-                                idx === filteredRelations.length - 1
-                              }
-                              onClick={() =>
-                                handleMove(idx, 'down', rel.relationType)
-                              }
-                              title='Move down'
-                            >
-                              <ArrowDown className='h-3 w-3' />
-                            </Button>
-                          </div>
-                        </TableCell>
-
-                        {/* Related Product Details */}
-                        <TableCell className='py-2'>
-                          <div className='flex items-center gap-3'>
-                            {relProduct?.thumbnail ? (
-                              <img
-                                src={relProduct.thumbnail}
-                                alt={relProduct.title}
-                                className='border-border h-9 w-9 shrink-0 rounded-lg border object-cover'
-                              />
-                            ) : (
-                              <div className='bg-muted text-muted-foreground border-border flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border'>
-                                <Package className='h-4 w-4' />
-                              </div>
-                            )}
-                            <div className='min-w-0'>
-                              <div className='flex items-center gap-1.5'>
-                                <Link
-                                  href={`/dashboard/product/${rel.relatedProductId}`}
-                                  className='text-foreground hover:text-primary truncate font-semibold transition'
-                                >
-                                  {relProduct?.title ||
-                                    `Product #${rel.relatedProductId.slice(0, 8)}...`}
-                                </Link>
-                                <ExternalLink className='text-muted-foreground h-3 w-3 shrink-0' />
-                              </div>
-                              <div className='text-muted-foreground truncate font-mono text-[10px]'>
-                                {relProduct?.sku
-                                  ? `SKU: ${relProduct.sku} • `
-                                  : ''}
-                                ID: {rel.relatedProductId}
-                              </div>
-                            </div>
-                          </div>
-                        </TableCell>
-
-                        {/* Relation Type Badge */}
-                        <TableCell className='py-2'>
-                          <Badge
-                            variant='outline'
-                            className={`px-2 py-0.5 text-[10px] font-medium uppercase ${badge?.className || ''}`}
-                          >
-                            {badge?.label || rel.relationType}
-                          </Badge>
-                        </TableCell>
-
-                        {/* Date Added */}
-                        <TableCell className='text-muted-foreground py-2 text-[11px]'>
-                          {rel.createdAt
-                            ? new Date(rel.createdAt).toLocaleDateString()
-                            : '—'}
-                        </TableCell>
-
-                        {/* Actions */}
-                        <TableCell className='py-2 text-right'>
-                          <Button
-                            type='button'
-                            variant='ghost'
-                            size='icon'
-                            className='h-7 w-7 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30'
-                            disabled={disabled || isDeleting}
-                            onClick={() => handleDelete(rel.id)}
-                            title='Remove relation'
-                          >
-                            {isDeleting ? (
-                              <Loader2 className='h-3.5 w-3.5 animate-spin' />
-                            ) : (
-                              <Trash2 className='h-3.5 w-3.5' />
-                            )}
-                          </Button>
-                        </TableCell>
-                      </TableRow>
+                      <div className='flex items-center justify-center gap-0.5'>
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='icon'
+                          className='text-muted-foreground hover:text-foreground h-6 w-6 rounded-md'
+                          disabled={
+                            !onReorderRelations ||
+                            disabled ||
+                            isReordering ||
+                            idx <= 0
+                          }
+                          onClick={() =>
+                            handleMove(rel.id, 'up', rel.relationType)
+                          }
+                          title='Move up'
+                        >
+                          <ArrowUp className='h-3 w-3' />
+                        </Button>
+                        <span className='text-muted-foreground w-4 text-center font-mono text-[11px]'>
+                          {rel.position}
+                        </span>
+                        <Button
+                          type='button'
+                          variant='ghost'
+                          size='icon'
+                          className='text-muted-foreground hover:text-foreground h-6 w-6 rounded-md'
+                          disabled={
+                            !onReorderRelations ||
+                            disabled ||
+                            isReordering ||
+                            idx < 0 ||
+                            idx === siblings.length - 1
+                          }
+                          onClick={() =>
+                            handleMove(rel.id, 'down', rel.relationType)
+                          }
+                          title='Move down'
+                        >
+                          <ArrowDown className='h-3 w-3' />
+                        </Button>
+                      </div>
                     );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+                  }
+                },
+                {
+                  id: 'product',
+                  header: 'Related Product',
+                  cellClassName: 'py-2',
+                  cell: (rel) => {
+                    const relProduct = rel.relatedProduct;
+                    return (
+                      <div className='flex items-center gap-3'>
+                        {relProduct?.thumbnail ? (
+                          <img
+                            src={relProduct.thumbnail}
+                            alt={relProduct.title}
+                            className='border-border h-9 w-9 shrink-0 rounded-lg border object-cover'
+                          />
+                        ) : (
+                          <div className='bg-muted text-muted-foreground border-border flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border'>
+                            <Package className='h-4 w-4' />
+                          </div>
+                        )}
+                        <div className='min-w-0'>
+                          <div className='flex items-center gap-1.5'>
+                            <Link
+                              href={`/dashboard/product/${rel.relatedProductId}`}
+                              className='text-foreground hover:text-primary truncate font-semibold transition'
+                            >
+                              {relProduct?.title ||
+                                `Product #${rel.relatedProductId.slice(0, 8)}...`}
+                            </Link>
+                            <ExternalLink className='text-muted-foreground h-3 w-3 shrink-0' />
+                          </div>
+                          <div className='text-muted-foreground truncate font-mono text-[10px]'>
+                            {relProduct?.sku ? `SKU: ${relProduct.sku} • ` : ''}
+                            ID: {rel.relatedProductId}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+                },
+                {
+                  id: 'type',
+                  header: 'Type',
+                  headerClassName: 'w-32',
+                  cellClassName: 'py-2',
+                  cell: (rel) => {
+                    const badge = RELATION_TYPE_BADGES[rel.relationType];
+                    return (
+                      <Badge
+                        variant='outline'
+                        className={`px-2 py-0.5 text-[10px] font-medium uppercase ${badge?.className || ''}`}
+                      >
+                        {badge?.label || rel.relationType}
+                      </Badge>
+                    );
+                  }
+                },
+                {
+                  id: 'added',
+                  header: 'Added',
+                  headerClassName: 'w-28',
+                  cellClassName: 'text-muted-foreground py-2 text-[11px]',
+                  cell: (rel) =>
+                    rel.createdAt
+                      ? new Date(rel.createdAt).toLocaleDateString()
+                      : '—'
+                },
+                {
+                  id: 'actions',
+                  header: 'Actions',
+                  headerClassName: 'w-20 text-right',
+                  cellClassName: 'py-2 text-right',
+                  cell: (rel) => {
+                    const isDeleting = deletingId === rel.id;
+                    return (
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='icon'
+                        className='h-7 w-7 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/30'
+                        disabled={disabled || isDeleting}
+                        onClick={() => handleDelete(rel.id)}
+                        title='Remove relation'
+                      >
+                        {isDeleting ? (
+                          <Loader2 className='h-3.5 w-3.5 animate-spin' />
+                        ) : (
+                          <Trash2 className='h-3.5 w-3.5' />
+                        )}
+                      </Button>
+                    );
+                  }
+                }
+              ]}
+            />
           )}
         </CardContent>
       </Card>

@@ -11,14 +11,7 @@ import {
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Badge } from '@/shared/ui/shadcn/badge';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow
-} from '@/widgets/data-table';
+import { DataTableStatic } from '@/widgets/data-table';
 import { PageContainer } from '@/widgets/app-shell';
 import { previewCartPromotion, applyCartPromotion, GqlOpts } from '../api';
 import type { CartPromotionPreview, CartSnapshot } from '../types';
@@ -167,7 +160,9 @@ export function CartPromotionsTemplate({ opts }: { opts: GqlOpts }) {
                     value={kind}
                     onChange={(e) => setKind(e.target.value)}
                   >
-                    <option value='PERCENTAGE_DISCOUNT'>PERCENTAGE_DISCOUNT</option>
+                    <option value='PERCENTAGE_DISCOUNT'>
+                      PERCENTAGE_DISCOUNT
+                    </option>
                     <option value='FIXED_DISCOUNT'>FIXED_DISCOUNT</option>
                   </select>
                 </div>
@@ -343,32 +338,33 @@ export function CartPromotionsTemplate({ opts }: { opts: GqlOpts }) {
                         No adjustments active on this cart.
                       </p>
                     ) : (
-                      <div className='bg-background rounded border text-xs'>
-                        <Table>
-                          <TableHeader>
-                            <TableRow>
-                              <TableHead>Source</TableHead>
-                              <TableHead>Scope</TableHead>
-                              <TableHead className='text-right'>
-                                Amount
-                              </TableHead>
-                            </TableRow>
-                          </TableHeader>
-                          <TableBody>
-                            {cartSnapshot.adjustments.map((adj) => (
-                              <TableRow key={adj.id}>
-                                <TableCell className='font-mono font-medium'>
-                                  {adj.source || 'default'}
-                                </TableCell>
-                                <TableCell>{adj.scope}</TableCell>
-                                <TableCell className='text-right font-medium text-emerald-600'>
-                                  -{adj.amount}
-                                </TableCell>
-                              </TableRow>
-                            ))}
-                          </TableBody>
-                        </Table>
-                      </div>
+                      <DataTableStatic
+                        className='bg-background rounded border text-xs'
+                        rows={cartSnapshot.adjustments}
+                        getRowKey={(adj) => adj.id}
+                        ariaLabel={'Cart adjustments'}
+                        columns={[
+                          {
+                            id: 'source',
+                            header: 'Source',
+                            cellClassName: 'font-mono font-medium',
+                            cell: (adj) => adj.source || 'default'
+                          },
+                          {
+                            id: 'scope',
+                            header: 'Scope',
+                            cell: (adj) => adj.scope
+                          },
+                          {
+                            id: 'amount',
+                            header: 'Amount',
+                            headerClassName: 'text-right',
+                            cellClassName:
+                              'text-right font-medium text-emerald-600',
+                            cell: (adj) => <>-{adj.amount}</>
+                          }
+                        ]}
+                      />
                     )}
                   </div>
                 </CardContent>

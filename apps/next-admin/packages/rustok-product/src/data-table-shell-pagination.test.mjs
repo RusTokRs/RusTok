@@ -83,7 +83,7 @@ test('overlapping local filter navigations and browser history cannot replay sta
     /pendingRouteWrites\[pendingRouteWrites\.length - 1\] !==\s+expectedRouteSignature/
   );
   assert.match(hookSource, /pendingLocalColumnFilterSignature = React\.useRef<string \| null>\(null\)/);
-  assert.match(hookSource, /pendingLocalColumnFilterSignature\.current = columnFiltersSignature\(next\)/);
+  assert.match(hookSource, /pendingLocalColumnFilterSignature\.current\s*=\s*columnFiltersSignature\(next\)/);
   assert.match(hookSource, /pendingLocalColumnFilterSignature\.current !== null/);
   assert.match(
     hookSource,
@@ -94,7 +94,7 @@ test('overlapping local filter navigations and browser history cannot replay sta
 
   assert.match(
     hookSource,
-    /pendingLocalRouteSignatures\.current\.splice\(0, matchedLocalNavigation \+ 1\)/
+    /pendingLocalRouteSignatures\.current\.splice\(\s*0,\s*matchedLocalNavigation\s*\+\s*1\s*,?\s*\)/
   );
   assert.match(hookSource, /pendingLocalRouteSignatures\.current = \[\]/);
   assert.match(
@@ -116,7 +116,7 @@ test('overlapping local filter navigations and browser history cannot replay sta
   assert.match(hookSource, /filterNavigationVersion\.current \+= 1/);
   assert.match(
     hookSource,
-    /debouncedSetFilterValues\(filterUpdates, filterNavigationVersion\.current\)/
+    /debouncedSetFilterValues\(\s*filterUpdates,\s*filterNavigationVersion\.current\s*,?\s*\)/
   );
   assert.match(hookSource, /routeQuerySignature\(currentRouteQuery\)/);
   assert.match(hookSource, /routeQuery\?: Record<string, string>/);

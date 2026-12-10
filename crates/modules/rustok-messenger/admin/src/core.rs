@@ -211,6 +211,7 @@ pub struct MessengerAdminLabels {
     pub channels_topic_col: String,
     pub channels_created: String,
     pub channels_empty: String,
+    pub channels_error: String,
     pub e2ee_badge: String,
     pub e2ee_description: String,
     pub e2ee_title: String,
@@ -218,6 +219,8 @@ pub struct MessengerAdminLabels {
     pub e2ee_user_id: String,
     pub e2ee_otk_pool: String,
     pub e2ee_empty: String,
+    pub e2ee_error: String,
+    pub e2ee_identity_keys: String,
     pub federation_title: String,
     pub federation_server: String,
     pub federation_rooms: String,
@@ -269,6 +272,11 @@ impl MessengerAdminLabels {
                 "messenger-channels-empty",
                 "No channels or conversations found.",
             ),
+            channels_error: i18n::t(
+                locale,
+                "messenger-channels-error",
+                "Could not load channels.",
+            ),
             e2ee_badge: i18n::t(
                 locale,
                 "messenger-e2ee-badge",
@@ -287,7 +295,17 @@ impl MessengerAdminLabels {
             e2ee_device_id: i18n::t(locale, "messenger-e2ee-device-id", "Device ID"),
             e2ee_user_id: i18n::t(locale, "messenger-e2ee-user-id", "User ID"),
             e2ee_otk_pool: i18n::t(locale, "messenger-e2ee-otk-pool", "OTK Pool"),
-            e2ee_empty: "No client devices registered yet.".to_string(),
+            e2ee_empty: i18n::t(
+                locale,
+                "messenger-e2ee-empty",
+                "No client devices registered yet.",
+            ),
+            e2ee_error: i18n::t(
+                locale,
+                "messenger-e2ee-error",
+                "Could not load the device audit.",
+            ),
+            e2ee_identity_keys: i18n::t(locale, "messenger-e2ee-identity-keys", "Identity Keys"),
             federation_title: i18n::t(
                 locale,
                 "messenger-federation-title",

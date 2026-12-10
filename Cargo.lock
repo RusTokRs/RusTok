@@ -17239,6 +17239,7 @@ dependencies = [
  "rustok-auth-ui",
  "rustok-core",
  "rustok-graphql",
+ "rustok-grid-leptos",
  "rustok-messenger",
  "rustok-ui-core",
  "rustok-ui-i18n",

@@ -4044,7 +4044,7 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
       cursor_pagination=GridCursorPagination { on_previous, on_next } />
   ```
 
-- **Fast detection:** run `node scripts/verify/verify-ui-digital-key-grid.mjs` for the Digital Keys admin surfaces.
+- **Fast detection:** run `node scripts/verify/verify-product-next-data-table-host.mjs` for both Next hosts and `node scripts/verify/verify-ui-grid-messages.mjs` for the Rust module clients. Direct renderer markup belongs to the shared grid implementation.
 
 ### P-NEXT-LOCAL-ROW-MODELS — Apply local grid operations through registered row models
 

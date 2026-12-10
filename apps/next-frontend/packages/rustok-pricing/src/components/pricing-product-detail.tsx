@@ -11,8 +11,12 @@
 "use client";
 
 import React from "react";
+import { DataTableStatic } from "@iu/StaticGrid";
 import type { PricingProductDetail } from "../types";
 import { pricingVariantView } from "../core";
+
+const priceHeaderClassName =
+  "bg-muted/40 px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground";
 
 export function PricingProductDetailView({
   product,
@@ -27,6 +31,13 @@ export function PricingProductDetailView({
     product.translations[0];
   const title = translation?.title || product.id;
   const description = translation?.description;
+  const priceMatrixLabel = isRu
+    ? "Матрица цен вариантов"
+    : "Variant Price Matrix";
+  const rows = product.variants.map((variant) => ({
+    variant,
+    ...pricingVariantView(variant, product.resolutionContext),
+  }));
 
   return (
     <div className="space-y-6 rounded-[2rem] border border-border bg-card p-6 shadow-sm sm:p-8">
@@ -51,83 +62,86 @@ export function PricingProductDetailView({
 
       <div className="space-y-4">
         <h3 className="text-sm font-semibold text-card-foreground uppercase tracking-[0.14em]">
-          {isRu ? "Матрица цен вариантов" : "Variant Price Matrix"}
+          {priceMatrixLabel}
         </h3>
 
-        <div className="overflow-x-auto rounded-2xl border border-border">
-          <table className="w-full text-left text-sm">
-            <thead className="border-b border-border bg-muted/40 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
-              <tr>
-                <th className="px-4 py-3">{isRu ? "Вариант" : "Variant"}</th>
-                <th className="px-4 py-3">SKU</th>
-                <th className="px-4 py-3">
-                  {isRu ? "Базовая цена" : "Base Price"}
-                </th>
-                <th className="px-4 py-3">
-                  {isRu ? "Эффективная цена" : "Effective Price"}
-                </th>
-                <th className="px-4 py-3">{isRu ? "Статус" : "Status"}</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border">
-              {product.variants.map((variant) => {
-                const { effective, basePrice, onSale } = pricingVariantView(
-                  variant,
-                  product.resolutionContext,
-                );
-
-                return (
-                  <tr key={variant.id} className="hover:bg-muted/20">
-                    <td className="px-4 py-3 font-medium text-card-foreground">
-                      {variant.title}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs text-muted-foreground">
-                      {variant.sku}
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">
-                      {basePrice
-                        ? `${basePrice.amount} ${basePrice.currencyCode}`
-                        : "—"}
-                    </td>
-                    <td className="px-4 py-3">
-                      {effective ? (
-                        <div className="flex items-baseline gap-2">
-                          <span className="font-semibold text-primary text-base">
-                            {effective.amount} {effective.currencyCode}
-                          </span>
-                          {effective.compareAtAmount && (
-                            <span className="text-xs text-muted-foreground line-through">
-                              {effective.compareAtAmount}
-                            </span>
-                          )}
-                          {effective.onSale &&
-                            effective.discountPercent != null && (
-                              <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:bg-rose-900/30 dark:text-rose-400">
-                                -{effective.discountPercent}%
-                              </span>
-                            )}
-                        </div>
-                      ) : (
-                        "—"
-                      )}
-                    </td>
-                    <td className="px-4 py-3">
-                      {onSale ? (
-                        <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400">
-                          {isRu ? "Распродажа" : "On Sale"}
-                        </span>
-                      ) : (
-                        <span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
-                          {effective ? (isRu ? "Стандарт" : "Standard") : "—"}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <DataTableStatic
+          rows={rows}
+          getRowKey={({ variant }) => variant.id}
+          className="rounded-2xl border-border"
+          rowClassName="hover:bg-muted/20"
+          ariaLabel={priceMatrixLabel}
+          emptyState={isRu ? "Нет вариантов." : "No variants."}
+          columns={[
+            {
+              id: "variant",
+              header: isRu ? "Вариант" : "Variant",
+              headerClassName: priceHeaderClassName,
+              cellClassName: "px-4 py-3 font-medium text-card-foreground",
+              cell: ({ variant }) => variant.title,
+            },
+            {
+              id: "sku",
+              header: "SKU",
+              headerClassName: priceHeaderClassName,
+              cellClassName:
+                "px-4 py-3 font-mono text-xs text-muted-foreground",
+              cell: ({ variant }) => variant.sku,
+            },
+            {
+              id: "base-price",
+              header: isRu ? "Базовая цена" : "Base Price",
+              headerClassName: priceHeaderClassName,
+              cellClassName: "px-4 py-3 text-muted-foreground",
+              cell: ({ basePrice }) =>
+                basePrice
+                  ? `${basePrice.amount} ${basePrice.currencyCode}`
+                  : "—",
+            },
+            {
+              id: "effective-price",
+              header: isRu ? "Эффективная цена" : "Effective Price",
+              headerClassName: priceHeaderClassName,
+              cellClassName: "px-4 py-3",
+              cell: ({ effective }) =>
+                effective ? (
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-semibold text-primary text-base">
+                      {effective.amount} {effective.currencyCode}
+                    </span>
+                    {effective.compareAtAmount && (
+                      <span className="text-xs text-muted-foreground line-through">
+                        {effective.compareAtAmount}
+                      </span>
+                    )}
+                    {effective.onSale && effective.discountPercent != null && (
+                      <span className="rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-semibold text-rose-700 dark:bg-rose-900/30 dark:text-rose-400">
+                        -{effective.discountPercent}%
+                      </span>
+                    )}
+                  </div>
+                ) : (
+                  "—"
+                ),
+            },
+            {
+              id: "status",
+              header: isRu ? "Статус" : "Status",
+              headerClassName: priceHeaderClassName,
+              cellClassName: "px-4 py-3",
+              cell: ({ effective, onSale }) =>
+                onSale ? (
+                  <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-semibold text-emerald-800 dark:bg-emerald-900/30 dark:text-emerald-400">
+                    {isRu ? "Распродажа" : "On Sale"}
+                  </span>
+                ) : (
+                  <span className="inline-flex rounded-full bg-muted px-2.5 py-0.5 text-xs text-muted-foreground">
+                    {effective ? (isRu ? "Стандарт" : "Standard") : "—"}
+                  </span>
+                ),
+            },
+          ]}
+        />
       </div>
     </div>
   );

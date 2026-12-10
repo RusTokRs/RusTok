@@ -4,14 +4,7 @@ import React from 'react';
 import type { AdminGraphqlExecutor } from '@/lib/graphql';
 import { registerAdminModule } from '@/modules/registry';
 import { searchNavItems } from './nav';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow
-} from '@/widgets/data-table';
+import { DataTableStatic } from '@/widgets/data-table';
 
 registerAdminModule({
   id: 'search',
@@ -660,7 +653,8 @@ export function SearchAdminPage({
 
         if (request === previewRequest.current) setPreview(data.searchPreview);
       } catch (error: unknown) {
-        if (request === previewRequest.current) setPreviewError(errorMessage(error));
+        if (request === previewRequest.current)
+          setPreviewError(errorMessage(error));
       } finally {
         if (request === previewRequest.current) setPreviewBusy(false);
       }
@@ -696,7 +690,9 @@ export function SearchAdminPage({
 
   React.useEffect(() => {
     previewRouteQuery(initialQuery);
-    return () => { previewRequest.current += 1; };
+    return () => {
+      previewRequest.current += 1;
+    };
   }, [initialQuery, expectedSessionId, tenantSlug, graphqlUrl, graphql]);
 
   React.useEffect(() => {
@@ -856,7 +852,14 @@ export function SearchAdminPage({
     return () => {
       cancelled = true;
     };
-  }, [graphql, expectedSessionId, tenantSlug, graphqlUrl, laggingLimit, refreshNonce]);
+  }, [
+    graphql,
+    expectedSessionId,
+    tenantSlug,
+    graphqlUrl,
+    laggingLimit,
+    refreshNonce
+  ]);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -938,7 +941,14 @@ export function SearchAdminPage({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, graphql, expectedSessionId, tenantSlug, graphqlUrl, refreshNonce]);
+  }, [
+    activeTab,
+    graphql,
+    expectedSessionId,
+    tenantSlug,
+    graphqlUrl,
+    refreshNonce
+  ]);
 
   async function runPreview(
     event: React.FormEvent<HTMLFormElement>
@@ -2544,7 +2554,8 @@ function PreviewPanel({
                 className='mt-4 inline-flex text-sm font-medium text-teal-700 hover:underline'
                 href={item.url}
                 onClick={(event) => {
-                  if (!payload.queryLogId || !expectedSessionId || !tenantSlug) return;
+                  if (!payload.queryLogId || !expectedSessionId || !tenantSlug)
+                    return;
                   event.preventDefault();
                   void graphqlRequest<{
                     trackSearchClick: { success: boolean };
@@ -2592,26 +2603,17 @@ function DictionaryTable(props: {
       <p className='mt-2 text-sm text-zinc-600'>{props.description}</p>
       <div className='mt-5'>
         {props.rows.length ? (
-          <div className='overflow-hidden rounded-2xl border border-zinc-200'>
-            <Table>
-              <TableHeader className='border-b border-zinc-200 bg-zinc-50'>
-                <TableRow>
-                  {props.headers.map((header) => (
-                    <Th key={header}>{header}</Th>
-                  ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {props.rows.map((row) => (
-                  <TableRow key={row.key} className='border-t border-zinc-100'>
-                    {row.cells.map((cell, index) => (
-                      <Td key={`${row.key}-${index}`}>{cell}</Td>
-                    ))}
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+          <DataTableStatic<(typeof props.rows)[number]>
+            className='overflow-hidden rounded-2xl border border-zinc-200'
+            rows={props.rows}
+            getRowKey={(row) => row.key}
+            ariaLabel={props.title}
+            columns={props.headers.map((header, index) => ({
+              id: header,
+              header,
+              cell: (row) => row.cells[index]
+            }))}
+          />
         ) : (
           <EmptyPanel title={props.emptyTitle} body={props.emptyBody} />
         )}
@@ -2633,44 +2635,43 @@ function LaggingTable({
       />
     );
   return (
-    <div className='overflow-hidden rounded-2xl border border-zinc-200'>
-      <Table>
-        <TableHeader className='border-b border-zinc-200 bg-zinc-50'>
-          <TableRow>
-            <Th>Title</Th>
-            <Th>Type</Th>
-            <Th>Locale</Th>
-            <Th>Lag</Th>
-            <Th>Indexed</Th>
-            <Th>Updated</Th>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((row) => (
-            <TableRow
-              key={row.documentKey}
-              className='border-t border-zinc-100'
-            >
-              <Td>
-                <div className='font-medium text-zinc-900'>{row.title}</div>
-                <div className='mt-1 text-xs text-zinc-500'>
-                  {row.documentKey}
-                </div>
-              </Td>
-              <Td>{`${row.sourceModule}/${row.entityType} (${row.status})`}</Td>
-              <Td>{row.locale}</Td>
-              <Td>
-                <span className='rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700'>
-                  {row.lagSeconds}s
-                </span>
-              </Td>
-              <Td>{row.indexedAt}</Td>
-              <Td>{row.updatedAt}</Td>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <DataTableStatic
+      className='overflow-hidden rounded-2xl border border-zinc-200'
+      rows={rows}
+      getRowKey={(row) => row.documentKey}
+      ariaLabel={'Lagging search documents'}
+      columns={[
+        {
+          id: 'title',
+          header: 'Title',
+          cell: (row) => (
+            <>
+              <div className='font-medium text-zinc-900'>{row.title}</div>
+              <div className='mt-1 text-xs text-zinc-500'>
+                {row.documentKey}
+              </div>
+            </>
+          )
+        },
+        {
+          id: 'type',
+          header: 'Type',
+          cell: (row) => `${row.sourceModule}/${row.entityType} (${row.status})`
+        },
+        { id: 'locale', header: 'Locale', cell: (row) => row.locale },
+        {
+          id: 'lag',
+          header: 'Lag',
+          cell: (row) => (
+            <span className='rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-700'>
+              {row.lagSeconds}s
+            </span>
+          )
+        },
+        { id: 'indexed', header: 'Indexed', cell: (row) => row.indexedAt },
+        { id: 'updated', header: 'Updated', cell: (row) => row.updatedAt }
+      ]}
+    />
   );
 }
 
@@ -2688,52 +2689,55 @@ function ConsistencyTable({
     );
   }
   return (
-    <div className='overflow-hidden rounded-2xl border border-zinc-200'>
-      <Table>
-        <TableHeader className='border-b border-zinc-200 bg-zinc-50'>
-          <TableRow>
-            <Th>Issue</Th>
-            <Th>Title</Th>
-            <Th>Type</Th>
-            <Th>Locale</Th>
-            <Th>Updated</Th>
-            <Th>Indexed</Th>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((row) => {
+    <DataTableStatic
+      className='overflow-hidden rounded-2xl border border-zinc-200'
+      rows={rows}
+      getRowKey={(row) => `${row.issueKind}:${row.documentKey}`}
+      ariaLabel={'Search consistency issues'}
+      columns={[
+        {
+          id: 'issue',
+          header: 'Issue',
+          cell: (row) => {
             const badgeClass =
               row.issueKind === 'missing'
                 ? 'border-rose-200 bg-rose-50 text-rose-700'
                 : 'border-orange-200 bg-orange-50 text-orange-700';
             return (
-              <TableRow
-                key={`${row.issueKind}:${row.documentKey}`}
-                className='border-t border-zinc-100'
+              <span
+                className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${badgeClass}`}
               >
-                <Td>
-                  <span
-                    className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${badgeClass}`}
-                  >
-                    {row.issueKind}
-                  </span>
-                </Td>
-                <Td>
-                  <div className='font-medium text-zinc-900'>{row.title}</div>
-                  <div className='mt-1 text-xs text-zinc-500'>
-                    {row.documentKey}
-                  </div>
-                </Td>
-                <Td>{`${row.sourceModule}/${row.entityType} (${row.status})`}</Td>
-                <Td>{row.locale}</Td>
-                <Td>{row.updatedAt}</Td>
-                <Td>{row.indexedAt ?? 'not indexed'}</Td>
-              </TableRow>
+                {row.issueKind}
+              </span>
             );
-          })}
-        </TableBody>
-      </Table>
-    </div>
+          }
+        },
+        {
+          id: 'title',
+          header: 'Title',
+          cell: (row) => (
+            <>
+              <div className='font-medium text-zinc-900'>{row.title}</div>
+              <div className='mt-1 text-xs text-zinc-500'>
+                {row.documentKey}
+              </div>
+            </>
+          )
+        },
+        {
+          id: 'type',
+          header: 'Type',
+          cell: (row) => `${row.sourceModule}/${row.entityType} (${row.status})`
+        },
+        { id: 'locale', header: 'Locale', cell: (row) => row.locale },
+        { id: 'updated', header: 'Updated', cell: (row) => row.updatedAt },
+        {
+          id: 'indexed',
+          header: 'Indexed',
+          cell: (row) => row.indexedAt ?? 'not indexed'
+        }
+      ]}
+    />
   );
 }
 
@@ -2751,43 +2755,53 @@ function AnalyticsTable({
   }
 
   return (
-    <div className='overflow-hidden rounded-2xl border border-zinc-200'>
-      <Table>
-        <TableHeader className='border-b border-zinc-200 bg-white'>
-          <TableRow>
-            <Th>Query</Th>
-            <Th>Hits</Th>
-            <Th>Zero hits</Th>
-            <Th>Clicks</Th>
-            <Th>CTR</Th>
-            <Th>Abandonment</Th>
-            <Th>Avg latency</Th>
-            <Th>Avg results</Th>
-            <Th>Last seen</Th>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((row) => (
-            <TableRow
-              key={`${row.query}-${row.lastSeenAt}`}
-              className='border-t border-zinc-100'
-            >
-              <Td>
-                <div className='font-medium text-zinc-900'>{row.query}</div>
-              </Td>
-              <Td>{String(row.hits)}</Td>
-              <Td>{String(row.zeroResultHits)}</Td>
-              <Td>{String(row.clicks)}</Td>
-              <Td>{`${(row.clickThroughRate * 100).toFixed(1)}%`}</Td>
-              <Td>{`${(row.abandonmentRate * 100).toFixed(1)}%`}</Td>
-              <Td>{`${row.avgTookMs.toFixed(1)} ms`}</Td>
-              <Td>{row.avgResults.toFixed(1)}</Td>
-              <Td>{row.lastSeenAt}</Td>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <DataTableStatic
+      className='overflow-hidden rounded-2xl border border-zinc-200'
+      rows={rows}
+      getRowKey={(row) => `${row.query}-${row.lastSeenAt}`}
+      ariaLabel={'Search analytics'}
+      columns={[
+        {
+          id: 'query',
+          header: 'Query',
+          cell: (row) => (
+            <div className='font-medium text-zinc-900'>{row.query}</div>
+          )
+        },
+        { id: 'hits', header: 'Hits', cell: (row) => String(row.hits) },
+        {
+          id: 'zero-hits',
+          header: 'Zero hits',
+          cell: (row) => String(row.zeroResultHits)
+        },
+        { id: 'clicks', header: 'Clicks', cell: (row) => String(row.clicks) },
+        {
+          id: 'ctr',
+          header: 'CTR',
+          cell: (row) => `${(row.clickThroughRate * 100).toFixed(1)}%`
+        },
+        {
+          id: 'abandonment',
+          header: 'Abandonment',
+          cell: (row) => `${(row.abandonmentRate * 100).toFixed(1)}%`
+        },
+        {
+          id: 'avg-latency',
+          header: 'Avg latency',
+          cell: (row) => `${row.avgTookMs.toFixed(1)} ms`
+        },
+        {
+          id: 'avg-results',
+          header: 'Avg results',
+          cell: (row) => row.avgResults.toFixed(1)
+        },
+        {
+          id: 'last-seen',
+          header: 'Last seen',
+          cell: (row) => row.lastSeenAt
+        }
+      ]}
+    />
   );
 }
 
@@ -2806,35 +2820,32 @@ function IntelligenceTable({
   }
 
   return (
-    <div className='overflow-hidden rounded-2xl border border-zinc-200'>
-      <Table>
-        <TableHeader className='border-b border-zinc-200 bg-white'>
-          <TableRow>
-            <Th>Query</Th>
-            <Th>Hits</Th>
-            <Th>Zero hits</Th>
-            <Th>Clicks</Th>
-            <Th>CTR</Th>
-            <Th>Recommendation</Th>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.map((row) => (
-            <TableRow
-              key={`${row.query}-${row.recommendation}`}
-              className='border-t border-zinc-100'
-            >
-              <Td>{row.query}</Td>
-              <Td>{String(row.hits)}</Td>
-              <Td>{String(row.zeroResultHits)}</Td>
-              <Td>{String(row.clicks)}</Td>
-              <Td>{`${(row.clickThroughRate * 100).toFixed(1)}%`}</Td>
-              <Td>{row.recommendation}</Td>
-            </TableRow>
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <DataTableStatic
+      className='overflow-hidden rounded-2xl border border-zinc-200'
+      rows={rows}
+      getRowKey={(row) => `${row.query}-${row.recommendation}`}
+      ariaLabel={'Search intelligence'}
+      columns={[
+        { id: 'query', header: 'Query', cell: (row) => row.query },
+        { id: 'hits', header: 'Hits', cell: (row) => String(row.hits) },
+        {
+          id: 'zero-hits',
+          header: 'Zero hits',
+          cell: (row) => String(row.zeroResultHits)
+        },
+        { id: 'clicks', header: 'Clicks', cell: (row) => String(row.clicks) },
+        {
+          id: 'ctr',
+          header: 'CTR',
+          cell: (row) => `${(row.clickThroughRate * 100).toFixed(1)}%`
+        },
+        {
+          id: 'recommendation',
+          header: 'Recommendation',
+          cell: (row) => row.recommendation
+        }
+      ]}
+    />
   );
 }
 
@@ -2902,22 +2913,6 @@ function Field({
       <span className='text-sm font-medium text-zinc-900'>{label}</span>
       {children}
     </label>
-  );
-}
-
-function Th({ children }: { children: React.ReactNode }): React.JSX.Element {
-  return (
-    <TableHead className='px-4 py-3 text-left text-xs font-semibold tracking-[0.14em] text-zinc-500 uppercase'>
-      {children}
-    </TableHead>
-  );
-}
-
-function Td({ children }: { children: React.ReactNode }): React.JSX.Element {
-  return (
-    <TableCell className='px-4 py-3 align-top text-xs text-zinc-600'>
-      {children}
-    </TableCell>
   );
 }
 

@@ -1,4 +1,4 @@
-export * from './table';
+export * from '@iu/StaticGrid';
 export * from './data-table';
 export * from './data-table-shell';
 export * from './data-table-static';

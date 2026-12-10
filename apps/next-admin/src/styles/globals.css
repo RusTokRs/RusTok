@@ -5,6 +5,7 @@
 @import 'tw-animate-css';
 
 @source '../../../../packages/rustok-ui-controls/src';
+@source "../../../../UI/next/components/StaticGrid.tsx";
 
 @custom-variant dark (&:is(.dark *));
 

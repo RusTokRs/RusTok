@@ -54,14 +54,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/shared/ui/shadcn/select';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow
-} from '@/widgets/data-table/table';
+import { DataTableStatic } from '@/widgets/data-table';
 import {
   Plus,
   Edit2,
@@ -274,12 +267,7 @@ export function ProductVariantsCard({
 
   const handleDeleteVariant = async (variantId: string) => {
     if (disabled || isBusy || !onDeleteVariant) return;
-    if (
-      !window.confirm(
-        combinationsCopy('deleteConfirm')
-      )
-    )
-      return;
+    if (!window.confirm(combinationsCopy('deleteConfirm'))) return;
     const variant = variants.find((candidate) => candidate.id === variantId);
     if (!variant) {
       setError('The variant changed. Refresh the product and try again.');
@@ -409,7 +397,8 @@ export function ProductVariantsCard({
                 Pricing & Variants Matrix
               </CardTitle>
               <CardDescription className='text-xs'>
-                SKUs, barcodes, the multi-currency price grid, discounts, and stock
+                SKUs, barcodes, the multi-currency price grid, discounts, and
+                stock
               </CardDescription>
             </div>
           </div>
@@ -442,23 +431,45 @@ export function ProductVariantsCard({
             No variants for this product yet. Click "Add Variant".
           </div>
         ) : (
-          <div className='border-border overflow-hidden rounded-xl border'>
-            <Table>
-              <TableHeader className='bg-muted/50'>
-                <TableRow className='text-[11px]'>
-                  <TableHead>SKU / Barcode</TableHead>
-                  <TableHead>{combinationsCopy('assignments')}</TableHead>
-                  <TableHead>Base Price</TableHead>
-                  <TableHead>Currency Grid</TableHead>
-                  <TableHead>Stock</TableHead>
-                  <TableHead>Policy</TableHead>
-                  <TableHead className='text-right'>Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody className='text-xs'>
-                {variants.map((v) => {
+          <DataTableStatic
+            className='border-border overflow-hidden rounded-xl border'
+            rows={variants}
+            getRowKey={(v) => v.id}
+            ariaLabel={'Product variants'}
+            rowClassName='hover:bg-accent/40 group'
+            columns={[
+              {
+                id: 'sku',
+                header: 'SKU / Barcode',
+                cellClassName: 'font-mono',
+                cell: (v) => (
+                  <>
+                    <div className='text-foreground font-medium'>
+                      {v.sku || '—'}
+                    </div>
+                    {v.barcode && (
+                      <div className='text-muted-foreground text-[10px]'>
+                        {v.barcode}
+                      </div>
+                    )}
+                  </>
+                )
+              },
+              {
+                id: 'assignments',
+                header: combinationsCopy('assignments'),
+                cell: (v) =>
+                  v.axisValues.length
+                    ? retainedCombinationLabels(axes, v.axisValues).join(' · ')
+                    : axes.length
+                      ? combinationsCopy('unassigned')
+                      : combinationsCopy('default')
+              },
+              {
+                id: 'base-price',
+                header: 'Base Price',
+                cell: (v) => {
                   const primaryPrice = v.prices[0];
-                  const additionalPrices = v.prices.slice(1);
                   const discountPct = primaryPrice
                     ? salePercent(
                         primaryPrice.amount,
@@ -466,182 +477,169 @@ export function ProductVariantsCard({
                       )
                     : null;
                   const isOnSale = discountPct !== null;
-
-                  return (
-                    <TableRow key={v.id} className='hover:bg-accent/40 group'>
-                      <TableCell className='font-mono'>
-                        <div className='text-foreground font-medium'>
-                          {v.sku || '—'}
-                        </div>
-                        {v.barcode && (
-                          <div className='text-muted-foreground text-[10px]'>
-                            {v.barcode}
-                          </div>
-                        )}
-                      </TableCell>
-
-                      <TableCell>
-                        {v.axisValues.length
-                          ? retainedCombinationLabels(axes, v.axisValues).join(
-                              ' · '
-                            )
-                          : axes.length
-                            ? combinationsCopy('unassigned')
-                            : combinationsCopy('default')}
-                      </TableCell>
-
-                      {/* Primary Price & Sale Badges */}
-                      <TableCell>
-                        {primaryPrice ? (
-                          <div className='space-y-0.5'>
-                            <div className='flex items-center gap-1.5'>
-                              <span className='text-foreground font-semibold'>
-                                {formatPrice(
-                                  primaryPrice.amount,
-                                  primaryPrice.currencyCode
-                                )}
-                              </span>
-                              {isOnSale && (
-                                <Badge
-                                  variant='outline'
-                                  className='border-rose-200 bg-rose-50 px-1 py-0 text-[9px] text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
-                                >
-                                  -{discountPct}%
-                                </Badge>
-                              )}
-                            </div>
-                            {primaryPrice.compareAtAmount && (
-                              <div className='text-muted-foreground text-[10px] line-through'>
-                                {formatPrice(
-                                  primaryPrice.compareAtAmount,
-                                  primaryPrice.currencyCode
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        ) : (
-                          '—'
-                        )}
-                      </TableCell>
-
-                      {/* Additional Currency Prices */}
-                      <TableCell>
-                        {additionalPrices.length > 0 ? (
-                          <div className='flex flex-wrap gap-1'>
-                            {additionalPrices.map((p, pIdx) => (
-                              <Badge
-                                key={pIdx}
-                                variant='secondary'
-                                className='font-mono text-[10px] font-normal'
-                              >
-                                {formatPrice(p.amount, p.currencyCode)}
-                              </Badge>
-                            ))}
-                          </div>
-                        ) : (
-                          <span className='text-muted-foreground text-[11px]'>
-                            Single currency
-                          </span>
-                        )}
-                      </TableCell>
-
-                      {/* Stock & Quick Adjust */}
-                      <TableCell>
-                        <div className='flex items-center gap-1.5'>
+                  return primaryPrice ? (
+                    <div className='space-y-0.5'>
+                      <div className='flex items-center gap-1.5'>
+                        <span className='text-foreground font-semibold'>
+                          {formatPrice(
+                            primaryPrice.amount,
+                            primaryPrice.currencyCode
+                          )}
+                        </span>
+                        {isOnSale && (
                           <Badge
                             variant='outline'
-                            className={`font-mono text-[10px] font-medium ${
-                              v.inventoryQuantity <= 0
-                                ? 'border-rose-200 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
-                                : v.inventoryQuantity <= 5
-                                  ? 'border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
-                                  : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
-                            }`}
+                            className='border-rose-200 bg-rose-50 px-1 py-0 text-[9px] text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
                           >
-                            {v.inventoryQuantity} pcs
-                            {v.inventoryQuantity <= 0
-                              ? ' (0)'
-                              : v.inventoryQuantity <= 5
-                                ? ' (Low)'
-                                : ''}
+                            -{discountPct}%
                           </Badge>
-                          {onUpdateVariant && (
-                            <div className='flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100'>
-                              <button
-                                type='button'
-                                onClick={() =>
-                                  void handleQuickInventoryUpdate(
-                                    v.id,
-                                    Math.max(0, v.inventoryQuantity - 1)
-                                  )
-                                }
-                                disabled={disabled || isBusy || v.inventoryQuantity <= 0}
-                                className='bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground flex h-5 w-5 items-center justify-center rounded text-[11px] font-bold'
-                                title='Decrease stock by 1'
-                              >
-                                -
-                              </button>
-                              <button
-                                type='button'
-                                onClick={() =>
-                                  void handleQuickInventoryUpdate(
-                                    v.id,
-                                    v.inventoryQuantity + 1
-                                  )
-                                }
-                                disabled={disabled || isBusy || v.inventoryQuantity >= MAX_INVENTORY_QUANTITY}
-                                className='bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground flex h-5 w-5 items-center justify-center rounded text-[11px] font-bold'
-                                title='Increase stock by 1'
-                              >
-                                +
-                              </button>
-                            </div>
+                        )}
+                      </div>
+                      {primaryPrice.compareAtAmount && (
+                        <div className='text-muted-foreground text-[10px] line-through'>
+                          {formatPrice(
+                            primaryPrice.compareAtAmount,
+                            primaryPrice.currencyCode
                           )}
                         </div>
-                      </TableCell>
-
-                      {/* Policy */}
-                      <TableCell className='text-muted-foreground font-mono text-[11px]'>
-                        {v.inventoryPolicy}
-                      </TableCell>
-
-                      {/* Actions */}
-                      <TableCell className='text-right'>
-                        <div className='flex items-center justify-end gap-1'>
-                          {onUpdateVariant && (
-                            <Button
-                              type='button'
-                              variant='ghost'
-                              size='icon'
-                              onClick={() => openEditDialog(v)}
-                              className='text-muted-foreground hover:text-foreground h-7 w-7 rounded-lg'
-                              disabled={disabled || isBusy}
-                              title='Edit variant and prices'
-                            >
-                              <Edit2 className='h-3.5 w-3.5' />
-                            </Button>
-                          )}
-                          {onDeleteVariant && variants.length > 1 && (
-                            <Button
-                              type='button'
-                              variant='ghost'
-                              size='icon'
-                              onClick={() => void handleDeleteVariant(v.id)}
-                              className='h-7 w-7 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/40'
-                              disabled={disabled || isBusy}
-                              title='Delete variant'
-                            >
-                              <Trash2 className='h-3.5 w-3.5' />
-                            </Button>
-                          )}
-                        </div>
-                      </TableCell>
-                    </TableRow>
+                      )}
+                    </div>
+                  ) : (
+                    '—'
                   );
-                })}
-              </TableBody>
-            </Table>
-          </div>
+                }
+              },
+              {
+                id: 'currency',
+                header: 'Currency Grid',
+                cell: (v) => {
+                  const additionalPrices = v.prices.slice(1);
+                  return additionalPrices.length > 0 ? (
+                    <div className='flex flex-wrap gap-1'>
+                      {additionalPrices.map((p, pIdx) => (
+                        <Badge
+                          key={pIdx}
+                          variant='secondary'
+                          className='font-mono text-[10px] font-normal'
+                        >
+                          {formatPrice(p.amount, p.currencyCode)}
+                        </Badge>
+                      ))}
+                    </div>
+                  ) : (
+                    <span className='text-muted-foreground text-[11px]'>
+                      Single currency
+                    </span>
+                  );
+                }
+              },
+              {
+                id: 'stock',
+                header: 'Stock',
+                cell: (v) => (
+                  <div className='flex items-center gap-1.5'>
+                    <Badge
+                      variant='outline'
+                      className={`font-mono text-[10px] font-medium ${
+                        v.inventoryQuantity <= 0
+                          ? 'border-rose-200 bg-rose-50 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300'
+                          : v.inventoryQuantity <= 5
+                            ? 'border-amber-200 bg-amber-50 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300'
+                            : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300'
+                      }`}
+                    >
+                      {v.inventoryQuantity} pcs
+                      {v.inventoryQuantity <= 0
+                        ? ' (0)'
+                        : v.inventoryQuantity <= 5
+                          ? ' (Low)'
+                          : ''}
+                    </Badge>
+                    {onUpdateVariant && (
+                      <div className='flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100'>
+                        <button
+                          type='button'
+                          onClick={() =>
+                            void handleQuickInventoryUpdate(
+                              v.id,
+                              Math.max(0, v.inventoryQuantity - 1)
+                            )
+                          }
+                          disabled={
+                            disabled || isBusy || v.inventoryQuantity <= 0
+                          }
+                          className='bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground flex h-5 w-5 items-center justify-center rounded text-[11px] font-bold'
+                          title='Decrease stock by 1'
+                        >
+                          -
+                        </button>
+                        <button
+                          type='button'
+                          onClick={() =>
+                            void handleQuickInventoryUpdate(
+                              v.id,
+                              v.inventoryQuantity + 1
+                            )
+                          }
+                          disabled={
+                            disabled ||
+                            isBusy ||
+                            v.inventoryQuantity >= MAX_INVENTORY_QUANTITY
+                          }
+                          className='bg-muted hover:bg-muted/80 text-muted-foreground hover:text-foreground flex h-5 w-5 items-center justify-center rounded text-[11px] font-bold'
+                          title='Increase stock by 1'
+                        >
+                          +
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )
+              },
+              {
+                id: 'policy',
+                header: 'Policy',
+                cellClassName: 'text-muted-foreground font-mono text-[11px]',
+                cell: (v) => v.inventoryPolicy
+              },
+              {
+                id: 'actions',
+                header: 'Actions',
+                headerClassName: 'text-right',
+                cellClassName: 'text-right',
+                cell: (v) => (
+                  <div className='flex items-center justify-end gap-1'>
+                    {onUpdateVariant && (
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='icon'
+                        onClick={() => openEditDialog(v)}
+                        className='text-muted-foreground hover:text-foreground h-7 w-7 rounded-lg'
+                        disabled={disabled || isBusy}
+                        title='Edit variant and prices'
+                      >
+                        <Edit2 className='h-3.5 w-3.5' />
+                      </Button>
+                    )}
+                    {onDeleteVariant && variants.length > 1 && (
+                      <Button
+                        type='button'
+                        variant='ghost'
+                        size='icon'
+                        onClick={() => void handleDeleteVariant(v.id)}
+                        className='h-7 w-7 rounded-lg text-rose-500 hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/40'
+                        disabled={disabled || isBusy}
+                        title='Delete variant'
+                      >
+                        <Trash2 className='h-3.5 w-3.5' />
+                      </Button>
+                    )}
+                  </div>
+                )
+              }
+            ]}
+          />
         )}
       </CardContent>
 
@@ -655,9 +653,7 @@ export function ProductVariantsCard({
         <DialogContent className='max-h-[90vh] overflow-y-auto rounded-2xl sm:max-w-lg'>
           <DialogHeader>
             <DialogTitle className='text-sm font-semibold'>
-              {editingVariant
-                ? 'Edit Variant'
-                : 'New Product Variant'}
+              {editingVariant ? 'Edit Variant' : 'New Product Variant'}
             </DialogTitle>
             <DialogDescription className='text-xs'>
               Set the SKU, barcode, multi-currency price grid, and discount

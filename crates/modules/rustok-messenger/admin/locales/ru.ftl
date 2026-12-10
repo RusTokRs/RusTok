@@ -36,6 +36,10 @@ messenger-e2ee-user-id = ID пользователя
 messenger-e2ee-curve25519 = Идентификатор Curve25519
 messenger-e2ee-ed25519 = Идентификатор Ed25519
 
+messenger-channels-error = Не удалось загрузить каналы.
+messenger-e2ee-empty = Клиентские устройства пока не зарегистрированы.
+messenger-e2ee-error = Не удалось загрузить список устройств.
+messenger-e2ee-identity-keys = Ключи идентификации
 messenger-federation-title = Шлюз федерации Matrix
 messenger-federation-server = Доменное имя сервера
 messenger-federation-rooms = Федеративные комнаты

@@ -46,6 +46,9 @@
       "tailwind-merge": [
         "./node_modules/tailwind-merge"
       ],
+      "@iu/*": [
+        "../../UI/next/components/*"
+      ],
       "@/components/*": [
         "./src/components/*"
       ],

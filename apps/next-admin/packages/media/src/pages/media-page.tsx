@@ -2,6 +2,7 @@
 
 import { useCallback, useMemo } from 'react';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { DataTableStatic } from '@/widgets/data-table';
 import type { GqlOpts } from '../api/media';
 import { formatBytes, listMedia, mediaUsage } from '../api/media';
 import { MediaActions } from '../components/media-actions';
@@ -48,46 +49,52 @@ export default function MediaPage({
           {usage.fileCount} files, {formatBytes(usage.totalBytes)} total
         </p>
       ) : null}
-      {items.length === 0 ? (
-        <p>No media assets yet.</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>File</th>
-              <th>Type</th>
-              <th>Size</th>
-              <th>Dimensions</th>
-              <th>Owner module</th>
-              <th>Uploaded</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((item) => (
-              <tr key={item.id}>
-                <td>
-                  <a href={item.publicUrl} target='_blank' rel='noreferrer'>
-                    {item.originalName}
-                  </a>
-                </td>
-                <td>{item.mimeType}</td>
-                <td>{formatBytes(item.size)}</td>
-                <td>
-                  {item.width && item.height
-                    ? `${item.width}×${item.height}`
-                    : '—'}
-                </td>
-                <td>{item.ownerModule}</td>
-                <td>{item.createdAt}</td>
-                <td>
-                  <MediaActions opts={opts} mediaId={item.id} onChanged={reload} />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <DataTableStatic
+        rows={items}
+        getRowKey={(item) => item.id}
+        ariaLabel='Media'
+        emptyState='No media assets yet.'
+        columns={[
+          {
+            id: 'file',
+            header: 'File',
+            cell: (item) => (
+              <a href={item.publicUrl} target='_blank' rel='noreferrer'>
+                {item.originalName}
+              </a>
+            )
+          },
+          { id: 'type', header: 'Type', cell: (item) => item.mimeType },
+          {
+            id: 'size',
+            header: 'Size',
+            cell: (item) => formatBytes(item.size)
+          },
+          {
+            id: 'dimensions',
+            header: 'Dimensions',
+            cell: (item) =>
+              item.width && item.height ? `${item.width}×${item.height}` : '—'
+          },
+          {
+            id: 'owner',
+            header: 'Owner module',
+            cell: (item) => item.ownerModule
+          },
+          {
+            id: 'uploaded',
+            header: 'Uploaded',
+            cell: (item) => item.createdAt
+          },
+          {
+            id: 'actions',
+            header: 'Actions',
+            cell: (item) => (
+              <MediaActions opts={opts} mediaId={item.id} onChanged={reload} />
+            )
+          }
+        ]}
+      />
     </section>
   );
 }

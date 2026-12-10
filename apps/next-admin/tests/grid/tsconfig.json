@@ -1,0 +1,13 @@
+{
+  "extends": "../modules/tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "@iu/StaticGrid": ["../../../../UI/next/components/StaticGrid.tsx"],
+      "@rustok/ui-grid": ["../../../../packages/rustok-ui-grid/src/index.ts"],
+      "react": ["../../node_modules/react"],
+      "react/*": ["../../node_modules/react/*"],
+      "clsx": ["../../node_modules/clsx"],
+      "tailwind-merge": ["../../node_modules/tailwind-merge"]
+    }
+  }
+}

@@ -7,12 +7,11 @@
  * a "Previous / Next" bar — and the copies drifted (one of them divided by a page size without a
  * floor, so an empty list reported zero pages). This verifier locks the outcome of the consolidation:
  *
- *   1. exactly one module owns route state for a paginated table (`DataTableShell`) and exactly one
- *      owns the static markup, the empty state and the pagination bar (`DataTableStatic`),
+ *   1. Next Admin owns route state for a paginated table (`DataTableShell`). Both Next hosts
+ *      use the shared React renderer for static grids (`DataTableStatic`),
  *   2. every known paginated table is a thin wrapper over the shell, with the page size and debounce
  *      it had before the change (so a refactor cannot silently resize a table),
- *   3. the host primitives are the only raw `<Table>` builders, and the list of files that still own
- *      their markup is a ratchet: a new file has to be either converted or added here on purpose,
+ *   3. the host primitives are the only raw table builders,
  *   4. the Rust side keeps the same contract for the grid crate: every admin crate consumes
  *      `rustok-grid-leptos` without default features and forwards `hydrate`/`ssr`/`csr`, otherwise
  *      feature unification drags the server renderer into a hydrated build.
@@ -30,6 +29,7 @@ export const defaultRepoRoot = path.resolve(scriptDir, "../..");
 export const HOST_DIR = "apps/next-admin/src/widgets/data-table";
 export const SHELL = `${HOST_DIR}/data-table-shell.tsx`;
 export const STATIC_HOST = `${HOST_DIR}/data-table-static.tsx`;
+const REACT_GRID = "UI/next/components/StaticGrid.tsx";
 export const HOST_INDEX = `${HOST_DIR}/index.ts`;
 export const TABLE_SHIM = "apps/next-admin/src/components/ui/table/data-table.ts";
 
@@ -37,6 +37,7 @@ export const TABLE_SHIM = "apps/next-admin/src/components/ui/table/data-table.ts
 export const HOST_PRIMITIVE_DIRS = [
   "apps/next-admin/src/widgets/data-table/",
   "apps/next-admin/src/components/ui/table/",
+  REACT_GRID,
 ];
 
 /**
@@ -101,27 +102,10 @@ export const STATIC_TABLES = [
   "apps/next-admin/packages/commerce/src/components/order-detail/order-detail-view.tsx",
   "apps/next-admin/packages/rustok-product/src/components/attributes/schema-authoring-card.tsx",
   "apps/next-admin/src/features/modules/components/modules-list.tsx",
-];
-
-/** Server-paginated surfaces that use the shared bar instead of hand-rolled buttons. */
-export const PAGINATION_BAR_CONSUMERS = [
-  "apps/next-admin/packages/product-bundles/src/components/bundles/bundles-table.tsx",
-  "apps/next-admin/packages/commerce/src/components/ShippingProfilesTemplate.tsx",
-  "apps/next-admin/packages/commerce/src/components/OrderChangesTemplate.tsx",
-];
-
-/**
- * Ratchet: files that still build their own table markup.
- *
- * Each entry is a card or an aggregate template with inline editing or per-row expansion; converting
- * them is tracked work, not an accepted duplicate. A new entry means a new table copy — convert it
- * or extend this list deliberately.
- */
-export const RAW_TABLE_RATCHET = [
+  "apps/next-frontend/packages/rustok-pricing/src/components/pricing-product-detail.tsx",
   "apps/next-admin/packages/forms/src/pages/forms-page.tsx",
   "apps/next-admin/packages/media/src/pages/media-page.tsx",
   "apps/next-admin/packages/pages/src/pages/pages-page.tsx",
-  "apps/next-admin/src/app/dashboard/billing/page.tsx",
   "apps/next-admin/packages/commerce/src/components/CartPromotionsTemplate.tsx",
   "apps/next-admin/packages/commerce/src/components/OrderChangesTemplate.tsx",
   "apps/next-admin/packages/commerce/src/components/ShippingProfilesTemplate.tsx",
@@ -133,8 +117,15 @@ export const RAW_TABLE_RATCHET = [
   "apps/next-admin/packages/translation/src/index.tsx",
 ];
 
+/** Server-paginated surfaces that use the shared bar instead of hand-rolled buttons. */
+export const PAGINATION_BAR_CONSUMERS = [
+  "apps/next-admin/packages/product-bundles/src/components/bundles/bundles-table.tsx",
+  "apps/next-admin/packages/commerce/src/components/ShippingProfilesTemplate.tsx",
+  "apps/next-admin/packages/commerce/src/components/OrderChangesTemplate.tsx",
+];
+
 const RAW_TABLE_TAG = /<(?:table|Table)(?=[\s>/])/;
-const NEXT_SOURCE_ROOT = "apps/next-admin";
+const NEXT_SOURCE_ROOTS = ["apps/next-admin", "apps/next-frontend"];
 const CRATE_ROOT = "crates";
 
 function walk(directory, relative, sources, extensions) {
@@ -150,12 +141,16 @@ function walk(directory, relative, sources, extensions) {
   }
 }
 
-/** Reads every Next admin source and every crate manifest under `root`. */
+/** Reads the Next hosts, their shared grid and crate manifests under `root`. */
 export function collectSources(root) {
   const files = new Map();
   const manifests = new Map();
 
-  walk(path.join(root, NEXT_SOURCE_ROOT), NEXT_SOURCE_ROOT, files, /\.(ts|tsx)$/);
+  for (const relative of NEXT_SOURCE_ROOTS) {
+    walk(path.join(root, relative), relative, files, /\.(ts|tsx)$/);
+  }
+  const renderer = path.join(root, REACT_GRID);
+  if (existsSync(renderer)) files.set(REACT_GRID, readFileSync(renderer, "utf8"));
   walk(
     path.join(root, CRATE_ROOT),
     CRATE_ROOT,
@@ -252,16 +247,20 @@ export function evaluateHostRules({ files, manifests }) {
   // 3. The static host owns the header, the empty state and the pagination bar.
   const staticHost = source(STATIC_HOST) ?? "";
   for (const marker of [
-    "export function DataTableStatic",
+    "export { DataTableStatic } from '@iu/StaticGrid'",
     "export function DataTableEmptyState",
     "export function DataTablePaginationBar",
     "export function dataTableRangeLabel",
-    "emptyState",
-    // The empty row spans every declared column, with a floor of one so a header-only table still
-    // has a cell to hold it — the same rule both Rust grid adapters apply to their `colspan`.
-    "colSpan={Math.max(1, columns.length)}",
   ]) {
     if (!staticHost.includes(marker)) failures.push(`${STATIC_HOST}: missing ${marker}`);
+  }
+  const sharedGrid = source(REACT_GRID) ?? "";
+  for (const marker of [
+    "export function DataTableStatic",
+    "emptyState",
+    "colSpan={Math.max(1, columns.length)}",
+  ]) {
+    if (!sharedGrid.includes(marker)) failures.push(`${REACT_GRID}: missing ${marker}`);
   }
   const hostIndex = source(HOST_INDEX) ?? "";
   for (const exportLine of ["./data-table-shell", "./data-table-static"]) {
@@ -306,21 +305,13 @@ export function evaluateHostRules({ files, manifests }) {
     }
   }
 
-  // 5. Raw table markup is a ratchet: convert or extend the list on purpose.
+  // 5. Raw table markup belongs to the shared hosts.
   const rawTableFiles = filesMatching(RAW_TABLE_TAG)
     .filter((relative) => !isHostPrimitive(relative))
     .sort();
-  const ratchet = [...RAW_TABLE_RATCHET].sort();
-  const newOffenders = rawTableFiles.filter((relative) => !ratchet.includes(relative));
-  const staleEntries = ratchet.filter((relative) => !rawTableFiles.includes(relative));
-  if (newOffenders.length > 0) {
+  if (rawTableFiles.length > 0) {
     failures.push(
-      `new files build raw table markup instead of the host: ${newOffenders.join(", ")}`,
-    );
-  }
-  if (staleEntries.length > 0) {
-    failures.push(
-      `table-host ratchet is stale, these files no longer build markup: ${staleEntries.join(", ")}`,
+      `files build raw table markup instead of the host: ${rawTableFiles.join(", ")}`,
     );
   }
 
@@ -392,7 +383,7 @@ function parseFeatures(content) {
 
 function main() {
   const root = process.argv[2] ? path.resolve(process.argv[2]) : defaultRepoRoot;
-  if (!existsSync(path.join(root, NEXT_SOURCE_ROOT))) {
+  if (!NEXT_SOURCE_ROOTS.every((relative) => existsSync(path.join(root, relative)))) {
     console.error(`shared data-table host verification failed:\n- ${root}: not a RusTok checkout`);
     process.exit(2);
   }

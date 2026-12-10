@@ -3,6 +3,7 @@
 import { useCallback } from 'react';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
+import { DataTableStatic } from '@/widgets/data-table';
 import { listFormSubmissions } from '../api/forms';
 import { SubmissionActions } from '../components/submission-actions';
 
@@ -18,7 +19,8 @@ export default function FormsPage() {
     return listFormSubmissions({ page: 1, perPage: 50 }, opts);
   }, [opts]);
   const { result, reload } = useAdminQuery(load);
-  if (result.status === 'loading') return <p role='status'>Loading submissions…</p>;
+  if (result.status === 'loading')
+    return <p role='status'>Loading submissions…</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   if (!opts) return null;
   const items = result.data;
@@ -26,43 +28,53 @@ export default function FormsPage() {
   return (
     <section>
       <h1>Form submissions</h1>
-      {items.length === 0 ? (
-        <p>No submissions yet.</p>
-      ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>Received</th>
-              <th>Form</th>
-              <th>Locale</th>
-              <th>State</th>
-              <th>Payload</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody>
-            {items.map((submission) => (
-              <tr key={submission.id}>
-                <td>{submission.createdAt}</td>
-                <td>{submission.formId}</td>
-                <td>{submission.locale}</td>
-                <td>{submission.state}</td>
-                <td>
-                  <code>{JSON.stringify(submission.payload)}</code>
-                </td>
-                <td>
-                  <SubmissionActions
-                    opts={opts}
-                    onChanged={reload}
-                    submissionId={submission.id}
-                    state={submission.state}
-                  />
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
+      <DataTableStatic
+        rows={items}
+        getRowKey={(submission) => submission.id}
+        ariaLabel='Form submissions'
+        emptyState='No submissions yet.'
+        columns={[
+          {
+            id: 'received',
+            header: 'Received',
+            cell: (submission) => submission.createdAt
+          },
+          {
+            id: 'form',
+            header: 'Form',
+            cell: (submission) => submission.formId
+          },
+          {
+            id: 'locale',
+            header: 'Locale',
+            cell: (submission) => submission.locale
+          },
+          {
+            id: 'state',
+            header: 'State',
+            cell: (submission) => submission.state
+          },
+          {
+            id: 'payload',
+            header: 'Payload',
+            cell: (submission) => (
+              <code>{JSON.stringify(submission.payload)}</code>
+            )
+          },
+          {
+            id: 'actions',
+            header: 'Actions',
+            cell: (submission) => (
+              <SubmissionActions
+                opts={opts}
+                onChanged={reload}
+                submissionId={submission.id}
+                state={submission.state}
+              />
+            )
+          }
+        ]}
+      />
     </section>
   );
 }

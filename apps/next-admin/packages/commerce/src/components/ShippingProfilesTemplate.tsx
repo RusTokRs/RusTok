@@ -9,17 +9,9 @@ import {
   CardTitle
 } from '@/shared/ui/shadcn/card';
 import { Button } from '@/shared/ui/shadcn/button';
-import { DataTablePaginationBar } from '@/widgets/data-table/data-table-static';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Badge } from '@/shared/ui/shadcn/badge';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow
-} from '@/widgets/data-table';
+import { DataTablePaginationBar, DataTableStatic } from '@/widgets/data-table';
 import { PageContainer } from '@/widgets/app-shell';
 import {
   listShippingProfiles,
@@ -329,76 +321,69 @@ export function ShippingProfilesTemplate({ opts }: { opts: GqlOpts }) {
                 Loading profiles...
               </div>
             ) : (
-              <div className='rounded-md border'>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Slug</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>RU Name</TableHead>
-                      <TableHead>EN Name</TableHead>
-                      <TableHead className='text-right'>Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {profiles.length === 0 ? (
-                      <TableRow>
-                        <TableCell
-                          colSpan={5}
-                          className='text-muted-foreground py-6 text-center text-sm'
+              <DataTableStatic
+                className='rounded-md border'
+                rows={profiles}
+                getRowKey={(profile) => profile.id}
+                ariaLabel={'Shipping profiles'}
+                emptyState={'No shipping profiles found.'}
+                columns={[
+                  {
+                    id: 'slug',
+                    header: 'Slug',
+                    cellClassName: 'font-medium',
+                    cell: (profile) => profile.slug
+                  },
+                  {
+                    id: 'status',
+                    header: 'Status',
+                    cell: (profile) => (
+                      <Badge variant={profile.active ? 'default' : 'secondary'}>
+                        {profile.active ? 'Active' : 'Inactive'}
+                      </Badge>
+                    )
+                  },
+                  {
+                    id: 'name-ru',
+                    header: 'RU Name',
+                    cell: (profile) =>
+                      profile.translations.find(
+                        (translation) => translation.locale === 'ru'
+                      )?.name || '—'
+                  },
+                  {
+                    id: 'name-en',
+                    header: 'EN Name',
+                    cell: (profile) =>
+                      profile.translations.find(
+                        (translation) => translation.locale === 'en'
+                      )?.name || '—'
+                  },
+                  {
+                    id: 'actions',
+                    header: 'Actions',
+                    headerClassName: 'text-right',
+                    cell: (profile) => (
+                      <div className='flex items-center justify-end gap-2'>
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          onClick={() => handleEditClick(profile)}
                         >
-                          No shipping profiles found.
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      profiles.map((profile) => {
-                        const ruTrans = profile.translations.find(
-                          (t) => t.locale === 'ru'
-                        );
-                        const enTrans = profile.translations.find(
-                          (t) => t.locale === 'en'
-                        );
-                        return (
-                          <TableRow key={profile.id}>
-                            <TableCell className='font-medium'>
-                              {profile.slug}
-                            </TableCell>
-                            <TableCell>
-                              <Badge
-                                variant={
-                                  profile.active ? 'default' : 'secondary'
-                                }
-                              >
-                                {profile.active ? 'Active' : 'Inactive'}
-                              </Badge>
-                            </TableCell>
-                            <TableCell>{ruTrans?.name || '-'}</TableCell>
-                            <TableCell>{enTrans?.name || '-'}</TableCell>
-                            <TableCell className='flex items-center justify-end gap-2'>
-                              <Button
-                                size='sm'
-                                variant='outline'
-                                onClick={() => handleEditClick(profile)}
-                              >
-                                Edit
-                              </Button>
-                              <Button
-                                size='sm'
-                                variant={
-                                  profile.active ? 'destructive' : 'default'
-                                }
-                                onClick={() => handleToggleActive(profile)}
-                              >
-                                {profile.active ? 'Deactivate' : 'Reactivate'}
-                              </Button>
-                            </TableCell>
-                          </TableRow>
-                        );
-                      })
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
+                          Edit
+                        </Button>
+                        <Button
+                          size='sm'
+                          variant={profile.active ? 'destructive' : 'default'}
+                          onClick={() => handleToggleActive(profile)}
+                        >
+                          {profile.active ? 'Deactivate' : 'Reactivate'}
+                        </Button>
+                      </div>
+                    )
+                  }
+                ]}
+              />
             )}
 
             <DataTablePaginationBar

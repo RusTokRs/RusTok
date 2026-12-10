@@ -111,7 +111,7 @@ test('Next SKU controls and Product owner share one bounded variant capacity', (
   );
   assert.match(
     productVariantsCardSource,
-    /disabled=\{disabled \|\| isBusy \|\| v\.inventoryQuantity >= MAX_INVENTORY_QUANTITY\}/
+    /disabled=\{\s*disabled\s*\|\|\s*isBusy\s*\|\|\s*v\.inventoryQuantity\s*>=\s*MAX_INVENTORY_QUANTITY\s*\}/
   );
   assert.match(productVariantsCardSource, /qty > MAX_INVENTORY_QUANTITY/);
   assert.match(

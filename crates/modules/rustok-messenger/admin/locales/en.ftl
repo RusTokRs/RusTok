@@ -36,6 +36,10 @@ messenger-e2ee-user-id = User ID
 messenger-e2ee-curve25519 = Curve25519 Identity
 messenger-e2ee-ed25519 = Ed25519 Identity
 
+messenger-channels-error = Could not load channels.
+messenger-e2ee-empty = No client devices registered yet.
+messenger-e2ee-error = Could not load the device audit.
+messenger-e2ee-identity-keys = Identity Keys
 messenger-federation-title = Matrix Federation Gateway
 messenger-federation-server = Server Domain
 messenger-federation-rooms = Federated Rooms

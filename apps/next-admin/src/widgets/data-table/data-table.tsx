@@ -15,7 +15,7 @@ import {
   TableHead,
   TableHeader,
   TableRow
-} from './table';
+} from '@iu/StaticGrid';
 import { ScrollArea, ScrollBar } from '@/shared/ui/shadcn/scroll-area';
 
 interface DataTableProps<

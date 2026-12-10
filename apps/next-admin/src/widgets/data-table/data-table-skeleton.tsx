@@ -6,7 +6,7 @@ import {
   TableHead,
   TableHeader,
   TableRow
-} from './table';
+} from '@iu/StaticGrid';
 import { cn } from '@/shared/lib/utils';
 
 interface DataTableSkeletonProps extends React.ComponentProps<'div'> {

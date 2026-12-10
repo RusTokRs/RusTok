@@ -18,7 +18,6 @@ import {
   evaluateHostRules,
   defaultRepoRoot,
   PAGINATED_TABLES,
-  RAW_TABLE_RATCHET,
   SHELL,
   STATIC_TABLES,
 } from "./verify-product-next-data-table-host.mjs";
@@ -119,21 +118,17 @@ test("a static table that goes back to its own markup is rejected", () => {
   assert.ok(find(failures, `${victim}: still builds its own <Table> markup`));
 });
 
-test("the raw-markup ratchet rejects new copies and flags stale entries", () => {
-  const offender = "apps/next-admin/src/features/example/legacy-table.tsx";
-  for (const markup of ["<Table><TableBody /></Table>", "<table><tbody /></table>"]) {
-    const added = failuresAfter((files) => {
-      files.set(offender, `export const Legacy = () => ${markup};\n`);
-    });
-    assert.ok(find(added, "new files build raw table markup"));
-    assert.ok(find(added, offender));
+test("raw table markup outside the host is rejected", () => {
+  for (const host of ["next-admin", "next-frontend"]) {
+    const offender = `apps/${host}/src/features/example/legacy-table.tsx`;
+    for (const markup of ["<Table><TableBody /></Table>", "<table><tbody /></table>"]) {
+      const added = failuresAfter((files) => {
+        files.set(offender, `export const Legacy = () => ${markup};\n`);
+      });
+      assert.ok(find(added, "files build raw table markup"));
+      assert.ok(find(added, offender));
+    }
   }
-
-  const stale = failuresAfter((files) => {
-    files.delete(RAW_TABLE_RATCHET[0]);
-  });
-  assert.ok(find(stale, "table-host ratchet is stale"));
-  assert.ok(find(stale, RAW_TABLE_RATCHET[0]));
 });
 
 test("removing the shell is rejected instead of silently passing", () => {

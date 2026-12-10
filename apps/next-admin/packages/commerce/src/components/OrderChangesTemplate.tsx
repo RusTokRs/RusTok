@@ -9,17 +9,9 @@ import {
   CardTitle
 } from '@/shared/ui/shadcn/card';
 import { Button } from '@/shared/ui/shadcn/button';
-import { DataTablePaginationBar } from '@/widgets/data-table/data-table-static';
 import { Input } from '@/shared/ui/shadcn/input';
 import { Badge } from '@/shared/ui/shadcn/badge';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow
-} from '@/widgets/data-table';
+import { DataTablePaginationBar, DataTableStatic } from '@/widgets/data-table';
 import { PageContainer } from '@/widgets/app-shell';
 import {
   listOrderChanges,
@@ -305,75 +297,77 @@ export function OrderChangesTemplate({ opts }: { opts: GqlOpts }) {
                 Loading order changes...
               </div>
             ) : (
-              <div className='rounded-md border'>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Change ID</TableHead>
-                      <TableHead>Order ID</TableHead>
-                      <TableHead>Type</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Description</TableHead>
-                      <TableHead className='text-right'>Actions</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {changes.length === 0 ? (
-                      <TableRow>
-                        <TableCell
-                          colSpan={6}
-                          className='text-muted-foreground py-6 text-center text-sm'
-                        >
-                          No order changes found matching filters.
-                        </TableCell>
-                      </TableRow>
-                    ) : (
-                      changes.map((change) => (
-                        <TableRow key={change.id}>
-                          <TableCell className='font-mono text-xs font-medium'>
-                            {change.id}
-                          </TableCell>
-                          <TableCell className='text-muted-foreground font-mono text-xs'>
-                            {change.orderId}
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant='outline' className='capitalize'>
-                              {change.changeType}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={getStatusColor(change.status)}>
-                              {change.status}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className='max-w-xs truncate'>
-                            {change.description || '-'}
-                          </TableCell>
-                          <TableCell className='flex items-center justify-end gap-2'>
-                            {change.status === 'pending' && (
-                              <>
-                                <Button
-                                  size='sm'
-                                  onClick={() => handleApplyClick(change)}
-                                >
-                                  Apply
-                                </Button>
-                                <Button
-                                  size='sm'
-                                  variant='destructive'
-                                  onClick={() => handleCancelClick(change)}
-                                >
-                                  Cancel
-                                </Button>
-                              </>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
-                  </TableBody>
-                </Table>
-              </div>
+              <DataTableStatic
+                className='rounded-md border'
+                rows={changes}
+                getRowKey={(change) => change.id}
+                ariaLabel={'Order changes'}
+                emptyState={'No order changes found matching filters.'}
+                columns={[
+                  {
+                    id: 'change-id',
+                    header: 'Change ID',
+                    cellClassName: 'font-mono text-xs font-medium',
+                    cell: (change) => change.id
+                  },
+                  {
+                    id: 'order-id',
+                    header: 'Order ID',
+                    cellClassName: 'text-muted-foreground font-mono text-xs',
+                    cell: (change) => change.orderId
+                  },
+                  {
+                    id: 'type',
+                    header: 'Type',
+                    cell: (change) => (
+                      <Badge variant='outline' className='capitalize'>
+                        {change.changeType}
+                      </Badge>
+                    )
+                  },
+                  {
+                    id: 'status',
+                    header: 'Status',
+                    cell: (change) => (
+                      <Badge variant={getStatusColor(change.status)}>
+                        {change.status}
+                      </Badge>
+                    )
+                  },
+                  {
+                    id: 'description',
+                    header: 'Description',
+                    cellClassName: 'max-w-xs truncate',
+                    cell: (change) => change.description || '-'
+                  },
+                  {
+                    id: 'actions',
+                    header: 'Actions',
+                    headerClassName: 'text-right',
+                    cell: (change) => (
+                      <div className='flex items-center justify-end gap-2'>
+                        {change.status === 'pending' && (
+                          <>
+                            <Button
+                              size='sm'
+                              onClick={() => handleApplyClick(change)}
+                            >
+                              Apply
+                            </Button>
+                            <Button
+                              size='sm'
+                              variant='destructive'
+                              onClick={() => handleCancelClick(change)}
+                            >
+                              Cancel
+                            </Button>
+                          </>
+                        )}
+                      </div>
+                    )
+                  }
+                ]}
+              />
             )}
 
             <DataTablePaginationBar

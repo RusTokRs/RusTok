@@ -28,14 +28,7 @@ import {
   SelectTrigger,
   SelectValue
 } from '@/shared/ui/shadcn/select';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow
-} from '@/widgets/data-table';
+import { DataTableStatic } from '@/widgets/data-table';
 import {
   Boxes,
   Plus,
@@ -370,129 +363,123 @@ export function ProductBundleCard({
             </div>
 
             {/* Bundle Items Table */}
-            <div className='rounded-md border'>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className='w-[45%]'>Product Item</TableHead>
-                    <TableHead className='text-center'>Qty</TableHead>
-                    <TableHead>Component Role</TableHead>
-                    <TableHead>Item Discount</TableHead>
-                    <TableHead className='text-right'>Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {items.length === 0 ? (
-                    <TableRow>
-                      <TableCell
-                        colSpan={5}
-                        className='text-muted-foreground h-28 text-center text-sm'
+            <DataTableStatic
+              className='rounded-md border'
+              rows={items}
+              getRowKey={(item) => item.id}
+              ariaLabel={'Bundle items'}
+              emptyState={
+                <div className='flex flex-col items-center justify-center gap-1.5'>
+                  <Package className='text-muted-foreground/60 h-6 w-6' />
+                  <span>No items in this bundle yet.</span>
+                  <Button
+                    variant='link'
+                    size='sm'
+                    className='h-auto p-0 text-xs'
+                    onClick={() => setIsItemDialogOpen(true)}
+                  >
+                    Add the first bundle item
+                  </Button>
+                </div>
+              }
+              columns={[
+                {
+                  id: 'item',
+                  header: 'Product Item',
+                  headerClassName: 'w-[45%]',
+                  cell: (item) => (
+                    <div className='flex items-center gap-3'>
+                      <div className='bg-muted flex h-9 w-9 shrink-0 items-center justify-center rounded-md'>
+                        {item.product?.thumbnail ? (
+                          <img
+                            src={item.product.thumbnail}
+                            alt={item.product.title}
+                            className='h-full w-full rounded-md object-cover'
+                          />
+                        ) : (
+                          <Package className='text-muted-foreground h-4 w-4' />
+                        )}
+                      </div>
+                      <div className='min-w-0'>
+                        <p className='truncate text-sm font-medium'>
+                          {item.product?.title || item.productId}
+                        </p>
+                        <p className='text-muted-foreground truncate font-mono text-xs'>
+                          {item.variant?.sku
+                            ? `SKU: ${item.variant.sku}`
+                            : `ID: ${item.productId.slice(0, 8)}...`}
+                        </p>
+                      </div>
+                    </div>
+                  )
+                },
+                {
+                  id: 'quantity',
+                  header: 'Qty',
+                  headerClassName: 'text-center',
+                  cellClassName: 'text-center font-medium',
+                  cell: (item) => (
+                    <span className='bg-muted inline-flex h-6 min-w-6 items-center justify-center rounded px-2 font-mono text-xs font-semibold'>
+                      {item.quantity}x
+                    </span>
+                  )
+                },
+                {
+                  id: 'role',
+                  header: 'Component Role',
+                  cell: (item) =>
+                    item.isOptional ? (
+                      <Badge
+                        variant='outline'
+                        className='border-amber-500/30 bg-amber-500/10 text-xs font-normal text-amber-700 dark:text-amber-400'
                       >
-                        <div className='flex flex-col items-center justify-center gap-1.5'>
-                          <Package className='text-muted-foreground/60 h-6 w-6' />
-                          <span>No items in this bundle yet.</span>
-                          <Button
-                            variant='link'
-                            size='sm'
-                            className='h-auto p-0 text-xs'
-                            onClick={() => setIsItemDialogOpen(true)}
-                          >
-                            Add the first bundle item
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ) : (
-                    items.map((item) => {
-                      const discountRateNum = item.discountRate
-                        ? parseFloat(item.discountRate) * 100
-                        : null;
-
-                      return (
-                        <TableRow key={item.id}>
-                          <TableCell>
-                            <div className='flex items-center gap-3'>
-                              <div className='bg-muted flex h-9 w-9 shrink-0 items-center justify-center rounded-md'>
-                                {item.product?.thumbnail ? (
-                                  <img
-                                    src={item.product.thumbnail}
-                                    alt={item.product.title}
-                                    className='h-full w-full rounded-md object-cover'
-                                  />
-                                ) : (
-                                  <Package className='text-muted-foreground h-4 w-4' />
-                                )}
-                              </div>
-                              <div className='min-w-0'>
-                                <p className='truncate text-sm font-medium'>
-                                  {item.product?.title || item.productId}
-                                </p>
-                                <p className='text-muted-foreground truncate font-mono text-xs'>
-                                  {item.variant?.sku
-                                    ? `SKU: ${item.variant.sku}`
-                                    : `ID: ${item.productId.slice(0, 8)}...`}
-                                </p>
-                              </div>
-                            </div>
-                          </TableCell>
-
-                          <TableCell className='text-center font-medium'>
-                            <span className='bg-muted inline-flex h-6 min-w-6 items-center justify-center rounded px-2 font-mono text-xs font-semibold'>
-                              {item.quantity}x
-                            </span>
-                          </TableCell>
-
-                          <TableCell>
-                            {item.isOptional ? (
-                              <Badge
-                                variant='outline'
-                                className='border-amber-500/30 bg-amber-500/10 text-xs font-normal text-amber-700 dark:text-amber-400'
-                              >
-                                Optional add-on
-                              </Badge>
-                            ) : (
-                              <Badge
-                                variant='secondary'
-                                className='gap-1 text-xs font-normal'
-                              >
-                                <CheckCircle2 className='text-primary h-3 w-3' />
-                                Required component
-                              </Badge>
-                            )}
-                          </TableCell>
-
-                          <TableCell>
-                            {discountRateNum ? (
-                              <span className='inline-flex items-center rounded-sm bg-emerald-500/10 px-1.5 py-0.5 font-mono text-xs font-medium text-emerald-700 dark:text-emerald-400'>
-                                -{discountRateNum}%
-                              </span>
-                            ) : (
-                              <span className='text-muted-foreground text-xs'>
-                                -
-                              </span>
-                            )}
-                          </TableCell>
-
-                          <TableCell className='text-right'>
-                            <Button
-                              variant='ghost'
-                              size='icon'
-                              className='text-destructive hover:bg-destructive/10 h-8 w-8'
-                              onClick={() =>
-                                handleRemoveItem(bundle.id, item.id)
-                              }
-                              disabled={isUpdating || disabled}
-                            >
-                              <Trash2 className='h-4 w-4' />
-                            </Button>
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })
-                  )}
-                </TableBody>
-              </Table>
-            </div>
+                        Optional add-on
+                      </Badge>
+                    ) : (
+                      <Badge
+                        variant='secondary'
+                        className='gap-1 text-xs font-normal'
+                      >
+                        <CheckCircle2 className='text-primary h-3 w-3' />
+                        Required component
+                      </Badge>
+                    )
+                },
+                {
+                  id: 'discount',
+                  header: 'Item Discount',
+                  cell: (item) => {
+                    const discountRateNum = item.discountRate
+                      ? parseFloat(item.discountRate) * 100
+                      : null;
+                    return discountRateNum ? (
+                      <span className='inline-flex items-center rounded-sm bg-emerald-500/10 px-1.5 py-0.5 font-mono text-xs font-medium text-emerald-700 dark:text-emerald-400'>
+                        -{discountRateNum}%
+                      </span>
+                    ) : (
+                      <span className='text-muted-foreground text-xs'>-</span>
+                    );
+                  }
+                },
+                {
+                  id: 'actions',
+                  header: 'Actions',
+                  headerClassName: 'text-right',
+                  cellClassName: 'text-right',
+                  cell: (item) => (
+                    <Button
+                      variant='ghost'
+                      size='icon'
+                      className='text-destructive hover:bg-destructive/10 h-8 w-8'
+                      onClick={() => handleRemoveItem(bundle.id, item.id)}
+                      disabled={isUpdating || disabled}
+                    >
+                      <Trash2 className='h-4 w-4' />
+                    </Button>
+                  )
+                }
+              ]}
+            />
 
             {/* Bundle Composition Summary Bar */}
             {items.length > 0 && (

@@ -83,6 +83,14 @@ for (const file of [...collectRustFiles("apps"), ...collectRustFiles("crates")])
   if (skippedRoots.some((root) => file.startsWith(`${root}/`))) continue;
   if (!file.includes("/src/")) continue;
   const source = read(file);
+  const isClient = /^(?:apps\/(?:admin|dioxus-admin|storefront)|crates\/modules\/[^/]+\/(?:admin|storefront))\/src\//.test(file);
+  if (isClient) {
+    const rawTable = /<table\b|\btable\s*\{\s*(?:class\s*:|thead\b|tbody\b|tr\b|caption\b)/.exec(source);
+    if (rawTable) {
+      const line = source.slice(0, rawTable.index).split("\n").length;
+      failures.push(`${file}:${line}: use the platform grid for client tables`);
+    }
+  }
   if (!source.includes("<DataGrid")) continue;
   const tagStarts = [...source.matchAll(/<DataGrid\b/g)].map((match) => match.index);
   for (const start of tagStarts) {
