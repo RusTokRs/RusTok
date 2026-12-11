@@ -14,6 +14,7 @@ pub mod ports;
 pub mod services;
 
 mod settings_schema;
+mod sqlite_active_tenant_cursor;
 
 pub use dto::{CreateTenantInput, TenantModuleResponse, TenantResponse, UpdateTenantInput};
 pub use error::TenantError;

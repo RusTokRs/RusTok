@@ -42,7 +42,11 @@ domain contract and must not dissolve into middleware or host-specific logic.
 - `apps/server` owns only the middleware resolution entry point, cache infrastructure and runtime bootstrap around the tenant resolver path;
 - Host artifact delivery enumeration uses `TenantService::list_active_tenant_ids_after`:
   the owner filters active tenants in the database, selects only IDs, and returns
-  at most 100 strictly ascending UUIDs after an exclusive cursor. It is a live
+  at most 100 strictly ascending UUIDs after an exclusive cursor. SQLite's
+  partial index `idx_tenants_active_uuid_cursor` matches the normalized UUID
+  key used for sorting and resuming across TEXT and BLOB rows; it does not
+  rewrite tenant IDs or change foreign-key storage. PostgreSQL keeps native UUID
+  ordering. It is a live
   projection, not a snapshot or authorization decision. Activation behind the
   cursor is observed on the next sweep; administrative offset pagination uses a stable timestamp/UUID ordering and returns an empty page for out-of-range offsets.
 - tenant context is resolved by `uuid`, `slug` or `host` before entering business logic; the module-owned `TenantReadPort` covers read projection lookup by id/slug/domain for host resolver/provisioning consumers; `apps/server` resolver uses this port on the cache-miss path instead of raw entity lookup, installer seeding uses the owner provisioning command; final verification
@@ -110,6 +114,7 @@ domain contract and must not dissolve into middleware or host-specific logic.
 - `cargo test -p rustok-tenant tenant_locale_policy --test integration` for sequential CAS, durable receipt replay and key-reuse conflicts
 - `cargo test -p rustok-tenant --test locale_policy_concurrency_postgres -- --nocapture` for the retained two-connection PostgreSQL idempotency/CAS race; it uses `RUSTOK_TENANT_TEST_DATABASE_URL` or `DATABASE_URL`
 - server lifecycle tests proving all runtime module-state writes use the control plane
+- `cargo test -p rustok-tenant --test integration sqlite_active_tenant_cursor_orders_text_and_blob_uuid_keys_together` covers mixed SQLite UUID storage and resuming after cursor deletion.
 - targeted tests for tenant CRUD, resolver invariants and cache-aware integration path
 
 ## Related documents

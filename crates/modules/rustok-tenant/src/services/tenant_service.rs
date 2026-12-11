@@ -432,6 +432,27 @@ impl TenantService {
         after: Option<Uuid>,
         limit: u64,
     ) -> TenantResult<Vec<Uuid>> {
+        let limit = limit.clamp(1, 100);
+        if self.db.get_database_backend() == DbBackend::Sqlite {
+            // SQLite orders TEXT before BLOB. A UUID bound by SeaORM is a
+            // BLOB, so comparing raw IDs would skip text IDs on later pages.
+            let rows = self
+                .db
+                .query_all_raw(crate::sqlite_active_tenant_cursor::page_statement(
+                    after, limit,
+                ))
+                .await?;
+            return rows
+                .into_iter()
+                .map(|row| {
+                    let key: String = row.try_get("", "cursor_key")?;
+                    Uuid::try_parse(&key).map_err(|_| {
+                        DbErr::Type("invalid persisted tenant UUID cursor key".into()).into()
+                    })
+                })
+                .collect();
+        }
+
         let mut query = tenant::Entity::find()
             .filter(tenant::Column::IsActive.eq(true))
             .order_by_asc(tenant::Column::Id);
@@ -441,7 +462,7 @@ impl TenantService {
         Ok(query
             .select_only()
             .column(tenant::Column::Id)
-            .limit(limit.clamp(1, 100))
+            .limit(limit)
             .into_tuple::<Uuid>()
             .all(&self.db)
             .await?)

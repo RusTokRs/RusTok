@@ -18,10 +18,14 @@ fn module_metadata() {
 #[test]
 fn module_exposes_locale_policy_migration_contract() {
     let module = TenantModule;
-    assert_eq!(module.migrations().len(), 3);
+    let migrations = module.migrations();
+    assert_eq!(migrations.len(), 5);
 
     let dependencies = module.migration_dependencies();
-    assert_eq!(dependencies.len(), 3);
+    assert_eq!(dependencies.len(), migrations.len());
+    for (migration, dependency) in migrations.iter().zip(&dependencies) {
+        assert_eq!(migration.name(), dependency.migration);
+    }
     assert_eq!(
         dependencies[0].migration,
         "m20260726_000001_enforce_tenant_locale_policy"
@@ -45,6 +49,14 @@ fn module_exposes_locale_policy_migration_contract() {
     assert_eq!(
         dependencies[2].after,
         vec!["m20261102_000002_tenant_identity_keys"]
+    );
+    assert_eq!(
+        dependencies[4].migration,
+        "m20261211_000010_index_active_tenant_uuid_cursor"
+    );
+    assert_eq!(
+        dependencies[4].after,
+        vec!["m20261127_000015_preserve_tenant_uuid"]
     );
 }
 

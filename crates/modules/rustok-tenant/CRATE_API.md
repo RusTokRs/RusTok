@@ -26,7 +26,9 @@
 - Public tenant DTOs/services from `services`.
 - `TenantService::list_active_tenant_ids_after(after: Option<Uuid>, limit: u64)`:
   returns a live, active-only UUID keyset page (limit clamped to 1..=100), ordered
-  ascending with an exclusive cursor. It does not authorize subsequent effects.
+  ascending by UUID value with an exclusive cursor, including across SQLite
+  TEXT and BLOB representations. The cursor does not require its tenant row
+  to remain present. It does not authorize subsequent effects.
 - `TenantModule` implements `RusToKModule` with `ModuleKind::Core`.
 
 ## Events

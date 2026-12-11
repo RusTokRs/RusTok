@@ -297,6 +297,65 @@ async fn active_tenant_id_cursor_survives_deletion_and_activation_changes() {
 }
 
 #[tokio::test]
+async fn sqlite_active_tenant_cursor_orders_text_and_blob_uuid_keys_together() {
+    use rustok_core::MigrationSource;
+    use rustok_tenant::TenantModule;
+    use uuid::Uuid;
+
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    let manager = SchemaManager::new(&db);
+    let migrations = TenantModule.migrations();
+    for name in [
+        "m20261127_000015_preserve_tenant_uuid",
+        "m20261211_000010_index_active_tenant_uuid_cursor",
+    ] {
+        migrations
+            .iter()
+            .find(|migration| migration.name() == name)
+            .expect("tenant cursor migration is registered")
+            .up(&manager)
+            .await
+            .unwrap();
+    }
+
+    db.execute_unprepared(
+        "INSERT INTO tenants (id, name, slug, default_locale, is_active) VALUES
+         (x'00000000000000000000000000000001', 'First', 'first', 'en', 1),
+         ('00000000-0000-0000-0000-000000000002', 'Second', 'second', 'en', 1),
+         ('00000000-0000-0000-0000-00000000000A', 'Third', 'third', 'en', 1),
+         ('0000000000000000000000000000000b', 'Fourth', 'fourth', 'en', 1),
+         (x'0000000000000000000000000000000c', 'Inactive', 'inactive', 'en', 0),
+         (x'0000000000000000000000000000000d', 'Last', 'last', 'en', 1)",
+    )
+    .await
+    .unwrap();
+
+    let first = service.list_active_tenant_ids_after(None, 2).await.unwrap();
+    assert_eq!(first, vec![Uuid::from_u128(1), Uuid::from_u128(2)]);
+    db.execute_unprepared("DELETE FROM tenants WHERE slug = 'second'")
+        .await
+        .unwrap();
+    let second = service
+        .list_active_tenant_ids_after(first.last().copied(), 2)
+        .await
+        .unwrap();
+    assert_eq!(second, vec![Uuid::from_u128(10), Uuid::from_u128(11)]);
+    let last = service
+        .list_active_tenant_ids_after(second.last().copied(), 2)
+        .await
+        .unwrap();
+    assert_eq!(last, vec![Uuid::from_u128(13)]);
+    assert!(
+        service
+            .list_active_tenant_ids_after(last.last().copied(), 2)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn duplicate_domain_is_a_named_conflict_on_create_and_update() {
     let db = setup_db().await;
     let service = outbox_service(db.clone());
