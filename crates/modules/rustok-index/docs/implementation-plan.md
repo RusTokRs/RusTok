@@ -495,8 +495,9 @@ needed for Direct.
       The first ordinary-query increment is `FilterExpr::AnyLinked` over one
       declared root many-link. It preserves independent `And`, checks page and
       exact-count parity, and keeps nested projections unfiltered by the match.
-      Nested scopes, localized folding, and matching-child aggregate ordering
-      remain pending and must fail closed in this increment. Storefront stays
+      For offset pages, explicit `MIN`/`MAX` on the same link uses the children
+      from one mandatory positive scope; an ambiguous scope is rejected.
+      Nested scopes and localized folding remain pending. Storefront stays
       Direct; this work does not close the independent live M7 Events gate.
 - [ ] **Integrate locale and pagination.** Prove one identity per product across
       translations and links, requested/fallback display versus any-locale title match,

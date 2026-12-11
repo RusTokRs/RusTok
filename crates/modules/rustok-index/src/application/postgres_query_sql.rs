@@ -4,6 +4,7 @@ use crate::domain::{
 };
 
 use super::{
+    aggregate_ordering::matching_child_predicate,
     cursor::IndexCursor,
     planner::{
         ExecutableQueryPlan, PlannedField, PlannedJoin, PlannedManyProjection, PlannedOrder,
@@ -642,6 +643,16 @@ fn compile_many_order_aggregate(
         PostgresQueryCompileError::ManyTraversalMismatch(field.path.links().to_vec())
     })?;
     let terminal = field_sql_for_alias(field, &terminal_alias);
+    if let Some(predicate) = matching_child_predicate(plan.filter.as_ref(), &field.path)
+        .map_err(|_| PostgresQueryCompileError::InvalidScopedFilter)?
+    {
+        predicates.push(compile_filter_in_scope(
+            plan,
+            predicate,
+            Some(&terminal_alias),
+            bindings,
+        )?);
+    }
     let function = match aggregate {
         ManyOrderAggregate::Min => "MIN",
         ManyOrderAggregate::Max => "MAX",

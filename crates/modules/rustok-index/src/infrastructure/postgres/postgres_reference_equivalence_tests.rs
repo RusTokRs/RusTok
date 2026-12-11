@@ -524,7 +524,7 @@ fn scoped_filter_rejects_unsupported_paths_and_order() {
         Err(QueryValidationError::NestedScopedFilter)
     );
 
-    candidate.filter = Some(scoped("variants", score));
+    candidate.filter = Some(scoped("variants", score.clone()));
     let localized = crate::LocalizedEntityQuery::new(candidate.clone(), None, None);
     assert!(matches!(
         fixture.registry.validate_localized_entity_query(&localized),
@@ -538,12 +538,29 @@ fn scoped_filter_rejects_unsupported_paths_and_order() {
         limit: 1,
         offset: 0,
     };
-    assert!(matches!(
+    assert!(
         fixture
             .registry
-            .validate_query_with_aggregate_ordering(&candidate),
-        Err(AggregateOrderValidationError::ScopedAggregateOrderingPending(_))
-    ));
+            .validate_query_with_aggregate_ordering(&candidate)
+            .is_ok()
+    );
+    let scope = scoped("variants", score);
+    for filter in [
+        FilterExpr::Or(vec![
+            scope.clone(),
+            FilterExpr::Gt(root_path("score"), IndexValue::Integer(7)),
+        ]),
+        FilterExpr::Not(Box::new(scope.clone())),
+        FilterExpr::And(vec![scope.clone(), scope]),
+    ] {
+        candidate.filter = Some(filter);
+        assert!(matches!(
+            fixture
+                .registry
+                .validate_query_with_aggregate_ordering(&candidate),
+            Err(AggregateOrderValidationError::AmbiguousScopedAggregateOrdering(_))
+        ));
+    }
 }
 
 #[tokio::test]
@@ -749,6 +766,56 @@ async fn postgres_query_port_matches_reference_fixture() -> TestResult<()> {
         offset: 1,
     };
     assert_equivalent(&port, &reference, offset_query).await?;
+
+    // Price-like fixture: Product 101 has an unmatched value of 3 and a
+    // matched value of 12. Product 103 has a matched value of 9. An aggregate
+    // over all children would put Product 101 first, which is incorrect.
+    let mut repriced = fixture.records.clone();
+    let variant = repriced
+        .iter_mut()
+        .find(|row| {
+            row.key.schema == schema_ref("variant") && row.key.entity_id == Uuid::from_u128(11)
+        })
+        .expect("fixture Variant 11");
+    variant
+        .fields
+        .insert(field_name("score"), IndexValue::Integer(12));
+    variant.source_version += 1;
+    let delivery = MutationDelivery::from_event(
+        "m8-scoped-aggregate-equivalence",
+        IndexMutation::Upsert {
+            event_id: Uuid::new_v4(),
+            record: variant.clone(),
+        },
+    )?;
+    mutation_store.apply(&fixture.registry, &delivery).await?;
+    let repriced_reference = ReferenceFixture::new(&fixture.registry, &repriced);
+    for (tag, direction, expected) in [
+        ("featured", OrderDirection::MinAsc, [103, 101]),
+        ("clearance", OrderDirection::MaxDesc, [102, 101]),
+    ] {
+        let mut ordered = query(
+            vec![root_path("id")],
+            Some(FilterExpr::And(vec![
+                FilterExpr::Gt(root_path("score"), IndexValue::Integer(0)),
+                same_variant(tagged(tag)),
+            ])),
+            vec![OrderExpr {
+                field: linked_path(&["variants"], "score"),
+                direction,
+            }],
+        );
+        for (offset, id) in expected.into_iter().enumerate() {
+            ordered.pagination = Pagination::Offset {
+                limit: 1,
+                offset: offset as u64,
+            };
+            let page = assert_equivalent(&port, &repriced_reference, ordered.clone()).await?;
+            assert_eq!(ids(&page), [Uuid::from_u128(id)]);
+            assert_eq!(page.exact_count, Some(2));
+            assert_eq!(page.has_more, offset == 0);
+        }
+    }
 
     test_db.cleanup().await?;
     Ok(())

@@ -80,6 +80,17 @@ tagged `IndexValue` JSONB for the existing strict decoder, while `ORDER BY` uses
 scalar expression. Decimal is the only supported aggregate type whose tagged value uses a JSON
 string derived from typed text; the ordering expression itself remains `numeric`.
 
+### M8: order by matching children
+
+For a single mandatory positive `AnyLinked` scope, explicit aggregate order
+on that one-hop link applies the same child predicate inside the aggregate
+subquery. A lower or higher value on a nonmatching child cannot influence
+ordering. The page's root filter and exact-count SQL still use the original
+predicate; the count does not execute the aggregate. A scope under `Or` or
+`Not`, multiple scopes for that link, or a deeper aggregate path are rejected
+rather than inferring a matching set. Aggregates on other links and orders
+without a scope are unchanged.
+
 ## Compatibility boundary
 
 The two test-only reference engines normalize physical direction through

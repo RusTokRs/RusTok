@@ -255,12 +255,6 @@ impl ExecutableQueryPlan {
             };
             let aggregate = order.direction.aggregate();
             has_aggregate_order |= aggregate.is_some();
-            if aggregate.is_some()
-                && let (Some(link), Some(filter)) = (order.field.path.links().first(), &self.filter)
-                && filter.scopes_link(link)
-            {
-                return Err(PostgresQueryCompileError::InvalidScopedFilter);
-            }
             let mut expected = referenced.clone();
             if aggregate.is_some() {
                 expected.nullable = true;

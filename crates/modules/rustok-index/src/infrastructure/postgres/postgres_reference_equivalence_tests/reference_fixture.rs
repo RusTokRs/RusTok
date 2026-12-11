@@ -5,8 +5,8 @@ use std::{cmp::Ordering, collections::BTreeMap};
 use crate::{
     CursorCodec, EntityKey, ExecutableQueryPlan, FieldPath, FilterExpr, IndexNestedRelationItem,
     IndexNestedRelationProjection, IndexProjectedValue, IndexQuery, IndexQueryItem, IndexQueryPage,
-    IndexRecord, IndexRelationIdentity, IndexValue, LinkName, OrderDirection, Pagination,
-    PlannedField, SchemaRegistry,
+    IndexRecord, IndexRelationIdentity, IndexValue, LinkName, ManyOrderAggregate, OrderDirection,
+    OrderExpr, Pagination, PlannedField, SchemaRegistry, application::matching_child_predicate,
 };
 
 pub(super) struct ReferenceFixture<'a> {
@@ -28,7 +28,7 @@ impl<'a> ReferenceFixture<'a> {
 
     pub(super) fn page(&self, query: &IndexQuery) -> IndexQueryPage {
         self.registry
-            .validate_query(query)
+            .validate_query_with_aggregate_ordering(query)
             // INVARIANT: equivalence query should validate
             .expect("equivalence query should validate");
         let plan = self
@@ -335,6 +335,38 @@ impl<'a> ReferenceFixture<'a> {
             .any(predicate)
     }
 
+    fn order_value<'b>(
+        &'b self,
+        record: &'b IndexRecord,
+        order: &OrderExpr,
+        query: &IndexQuery,
+    ) -> Option<&'b IndexValue> {
+        let Some(aggregate) = order.direction.aggregate() else {
+            return self
+                .values_for_path(record, &order.field)
+                .into_iter()
+                .next();
+        };
+        let predicate = matching_child_predicate(query.filter.as_ref(), &order.field)
+            .expect("the reference query's scoped aggregate should validate");
+        let values = self
+            .relation_chains(record, order.field.links())
+            .into_iter()
+            .filter_map(|chain| chain.last().copied())
+            .filter(|target| {
+                predicate.is_none_or(|filter| self.matches_filter_on(target, filter, true))
+            })
+            .filter_map(|target| target.fields.get(order.field.field()))
+            .filter(|value| !matches!(value, IndexValue::Null));
+        let compare = |left: &&IndexValue, right: &&IndexValue| {
+            compare_values(left, right).unwrap_or(Ordering::Equal)
+        };
+        match aggregate {
+            ManyOrderAggregate::Min => values.min_by(compare),
+            ManyOrderAggregate::Max => values.max_by(compare),
+        }
+    }
+
     fn compare_records(
         &self,
         left: &IndexRecord,
@@ -343,11 +375,11 @@ impl<'a> ReferenceFixture<'a> {
     ) -> Ordering {
         for order in &query.order_by {
             let comparison = compare_optional_values(
-                self.values_for_path(left, &order.field).into_iter().next(),
-                self.values_for_path(right, &order.field).into_iter().next(),
+                self.order_value(left, order, query),
+                self.order_value(right, order, query),
             );
             if comparison != Ordering::Equal {
-                return apply_direction(comparison, order.direction);
+                return apply_direction(comparison, order.direction.base_direction());
             }
         }
         left.key.entity_id.cmp(&right.key.entity_id)

@@ -1,6 +1,8 @@
 use thiserror::Error;
 
-use crate::domain::{FieldCardinality, FieldPath, IndexQuery, IndexValueType, Pagination};
+use crate::domain::{
+    FieldCardinality, FieldPath, FilterExpr, IndexQuery, IndexValueType, LinkName, Pagination,
+};
 
 use super::{QueryValidationError, SchemaRegistry, SchemaRegistryError};
 
@@ -14,8 +16,8 @@ pub enum AggregateOrderValidationError {
     AggregateRequiresManyLink(FieldPath),
     #[error("many-link aggregate ordering requires a supported ordered scalar field: {0:?}")]
     AggregateRequiresOrderedScalar(FieldPath),
-    #[error("aggregate ordering over a scoped filter link is not yet supported: {0:?}")]
-    ScopedAggregateOrderingPending(FieldPath),
+    #[error("scoped aggregate ordering requires one positive scope and a one-hop field: {0:?}")]
+    AmbiguousScopedAggregateOrdering(FieldPath),
     #[error("many-link aggregate ordering currently requires bounded offset pagination")]
     AggregateRequiresOffsetPagination,
 }
@@ -59,15 +61,7 @@ impl SchemaRegistry {
             .iter()
             .filter(|order| order.direction.aggregate().is_some())
         {
-            if let ([link, ..], Some(filter)) = (order.field.links(), &query.filter)
-                && filter.scopes_link(link)
-            {
-                return Err(
-                    AggregateOrderValidationError::ScopedAggregateOrderingPending(
-                        order.field.clone(),
-                    ),
-                );
-            }
+            matching_child_predicate(query.filter.as_ref(), &order.field)?;
             let resolved = self
                 .resolve_field(&query.schema, &order.field)
                 .map_err(|error| match error {
@@ -101,6 +95,49 @@ impl SchemaRegistry {
 
         Ok(())
     }
+}
+
+/// An aggregate inherits only one mandatory, positive scope on its own link.
+pub(crate) fn matching_child_predicate<'a>(
+    filter: Option<&'a FilterExpr>,
+    path: &FieldPath,
+) -> Result<Option<&'a FilterExpr>, AggregateOrderValidationError> {
+    let (Some(filter), [link, ..]) = (filter, path.links()) else {
+        return Ok(None);
+    };
+    let invalid = || AggregateOrderValidationError::AmbiguousScopedAggregateOrdering(path.clone());
+    let mut found = None;
+    collect_positive_scope(filter, link, &mut found).map_err(|()| invalid())?;
+    if found.is_some() && path.links().len() != 1 {
+        return Err(invalid());
+    }
+    Ok(found)
+}
+
+fn collect_positive_scope<'a>(
+    filter: &'a FilterExpr,
+    link: &LinkName,
+    found: &mut Option<&'a FilterExpr>,
+) -> Result<(), ()> {
+    match filter {
+        FilterExpr::And(children) => {
+            for child in children {
+                collect_positive_scope(child, link, found)?;
+            }
+        }
+        FilterExpr::AnyLinked {
+            link: scoped,
+            predicate,
+        } if scoped == link => {
+            if found.is_some() {
+                return Err(());
+            }
+            *found = Some(predicate);
+        }
+        FilterExpr::Or(_) | FilterExpr::Not(_) if filter.scopes_link(link) => return Err(()),
+        _ => {}
+    }
+    Ok(())
 }
 
 fn is_aggregate_ordered_type(value_type: IndexValueType) -> bool {

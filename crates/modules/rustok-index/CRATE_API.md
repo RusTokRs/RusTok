@@ -62,10 +62,15 @@ not match a Product with red/41 and blue/42 variants. Ordinary `And` still
 allows its independent linked comparisons to match different children.
 An empty link never satisfies `AnyLinked`; `Not(AnyLinked(...))` negates
 existence. Projection keeps returning all admitted children, not only matches.
-The initial contract supports ordinary queries, one-hop scopes, exact totals,
-and existing root-ordered pagination. Nested scopes, localized fold queries,
-and aggregate order over the scoped link are rejected. Changing the scoped
-predicate invalidates the query continuation fingerprint.
+The contract supports ordinary queries, one-hop scopes, exact totals, and
+existing root-ordered pagination. An explicit `MIN` or `MAX` order on that
+link uses only children matching its single mandatory positive scope (a root
+scope or a conjunct under `And`). The order still requires offset pagination.
+If the scope for that link appears under `Or` or `Not`, appears more than
+once, or the order traverses deeper than that link, aggregate ordering fails
+closed instead of selecting a scope implicitly. Nested scopes and localized
+fold queries remain unsupported. Changing the scoped predicate invalidates
+the query continuation fingerprint.
 
 ### Application
 
