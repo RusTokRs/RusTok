@@ -41,6 +41,18 @@ for a tenant sweep, or omit it again for an all-tenant sweep. `--dry-run` does
 not accept cursors. Without retaining the cursor, standalone
 invocations still start discovery from the beginning.
 
+## Cleanup expired preview tokens
+
+`blog cleanup-tokens` applies one deletion budget across all selected tenants
+(default 100, maximum 1000), splitting it into owner-bounded batches (currently
+500). Short batches end the current tenant's best-effort pass. On interruption
+the command exits with code 1 and retains the confirmed `deleted_count` from
+earlier batches plus an `interruption` description. A failed batch's outcome
+may be unknown; the count includes only acknowledged deletions. A repeat is
+safe because already deleted tokens no longer match. Dry-run counts all expired
+tokens without deletion; it is not a promise that a concurrent write pass will
+delete the same rows.
+
 ## Reconcile persisted comment counts
 
 Run a dry-run page for each tenant first:

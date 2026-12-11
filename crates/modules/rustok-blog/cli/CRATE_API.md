@@ -20,7 +20,7 @@
 
 ### Input DTOs/Commands
 - `blog publish-scheduled`: Command publishing due scheduled blog posts (accepts `--limit`, `--tenant-id`, `--dry-run`, `--cursor`); the limit bounds attempts across all selected tenants, not only successes. Persist the returned `next_cursor` across invocations, including incomplete outcomes; null ends the sweep. Cursors must match the original tenant scope and cannot be used with dry-run.
-- `blog cleanup-tokens`: Command removing expired preview tokens (accepts `--limit`, `--tenant-id`, `--dry-run`).
+- `blog cleanup-tokens`: Command removing expired preview tokens (accepts `--limit`, `--tenant-id`, `--dry-run`); a shared deletion budget (default 100, maximum 1000) is split into owner-bounded batches. On interruption, exit code 1 retains confirmed `deleted_count` and the `interruption` description.
 - `blog reconcile-comment-counts`: Bounded, cursor-based repair of persisted Blog public comment counts from the host-composed Comments owner port (requires `--tenant-id`; accepts `--after-post-id`, `--limit`, `--dry-run`; page size defaults to 100 and is capped at 100).
   The result includes each changed post ID, previous count, authoritative count and the next cursor.
 

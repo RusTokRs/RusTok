@@ -32,7 +32,7 @@ pub use post::{
 #[cfg(any(feature = "runtime", test))]
 pub(crate) use post::{MAX_SCHEDULED_PUBLISH_BATCH, status_to_storage};
 pub(crate) use post::{is_post_visible_for_channel, load_post_subject_snapshot};
-pub use preview_token::{PreviewToken, PreviewTokenService};
+pub use preview_token::{MAX_PREVIEW_TOKEN_CLEANUP_BATCH, PreviewToken, PreviewTokenService};
 pub(crate) use rbac::can_read_non_public_posts;
 pub use tag::{TagService, remove_post_tag_links_in_tx, replace_post_tag_links_in_tx};
 

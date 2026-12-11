@@ -71,6 +71,7 @@ result. SEO resolution and editorial reads use the same underlying service.
 - **Core Module Registration**: Exposes `BlogModule` implementing `RusToKModule` (slug `"blog"`, dependencies `["content", "taxonomy", "events", "channel"]`) and `MigrationSource`.
 - **Domain Services**:
   - `PostService`: Post lifecycle, draft preview tokens, scheduled publishing, search projection, and bulk post operations.
+  - `PreviewTokenService::cleanup_expired`: Tenant-scoped retention; `services::MAX_PREVIEW_TOKEN_CLEANUP_BATCH` is the canonical maximum per call for operational adapters.
   - `CategoryService`: Blog-owned Category membership, extension settings, and taxonomy-synchronized localized hierarchy.
   - `TagService`: Blog-owned tag attachment and usage projections over taxonomy terms.
   - `CommentService`: Neutral thread integration via `CommentsThreadPort` with optimistic validation and compensating deletion.

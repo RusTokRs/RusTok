@@ -29,7 +29,7 @@ const MAX_TTL_HOURS: i64 = 720;
 const MIN_TTL_HOURS: i64 = 1;
 /// Upper bound for one cleanup iteration, so retention housekeeping stays bounded
 /// on a large backlog.
-pub(crate) const MAX_PREVIEW_TOKEN_CLEANUP_BATCH: u32 = 500;
+pub const MAX_PREVIEW_TOKEN_CLEANUP_BATCH: u32 = 500;
 
 /// Upper bound of concurrently usable tokens per post.
 ///
