@@ -42,21 +42,20 @@ evolves in its owning crates.
   admission are authored, not executed. Product refresh and Social Graph
   Index now use the same Events receive/stop admission helper; it preserves
   idle and receive failure results and never cancels admitted owner work.
-  Social Graph raw-poison publication now delegates through its Events
-  `ContractConsumer`; the host retains the durable claim, publication receipt
-  and acknowledgement sequencing. Events also settles the three specialized
-  consumer cursor close results without losing an earlier terminal failure;
-  their ACK, retry and DLQ policy remains unchanged. Events admits cursor
-  opening against shutdown for all three consumers and owns the sealed
-  cursor factory for Forum Search and Product Index. Social Graph completes
-  owner-specific retention preparation before the host opens and attaches its
-  cursor. The three specialized consumers share Events-owned retry budget
-  validation, capped backoff and idle-poll bounds; owner-specific retryability
-  and terminal settlement remain in their existing paths. Forum Search and Product Index use an Events-owned
-  contract cursor with opaque ACK tokens and immutable exact-byte poison
-  publication descriptors. Social Graph now uses that Events facade and no
-  longer exposes broker-specific delivery types; host broker composition still
-  exposes raw Iggy types and remains the next boundary review.
+  Social Graph raw-poison publication now delegates to the Events-owned
+  `ContractConsumer`; the server worker retains the neutral receipt state,
+  while the domain processor retains semantic DLQ receipts and terminal
+  decisions. Events settles the three specialized cursor close results without
+  losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.
+  Events admits cursor opening against shutdown for all three consumers and
+  owns the sealed cursor factory. The server completes Social Graph owner
+  retention preparation, then keeps the opaque cursor handle in its worker;
+  the Social Graph processor contains no cursor, receive, shutdown or physical
+  send operation. It invokes Events-supplied ACK and poison callbacks only
+  after durable receipt checks. Forum Search, Product Index and Social Graph
+  all open through `EventRuntime`. The host event factory installs a private
+  `IggyConsumerRuntime` into that value; raw Iggy handles are no longer
+  published in `ServerRuntimeContext`.
   Notifications now receives its SQL event source through a shared port;
   Events owns the source entity, page selection, row locking and consumer
   acknowledgement adapter. The host still composes the historical SQL intake

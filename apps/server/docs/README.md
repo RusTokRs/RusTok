@@ -3339,15 +3339,17 @@ privileged SQL trigger is covered by this application authority guarantee.
 
 ## Iggy consumer cursor boundary
 
-The Social Graph Index worker prepares owner-specific retention registration and
-backfills before the host opens an Events `ContractConsumer`. Events retains
-opaque broker ACK authority and exact-byte poison descriptors; Social Graph
-retains projection and terminal receipts. This preserves the existing ACK,
-retry, and DLQ order.
+Forum Search, Product Index and Social Graph open persistent contract groups
+through `EventRuntime::open_contract_consumer`. The Events runtime privately
+owns the admitted Iggy connection, cursor implementation, exact ACK authority
+and physical poison publication. The host retains opaque `ContractConsumer`
+handles only for worker lifecycle; no raw `Arc<IggyTransport>` is published
+in `ServerRuntimeContext`.
 
-The host still resolves the shared `Arc<IggyTransport>` for Iggy worker
-composition. Removing raw Iggy transport types from the host and replacing
-that shared handle with an opaque runtime capability remains pending. This
-boundary work does not change public event envelopes, REST/API contracts,
-database schema, or migration history. Runtime verification is intentionally
-left to the repository owner.
+The Social Graph processor is cursor-free. It owns projection/idempotency,
+semantic DLQ receipts and terminal-outcome selection. It invokes Events-owned
+ACK or poison-publication callbacks only after verifying the durable owner
+result and any source-retention obligation. Raw decode failures keep their
+neutral exact-byte receipt-before-send-before-ACK order. No public event
+envelope, REST/API contract, database schema or migration history changes.
+Runtime tests are left to the repository owner as requested.

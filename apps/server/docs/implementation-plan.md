@@ -3711,3 +3711,26 @@ not receive a tenant module policy. The process-local BuildEventHub remains
 non-durable/non-distributed, and existing WebSocket connections retain the
 host-authority context captured at upgrade. Host-token rotation therefore
 requires reconnecting sockets.
+
+
+## EventRuntime-owned specialized consumers (2026-12-11)
+
+- `EventRuntime` now carries the opaque `IggyConsumerRuntime`, exposes
+  `open_contract_consumer`, and closes the admitted connector after workers
+  drain. The raw `Arc<IggyTransport>` is no longer published in
+  `ServerRuntimeContext`.
+- Forum Search and Product Index open their existing Events contract groups
+  through `EventRuntime`; their durable handlers and retry/ACK ordering are
+  unchanged.
+- Social Graph keeps its `ContractConsumer` in the server worker, not in the
+  domain processor. The processor owns projection, idempotency, durable DLQ
+  receipts and terminal selection; Events performs receive, physical poison
+  publication, ACK and cursor shutdown.
+- The decoded ACK path still verifies a durable Index or DLQ result and commits
+  any Outbox retention obligation before invoking the Events ACK capability.
+  Raw poison still requires a durable neutral receipt before physical send and
+  source acknowledgement.
+- Product Index redelivery evidence now opens its cursor through
+  `IggyConsumerRuntime`, matching the production Events capability.
+- No schema or migration change was needed. Tests are intentionally left for
+  the repository owner to run.

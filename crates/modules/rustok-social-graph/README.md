@@ -122,9 +122,11 @@ UI remain deferred until matching owner contracts are implemented.
   receipt still fails closed: the owner transaction rolls back and the broker cursor
   remains uncommitted. Operator reconciliation is required; absence alone is never
   treated as successful consumption.
-- The Social Graph owner no longer depends on Iggy transport/cursor types. The host
-  still resolves the shared `Arc<IggyTransport>` to compose Iggy workers; replacing
-  that raw host handle with an opaque Events runtime capability remains pending.
+- The Social Graph processor no longer retains `ContractConsumer`, a cursor,
+  or an Iggy connection. The server worker keeps the opaque Events handle opened
+  through `EventRuntime`; `ServerRuntimeContext` never publishes raw
+  `Arc<IggyTransport>`. Connector shutdown is performed through EventRuntime
+  after workers drain.
 
 ## Verification
 

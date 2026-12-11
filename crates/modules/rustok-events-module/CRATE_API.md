@@ -142,17 +142,22 @@ current server still uses that combined feature.
 
 ### Specialized contract consumer boundary
 
-Under `iggy-worker`, `open_contract_consumer` returns an Events-owned
-`ContractConsumer` for an admitted broker. It preserves the original cursor
-and private ACK authority in cloneable `ContractEventDelivery` values; no
-public constructor accepts raw metadata. The caller reads the canonical
-envelope, persists its owner result and explicitly acknowledges the
-delivery. Raw failures retain exact source coordinates and bytes for
-`ContractPoison` descriptors. Poison publication preserves the existing
-physical delivery UUID and performs one send only; receipt reservation,
-publication settlement and acknowledgement order remain caller-owned.
-Product Index does not choose a DLQ outcome. Social Graph still uses its
-owner-specific cursor and retention protocol.
+Under `iggy-worker`, `EventRuntime` carries an opaque `IggyConsumerRuntime`
+and exposes `EventRuntime::open_contract_consumer`. The runtime privately
+retains the admitted broker connection; the server context publishes the
+`EventRuntime`, never a raw `Arc<IggyTransport>`. Shutdown closes that
+connection through `EventRuntime::shutdown_iggy` after consumer workers drain.
+
+The returned Events-owned `ContractConsumer` retains the persistent cursor,
+exact ACK authority, receive path, physical poison publication and cursor
+shutdown. Server workers hold this opaque handle for task lifetime. Domain
+processors receive cloneable `ContractEventDelivery` or typed decode failures;
+they do not retain a cursor or invoke Iggy directly. Owners persist idempotent
+terminal results and receipts, then invoke the supplied Events ACK or poison
+publication capability. Social Graph checks its durable Index/DLQ receipt and
+Outbox retention obligation before invoking ACK; raw poison is acknowledged
+only after the neutral exact-byte receipt is durably published. Product Index
+keeps its existing durable mutation/acknowledger boundary.
 
 ### Optional publisher composition
 
