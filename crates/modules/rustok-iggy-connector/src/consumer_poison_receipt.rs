@@ -256,6 +256,22 @@ impl ConsumerPoisonReceiptStore {
         Self { db, claim_guard: None }
     }
 
+    /// Offline reconciliation only: reject concurrent SQL receipt writers
+    /// rather than waiting for them. This lock is not broker quiescence proof.
+    pub async fn lock_receipts_for_offline_reconciliation_on(
+        transaction: &DatabaseTransaction,
+    ) -> Result<(), ConsumerPoisonReceiptError> {
+        if transaction.get_database_backend() != DbBackend::Postgres {
+            return Err(ConsumerPoisonReceiptError::Storage(
+                "offline poison receipt reconciliation requires PostgreSQL".into(),
+            ));
+        }
+        transaction.execute_unprepared(
+            "LOCK TABLE iggy_consumer_poison_receipts IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+        ).await.map_err(storage_error)?;
+        Ok(())
+    }
+
     /// Read whether this group has physical history on the caller's transaction.
     pub async fn has_receipts_for_group_on(
         transaction: &DatabaseTransaction,

@@ -79,6 +79,10 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             .find(|migration| migration.name() == "m20261211_000051_bind_index_source_routes")
             .ok_or("missing Social Graph physical route migration")?;
         migration.up(&manager).await?;
+        let migration = SocialGraphModule::new().migrations().into_iter()
+            .find(|migration| migration.name() == "m20261211_000052_record_index_source_route_adoptions")
+            .ok_or("missing Social Graph legacy route adoption migration")?;
+        migration.up(&manager).await?;
         let tenant = Uuid::new_v4();
         owner_db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres, "INSERT INTO tenants (id) VALUES ($1)", vec![tenant.into()],
@@ -166,6 +170,31 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             Err(SocialGraphIndexDlqReceiptError::UnboundPhysicalHistory)));
         assert!(matches!(owner.bind_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &other_route).await,
             Err(SocialGraphIndexDlqReceiptError::UnboundPhysicalHistory)));
+        let evidence = "c".repeat(64);
+        let other_evidence = "d".repeat(64);
+        // A fresh binding cannot be relabelled as a historical adoption.
+        assert!(matches!(owner.adopt_legacy_physical_route(fresh_group, winner, "fixture", &evidence).await,
+            Err(SocialGraphIndexDlqReceiptError::RouteAdoptionConflict)));
+        // An active receipt write makes offline adoption fail immediately.
+        let blocking = projection_db.begin().await?;
+        blocking.execute_unprepared("LOCK TABLE social_graph_index_source_completions IN ROW EXCLUSIVE MODE").await?;
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), owner.adopt_legacy_physical_route(
+                SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &route, "fixture", &evidence,
+            )).await?,
+            Err(SocialGraphIndexDlqReceiptError::Storage(_))
+        ));
+        blocking.rollback().await?;
+        owner.adopt_legacy_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &route, "fixture", &evidence).await?;
+        owner.adopt_legacy_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &route, "fixture", &evidence).await?;
+        owner.bind_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &route).await?;
+        assert!(matches!(owner.adopt_legacy_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &route, "fixture", &other_evidence).await,
+            Err(SocialGraphIndexDlqReceiptError::RouteAdoptionConflict)));
+        assert!(matches!(owner.bind_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &other_route).await,
+            Err(SocialGraphIndexDlqReceiptError::RouteConflict)));
+        assert!(matches!(owner.adopt_legacy_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &other_route, "fixture", &evidence).await,
+            Err(SocialGraphIndexDlqReceiptError::RouteConflict)));
+        assert!(matches!(migration.down(&manager).await, Err(_)));
         Ok(())
     }.await;
     control.execute_unprepared(&format!(r#"DROP SCHEMA "{schema}" CASCADE"#)).await?;

@@ -144,10 +144,10 @@ UI remain deferred until matching owner contracts are implemented.
   receipt namespace to the verified Events route before retention preparation
   and cursor open. A different route or pre-existing unbound owner/neutral
   physical history blocks startup; no automatic adoption or route rewrite is
-  permitted. Existing installations with physical history need a reviewed
-  adoption/reconciliation workflow before enabling this worker on the new
-  version. Old workers must be stopped before the first binding. This is
-  group-wide startup admission, not per-row broker fencing.
+  permitted. Existing installations can use the offline source-route
+  adoption command described below only after independent history review.
+  Old workers must be stopped before the first binding. This is group-wide
+  startup admission, not per-row broker fencing.
   No automatic compaction is admitted until a durable source-incarnation-bound
   replay floor and coordinated maintenance protocol exist. Tenant cascade
   deletion is not a compaction mechanism. Runtime recovery evidence is pending.
@@ -203,3 +203,34 @@ rustok-cli social_graph receipt-cleanup --tenant-id <uuid> --retention-days 30 -
 ## Documentation
 
 - [CRATE_API.md](CRATE_API.md) — Public API contract, module registration, capability bindings, and domain invariants.
+
+## Offline legacy physical route adoption
+
+Keep all workers that can write Social Graph Index, owner DLQ or neutral
+poison decisions stopped across every host, and prevent broker topology,
+consumer-group, offset and restore changes. An operator must independently
+establish from retained historical deployment/broker evidence that **all**
+existing physical decisions for this group belong to one exact Events route
+fingerprint. A current fingerprint, matching coordinates or a drained group
+alone is not evidence of historical provenance. If evidence is incomplete or
+mixed, leave the worker stopped; this command cannot repair such history.
+
+Apply migrations and retain the reviewed evidence file in the operator's
+controlled records. Run from the repository root, with the writer database URL
+in `RUSTOK_SOCIAL_GRAPH_ROUTE_DATABASE_URL` (not on the command line):
+
+```sh
+cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- adopt <historical-route-fingerprint> <evidence-file> <operator-id> --attest-offline-history
+````
+
+The command hashes the nonempty evidence file, records the supplied operator
+identity and digest in the same transaction as the first route binding, and
+fails if SQL receipt writers hold conflicting locks. The confirmation is an
+operator attestation, not automated proof of broker history or host shutdown.
+The DB credential is the offline command's access authority; the operator ID
+is a supplied audit label, not independently authenticated. Identical adoption
+retries are idempotent; a different route/evidence, a fresh namespace, or an
+existing non-adopted binding is rejected. No receipt or broker offset is
+changed. Resume only after startup verifies the same observed route. Never
+use adoption to switch to another source; route transition and durable replay
+floor remain separate work.

@@ -44,5 +44,10 @@ rustok-iggy.workspace = true
 rustok-iggy-connector = { workspace = true, features = ["migrations"] }
 rustok-outbox.workspace = true
 
+[[bin]]
+name = "rustok-social-graph-source-route"
+path = "src/bin/source_route.rs"
+required-features = ["index-consumer"]
+
 [lints]
 workspace = true

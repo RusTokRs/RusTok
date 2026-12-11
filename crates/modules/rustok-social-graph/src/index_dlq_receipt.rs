@@ -145,6 +145,8 @@ pub enum SocialGraphIndexDlqReceiptError {
     UnboundPhysicalHistory,
     #[error("Social Graph Index physical receipt route differs from the durable binding")]
     RouteConflict,
+    #[error("Social Graph Index legacy route adoption is not applicable or conflicts with recorded evidence")]
+    RouteAdoptionConflict,
     #[error("stored Social Graph Index DLQ receipt state is invalid: {0}")]
     InvalidStoredState(String),
     #[error("Social Graph Index DLQ publish claim was lost")]
@@ -160,6 +162,7 @@ impl SocialGraphIndexDlqReceiptError {
             Self::IdentityConflict => "social_graph.index.dlq_receipt_identity_conflict",
             Self::UnboundPhysicalHistory => "social_graph.index.unbound_physical_history",
             Self::RouteConflict => "social_graph.index.physical_route_conflict",
+            Self::RouteAdoptionConflict => "social_graph.index.physical_route_adoption_conflict",
             Self::InvalidStoredState(_) => "social_graph.index.dlq_receipt_state_invalid",
             Self::ClaimLost => "social_graph.index.dlq_receipt_claim_lost",
             Self::Storage(_) => "social_graph.index.dlq_receipt_storage_failed",
@@ -190,12 +193,7 @@ impl SocialGraphIndexDlqReceiptStore {
         route: &str,
     ) -> Result<(), SocialGraphIndexDlqReceiptError> {
         validate_identity_part("consumer_group", group)?;
-        if route.len() != 64 || !route.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
-            return Err(SocialGraphIndexDlqReceiptError::InvalidIdentity {
-                field: "route_fingerprint",
-                reason: "must be a lowercase SHA-256 fingerprint",
-            });
-        }
+        validate_fingerprint("route_fingerprint", route)?;
         let backend = self.db.get_database_backend();
         ensure_supported_backend(backend)?;
         let prefix = placeholder_prefix(backend);
@@ -213,14 +211,7 @@ impl SocialGraphIndexDlqReceiptStore {
                 vec![group.to_owned().into(), route.to_owned().into()],
             )).await.map_err(storage_error)?.rows_affected();
             if inserted == 1 {
-                let owner_history = transaction.query_one_raw(Statement::from_sql_and_values(
-                    backend,
-                    format!("SELECT 1 FROM social_graph_index_dlq_receipts WHERE consumer_group = {prefix}1 UNION ALL SELECT 1 FROM social_graph_index_source_completions WHERE consumer_group = {prefix}1 LIMIT 1"),
-                    vec![group.to_owned().into()],
-                )).await.map_err(storage_error)?.is_some();
-                if owner_history || ConsumerPoisonReceiptStore::has_receipts_for_group_on(
-                    &transaction, group,
-                ).await.map_err(storage_error)? {
+                if Self::has_physical_history_on(&transaction, group).await? {
                     return Err(SocialGraphIndexDlqReceiptError::UnboundPhysicalHistory);
                 }
             }
@@ -235,6 +226,104 @@ impl SocialGraphIndexDlqReceiptStore {
             if stored != route {
                 return Err(SocialGraphIndexDlqReceiptError::RouteConflict);
             }
+            Ok(())
+        }.await;
+        match result {
+            Ok(()) => transaction.commit().await.map_err(storage_error),
+            Err(error) => {
+                transaction.rollback().await.map_err(storage_error)?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn has_physical_history_on(
+        transaction: &DatabaseTransaction,
+        group: &str,
+    ) -> Result<bool, SocialGraphIndexDlqReceiptError> {
+        let backend = transaction.get_database_backend();
+        ensure_supported_backend(backend)?;
+        let prefix = placeholder_prefix(backend);
+        let owner_history = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend,
+            format!("SELECT 1 FROM social_graph_index_dlq_receipts WHERE consumer_group = {prefix}1 UNION ALL SELECT 1 FROM social_graph_index_source_completions WHERE consumer_group = {prefix}1 LIMIT 1"),
+            vec![group.to_owned().into()],
+        )).await.map_err(storage_error)?.is_some();
+        Ok(owner_history || ConsumerPoisonReceiptStore::has_receipts_for_group_on(
+            transaction, group,
+        ).await.map_err(storage_error)?)
+    }
+
+    /// Offline operator attestation, not inferred broker proof. The operator
+    /// must stop every writer (including old binaries), prevent broker changes,
+    /// and review evidence that ALL legacy physical decisions belong to route.
+    /// Never call from runtime startup. A SQL lock cannot establish that external
+    /// precondition; it only excludes concurrent receipt mutations during commit.
+    /// The route and evidence are inserted atomically and cannot be replaced.
+    pub async fn adopt_legacy_physical_route(
+        &self,
+        group: &str,
+        route: &str,
+        operator: &str,
+        evidence_sha256: &str,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        validate_identity_part("consumer_group", group)?;
+        validate_identity_part("operator", operator)?;
+        validate_fingerprint("route_fingerprint", route)?;
+        validate_fingerprint("evidence_sha256", evidence_sha256)?;
+        let backend = self.db.get_database_backend();
+        if backend != DbBackend::Postgres {
+            return Err(SocialGraphIndexDlqReceiptError::Storage(
+                "offline route adoption requires PostgreSQL".into(),
+            ));
+        }
+        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let result = async {
+            transaction.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                .await.map_err(storage_error)?;
+            // Fail rather than wait behind a live SQL writer. No broker I/O
+            // or evidence-file reads inside the transaction.
+            transaction.execute_unprepared(
+                "LOCK TABLE social_graph_index_source_routes, social_graph_index_dlq_receipts, social_graph_index_source_completions IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+            ).await.map_err(storage_error)?;
+            ConsumerPoisonReceiptStore::lock_receipts_for_offline_reconciliation_on(&transaction)
+                .await.map_err(storage_error)?;
+            let binding = transaction.query_one_raw(Statement::from_sql_and_values(
+                backend,
+                "SELECT route_fingerprint FROM social_graph_index_source_routes WHERE consumer_group = $1",
+                vec![group.to_owned().into()],
+            )).await.map_err(storage_error)?;
+            if let Some(binding) = binding {
+                let stored: String = binding.try_get("", "route_fingerprint").map_err(storage_error)?;
+                if stored != route {
+                    return Err(SocialGraphIndexDlqReceiptError::RouteConflict);
+                }
+                // Only a retry of the identical adoption is idempotent.
+                let audit = transaction.query_one_raw(Statement::from_sql_and_values(
+                    backend,
+                    "SELECT operator_id, evidence_sha256 FROM social_graph_index_source_route_adoptions WHERE consumer_group = $1",
+                    vec![group.to_owned().into()],
+                )).await.map_err(storage_error)?.ok_or(SocialGraphIndexDlqReceiptError::RouteAdoptionConflict)?;
+                let stored_operator: String = audit.try_get("", "operator_id").map_err(storage_error)?;
+                let stored_evidence: String = audit.try_get("", "evidence_sha256").map_err(storage_error)?;
+                if stored_operator != operator || stored_evidence != evidence_sha256 {
+                    return Err(SocialGraphIndexDlqReceiptError::RouteAdoptionConflict);
+                }
+                return Ok(());
+            }
+            if !Self::has_physical_history_on(&transaction, group).await? {
+                return Err(SocialGraphIndexDlqReceiptError::RouteAdoptionConflict);
+            }
+            transaction.execute_raw(Statement::from_sql_and_values(
+                backend,
+                "INSERT INTO social_graph_index_source_routes (consumer_group, route_fingerprint) VALUES ($1, $2)",
+                vec![group.to_owned().into(), route.to_owned().into()],
+            )).await.map_err(storage_error)?;
+            transaction.execute_raw(Statement::from_sql_and_values(
+                backend,
+                "INSERT INTO social_graph_index_source_route_adoptions (consumer_group, operator_id, evidence_sha256) VALUES ($1, $2, $3)",
+                vec![group.to_owned().into(), operator.to_owned().into(), evidence_sha256.to_owned().into()],
+            )).await.map_err(storage_error)?;
             Ok(())
         }.await;
         match result {
@@ -939,6 +1028,16 @@ fn publishing_claim_expired(
 ) -> Result<bool, SocialGraphIndexDlqReceiptError> {
     row.try_get("", "publishing_claim_expired")
         .map_err(storage_error)
+}
+
+fn validate_fingerprint(field: &'static str, value: &str) -> Result<(), SocialGraphIndexDlqReceiptError> {
+    if value.len() != 64 || !value.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+        return Err(SocialGraphIndexDlqReceiptError::InvalidIdentity {
+            field,
+            reason: "must be a lowercase SHA-256 fingerprint",
+        });
+    }
+    Ok(())
 }
 
 fn validate_identity_part(
