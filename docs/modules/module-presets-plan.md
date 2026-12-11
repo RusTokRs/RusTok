@@ -331,12 +331,22 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   The removal matrix distinguishes retained migration-only owner crates from
   runtime and UI packages, and checks the whole dependent fixture. The shared
   Media picker remains a UI package dependency of Pages and Brand, not a
-  Media runtime or a mounted library route. Removing Profiles alone still
-  leaves its runtime reachable through Forum's author projections and mention
-  resolution. Forum member cards now use the host-selected Profiles reader
-  in GraphQL and the native storefront. Their absence path reads no Forum
-  statistics. This is build selection, not live membership admission. Media and Profiles still require lifecycle, staged
-  rollout and rollback evidence before live membership can be admitted.
+  Media runtime or a mounted library route. Forum now uses host-selected
+  Profiles ports for author projections, member cards and personal mentions.
+  Without a selected provider, author enrichment is absent and member cards
+  read no Forum statistics. Personal mentions fail closed; plain text and
+  moderator mentions do not require Profiles.
+  The strict Profiles-only removal matrix passes with Forum, Media, AI and
+  AI ↔ Media still selected. The server retains only the Profiles owner
+  migrations and the neutral contracts, not the Profiles runtime or
+  storefront package. At `ad0c1e637704d22ff2445482d88b7460cfa7876c`, a local
+  server executable built with the exact selector output from that snapshot,
+  including embedded Leptos SSR. Binary symbols confirmed the four retained
+  modules and Profiles migrations, with no Profiles runtime or storefront
+  symbols. The executable reached its CLI argument handler without starting
+  the host. This does not verify browser assets, a database-backed boot or
+  live membership admission. Media and Profiles still require lifecycle,
+  staged rollout and rollback evidence before live membership can be admitted.
 - AI ↔ Order uses the same automatic membership rule. It replaces the host's
   direct AI-to-checkout wiring with a factory for a read-only status reader.
   Shipped profiles default to enabling the connector with Order; the reader still
