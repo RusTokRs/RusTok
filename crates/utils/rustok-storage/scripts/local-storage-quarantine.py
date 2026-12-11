@@ -131,6 +131,29 @@ def require_current(parent, current, row):
         raise ValueError(f"candidate or parent drift: {row['path']!r}")
 
 
+def sync_directory_chain(fd):
+    """Persist the quarantine directory's entry before removing a source name."""
+    current = os.dup(fd)
+    try:
+        device = os.fstat(current).st_dev
+        while True:
+            info = os.fstat(current)
+            os.fsync(current)
+            parent = os.open("..", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=current)
+            try:
+                parent_info = os.fstat(parent)
+                if parent_info.st_dev != device or parent_info.st_ino == info.st_ino:
+                    return
+                os.close(current)
+                current = parent
+                parent = None
+            finally:
+                if parent is not None:
+                    os.close(parent)
+    finally:
+        os.close(current)
+
+
 def apply_plan(plan):
     items = validate_plan(plan)
     with roots(plan["storage_root"], plan["quarantine_root"]) as (source, target):
@@ -142,6 +165,9 @@ def apply_plan(plan):
         for row in items:
             with candidate(source, row["path"]) as (parent, _, info):
                 require_current(parent, info, row)
+        # Quarantine may have been mkdir'ed just before planning. Its
+        # ancestor entries must be durable before any source name is removed.
+        sync_directory_chain(target)
         moved = []
         for row in items:
             with candidate(source, row["path"]) as (parent, name, info):

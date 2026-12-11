@@ -56,6 +56,14 @@ class QuarantineTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.plan(path)
 
+    def test_quarantine_directory_sync_failure_prevents_any_move(self):
+        plan = self.plan("published.bin#1")
+        with patch.object(q.os, "fsync", side_effect=OSError("injected directory sync failure")):
+            with self.assertRaises(OSError):
+                q.apply_plan(plan)
+        self.assertEqual((self.root / "published.bin#1").read_bytes(), b"partial")
+        self.assertEqual(list(self.target.iterdir()), [])
+
     def test_failure_after_link_preserves_source_and_quarantine(self):
         plan = self.plan("published.bin#1")
         with patch.object(q.os, "unlink", side_effect=OSError("injected unlink failure")):

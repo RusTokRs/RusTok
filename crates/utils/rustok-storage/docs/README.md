@@ -47,10 +47,10 @@ jobs may list only their controlled namespace prefix.
   assets before reopening writes.
 - For Local storage, coordinate filesystem snapshots with database snapshots and
   choose `fsync=true` when the durability requirement outweighs throughput.
-  On Unix, provisioning a new Local root with `fsync=true` also syncs newly
-  created root directories and their first existing ancestor before runtime
-  admission. Existing roots must already be durably provisioned; investigate
-  a bootstrap sync failure before retrying against a partially created tree.
+  On Unix, every Local initialization with `fsync=true` syncs the canonical
+  root and same-device ancestor chain before runtime admission, including
+  retry after an interrupted provisioning sync. Mount placement and durable
+  mountpoint provisioning remain host responsibilities.
   The portable installer derives its Local base from
   `<instance-root>/storage`; this path may be anywhere supported by the host
   operating system and never enters an object key. New Unix storage directories are created with owner-only permissions; existing roots must not be group/world-writable and are not silently chmod-ed. A filesystem root, file, symlink or Windows reparse-point root is rejected.

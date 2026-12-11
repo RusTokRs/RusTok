@@ -167,7 +167,8 @@ python3 local-storage-quarantine.py apply --plan "$PRIVATE_DIR/plan.json" \
 
 The plan is read-only, limited to 1000 explicitly named single-link regular
 files and binds root/parent/file identity. Apply checks the exact plan bytes,
-preflights all entries, rechecks each before moving, syncs its contents, creates
+preflights all entries, syncs the quarantine directory and its same-device
+ancestor chain, rechecks each file before moving, syncs its contents, creates
 a non-overwriting quarantine hard link, syncs quarantine, then removes only
 the source name and syncs its parent. It does not permanently delete bytes or
 free allocation until a separately reviewed retention/purge step. There is
