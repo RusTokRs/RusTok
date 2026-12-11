@@ -201,9 +201,10 @@ async fn localized_m8_scope_uses_current_owner_links_in_a_query_only_runtime() -
     cleanup
 }
 
-async fn run_localized_m8_scenario(database: &TestDatabase) -> TestResult<()> {
-    const EXTRA_VARIANT_ID: Uuid = Uuid::from_u128(203);
-    const EXTRA_SKU: &str = "zz-unmatched-sku";
+const EXTRA_VARIANT_ID: Uuid = Uuid::from_u128(203);
+const EXTRA_SKU: &str = "zz-unmatched-sku";
+
+async fn seed_m8_variant_and_translation(database: &TestDatabase) -> TestResult<()> {
     let [attribute, axis, small, large] = [501, 502, 503, 504].map(Uuid::from_u128);
     let (first_value, extra_value) = (Uuid::from_u128(507), Uuid::from_u128(508));
     // Let the Product constraints derive both combination identities; inserting
@@ -244,7 +245,11 @@ async fn run_localized_m8_scenario(database: &TestDatabase) -> TestResult<()> {
             Uuid::from_u128(113)
         ))
         .await?;
+    Ok(())
+}
 
+async fn run_localized_m8_scenario(database: &TestDatabase) -> TestResult<()> {
+    seed_m8_variant_and_translation(database).await?;
     let runtime = build_runtime(database).await?;
     run_scheduler_until_idle(&runtime.scheduler, 40).await?;
     for product_id in [PRODUCT_A_ID, PRODUCT_B_ID] {
@@ -405,6 +410,262 @@ async fn run_localized_m8_scenario(database: &TestDatabase) -> TestResult<()> {
         );
     }
     Ok(())
+}
+
+#[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+mod m8_base_price {
+    use std::{collections::BTreeMap, sync::Arc, time::Duration};
+
+    use rust_decimal::Decimal;
+    use rustok_api::{PortActor, PortContext};
+    use rustok_core::events::{MemoryTransport, TransactionalEventBus};
+    use rustok_index::{
+        CursorCodec, FieldCardinality, IndexField, IndexLink, IndexLinkValue, IndexRecord,
+        IndexSchema, IndexValueType, LinkCardinality, LinkedEntityKey, LocaleMode,
+        PostgresIndexQueryPort, SchemaRegistry,
+    };
+    use rustok_pricing::{PricingService, STOREFRONT_CARD_PRICE_READ_CLAIM};
+
+    use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_base_prices_sort_only_matching_variants_in_a_frozen_index() -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn exercise(database: &TestDatabase) -> TestResult<()> {
+        seed_m8_variant_and_translation(database).await?;
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        // Both Products belong to the admitted alpha-channel candidate batch.
+        database.writer.execute_unprepared(&format!(r#"
+            UPDATE products SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["alpha"]}}}}'
+            WHERE tenant_id = '{TENANT_ID}' AND id = '{PRODUCT_B_ID}';
+            INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal, channel_id, channel_slug) VALUES
+                ('{}', '{VARIANT_A_ID}', 'USD', 2000, 20.00, NULL, NULL),
+                ('{}', '{VARIANT_A_ID}', 'USD', 2250, 22.50, '{CHANNEL_A_ID}', 'alpha'),
+                ('{}', '{VARIANT_A_ID}', 'USD', 2, 0.02, '{CHANNEL_B_ID}', 'beta'),
+                ('{}', '{VARIANT_A_ID}', 'EUR', 1, 0.01, NULL, NULL),
+                ('{}', '{VARIANT_B_ID}', 'USD', 1525, 15.25, NULL, NULL),
+                ('{}', '{EXTRA_VARIANT_ID}', 'USD', 100, 1.00, NULL, NULL);
+        "#, Uuid::from_u128(701), Uuid::from_u128(702), Uuid::from_u128(703),
+            Uuid::from_u128(704), Uuid::from_u128(705), Uuid::from_u128(706))).await?;
+        let service = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-pricing-proof"),
+            "en",
+            "m8-pricing-proof",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_channel("alpha")
+        .with_deadline(Duration::from_secs(10));
+        let prices = service
+            .read_storefront_variant_base_prices(
+                context,
+                vec![PRODUCT_A_ID, PRODUCT_B_ID],
+                "USD".to_owned(),
+            )
+            .await?;
+        assert_eq!(prices.len(), 3);
+        assert!(prices.iter().all(|row| {
+            row.price
+                .as_ref()
+                .is_some_and(|price| price.currency_code == "USD")
+        }));
+
+        // Disposable schema for one frozen channel/currency. Do not add these
+        // fields to Product's records or publish an unversioned live source.
+        let schema = |entity| -> TestResult<SchemaRef> {
+            Ok(SchemaRef {
+                module: ModuleName::new("m8-pricing-proof")?,
+                entity: EntityName::new(entity)?,
+                version: SchemaVersion::INITIAL,
+            })
+        };
+        let product_schema = schema("product")?;
+        let variant_schema = schema("variant")?;
+        let id = FieldName::new("id")?;
+        let amount = FieldName::new("amount")?;
+        let variants = LinkName::new("variants")?;
+        let field = |name, value_type, nullable| IndexField {
+            name,
+            value_type,
+            nullable,
+            cardinality: FieldCardinality::One,
+            selectable: true,
+            filterable: true,
+            sortable: true,
+        };
+        let schemas = [
+            IndexSchema {
+                reference: product_schema.clone(),
+                locale_mode: LocaleMode::None,
+                fields: vec![field(id.clone(), IndexValueType::Uuid, false)],
+                links: vec![IndexLink {
+                    name: variants.clone(),
+                    source_fields: vec![id.clone()],
+                    target_schema: variant_schema.clone(),
+                    target_fields: vec![id.clone()],
+                    cardinality: LinkCardinality::Many,
+                }],
+            },
+            IndexSchema {
+                reference: variant_schema.clone(),
+                locale_mode: LocaleMode::None,
+                fields: vec![
+                    field(id.clone(), IndexValueType::Uuid, false),
+                    field(amount.clone(), IndexValueType::Decimal, true),
+                ],
+                links: vec![],
+            },
+        ];
+        let mut registry = SchemaRegistry::new();
+        registry.register_batch(schemas.clone())?;
+        let registry = Arc::new(registry);
+        let registration = PostgresSchemaRegistrationStore::new(database.mutation.clone());
+        for schema in &schemas {
+            registration.register(TENANT_ID, schema).await?;
+        }
+        let mutation_store = PostgresMutationStore::new(database.mutation.clone());
+        let key = |schema: &SchemaRef, entity_id| EntityKey {
+            schema: schema.clone(),
+            tenant_id: TENANT_ID,
+            entity_id,
+            locale: None,
+        };
+        let rows = prices
+            .iter()
+            .map(|row| IndexRecord {
+                key: key(&variant_schema, row.variant_id),
+                source_version: 1,
+                fields: BTreeMap::from([
+                    (id.clone(), IndexValue::Uuid(row.variant_id)),
+                    (
+                        amount.clone(),
+                        row.price
+                            .as_ref()
+                            .map_or(IndexValue::Null, |price| IndexValue::Decimal(price.amount)),
+                    ),
+                ]),
+                links: vec![],
+            })
+            .chain([PRODUCT_A_ID, PRODUCT_B_ID].into_iter().map(|product_id| {
+                IndexRecord {
+                    key: key(&product_schema, product_id),
+                    source_version: 1,
+                    fields: BTreeMap::from([(id.clone(), IndexValue::Uuid(product_id))]),
+                    links: vec![IndexLinkValue {
+                        name: variants.clone(),
+                        targets: prices
+                            .iter()
+                            .filter(|row| row.product_id == product_id)
+                            .map(|row| LinkedEntityKey {
+                                schema: variant_schema.clone(),
+                                entity_id: row.variant_id,
+                                locale: None,
+                            })
+                            .collect(),
+                    }],
+                }
+            }));
+        for record in rows {
+            mutation_store
+                .apply(
+                    &registry,
+                    &MutationDelivery::from_event(
+                        "m8-frozen-pricing-proof",
+                        IndexMutation::Upsert {
+                            event_id: Uuid::new_v4(),
+                            record,
+                        },
+                    )?,
+                )
+                .await?;
+        }
+
+        let port = PostgresIndexQueryPort::new(database.query.clone(), Arc::clone(&registry));
+        let linked_id = FieldPath::linked([variants.clone()], id.clone());
+        let linked_amount = FieldPath::linked([variants.clone()], amount);
+        let mut query = IndexQuery {
+            scope: IndexQueryScope {
+                tenant_id: TENANT_ID,
+                locale: None,
+            },
+            schema: product_schema,
+            fields: vec![FieldPath::new(id), linked_id.clone(), linked_amount.clone()],
+            filter: Some(FilterExpr::AnyLinked {
+                link: variants,
+                predicate: Box::new(FilterExpr::In(
+                    linked_id,
+                    vec![
+                        IndexValue::Uuid(VARIANT_A_ID),
+                        IndexValue::Uuid(VARIANT_B_ID),
+                    ],
+                )),
+            }),
+            order_by: vec![OrderExpr {
+                field: linked_amount.clone(),
+                direction: OrderDirection::MinAsc,
+            }],
+            pagination: Pagination::Cursor {
+                first: 1,
+                after: None,
+            },
+            include_exact_count: true,
+        };
+        let mut unscoped = query.clone();
+        unscoped.filter = None;
+        assert_ids_ordered(port.execute_query(unscoped).await?, &[PRODUCT_A_ID], 2);
+        let first = port.execute_query(query.clone()).await?;
+        let token = first
+            .next_cursor
+            .clone()
+            .ok_or("expected the second priced Product")?;
+        assert_ids_ordered(first, &[PRODUCT_B_ID], 2);
+        assert_eq!(
+            CursorCodec::decode_scoped_for_query(&token, &query, &registry)?.order_values,
+            [IndexValue::Decimal(Decimal::new(1525, 2))]
+        );
+        query.pagination = Pagination::Cursor {
+            first: 1,
+            after: Some(token),
+        };
+        let second = port.execute_query(query).await?;
+        assert!(!second.has_more);
+        assert_ids_ordered(second.clone(), &[PRODUCT_A_ID], 2);
+        let projection = &second.items[0].nested_relations[0];
+        let amounts = projection
+            .items
+            .iter()
+            .flat_map(|row| &row.fields)
+            .filter(|field| field.path == linked_amount)
+            .filter_map(|field| match field.value {
+                IndexValue::Decimal(value) => Some(value),
+                _ => None,
+            })
+            .collect::<BTreeSet<_>>();
+        assert_eq!(
+            amounts,
+            BTreeSet::from([Decimal::new(2250, 2), Decimal::ONE])
+        );
+        Ok(())
+    }
 }
 
 async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
@@ -1199,7 +1460,8 @@ async fn create_migration_prerequisites(db: &DatabaseConnection) -> TestResult<(
     db.execute_unprepared(
         r#"
 CREATE TABLE tenants (
-    id UUID PRIMARY KEY
+    id UUID PRIMARY KEY,
+    default_locale VARCHAR(32) NOT NULL DEFAULT 'en'
 );
 CREATE TABLE oauth_apps (
     id UUID PRIMARY KEY

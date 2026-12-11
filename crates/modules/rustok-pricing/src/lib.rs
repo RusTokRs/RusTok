@@ -52,3 +52,6 @@ pub use services::{
     StorefrontPricingProductTranslation, StorefrontPricingVariant, StorefrontVariantBasePriceItem,
     UpdatePriceListOwnerInput, catalog_base_scope, legacy_amount_units,
 };
+
+// Shared signal for embedded storefront base-price callers.
+pub use rustok_pricing_ports::STOREFRONT_CARD_PRICE_READ_CLAIM;

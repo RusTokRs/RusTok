@@ -280,3 +280,17 @@ query-only runtime excludes the Product from its cursor and exact total.
 Refreshing only SalesChannel leaves it excluded; refreshing the Variant allows
 it back with current linked values. This is non-serving Index evidence using
 SKU order, not an effective price projection or a Storefront cutover.
+
+### M8 frozen base price comparison
+
+With `mod-pricing,mod-region`, the PostgreSQL harness also calls Pricing for
+one admitted Channel and currency and loads the result into a disposable Index
+schema. A channel override wins over that SKU's default; a cheaper wrong-channel
+row and a different currency do not enter the frozen snapshot. Product A has a
+cheap unmatched Variant: it ranks first without a Variant scope, but second
+with the scope, after Product B's exact USD 15.25 cursor. Both Variant prices
+remain visible in the result projection.
+
+The fixture copies one immutable view and uses the normal Index mutation and
+query ports. It does not assign Price freshness to Product revisions, publish
+a live Price source, or establish cutover, cross-snapshot or expiry semantics.

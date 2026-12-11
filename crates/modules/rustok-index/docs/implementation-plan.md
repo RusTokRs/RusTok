@@ -540,9 +540,11 @@ needed for Direct.
       Keep final quoting, reservations and payment with the corresponding owners.
       Pricing now exposes a bounded embedded read for one channel and one
       explicit currency, returning each owner-verified Variant's storefront base
-      price or its absence before Product-level reduction. This is the first
-      price input; it does not persist prices in Index or admit contextual
-      price-list, regional, quantity or time-window rules.
+      price or its absence before Product-level reduction. The
+      [frozen-price PostgreSQL harness](m7-product-materialized-query-freshness.md#m8-frozen-base-price-comparison)
+      verifies ordering and continuation with these actual Pricing amounts.
+      Its isolated schema is not a production Price projection and does not
+      admit contextual price-list, regional, quantity or time-window rules.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.
       Distribution binds owner-published projections and parameter values. Prove a
