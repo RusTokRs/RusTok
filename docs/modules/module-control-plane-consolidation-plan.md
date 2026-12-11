@@ -2613,7 +2613,9 @@ identity.
   permits a cross-host bearer-token lookup only without forwarding Basic
   credentials. It owns digest/tag manifest reads, streaming blob reads,
   monolithic blob uploads, and manifest writes; unsupported workflows fail
-  closed.
+  closed. Dynamic module publication, like trusted build publication, reads
+  the manifest back by the digest of the exact uploaded manifest bytes before
+  handing off to signing. Its upload tag does not select the signed artifact.
   OCI identities remain host/repository/digest values rather than URLs, and the
   publisher receives credentials only after the worker has obtained a
   repository-bound lease. `oci-distribution` remains only for OCI data-model

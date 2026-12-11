@@ -429,7 +429,8 @@ impl OciArtifactPublisher for OciDistributionArtifactPublisher {
                 digest: &bundle.descriptor.artifact_digest,
                 bytes: &bundle.payload,
             }];
-            self.client
+            let digest = self
+                .client
                 .push_artifact(
                     &primary_write_reference,
                     &self.auth,
@@ -443,10 +444,7 @@ impl OciArtifactPublisher for OciDistributionArtifactPublisher {
                 )
                 .await
                 .map_err(|error| OciArtifactPublicationError::Registry(error.to_string()))?;
-            let artifact = self
-                .resolve_published_reference(&target, &primary_write_reference)
-                .await?;
-            Ok(artifact)
+            self.verify_published_reference(&target, digest).await
         };
         tokio::time::timeout(OCI_REGISTRY_PUBLICATION_TIMEOUT, publication)
             .await
@@ -523,7 +521,7 @@ impl OciDistributionArtifactPublisher {
             )
             .await
             .map_err(|error| OciArtifactPublicationError::Registry(error.to_string()))?;
-        self.verify_published_build_reference(target, digest).await
+        self.verify_published_reference(target, digest).await
     }
 
     /// Publishes one generic evidence referrer for an exact digest-pinned
@@ -602,10 +600,10 @@ impl OciDistributionArtifactPublisher {
             .push_manifest(&write_reference, &self.auth, body, OCI_IMAGE_MEDIA_TYPE)
             .await
             .map_err(|error| OciArtifactPublicationError::Registry(error.to_string()))?;
-        self.verify_published_build_reference(target, digest).await
+        self.verify_published_reference(target, digest).await
     }
 
-    async fn verify_published_build_reference(
+    async fn verify_published_reference(
         &self,
         target: &OciArtifactPublicationTarget,
         digest: String,

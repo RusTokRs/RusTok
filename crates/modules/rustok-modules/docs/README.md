@@ -1071,8 +1071,11 @@ SLSA v1 and CycloneDX signed attestations, then resolves Cosign's compatible
 OCI signature manifest to a digest-pinned publication receipt. The standard
 Cosign tag is used only while resolving the signature manifest and never
 becomes installation identity.
-The component/payload digest and the registry-returned OCI manifest digest are
-separate immutable identities and are never compared for equality. Platform
+After upload, the publisher reads the manifest back by the SHA-256 of the
+exact bytes it submitted and verifies that identity before returning it to
+Cosign. The upload tag is not used for readback. The component/payload digest
+and this OCI manifest digest are separate immutable identities and are never
+compared for equality. Platform
 build staging rehashes and matches the submitted payload against the completed
 build component while preserving the receipt manifest digest for signature,
 admission, and final-publication joins.
