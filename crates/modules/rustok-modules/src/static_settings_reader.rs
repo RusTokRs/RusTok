@@ -159,6 +159,35 @@ impl StaticModuleSettingsTransactionReader for DatabaseStaticModuleSettingsReade
                 "Static module settings are temporarily unavailable",
             )
         })?;
+        let postgres_lock_row = match backend {
+            SupportedBackend::Sqlite => false,
+            SupportedBackend::Postgres => {
+                use rustok_core::module::PostgresModuleSettingsRead;
+                match rustok_core::module::admit_postgres_module_settings_read(txn, module_slug)
+                    .await
+                    .map_err(|_| {
+                        PortError::unavailable(
+                            "modules.static_settings_unavailable",
+                            "Static module settings are temporarily unavailable",
+                        )
+                    })? {
+                    PostgresModuleSettingsRead::ReadOnly => false,
+                    PostgresModuleSettingsRead::Locked => true,
+                    PostgresModuleSettingsRead::Busy => {
+                        return Err(PortError::unavailable(
+                            "modules.static_settings_busy",
+                            "Static module settings are changing; retry the operation",
+                        ));
+                    }
+                    PostgresModuleSettingsRead::UnsupportedIsolation => {
+                        return Err(PortError::invariant_violation(
+                            "modules.static_settings_isolation",
+                            "Static settings write admission requires PostgreSQL READ COMMITTED",
+                        ));
+                    }
+                }
+            }
+        };
         let tenant_keys = crate::backend::sqlite_uuid_keys("?1", "?3");
         let query = match backend {
             SupportedBackend::Sqlite => {
@@ -175,9 +204,12 @@ impl StaticModuleSettingsTransactionReader for DatabaseStaticModuleSettingsReade
                  ON t.tenant_id COLLATE NOCASE IN ({tenant_keys}) AND t.module_slug = ?2 LIMIT 2"
                 )
             }
-            SupportedBackend::Postgres => "SELECT enabled, settings::text AS settings_json \
-                 FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 LIMIT 2 FOR SHARE"
-                .to_string(),
+            SupportedBackend::Postgres => {
+                let lock = if postgres_lock_row { " FOR SHARE" } else { "" };
+                format!(
+                    "SELECT enabled, settings::text AS settings_json                  FROM tenant_modules WHERE tenant_id = $1 AND module_slug = $2 LIMIT 2{lock}"
+                )
+            }
         };
 
         let mut values = vec![backend.uuid_value(tenant_id), module_slug.into()];
@@ -277,6 +309,95 @@ mod tests {
         .await
         .expect("tenant fixture trigger");
         db
+    }
+
+    #[tokio::test]
+    #[ignore = "requires disposable PostgreSQL via RUSTOK_MODULES_TEST_DATABASE_URL"]
+    async fn postgres_settings_gate_distinguishes_mutations_and_read_only_snapshots() {
+        use sea_orm::{AccessMode, ConnectOptions, DbBackend, IsolationLevel, TransactionTrait};
+
+        let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").expect("PostgreSQL test URL");
+        let mut options = ConnectOptions::new(url.clone());
+        options.max_connections(1);
+        let db = Database::connect(options).await.unwrap();
+        let other = Database::connect(url).await.unwrap();
+        db.execute_unprepared(
+            "CREATE TEMP TABLE tenant_modules (
+                tenant_id UUID NOT NULL, module_slug TEXT NOT NULL,
+                enabled BOOLEAN, settings JSONB NOT NULL,
+                PRIMARY KEY (tenant_id, module_slug)
+            )",
+        )
+        .await
+        .unwrap();
+
+        let tenant = Uuid::new_v4();
+        let slug = format!("forum-test-{}", Uuid::new_v4().simple());
+        let reader = DatabaseStaticModuleSettingsReader::new(db.clone());
+        let owner_write = other.begin().await.unwrap();
+        rustok_core::module::lock_postgres_module_slug_for_write(&owner_write, &slug)
+            .await
+            .unwrap();
+
+        let write = db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await
+            .unwrap();
+        let error = reader
+            .settings_in_tx(&write, tenant, &slug)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "modules.static_settings_busy");
+        assert!(error.retryable);
+        write.rollback().await.unwrap();
+
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            r#"INSERT INTO tenant_modules (tenant_id, module_slug, settings)
+               VALUES ($1, $2, '{"allow_anonymous_reading":false}'::jsonb)"#,
+            [tenant.into(), slug.as_str().into()],
+        ))
+        .await
+        .unwrap();
+        let quote_snapshot = db
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await
+            .unwrap();
+        let settings = reader
+            .settings_in_tx(&quote_snapshot, tenant, &slug)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(settings.settings["allow_anonymous_reading"], false);
+        quote_snapshot.commit().await.unwrap();
+
+        let stale_write = db
+            .begin_with_config(Some(IsolationLevel::RepeatableRead), None)
+            .await
+            .unwrap();
+        let error = reader
+            .settings_in_tx(&stale_write, tenant, &slug)
+            .await
+            .unwrap_err();
+        assert_eq!(error.code, "modules.static_settings_isolation");
+        stale_write.rollback().await.unwrap();
+        owner_write.commit().await.unwrap();
+
+        let retry = db
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await
+            .unwrap();
+        assert!(
+            reader
+                .settings_in_tx(&retry, tenant, &slug)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        retry.commit().await.unwrap();
     }
 
     #[tokio::test]

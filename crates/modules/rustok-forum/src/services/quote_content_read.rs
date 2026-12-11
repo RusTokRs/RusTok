@@ -176,19 +176,14 @@ impl ForumQuoteContentReadService {
 
         // All persisted admission inputs and the immutable mapping are read in
         // one snapshot. Remote audience facts are not a distributed snapshot.
-        // The Modules transactional settings port uses FOR SHARE on Postgres,
-        // which cannot run in a READ ONLY transaction. Only anonymous reads
-        // need that locking policy read; no Forum writes are performed.
+        // An anonymous quote reads the tenant policy in the same read-only
+        // snapshot as its target and audience information.
         let txn = match self.db.get_database_backend() {
             DatabaseBackend::Postgres => {
                 self.db
                     .begin_with_config(
                         Some(IsolationLevel::RepeatableRead),
-                        Some(if viewer.is_authenticated() {
-                            AccessMode::ReadOnly
-                        } else {
-                            AccessMode::ReadWrite
-                        }),
+                        Some(AccessMode::ReadOnly),
                     )
                     .await?
             }

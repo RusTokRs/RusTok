@@ -306,3 +306,13 @@ asset against deletion.
 - [forum-24f-topic-slug-rename-graphql-transport.md](./forum-24f-topic-slug-rename-graphql-transport.md) — source-ready owner note; runtime execution and admission remain maintainer-owned.
 
 Storefront topic and category route transports bind the trusted tenant, actor and channel pair before any route lookup, including anonymous and `GONE` decisions. The same envelope validator backs quote reads. A disabled routed channel returns absence in both GraphQL and native route reads; transport or context errors are not converted into successful decisions. Source regressions are authored, not executed.
+
+
+### Concurrent tenant settings edits
+
+PostgreSQL Forum mutations that consume module settings use READ COMMITTED.
+The Modules owner takes its shared slug gate before the settings query even
+when no tenant override exists. A concurrent settings mutation yields
+`modules.static_settings_busy` rather than admitting a write on defaults.
+Read-only localized quotes use their existing snapshot without row locking.
+SQLite transaction behavior is unchanged.

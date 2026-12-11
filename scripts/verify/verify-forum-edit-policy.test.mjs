@@ -63,7 +63,7 @@ for (const [before, after] of [
 
 const source = readFileSync(new URL("../../crates/modules/rustok-forum/src/services/topic.rs", import.meta.url), "utf8");
 const start = source.indexOf("    pub(crate) async fn update_with_inline_relations(");
-const txStart = source.indexOf("        let txn = self.db.begin().await?;", start);
+const txStart = source.indexOf("        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;", start);
 const mutateTx = (before, after) => {
   const transaction = source.slice(txStart);
   assert.ok(transaction.includes(before), `fixture must mutate ${before}`);

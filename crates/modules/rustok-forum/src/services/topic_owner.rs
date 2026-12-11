@@ -197,7 +197,7 @@ impl TopicService {
         if topic_id.is_nil() {
             return Err(ForumError::Validation("topic_id must not be nil".into()));
         }
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         lock_category_tree_in_tx(&txn, tenant_id).await?;
         let existing =
             topic::TopicService::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;
@@ -267,7 +267,7 @@ impl TopicService {
             settings.allow_user_content_deletion,
         )?;
 
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         lock_topic_delete_tenant_in_tx(&txn, tenant_id).await?;
         lock_category_tree_in_tx(&txn, tenant_id).await?;
         ForumTopicRouteTombstoneVisibilityService::lock_category_scope_in_tx(&txn, tenant_id)

@@ -295,7 +295,7 @@ use sea_orm::{
     ActiveValue::Set,
     ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait, Order, PaginatorTrait, QueryFilter, QueryOrder, Select,
-    Statement, TransactionTrait,
+    Statement,
     sea_query::{Expr, NullOrdering, Query, SelectStatement},
 };
 use serde_json::Value;
@@ -1787,7 +1787,7 @@ impl TopicService {
             )
             .await?;
 
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         lock_category_tree_in_tx(&txn, tenant_id).await?;
         create_audience
             .require_in_tx(&txn, tenant_id, input.category_id, &security, context)
@@ -2080,7 +2080,7 @@ impl TopicService {
                 (None, None)
             };
 
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         lock_category_tree_in_tx(&txn, tenant_id).await?;
         let locked_topic = Self::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;
         enforce_topic_engagement(

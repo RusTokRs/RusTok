@@ -200,7 +200,7 @@ requireOrder(
   topicCreate,
   [
     ".prepare(",
-    "let txn = self.db.begin().await?;",
+    "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
     "forum_topic_translation::ActiveModel",
     ".persist_in_tx(&txn, prepared_relations)",
     "DomainEvent::ForumTopicCreated",
@@ -219,7 +219,7 @@ requireOrder(
   [
     "prepare_topic_relation_body_for_update",
     ".prepare(",
-    "let txn = self.db.begin().await?;",
+    "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
     "self.upsert_translation_in_tx(",
     ".persist_in_tx(&txn, prepared_relations)",
     "txn.commit().await?;",
@@ -236,7 +236,7 @@ requireOrder(
   replyCreate,
   [
     ".prepare(",
-    "let txn = self.db.begin().await?;",
+    "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
     "forum_reply_body::ActiveModel",
     ".persist_in_tx(&txn, prepared_relations)",
     "publish_topic_replied_in_tx(",
@@ -250,7 +250,7 @@ requireOrder(
   replyUpdate,
   [
     ".prepare(",
-    "let txn = self.db.begin().await?;",
+    "let txn = super::engagement_mode::begin_settings_write(&self.db).await?;",
     "self.upsert_body_in_tx(",
     ".persist_in_tx(&txn, prepared_relations)",
     "txn.commit().await?;",

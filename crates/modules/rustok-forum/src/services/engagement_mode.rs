@@ -5,7 +5,9 @@ use rustok_api::{
     PortError, PortErrorKind, SharedStaticModuleSettingsReader,
     SharedStaticModuleSettingsTransactionReader, StaticModuleSettingsSnapshot,
 };
-use sea_orm::DatabaseTransaction;
+use sea_orm::{
+    DatabaseConnection, DatabaseTransaction, DbBackend, IsolationLevel, TransactionTrait,
+};
 
 use crate::error::{ForumError, ForumResult};
 
@@ -13,6 +15,19 @@ pub const FORUM_MODULE_SLUG: &str = "forum";
 pub const FORUM_REACTIONS_MODULE_SLUG: &str = "reactions";
 #[cfg(test)]
 pub const FORUM_USE_REACTIONS_SETTING: &str = "use_reactions";
+
+/// Settings-gated Forum writes must see the latest committed configuration
+/// after acquiring the Modules gate, even if the deployment default is stronger.
+pub(super) async fn begin_settings_write(
+    db: &DatabaseConnection,
+) -> ForumResult<DatabaseTransaction> {
+    Ok(if db.get_database_backend() == DbBackend::Postgres {
+        db.begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await?
+    } else {
+        db.begin().await?
+    })
+}
 
 pub type ForumSettings = crate::dto::ForumModuleSettings;
 

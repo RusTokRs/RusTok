@@ -749,7 +749,7 @@ impl ReplyService {
             settings.allow_user_content_deletion,
         )?;
 
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         let (topic, reply) = Self::lock_reply_removal_in_tx(&txn, tenant_id, reply_id).await?;
         enforce_owned_scope(
             &security,
@@ -1520,7 +1520,7 @@ impl ReplyService {
             )
             .await?;
 
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         lock_category_tree_in_tx(&txn, tenant_id).await?;
         lock_topic_reply_create_audience_in_tx(&txn, tenant_id, topic_id).await?;
         let topic = TopicService::find_topic_for_update_in_tx(&txn, tenant_id, topic_id).await?;

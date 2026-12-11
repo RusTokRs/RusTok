@@ -53,6 +53,48 @@ pub async fn try_lock_postgres_module_slug_for_read(
     result.try_get("", "acquired")
 }
 
+/// Admission result for an existing caller-owned PostgreSQL transaction.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PostgresModuleSettingsRead {
+    ReadOnly,
+    Locked,
+    Busy,
+    UnsupportedIsolation,
+}
+
+/// Distinguish read-only projections from write admission in one round trip.
+/// A read/write caller must read settings in a subsequent statement so it
+/// sees the commit preceding the acquired gate, even for a missing override.
+pub async fn admit_postgres_module_settings_read(
+    transaction: &DatabaseTransaction,
+    module_slug: &str,
+) -> Result<PostgresModuleSettingsRead, DbErr> {
+    let row = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT CASE
+                    WHEN current_setting('transaction_read_only') = 'on' THEN 'read_only'
+                    WHEN current_setting('transaction_isolation') NOT IN ('read committed', 'read uncommitted') THEN 'unsupported_isolation'
+                    WHEN pg_try_advisory_xact_lock_shared({POSTGRES_MODULE_SLUG_KEY}) THEN 'locked'
+                    ELSE 'busy' END AS admission"
+            ),
+            [module_slug.into()],
+        ))
+        .await?
+        .ok_or_else(|| DbErr::Custom("module settings gate returned no result".into()))?;
+    let admission: String = row.try_get("", "admission")?;
+    match admission.as_str() {
+        "read_only" => Ok(PostgresModuleSettingsRead::ReadOnly),
+        "locked" => Ok(PostgresModuleSettingsRead::Locked),
+        "busy" => Ok(PostgresModuleSettingsRead::Busy),
+        "unsupported_isolation" => Ok(PostgresModuleSettingsRead::UnsupportedIsolation),
+        _ => Err(DbErr::Custom(
+            "module settings gate returned an unknown outcome".into(),
+        )),
+    }
+}
+
 pub struct ModuleContext<'a> {
     pub db: &'a DatabaseConnection,
     pub tenant_id: uuid::Uuid,

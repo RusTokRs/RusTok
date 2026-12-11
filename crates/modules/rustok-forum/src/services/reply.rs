@@ -4,7 +4,6 @@ use chrono::Utc;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DatabaseBackend,
     DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
-    TransactionTrait,
 };
 use tracing::instrument;
 use uuid::Uuid;
@@ -817,7 +816,7 @@ impl ReplyService {
             );
 
         let initial_topic_id = existing.topic_id;
-        let txn = self.db.begin().await?;
+        let txn = super::engagement_mode::begin_settings_write(&self.db).await?;
         super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
         let locked_topic = super::topic_facade::TopicService::find_topic_for_update_in_tx(
             &txn,
