@@ -110,6 +110,13 @@ pub struct SocialGraphIndexDlqReceipt {
     pub projection_attempt_count: u32,
 }
 
+/// Receipt recovered from physical coordinates when the envelope cannot decode.
+pub(crate) struct PhysicalOwnerDlqReceipt {
+    pub identity: SocialGraphIndexDlqIdentity,
+    pub receipt: SocialGraphIndexDlqReceipt,
+    pub publishing_expired: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SocialGraphIndexDlqPublishClaim {
     Claimed,
@@ -180,6 +187,54 @@ impl SocialGraphIndexDlqReceiptStore {
             .map_err(storage_error)?;
         row.map(|row| decode_and_validate_receipt(&row, identity, backend))
             .transpose()
+    }
+
+    /// Read the existing owner decision by physical source, without deriving a
+    /// tenant or event UUID from undecodable bytes. Multiple rows or conflicting
+    /// bytes at the same coordinates are not safe recovery authority.
+    pub(crate) async fn find_by_physical_source(
+        &self,
+        consumer_group: &str,
+        stream: &str,
+        topic: &str,
+        partition: u32,
+        offset: u64,
+        payload: &[u8],
+    ) -> Result<Option<PhysicalOwnerDlqReceipt>, SocialGraphIndexDlqReceiptError> {
+        let backend = self.db.get_database_backend();
+        ensure_supported_backend(backend)?;
+        let rows = self.db.query_all_raw(Statement::from_sql_and_values(
+            backend,
+            select_physical_receipt_sql(backend),
+            vec![
+                consumer_group.to_owned().into(),
+                stream.to_owned().into(),
+                topic.to_owned().into(),
+                i64::from(partition).into(),
+                source_offset_value(offset)?,
+            ],
+        )).await.map_err(storage_error)?;
+        if rows.len() > 1 {
+            return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
+        }
+        let Some(row) = rows.first() else {
+            return Ok(None);
+        };
+        let stored_payload: Vec<u8> = row.try_get("", "payload").map_err(storage_error)?;
+        if stored_payload.as_slice() != payload {
+            return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
+        }
+        let identity = SocialGraphIndexDlqIdentity::new(
+            stored_uuid(row, "tenant_id", backend)?,
+            stored_uuid(row, "event_id", backend)?,
+            consumer_group, stream, topic, partition, offset, stored_payload,
+        )?;
+        let receipt = decode_and_validate_receipt(row, &identity, backend)?;
+        Ok(Some(PhysicalOwnerDlqReceipt {
+            identity,
+            receipt,
+            publishing_expired: publishing_claim_expired(row)?,
+        }))
     }
 
     /// Returns terminal owner receipt identities in stable, bounded keyset pages.
@@ -724,6 +779,13 @@ fn insert_receipt_sql(backend: DbBackend) -> String {
     )
 }
 
+const RECEIPT_SELECT: &str = "SELECT tenant_id, consumer_group, event_id, source_stream, source_topic, \
+         CAST(source_partition AS BIGINT) AS source_partition, source_offset, payload, stable_error_code, \
+         CAST(projection_attempt_count AS BIGINT) AS projection_attempt_count, state, \
+         COALESCE(state = 'publishing' AND lease_expires_at <= CURRENT_TIMESTAMP, FALSE) \
+         AS publishing_claim_expired \
+         FROM social_graph_index_dlq_receipts";
+
 fn select_receipt_sql(backend: DbBackend, lock: bool) -> String {
     let prefix = placeholder_prefix(backend);
     let lock = if lock && backend == DbBackend::Postgres {
@@ -732,13 +794,14 @@ fn select_receipt_sql(backend: DbBackend, lock: bool) -> String {
         ""
     };
     format!(
-        "SELECT tenant_id, consumer_group, event_id, source_stream, source_topic, \
-         CAST(source_partition AS BIGINT) AS source_partition, source_offset, payload, stable_error_code, \
-         CAST(projection_attempt_count AS BIGINT) AS projection_attempt_count, state, \
-         COALESCE(state = 'publishing' AND lease_expires_at <= CURRENT_TIMESTAMP, FALSE) \
-         AS publishing_claim_expired \
-         FROM social_graph_index_dlq_receipts \
-         WHERE tenant_id = {prefix}1 AND consumer_group = {prefix}2 AND event_id = {prefix}3 LIMIT 1{lock}"
+        "{RECEIPT_SELECT} WHERE tenant_id = {prefix}1 AND consumer_group = {prefix}2 AND event_id = {prefix}3 LIMIT 1{lock}"
+    )
+}
+
+fn select_physical_receipt_sql(backend: DbBackend) -> String {
+    let prefix = placeholder_prefix(backend);
+    format!(
+        "{RECEIPT_SELECT} WHERE consumer_group = {prefix}1 AND source_stream = {prefix}2 AND source_topic = {prefix}3 AND source_partition = {prefix}4 AND source_offset = {prefix}5 LIMIT 2"
     )
 }
 
@@ -910,6 +973,41 @@ mod tests {
             SocialGraphIndexDlqReceiptState::Published
         );
         assert!(SocialGraphIndexDlqReceiptState::parse("unknown").is_err());
+    }
+
+    #[tokio::test]
+    async fn physical_recovery_requires_exact_bytes_and_a_single_owner() {
+        let (_db, store) = standalone_sqlite_store().await;
+        let original = identity(Uuid::new_v4(), Uuid::new_v4(), vec![0xff, 0x01]);
+        let publisher = Uuid::new_v4();
+        assert_eq!(
+            store.reserve_and_claim(&original, "fixture.poison", 1, publisher, Duration::from_secs(30)).await.unwrap(),
+            SocialGraphIndexDlqPublishClaim::Claimed,
+        );
+        let recovered = store.find_by_physical_source(
+            &original.consumer_group, "rustok", "domain", 1, 42, &original.payload,
+        ).await.unwrap().unwrap();
+        assert_eq!(recovered.identity, original);
+        assert_eq!(recovered.receipt.state, SocialGraphIndexDlqReceiptState::Publishing);
+        assert!(!recovered.publishing_expired);
+        assert!(matches!(
+            store.find_by_physical_source(&original.consumer_group, "rustok", "domain", 1, 42, &[0xff]).await,
+            Err(SocialGraphIndexDlqReceiptError::IdentityConflict),
+        ));
+        assert!(store.find_by_physical_source("other-group", "rustok", "domain", 1, 42, &[]).await.unwrap().is_none());
+        assert!(store.find_by_physical_source(&original.consumer_group, "rustok", "domain", 1, 43, &[]).await.unwrap().is_none());
+        store.mark_published(&original, publisher).await.unwrap();
+        let recovered = store.find_by_physical_source(
+            &original.consumer_group, "rustok", "domain", 1, 42, &original.payload,
+        ).await.unwrap().unwrap();
+        assert_eq!(recovered.receipt.state, SocialGraphIndexDlqReceiptState::Published);
+
+        let other = identity(Uuid::new_v4(), Uuid::new_v4(), original.payload.clone());
+        store.reserve_and_claim(&other, "fixture.poison", 1, Uuid::new_v4(), Duration::from_secs(30)).await.unwrap();
+        assert!(matches!(
+            store.find_by_physical_source(&original.consumer_group, "rustok", "domain", 1, 42, &original.payload).await,
+            Err(SocialGraphIndexDlqReceiptError::IdentityConflict),
+        ));
     }
 
     #[tokio::test]

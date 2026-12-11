@@ -316,6 +316,10 @@ Forum Search and Social Graph consult neutral receipts before decoded owner
 effects, including when formerly rejected bytes become valid after a schema
 change. Social Graph uses the now-validated envelope to discharge the matching
 Outbox retention obligation before acknowledging that neutral result.
+On raw redelivery Social Graph checks owner DLQ receipts by exact physical
+source before choosing neutral poison. A terminal owner receipt authorizes
+owner preparation and ACK only, while an unresolved owner choice blocks any
+new neutral publication.
 The host/domain still selects poison and satisfies owner-specific ACK obligations.
 Post-ACK receipt bookkeeping
 remains best-effort and cannot reverse a committed broker ACK.

@@ -294,7 +294,31 @@ const rawStart = files.worker.indexOf("async fn process_decode_failure(");
 const ackStart = files.worker.indexOf("async fn acknowledge_raw_poison_result(", rawStart);
 const rawFlow = rawStart >= 0 && ackStart > rawStart
   ? files.worker.slice(rawStart, ackStart) : "";
+const ownerRecovery = rawFlow.indexOf("find_raw_owner_dlq_recovery(failure)");
+const ownerAck = rawFlow.indexOf("acknowledge_raw_owner_dlq(failure, recovery", ownerRecovery);
 const shared = rawFlow.indexOf("establish_neutral_poison_result(");
+if (ownerRecovery < 0 || ownerAck <= ownerRecovery || shared <= ownerAck) {
+  failures.push("Social Graph must recover existing owner DLQ before choosing neutral poison");
+}
+requireText("owner and neutral conflict fence", rawFlow,
+  "conflicting owner and neutral poison receipts; reconciliation required");
+for (const marker of [
+  "find_by_physical_source(",
+  "DlqRecoveryRequiresCompatibleDecoder",
+  "receipt.publishing_expired",
+  "pub async fn acknowledge_raw_owner_dlq",
+]) {
+  requireText("Social Graph raw owner recovery", files.consumer, marker);
+}
+const ownerStore = readFileSync("crates/modules/rustok-social-graph/src/index_dlq_receipt.rs", "utf8");
+for (const marker of [
+  "pub(crate) async fn find_by_physical_source(",
+  "if rows.len() > 1",
+  "stored_payload.as_slice() != payload",
+  "physical_recovery_requires_exact_bytes_and_a_single_owner",
+]) {
+  requireText("exact physical owner receipt lookup", ownerStore, marker);
+}
 const hostAck = rawFlow.indexOf("acknowledge_raw_poison_result(", shared);
 if (shared < 0 || hostAck <= shared) {
   failures.push("Social Graph must establish a durable neutral result before owner ACK");

@@ -58,6 +58,10 @@ evolves in its owning crates.
   schema changes cannot switch a prior neutral choice to Index or owner DLQ
   work. A newly validated envelope supplies the owner Outbox retention
   preparation before Events ACK; unresolved sends still require reconciliation.
+  Conversely, Social Graph checks owner DLQ receipts by exact physical source
+  before selecting a neutral result on raw redelivery. Terminal owner receipts
+  recover ACK only; reserved requires compatible decoding, publishing waits or
+  requires reconciliation. Owner/neutral conflicts fail closed.
   Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.
   Events admits cursor opening against shutdown for all three consumers and

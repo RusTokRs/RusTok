@@ -18,7 +18,7 @@ use crate::index::{
 };
 use crate::index_dlq_message_id::social_graph_index_dlq_broker_message_id;
 use crate::index_dlq_receipt::{
-    SocialGraphIndexDlqIdentity, SocialGraphIndexDlqPublishClaim, SocialGraphIndexDlqReceipt,
+    PhysicalOwnerDlqReceipt, SocialGraphIndexDlqIdentity, SocialGraphIndexDlqPublishClaim, SocialGraphIndexDlqReceipt,
     SocialGraphIndexDlqReceiptError, SocialGraphIndexDlqReceiptState,
     SocialGraphIndexDlqReceiptStore,
 };
@@ -57,6 +57,8 @@ pub enum SocialGraphIndexConsumerError {
     Transport(String),
     #[error("Social Graph Index DLQ publication is owned by another live publisher")]
     DlqPublishInProgress,
+    #[error("Reserved Social Graph Index DLQ receipt requires a compatible envelope decoder before publication")]
+    DlqRecoveryRequiresCompatibleDecoder,
     #[error("Social Graph Index DLQ publication outcome is ambiguous and requires operator reconciliation")]
     DlqPublishReconciliationRequired,
     #[error("Social Graph Index DLQ publication was confirmed but durable receipt settlement failed")]
@@ -89,6 +91,7 @@ impl SocialGraphIndexConsumerError {
         match self {
             Self::Transport(_) => "social_graph.index.transport_unavailable",
             Self::DlqPublishInProgress => "social_graph.index.dlq_publish_in_progress",
+            Self::DlqRecoveryRequiresCompatibleDecoder => "social_graph.index.dlq_recovery_decoder_required",
             Self::DlqPublishReconciliationRequired => {
                 "social_graph.index.dlq_reconciliation_required"
             }
@@ -116,6 +119,7 @@ impl SocialGraphIndexConsumerError {
                 error.is_retryable()
             }
             Self::DlqPublishReconciliationRequired
+            | Self::DlqRecoveryRequiresCompatibleDecoder
             | Self::Envelope(_)
             | Self::Projection(_)
             | Self::Registry(_) => false,
@@ -423,6 +427,10 @@ async fn backfill_terminal_dlq_outbox_acknowledgements(
     Ok(inserted)
 }
 
+/// Opaque owner decision bound to the exact undecodable source delivery.
+/// Only a terminal receipt can authorize the recovery ACK.
+pub struct SocialGraphIndexRawOwnerRecovery(PhysicalOwnerDlqReceipt);
+
 pub struct SocialGraphIndexConsumer {
     projector: SocialGraphIndexProjector,
     dlq_receipts: SocialGraphIndexDlqReceiptStore,
@@ -590,6 +598,80 @@ impl SocialGraphIndexConsumer {
                 error_code = error.stable_code(),
                 "Source offset committed but DLQ receipt acknowledgement bookkeeping failed"
             );
+        }
+        Ok(())
+    }
+
+    /// Look for an owner DLQ decision before the host may choose neutral poison.
+    pub async fn find_raw_owner_dlq_recovery(
+        &self,
+        failure: &ContractDecodeFailure,
+    ) -> Result<Option<SocialGraphIndexRawOwnerRecovery>, SocialGraphIndexConsumerError> {
+        let receipt = self.dlq_receipts.find_by_physical_source(
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, failure.stream(), failure.topic(),
+            failure.partition(), failure.offset(), failure.raw_payload(),
+        ).await?;
+        let Some(receipt) = receipt else {
+            return Ok(None);
+        };
+        if let Some((event_id, tenant_id, _, _)) = failure.candidate_envelope_identity()
+            && (event_id != receipt.identity.event_id || tenant_id != receipt.identity.tenant_id)
+        {
+            return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
+        }
+        match receipt.receipt.state {
+            SocialGraphIndexDlqReceiptState::Published | SocialGraphIndexDlqReceiptState::Acknowledged => {
+                Ok(Some(SocialGraphIndexRawOwnerRecovery(receipt)))
+            }
+            SocialGraphIndexDlqReceiptState::Reserved => Err(SocialGraphIndexConsumerError::DlqRecoveryRequiresCompatibleDecoder),
+            SocialGraphIndexDlqReceiptState::Publishing if receipt.publishing_expired => {
+                Err(SocialGraphIndexConsumerError::DlqPublishReconciliationRequired)
+            }
+            SocialGraphIndexDlqReceiptState::Publishing => Err(SocialGraphIndexConsumerError::DlqPublishInProgress),
+        }
+    }
+
+    /// ACK a previously published owner result without another projection or
+    /// neutral receipt. Exact bytes were checked against the owner receipt.
+    pub async fn acknowledge_raw_owner_dlq<F, Fut>(
+        &self,
+        failure: &ContractDecodeFailure,
+        recovery: SocialGraphIndexRawOwnerRecovery,
+        acknowledge: F,
+    ) -> Result<(), SocialGraphIndexConsumerError>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = rustok_core::Result<()>>,
+    {
+        let identity = recovery.0.identity;
+        if identity.source_stream != failure.stream()
+            || identity.source_topic != failure.topic()
+            || identity.source_partition != failure.partition()
+            || identity.source_offset != failure.offset()
+            || identity.payload.as_slice() != failure.raw_payload()
+        {
+            return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
+        }
+        if self.projector.source_retention == SourceRetention::Outbox {
+            if let Some((event_id, tenant_id, event_type, payload)) = failure.candidate_envelope_identity() {
+                if event_id != identity.event_id || tenant_id != identity.tenant_id {
+                    return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
+                }
+                self.projector.acknowledge_outbox_payload(event_id, tenant_id, event_type, payload).await?;
+            } else {
+                // Same trusted owner-receipt authority as startup backfill:
+                // no tenant or event identity is fabricated from raw bytes.
+                OutboxConsumer::new(self.projector.db.clone())
+                    .backfill_contract_acknowledgement(
+                        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, identity.event_id,
+                        identity.tenant_id, SOCIAL_GRAPH_INDEX_EVENT_TYPE,
+                    ).await.map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+            }
+        }
+        acknowledge().await.map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?;
+        if let Err(error) = self.dlq_receipts.mark_acknowledged(&identity).await {
+            tracing::warn!(error_code = error.stable_code(),
+                "Recovered owner DLQ offset committed but receipt acknowledgement bookkeeping failed");
         }
         Ok(())
     }

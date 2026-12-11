@@ -119,6 +119,13 @@ UI remain deferred until matching owner contracts are implemented.
   must never be treated as the source event UUID. Schema-validation failures are
   different: when an envelope decoded, its candidate tenant/UUID/type/payload is retained
   and accepted only after exact comparison with the canonical Outbox row.
+- On raw redelivery the worker first looks up any owner DLQ receipt by indexed
+  consumer-group/source coordinates and exact bytes. Published/acknowledged
+  owner receipts recover through Outbox preparation and ACK only, using the
+  same trusted owner identity as startup backfill if decoding is unavailable.
+  An unissued reserved owner receipt requires a compatible decoder; a live
+  publishing claim waits, and an expired claim requires reconciliation. Neither
+  state permits a second neutral publication. Conflicting receipts fail closed.
 - Before typed projection the worker also checks the neutral receipt for the exact
   physical delivery. A decoder upgrade does not replace an existing poison choice;
   a now-validated envelope can satisfy matching Outbox retention before Events ACK.

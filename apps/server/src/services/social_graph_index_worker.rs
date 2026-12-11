@@ -764,6 +764,53 @@ async fn process_decode_failure(
         .map_err(|error| format!("neutral poison identity rejected [{error:?}]"))?;
 
     let policy = neutral_policy(config);
+    // The owner decision may predate a decoder/schema change. Do not select a
+    // second neutral terminal result for the same physical source.
+    let mut attempt = 1;
+    loop {
+        let recovery = consumer.find_raw_owner_dlq_recovery(failure).await;
+        match recovery {
+            Ok(None) => break,
+            Ok(Some(recovery)) => {
+                match lookup_neutral_poison_receipt(poison_receipts, &identity, policy, stop_rx).await {
+                    Ok(None) => {}
+                    Ok(Some(_)) => return Err("conflicting owner and neutral poison receipts; reconciliation required".to_owned()),
+                    Err(NeutralPoisonError::Stopped) => return Ok(RawPoisonCompletion::Stopped),
+                    Err(error) => return Err(format!("neutral poison conflict lookup failed [{error:?}]")),
+                }
+                match consumer.acknowledge_raw_owner_dlq(failure, recovery, || {
+                    group.acknowledge_decode_failure(failure)
+                }).await {
+                    Ok(()) => {
+                        runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, "already_published");
+                        return Ok(RawPoisonCompletion::Completed { recovered: true });
+                    }
+                    Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
+                        if wait_raw_owner_recovery_retry(&error, STAGE_ACKNOWLEDGEMENT, attempt, config, stop_rx).await {
+                            return Ok(RawPoisonCompletion::Stopped);
+                        }
+                    }
+                    Err(error) => {
+                        runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_ACKNOWLEDGEMENT, error.stable_code());
+                        return Err(format!("owner DLQ acknowledgement recovery failed [{}]", error.stable_code()));
+                    }
+                }
+            }
+            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
+                if wait_raw_owner_recovery_retry(&error, STAGE_POISON_RECEIPT, attempt, config, stop_rx).await {
+                    return Ok(RawPoisonCompletion::Stopped);
+                }
+            }
+            Err(error) => {
+                runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_POISON_RECEIPT, error.stable_code());
+                tracing::error!(error_code = error.stable_code(),
+                    "Existing owner DLQ decision blocks new neutral poison publication");
+                return Err(format!("owner DLQ recovery failed [{}]", error.stable_code()));
+            }
+        }
+        attempt += 1;
+    }
+
     let recovered = match establish_neutral_poison_result(
         group, poison_receipts, poison_publisher_id, policy, stop_rx, &identity, &poison,
     ).await {
@@ -782,6 +829,21 @@ async fn process_decode_failure(
         recovered,
     )
     .await
+}
+
+async fn wait_raw_owner_recovery_retry(
+    error: &SocialGraphIndexConsumerError,
+    stage: &'static str,
+    attempt: u32,
+    config: &SocialGraphIndexWorkerConfig,
+    stop_rx: &mut tokio::sync::watch::Receiver<bool>,
+) -> bool {
+    runtime_consumer_metrics::record_failure(METRICS_CONSUMER, stage, error.stable_code());
+    runtime_consumer_metrics::record_retry(METRICS_CONSUMER, stage);
+    let delay_ms = config.retry.retry_delay_ms(attempt);
+    tracing::warn!(error_code = error.stable_code(), attempt, retry_delay_ms = delay_ms,
+        "Existing owner DLQ recovery failed; retaining source offset");
+    wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await
 }
 
 fn neutral_policy(config: &SocialGraphIndexWorkerConfig) -> NeutralPoisonPolicy {
