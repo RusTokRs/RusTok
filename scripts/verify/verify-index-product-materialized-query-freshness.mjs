@@ -61,7 +61,7 @@ const catalog = requireMarkers(catalogPath, [
   'pub(crate) fn ensure_runtime_schema(',
   'pub(crate) fn apply_link_target_availability(',
   'fn rebuild_owner_composite(',
-  'fn referenced_first_hop_links(query: &IndexQuery)',
+  'fn referenced_single_hop_links(',
   '.referenced_paths()',
   '{link}.source_version = {root}.source_version',
   '{target}.is_deleted = FALSE',

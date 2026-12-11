@@ -41,7 +41,7 @@ Current Product graph owner rules are:
 Product registers exactly one generic link-target availability policy for its current Product
 `SchemaRef`.
 
-The Index runtime derives the first-hop link names actually referenced by the validated `IndexQuery`
+The Index runtime derives the single-hop link names actually referenced by the validated `IndexQuery`
 across selected fields, filters, and ordering. When no Product link path is referenced, no availability
 predicate is added, so scalar-only Product queries do not become dependent on unrelated Variant or
 SalesChannel materialization.
@@ -70,6 +70,10 @@ This establishes the semantic distinction required for Product graph authority:
 
 The policy is intentionally query-path scoped and one-hop. Current Product targets are ProductVariant
 and SalesChannel, both link-free in the canonical graph, so recursive availability SQL is unnecessary.
+If a governed query selects, filters, or sorts through more than one link, the Index rejects it
+during query preparation, before issuing either page or count SQL. A fresh first target does not
+prove that its descendants are available. Schemas without this policy keep their existing nested
+query support.
 
 ## Recreate monotonicity remains source complete
 

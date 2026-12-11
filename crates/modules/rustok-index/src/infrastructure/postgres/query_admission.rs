@@ -4,7 +4,7 @@ use rustok_core::ModuleRuntimeExtensions;
 use thiserror::Error;
 
 use crate::{
-    CompiledPostgresQuery, IndexQuery, PostgresQueryEntityAdmission,
+    CompiledPostgresQuery, FieldPath, IndexQuery, PostgresQueryEntityAdmission,
     PostgresQueryEntityAdmissionError, SchemaFingerprint, SchemaRef, SchemaRegistry,
 };
 
@@ -128,9 +128,8 @@ impl PostgresIndexQueryAdmissionCatalog {
 
     /// Applies a root availability predicate only for link names the validated query actually uses.
     /// Scalar-only queries therefore do not become dependent on unrelated linked target materialization.
-    /// The policy is one-hop by construction: deeper paths are checked at their first root link here,
-    /// while target owner freshness is reused inside the target lookup. Current Product graph targets
-    /// are link-free, so no recursive SQL or owner-specific compiler behavior is required.
+    /// The policy covers exactly one hop. A deeper path cannot use a fresh first target
+    /// as evidence that its descendants are available; reject it before applying SQL.
     pub(crate) fn apply_link_target_availability(
         &self,
         query: &IndexQuery,
@@ -140,7 +139,7 @@ impl PostgresIndexQueryAdmissionCatalog {
         if !self.required_link_targets.contains_key(&query.schema) {
             return Ok(());
         }
-        let link_names = referenced_first_hop_links(query);
+        let link_names = referenced_single_hop_links(query)?;
         if link_names.is_empty() {
             return Ok(());
         }
@@ -221,12 +220,26 @@ impl PostgresIndexQueryAdmissionCatalog {
     }
 }
 
-fn referenced_first_hop_links(query: &IndexQuery) -> BTreeSet<String> {
-    query
-        .referenced_paths()
-        .into_iter()
-        .filter_map(|path| path.links().first().map(|link| link.as_str().to_owned()))
-        .collect()
+fn referenced_single_hop_links(
+    query: &IndexQuery,
+) -> Result<BTreeSet<String>, PostgresIndexQueryLinkAvailabilityApplyError> {
+    let mut links = BTreeSet::new();
+    for path in query.referenced_paths() {
+        match path.links() {
+            [] => {}
+            [link] => {
+                links.insert(link.as_str().to_owned());
+            }
+            _ => {
+                return Err(
+                    PostgresIndexQueryLinkAvailabilityApplyError::NestedPathUnsupported {
+                        path: path.clone(),
+                    },
+                );
+            }
+        }
+    }
+    Ok(links)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
@@ -255,6 +268,8 @@ pub enum PostgresIndexQueryAdmissionError {
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub(crate) enum PostgresIndexQueryLinkAvailabilityApplyError {
+    #[error("Index cannot verify current link targets for a path deeper than one hop: {path:?}")]
+    NestedPathUnsupported { path: FieldPath },
     #[error("selected Index schema is missing a referenced link target contract")]
     MissingLinkContract,
     #[error(
@@ -378,8 +393,8 @@ fn validate_owner_module(value: &str) -> Result<(), PostgresIndexQueryAdmissionE
 mod tests {
     use super::*;
     use crate::{
-        EntityName, FieldName, FieldPath, IndexQueryScope, LinkName, LocaleKey, ModuleName,
-        Pagination, SchemaVersion,
+        EntityName, FieldName, FilterExpr, IndexQueryScope, IndexValue, LinkName, LocaleKey,
+        ModuleName, OrderDirection, OrderExpr, Pagination, SchemaVersion,
     };
     use uuid::Uuid;
 
@@ -415,7 +430,7 @@ mod tests {
             LocaleMode,
         };
         let field = FieldName::new("sku").unwrap();
-        let target = IndexSchema {
+        let mut target = IndexSchema {
             reference: schema("product_variant"),
             locale_mode: LocaleMode::Required,
             fields: vec![IndexField {
@@ -429,6 +444,19 @@ mod tests {
             }],
             links: vec![],
         };
+        let details = IndexSchema {
+            reference: schema("details"),
+            locale_mode: LocaleMode::Required,
+            fields: target.fields.clone(),
+            links: vec![],
+        };
+        target.links.push(IndexLink {
+            name: LinkName::new("details").unwrap(),
+            source_fields: vec![field.clone()],
+            target_schema: details.reference.clone(),
+            target_fields: vec![field.clone()],
+            cardinality: LinkCardinality::One,
+        });
         let root = IndexSchema {
             reference: schema("product"),
             locale_mode: LocaleMode::Required,
@@ -442,7 +470,7 @@ mod tests {
             }],
         };
         let mut registry = SchemaRegistry::new();
-        registry.register_batch([root, target]).unwrap();
+        registry.register_batch([root, target, details]).unwrap();
         registry
     }
 
@@ -583,20 +611,55 @@ mod tests {
     #[test]
     fn scalar_only_query_has_no_referenced_link_targets() {
         let query = query_with_fields(vec![FieldPath::new(FieldName::new("title").unwrap())]);
-        assert!(referenced_first_hop_links(&query).is_empty());
+        assert!(referenced_single_hop_links(&query).unwrap().is_empty());
     }
 
     #[test]
-    fn linked_query_collects_only_first_hop_link_names() {
-        let query = query_with_fields(vec![FieldPath::linked(
+    fn governed_nested_paths_are_rejected_before_changing_page_or_count_sql() {
+        let nested = FieldPath::linked(
             [
                 LinkName::new("variants").unwrap(),
                 LinkName::new("details").unwrap(),
             ],
             FieldName::new("sku").unwrap(),
-        )]);
-        let links = referenced_first_hop_links(&query);
-        assert_eq!(links.into_iter().collect::<Vec<_>>(), vec!["variants"]);
+        );
+        let registry = registry();
+        let unrestricted = PostgresIndexQueryAdmissionCatalog::new();
+        let mut governed = PostgresIndexQueryAdmissionCatalog::new();
+        governed
+            .require_current_link_targets("product", schema("product"))
+            .unwrap();
+
+        let select = query_with_fields(vec![nested.clone()]);
+        let mut filter = query_with_fields(vec![FieldPath::new(FieldName::new("sku").unwrap())]);
+        filter.filter = Some(FilterExpr::Eq(
+            nested.clone(),
+            IndexValue::String("sku-1".to_owned()),
+        ));
+        let mut order = query_with_fields(filter.fields.clone());
+        order.order_by.push(OrderExpr {
+            field: nested.clone(),
+            direction: OrderDirection::MinAsc,
+        });
+        for query in [select, filter, order] {
+            let mut compiled = registry
+                .compile_postgres_page_query(&query)
+                .unwrap()
+                .into_compiled();
+            let original = compiled.clone();
+            unrestricted
+                .apply_link_target_availability(&query, &mut compiled, &registry)
+                .unwrap();
+            assert_eq!(
+                governed.apply_link_target_availability(&query, &mut compiled, &registry),
+                Err(
+                    PostgresIndexQueryLinkAvailabilityApplyError::NestedPathUnsupported {
+                        path: nested.clone()
+                    }
+                ),
+            );
+            assert_eq!(compiled, original);
+        }
     }
 
     #[test]

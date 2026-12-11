@@ -90,7 +90,7 @@ requireMarkers('crates/modules/rustok-channel/src/migrations/m20260807_000012_ad
 ]);
 requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/query_admission.rs', [
   '.referenced_paths()',
-  'path.links().first()',
+  'NestedPathUnsupported',
   'apply_root_predicate(&mut compiled.sql, &predicate)?',
   'compiled.exact_count.as_mut()',
   '{link}.source_version = {root}.source_version',
