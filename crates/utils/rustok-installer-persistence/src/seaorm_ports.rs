@@ -116,6 +116,11 @@ pub struct SeaOrmInstallerApplyPorts<'a> {
 }
 
 impl<'a> SeaOrmInstallerApplyPorts<'a> {
+    /// The standalone host has no configured owner-controlled rollout adapter.
+    pub fn distribution_deployment_available() -> bool {
+        false
+    }
+
     pub fn new(registry: &'a rustok_core::ModuleRegistry) -> Self {
         Self { registry }
     }
@@ -278,7 +283,7 @@ impl InstallVerificationPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'
 #[async_trait::async_trait]
 impl InstallDeploymentPort<DatabaseConnection> for SeaOrmInstallerApplyPorts<'_> {
     fn supports_distribution_deployment(&self) -> bool {
-        false
+        Self::distribution_deployment_available()
     }
 
     async fn deploy_distribution(

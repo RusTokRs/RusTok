@@ -45,6 +45,7 @@ pub use plan::{
 #[cfg(not(feature = "host-runtime"))]
 pub use plan::{InstallDistributionRole, InstallDistributionRoleArtifact};
 pub use preflight::{
+    DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE, DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE,
     PreflightIssue, PreflightReport, PreflightSeverity, evaluate_preflight,
     evaluate_preflight_with_deployment,
 };

@@ -31,6 +31,9 @@ impl PreflightReport {
     }
 }
 
+pub const DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE: &str = "distribution_deployment_unavailable";
+pub const DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE: &str = "Installation requires the owner-controlled distribution rollout adapter for the exact role bundle.";
+
 pub fn evaluate_preflight(plan: &InstallPlan) -> PreflightReport {
     evaluate_preflight_with_deployment(plan, true)
 }
@@ -71,8 +74,8 @@ pub fn evaluate_preflight_with_deployment(
     }
     if !distribution_deployment_available {
         issues.push(error(
-            "distribution_deployment_unavailable",
-            "Installation requires the owner-controlled distribution rollout adapter for the exact role bundle.",
+            DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE,
+            DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE,
         ));
     }
 

@@ -183,7 +183,12 @@ The HTTP adapter publishes a thin wizard surface:
 `POST /api/install/preflight`, `POST /api/install/apply`,
 `GET /api/install/jobs/{job_id}`, and
 `GET /api/install/sessions/{session_id}/receipts`. HTTP `apply` starts a
-background job; the UI must not duplicate migration, seed, or admin logic.
+background job only when the host advertises an owner-controlled rollout
+adapter; the UI must not duplicate migration, seed, or admin logic. With no
+adapter, an authenticated HTTP apply returns `503
+distribution_deployment_unavailable` before target binding or creating a job.
+Real CLI apply reports the same blocker before reading the target plan; CLI
+dry-run and preflight remain available for inspecting the report.
 
 The topology contract distinguishes a one-role `monolith` from a distributed
 deployment descriptor. Trusted CLI and HTTP hosts bind the selected

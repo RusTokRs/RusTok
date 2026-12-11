@@ -9,7 +9,8 @@ use rustok_cli_core::{
 };
 use rustok_events_module::runtime_publisher;
 use rustok_installer::{
-    AdminBootstrap, DEFAULT_INSTALL_LOCK_TTL_SECS, DatabaseConfig, DatabaseEngine,
+    AdminBootstrap, DEFAULT_INSTALL_LOCK_TTL_SECS, DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE,
+    DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE, DatabaseConfig, DatabaseEngine,
     InstallApplyOptions, InstallEnvironment, InstallPlan, InstallProfile, InstallTopology,
     InstallTopologyMode, MAX_INSTALL_LOCK_TTL_SECS, ModuleSelection, SecretMode, SecretRef,
     SecretValue, SeedExecutionRequest, SeedProfile, SeedTenantRequest, SeedUserRequest,
@@ -252,8 +253,15 @@ impl InstallerCommandProvider {
         args: &serde_json::Value,
         dry_run: bool,
     ) -> CliCoreResult<CommandOutcome> {
+        let deployment_available = SeaOrmInstallerApplyPorts::distribution_deployment_available();
+        if !dry_run && !deployment_available {
+            return Err(failed(format!(
+                "{DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE}: {DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE}"
+            )));
+        }
         let plan = parse_install_plan(args)?;
-        let report = rustok_installer::evaluate_preflight_with_deployment(&plan, false);
+        let report =
+            rustok_installer::evaluate_preflight_with_deployment(&plan, deployment_available);
         if dry_run {
             return Ok(
                 CommandOutcome::success("Installer apply dry run completed").with_data(
@@ -397,7 +405,10 @@ fn install_plan_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcom
 
 fn install_preflight_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
     let plan = parse_install_plan(args)?;
-    let report = rustok_installer::evaluate_preflight_with_deployment(&plan, false);
+    let report = rustok_installer::evaluate_preflight_with_deployment(
+        &plan,
+        SeaOrmInstallerApplyPorts::distribution_deployment_available(),
+    );
     let message = if report.passed() {
         "Installer preflight passed"
     } else {
@@ -823,6 +834,24 @@ mod tests {
         );
         assert!(!outcome.data.to_string().contains("admin12345"));
         assert!(!outcome.data.to_string().contains("rustok:secret"));
+    }
+
+    #[tokio::test]
+    async fn apply_explains_unavailable_rollout_without_reading_the_target() {
+        let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
+        let provider = command_provider(&runtime);
+        let error = provider
+            .execute(CommandRequest {
+                namespace: "install".into(),
+                name: "apply".into(),
+                args: serde_json::json!({}),
+                dry_run: false,
+            })
+            .await
+            .expect_err("a real apply has no rollout adapter");
+        let message = error.to_string();
+        assert!(message.contains(DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE));
+        assert!(message.contains(DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE));
     }
 
     #[tokio::test]

@@ -27,6 +27,8 @@ const localePolicyMigration = read('crates/modules/rustok-tenant/src/migrations/
 const serverTenantMiddleware = read('apps/server/src/middleware/tenant.rs');
 const serverInstallerCli = read('apps/server/src/installer_execution.rs');
 const installerPersistence = read('crates/utils/rustok-installer-persistence/src/seaorm_ports.rs');
+const installerController = read('apps/server/src/controllers/installer.rs');
+const installerCli = read('crates/utils/rustok-installer-cli/src/lib.rs');
 const authCli = read('crates/modules/rustok-auth/cli/src/lib.rs');
 const tenantAdminCargo = read('crates/modules/rustok-tenant/admin/Cargo.toml');
 const tenantAdminNative = read('crates/modules/rustok-tenant/admin/src/transport/native_server_adapter.rs');
@@ -263,6 +265,25 @@ if (evidence.installer_integration?.status !== 'runtime_verified' || evidence.in
 for (const marker of ['TenantReadPort', 'TenantService::new(ctx.db_clone())', 'tenant_read_request(identifier)', 'tenant_read_context(identifier)', '.read_tenant(tenant_port_context, tenant_request)', 'TenantReadSelector::Id', 'TenantReadSelector::Slug', 'TenantReadSelector::Domain', 'include_inactive: true', 'tenant_context_from_projection', 'CachedTenantMiss::Disabled', 'CachedTenantMiss::NotFound', 'set_negative(negative_key.clone(), reason)', 'get_or_load_with_coalescing']) {
   if (!serverTenantMiddleware.includes(marker)) fail(`server tenant middleware missing ${marker}`);
 }
+const installerApply = (installerController.split('async fn apply(')[1] ?? '')
+  .split('\nasync fn ')[0];
+const authenticateApply = installerApply.indexOf('require_setup_token(&headers)?');
+const admitRollout = installerApply.indexOf('require_installer_deployment(distribution_deployment_available())?');
+const firstPreparation = installerApply.indexOf('InstallerPersistenceService::new');
+const bindTarget = installerApply.indexOf('bind_host_install_plan(');
+if (authenticateApply === -1 || admitRollout <= authenticateApply ||
+    firstPreparation <= admitRollout || bindTarget <= admitRollout) {
+  fail('installer apply must reject absent deployment capability before target binding or job persistence');
+}
+const cliApply = (installerCli.split('async fn install_apply_command(')[1] ?? '')
+  .split('async fn install_status_command(')[0];
+const cliCapability = cliApply.indexOf('if !dry_run && !deployment_available');
+const cliPlan = cliApply.indexOf('parse_install_plan(args)?');
+if (cliCapability === -1 || cliPlan <= cliCapability ||
+    !cliApply.includes('DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE')) {
+  fail('CLI apply must explain absent deployment capability before parsing the target plan');
+}
+
 if (!containsMarker(serverInstallerCli, 'verify_installer_identity(runtime, plan, tenant_id).await?')) {
   fail('HTTP installer must delegate tenant and administrator checks to shared verification');
 }

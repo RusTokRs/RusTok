@@ -38,12 +38,14 @@ the schema created by `rustok-migrations`.
   settings schemas; this blocks installations requiring new module enables until
   release-bound schema composition is implemented. Disable and exact replay
   do not require a new schema.
-- Provide a complete standalone SeaORM apply adapter that verifies the tenant,
+- Provide the standalone SeaORM stage adapters for tenant,
   administrator, and effective module set from the installer seed defaults and
   persisted tenant overrides. The shared executor checks the selected seed
   enable/disable outcomes against that observed policy before finalizing.
   The standalone projection still uses seed defaults; it does not certify
   the serving host's active-composition policy.
+  The standalone host does not advertise rollout, so the full apply
+  workflow cannot currently reach that verifier.
 - Keep SeaORM and database concerns outside the neutral `rustok-installer`
   contracts and outside HTTP hosts.
 
