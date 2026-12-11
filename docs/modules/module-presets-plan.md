@@ -378,9 +378,19 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   effective Cargo graph. The Order fixture retains both Leptos hosts, Product,
   Marketplace Seller and Listing, and AI ↔ Media. It retains the Order,
   Commerce and four financial owners only as historical migrations. The
-  repository's release selector produced this exact feature set, which passed
-  a server binary target type-check with both embedded Leptos hosts. No linked
-  executable, database-backed boot or live membership admission was tested.
+  repository's release selector produced this exact feature set. At
+  `9673d3c6f5ad8134aade0bc11e187c3f2072a14c`, the selected native server built
+  and linked as a local Linux executable with both embedded Leptos host
+  features. The generated registries retain Product in both UIs and omit the
+  Order and Commerce UI packages. The ELF symbol table confirmed Product,
+  Forum, Media, Marketplace Seller and Listing, and the AI connectors for
+  Media, Blog and Product. It contained the six historical migration owners,
+  but no Order or Commerce runtime, removed Marketplace runtime, Order or
+  Commerce UI, or AI ↔ Order connector symbols. The AI Order advisory task
+  contracts remain in the AI build; they are not the Order owner connector.
+  The executable reached its argument handler without starting the host.
+  Browser assets, a database-backed boot, and live membership admission were
+  not verified.
 - AI ↔ Product follows the same automatic membership rule. It binds to the
   host-selected Product catalogue; matched read and write authority is
   required to save localized copy with a predecessor revision.
