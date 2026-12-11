@@ -340,8 +340,13 @@ support status, durable pause and same-route resume. Workers check their
 captured generation before and after opening/polling the cursor. Pause
 blocks new intake, not settlement of already admitted work or a blocked
 poll; explicitly stop every old host and verify broker membership and drain.
-Resume requires a newly admitted worker generation. Before switching,
-drain work on the route that originally accepted it, including
+Resume requires a newly admitted worker generation. The owner
+[SQL drain preflight](../../../crates/modules/rustok-social-graph/README.md#old-route-drain-preflight-sql-component)
+checks the paused generation and poison settlements, plus the global Outbox
+drain for the historical Outbox profile. Events separately exposes strict
+paused broker drain. Neither component certifies the other or the standalone
+journal boundary, and there is no durable coordinated transition proof yet.
+Before switching, drain work on the route that originally accepted it, including
 delivery obligations and recoverable failures. The Outbox service's
 [`--check-drained` preflight](../../../crates/modules/rustok-outbox/docs/README.md#durable-consumer-retention-contract)
 also rejects fresh pending events and reports an event blocking the transition.

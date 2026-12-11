@@ -399,6 +399,19 @@ impl SocialGraphIndexDlqReceiptStore {
                 "offline receipt drain requires PostgreSQL".into(),
             ));
         }
+        // A caller using a previously established repeatable-read snapshot
+        // could otherwise miss a receipt committed before these locks.
+        let isolation = transaction.query_one_raw(Statement::from_string(
+            backend, "SELECT current_setting('transaction_isolation') AS isolation".to_owned(),
+        )).await.map_err(storage_error)?.ok_or_else(|| {
+            SocialGraphIndexDlqReceiptError::Storage("transaction isolation is unavailable".into())
+        })?;
+        let isolation: String = isolation.try_get("", "isolation").map_err(storage_error)?;
+        if isolation != "read committed" {
+            return Err(SocialGraphIndexDlqReceiptError::Storage(
+                "offline receipt drain requires READ COMMITTED".into(),
+            ));
+        }
         // Non-waiting write exclusion avoids deadlock with an in-flight
         // owner/neutral transaction. Match offline adoption lock order.
         transaction.execute_unprepared(

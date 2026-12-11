@@ -148,6 +148,14 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn receipt_drain_requires_a_paused_generation_before_database_access() {
+        for generation in ["0", "2", "-1", "invalid"] {
+            let args = ["check-receipts", "unused", generation, "outbox"].map(std::ffi::OsString::from);
+            assert_eq!(run(&args).await.unwrap_err(), "Paused generation must be a positive odd integer.");
+        }
+    }
+
+    #[tokio::test]
     async fn command_requires_explicit_attestation_before_reading_evidence() {
         let args = ["adopt", "unused", "unused", "unused"].map(std::ffi::OsString::from);
         assert_eq!(run(&args).await.unwrap_err(), USAGE);

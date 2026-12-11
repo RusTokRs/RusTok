@@ -83,6 +83,9 @@ method.
   transaction-scoped non-waiting table lock that excludes neutral receipt
   writes during offline owner reconciliation. It is not runtime admission or
   broker quiescence proof; callers must arrange the maintenance window.
+- `has_unacknowledged_receipts_for_group_on` checks for any non-acknowledged
+  neutral result, including published but unsettled bookkeeping, under the
+  offline caller's receipt write exclusion. It is not broker drain proof.
 - `ConsumerPoisonIdentity` requires a non-nil deterministic delivery UUID, bounded consumer group/stream/topic, positive partition, representable offset, and exact payload bytes; an empty payload is valid. Its fields are private after construction and exposed read-only.
 - `reserve_and_claim` requires one stable bounded error code, positive observed delivery-attempt count, non-nil publisher identity, and a whole-second lease between 1 and 86400 seconds.
 - `ConsumerPoisonReceiptInspector::summarize` requires the same bounded, trimmed, control-character-free consumer-group identity used by durable receipts.

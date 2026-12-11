@@ -137,6 +137,12 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)));
         assert_eq!(owner.change_physical_route_admission(fresh_group, winner, 2, false, "fixture").await?, 3);
         owner.verify_paused_receipt_drain(fresh_group, winner, 3, false).await?;
+        let stale_snapshot = projection_db.begin().await?;
+        stale_snapshot.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
+        assert!(matches!(SocialGraphIndexDlqReceiptStore::verify_paused_receipt_drain_on(
+            &stale_snapshot, fresh_group, winner, 3,
+        ).await, Err(SocialGraphIndexDlqReceiptError::Storage(_))));
+        stale_snapshot.rollback().await?;
         assert!(matches!(owner.verify_paused_receipt_drain(fresh_group, winner, 1, false).await,
             Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)));
         assert!(matches!(owner.verify_paused_receipt_drain(fresh_group, winner, 3, true).await,
