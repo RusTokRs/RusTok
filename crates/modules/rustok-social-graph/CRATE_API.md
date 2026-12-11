@@ -411,3 +411,9 @@ authorize privacy from projection, receipt, broker, or lag state.
   - bounded `iggy.contract.decode_invalid` and `iggy.contract.schema_invalid`
   - bounded `iggy.consumer_position.*` observation families
 
+
+The physical cursor group is carried by the prepared consumer and exposed via
+`physical_group()` for the host cursor. The stable logical Outbox obligation
+is `SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY`, distinct from physical identity.
+Current preparation still admits the original group only; successor selection
+requires the durable transition protocol.

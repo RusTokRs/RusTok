@@ -1232,15 +1232,19 @@ impl SocialGraphIndexDlqReceiptStore {
         identity: &SocialGraphIndexDlqIdentity,
         publisher_id: Uuid,
         envelope: &ContractEventEnvelope,
-        consumer_key: &str,
+        physical_group: &str,
     ) -> Result<(), SocialGraphIndexDlqReceiptError> {
         if envelope.id() != identity.event_id
             || envelope.tenant_id() != identity.tenant_id
-            || identity.consumer_group != consumer_key
+            || identity.consumer_group != physical_group
         {
             return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
         }
-        self.finish_publication(identity, publisher_id, Some((consumer_key, envelope)))
+        // The durable Outbox obligation is logical, not a broker-group
+        // identifier. Never register or ACK a new obligation on cutover.
+        self.finish_publication(identity, publisher_id, Some((
+            crate::index_consumer::SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY, envelope,
+        )))
             .await
     }
 

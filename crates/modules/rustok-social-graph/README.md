@@ -320,3 +320,13 @@ It does not authorize a route transition or establish a replay floor. External p
 reset and restore changes must remain excluded before, during and after the
 observation; SQL cannot fence those changes, and no broker I/O is performed
 under the SQL locks. Revalidate live state before any subsequent transition.
+
+### Physical namespace versus logical obligation
+
+The consumer preparation owns the exact physical group used for the Events
+cursor, owner DLQ keys, raw completion lookup and neutral poison exclusion.
+The logical Outbox consumer key and Index inbox source remain unchanged across
+physical namespace changes. DLQ broker IDs include the physical group. The
+current public preparation path still selects the original group; no alternate
+namespace is admitted yet. A durable successor selection and verified cutover
+must precede any change of that group. Do not manually change the group name.

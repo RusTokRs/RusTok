@@ -8,7 +8,7 @@ use rustok_iggy_connector::migrations::{
 };
 use rustok_index::MutationApplyOutcome;
 use rustok_social_graph::index_consumer::{
-    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
+    SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
     SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer, SocialGraphIndexConsumerError,
     SocialGraphIndexDlqPublishOutcome, SocialGraphIndexProcessOutcome,
 };
@@ -224,7 +224,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         )));
     }
     let cursor = event_runtime.open_contract_consumer(
-        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+        consumer.physical_group(),
         SOCIAL_GRAPH_INDEX_TOPIC,
         &stop.subscribe(),
     )
@@ -295,7 +295,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
             tracing::info!(
                 worker = METRICS_CONSUMER,
                 instance_id,
-                consumer_group = SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+                consumer_group = consumer.physical_group(),
                 dlq_enabled = config.dlq_enabled,
                 max_attempts = config.retry.max_attempts(),
                 "Starting Social Graph Index consumer worker"
