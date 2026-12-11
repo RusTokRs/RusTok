@@ -21,7 +21,10 @@ use rustok_index::{
     SharedIndexSchemaRegistry, SharedIndexSourceRegistry,
 };
 use rustok_telemetry::runtime_consumer_metrics;
-use rustok_events_module::{ConsumerLoopExit, finish_iggy_consumer};
+use rustok_events_module::{
+    ConsumerLoopExit, ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll,
+    finish_iggy_consumer,
+};
 use tokio::task::JoinHandle;
 
 use crate::error::{Error, Result};
@@ -38,8 +41,6 @@ const ENABLE_ENV: &str = "RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED";
 const IDLE_POLL_ENV: &str = "RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_IDLE_POLL_MS";
 pub(crate) const PRODUCT_INDEX_REFRESH_TOPIC: &str = "domain";
 pub(crate) const PRODUCT_INDEX_REFRESH_CONSUMER_GROUP: &str = "rustok-product-index-refresh";
-const DEFAULT_IDLE_POLL_MS: u64 = 500;
-const MAX_IDLE_POLL_MS: u64 = 60_000;
 const METRICS_CONSUMER: &str = "product_index_refresh";
 const STAGE_STARTUP: &str = "startup";
 const STAGE_RECEIVE: &str = "receive";
@@ -53,44 +54,22 @@ static PRODUCT_INDEX_REFRESH_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
 struct ProductIndexRefreshWorkerConfig {
-    max_attempts: u32,
-    base_backoff: Duration,
-    max_backoff: Duration,
+    retry: ConsumerRetryPolicy,
     idle_poll: Duration,
 }
 
 impl ProductIndexRefreshWorkerConfig {
     fn from_context(ctx: &ServerRuntimeContext) -> Result<Self> {
-        let retry = &ctx.settings().events.relay_retry_policy;
-        let max_attempts = u32::try_from(retry.max_attempts).map_err(|_| {
-            Error::Message(
-                "Product Index refresh consumer max attempts must fit in u32".to_string(),
-            )
-        })?;
-        if max_attempts == 0 {
-            return Err(Error::Message(
-                "Product Index refresh consumer max attempts must be greater than zero".to_string(),
-            ));
-        }
-        let base_backoff = Duration::from_millis(retry.base_backoff_ms);
-        let max_backoff = Duration::from_millis(retry.max_backoff_ms);
-        if base_backoff.is_zero() || max_backoff < base_backoff {
-            return Err(Error::Message(
-                "Product Index refresh consumer retry backoff must be positive and bounded"
-                    .to_string(),
-            ));
-        }
-        let idle_poll_ms = optional_u64_env(IDLE_POLL_ENV, DEFAULT_IDLE_POLL_MS)?;
-        if idle_poll_ms == 0 || idle_poll_ms > MAX_IDLE_POLL_MS {
-            return Err(Error::Message(format!(
-                "{IDLE_POLL_ENV} must be between 1 and {MAX_IDLE_POLL_MS}"
-            )));
-        }
+        let settings = ctx.settings();
+        let retry = ConsumerRetryPolicy::new(&settings.events.relay_retry_policy, None)
+            .map_err(|error| Error::Message(format!("Product Index refresh: {error}")))?;
+        let idle_poll_ms = optional_u64_env(IDLE_POLL_ENV, DEFAULT_CONSUMER_IDLE_POLL_MS)?;
+        let idle_poll = consumer_idle_poll(IDLE_POLL_ENV, idle_poll_ms)
+            .map_err(|error| Error::Message(error.to_string()))?;
+
         Ok(Self {
-            max_attempts,
-            base_backoff,
-            max_backoff,
-            idle_poll: Duration::from_millis(idle_poll_ms),
+            retry,
+            idle_poll,
         })
     }
 }
@@ -332,7 +311,7 @@ pub async fn start_product_index_refresh_worker_if_enabled(
                 instance_id,
                 consumer_group = PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
                 topic = PRODUCT_INDEX_REFRESH_TOPIC,
-                max_attempts = config.max_attempts,
+                max_attempts = config.retry.max_attempts(),
                 "Starting Product Index refresh consumer worker"
             );
             ctx.shared_insert(ProductIndexRefreshWorkerHandle {
@@ -489,8 +468,8 @@ async fn process_consumed_delivery(
                 );
                 return Ok(());
             }
-            Err(_error) if attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(_error) if config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_PROCESS,
@@ -502,10 +481,10 @@ async fn process_consumed_delivery(
                     event_id = %consumed.envelope.id(),
                     error_code = PROCESS_FAILURE_CODE,
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Product Index refresh processing failed; retrying without committing the broker offset"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     record_worker_termination("shutdown_in_flight");
                     return Err(ConsumerLoopExit::Stopped);
                 }
@@ -600,8 +579,8 @@ async fn acknowledge_unrelated(
     loop {
         match runtime.group.acknowledge(consumed).await {
             Ok(()) => return Ok(()),
-            Err(_error) if attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(_error) if config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_ACKNOWLEDGEMENT,
@@ -613,10 +592,10 @@ async fn acknowledge_unrelated(
                     event_id = %consumed.envelope.id(),
                     error_code = ACK_FAILURE_CODE,
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Unrelated sealed domain event acknowledgement failed; retrying acknowledgement only"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     record_worker_termination("shutdown_in_flight");
                     return Err(ConsumerLoopExit::Stopped);
                 }
@@ -640,18 +619,6 @@ async fn acknowledge_unrelated(
             }
         }
     }
-}
-
-fn retry_delay(config: &ProductIndexRefreshWorkerConfig, attempt: u32) -> Duration {
-    let shift = attempt.saturating_sub(1).min(20);
-    let multiplier = 1_u64.checked_shl(shift).unwrap_or(u64::MAX);
-    let base_ms = duration_millis(config.base_backoff);
-    let max_ms = duration_millis(config.max_backoff);
-    Duration::from_millis(base_ms.saturating_mul(multiplier).min(max_ms))
-}
-
-fn duration_millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn record_worker_termination(reason: &'static str) {
@@ -793,16 +760,15 @@ mod tests {
 
     #[test]
     fn retry_backoff_is_exponential_and_bounded() {
-        let config = ProductIndexRefreshWorkerConfig {
+        let retry = rustok_events_module::RelayRetryPolicy {
             max_attempts: 5,
-            base_backoff: Duration::from_millis(100),
-            max_backoff: Duration::from_millis(250),
-            idle_poll: Duration::from_millis(10),
+            base_backoff_ms: 100,
+            max_backoff_ms: 250,
         };
-
-        assert_eq!(retry_delay(&config, 1), Duration::from_millis(100));
-        assert_eq!(retry_delay(&config, 2), Duration::from_millis(200));
-        assert_eq!(retry_delay(&config, 3), Duration::from_millis(250));
-        assert_eq!(retry_delay(&config, 20), Duration::from_millis(250));
+        let policy = ConsumerRetryPolicy::new(&retry, None).unwrap();
+        assert_eq!(policy.retry_delay_ms(1), 100);
+        assert_eq!(policy.retry_delay_ms(2), 200);
+        assert_eq!(policy.retry_delay_ms(3), 250);
+        assert_eq!(policy.retry_delay_ms(20), 250);
     }
 }

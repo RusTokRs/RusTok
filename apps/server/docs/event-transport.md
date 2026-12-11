@@ -265,6 +265,14 @@ failure during either unpublished cleanup path is recorded as incomplete shutdow
 owns legacy Outbox obligation registration and backfill. Source regression
 tests for cursor opening and finalization are authored, not run.
 
+The three specialized workers share the Events-owned validated attempt
+budget, exponential backoff and idle-poll bounds. Product Index still
+uses the relay limit only; Forum Search and Social Graph use the DLQ limit
+when enabled. Existing stage-specific retryability, attempt counters, ACK
+ordering, poison recovery and interruptible waits remain unchanged.
+The host retains its existing environment names and parsing rules.
+Retry policy regressions are authored, not run.
+
 Settings and runtime locations:
 
 - bootstrap settings: `apps/server/src/common/settings.rs`

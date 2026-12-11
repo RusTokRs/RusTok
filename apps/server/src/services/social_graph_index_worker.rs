@@ -15,7 +15,10 @@ use rustok_social_graph::index_consumer::{
     SocialGraphIndexConsumer, SocialGraphIndexDlqPublishOutcome, SocialGraphIndexProcessOutcome,
 };
 use rustok_telemetry::runtime_consumer_metrics;
-use rustok_events_module::{ConsumerLoopExit, finish_iggy_consumer};
+use rustok_events_module::{
+    ConsumerLoopExit, ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll,
+    finish_iggy_consumer,
+};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -33,8 +36,6 @@ use crate::services::stop_handle::{
 
 const ENABLE_ENV: &str = "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED";
 const IDLE_POLL_ENV: &str = "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_IDLE_POLL_MS";
-const DEFAULT_IDLE_POLL_MS: u64 = 500;
-const MAX_IDLE_POLL_MS: u64 = 60_000;
 const RAW_POISON_PUBLISH_LEASE: Duration = Duration::from_secs(30);
 const METRICS_CONSUMER: &str = "social_graph_index";
 const STAGE_STARTUP: &str = "startup";
@@ -49,9 +50,7 @@ static SOCIAL_GRAPH_INDEX_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
 struct SocialGraphIndexWorkerConfig {
-    max_attempts: u32,
-    base_backoff: Duration,
-    max_backoff: Duration,
+    retry: ConsumerRetryPolicy,
     idle_poll: Duration,
     dlq_enabled: bool,
 }
@@ -59,44 +58,18 @@ struct SocialGraphIndexWorkerConfig {
 impl SocialGraphIndexWorkerConfig {
     fn from_context(ctx: &ServerRuntimeContext) -> Result<Self> {
         let settings = ctx.settings();
-        let max_attempts = if settings.events.dlq.enabled {
-            settings.events.dlq.max_attempts
-        } else {
-            settings.events.relay_retry_policy.max_attempts
-        };
-        let max_attempts = u32::try_from(max_attempts).map_err(|_| {
-            Error::Message(
-                "Social Graph Index consumer max attempts must be a positive u32".to_string(),
-            )
-        })?;
-        if max_attempts == 0 {
-            return Err(Error::Message(
-                "Social Graph Index consumer max attempts must be greater than zero".to_string(),
-            ));
-        }
-
-        let base_backoff =
-            Duration::from_millis(settings.events.relay_retry_policy.base_backoff_ms);
-        let max_backoff = Duration::from_millis(settings.events.relay_retry_policy.max_backoff_ms);
-        if base_backoff.is_zero() || max_backoff < base_backoff {
-            return Err(Error::Message(
-                "Social Graph Index consumer retry backoff must be positive and bounded"
-                    .to_string(),
-            ));
-        }
-
-        let idle_poll_ms = optional_u64_env(IDLE_POLL_ENV, DEFAULT_IDLE_POLL_MS)?;
-        if idle_poll_ms == 0 || idle_poll_ms > MAX_IDLE_POLL_MS {
-            return Err(Error::Message(format!(
-                "{IDLE_POLL_ENV} must be between 1 and {MAX_IDLE_POLL_MS}"
-            )));
-        }
+        let retry = ConsumerRetryPolicy::new(
+            &settings.events.relay_retry_policy,
+            Some(&settings.events.dlq),
+        )
+        .map_err(|error| Error::Message(format!("Social Graph Index: {error}")))?;
+        let idle_poll_ms = optional_u64_env(IDLE_POLL_ENV, DEFAULT_CONSUMER_IDLE_POLL_MS)?;
+        let idle_poll = consumer_idle_poll(IDLE_POLL_ENV, idle_poll_ms)
+            .map_err(|error| Error::Message(error.to_string()))?;
 
         Ok(Self {
-            max_attempts,
-            base_backoff,
-            max_backoff,
-            idle_poll: Duration::from_millis(idle_poll_ms),
+            retry,
+            idle_poll,
             dlq_enabled: settings.events.dlq.enabled,
         })
     }
@@ -273,7 +246,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
                 instance_id,
                 consumer_group = SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
                 dlq_enabled = config.dlq_enabled,
-                max_attempts = config.max_attempts,
+                max_attempts = config.retry.max_attempts(),
                 "Starting Social Graph Index consumer worker"
             );
             ctx.shared_insert(SocialGraphIndexWorkerHandle {
@@ -536,18 +509,18 @@ async fn process_delivery(
                     STAGE_PROJECTION,
                     error_code,
                 );
-                if retryable && attempt < config.max_attempts {
-                    let delay = retry_delay(config, attempt);
+                if retryable && config.retry.can_retry(attempt) {
+                    let delay_ms = config.retry.retry_delay_ms(attempt);
                     runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_PROJECTION);
                     tracing::warn!(
                         worker = METRICS_CONSUMER,
                         event_id = %consumed.envelope.id(),
                         error_code,
                         attempt,
-                        retry_delay_ms = duration_millis(delay),
+                        retry_delay_ms = delay_ms,
                         "Social Graph Index projection failed; retrying without acknowledgement"
                     );
-                    if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                    if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                         return Ok(DeliveryCompletion::Stopped);
                     }
                     attempt += 1;
@@ -624,8 +597,8 @@ async fn publish_dead_lettered_result(
                 runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, result);
                 return Ok(DlqPublishCompletion::Published(outcome));
             }
-            Err(error) if error.is_retryable() && attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_DLQ_PUBLISH,
@@ -637,10 +610,10 @@ async fn publish_dead_lettered_result(
                     event_id = %consumed.envelope.id(),
                     error_code = error.stable_code(),
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Durable DLQ receipt publication is retryable; retaining the source delivery"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Ok(DlqPublishCompletion::Stopped);
                 }
                 attempt += 1;
@@ -684,8 +657,8 @@ async fn process_decode_failure(
     let continuing_durable_receipt = loop {
         match poison_receipts.find(&identity).await {
             Ok(existing) => break existing.is_some(),
-            Err(error) if error.is_retryable() && lookup_attempt < config.max_attempts => {
-                let delay = retry_delay(config, lookup_attempt);
+            Err(error) if error.is_retryable() && config.retry.can_retry(lookup_attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(lookup_attempt);
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_POISON_RECEIPT,
@@ -696,10 +669,10 @@ async fn process_decode_failure(
                     worker = METRICS_CONSUMER,
                     error_code = error.stable_code(),
                     attempt = lookup_attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Neutral poison receipt lookup failed; retaining source offset"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Ok(RawPoisonCompletion::Stopped);
                 }
                 lookup_attempt += 1;
@@ -747,8 +720,8 @@ async fn process_decode_failure(
                 runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, "already_published");
                 break true;
             }
-            Ok(ConsumerPoisonPublishClaim::Busy) if attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Ok(ConsumerPoisonPublishClaim::Busy) if config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_POISON_RECEIPT,
@@ -759,10 +732,10 @@ async fn process_decode_failure(
                     worker = METRICS_CONSUMER,
                     error_code = failure.stable_error_code(),
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Neutral poison receipt is owned by another publisher; retaining the source delivery"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Ok(RawPoisonCompletion::Stopped);
                 }
                 attempt += 1;
@@ -818,8 +791,8 @@ async fn process_decode_failure(
                     }
                 }
             }
-            Err(error) if error.is_retryable() && attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_POISON_RECEIPT,
@@ -830,10 +803,10 @@ async fn process_decode_failure(
                     worker = METRICS_CONSUMER,
                     error_code = error.stable_code(),
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Neutral poison receipt persistence failed; retaining source offset"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Ok(RawPoisonCompletion::Stopped);
                 }
                 attempt += 1;
@@ -887,8 +860,8 @@ async fn mark_raw_poison_published(
             .await
         {
             Ok(()) => return Ok(()),
-            Err(error) if error.is_retryable() && attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_POISON_RECEIPT,
@@ -899,10 +872,10 @@ async fn mark_raw_poison_published(
                     worker = METRICS_CONSUMER,
                     error_code = error.stable_code(),
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Raw poison bytes were published but durable published state failed; retrying persistence only"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Err(
                         "worker stopped after raw poison publication with source offset uncommitted"
                             .to_string(),
@@ -952,8 +925,8 @@ async fn acknowledge_raw_poison_result(
                 }
                 return Ok(RawPoisonCompletion::Completed { recovered });
             }
-            Err(error) if attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(error) if config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_ACKNOWLEDGEMENT,
@@ -964,10 +937,10 @@ async fn acknowledge_raw_poison_result(
                     worker = METRICS_CONSUMER,
                     error_code = error.stable_code(),
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Durable neutral poison result exists but broker acknowledgement failed; retrying acknowledgement only"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Ok(RawPoisonCompletion::Stopped);
                 }
                 attempt += 1;
@@ -998,8 +971,8 @@ async fn acknowledge_terminal_result(
     loop {
         match consumer.acknowledge_consumed(consumed).await {
             Ok(()) => return Ok(DeliveryCompletion::Completed(outcome)),
-            Err(error) if attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(error) if config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_ACKNOWLEDGEMENT,
@@ -1011,10 +984,10 @@ async fn acknowledge_terminal_result(
                     event_id = %consumed.envelope.id(),
                     error_code = error.stable_code(),
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Terminal durable result exists but broker acknowledgement failed; retrying acknowledgement only"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Ok(DeliveryCompletion::Stopped);
                 }
                 attempt += 1;
@@ -1054,18 +1027,6 @@ fn process_outcome_label(outcome: &SocialGraphIndexProcessOutcome) -> &'static s
         SocialGraphIndexProcessOutcome::IgnoredUnrelated { .. } => "ignored_unrelated",
         SocialGraphIndexProcessOutcome::DeadLettered { .. } => "dead_lettered",
     }
-}
-
-fn retry_delay(config: &SocialGraphIndexWorkerConfig, attempt: u32) -> Duration {
-    let shift = attempt.saturating_sub(1).min(20);
-    let multiplier = 1_u64.checked_shl(shift).unwrap_or(u64::MAX);
-    let base_ms = duration_millis(config.base_backoff);
-    let max_ms = duration_millis(config.max_backoff);
-    Duration::from_millis(base_ms.saturating_mul(multiplier).min(max_ms))
-}
-
-fn duration_millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn parse_bool(name: &str, value: &str) -> std::result::Result<bool, String> {
@@ -1110,17 +1071,16 @@ mod tests {
 
     #[test]
     fn exponential_retry_delay_is_bounded() {
-        let config = SocialGraphIndexWorkerConfig {
+        let retry = rustok_events_module::RelayRetryPolicy {
             max_attempts: 10,
-            base_backoff: Duration::from_millis(100),
-            max_backoff: Duration::from_millis(450),
-            idle_poll: Duration::from_millis(500),
-            dlq_enabled: true,
+            base_backoff_ms: 100,
+            max_backoff_ms: 450,
         };
-        assert_eq!(retry_delay(&config, 1), Duration::from_millis(100));
-        assert_eq!(retry_delay(&config, 2), Duration::from_millis(200));
-        assert_eq!(retry_delay(&config, 3), Duration::from_millis(400));
-        assert_eq!(retry_delay(&config, 4), Duration::from_millis(450));
+        let policy = ConsumerRetryPolicy::new(&retry, None).unwrap();
+        assert_eq!(policy.retry_delay_ms(1), 100);
+        assert_eq!(policy.retry_delay_ms(2), 200);
+        assert_eq!(policy.retry_delay_ms(3), 400);
+        assert_eq!(policy.retry_delay_ms(4), 450);
     }
 
     #[test]

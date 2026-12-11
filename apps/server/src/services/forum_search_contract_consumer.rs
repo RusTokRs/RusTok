@@ -14,7 +14,10 @@ use rustok_search::{
     FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC, ForumSearchContractIngress,
     ForumSearchContractIngressOutcome,
 };
-use rustok_events_module::{ConsumerLoopExit, finish_iggy_consumer};
+use rustok_events_module::{
+    ConsumerLoopExit, ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll,
+    finish_iggy_consumer,
+};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -31,17 +34,13 @@ use crate::services::stop_handle::{
 
 const ENABLE_ENV: &str = "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_ENABLED";
 const IDLE_POLL_ENV: &str = "RUSTOK_FORUM_SEARCH_CONTRACT_CONSUMER_IDLE_POLL_MS";
-const DEFAULT_IDLE_POLL_MS: u64 = 500;
-const MAX_IDLE_POLL_MS: u64 = 60_000;
 const POISON_PUBLISH_LEASE: Duration = Duration::from_secs(30);
 const POISON_CLAIM_BUSY_CODE: &str = "iggy.connector.poison_claim_busy";
 static FORUM_SEARCH_CONTRACT_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Clone, Debug)]
 struct ForumSearchContractWorkerConfig {
-    max_attempts: u32,
-    base_backoff: Duration,
-    max_backoff: Duration,
+    retry: ConsumerRetryPolicy,
     idle_poll: Duration,
     dlq_enabled: bool,
 }
@@ -49,44 +48,18 @@ struct ForumSearchContractWorkerConfig {
 impl ForumSearchContractWorkerConfig {
     fn from_context(ctx: &ServerRuntimeContext) -> Result<Self> {
         let settings = ctx.settings();
-        let configured_attempts = if settings.events.dlq.enabled {
-            settings.events.dlq.max_attempts
-        } else {
-            settings.events.relay_retry_policy.max_attempts
-        };
-        let max_attempts = u32::try_from(configured_attempts).map_err(|_| {
-            Error::Message(
-                "Forum Search contract consumer max attempts must fit a positive u32".to_string(),
-            )
-        })?;
-        if max_attempts == 0 {
-            return Err(Error::Message(
-                "Forum Search contract consumer max attempts must be greater than zero".to_string(),
-            ));
-        }
-
-        let base_backoff =
-            Duration::from_millis(settings.events.relay_retry_policy.base_backoff_ms);
-        let max_backoff = Duration::from_millis(settings.events.relay_retry_policy.max_backoff_ms);
-        if base_backoff.is_zero() || max_backoff < base_backoff {
-            return Err(Error::Message(
-                "Forum Search contract consumer retry backoff must be positive and bounded"
-                    .to_string(),
-            ));
-        }
-
-        let idle_poll_ms = optional_u64_env(IDLE_POLL_ENV, DEFAULT_IDLE_POLL_MS)?;
-        if idle_poll_ms == 0 || idle_poll_ms > MAX_IDLE_POLL_MS {
-            return Err(Error::Message(format!(
-                "{IDLE_POLL_ENV} must be between 1 and {MAX_IDLE_POLL_MS}"
-            )));
-        }
+        let retry = ConsumerRetryPolicy::new(
+            &settings.events.relay_retry_policy,
+            Some(&settings.events.dlq),
+        )
+        .map_err(|error| Error::Message(format!("Forum Search contract: {error}")))?;
+        let idle_poll_ms = optional_u64_env(IDLE_POLL_ENV, DEFAULT_CONSUMER_IDLE_POLL_MS)?;
+        let idle_poll = consumer_idle_poll(IDLE_POLL_ENV, idle_poll_ms)
+            .map_err(|error| Error::Message(error.to_string()))?;
 
         Ok(Self {
-            max_attempts,
-            base_backoff,
-            max_backoff,
-            idle_poll: Duration::from_millis(idle_poll_ms),
+            retry,
+            idle_poll,
             dlq_enabled: settings.events.dlq.enabled,
         })
     }
@@ -244,7 +217,7 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
                 consumer_group = FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
                 topic = FORUM_SEARCH_CONTRACT_TOPIC,
                 dlq_enabled = config.dlq_enabled,
-                max_attempts = config.max_attempts,
+                max_attempts = config.retry.max_attempts(),
                 "Starting Forum Search typed invalidation consumer"
             );
             ctx.shared_insert(ForumSearchContractConsumerWorkerHandle {
@@ -390,16 +363,16 @@ async fn process_contract_event(
                 }
                 return Ok(());
             }
-            Err(error) if error.is_retryable() && attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 tracing::warn!(
                     typed_envelope_id = %consumed.envelope.id(),
                     error_code = error.stable_code(),
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Forum Search durable inbox admission failed; retaining broker offset"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Err(ConsumerLoopExit::Stopped);
                 }
                 attempt += 1;
@@ -608,15 +581,15 @@ async fn establish_poison_result(
         {
             Ok(ConsumerPoisonPublishClaim::AlreadyPublished)
             | Ok(ConsumerPoisonPublishClaim::AlreadyAcknowledged) => return Ok(()),
-            Ok(ConsumerPoisonPublishClaim::Busy) if attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Ok(ConsumerPoisonPublishClaim::Busy) if config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 tracing::warn!(
                     error_code = POISON_CLAIM_BUSY_CODE,
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Forum Search poison receipt is owned by another publisher"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Err(ConsumerLoopExit::Stopped);
                 }
                 attempt += 1;
@@ -663,15 +636,15 @@ async fn establish_poison_result(
                     }
                 }
             }
-            Err(error) if error.is_retryable() && attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 tracing::warn!(
                     error_code = error.stable_code(),
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Forum Search poison receipt persistence failed; retaining broker offset"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Err(ConsumerLoopExit::Stopped);
                 }
                 attempt += 1;
@@ -698,15 +671,15 @@ async fn lookup_poison_receipt(
     loop {
         match poison_receipts.find(identity).await {
             Ok(receipt) => return Ok(receipt.is_some()),
-            Err(error) if error.is_retryable() && attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 tracing::warn!(
                     error_code = error.stable_code(),
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Forum Search poison receipt lookup failed; retaining broker offset"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Err(ConsumerLoopExit::Stopped);
                 }
                 attempt += 1;
@@ -737,15 +710,15 @@ async fn mark_poison_published(
             .await
         {
             Ok(()) => return Ok(()),
-            Err(error) if error.is_retryable() && attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 tracing::warn!(
                     error_code = error.stable_code(),
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Forum Search poison bytes were published; retrying durable published state only"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Err(ConsumerLoopExit::Stopped);
                 }
                 attempt += 1;
@@ -772,16 +745,16 @@ async fn acknowledge_event(
     loop {
         match group.acknowledge(consumed).await {
             Ok(()) => return Ok(()),
-            Err(_error) if attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(_error) if config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 tracing::warn!(
                     typed_envelope_id = %consumed.envelope.id(),
                     failure_code = "forum_search_broker_ack_failed",
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Forum Search durable result exists but broker acknowledgement failed"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Err(ConsumerLoopExit::Stopped);
                 }
                 attempt += 1;
@@ -837,16 +810,16 @@ async fn acknowledge_decode_failure_with_receipt(
                 }
                 return Ok(());
             }
-            Err(_error) if attempt < config.max_attempts => {
-                let delay = retry_delay(config, attempt);
+            Err(_error) if config.retry.can_retry(attempt) => {
+                let delay_ms = config.retry.retry_delay_ms(attempt);
                 tracing::warn!(
                     error_code = failure.stable_error_code(),
                     failure_code = "forum_search_decode_ack_failed",
                     attempt,
-                    retry_delay_ms = duration_millis(delay),
+                    retry_delay_ms = delay_ms,
                     "Forum Search raw poison result exists but broker acknowledgement failed"
                 );
-                if wait_for_worker_retry_or_stop(delay, stop_rx).await {
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Err(ConsumerLoopExit::Stopped);
                 }
                 attempt += 1;
@@ -862,20 +835,6 @@ async fn acknowledge_decode_failure_with_receipt(
             }
         }
     }
-}
-
-fn retry_delay(config: &ForumSearchContractWorkerConfig, attempt: u32) -> Duration {
-    let shift = attempt.saturating_sub(1).min(20);
-    let multiplier = 1_u64.checked_shl(shift).unwrap_or(u64::MAX);
-    Duration::from_millis(
-        duration_millis(config.base_backoff)
-            .saturating_mul(multiplier)
-            .min(duration_millis(config.max_backoff)),
-    )
-}
-
-fn duration_millis(duration: Duration) -> u64 {
-    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn parse_bool(name: &str, value: &str) -> std::result::Result<bool, String> {
@@ -909,15 +868,14 @@ mod tests {
 
     #[test]
     fn exponential_retry_delay_is_bounded() {
-        let config = ForumSearchContractWorkerConfig {
+        let retry = rustok_events_module::RelayRetryPolicy {
             max_attempts: 10,
-            base_backoff: Duration::from_millis(100),
-            max_backoff: Duration::from_millis(450),
-            idle_poll: Duration::from_millis(500),
-            dlq_enabled: true,
+            base_backoff_ms: 100,
+            max_backoff_ms: 450,
         };
-        assert_eq!(retry_delay(&config, 1), Duration::from_millis(100));
-        assert_eq!(retry_delay(&config, 2), Duration::from_millis(200));
-        assert_eq!(retry_delay(&config, 4), Duration::from_millis(450));
+        let policy = ConsumerRetryPolicy::new(&retry, None).unwrap();
+        assert_eq!(policy.retry_delay_ms(1), 100);
+        assert_eq!(policy.retry_delay_ms(2), 200);
+        assert_eq!(policy.retry_delay_ms(4), 450);
     }
 }

@@ -32,6 +32,12 @@ pub use profile_control::{ProfileChange, prepare_iggy_retirement, save_profile};
 pub use module::EventsModule;
 
 #[cfg(feature = "iggy-worker")]
+mod consumer_retry;
+#[cfg(feature = "iggy-worker")]
+pub use consumer_retry::{
+    ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll,
+};
+#[cfg(feature = "iggy-worker")]
 pub mod event_dlq_duplicate_alert_observer;
 #[cfg(feature = "iggy-worker")]
 pub mod iggy_module_delivery_worker;
