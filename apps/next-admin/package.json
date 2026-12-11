@@ -44,7 +44,7 @@
     "format:check": "prettier --check .",
     "prepare": "husky",
     "test:forum": "node --experimental-strip-types --test packages/forum/src/api/forum.test.mjs packages/forum/src/components/forum-reply-editor.test.mjs packages/forum/src/forum-contract.test.mjs",
-    "test:auth": "node --experimental-strip-types --test src/shared/api/auth-credentials.test.mjs src/shared/api/auth-server.test.mjs src/shared/api/auth-session.test.mjs src/shared/api/graphql.test.mjs src/app/api/rustok/auth-lifecycle/route.test.mjs src/app/api/rustok/registry/route.test.mjs src/app/api/rustok/ai/session-events/route.test.mjs"
+    "test:auth": "node --experimental-strip-types --test src/shared/api/auth-credentials.test.mjs src/shared/api/auth-server.test.mjs src/shared/api/auth-session.test.mjs src/shared/api/graphql.test.mjs src/app/api/rustok/auth-lifecycle/route.test.mjs src/app/api/rustok/registry/route.test.mjs src/app/api/rustok/ai/session-events/route.test.mjs && tsx --test packages/auth/src/users/model/user-creation.test.ts"
   },
   "lint-staged": {
     "**/*.{js,jsx,tsx,ts,css,less,scss,sass}": [

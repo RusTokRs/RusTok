@@ -21,7 +21,7 @@ import {
   SelectValue
 } from '@/shared/ui/shadcn/select';
 import { toast } from 'sonner';
-import { useRoleSubmission } from './use-role-submission';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { assignUserRole, listAssignableUserRoles, type AssignUserRolePayload } from '../api/roles';
 
@@ -63,7 +63,7 @@ function AssignRoleForm({
   const t = useTranslations('rbac');
   const [userId, setUserId] = React.useState(defaultUserId);
   const [draftRoleId, setRoleId] = React.useState<string>();
-  const { submitting: isSubmitting, pending, mounted, submit } = useRoleSubmission();
+  const { submitting: isSubmitting, pending, mounted, submit } = useAdminSubmission();
 
   const targetId = userId.trim().toLowerCase();
   const validUser = UUID_REGEX.test(targetId) && targetId !== '00000000-0000-0000-0000-000000000000';

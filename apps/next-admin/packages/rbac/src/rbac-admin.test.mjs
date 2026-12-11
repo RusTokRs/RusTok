@@ -582,7 +582,7 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
 
 test('role submissions reject a second write immediately and skip state updates after unmount', async () => {
   const hookSource = stripTypeScriptTypes(
-    readFileSync(new URL('./components/use-role-submission.ts', import.meta.url), 'utf8')
+    readFileSync(new URL('../../../src/shared/hooks/use-admin-submission.ts', import.meta.url), 'utf8')
       .replace("import * as React from 'react';", '')
       .replace('export function', 'function')
   );
@@ -593,7 +593,7 @@ test('role submissions reject a second write immediately and skip state updates 
     useRef: current => ({ current }),
     useEffect: effect => { unmount = effect(); }
   };
-  const hook = compileFunction(hookSource + '\nreturn useRoleSubmission();', ['React'])(React);
+  const hook = compileFunction(hookSource + '\nreturn useAdminSubmission();', ['React'])(React);
   let finish;
   const write = hook.submit(() => new Promise(resolve => { finish = resolve; }));
   assert.equal(hook.pending.current, true);

@@ -14,7 +14,7 @@ import { Input } from '@/shared/ui/shadcn/input';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { toast } from 'sonner';
-import { useRoleSubmission } from './use-role-submission';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import {
   updateRole,
   type PlatformPermissionItem,
@@ -55,7 +55,7 @@ export function EditRoleDialog({
   const [selectedPermissions, setSelectedPermissions] = React.useState<
     string[]
   >([]);
-  const { submitting, pending, mounted, submit } = useRoleSubmission();
+  const { submitting, pending, mounted, submit } = useAdminSubmission();
 
   React.useEffect(() => {
     if (open && role) {

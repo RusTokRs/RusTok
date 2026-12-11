@@ -3026,28 +3026,50 @@ export type AppMessageKey =
   | 'users.action.title'
   | 'users-action-view-profile'
   | 'users.action.view.profile'
+  | 'users-create-accessUnavailable'
+  | 'users.create.accessUnavailable'
   | 'users-create-button'
   | 'users.create.button'
   | 'users-create-cancel'
   | 'users.create.cancel'
+  | 'users-create-closeAndRefresh'
+  | 'users.create.closeAndRefresh'
+  | 'users-create-confirmed'
+  | 'users.create.confirmed'
   | 'users-create-creating'
   | 'users.create.creating'
+  | 'users-create-defaultRole'
+  | 'users.create.defaultRole'
+  | 'users-create-description'
+  | 'users.create.description'
   | 'users-create-emailLabel'
   | 'users.create.emailLabel'
   | 'users-create-errorRequired'
   | 'users.create.errorRequired'
+  | 'users-create-invalid'
+  | 'users.create.invalid'
   | 'users-create-nameLabel'
   | 'users.create.nameLabel'
   | 'users-create-passwordLabel'
   | 'users.create.passwordLabel'
+  | 'users-create-rejected'
+  | 'users.create.rejected'
   | 'users-create-roleLabel'
   | 'users.create.roleLabel'
+  | 'users-create-rolesLoading'
+  | 'users.create.rolesLoading'
+  | 'users-create-rolesUnavailable'
+  | 'users.create.rolesUnavailable'
+  | 'users-create-selectRole'
+  | 'users.create.selectRole'
   | 'users-create-statusLabel'
   | 'users.create.statusLabel'
   | 'users-create-submit'
   | 'users.create.submit'
   | 'users-create-title'
   | 'users.create.title'
+  | 'users-create-unconfirmed'
+  | 'users.create.unconfirmed'
   | 'users-detail-back'
   | 'users.detail.back'
   | 'users-detail-cancel'
@@ -6220,28 +6242,50 @@ export interface AppMessageArgs {
   'users.action.title'?: Record<string, never>;
   'users-action-view-profile'?: Record<string, never>;
   'users.action.view.profile'?: Record<string, never>;
+  'users-create-accessUnavailable'?: Record<string, never>;
+  'users.create.accessUnavailable'?: Record<string, never>;
   'users-create-button'?: Record<string, never>;
   'users.create.button'?: Record<string, never>;
   'users-create-cancel'?: Record<string, never>;
   'users.create.cancel'?: Record<string, never>;
+  'users-create-closeAndRefresh'?: Record<string, never>;
+  'users.create.closeAndRefresh'?: Record<string, never>;
+  'users-create-confirmed'?: Record<string, never>;
+  'users.create.confirmed'?: Record<string, never>;
   'users-create-creating'?: Record<string, never>;
   'users.create.creating'?: Record<string, never>;
+  'users-create-defaultRole'?: Record<string, never>;
+  'users.create.defaultRole'?: Record<string, never>;
+  'users-create-description'?: Record<string, never>;
+  'users.create.description'?: Record<string, never>;
   'users-create-emailLabel'?: Record<string, never>;
   'users.create.emailLabel'?: Record<string, never>;
   'users-create-errorRequired'?: Record<string, never>;
   'users.create.errorRequired'?: Record<string, never>;
+  'users-create-invalid': { 'detail': string | number | Date };
+  'users.create.invalid': { 'detail': string | number | Date };
   'users-create-nameLabel'?: Record<string, never>;
   'users.create.nameLabel'?: Record<string, never>;
   'users-create-passwordLabel'?: Record<string, never>;
   'users.create.passwordLabel'?: Record<string, never>;
+  'users-create-rejected'?: Record<string, never>;
+  'users.create.rejected'?: Record<string, never>;
   'users-create-roleLabel'?: Record<string, never>;
   'users.create.roleLabel'?: Record<string, never>;
+  'users-create-rolesLoading'?: Record<string, never>;
+  'users.create.rolesLoading'?: Record<string, never>;
+  'users-create-rolesUnavailable'?: Record<string, never>;
+  'users.create.rolesUnavailable'?: Record<string, never>;
+  'users-create-selectRole'?: Record<string, never>;
+  'users.create.selectRole'?: Record<string, never>;
   'users-create-statusLabel'?: Record<string, never>;
   'users.create.statusLabel'?: Record<string, never>;
   'users-create-submit'?: Record<string, never>;
   'users.create.submit'?: Record<string, never>;
   'users-create-title'?: Record<string, never>;
   'users.create.title'?: Record<string, never>;
+  'users-create-unconfirmed'?: Record<string, never>;
+  'users.create.unconfirmed'?: Record<string, never>;
   'users-detail-back'?: Record<string, never>;
   'users.detail.back'?: Record<string, never>;
   'users-detail-cancel'?: Record<string, never>;
@@ -9415,28 +9459,50 @@ export interface AppMessages {
   'users.action.title': Record<string, never>;
   'users-action-view-profile': Record<string, never>;
   'users.action.view.profile': Record<string, never>;
+  'users-create-accessUnavailable': Record<string, never>;
+  'users.create.accessUnavailable': Record<string, never>;
   'users-create-button': Record<string, never>;
   'users.create.button': Record<string, never>;
   'users-create-cancel': Record<string, never>;
   'users.create.cancel': Record<string, never>;
+  'users-create-closeAndRefresh': Record<string, never>;
+  'users.create.closeAndRefresh': Record<string, never>;
+  'users-create-confirmed': Record<string, never>;
+  'users.create.confirmed': Record<string, never>;
   'users-create-creating': Record<string, never>;
   'users.create.creating': Record<string, never>;
+  'users-create-defaultRole': Record<string, never>;
+  'users.create.defaultRole': Record<string, never>;
+  'users-create-description': Record<string, never>;
+  'users.create.description': Record<string, never>;
   'users-create-emailLabel': Record<string, never>;
   'users.create.emailLabel': Record<string, never>;
   'users-create-errorRequired': Record<string, never>;
   'users.create.errorRequired': Record<string, never>;
+  'users-create-invalid': { 'detail': string | number | Date };
+  'users.create.invalid': { 'detail': string | number | Date };
   'users-create-nameLabel': Record<string, never>;
   'users.create.nameLabel': Record<string, never>;
   'users-create-passwordLabel': Record<string, never>;
   'users.create.passwordLabel': Record<string, never>;
+  'users-create-rejected': Record<string, never>;
+  'users.create.rejected': Record<string, never>;
   'users-create-roleLabel': Record<string, never>;
   'users.create.roleLabel': Record<string, never>;
+  'users-create-rolesLoading': Record<string, never>;
+  'users.create.rolesLoading': Record<string, never>;
+  'users-create-rolesUnavailable': Record<string, never>;
+  'users.create.rolesUnavailable': Record<string, never>;
+  'users-create-selectRole': Record<string, never>;
+  'users.create.selectRole': Record<string, never>;
   'users-create-statusLabel': Record<string, never>;
   'users.create.statusLabel': Record<string, never>;
   'users-create-submit': Record<string, never>;
   'users.create.submit': Record<string, never>;
   'users-create-title': Record<string, never>;
   'users.create.title': Record<string, never>;
+  'users-create-unconfirmed': Record<string, never>;
+  'users.create.unconfirmed': Record<string, never>;
   'users-detail-back': Record<string, never>;
   'users.detail.back': Record<string, never>;
   'users-detail-cancel': Record<string, never>;
