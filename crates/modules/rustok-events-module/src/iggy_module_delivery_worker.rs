@@ -8,7 +8,7 @@ use std::time::Duration;
 use rustok_core::events::{EventBus, EventTransport};
 use rustok_events::event_schemas;
 use rustok_iggy::IggyTransport;
-use rustok_iggy::module_consumer::IggyModuleConsumer;
+use crate::module_consumer::IggyModuleConsumer;
 use rustok_iggy::postgres_journal::{
     JOURNAL_MODULE_GROUP, PostgresJournalTransport, ReplicationConfig,
 };
@@ -305,19 +305,27 @@ impl IggyModuleDeliveryConfig {
         let mut opened = Vec::new();
         for (topic, event_types) in topics {
             if !may_admit_next_worker_operation(&stop) {
-                close_opened(opened).await;
+                close_opened(opened).await.map_err(|error| {
+                    start_error(format!("server shutdown requested; {error}"))
+                })?;
                 return Err(start_error("server shutdown requested"));
             }
             match self.open(&group, topic, &event_types).await {
                 Ok(delivery) => opened.push((topic, event_types, delivery)),
                 Err(error) => {
-                    close_opened(opened).await;
-                    return Err(start_error(error));
+                    return Err(match close_opened(opened).await {
+                        Ok(()) => start_error(error),
+                        Err(cleanup) => {
+                            start_error(format!("{error}; cursor cleanup failed: {cleanup}"))
+                        }
+                    });
                 }
             }
         }
         if !may_admit_next_worker_operation(&stop) {
-            close_opened(opened).await;
+            close_opened(opened).await.map_err(|error| {
+                start_error(format!("server shutdown requested; {error}"))
+            })?;
             return Err(start_error("server shutdown requested"));
         }
         let ready: Vec<_> = opened
@@ -374,11 +382,21 @@ fn start_error(error: impl std::fmt::Display) -> Error {
     Error::External(format!("Iggy module delivery startup failed: {error}"))
 }
 
-async fn close_opened(opened: Vec<(&str, Vec<String>, TopicDelivery)>) {
+async fn close_opened(opened: Vec<(&str, Vec<String>, TopicDelivery)>) -> Result<()> {
+    let mut failures = Vec::new();
     for (topic, _, delivery) in opened {
         if let Err(error) = delivery.shutdown().await {
             tracing::error!(topic, %error, "Could not close Iggy cursor after startup failure");
+            failures.push(format!("{topic}: {error}"));
         }
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(Error::External(format!(
+            "Iggy cursor cleanup incomplete: {}",
+            failures.join("; ")
+        )))
     }
 }
 

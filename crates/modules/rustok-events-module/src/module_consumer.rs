@@ -2,13 +2,12 @@ use std::sync::Arc;
 
 use rustok_core::events::{AcknowledgedModuleDelivery, EventBus, EventTransport};
 use rustok_core::{Error, Result};
-use rustok_iggy_connector::TopicDurability;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, TransactionTrait, Value};
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
-use crate::producer::event_topic;
-use crate::{ConsumedContractEvent, IggyTransport, PersistentContractConsumerGroup};
+use rustok_iggy::producer::event_topic;
+use rustok_iggy::{ConsumedContractEvent, IggyTransport, PersistentContractConsumerGroup};
 
 /// Completes module delivery from the standalone Iggy profile. The broker
 /// supplies the source event. PostgreSQL stores only completion evidence.
@@ -50,7 +49,7 @@ impl IggyModuleConsumer {
                 "invalid Iggy module consumer topic".into(),
             ));
         }
-        if broker.config().topology.consumer_offset_durability != TopicDurability::Persisted {
+        if !broker.has_persisted_consumer_offsets() {
             return Err(Error::Validation(
                 "Iggy module delivery requires persisted consumer offsets".into(),
             ));

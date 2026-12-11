@@ -80,8 +80,6 @@ mod dlq_publisher;
 pub mod health;
 #[cfg(feature = "migrations")]
 pub mod migrations;
-#[cfg(feature = "iggy")]
-pub mod module_consumer;
 pub mod partitioning;
 #[cfg(feature = "iggy")]
 pub mod position;

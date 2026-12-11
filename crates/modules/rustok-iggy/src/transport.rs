@@ -339,6 +339,15 @@ impl IggyTransport {
             .await
     }
 
+    /// Whether consumer offsets survive broker restarts on this route.
+    ///
+    /// Event delivery requires persisted offsets before granting ACK authority
+    /// to a module consumer.
+    pub fn has_persisted_consumer_offsets(&self) -> bool {
+        self.config.topology.consumer_offset_durability
+            == rustok_iggy_connector::TopicDurability::Persisted
+    }
+
     pub fn config(&self) -> &IggyConfig {
         &self.config
     }

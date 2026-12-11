@@ -22,7 +22,7 @@ profile-read = ["dep:sea-orm"]
 receipt-retention = ["dep:rustok-outbox-storage", "dep:rustok-runtime", "dep:sea-orm", "dep:chrono", "dep:tokio", "dep:tracing"]
 # Independent worker implementations; publisher-only clients need neither.
 outbox-worker = ["outbox-publisher", "receipt-retention", "dep:rustok-outbox", "dep:rustok-api", "dep:futures-util", "dep:uuid", "dep:rustok-telemetry"]
-iggy-worker = ["iggy-publisher", "receipt-retention", "dep:uuid"]
+iggy-worker = ["iggy-publisher", "receipt-retention", "dep:uuid", "dep:sha2", "dep:serde_json"]
 # Full host switching and historical cross-backend cutover.
 profile-control = ["profile-read", "outbox-worker", "iggy-worker", "rustok-outbox/iggy"]
 
@@ -41,6 +41,8 @@ rustok-telemetry = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration.workspace = true
 serde.workspace = true
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 uuid = { workspace = true, optional = true }
