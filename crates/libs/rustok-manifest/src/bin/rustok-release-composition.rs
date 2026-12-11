@@ -141,6 +141,81 @@ mod tests {
     }
 
     #[test]
+    fn release_can_omit_media_and_profiles_without_admitting_live_removal() {
+        let shipped =
+            rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml"))
+                .unwrap();
+        let cargo = include_str!("../../../../../apps/server/Cargo.toml");
+        let graph = native_build::ServerFeatureGraph::from_cargo_toml(cargo).unwrap();
+        let plan = |manifest: &rustok_manifest::ModulesManifest| {
+            let roots = server_features_with_connectors(
+                cargo,
+                |slug| manifest.modules.contains_key(slug),
+                manifest.modules.iter().filter_map(|(slug, spec)| {
+                    (spec.automatic_connector == Some(true)).then_some(slug.as_str())
+                }),
+            )
+            .unwrap();
+            graph.effective_module_slugs(&roots).unwrap()
+        };
+
+        let full = plan(&shipped);
+        for slug in ["media", "profiles", "forum", "ai_media_connector"] {
+            assert!(full.contains(slug));
+        }
+        assert!(!native_build::supports_native_membership_candidate("media"));
+        assert!(!native_build::supports_native_membership_candidate(
+            "profiles"
+        ));
+
+        let mut without_media = shipped.clone();
+        without_media.modules.remove("media");
+        assert!(validate_modules_manifest(&without_media).is_err());
+        // Declared hard dependents must be removed by explicit review.
+        for slug in ["profiles", "forum"] {
+            without_media.modules.remove(slug).unwrap();
+        }
+        let connectors = shipped
+            .modules
+            .iter()
+            .filter(|(_, spec)| spec.automatic_connector == Some(true))
+            .map(|(slug, spec)| (slug.clone(), spec.depends_on.clone().unwrap()))
+            .collect();
+        let installed = without_media.modules.keys().cloned().collect();
+        let delta = rustok_manifest::connectors::reconcile(&connectors, &installed).unwrap();
+        assert_eq!(delta.remove, ["ai_media_connector".to_owned()].into());
+        assert!(delta.add.is_empty());
+        without_media
+            .modules
+            .retain(|slug, _| !delta.remove.contains(slug));
+        if let Some(defaults) = without_media
+            .settings
+            .as_mut()
+            .and_then(|settings| settings.default_enabled.as_mut())
+        {
+            defaults.retain(|slug| without_media.modules.contains_key(slug));
+        }
+        validate_modules_manifest(&without_media).unwrap();
+        let reduced = plan(&without_media);
+        assert_eq!(
+            full.difference(&reduced)
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["ai_media_connector", "forum", "media", "profiles"]
+        );
+        assert!(reduced.contains("ai"));
+
+        // The choice of Profiles is independent when its Media owner stays.
+        let mut without_profiles = shipped;
+        without_profiles.modules.remove("profiles").unwrap();
+        validate_modules_manifest(&without_profiles).unwrap();
+        let reduced = plan(&without_profiles);
+        assert!(reduced.contains("media"));
+        assert!(reduced.contains("ai_media_connector"));
+        assert!(!reduced.contains("profiles"));
+    }
+
+    #[test]
     fn release_preserves_explicit_digital_key_membership_without_making_it_default() {
         let manifest =
             rustok_manifest::parse_modules_manifest(include_str!("../../../../../modules.toml"))

@@ -16,7 +16,10 @@
 The shared policy distinguishes backend-only Tax from independently selectable
 Leptos Blog, Forum and Forms. Candidate and release preflight follow
 package-local Cargo aliases and reject effective modules absent from the
-reviewed manifest. Physical dependency isolation requires actual builds.
+reviewed manifest. Media and Profiles default on for ordinary Cargo builds
+but follow reviewed manifest membership for explicit native builds. This does
+not admit live module membership changes. Physical dependency isolation
+requires actual builds.
 
 ## Integration
 

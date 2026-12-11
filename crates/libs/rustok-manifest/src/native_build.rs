@@ -231,10 +231,17 @@ pub fn server_features(
             if matches!(feature.as_str(), "mod-ai" | "ai-translation") && !installed("ai") {
                 return false;
             }
-            MANAGED_MODULES
-                .iter()
-                .find(|module| module.server_feature == feature.as_str())
-                .is_none_or(|module| installed(module.slug))
+            // These defaults apply to plain Cargo builds, not to reviewed
+            // release membership. Keep them separate from live admission:
+            // their schema history survives even with both runtimes omitted.
+            match feature.as_str() {
+                "mod-media" => installed("media"),
+                "mod-profiles" => installed("profiles"),
+                name => MANAGED_MODULES
+                    .iter()
+                    .find(|module| module.server_feature == name)
+                    .is_none_or(|module| installed(module.slug)),
+            }
         })
         .cloned()
         .collect())

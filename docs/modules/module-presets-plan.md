@@ -314,9 +314,10 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   hard dependencies on Media and must be explicitly removed first, not
   cascaded. The Profiles Leptos storefront package now follows explicit
   Profiles membership instead of being selected by every `ssr` build. The
-  ordinary default storefront still includes Profiles. Server default roots
-  for Media and Profiles still block an exact Media-free release. Even with
-  those server roots manually excluded, the migration inventory still includes
+  ordinary default storefront still includes Profiles. A reviewed native
+  release now selects the Media and Profiles server roots only when present
+  in its manifest; ordinary Cargo defaults remain unchanged. The migration
+  inventory still includes
   the Media and Profiles owner packages, but only their `migrations` features.
   Both keep their historical migrations even when neither runtime is selected.
   Blog (including its Leptos storefront) and Customer now link only the
@@ -327,9 +328,8 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   admin capability contract; the embedded host supplies the
   owner when selected. Native Media admin requests require effective tenant
   availability; the picker cannot access an unselected or disabled owner.
-  The remaining server-root selection and independent hard dependencies must
-  be verified against a real candidate build. Media remains outside live
-  native membership candidate admission.
+  This is build selection, not live membership admission. Media and Profiles
+  remain outside live native membership candidate admission.
 - AI ↔ Order uses the same automatic membership rule. It replaces the host's
   direct AI-to-checkout wiring with a factory for a read-only status reader.
   Shipped profiles default to enabling the connector with Order; the reader still
