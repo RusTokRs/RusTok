@@ -42,3 +42,4 @@ comments-moderation-journalError = Moderation recovery is unavailable. Reload be
 comments-moderation-outcomeUnknown = Moderation outcome is not confirmed. Retry the exact decision before continuing.
 comments-moderation-retry = Retry moderation
 comments-moderation-rejected = Decision rejected. Review the refreshed comment before trying again.
+comments-moderation-staleRevision = The comment changed after review. Review the refreshed version before making a new decision.

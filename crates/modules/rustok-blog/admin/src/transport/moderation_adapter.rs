@@ -115,8 +115,13 @@ pub async fn moderate_comment(
     ).await {
         Ok(response) if response.moderate_comment => Ok(BlogModerationOutcome::Applied),
         Ok(_) => Err(GraphqlHttpError::Graphql("Moderation returned false".into())),
-        Err(error) if error.extensions.as_ref().and_then(|e| e.outcome.as_deref()) == Some("rejected") =>
-            Ok(BlogModerationOutcome::Rejected),
+        Err(error) if error.extensions.as_ref().and_then(|e| e.outcome.as_deref()) == Some("rejected") => {
+            if error.extensions.as_ref().and_then(|e| e.code.as_deref()) == Some("comments.moderation_stale_revision") {
+                Ok(BlogModerationOutcome::StaleRevision)
+            } else {
+                Ok(BlogModerationOutcome::Rejected)
+            }
+        }
         Err(error) => Err(error.error),
     }
 }

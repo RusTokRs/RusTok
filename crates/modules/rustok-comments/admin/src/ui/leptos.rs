@@ -288,7 +288,12 @@ pub fn CommentsAdmin() -> impl IntoView {
                 } else {
                     pending.set(None);
                     set_refresh_nonce.update(|value| *value = value.saturating_add(1));
-                    if outcome == ModerationOutcome::Rejected {
+                    if outcome == ModerationOutcome::StaleRevision {
+                        set_mutation_error.set(Some(t(
+                            Some(locale.get_untracked().as_str()), "comments.moderation.staleRevision",
+                            "The comment changed after review. Review the refreshed version before making a new decision.",
+                        ).into_owned()));
+                    } else if outcome == ModerationOutcome::Rejected {
                         set_mutation_error.set(Some(t(
                             Some(locale.get_untracked().as_str()), "comments.moderation.rejected",
                             "Decision rejected. Review the refreshed comment before trying again.",

@@ -151,7 +151,8 @@ export function BlogModerationPanel({
       queueRef.current = null;
       setData(null);
       setPending(undefined);
-      if (outcome === 'rejected') toast.error(t('moderation.rejected'));
+      if (outcome === 'stale_revision') toast.error(t('moderation.staleRevision'));
+      else if (outcome === 'rejected') toast.error(t('moderation.rejected'));
       else toast.success(t('moderation.updated'));
       setLoading(true);
       setRevision((value) => value + 1);

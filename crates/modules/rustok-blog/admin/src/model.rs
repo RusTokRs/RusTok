@@ -243,6 +243,7 @@ pub enum BlogModerationStatus {
 pub enum BlogModerationOutcome {
     Applied,
     Rejected,
+    StaleRevision,
 }
 
 impl BlogModerationStatus {

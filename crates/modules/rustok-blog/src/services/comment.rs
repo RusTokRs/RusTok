@@ -724,7 +724,8 @@ fn comments_port_error_to_blog_error(error: PortError) -> BlogError {
         PortErrorKind::Timeout => rustok_core::error::ErrorKind::Timeout,
         PortErrorKind::InvariantViolation => rustok_core::error::ErrorKind::Internal,
     };
-    let rejected = !error.retryable && error.code == rustok_comments::ports::MODERATION_REJECTED;
+    let rejected = !error.retryable && matches!(error.code.as_str(),
+        rustok_comments::ports::MODERATION_REJECTED | rustok_comments::ports::MODERATION_STALE_REVISION);
     let mapped = BlogError::Rich(Box::new(
         rustok_core::error::RichError::new(kind, error.message).with_error_code(error.code),
     ));
@@ -748,6 +749,14 @@ mod moderation_outcome_tests {
         let marker = PortError::conflict(rustok_comments::ports::MODERATION_REJECTED, "confirmed rejection");
         assert!(matches!(comments_port_error_to_blog_error(marker.clone()), BlogError::ModerationRejected(_)));
         assert!(!matches!(comments_port_error_to_blog_error(marker.with_retryable(true)), BlogError::ModerationRejected(_)));
+        let raw_stale = PortError::conflict("comments.stale_revision", "unconfirmed");
+        assert!(!matches!(comments_port_error_to_blog_error(raw_stale), BlogError::ModerationRejected(_)));
+        let stale = PortError::conflict(rustok_comments::ports::MODERATION_STALE_REVISION, "confirmed stale revision");
+        match comments_port_error_to_blog_error(stale.clone()) {
+            BlogError::ModerationRejected(public) => assert_eq!(public.code, rustok_comments::ports::MODERATION_STALE_REVISION),
+            other => panic!("expected confirmed stale revision, got {other:?}"),
+        }
+        assert!(!matches!(comments_port_error_to_blog_error(stale.with_retryable(true)), BlogError::ModerationRejected(_)));
     }
 }
 

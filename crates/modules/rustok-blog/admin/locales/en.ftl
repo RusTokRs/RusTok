@@ -273,3 +273,4 @@ blog-moderation-retry = Retry moderation
 blog-moderation-journalError = The moderation recovery record could not be accessed. Reload before continuing.
 
 blog-moderation-rejected = The moderation decision was rejected. Review the refreshed comment before trying again.
+blog-moderation-staleRevision = The comment changed after review. Review the refreshed version before making a new decision.

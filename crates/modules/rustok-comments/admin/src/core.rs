@@ -255,6 +255,7 @@ impl DetailKey {
 pub(crate) enum ModerationOutcome {
     Applied,
     Rejected,
+    StaleRevision,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -539,7 +539,9 @@ policy is substituted.
 
 Both admin clients retain moderation commands across ambiguous responses and tab
 reloads. Confirmed failed receipts now release the retained decision through
-native typed outcomes or GraphQL rejection metadata. Attempt-local failures
+native typed outcomes or GraphQL rejection metadata. A confirmed stale revision
+has a distinct owner code and prompts a new review in both clients; other
+confirmed failures remain generic rejections. Attempt-local failures
 (including permission loss, receipt identity conflict and unfinished recovery)
 remain uncertain and can require operator investigation. A failed live-target
 preflight now permits read-only observation of the exact historical command;

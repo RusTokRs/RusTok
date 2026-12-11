@@ -2324,15 +2324,18 @@ not executed. Owner revision CAS remains pending.
 
 ### Confirmed moderation rejection (2026-12-11)
 
-The Comments status-command port exposes a dedicated `comments.moderation_rejected`
-code only after the exact failed receipt is durably committed following confirmed
+The Comments status-command port exposes `comments.moderation_stale_revision`
+for a confirmed stale revision and `comments.moderation_rejected` for other
+confirmed domain failures, only after the exact failed receipt is durably committed following confirmed
 rollback, or replayed under current authority. Failed finalization, admission
 conflicts, permission loss, preflight reads, infrastructure errors and false or
 missing acknowledgements remain uncertain. Blog maps the marker to
 `BlogError::ModerationRejected`; GraphQL retains its boolean success schema and
 uses the existing `extensions.outcome = rejected` contract. Native returns a typed
-applied/rejected outcome. Both admin clients clear only the exact retained
-predecessor on either confirmed terminal outcome and refresh the queue. A
+applied/rejected/stale_revision outcome. Both admin clients clear only the exact retained
+predecessor on a confirmed terminal outcome and refresh the queue. A stale
+revision displays a distinct localized prompt to review the latest version;
+raw conflicts and uncertain errors never retire the journal. A
 regression covers failed receipt finalization with a stale lease, followed by
 confirmed failure and replay. No checks executed. Target preflight before
 receipt replay, expected revision, old system actor receipts and mounted

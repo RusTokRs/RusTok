@@ -48,3 +48,4 @@ comments-moderation-journalError = Восстановление модераци
 comments-moderation-outcomeUnknown = Результат модерации не подтверждён. Повторите исходное решение перед продолжением.
 comments-moderation-retry = Повторить модерацию
 comments-moderation-rejected = Решение отклонено. Проверьте обновлённый комментарий перед повторной попыткой.
+comments-moderation-staleRevision = Комментарий изменился после проверки. Изучите актуальную версию перед новым решением.

@@ -141,10 +141,11 @@ Moderation retains one complete actor/tenant/post-scoped decision in tab session
 storage before dispatch. Native checks the expected principal against request
 authentication; GraphQL verifies the scope using the explicit bearer. Uncertain
 responses expose exact retry independently of queue membership. Storage errors
-block dispatch. Native returns a typed applied/rejected outcome; GraphQL
+block dispatch. Native returns a typed applied/rejected/stale_revision outcome; GraphQL
 uses the owner-confirmed rejection extension and strict true acknowledgement.
 Only those terminal outcomes clear the journal, and only within the current
 screen attempt epoch, principal and selected post. A retired completion leaves
 the retained command for explicit replay after reopening. Read-only owner recovery now
 handles failed live-target preflight without authorizing a new mutation.
-Stale revision admission and browser verification remain pending.
+Stale revision admission is implemented at the owner; a confirmed conflict
+prompts a new review. Browser verification remains pending.

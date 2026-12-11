@@ -251,6 +251,8 @@ async fn comments_set_comment_status_native(
             Ok(record) if record.id == comment_id && record.status == request.command.status
                 && record.revision.is_some_and(|revision| revision >= request.command.expected_revision) =>
                 Ok(ModerationOutcome::Applied),
+            Err(error) if !error.retryable && error.code == rustok_comments::ports::MODERATION_STALE_REVISION =>
+                Ok(ModerationOutcome::StaleRevision),
             Err(error) if !error.retryable && error.code == rustok_comments::ports::MODERATION_REJECTED =>
                 Ok(ModerationOutcome::Rejected),
             // An attempt error is not proof of the durable outcome. Preserve the

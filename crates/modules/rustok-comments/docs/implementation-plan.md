@@ -424,7 +424,9 @@ module enablement and moderation permission; command identity, exact expected
 revision and both locale inputs remain stable on replay. The Leptos session
 journal is one unresolved command per tenant/actor and tab, survives reload and
 thread navigation, blocks new actions on unknown results or storage failures,
-and clears only for confirmed success/rejection. Principal/credential epochs
+and clears only for confirmed success/rejection. Confirmed stale-revision
+rejections prompt a distinct new review; raw conflicts remain uncertain.
+Principal/credential epochs
 and detail generation keys guard late acknowledgements and stale rows.
 Thread-status changes remain scope-checked service operations, not durable
 commands; tab closure may lose the local recovery journal. Regression sources

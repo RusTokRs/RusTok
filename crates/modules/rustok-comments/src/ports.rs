@@ -10,6 +10,8 @@ use crate::dto::{
 /// A status command has a confirmed failed receipt for its exact actor and input.
 /// This is not an attempt-local permission, validation, or admission error.
 pub const MODERATION_REJECTED: &str = "comments.moderation_rejected";
+/// A confirmed failed status receipt whose original domain failure was a revision conflict.
+pub const MODERATION_STALE_REVISION: &str = "comments.moderation_stale_revision";
 
 /// The original command payload, not a new command or a mutable resource read.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -804,9 +806,14 @@ mod in_process {
             PortErrorKind::Validation | PortErrorKind::NotFound
                 | PortErrorKind::Conflict | PortErrorKind::Forbidden
         ) {
+            let code = if error.kind == PortErrorKind::Conflict && error.code == "comments.stale_revision" {
+                MODERATION_STALE_REVISION
+            } else {
+                MODERATION_REJECTED
+            };
             PortError::new(
                 error.kind,
-                MODERATION_REJECTED,
+                code,
                 "The moderation decision was rejected without a committed change",
                 false,
             )
@@ -1078,7 +1085,7 @@ mod in_process {
             assert!(unconfirmed.retryable);
             assert_ne!(unconfirmed.code, MODERATION_REJECTED);
             let confirmed = finalize_moderation_failure(&db, lease, failure.clone()).await;
-            assert_eq!(confirmed.code, MODERATION_REJECTED);
+            assert_eq!(confirmed.code, MODERATION_STALE_REVISION);
             assert!(!confirmed.retryable);
             match idempotency::admit(&db, scope, "comments", "moderation-test", "set_comment_status", &request).await.unwrap() {
                 Admission::ReplayError(stored) => {
@@ -1087,6 +1094,16 @@ mod in_process {
                 }
                 _ => panic!("expected durable rejection"),
             }
+        }
+
+        #[test]
+        fn confirmed_rejection_distinguishes_revision_from_other_conflicts() {
+            let stale = PortError::conflict("comments.stale_revision", "stale revision");
+            let other = PortError::conflict("comments.thread_closed", "closed thread");
+            assert_eq!(confirmed_moderation_rejection(stale.clone()).code, MODERATION_STALE_REVISION);
+            assert_eq!(confirmed_moderation_rejection(other).code, MODERATION_REJECTED);
+            let retryable = stale.with_retryable(true);
+            assert_eq!(confirmed_moderation_rejection(retryable.clone()), retryable);
         }
 
         #[test]

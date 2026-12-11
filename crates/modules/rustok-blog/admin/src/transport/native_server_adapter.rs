@@ -929,7 +929,13 @@ async fn blog_admin_moderate_comment_native(
             .await;
         match result {
             Ok(_) => Ok(BlogModerationOutcome::Applied),
-            Err(rustok_blog::BlogError::ModerationRejected(_)) => Ok(BlogModerationOutcome::Rejected),
+            Err(rustok_blog::BlogError::ModerationRejected(public)) => {
+                if public.code == "comments.moderation_stale_revision" {
+                    Ok(BlogModerationOutcome::StaleRevision)
+                } else {
+                    Ok(BlogModerationOutcome::Rejected)
+                }
+            }
             Err(error) => Err(public_blog_error(error)),
         }
     }

@@ -36,6 +36,10 @@ revision-independent delete receipt identity. A user or delegated user cannot
 omit the expected revision. A mismatch is a typed conflict and makes no
 state/event change. The expected revision participates in receipt identity;
 terminal exact replay observes the existing receipt without re-executing CAS.
+Only a confirmed failed moderation receipt exposes the terminal
+`comments.moderation_stale_revision` code for revision conflicts; other
+confirmed domain failures use `comments.moderation_rejected`. Attempt-local
+conflicts and authorization failures are not terminal receipt evidence.
 Browser-facing GraphQL transports use a decimal string to preserve BIGINT
 precision. The standalone Comments admin direct-service path uses the same required
 precondition. Legacy successful receipts may omit revision; live reads always

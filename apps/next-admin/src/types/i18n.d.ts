@@ -506,16 +506,26 @@ export type AppMessageKey =
   | 'blog.moderation.approved'
   | 'blog-moderation-empty'
   | 'blog.moderation.empty'
+  | 'blog-moderation-journalError'
+  | 'blog.moderation.journalError'
   | 'blog-moderation-loading'
   | 'blog.moderation.loading'
+  | 'blog-moderation-outcomeUnknown'
+  | 'blog.moderation.outcomeUnknown'
   | 'blog-moderation-pages'
   | 'blog.moderation.pages'
   | 'blog-moderation-pageSummary'
   | 'blog.moderation.pageSummary'
+  | 'blog-moderation-rejected'
+  | 'blog.moderation.rejected'
+  | 'blog-moderation-retry'
+  | 'blog.moderation.retry'
   | 'blog-moderation-saving'
   | 'blog.moderation.saving'
   | 'blog-moderation-spam'
   | 'blog.moderation.spam'
+  | 'blog-moderation-staleRevision'
+  | 'blog.moderation.staleRevision'
   | 'blog-moderation-subtitle'
   | 'blog.moderation.subtitle'
   | 'blog-moderation-title'
@@ -3870,16 +3880,26 @@ export interface AppMessageArgs {
   'blog.moderation.approved'?: Record<string, never>;
   'blog-moderation-empty'?: Record<string, never>;
   'blog.moderation.empty'?: Record<string, never>;
+  'blog-moderation-journalError'?: Record<string, never>;
+  'blog.moderation.journalError'?: Record<string, never>;
   'blog-moderation-loading'?: Record<string, never>;
   'blog.moderation.loading'?: Record<string, never>;
+  'blog-moderation-outcomeUnknown'?: Record<string, never>;
+  'blog.moderation.outcomeUnknown'?: Record<string, never>;
   'blog-moderation-pages'?: Record<string, never>;
   'blog.moderation.pages'?: Record<string, never>;
   'blog-moderation-pageSummary': { 'page': string | number | Date; 'pages': string | number | Date; 'total': string | number | Date };
   'blog.moderation.pageSummary': { 'page': string | number | Date; 'pages': string | number | Date; 'total': string | number | Date };
+  'blog-moderation-rejected'?: Record<string, never>;
+  'blog.moderation.rejected'?: Record<string, never>;
+  'blog-moderation-retry'?: Record<string, never>;
+  'blog.moderation.retry'?: Record<string, never>;
   'blog-moderation-saving'?: Record<string, never>;
   'blog.moderation.saving'?: Record<string, never>;
   'blog-moderation-spam'?: Record<string, never>;
   'blog.moderation.spam'?: Record<string, never>;
+  'blog-moderation-staleRevision'?: Record<string, never>;
+  'blog.moderation.staleRevision'?: Record<string, never>;
   'blog-moderation-subtitle'?: Record<string, never>;
   'blog.moderation.subtitle'?: Record<string, never>;
   'blog-moderation-title'?: Record<string, never>;
@@ -7235,16 +7255,26 @@ export interface AppMessages {
   'blog.moderation.approved': Record<string, never>;
   'blog-moderation-empty': Record<string, never>;
   'blog.moderation.empty': Record<string, never>;
+  'blog-moderation-journalError': Record<string, never>;
+  'blog.moderation.journalError': Record<string, never>;
   'blog-moderation-loading': Record<string, never>;
   'blog.moderation.loading': Record<string, never>;
+  'blog-moderation-outcomeUnknown': Record<string, never>;
+  'blog.moderation.outcomeUnknown': Record<string, never>;
   'blog-moderation-pages': Record<string, never>;
   'blog.moderation.pages': Record<string, never>;
   'blog-moderation-pageSummary': { 'page': string | number | Date; 'pages': string | number | Date; 'total': string | number | Date };
   'blog.moderation.pageSummary': { 'page': string | number | Date; 'pages': string | number | Date; 'total': string | number | Date };
+  'blog-moderation-rejected': Record<string, never>;
+  'blog.moderation.rejected': Record<string, never>;
+  'blog-moderation-retry': Record<string, never>;
+  'blog.moderation.retry': Record<string, never>;
   'blog-moderation-saving': Record<string, never>;
   'blog.moderation.saving': Record<string, never>;
   'blog-moderation-spam': Record<string, never>;
   'blog.moderation.spam': Record<string, never>;
+  'blog-moderation-staleRevision': Record<string, never>;
+  'blog.moderation.staleRevision': Record<string, never>;
   'blog-moderation-subtitle': Record<string, never>;
   'blog.moderation.subtitle': Record<string, never>;
   'blog-moderation-title': Record<string, never>;

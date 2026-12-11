@@ -34,7 +34,7 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
     let journal_scope = RwSignal::new(None::<(core::EditorPrincipal, String, core::creation::CreationScope)>);
     let journal_epoch = RwSignal::new(uuid::Uuid::new_v4());
     let journal_failed = RwSignal::new(false);
-    let moderation_rejected = RwSignal::new(false);
+    let moderation_rejected = RwSignal::new(None::<BlogModerationOutcome>);
 
     Effect::new(move |_| {
         let selected = core::moderation_post_id(selected_post_query.get());
@@ -45,7 +45,7 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
         pending_request.set(None);
         busy_request.set(None);
         journal_failed.set(false);
-        moderation_rejected.set(false);
+        moderation_rejected.set(None);
         set_page.set(1);
         let Some(post_id) = selected else { return; };
         let token = token.get_untracked();
@@ -133,13 +133,13 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
         let token = token.get_untracked();
         let tenant = tenant.get_untracked();
         let epoch = journal_epoch.get_untracked();
-        moderation_rejected.set(false);
+        moderation_rejected.set(None);
         pending_request.set(Some(request.clone()));
         busy_request.set(Some(request.clone()));
         spawn_local(async move {
             let result = transport::moderate_comment(token, tenant, scope, request.comment_id().to_string(), request.command_id(), request.expected_revision().to_string(), request.status(), request.locale()).await;
             let acknowledged = result.is_ok();
-            let rejected = matches!(result, Ok(BlogModerationOutcome::Rejected));
+            let rejected = result.ok().filter(|outcome| *outcome != BlogModerationOutcome::Applied);
             // Check the live attempt before touching shared session storage.
             // A reopened post may have loaded this exact retained command.
             if !request.is_current_attempt(epoch, journal_epoch.try_get_untracked(), busy_request.try_get_untracked().flatten().as_ref())
@@ -207,10 +207,14 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
                                 </Button>
                             </div>
                         }.into_any())
-                    } else if moderation_rejected.get() {
+                    } else if let Some(outcome) = moderation_rejected.get() {
                         Some(view! {
                             <p role="alert" class="mt-4 text-sm text-destructive">
-                                {t(locale.as_deref(), "blog.moderation.rejected", "The moderation decision was rejected. Review the refreshed comment before trying again.")}
+                                {if outcome == BlogModerationOutcome::StaleRevision {
+                                    t(locale.as_deref(), "blog.moderation.staleRevision", "The comment changed after review. Review the refreshed version before making a new decision.")
+                                } else {
+                                    t(locale.as_deref(), "blog.moderation.rejected", "The moderation decision was rejected. Review the refreshed comment before trying again.")
+                                }}
                             </p>
                         }.into_any())
                     } else { None }

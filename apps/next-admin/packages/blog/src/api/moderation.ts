@@ -72,7 +72,7 @@ export interface ModerationInput {
   locale: string;
 }
 
-export type ModerationOutcome = 'applied' | 'rejected';
+export type ModerationOutcome = 'applied' | 'rejected' | 'stale_revision';
 
 export async function moderateBlogComment(
   input: ModerationInput,
@@ -100,7 +100,11 @@ export async function moderateBlogComment(
     }
     return 'applied';
   } catch (error) {
-    if (isDurablePostRejection(error)) return 'rejected';
+    if (isDurablePostRejection(error)) {
+      if (typeof error === 'object' && error !== null && 'code' in error &&
+          error.code === 'comments.moderation_stale_revision') return 'stale_revision';
+      return 'rejected';
+    }
     throw error;
   }
 }
