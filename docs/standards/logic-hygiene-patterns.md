@@ -20,6 +20,20 @@ Run [Doctor coverage](#doctor-coverage) for the current detection mode of every
 pattern ID in this file. The examples below apply whether the rule has an
 automatic diagnostic or requires evidence from the owner.
 
+### P-UI-RETIRED-JOURNAL-ACKNOWLEDGEMENT — Fence cleanup before storage mutation
+
+- **Category / dimensions:** UI command recovery, asynchronous ordering and ABA.
+- **Failure:** a late Blog moderation completion could clear session storage
+  before checking the live screen identity. A reopened screen could already
+  hold the exact same command and then fail its predecessor check on retry.
+- **Correction:** check the current attempt epoch or journal instance before
+  calling exact-predecessor cleanup (`if current_attempt != submitted_attempt {
+  return; }`). Leave retired results for explicit owner replay of the same key.
+  A command ID alone cannot distinguish two screen instances recovering it.
+- **Detection:** `rg -n 'clear_moderation|acknowledgeIfCurrent|journal\.clear' crates/modules/rustok-blog/admin/src apps/next-admin/packages/blog/src`.
+- **Evidence:** Blog Leptos and Next moderation lifecycle; regression sources
+  authored, not executed.
+
 ### P-SQL-LOCKED-BATCH-MATERIALIZATION — Freeze selected candidates
 
 - **Category / dimensions:** persistence, bounded mutations and concurrency.

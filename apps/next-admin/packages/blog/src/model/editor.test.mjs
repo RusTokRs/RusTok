@@ -476,6 +476,20 @@ test('moderation journal recovers exact target, decision, locale and command ID 
   assert.equal(restored.prepare({ ...decision, status: 'TRASH' }, () => command).commandId, command);
 });
 
+test('retired moderation completion cannot clear a reopened journal with the same command', () => {
+  const storage = creationStorage();
+  const initial = new ModerationJournal(storage, actor, tenant, other);
+  const decision = { id: command, status: 'SPAM', locale: 'en' };
+  const sent = initial.prepare(decision, () => other);
+  const reopened = new ModerationJournal(storage, actor, tenant, other);
+  assert.deepEqual(reopened.request, sent);
+  assert.equal(initial.acknowledgeIfCurrent(null), false);
+  assert.equal(initial.acknowledgeIfCurrent(reopened), false);
+  assert.deepEqual(reopened.prepare(decision, () => { throw new Error('must replay'); }), sent);
+  assert.equal(reopened.acknowledgeIfCurrent(reopened), true);
+  assert.equal(new ModerationJournal(storage, actor, tenant, other).request, undefined);
+});
+
 test('moderation journal retains uncertainty but allows a new decision after a confirmed rejection', () => {
   const storage = creationStorage();
   const journal = new ModerationJournal(storage, actor, tenant, other);

@@ -140,11 +140,13 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
             let result = transport::moderate_comment(token, tenant, scope, request.comment_id().to_string(), request.command_id(), request.status(), request.locale()).await;
             let acknowledged = result.is_ok();
             let rejected = matches!(result, Ok(BlogModerationOutcome::Rejected));
-            let cleanup_failed = acknowledged && transport::creation_journal::clear_moderation(scope, &request).is_err();
-            if journal_epoch.try_get_untracked() != Some(epoch)
+            // Check the live attempt before touching shared session storage.
+            // A reopened post may have loaded this exact retained command.
+            if !request.is_current_attempt(epoch, journal_epoch.try_get_untracked(), busy_request.try_get_untracked().flatten().as_ref())
                 || principal.try_get_untracked().as_ref() != Some(&owner)
-                || !request.is_current(busy_request.try_get_untracked().flatten().as_ref())
+                || !request.targets_post(core::moderation_post_id(selected_post_query.try_get_untracked().flatten()).as_deref())
             { return; }
+            let cleanup_failed = acknowledged && transport::creation_journal::clear_moderation(scope, &request).is_err();
             if cleanup_failed { journal_failed.set(true); }
             else if acknowledged {
                 pending_request.set(None);

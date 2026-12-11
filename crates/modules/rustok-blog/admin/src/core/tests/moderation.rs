@@ -35,6 +35,18 @@ fn moderation_request_ownership_is_unique_even_for_the_same_comment() {
 }
 
 #[test]
+fn retired_moderation_completion_cannot_acknowledge_a_reopened_attempt() {
+    let request = ModerationRequest::new(Some("post-1".into()), "comment-1".into(), BlogModerationStatus::Spam, Some("en".into()));
+    let first_epoch = Uuid::new_v4();
+    let reopened_epoch = Uuid::new_v4();
+    let reopened = request.clone();
+    assert!(!request.is_current_attempt(first_epoch, None, Some(&reopened)));
+    assert!(!request.is_current_attempt(first_epoch, Some(reopened_epoch), Some(&reopened)));
+    assert!(!request.is_current_attempt(reopened_epoch, Some(reopened_epoch), None));
+    assert!(request.is_current_attempt(reopened_epoch, Some(reopened_epoch), Some(&reopened)));
+}
+
+#[test]
 fn moderation_result_is_scoped_to_the_post_that_started_it() {
     let request = ModerationRequest::new(Some("post-1".into()), "comment-1".into(), BlogModerationStatus::Spam, Some("en".into()));
 

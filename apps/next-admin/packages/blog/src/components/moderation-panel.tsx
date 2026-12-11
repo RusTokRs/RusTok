@@ -1,7 +1,7 @@
 'use client';
 
 import { useTranslations } from '@rustok/next-fluent/client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import {
@@ -48,6 +48,7 @@ export function BlogModerationPanel({
   const [page, setPage] = useState(1);
   const [revision, setRevision] = useState(0);
   const [data, setData] = useState<BlogModerationPage | null>(null);
+  const queueRef = useRef<BlogModerationPage | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [pendingId, setPendingId] = useState<string | null>(null);
@@ -57,7 +58,11 @@ export function BlogModerationPanel({
   const [journalReady, setJournalReady] = useState(false);
   const [journalFailed, setJournalFailed] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    pendingIdRef.current = null;
+    setPendingId(null);
+    setPending(undefined);
+    setJournalReady(false);
     try {
       const journal = new ModerationJournal(window.sessionStorage, actorId, tenantId, postId);
       journalRef.current = journal;
@@ -69,18 +74,23 @@ export function BlogModerationPanel({
       setJournalFailed(true);
       setJournalReady(false);
     }
-    return () => { journalRef.current = null; };
+    return () => {
+      journalRef.current = null;
+      queueRef.current = null;
+    };
   }, [actorId, tenantId, postId, expectedSessionId]);
 
   useEffect(() => {
     let active = true;
+    queueRef.current = null;
     setLoading(true);
     setData(null);
     setLoadError(null);
     listBlogModerationComments(postId, locale, page, PER_PAGE, {
       expectedSessionId,
       tenantSlug,
-      tenantId
+      tenantId,
+      locale
     })
       .then((result) => {
         if (!active) return;
@@ -88,6 +98,7 @@ export function BlogModerationPanel({
           setPage(Math.max(1, Math.ceil(result.total / PER_PAGE)));
           return;
         }
+        queueRef.current = result;
         setData(result);
       })
       .catch(() => {
@@ -109,7 +120,7 @@ export function BlogModerationPanel({
     const retained = journal.request;
     // A different decision must never replace an unresolved command.
     if ((retained && input) || (!retained && !input)) return;
-    if (input && (loading || loadError || !data?.items.some((comment) => comment.id === input.id))) return;
+    if (input && (loading || loadError || !data || queueRef.current !== data || !data.items.some((comment) => comment.id === input.id))) return;
     let request: ModerationInput;
     try {
       const candidate = retained ?? input;
@@ -129,14 +140,16 @@ export function BlogModerationPanel({
         tenantId,
         locale: request.locale
       });
-      // Acknowledge the exact retained predecessor, not a new UI decision.
+      // A retired screen must not clear the journal of a reopened screen,
+      // even when both instances retained the same logical command.
       try {
-        journal.clear();
+        if (!journal.acknowledgeIfCurrent(journalRef.current)) return;
       } catch {
         if (journalRef.current === journal) setJournalFailed(true);
         return;
       }
-      if (journalRef.current !== journal) return;
+      queueRef.current = null;
+      setData(null);
       setPending(undefined);
       if (outcome === 'rejected') toast.error(t('moderation.rejected'));
       else toast.success(t('moderation.updated'));
@@ -238,6 +251,7 @@ export function BlogModerationPanel({
               variant='outline'
               disabled={page <= 1 || actionsDisabled}
               onClick={() => {
+                queueRef.current = null;
                 setLoading(true);
                 setData(null);
                 setPage((value) => Math.max(1, value - 1));
@@ -251,6 +265,7 @@ export function BlogModerationPanel({
               variant='outline'
               disabled={page >= totalPages || actionsDisabled}
               onClick={() => {
+                queueRef.current = null;
                 setLoading(true);
                 setData(null);
                 setPage((value) => Math.min(totalPages, value + 1));

@@ -55,6 +55,11 @@ impl ModerationRequest {
         current.is_some_and(|current| current == self)
     }
 
+    /// A reopened screen can retain the exact same command, but owns a new attempt epoch.
+    pub(crate) fn is_current_attempt(&self, submitted_epoch: Uuid, current_epoch: Option<Uuid>, current: Option<&Self>) -> bool {
+        current_epoch == Some(submitted_epoch) && self.is_current(current)
+    }
+
     pub fn targets_post(&self, post_id: Option<&str>) -> bool {
         self.post_id.as_deref() == post_id
     }

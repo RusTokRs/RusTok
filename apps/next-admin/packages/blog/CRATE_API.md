@@ -84,7 +84,10 @@ Moderation in Next retains one complete command per actor, tenant and post in
 session storage before dispatch. An ambiguous error or reload exposes an explicit
 retry of that frozen command; no new decision can replace it. Only an explicit
 true acknowledgement or owner-confirmed rejection metadata clears the exact
-record. Storage errors block dispatch. Attempt-local errors and false or absent
+record. Only the currently mounted journal instance may consume a terminal
+outcome; a retired instance leaves the retained command for explicit replay.
+New decisions also require the current queue object, invalidated synchronously
+on acknowledgement or page navigation. Storage errors block dispatch. Attempt-local errors and false or absent
 acknowledgements remain uncertain; recovery may require operator investigation. Browser execution
 and stale moderation revision checks remain open. Leptos now also retains the
 same logical command across its native and GraphQL paths.

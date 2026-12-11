@@ -2314,6 +2314,14 @@ Regression sources cover signed authority, tampering, bearer rejection for a
 user request, nonce replay, fresh delegation for the same logical command and
 cross-moderator receipt rejection. No tests or compilation were executed.
 
+Both clients fence journal cleanup by the current screen attempt before any
+storage mutation. A late completion from a retired screen cannot erase the
+same command already loaded by a reopened screen (A → B → A). Next also
+invalidates the current queue object synchronously before a new decision can
+use a pre-acknowledgement or pre-navigation snapshot. A retired completion
+leaves the command for explicit owner replay. Regression sources are authored,
+not executed. Owner revision CAS remains pending.
+
 ### Confirmed moderation rejection (2026-12-11)
 
 The Comments status-command port exposes a dedicated `comments.moderation_rejected`

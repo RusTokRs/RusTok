@@ -193,6 +193,12 @@ const moderationRecordSchema = z.strictObject({
 
 /** One unresolved moderation command per actor, tenant and post in this tab. */
 export class ModerationJournal extends RetainedPostJournal<ModerationInput> {
+  acknowledgeIfCurrent(current: ModerationJournal | null): boolean {
+    if (current !== this) return false;
+    this.clear();
+    return true;
+  }
+
   constructor(storage: JournalStorage, actorId: string, tenantId: string | null | undefined, postId: string) {
     const scope = ownerScope(actorId, tenantId);
     const post_id = id.parse(postId.toLowerCase());
