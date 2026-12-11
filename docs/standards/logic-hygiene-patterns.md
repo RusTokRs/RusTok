@@ -4872,3 +4872,10 @@ State transitions must fence exact source coordinates and bytes, not merely a
 logical owner key. Sources: [connector receipt](../../crates/modules/rustok-iggy-connector/src/consumer_poison_receipt.rs),
 [Social Graph receipt](../../crates/modules/rustok-social-graph/src/index_dlq_receipt.rs).
 PostgreSQL concurrency and SQLite exact transition regression sources authored, unrun.
+
+### P-STORAGE-RECONCILIATION-OBSERVATION — bounded recovery and stale probes
+
+- **Category:** recovery scheduling and concurrent external observations.
+- **Observed defect:** Media's delete-first bounded query could indefinitely starve ready checks; failed staging cleanup remained at the head of the expiry queue. Concurrent stale results could overwrite newer reconciliation diagnostics or count a deletion twice, and a DELETE acknowledgement was recorded without checking absence.
+- **Remediation:** Rotate eligible rows by persisted observation time and stable identity; condition result mutations on the observed row identity, lifecycle and progress. Preserve the asset transaction for unavailable-source propagation. Require HEAD NotFound after DELETE before recording absence; a point-in-time observation is not a provider-side durability or late-writer fence. Source regression authored, unrun.
+- **Detect:** `rg -n 'reconciliation_snapshot|delete_and_confirm_absence|reconciliation_rows|reconcile_upload_sessions' crates/modules/rustok-media/src/service.rs`.

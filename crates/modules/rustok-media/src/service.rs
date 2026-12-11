@@ -157,6 +157,28 @@ fn classify_reconciliation_probe(
     }
 }
 
+// A probe is an observation of one row revision, not permission to overwrite
+// the result of another worker or a later lifecycle transition.
+fn reconciliation_snapshot(row: &blob::Model) -> Condition {
+    Condition::all()
+        .add(BlobCol::Id.eq(row.id))
+        .add(BlobCol::TenantId.eq(row.tenant_id))
+        .add(BlobCol::AssetId.eq(row.asset_id))
+        .add(BlobCol::ObjectKey.eq(&row.object_key))
+        .add(BlobCol::State.eq(&row.state))
+        .add(BlobCol::LastReconciledAt.eq(row.last_reconciled_at))
+        .add(BlobCol::ReconcileAttempts.eq(row.reconcile_attempts))
+}
+
+// PostgreSQL timestamps have microsecond precision. Advance the observation
+// even when two checks finish in the same tick or the host clock moves back.
+fn next_reconciliation_time(row: &blob::Model) -> chrono::DateTime<chrono::FixedOffset> {
+    let next = row.last_reconciled_at
+        .checked_add_signed(chrono::Duration::microseconds(1))
+        .unwrap_or(row.last_reconciled_at);
+    Utc::now().fixed_offset().max(next)
+}
+
 fn record_reconciliation_metrics(report: &MediaReconciliationReport) {
     for (outcome, count) in [
         ("healthy", report.healthy),
@@ -2401,28 +2423,62 @@ impl MediaService {
         tenant_id: Option<Uuid>,
         limit: u64,
     ) -> Result<Vec<blob::Model>> {
-        let mut pending = BlobEntity::find()
-            .filter(BlobCol::State.eq(BlobState::DeletePending.as_str()))
-            .order_by_asc(BlobCol::DeleteRequestedAt)
-            .limit(limit);
-        if let Some(tenant_id) = tenant_id {
-            pending = pending.filter(BlobCol::TenantId.eq(tenant_id));
-        }
-        let mut rows = pending.all(&self.db).await?;
-        let remaining = limit.saturating_sub(rows.len() as u64);
-        if remaining == 0 {
-            return Ok(rows);
-        }
-        let mut ready = BlobEntity::find()
-            .filter(BlobCol::State.eq(BlobState::Ready.as_str()))
+        // A shared oldest-observation queue admits both deletion work and
+        // integrity checks even with limit=1 and persistent backend failures.
+        let mut query = BlobEntity::find()
+            .filter(BlobCol::State.is_in([
+                BlobState::DeletePending.as_str(),
+                BlobState::Ready.as_str(),
+            ]))
             .order_by_asc(BlobCol::LastReconciledAt)
             .order_by_asc(BlobCol::CreatedAt)
-            .limit(remaining);
+            .order_by_asc(BlobCol::Id)
+            .limit(limit);
         if let Some(tenant_id) = tenant_id {
-            ready = ready.filter(BlobCol::TenantId.eq(tenant_id));
+            query = query.filter(BlobCol::TenantId.eq(tenant_id));
         }
-        rows.extend(ready.all(&self.db).await?);
-        Ok(rows)
+        Ok(query.all(&self.db).await?)
+    }
+
+    // A DELETE acknowledgement is not an observation of absence. The
+    // metadata remains retryable if the provider still exposes the key.
+    async fn delete_and_confirm_absence(&self, path: &Path) -> object_store::Result<()> {
+        match self.storage.objects.delete(path).await {
+            Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+            Err(error) => return Err(error),
+        }
+        match self.storage.objects.head(path).await {
+            Err(object_store::Error::NotFound { .. }) => Ok(()),
+            Ok(_) => Err(object_store::Error::Generic {
+                store: "Media",
+                source: Box::new(std::io::Error::other("object remains visible after deletion")),
+            }),
+            Err(error) => Err(error),
+        }
+    }
+
+    async fn record_blob_reconciliation_retry(
+        &self,
+        row: &blob::Model,
+        error: &object_store::Error,
+    ) -> Result<bool> {
+        let updated = BlobEntity::update_many()
+            .col_expr(
+                BlobCol::ReconcileAttempts,
+                sea_orm::sea_query::Expr::value(row.reconcile_attempts.saturating_add(1)),
+            )
+            .col_expr(
+                BlobCol::LastReconciledAt,
+                sea_orm::sea_query::Expr::value(next_reconciliation_time(row)),
+            )
+            .col_expr(
+                BlobCol::LastError,
+                sea_orm::sea_query::Expr::value(Some(error.to_string())),
+            )
+            .filter(reconciliation_snapshot(row))
+            .exec(&self.db)
+            .await?;
+        Ok(updated.rows_affected == 1)
     }
 
     async fn reconcile_storage_rows(
@@ -2434,34 +2490,30 @@ impl MediaService {
             report.inspected += 1;
             let path = Path::from(row.object_key.as_str());
             if row.state == BlobState::DeletePending.as_str() {
-                match self.storage.objects.delete(&path).await {
-                    Ok(()) | Err(object_store::Error::NotFound { .. }) => {
-                        let mut active: BlobActiveModel = row.into();
-                        let now = Utc::now().fixed_offset();
-                        active.state = Set(BlobState::Deleted.as_str().to_string());
-                        active.deleted_at = Set(Some(now));
-                        active.last_reconciled_at = Set(now);
-                        active.last_error = Set(None);
-                        active.update(&self.db).await?;
-                        report.deletions_completed += 1;
+                match self.delete_and_confirm_absence(&path).await {
+                    Ok(()) => {
+                        let now = next_reconciliation_time(&row);
+                        let updated = BlobEntity::update_many()
+                            .col_expr(BlobCol::State, sea_orm::sea_query::Expr::value(BlobState::Deleted.as_str()))
+                            .col_expr(BlobCol::DeletedAt, sea_orm::sea_query::Expr::value(Some(now)))
+                            .col_expr(BlobCol::LastReconciledAt, sea_orm::sea_query::Expr::value(now))
+                            .col_expr(BlobCol::LastError, sea_orm::sea_query::Expr::value(Option::<String>::None))
+                            .filter(reconciliation_snapshot(&row))
+                            .exec(&self.db)
+                            .await?;
+                        if updated.rows_affected == 1 {
+                            report.deletions_completed += 1;
+                        }
                     }
                     Err(error) => {
-                        let object_key = row.object_key.clone();
-                        let mut active: BlobActiveModel = row.into();
-                        active.reconcile_attempts = Set(active
-                            .reconcile_attempts
-                            .as_ref()
-                            .to_owned()
-                            .saturating_add(1));
-                        active.last_reconciled_at = Set(Utc::now().fixed_offset());
-                        active.last_error = Set(Some(error.to_string()));
-                        active.update(&self.db).await?;
-                        report.retry_later += 1;
-                        tracing::warn!(
-                            path = %object_key,
-                            error = %error,
-                            "Media object deletion remains pending"
-                        );
+                        if self.record_blob_reconciliation_retry(&row, &error).await? {
+                            report.retry_later += 1;
+                            tracing::warn!(
+                                path = %row.object_key,
+                                error = %error,
+                                "Media object deletion remains pending"
+                            );
+                        }
                     }
                 }
                 continue;
@@ -2470,11 +2522,21 @@ impl MediaService {
             let probe = self.storage.objects.head(&path).await;
             match classify_reconciliation_probe(&probe) {
                 MediaReconciliationDecision::Healthy => {
-                    let mut active: BlobActiveModel = row.into();
-                    active.last_reconciled_at = Set(Utc::now().fixed_offset());
-                    active.last_error = Set(None);
-                    active.update(&self.db).await?;
-                    report.healthy += 1;
+                    let updated = BlobEntity::update_many()
+                        .col_expr(
+                            BlobCol::LastReconciledAt,
+                            sea_orm::sea_query::Expr::value(next_reconciliation_time(&row)),
+                        )
+                        .col_expr(
+                            BlobCol::LastError,
+                            sea_orm::sea_query::Expr::value(Option::<String>::None),
+                        )
+                        .filter(reconciliation_snapshot(&row))
+                        .exec(&self.db)
+                        .await?;
+                    if updated.rows_affected == 1 {
+                        report.healthy += 1;
+                    }
                 }
                 MediaReconciliationDecision::MarkMissing => {
                     let asset_id = row.asset_id;
@@ -2488,26 +2550,18 @@ impl MediaService {
                         .lock_asset_for_write(&transaction, tenant_id, asset_id)
                         .await?
                         .ok_or(MediaError::NotFound(asset_id))?;
-                    let current = BlobEntity::find_by_id(blob_id)
-                        .filter(BlobCol::TenantId.eq(tenant_id))
-                        .filter(BlobCol::AssetId.eq(asset_id))
-                        .one(&transaction)
-                        .await?
-                        .ok_or(MediaError::NotFound(blob_id))?;
-                    if current.state != BlobState::Ready.as_str() {
+                    let updated = BlobEntity::update_many()
+                        .col_expr(BlobCol::State, sea_orm::sea_query::Expr::value(BlobState::Failed.as_str()))
+                        .col_expr(BlobCol::ReconcileAttempts, sea_orm::sea_query::Expr::value(row.reconcile_attempts.saturating_add(1)))
+                        .col_expr(BlobCol::LastError, sea_orm::sea_query::Expr::value(Some("object missing from storage".to_string())))
+                        .col_expr(BlobCol::LastReconciledAt, sea_orm::sea_query::Expr::value(next_reconciliation_time(&row)))
+                        .filter(reconciliation_snapshot(&row))
+                        .exec(&transaction)
+                        .await?;
+                    if updated.rows_affected != 1 {
                         transaction.commit().await?;
                         continue;
                     }
-                    let mut active: BlobActiveModel = current.into();
-                    active.state = Set(BlobState::Failed.as_str().to_string());
-                    active.reconcile_attempts = Set(active
-                        .reconcile_attempts
-                        .as_ref()
-                        .to_owned()
-                        .saturating_add(1));
-                    active.last_error = Set(Some("object missing from storage".to_string()));
-                    active.last_reconciled_at = Set(Utc::now().fixed_offset());
-                    active.update(&transaction).await?;
                     if asset.active_blob_id == Some(blob_id) {
                         let now = Utc::now().fixed_offset();
                         let update = AssetEntity::update_many()
@@ -2578,20 +2632,12 @@ impl MediaService {
                     report.missing_marked += 1;
                 }
                 MediaReconciliationDecision::RetryLater => {
-                    report.retry_later += 1;
-                    if let Err(error) = probe {
-                        let object_key = row.object_key.clone();
-                        let mut active: BlobActiveModel = row.into();
-                        active.reconcile_attempts = Set(active
-                            .reconcile_attempts
-                            .as_ref()
-                            .to_owned()
-                            .saturating_add(1));
-                        active.last_error = Set(Some(error.to_string()));
-                        active.last_reconciled_at = Set(Utc::now().fixed_offset());
-                        active.update(&self.db).await?;
+                    if let Err(error) = probe
+                        && self.record_blob_reconciliation_retry(&row, &error).await?
+                    {
+                        report.retry_later += 1;
                         tracing::warn!(
-                            path = %object_key,
+                            path = %row.object_key,
                             error = %error,
                             "Media storage reconciliation will retry"
                         );
@@ -2671,6 +2717,7 @@ impl MediaService {
         let mut query = UploadSessionEntity::find()
             .filter(UploadSessionCol::ExpiresAt.lte(now))
             .filter(needs_cleanup())
+            .order_by_asc(UploadSessionCol::UpdatedAt)
             .order_by_asc(UploadSessionCol::ExpiresAt)
             .order_by_asc(UploadSessionCol::Id)
             .limit(limit);
@@ -2719,7 +2766,7 @@ impl MediaService {
             };
             UploadSessionEntity::update_many()
                 .col_expr(UploadSessionCol::State, sea_orm::sea_query::Expr::value(state.as_str()))
-                .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+                .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::value(Utc::now().fixed_offset().max(session.updated_at)))
                 .col_expr(UploadSessionCol::CompletedAt, sea_orm::sea_query::Expr::value(completed.then_some(session.completed_at.unwrap_or(now))))
                 .filter(UploadSessionCol::Id.eq(session.id))
                 .filter(UploadSessionCol::TenantId.eq(session.tenant_id))
@@ -2728,8 +2775,8 @@ impl MediaService {
             transaction.commit().await?;
 
             // No object-store I/O while holding the SQL write fence.
-            match self.storage.objects.delete(&Path::from(session.staging_key.as_str())).await {
-                Ok(()) | Err(object_store::Error::NotFound { .. }) => {
+            match self.delete_and_confirm_absence(&Path::from(session.staging_key.as_str())).await {
+                Ok(()) => {
                     let deleted = UploadSessionEntity::update_many()
                         .col_expr(UploadSessionCol::StagingDeletedAt, sea_orm::sea_query::Expr::value(Some(Utc::now().fixed_offset())))
                         .filter(UploadSessionCol::Id.eq(session.id))

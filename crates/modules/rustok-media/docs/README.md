@@ -32,7 +32,7 @@
 - module-scoped media management: `owner_module` tracking, filtering with `list_by_module`, and cascading cleanup with `purge_module_media` on module deactivation/uninstallation;
 - module-owned admin UI package `rustok-media-admin`;
 - observability signals for upload, delete, rendition, upload sessions, reconciliation, and storage health;
-- owner-local lifecycle persistence and restart-safe reconciliation; presigned completion commits with asset publication, expired-session cleanup takes the same session fence and waits for signed PUT expiry before removing staging;
+- owner-local lifecycle persistence and restart-safe reconciliation; presigned completion commits with asset publication, expired-session cleanup takes the same session fence and waits for signed PUT expiry before removing staging; blob and session reconciliation rotate retries through persisted timestamps, and cleanup records absence only after a HEAD returns NotFound;
 - immutable image renditions with bounded processing, source body integrity checks, asset-fenced admission/publication, and exact processing-attempt settlement;
 - the `media/asset` translation-target provider, including exact-locale
   aggregate coverage and a tenant-scoped change cursor;

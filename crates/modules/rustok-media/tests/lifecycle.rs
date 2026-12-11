@@ -393,6 +393,50 @@ async fn reconciliation_marks_missing_blob_and_preserves_database_evidence() {
 }
 
 #[tokio::test]
+async fn reconciliation_rotates_ready_and_delete_pending_rows_with_limit_one() {
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let ready = service.upload(png_upload(tenant_id)).await.unwrap();
+    let pending = service.upload(png_upload(tenant_id)).await.unwrap();
+
+    // Seed the durable state immediately after delete admission, before
+    // object-store deletion. No direct object removal has happened yet.
+    asset::Entity::update_many()
+        .col_expr(asset::Column::LifecycleState, sea_orm::sea_query::Expr::value(AssetState::DeletePending.as_str()))
+        .col_expr(asset::Column::ActiveBlobId, sea_orm::sea_query::Expr::value(Option::<Uuid>::None))
+        .filter(asset::Column::Id.eq(pending.id))
+        .exec(&database).await.unwrap();
+    let now = chrono::Utc::now().fixed_offset();
+    blob::Entity::update_many()
+        .col_expr(blob::Column::State, sea_orm::sea_query::Expr::value(BlobState::DeletePending.as_str()))
+        .col_expr(blob::Column::DeleteRequestedAt, sea_orm::sea_query::Expr::value(Some(now)))
+        .col_expr(blob::Column::LastReconciledAt, sea_orm::sea_query::Expr::value(now - chrono::Duration::minutes(1)))
+        .filter(blob::Column::AssetId.eq(pending.id))
+        .exec(&database).await.unwrap();
+    blob::Entity::update_many()
+        .col_expr(blob::Column::LastReconciledAt, sea_orm::sea_query::Expr::value(now - chrono::Duration::minutes(2)))
+        .filter(blob::Column::AssetId.eq(ready.id))
+        .exec(&database).await.unwrap();
+
+    let first = service.reconcile_storage(tenant_id, 1).await.unwrap();
+    assert_eq!(first.inspected, 1);
+    assert_eq!(first.healthy, 1);
+    assert_eq!(first.deletions_completed, 0);
+    let pending_path = object_store::path::Path::from(pending.storage_path.as_str());
+    assert!(storage.objects.head(&pending_path).await.is_ok());
+
+    let second = service.reconcile_storage(tenant_id, 1).await.unwrap();
+    assert_eq!(second.inspected, 1);
+    assert_eq!(second.deletions_completed, 1);
+    assert!(matches!(storage.objects.head(&pending_path).await, Err(object_store::Error::NotFound { .. })));
+    assert_eq!(asset::Entity::find_by_id(pending.id).one(&database).await.unwrap().unwrap().lifecycle_state,
+        AssetState::Deleted.as_str());
+    assert_eq!(service.get(tenant_id, ready.id).await.unwrap().id, ready.id);
+}
+
+#[tokio::test]
 async fn rendition_is_content_addressed_by_source_and_recipe_and_reuses_ready_result() {
     let (database, storage, _directory) = test_runtime().await;
     let tenant_id = Uuid::new_v4();

@@ -125,7 +125,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
 - Aggregate progress counts only exact target-row values for source-eligible
   active assets. It brackets count queries with the owner cursor and retries a
   changing observation instead of returning internally inconsistent facts.
-- Reconciliation prioritizes delete tombstones, rotates ready blobs through persisted progress, and preserves owner-local lifecycle evidence. Missing rendition output is isolated from a healthy source asset.
+- Reconciliation rotates delete-pending and ready blobs together by oldest persisted observation, even at limit one, and preserves owner-local lifecycle evidence. Results are conditional on the exact observed row; physical deletion requires a follow-up HEAD returning NotFound. Missing rendition output is isolated from a healthy source asset.
 - Upload-session reconciliation removes completed or expired staging objects and preserves retryable failures. Repeating finalization returns the asset already bound to the session.
 - Public-image capability URLs bind the stable asset id to the active blob checksum. Changing the active blob changes the URL; deleting or failing the asset/blob makes the old URL unavailable.
 - The public image handler returns `Cache-Control: public, max-age=31536000, immutable`, a checksum ETag, `nosniff`, and the owner MIME/length. It never exposes storage keys in the URL or an error body.
