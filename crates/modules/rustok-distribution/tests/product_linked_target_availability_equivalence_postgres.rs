@@ -276,6 +276,18 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
         1,
     );
 
+    assert_ids_unordered(
+        restarted_query.execute_query(base_product_query()?).await?,
+        &[PRODUCT_A_ID, PRODUCT_B_ID],
+        2,
+    );
+    assert_link_filter_cursor(
+        &restarted_query,
+        variant_stale_match_query()?,
+        &[PRODUCT_B_ID],
+    )
+    .await?;
+
     let applied_variant =
         materialize_current(&runtime, PRODUCT_VARIANT_SOURCE, variant_key(VARIANT_A_ID)?).await?;
     assert_eq!(applied_variant, variant_a_current);
@@ -299,6 +311,13 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
         &[PRODUCT_A_ID, PRODUCT_B_ID],
         2,
     );
+
+    assert_link_filter_cursor(
+        &restarted_query,
+        variant_current_match_query()?,
+        &[PRODUCT_A_ID, PRODUCT_B_ID],
+    )
+    .await?;
 
     // Channel name changes bump SalesChannel index_revision but deliberately do not bump Channel
     // identity generation, so Product owner/relation freshness stays current. Availability alone must
@@ -335,6 +354,18 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
         1,
     );
 
+    assert_ids_unordered(
+        runtime.query.execute_query(base_product_query()?).await?,
+        &[PRODUCT_A_ID, PRODUCT_B_ID],
+        2,
+    );
+    assert_link_filter_cursor(
+        &runtime.query,
+        channel_stale_match_query()?,
+        &[PRODUCT_B_ID],
+    )
+    .await?;
+
     let applied_channel =
         materialize_current(&runtime, SALES_CHANNEL_SOURCE, channel_key(CHANNEL_A_ID)?).await?;
     assert_eq!(applied_channel, channel_a_current);
@@ -351,6 +382,12 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
         &[PRODUCT_A_ID, PRODUCT_B_ID],
         2,
     );
+    assert_link_filter_cursor(
+        &runtime.query,
+        channel_current_match_query()?,
+        &[PRODUCT_A_ID, PRODUCT_B_ID],
+    )
+    .await?;
     Ok(())
 }
 
@@ -590,6 +627,29 @@ fn channel_order_query() -> TestResult<IndexQuery> {
         direction: OrderDirection::MinAsc,
     }];
     Ok(query)
+}
+
+async fn assert_link_filter_cursor(
+    runtime: &SharedIndexQueryRuntime,
+    mut query: IndexQuery,
+    expected: &[Uuid],
+) -> TestResult<()> {
+    // Use supported root ordering; the many-link aggregate ordering checks use offsets.
+    query.order_by = vec![OrderExpr {
+        field: FieldPath::new(FieldName::new("title")?),
+        direction: OrderDirection::Asc,
+    }];
+    let mut after = None;
+    for (position, &id) in expected.iter().enumerate() {
+        query.pagination = Pagination::Cursor { first: 1, after };
+        let page = runtime.execute_query(query.clone()).await?;
+        let has_more = position + 1 < expected.len();
+        assert_eq!(page.has_more, has_more);
+        assert_eq!(page.next_cursor.is_some(), has_more);
+        after = page.next_cursor.clone();
+        assert_ids_ordered(page, &[id], expected.len() as u64);
+    }
+    Ok(())
 }
 
 fn assert_ids_unordered(page: IndexQueryPage, expected: &[Uuid], exact_count: u64) {
