@@ -29,12 +29,36 @@ impl ContractEventDelivery {
         &self.0.envelope
     }
 
+    pub fn stream(&self) -> &str {
+        &self.0.stream
+    }
+
+    pub fn topic(&self) -> &str {
+        &self.0.topic
+    }
+
+    pub fn partition(&self) -> u32 {
+        self.0.partition
+    }
+
+    pub fn offset(&self) -> Option<u64> {
+        self.0.offset()
+    }
+
+    pub fn raw_payload(&self) -> &[u8] {
+        self.0.raw_payload()
+    }
+
+    pub fn validate_connector_metadata(&self) -> Result<()> {
+        self.0.validate_connector_metadata()
+    }
+
     /// Prepare a physical delivery identity for a domain-rejected envelope.
     /// Its UUID is not the logical event ID. Keep the existing identity
     /// namespace and use the exact bytes, never a reserialized envelope.
     pub fn semantic_poison(
         &self,
-        stable_error_code: &'static str,
+        stable_error_code: &str,
         attempts: u32,
     ) -> Result<ContractPoison> {
         let consumed = &self.0;
@@ -48,8 +72,10 @@ impl ContractEventDelivery {
         )?;
         Ok(ContractPoison {
             source,
-            stable_error_code,
+            stable_error_code: stable_error_code.to_owned(),
             attempts,
+            event_id: None,
+            broker_message_id: None,
         })
     }
 }
@@ -62,11 +88,43 @@ impl ContractDecodeFailure {
         self.0.stable_error_code()
     }
 
+    pub fn delivery_id(&self) -> uuid::Uuid {
+        self.0.delivery_id()
+    }
+
+    pub fn stream(&self) -> &str {
+        self.0.stream()
+    }
+
+    pub fn topic(&self) -> &str {
+        self.0.topic()
+    }
+
+    pub fn partition(&self) -> u32 {
+        self.0.partition()
+    }
+
+    pub fn offset(&self) -> u64 {
+        self.0.offset()
+    }
+
+    pub fn raw_payload(&self) -> &[u8] {
+        self.0.raw_payload()
+    }
+
+    pub fn candidate_envelope_identity(
+        &self,
+    ) -> Option<(uuid::Uuid, uuid::Uuid, &str, &serde_json::Value)> {
+        self.0.candidate_envelope_identity()
+    }
+
     pub fn poison(&self) -> ContractPoison {
         ContractPoison {
             source: self.0.clone(),
-            stable_error_code: self.stable_error_code(),
+            stable_error_code: self.stable_error_code().to_owned(),
             attempts: 1,
+            event_id: None,
+            broker_message_id: None,
         }
     }
 }
@@ -75,11 +133,23 @@ impl ContractDecodeFailure {
 /// exact physical identity but cannot mutate the packet or its ACK metadata.
 pub struct ContractPoison {
     source: ConsumedContractDecodeFailure,
-    stable_error_code: &'static str,
+    stable_error_code: String,
     attempts: u32,
+    event_id: Option<uuid::Uuid>,
+    broker_message_id: Option<uuid::Uuid>,
 }
 
 impl ContractPoison {
+    pub fn with_event_id(mut self, event_id: uuid::Uuid) -> Self {
+        self.event_id = Some(event_id);
+        self
+    }
+
+    pub fn with_broker_message_id(mut self, broker_message_id: uuid::Uuid) -> Self {
+        self.broker_message_id = Some(broker_message_id);
+        self
+    }
+
     pub fn delivery_id(&self) -> uuid::Uuid {
         self.source.delivery_id()
     }
@@ -106,7 +176,13 @@ impl ContractPoison {
 
     fn entry(&self) -> rustok_iggy::DlqEntry {
         let mut entry = self.source.to_dlq_entry(self.attempts);
-        entry.error = self.stable_error_code.to_owned();
+        entry.error = self.stable_error_code.clone();
+        if let Some(event_id) = self.event_id {
+            entry.event_id = event_id;
+        }
+        if let Some(broker_message_id) = self.broker_message_id {
+            entry = entry.with_broker_message_id(broker_message_id);
+        }
         entry
     }
 }
@@ -211,6 +287,18 @@ mod tests {
         let raw_poison = ContractDecodeFailure(raw).poison();
         let event = ContractEventDelivery(Arc::new(consumed));
         let semantic = event.semantic_poison("fixture.semantic", 3).unwrap();
+        let custom_event_id = Uuid::from_u128(9);
+        let custom_broker_message_id = Uuid::from_u128(10);
+        let custom_semantic = event
+            .semantic_poison("fixture.semantic", 3)
+            .unwrap()
+            .with_event_id(custom_event_id)
+            .with_broker_message_id(custom_broker_message_id);
+        assert_eq!(custom_semantic.entry().event_id, custom_event_id);
+        assert_eq!(
+            custom_semantic.entry().broker_message_id(),
+            Some(custom_broker_message_id)
+        );
         assert_eq!(event.envelope().id(), Uuid::from_u128(1));
         assert_eq!(semantic.delivery_id(), raw_poison.delivery_id());
         assert_ne!(semantic.delivery_id(), event.envelope().id());

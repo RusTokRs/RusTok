@@ -3,21 +3,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use rustok_iggy::{
-    ConsumedContractDecodeFailure, ConsumedContractEvent, IggyTransport, PersistentContractDelivery,
-};
+use rustok_iggy::IggyTransport;
 use rustok_iggy_connector::migrations::{
     ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceiptStore,
 };
 use rustok_index::MutationApplyOutcome;
 use rustok_social_graph::index_consumer::{
     SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
-    SocialGraphIndexConsumer, SocialGraphIndexDlqPublishOutcome, SocialGraphIndexProcessOutcome,
+    SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer, SocialGraphIndexDlqPublishOutcome,
+    SocialGraphIndexProcessOutcome,
 };
 use rustok_telemetry::runtime_consumer_metrics;
 use rustok_events_module::{
-    ConsumerLoopExit, ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll,
-    finish_iggy_consumer,
+    ContractDecodeFailure, ContractDelivery, ContractEventDelivery, ConsumerLoopExit,
+    ConsumerOpenError, ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll,
+    finish_iggy_consumer, open_contract_consumer,
 };
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -183,20 +183,34 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         return Ok(());
     }
     let config = SocialGraphIndexWorkerConfig::from_context(ctx)?;
-    let consumer = rustok_events_module::open_iggy_consumer(
+    let preparation = if profile == EventDeliveryProfile::Iggy {
+        SocialGraphIndexConsumer::prepare_standalone(ctx.db_clone()).await
+    } else {
+        SocialGraphIndexConsumer::prepare(ctx.db_clone()).await
+    };
+    let preparation = match preparation {
+        Ok(preparation) => preparation,
+        Err(error) => {
+            runtime_consumer_metrics::record_failure(
+                METRICS_CONSUMER,
+                STAGE_STARTUP,
+                error.stable_code(),
+            );
+            return Err(Error::Message(format!(
+                "Social Graph Index consumer preparation failed [{}]",
+                error.stable_code()
+            )));
+        }
+    };
+    let cursor = open_contract_consumer(
+        &transport,
+        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+        SOCIAL_GRAPH_INDEX_TOPIC,
         &stop.subscribe(),
-        || async {
-            if profile == EventDeliveryProfile::Iggy {
-                SocialGraphIndexConsumer::open_standalone(Arc::clone(&transport), ctx.db_clone()).await
-            } else {
-                SocialGraphIndexConsumer::open(Arc::clone(&transport), ctx.db_clone()).await
-            }
-        },
-        |consumer| async move { consumer.shutdown().await },
     )
     .await;
-    let consumer = match consumer {
-        Ok(Some(consumer)) => consumer,
+    let group = match cursor {
+        Ok(Some(group)) => group,
         Ok(None) => {
             return Err(Error::Message(
                 "Social Graph Index startup interrupted by server shutdown".into(),
@@ -204,8 +218,8 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         }
         Err(error) => {
             let error = match error {
-                rustok_events_module::ConsumerOpenError::Open(error) => error,
-                rustok_events_module::ConsumerOpenError::Close(error) => {
+                ConsumerOpenError::Open(error) => error,
+                ConsumerOpenError::Close(error) => {
                     crate::services::app_lifecycle::record_runtime_shutdown_failure(
                         ctx,
                         "Social Graph Index consumer",
@@ -224,6 +238,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
             )));
         }
     };
+    let consumer = preparation.attach_cursor(group);
     let poison_receipts = ConsumerPoisonReceiptStore::new(ctx.db_clone());
     let poison_publisher_id = Uuid::new_v4();
 
@@ -310,15 +325,14 @@ async fn social_graph_index_worker_loop(
         };
 
         match received {
-            Ok(Some(PersistentContractDelivery::Event(consumed))) => {
-                let consumed = *consumed;
+            Ok(Some(ContractDelivery::Event(consumed))) => {
                 if let Err(exit) =
                     handle_event_delivery(&consumer, &config, &mut stop_rx, consumed).await
                 {
                     break exit;
                 }
             }
-            Ok(Some(PersistentContractDelivery::DecodeFailure(failure))) => {
+            Ok(Some(ContractDelivery::DecodeFailure(failure))) => {
                 if let Err(exit) = handle_decode_failure(
                     &consumer,
                     &poison_receipts,
@@ -362,7 +376,7 @@ async fn handle_event_delivery(
     consumer: &SocialGraphIndexConsumer,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    consumed: ConsumedContractEvent,
+    consumed: ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     let delivery_started = Instant::now();
     runtime_consumer_metrics::begin_delivery(METRICS_CONSUMER, consumed.offset());
@@ -377,7 +391,7 @@ async fn handle_event_delivery(
             );
             tracing::debug!(
                 worker = METRICS_CONSUMER,
-                event_id = %consumed.envelope.id(),
+                event_id = %consumed.envelope().id(),
                 outcome = ?outcome,
                 "Social Graph Index delivery completed"
             );
@@ -387,7 +401,7 @@ async fn handle_event_delivery(
             record_worker_termination("shutdown_in_flight");
             tracing::info!(
                 worker = METRICS_CONSUMER,
-                event_id = %consumed.envelope.id(),
+                event_id = %consumed.envelope().id(),
                 "Worker stopped with broker offset uncommitted"
             );
             Err(ConsumerLoopExit::Stopped)
@@ -396,7 +410,7 @@ async fn handle_event_delivery(
             record_worker_termination("delivery_failure");
             tracing::error!(
                 worker = METRICS_CONSUMER,
-                event_id = %consumed.envelope.id(),
+                event_id = %consumed.envelope().id(),
                 error_code = "social_graph_index_delivery_failed",
                 "Social Graph Index worker terminated with broker offset uncommitted"
             );
@@ -411,7 +425,7 @@ async fn handle_decode_failure(
     poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    failure: ConsumedContractDecodeFailure,
+    failure: ContractDecodeFailure,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     let delivery_started = Instant::now();
     runtime_consumer_metrics::begin_delivery(METRICS_CONSUMER, Some(failure.offset()));
@@ -492,7 +506,7 @@ async fn process_delivery(
     consumer: &SocialGraphIndexConsumer,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    consumed: &ConsumedContractEvent,
+    consumed: &ContractEventDelivery,
 ) -> std::result::Result<DeliveryCompletion, String> {
     let mut attempt = 1;
     loop {
@@ -514,7 +528,7 @@ async fn process_delivery(
                     runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_PROJECTION);
                     tracing::warn!(
                         worker = METRICS_CONSUMER,
-                        event_id = %consumed.envelope.id(),
+                        event_id = %consumed.envelope().id(),
                         error_code,
                         attempt,
                         retry_delay_ms = delay_ms,
@@ -548,7 +562,7 @@ async fn process_delivery(
                     };
                     tracing::warn!(
                         worker = METRICS_CONSUMER,
-                        event_id = %consumed.envelope.id(),
+                        event_id = %consumed.envelope().id(),
                         error_code = terminal_error_code,
                         retryable,
                         projection_attempts = attempt,
@@ -579,7 +593,7 @@ async fn publish_dead_lettered_result(
     consumer: &SocialGraphIndexConsumer,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    consumed: &ConsumedContractEvent,
+    consumed: &ContractEventDelivery,
     stable_error_code: &'static str,
     projection_attempt_count: u32,
 ) -> std::result::Result<DlqPublishCompletion, String> {
@@ -607,7 +621,7 @@ async fn publish_dead_lettered_result(
                 runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_DLQ_PUBLISH);
                 tracing::warn!(
                     worker = METRICS_CONSUMER,
-                    event_id = %consumed.envelope.id(),
+                    event_id = %consumed.envelope().id(),
                     error_code = error.stable_code(),
                     attempt,
                     retry_delay_ms = delay_ms,
@@ -640,7 +654,7 @@ async fn process_decode_failure(
     poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    failure: &ConsumedContractDecodeFailure,
+    failure: &ContractDecodeFailure,
 ) -> std::result::Result<RawPoisonCompletion, String> {
     let identity = ConsumerPoisonIdentity::new(
         failure.delivery_id(),
@@ -904,7 +918,7 @@ async fn acknowledge_raw_poison_result(
     identity: &ConsumerPoisonIdentity,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    failure: &ConsumedContractDecodeFailure,
+    failure: &ContractDecodeFailure,
     recovered: bool,
 ) -> std::result::Result<RawPoisonCompletion, String> {
     let mut attempt = 1;
@@ -964,7 +978,7 @@ async fn acknowledge_terminal_result(
     consumer: &SocialGraphIndexConsumer,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    consumed: &ConsumedContractEvent,
+    consumed: &ContractEventDelivery,
     outcome: SocialGraphIndexProcessOutcome,
 ) -> std::result::Result<DeliveryCompletion, String> {
     let mut attempt = 1;
@@ -981,7 +995,7 @@ async fn acknowledge_terminal_result(
                 runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_ACKNOWLEDGEMENT);
                 tracing::warn!(
                     worker = METRICS_CONSUMER,
-                    event_id = %consumed.envelope.id(),
+                    event_id = %consumed.envelope().id(),
                     error_code = error.stable_code(),
                     attempt,
                     retry_delay_ms = delay_ms,
