@@ -132,8 +132,10 @@ PEM, deployment paths or host credentials.
   tenant/session; update the Leptos server and client together because the
   native functions now require this scope. A session/tenant change discards
   drafts, old rows and one-time links. An unconfirmed write never exposes a
-  link or retries automatically. Both admin hosts offer the same list,
-  issuance and revocation controls. The server reports Used, Expired, Issued
+  link or retries automatically. Leptos checks ledger rows and issuance
+  receipts before rendering them. Both hosts match revocation receipts to
+  the selected invitation and require it to remain unused. Both admin hosts
+  offer the same list, issuance and revocation controls. The server reports Used, Expired, Issued
   and Revoked; only an Issued row offers revocation. The shared Rust DataGrid
   displays one cursor page at a time. Status, literal email substring, and
   either or both inclusive UTC issuance dates filter the server result

@@ -12,9 +12,8 @@ use rustok_ui_leptos::{
 use uuid::Uuid;
 
 use crate::core::{
-    InviteDraftError, UserDirectoryAccess, invite_identity, invite_is_revocable,
-    invite_issue_matches, invite_link, invite_revoke_matches, prepare_invite_input,
-    prepare_invite_ledger_filters,
+    InviteDraftError, UserDirectoryAccess, invite_is_revocable, invite_issue_matches, invite_link,
+    invite_revoke_matches, prepare_invite_input, prepare_invite_ledger_filters,
 };
 use crate::i18n::{auth_transport_error_message, invite_instant_utc, t};
 use crate::model::{
@@ -423,7 +422,7 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
         });
     });
 
-    let revoke_action = Callback::new(move |(id, row_generation): (Uuid, u64)| {
+    let revoke_action = Callback::new(move |(invite, row_generation): (UserInvite, u64)| {
         if !access.can_manage
             || !is_current.get_untracked()
             || write_pending.get_untracked()
@@ -432,6 +431,12 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
         {
             return;
         }
+        let Some(id) = invite
+            .validated_id()
+            .filter(|_| invite_is_revocable(&invite))
+        else {
+            return;
+        };
         let request = scope.get_value();
         set_write_pending.set(true);
         set_revoke_unconfirmed.set(false);
@@ -449,7 +454,7 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                 return;
             }
             set_revoke_unconfirmed
-                .set(!result.is_ok_and(|receipt| invite_revoke_matches(id, &receipt)));
+                .set(!result.is_ok_and(|receipt| invite_revoke_matches(&invite, &receipt)));
             navigation.update(LedgerNavigation::refresh);
             set_write_pending.set(false);
         });
@@ -609,12 +614,12 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                                     </dl>
                                 }.into_any(),
                                 "actions" => {
-                                    let revocable = invite_identity(&invite).filter(|_| access.can_manage && invite_is_revocable(&invite));
-                                    revocable.map(|id| view! {
+                                    let revocable = access.can_manage && invite_is_revocable(&invite);
+                                    revocable.then(|| view! {
                                         <DesignButton variant=ButtonVariant::Ghost size=Size::Xs
                                             class="text-destructive hover:underline"
                                             disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())
-                                            on_click=Box::new(move || revoke_action.run((id, generation)))>
+                                            on_click=Box::new(move || revoke_action.run((invite.clone(), generation)))>
                                             {t_local("users.invites.revoke", "Revoke")}
                                         </DesignButton>
                                     }).into_any()

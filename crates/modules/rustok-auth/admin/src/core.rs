@@ -115,10 +115,19 @@ pub(crate) fn invite_issue_matches(
     actor: uuid::Uuid,
     issued: &IssuedUserInvite,
 ) -> bool {
-    !issued.token.trim().is_empty()
-        && invite_identity(&issued.invite).is_some()
+    let mut segments = issued.token.split('.');
+    let valid_token_shape = (0..3).all(|_| {
+        segments.next().is_some_and(|segment| {
+            !segment.is_empty()
+                && segment
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        })
+    }) && segments.next().is_none();
+    valid_token_shape
+        && issued.invite.validated_id().is_some()
         && invite_is_revocable(&issued.invite)
-        && issued.invite.email == input.email.to_lowercase()
+        && issued.invite.email == input.email.trim().to_lowercase()
         && issued.invite.role
             == input
                 .role_target
@@ -128,6 +137,7 @@ pub(crate) fn invite_issue_matches(
             .invite
             .issued_by
             .as_deref()
+            .filter(|id| rustok_auth_ui::core::canonical_session_id(id))
             .and_then(|id| id.parse().ok())
             == Some(actor)
 }
@@ -138,21 +148,17 @@ pub(crate) fn invite_is_revocable(invite: &UserInvite) -> bool {
         && invite.consumed_at.is_none()
 }
 
-pub(crate) fn invite_identity(invite: &UserInvite) -> Option<uuid::Uuid> {
-    invite
-        .id
-        .parse::<uuid::Uuid>()
-        .ok()
-        .filter(|id| !id.is_nil())
-}
-
-pub(crate) fn invite_revoke_matches(id: uuid::Uuid, receipt: &UserInvite) -> bool {
-    invite_identity(receipt) == Some(id)
-        && receipt.status == UserInviteStatus::Revoked
-        && receipt
-            .revoked_at
-            .as_deref()
-            .is_some_and(|stamp| DateTime::parse_from_rfc3339(stamp).is_ok())
+pub(crate) fn invite_revoke_matches(expected: &UserInvite, receipt: &UserInvite) -> bool {
+    expected.validated_id().is_some_and(|id| {
+        invite_is_revocable(expected)
+            && receipt.validated_id() == Some(id)
+            && receipt.status == UserInviteStatus::Revoked
+            && receipt.consumed_at.is_none()
+            && receipt.email == expected.email
+            && receipt.role == expected.role
+            && receipt.created_at == expected.created_at
+            && receipt.expires_at == expected.expires_at
+    })
 }
 
 pub(crate) fn invite_link(origin: &str, token: &str, tenant: &str) -> Option<String> {
@@ -1134,9 +1140,15 @@ mod tests {
                 created_at: "2026-12-11T16:00:00Z".into(),
                 consumed_at: None,
             },
-            token: "one-time-token".into(),
+            token: "synthetic.payload.signature".into(),
         };
         assert!(super::invite_issue_matches(&input, actor, &issued));
+        for invalid in ["one-time-token", "a.b.", "a.b.c.d", "a.b.c="] {
+            let mut malformed = issued.clone();
+            malformed.token = invalid.into();
+            assert!(!super::invite_issue_matches(&input, actor, &malformed));
+        }
+        let expected = issued.invite.clone();
         assert!(!super::invite_issue_matches(
             &input,
             Uuid::new_v4(),
@@ -1145,7 +1157,7 @@ mod tests {
         issued.invite.role = "admin".into();
         assert!(!super::invite_issue_matches(&input, actor, &issued));
         issued.invite.role = "customer".into();
-        assert!(!super::invite_revoke_matches(id, &issued.invite));
+        assert!(!super::invite_revoke_matches(&expected, &issued.invite));
         for terminal in [
             crate::model::UserInviteStatus::Used,
             crate::model::UserInviteStatus::Expired,
@@ -1155,16 +1167,40 @@ mod tests {
             assert!(!super::invite_issue_matches(&input, actor, &issued));
         }
         issued.invite.revoked_at = Some("2026-12-11T16:20:00Z".into());
-        assert!(!super::invite_revoke_matches(id, &issued.invite));
+        assert!(!super::invite_revoke_matches(&expected, &issued.invite));
         issued.invite.status = crate::model::UserInviteStatus::Revoked;
         assert!(!super::invite_issue_matches(&input, actor, &issued));
-        assert!(super::invite_revoke_matches(id, &issued.invite));
-        assert!(!super::invite_revoke_matches(
-            Uuid::new_v4(),
-            &issued.invite
-        ));
+        assert!(super::invite_revoke_matches(&expected, &issued.invite));
+        for mismatch in [
+            UserInvite {
+                id: Uuid::new_v4().to_string(),
+                ..issued.invite.clone()
+            },
+            UserInvite {
+                email: "other@example.test".into(),
+                ..issued.invite.clone()
+            },
+            UserInvite {
+                role: "editor".into(),
+                ..issued.invite.clone()
+            },
+            UserInvite {
+                created_at: "2026-12-11T15:00:00Z".into(),
+                ..issued.invite.clone()
+            },
+            UserInvite {
+                expires_at: "2026-12-11T16:40:00Z".into(),
+                ..issued.invite.clone()
+            },
+            UserInvite {
+                consumed_at: Some("2026-12-11T16:10:00Z".into()),
+                ..issued.invite.clone()
+            },
+        ] {
+            assert!(!super::invite_revoke_matches(&expected, &mismatch));
+        }
         issued.invite.revoked_at = Some(String::new());
-        assert!(!super::invite_revoke_matches(id, &issued.invite));
+        assert!(!super::invite_revoke_matches(&expected, &issued.invite));
     }
 
     #[test]

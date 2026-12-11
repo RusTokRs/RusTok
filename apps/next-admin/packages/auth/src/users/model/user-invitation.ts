@@ -238,7 +238,8 @@ export function isConfirmedRevocation(
     receipt.role === expected.role &&
     receipt.expiresAt === expected.expiresAt &&
     receipt.createdAt === expected.createdAt &&
-    receipt.status === 'REVOKED'
+    receipt.status === 'REVOKED' &&
+    receipt.consumedAt === null
   );
 }
 

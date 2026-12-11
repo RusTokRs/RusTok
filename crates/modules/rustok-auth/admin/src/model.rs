@@ -290,17 +290,20 @@ pub struct UserRoleChoice {
     pub display_name: String,
 }
 
+fn valid_user_role_slug(slug: &str) -> bool {
+    (2..=64).contains(&slug.len())
+        && slug.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'_' | b'-')
+        })
+}
+
 impl UserRoleChoice {
     pub(crate) fn valid_choices(choices: &[Self]) -> bool {
         let mut ids = std::collections::HashSet::new();
         let mut slugs = std::collections::HashSet::new();
         choices.iter().all(|role| {
             !role.id.is_nil()
-                && (2..=64).contains(&role.slug.len())
-                && role
-                    .slug
-                    .bytes()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
+                && valid_user_role_slug(&role.slug)
                 && !role.display_name.trim().is_empty()
                 && ids.insert(role.id)
                 && slugs.insert(role.slug.as_str())
@@ -434,6 +437,37 @@ pub struct UserInvite {
     pub consumed_at: Option<String>,
 }
 
+impl UserInvite {
+    /// A structural check of the owner projection, not a new status decision.
+    pub(crate) fn validated_id(&self) -> Option<uuid::Uuid> {
+        let valid_timestamp = |value: &str| chrono::DateTime::parse_from_rfc3339(value).is_ok();
+        let status_matches = match self.status {
+            // A historical revoked row can retain a use timestamp.
+            UserInviteStatus::Revoked => self.revoked_at.is_some(),
+            UserInviteStatus::Used => self.revoked_at.is_none() && self.consumed_at.is_some(),
+            UserInviteStatus::Issued | UserInviteStatus::Expired => {
+                self.revoked_at.is_none() && self.consumed_at.is_none()
+            }
+        };
+        if !rustok_auth_ui::core::canonical_session_id(&self.id)
+            || self.email.is_empty()
+            || self
+                .email
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+            || !valid_user_role_slug(&self.role)
+            || !valid_timestamp(&self.created_at)
+            || !valid_timestamp(&self.expires_at)
+            || !self.revoked_at.as_deref().is_none_or(valid_timestamp)
+            || !self.consumed_at.as_deref().is_none_or(valid_timestamp)
+            || !status_matches
+        {
+            return None;
+        }
+        self.id.parse().ok()
+    }
+}
+
 pub const INVITE_LEDGER_PAGE_SIZE: usize = 20;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -466,29 +500,15 @@ impl UserInviteLedgerPage {
         let mut ids = std::collections::HashSet::new();
         self.items.len() <= INVITE_LEDGER_PAGE_SIZE
             && self.items.iter().all(|item| {
-                item.id.parse::<uuid::Uuid>().is_ok_and(|id| {
-                    !id.is_nil()
-                        && Some(id) != after
+                item.validated_id().is_some_and(|id| {
+                    Some(id) != after
                         && ids.insert(id)
                         && status.is_none_or(|status| item.status == status)
-                        && match item.status {
-                            UserInviteStatus::Revoked => item.revoked_at.is_some(),
-                            UserInviteStatus::Used => {
-                                item.revoked_at.is_none() && item.consumed_at.is_some()
-                            }
-                            UserInviteStatus::Issued | UserInviteStatus::Expired => {
-                                item.revoked_at.is_none() && item.consumed_at.is_none()
-                            }
-                        }
                 })
             })
             && self.next_after.is_none_or(|next| {
                 self.items.len() == INVITE_LEDGER_PAGE_SIZE
-                    && self
-                        .items
-                        .last()
-                        .and_then(|row| row.id.parse::<uuid::Uuid>().ok())
-                        == Some(next)
+                    && self.items.last().and_then(UserInvite::validated_id) == Some(next)
             })
     }
 }
@@ -523,6 +543,27 @@ fn invitation_page_rejects_repeated_or_wrong_status_rows() {
     page.next_after = None;
     page.items[0].consumed_at = None;
     assert!(!page.matches_request(None, Some(UserInviteStatus::Used)));
+    for malformed in [
+        UserInvite {
+            email: "wrong address".into(),
+            ..row.clone()
+        },
+        UserInvite {
+            role: "CUSTOMER".into(),
+            ..row.clone()
+        },
+        UserInvite {
+            expires_at: "not a timestamp".into(),
+            ..row.clone()
+        },
+        UserInvite {
+            consumed_at: Some("not a timestamp".into()),
+            ..row.clone()
+        },
+    ] {
+        page.items[0] = malformed;
+        assert!(!page.matches_request(None, None));
+    }
     page.items[0] = row.clone();
     page.items.push(row);
     assert!(!page.matches_request(None, None));

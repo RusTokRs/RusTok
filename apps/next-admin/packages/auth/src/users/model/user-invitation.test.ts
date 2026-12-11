@@ -189,6 +189,10 @@ test('revocation requires a receipt for the same invitation with a real revocati
     isConfirmedRevocation({ ...receipt, expiresAt: receipt.revokedAt }, invite),
     false
   );
+  assert.equal(
+    isConfirmedRevocation({ ...receipt, consumedAt: receipt.revokedAt }, invite),
+    false
+  );
 });
 
 test('one-time links use the public route and keep the tenant and token separate', () => {
