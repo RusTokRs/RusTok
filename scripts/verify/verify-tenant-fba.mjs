@@ -62,10 +62,22 @@ const localeOwnerRead = (tenantService.split('async fn read_locale_policy_owned(
 if (!containsMarker(localeOwnerRead, 'tenant::Entity::find_by_id(tenant_id).find_with_related(tenant_locale::Entity).all(&self.db)')) {
   fail('tenant locale reads must obtain the tenant default and child rows in one statement');
 }
+const sqliteLocaleRead = (tenantService.split('async fn read_sqlite_locale_policy(')[1] ?? '')
+  .split('fn locale_policy_projection(')[0];
+for (const marker of [
+  'read_sqlite_locale_policy(&self.db, tenant_id).await',
+  'WHERE id COLLATE NOCASE IN (?1, ?2, ?3) LIMIT 2',
+  'LEFT JOIN matched AS parent ON facts.parent_count = 1',
+  'LEFT JOIN tenant_locales AS child ON child.tenant_id = parent.id',
+]) {
+  if (!containsMarker(localeOwnerRead + sqliteLocaleRead, marker)) {
+    fail(`SQLite locale snapshot missing ${marker}`);
+  }
+}
 const localeOwnerWrite = tenantService.split('async fn replace_locale_policy_owned(')[1] ?? '';
 const writeFence = localeOwnerWrite.indexOf('lock_tenant_for_owner_write(&txn, tenant_id)');
 const receiptRead = localeOwnerWrite.indexOf('tenant_locale_policy_receipt::Entity::find_by_id');
-const revisionRead = localeOwnerWrite.indexOf('locale_policy_revision(&existing)');
+const revisionRead = localeOwnerWrite.indexOf('locale_policy_revision(existing.iter().map(|row| row.policy_revision))');
 if (writeFence === -1 || receiptRead <= writeFence || revisionRead <= receiptRead) {
   fail('tenant locale writes must acquire the owner fence before reading the receipt and revision');
 }

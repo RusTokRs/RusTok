@@ -229,11 +229,7 @@ impl TenantService {
             let mut models = query
                 .filter(Expr::cust_with_values(
                     "id COLLATE NOCASE IN (?, ?, ?)",
-                    [
-                        sea_orm::Value::from(tenant_id),
-                        tenant_id.hyphenated().to_string().into(),
-                        tenant_id.simple().to_string().into(),
-                    ],
+                    sqlite_tenant_uuid_values(tenant_id),
                 ))
                 .limit(2)
                 .all(db)
@@ -605,6 +601,9 @@ impl TenantService {
         tracing::debug!(tenant_id = %tenant_id, "reading tenant locale policy");
         // One statement: a concurrent replacement must not pair the old
         // tenant default with the new locale rows (or the reverse).
+        if self.db.get_database_backend() == DbBackend::Sqlite {
+            return read_sqlite_locale_policy(&self.db, tenant_id).await;
+        }
         let (tenant, locales) = tenant::Entity::find_by_id(tenant_id)
             .find_with_related(tenant_locale::Entity)
             .all(&self.db)
@@ -613,7 +612,14 @@ impl TenantService {
             .next()
             .ok_or(TenantError::NotFound)?;
 
-        locale_policy_projection(&tenant, locales)
+        locale_policy_projection(
+            tenant.id,
+            &tenant.default_locale,
+            locales
+                .into_iter()
+                .map(StoredLocalePolicyRow::from)
+                .collect(),
+        )
     }
 
     #[instrument(skip(self, request), fields(tenant_id = %tenant_id, idempotency_key = %idempotency_key))]
@@ -670,7 +676,8 @@ impl TenantService {
             .order_by_asc(tenant_locale::Column::Locale)
             .all(&txn)
             .await?;
-        let actual_revision = locale_policy_revision(&existing)?;
+        let actual_revision =
+            locale_policy_revision(existing.iter().map(|row| row.policy_revision))?;
         if actual_revision != request.expected_revision {
             return Err(TenantError::LocalePolicyConflict {
                 expected: request.expected_revision,
@@ -1028,13 +1035,9 @@ fn locale_policy_request_hash(request: &ReplaceTenantLocalePolicyRequest) -> Ten
     Ok(hex::encode(Sha256::digest(encoded)))
 }
 
-fn locale_policy_revision(locales: &[tenant_locale::Model]) -> TenantResult<i64> {
-    let revision = locales.first().map_or(0, |locale| locale.policy_revision);
-    if revision < 0
-        || locales
-            .iter()
-            .any(|locale| locale.policy_revision != revision)
-    {
+fn locale_policy_revision(mut revisions: impl Iterator<Item = i64>) -> TenantResult<i64> {
+    let revision = revisions.next().unwrap_or(0);
+    if revision < 0 || revisions.any(|value| value != revision) {
         return Err(TenantError::LocalePolicyInvariant(
             "stored tenant locales must share a single nonnegative revision".to_string(),
         ));
@@ -1051,15 +1054,99 @@ fn order_locale_policy_entries(entries: &mut [TenantLocalePolicyEntry]) {
     });
 }
 
-fn locale_policy_projection(
-    tenant: &tenant::Model,
-    locales: Vec<tenant_locale::Model>,
+struct StoredLocalePolicyRow {
+    locale: String,
+    name: String,
+    native_name: String,
+    is_default: bool,
+    is_enabled: bool,
+    fallback_locale: Option<String>,
+    policy_revision: i64,
+}
+
+impl From<tenant_locale::Model> for StoredLocalePolicyRow {
+    fn from(row: tenant_locale::Model) -> Self {
+        Self {
+            locale: row.locale,
+            name: row.name,
+            native_name: row.native_name,
+            is_default: row.is_default,
+            is_enabled: row.is_enabled,
+            fallback_locale: row.fallback_locale,
+            policy_revision: row.policy_revision,
+        }
+    }
+}
+
+fn sqlite_tenant_uuid_values(tenant_id: Uuid) -> [sea_orm::Value; 3] {
+    [
+        tenant_id.into(),
+        tenant_id.hyphenated().to_string().into(),
+        tenant_id.simple().to_string().into(),
+    ]
+}
+
+async fn read_sqlite_locale_policy(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
 ) -> TenantResult<TenantLocalePolicyProjection> {
-    let default_locale =
-        rustok_api::TenantLocale::new(&tenant.default_locale).map_err(|error| {
-            TenantError::LocalePolicyInvariant(format!("tenant default locale is invalid: {error}"))
-        })?;
-    let revision = locale_policy_revision(&locales)?;
+    // Resolve supported UUID encodings only at the parent boundary. Match
+    // children by the parent's exact stored foreign key, not its logical UUID.
+    // The singleton facts row distinguishes absent/ambiguous parents from a
+    // valid tenant whose locale rows have not been seeded.
+    let rows = db
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "WITH matched AS (
+                SELECT id, default_locale FROM tenants
+                WHERE id COLLATE NOCASE IN (?1, ?2, ?3) LIMIT 2
+             ), facts AS (SELECT COUNT(*) AS parent_count FROM matched)
+             SELECT facts.parent_count, parent.default_locale, child.locale, child.name,
+                    child.native_name, child.is_default, child.is_enabled,
+                    child.fallback_locale, child.policy_revision
+             FROM facts
+             LEFT JOIN matched AS parent ON facts.parent_count = 1
+             LEFT JOIN tenant_locales AS child ON child.tenant_id = parent.id",
+            sqlite_tenant_uuid_values(tenant_id),
+        ))
+        .await?;
+    let first = rows
+        .first()
+        .ok_or_else(|| DbErr::Type("tenant locale query did not return parent facts".into()))?;
+    match first.try_get::<i64>("", "parent_count")? {
+        0 => return Err(TenantError::NotFound),
+        1 => {}
+        _ => return Err(DbErr::Type("ambiguous persisted tenant UUID".into()).into()),
+    }
+    let default_locale: String = first.try_get("", "default_locale")?;
+    let mut locales = Vec::new();
+    for row in rows {
+        // A NULL revision is the empty side of the LEFT JOIN; the schema
+        // requires a non-NULL revision for every persisted locale.
+        if let Some(policy_revision) = row.try_get::<Option<i64>>("", "policy_revision")? {
+            locales.push(StoredLocalePolicyRow {
+                locale: row.try_get("", "locale")?,
+                name: row.try_get("", "name")?,
+                native_name: row.try_get("", "native_name")?,
+                is_default: row.try_get("", "is_default")?,
+                is_enabled: row.try_get("", "is_enabled")?,
+                fallback_locale: row.try_get("", "fallback_locale")?,
+                policy_revision,
+            });
+        }
+    }
+    locale_policy_projection(tenant_id, &default_locale, locales)
+}
+
+fn locale_policy_projection(
+    tenant_id: Uuid,
+    default_locale: &str,
+    locales: Vec<StoredLocalePolicyRow>,
+) -> TenantResult<TenantLocalePolicyProjection> {
+    let default_locale = rustok_api::TenantLocale::new(default_locale).map_err(|error| {
+        TenantError::LocalePolicyInvariant(format!("tenant default locale is invalid: {error}"))
+    })?;
+    let revision = locale_policy_revision(locales.iter().map(|row| row.policy_revision))?;
     let mut entries = locales
         .into_iter()
         .map(|locale| {
@@ -1107,7 +1194,7 @@ fn locale_policy_projection(
 
     order_locale_policy_entries(&mut entries);
     Ok(TenantLocalePolicyProjection {
-        tenant_id: tenant.id,
+        tenant_id,
         revision,
         default_locale,
         locales: entries,

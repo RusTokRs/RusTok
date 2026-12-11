@@ -91,7 +91,10 @@ domain contract and must not dissolve into middleware or host-specific logic.
   its writer slot before any reads. Identical concurrent commands replay the
   winner in one transaction; new stale commands still conflict;
 - locale-policy reads obtain the tenant default and locale rows in one
-  statement, reject mixed or negative persisted revisions, and return entries
+  statement. SQLite resolves the parent through the same indexed UUID
+  representations as tenant metadata, rejects ambiguous parents, and joins
+  locale rows only on the exact stored parent key. Reads reject mixed or
+  negative persisted revisions and return entries
   with the default first, then in canonical tag order, matching new command
   responses without changing existing receipt payloads or request hashes;
 - the retained PostgreSQL locale race uses two independent owner connections and an explicit tenant-row lock barrier, then proves one revision, one receipt and one locale event set survive the identical-key race while different payload reuse remains a typed conflict;
@@ -123,6 +126,7 @@ domain contract and must not dissolve into middleware or host-specific logic.
 - server lifecycle tests proving all runtime module-state writes use the control plane
 - `cargo test -p rustok-tenant --test integration sqlite_active_tenant_cursor_orders_text_and_blob_uuid_keys_together` covers mixed SQLite UUID storage and resuming after cursor deletion.
 - `cargo test -p rustok-tenant --test integration sqlite_tenant_metadata_reads_legacy_text_ids_without_rewriting_keys` covers routing and provisioning reads of legacy SQLite UUIDs.
+- `cargo test -p rustok-tenant --test integration sqlite_locale_policy_follows_the_exact_text_backed_tenant_identity` covers localized text-backed tenants, exact child matching, empty policies, and ambiguous parents.
 - targeted tests for tenant CRUD, resolver invariants and cache-aware integration path
 
 ## Related documents

@@ -415,6 +415,78 @@ async fn sqlite_tenant_id_metadata_read_rejects_duplicate_legacy_storage_forms()
 }
 
 #[tokio::test]
+async fn sqlite_locale_policy_follows_the_exact_text_backed_tenant_identity() {
+    use uuid::Uuid;
+
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    db.execute_unprepared(
+        "INSERT INTO tenants (id, name, slug, default_locale) VALUES
+         ('00000000-0000-0000-0000-00000000000A', 'Localized', 'localized', 'fr'),
+         ('0000000000000000000000000000000b', 'Empty', 'empty', 'en');
+         INSERT INTO tenant_locales
+           (id, tenant_id, locale, name, native_name, is_default, is_enabled, fallback_locale, policy_revision)
+         VALUES
+           ('fr-child', '00000000-0000-0000-0000-00000000000A', 'fr', 'French', 'French', 1, 1, NULL, 7),
+           ('en-child', '00000000-0000-0000-0000-00000000000A', 'en', 'English', 'English', 0, 1, 'fr', 7),
+           ('orphan', x'0000000000000000000000000000000a', 'de', 'German', 'German', 1, 1, NULL, 9)",
+    )
+    .await
+    .unwrap();
+
+    let tenant_id = Uuid::from_u128(10);
+    let policy = service
+        .read_locale_policy(locale_port_context(tenant_id, None))
+        .await
+        .unwrap();
+    assert_eq!(policy.tenant_id, tenant_id);
+    assert_eq!(policy.revision, 7);
+    assert_eq!(policy.default_locale.as_str(), "fr");
+    assert_eq!(
+        policy
+            .locales
+            .iter()
+            .map(|row| row.locale.as_str())
+            .collect::<Vec<_>>(),
+        ["fr", "en"]
+    );
+    assert_eq!(
+        policy.locales[1].fallback_locale.as_ref().unwrap().as_str(),
+        "fr"
+    );
+
+    let empty = service
+        .read_locale_policy(locale_port_context(Uuid::from_u128(11), None))
+        .await
+        .unwrap();
+    assert!(empty.locales.is_empty());
+    assert_eq!(empty.revision, 0);
+    assert_eq!(empty.default_locale.as_str(), "en");
+    let missing = service
+        .read_locale_policy(locale_port_context(Uuid::from_u128(12), None))
+        .await
+        .unwrap_err();
+    assert_eq!(missing.kind, PortErrorKind::NotFound);
+
+    db.execute_unprepared(
+        "INSERT INTO tenants (id, name, slug, default_locale)
+         VALUES (x'0000000000000000000000000000000a', 'Ambiguous', 'ambiguous', 'de')",
+    )
+    .await
+    .unwrap();
+    let ambiguous = service
+        .read_locale_policy(locale_port_context(tenant_id, None))
+        .await
+        .unwrap_err();
+    assert_eq!(ambiguous.kind, PortErrorKind::Unavailable);
+    assert!(
+        ambiguous
+            .message
+            .contains("ambiguous persisted tenant UUID")
+    );
+}
+
+#[tokio::test]
 async fn sqlite_active_tenant_cursor_orders_text_and_blob_uuid_keys_together() {
     use rustok_core::MigrationSource;
     use rustok_tenant::TenantModule;
