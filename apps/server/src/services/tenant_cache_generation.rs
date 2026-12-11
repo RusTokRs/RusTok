@@ -520,6 +520,13 @@ impl TenantCacheGenerationListenerHandle {
 #[derive(Clone, Default)]
 struct TenantCacheGenerationListenerStartLock(Arc<tokio::sync::Mutex<()>>);
 
+/// A boot namespace isolates cache keys, but cannot prove their freshness
+/// while the runtime's invalidation listener is absent or degraded.
+pub(crate) fn tenant_routing_cache_ready(ctx: &ServerRuntimeContext) -> bool {
+    ctx.shared_get::<TenantCacheGenerationListenerHandle>()
+        .is_some_and(|handle| handle.is_running() && handle.state.routing_cache_ready())
+}
+
 pub async fn tenant_cache_generation_listener_snapshot(
     ctx: &ServerRuntimeContext,
 ) -> TenantCacheGenerationListenerSnapshot {

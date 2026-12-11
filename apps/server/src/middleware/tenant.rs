@@ -740,10 +740,22 @@ pub(crate) async fn load_tenant_context(
 
     let identifier_value = identifier.value();
 
-    // Keep the complete negative-check/load/fill operation tied to one generation snapshot.
-    // Generation-aware backend I/O alone cannot cover the interval occupied by the DB loader.
+    // Keep the whole cache operation in one healthy generation. An isolated
+    // boot cache, or a generation whose listener can no longer vouch for
+    // freshness, is not routing authority for either hits or misses.
     for _attempt in 0..TENANT_CACHE_GENERATION_STABILITY_ATTEMPTS {
-        let generation = tenant_cache_generation_snapshot()?;
+        let Some(generation) = ready_tenant_cache_generation(ctx)? else {
+            return tokio::time::timeout(
+                TENANT_CACHE_LOADER_TIMEOUT,
+                load_tenant_from_owner(ctx, identifier),
+            )
+            .await
+            .map_err(|_| {
+                TenantContextLoadError::BackendUnavailable("tenant owner lookup timed out".into())
+            })?
+            .map_err(core_error_to_load_error)?
+            .map_err(Into::into);
+        };
         let cache_key =
             infra
                 .key_builder
@@ -754,99 +766,96 @@ pub(crate) async fn load_tenant_context(
             generation.generation,
         );
 
-        if let Some(reason) = infra.check_negative(&negative_key).await? {
-            if tenant_cache_generation_snapshot()? == generation {
-                return Err(reason.into());
+        match infra.check_negative(&negative_key).await {
+            Ok(None) => {}
+            result => {
+                if ready_tenant_cache_generation(ctx)? != Some(generation) {
+                    continue;
+                }
+                if let Some(reason) = result? {
+                    return Err(reason.into());
+                }
             }
-            continue;
         }
 
-        let tenant_service = TenantService::new(ctx.db_clone());
-        let tenant_request = tenant_read_request(identifier);
-        let tenant_port_context = tenant_read_context(identifier);
-        let negative_key_clone = negative_key.clone();
-        let infra_clone = infra.clone();
-
         let result = infra
-            .get_or_load_with_coalescing(&cache_key, identifier, || async move {
-                if let Some(reason) = infra_clone
-                    .check_negative(&negative_key_clone)
+            .get_or_load_with_coalescing(&cache_key, identifier, || async {
+                if let Some(reason) = infra
+                    .check_negative(&negative_key)
                     .await
                     .map_err(|err| CoreError::Cache(err.to_string()))?
                 {
-                    return Err(match reason {
-                        CachedTenantMiss::NotFound => {
-                            CoreError::NotFound("tenant not found".to_string())
-                        }
-                        CachedTenantMiss::Disabled => {
-                            CoreError::Forbidden("tenant disabled".to_string())
-                        }
-                    });
+                    return Err(tenant_cache_miss_error(reason));
                 }
 
-                let projection = match tenant_service
-                    .read_tenant(tenant_port_context, tenant_request)
-                    .await
-                {
-                    Ok(projection) => projection,
-                    Err(error) if error.kind == PortErrorKind::NotFound => {
-                        if infra_clone
-                            .set_negative(negative_key_clone.clone(), CachedTenantMiss::NotFound)
-                            .await
-                            .is_err()
-                        {
-                            tracing::warn!(
-                                error_code = "tenant_not_found_negative_cache_write_failed",
-                                "Tenant not-found negative cache write failed"
-                            );
-                        }
-                        return Err(CoreError::NotFound(error.message));
-                    }
-                    Err(error) => return Err(tenant_port_error_to_core_error(error)),
-                };
-
-                match tenant_context_from_projection(projection) {
+                match load_tenant_from_owner(ctx, identifier).await? {
                     Ok(context) => Ok(context),
-                    Err(CachedTenantMiss::Disabled) => {
-                        if infra_clone
-                            .set_negative(negative_key_clone.clone(), CachedTenantMiss::Disabled)
-                            .await
-                            .is_err()
+                    Err(reason) => {
+                        if ready_tenant_cache_generation(ctx)
+                            .map_err(|err| CoreError::Cache(err.to_string()))?
+                            == Some(generation)
+                            && let Err(error) =
+                                infra.set_negative(negative_key.clone(), reason).await
                         {
                             tracing::warn!(
-                                error_code = "tenant_disabled_negative_cache_write_failed",
-                                "Disabled-tenant negative cache write failed"
+                                %error,
+                                error_code = "tenant_negative_cache_write_failed",
+                                "Tenant negative cache write failed"
                             );
                         }
-                        Err(CoreError::Forbidden("tenant disabled".to_string()))
-                    }
-                    Err(CachedTenantMiss::NotFound) => {
-                        if infra_clone
-                            .set_negative(negative_key_clone.clone(), CachedTenantMiss::NotFound)
-                            .await
-                            .is_err()
-                        {
-                            tracing::warn!(
-                                error_code = "tenant_projection_negative_cache_write_failed",
-                                "Tenant projection negative cache write failed"
-                            );
-                        }
-                        Err(CoreError::NotFound("tenant not found".to_string()))
+                        Err(tenant_cache_miss_error(reason))
                     }
                 }
             })
             .await;
 
-        if tenant_cache_generation_snapshot()? != generation {
-            continue;
+        if ready_tenant_cache_generation(ctx)? == Some(generation) {
+            return result;
         }
-
-        return result;
     }
 
     Err(TenantContextLoadError::BackendUnavailable(
         "tenant cache generation changed continuously during resolution".to_string(),
     ))
+}
+
+async fn load_tenant_from_owner(
+    ctx: &ServerRuntimeContext,
+    identifier: &ResolvedTenantIdentifier,
+) -> rustok_core::Result<Result<TenantContext, CachedTenantMiss>> {
+    let service = TenantService::new(ctx.db_clone());
+    let tenant_request = tenant_read_request(identifier);
+    let tenant_port_context = tenant_read_context(identifier);
+    match service
+        .read_tenant(tenant_port_context, tenant_request)
+        .await
+    {
+        Ok(projection) => {
+            let context = tenant_context_from_projection(projection);
+            if let Ok(active) = &context {
+                validate_loaded_tenant_context(active, identifier)?;
+            }
+            Ok(context)
+        }
+        Err(error) if error.kind == PortErrorKind::NotFound => Ok(Err(CachedTenantMiss::NotFound)),
+        Err(error) => Err(tenant_port_error_to_core_error(error)),
+    }
+}
+
+fn tenant_cache_miss_error(reason: CachedTenantMiss) -> CoreError {
+    match reason {
+        CachedTenantMiss::NotFound => CoreError::NotFound("tenant not found".to_string()),
+        CachedTenantMiss::Disabled => CoreError::Forbidden("tenant disabled".to_string()),
+    }
+}
+
+fn ready_tenant_cache_generation(
+    ctx: &ServerRuntimeContext,
+) -> Result<Option<CacheBackendGenerationSnapshot>, TenantContextLoadError> {
+    let generation = tenant_cache_generation_snapshot()?;
+    Ok((generation.trusted
+        && crate::services::tenant_cache_generation::tenant_routing_cache_ready(ctx))
+    .then_some(generation))
 }
 
 fn tenant_cache_generation_snapshot()

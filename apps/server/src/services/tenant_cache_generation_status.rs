@@ -190,6 +190,12 @@ impl TenantCacheGenerationListenerState {
         }
     }
 
+    /// Request-path check: use the same readiness predicates as health
+    /// reporting without acquiring diagnostic locks or cloning error text.
+    pub(crate) fn routing_cache_ready(&self) -> bool {
+        self.components().status == TenantCacheGenerationListenerStatus::Healthy.metric_value()
+    }
+
     fn publish_metrics(&self) {
         record_tenant_generation_listener_metrics(self.components());
     }

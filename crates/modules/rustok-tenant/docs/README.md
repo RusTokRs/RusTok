@@ -67,6 +67,12 @@ domain contract and must not dissolve into middleware or host-specific logic.
 - the retained PostgreSQL locale race uses two independent owner connections and an explicit tenant-row lock barrier, then proves one revision, one receipt and one locale event set survive the identical-key race while different payload reuse remains a typed conflict;
 - the retained PostgreSQL ensure race uses an advisory-lock insert trigger so both owner connections pass the absence read before one unique winner commits; both calls return the same tenant while only one EN/RU locale seed set and one `tenant.created` event persist;
 - resolver invariants in the host middleware integration path are captured by tests in `apps/server/tests/tenant_resolver_invariants_test.rs` (header/host/subdomain + disabled/not-found semantics);
+- the resolver uses positive and negative caches only with a trusted generation
+  and a healthy invalidation listener. While the listener is starting, stopped
+  or degraded, routing reads the tenant owner directly and does not populate
+  the cache. This trades additional database reads for fresh routing during
+  known degradation; with a healthy listener, invalidation still follows
+  asynchronous event delivery.
 - observability for tenant runtime is published by the host layer via `/metrics`, including cache hit/miss, coalesced requests and active/inactive tenant signals;
 - any tenant-scoped runtime guarantees require synchronization of module docs and server docs.
 

@@ -442,6 +442,77 @@ async fn slug_negative_cache_invalidation_allows_created_tenant_to_resolve() {
 
 #[tokio::test]
 #[serial]
+async fn tenant_resolver_bypasses_both_cache_polarities_when_listener_stops() {
+    let mut settings = RustokSettings::default();
+    settings.tenant.enabled = true;
+    settings.tenant.resolution = TenantResolutionMode::Host;
+
+    let (db, runtime_ctx, app) = setup_tenant_router(settings).await;
+    let old_host = "tenant-outage-old.example.test";
+    let new_host = "tenant-outage-new.example.test";
+    let tenant = insert_tenant(&db, "resolver-listener-outage", Some(old_host), true).await;
+
+    assert_eq!(
+        request_host_tenant_slug(&app, old_host).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request_host_tenant_slug(&app, new_host).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    assert_eq!(
+        request_host_tenant_slug(&app, old_host).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        request_host_tenant_slug(&app, new_host).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let primed = tenant::tenant_cache_stats(&runtime_ctx).await;
+    assert!(primed.hits > 0, "old host was read from the positive cache");
+    assert!(
+        primed.negative_hits > 0,
+        "new host was read from the negative cache"
+    );
+
+    // Simulate a stopped listener without rotating the shared generation.
+    // The old positive hit and new negative hit are still within their TTLs.
+    let listener = runtime_ctx
+        .shared_get::<rustok_server::services::tenant_cache_generation::TenantCacheGenerationListenerHandle>()
+        .expect("initialized tenant invalidation listener");
+    let tasks = listener.take_tasks();
+    assert!(!tasks.is_empty());
+    for task in tasks {
+        task.abort();
+        let _ = task.await;
+    }
+
+    let mut change: rustok_tenant::entities::tenant::ActiveModel = tenant.into();
+    change.domain = Set(Some(new_host.to_string()));
+    let updated = change.update(&db).await.expect("change tenant domain");
+
+    assert_eq!(
+        request_host_tenant_slug(&app, old_host).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        request_host_tenant_slug(&app, new_host).await.0,
+        StatusCode::OK
+    );
+
+    let mut deactivate: rustok_tenant::entities::tenant::ActiveModel = updated.into();
+    deactivate.is_active = Set(false);
+    deactivate.update(&db).await.expect("deactivate tenant");
+
+    assert_eq!(
+        request_host_tenant_slug(&app, new_host).await.0,
+        StatusCode::FORBIDDEN
+    );
+}
+
+#[tokio::test]
+#[serial]
 async fn host_cache_invalidation_refreshes_domain_change() {
     let mut settings = RustokSettings::default();
     settings.tenant.enabled = true;

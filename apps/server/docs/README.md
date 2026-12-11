@@ -274,7 +274,11 @@ Blank explicit tenant headers fail instead of selecting another header or
 the development default. GraphQL WebSocket SingleTenant initialization
 loads only the configured default UUID and correlates the supplied slug as
 an assertion; multi-tenant self-resolving handshake behavior is unchanged.
-Focused regression sources are unrun.
+The shared HTTP/WebSocket resolver reuses positive or negative tenant cache
+entries only in a trusted generation with healthy invalidation. In known
+startup, shutdown or degraded states it reads the Tenant port directly,
+without a cache hit or fill. This does not remove the asynchronous delivery
+window while invalidation is healthy. Focused regression sources are unrun.
 
 ## Late worker readiness observation
 
