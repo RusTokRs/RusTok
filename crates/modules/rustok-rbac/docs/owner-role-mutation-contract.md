@@ -51,7 +51,9 @@ uses `replace_persisted_user_role_on`; the host owns commit and cache delivery.
 
 The policy returns one of three semantic results:
 
-1. `Noop` when one exact canonical assignment already equals the requested role;
+1. `Noop` when one exact canonical assignment already equals the requested role,
+   even if its persisted grants imply a different effective rank; identity,
+   hierarchy and continuity checks still run before this result;
 2. `AssignmentRepaired` when the effective role is unchanged but the relation set
    is malformed or contains multiple assignments;
 3. `RoleReplaced` when the effective built-in role changes.
@@ -113,7 +115,10 @@ assignments are represented by the generic transactional `UserUpdated` event
 plus the committed durable generation; they must not be encoded as built-in
 replacement or repair events. The unused parallel source event payload, its
 constructors, exports, and tests were deleted during the ownership cutover.
-There is one canonical event family per mutation capability.
+There is one canonical event family per mutation capability. Neither RBAC event
+claims to enumerate exact previous memberships. The built-in role fields
+describe the owner's role classification, while `UserUpdated` identifies a user
+without recording a role delta. None is a complete assignment history.
 
 `require_request_role_grant` owns the privilege-delegation ceiling: privileged
 roles must fit within the token's effective permissions, while Customer remains

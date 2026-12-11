@@ -575,6 +575,11 @@ incident trace still requires owner execution evidence.
 - [x] Keep custom-role and arbitrary permission mutation ownership in the RBAC GraphQL owner resolvers.
 - [x] Route native operator management through the same owner resolvers and host authority handles without parallel writes.
 - [ ] Identify idempotent, non-authoritative event consumers.
+- [ ] Decide the owner contract for an operator role-assignment history:
+  record the exact before/after membership identities, tenant, actor, target
+  and commit time; define admission and retention before exposing the same
+  bounded read to Next Admin and Leptos. Do not infer older assignments from
+  effective role labels or generic user updates.
 - [ ] Complete incident and live negative transport evidence.
 
 ### P2 — deferred hard delete and promotion

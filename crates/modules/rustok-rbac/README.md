@@ -194,6 +194,12 @@ deletes or hides roles or their grants — the module's grants become
 
 ## Known Limitations / Pending Implementation
 
+Next Admin and Leptos show current user-role assignments, not a history of
+changes. The existing built-in lifecycle events and generic `UserUpdated`
+are not a reliable source for reconstructing historical role membership,
+especially for custom roles. The operator history remains tracked in the
+[implementation plan](docs/implementation-plan.md#p1--operator-parity-and-lifecycle).
+
 Role deletion cannot revoke artifact grants or erase their operation receipts.
 Roles with retained artifact permission history remain undeletable until the
 owner-coordinated archival workflow is available.
