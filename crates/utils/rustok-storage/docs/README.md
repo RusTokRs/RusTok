@@ -117,3 +117,13 @@ ObjectStore listings. It is Linux-only, reports per-entry logical/allocated
 bytes, and never mutates files. It is not a sandbox, writer fence or deletion
 plan. Inspect mount topology separately, stop every writer, and review the
 adapter naming assumption before any manual recovery.
+
+### Local root durability on retry
+
+With Unix fsync enabled, each startup syncs the canonical root and every
+same-device ancestor bottom-up, even if the root already exists. A failed
+provisioning sync therefore cannot be bypassed merely by retrying after mkdir.
+The configured host must permit directory open/sync on this chain; startup
+fails on an error rather than silently admitting weaker durability. Mount
+placement and durable mountpoint provisioning remain host responsibilities.
+This is not an object-tree sync, filesystem sandbox, or power-loss proof.

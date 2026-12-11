@@ -266,26 +266,9 @@ fn prepare_local_root(base_dir: &std::path::Path, fsync: bool) -> object_store::
     };
     #[cfg(not(unix))]
     let _ = fsync;
-    #[cfg(unix)]
-    let mut sync_dirs = Vec::new();
     match fs::symlink_metadata(&base_dir) {
         Ok(metadata) => validate_local_root_metadata(&metadata)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            // The native adapter syncs directories it creates during a put,
-            // but not this separately provisioned storage root. Record the
-            // missing chain before mkdir, including its existing parent.
-            #[cfg(unix)]
-            if fsync {
-                let absolute = std::path::absolute(&base_dir).map_err(io_error)?;
-                for directory in absolute.ancestors() {
-                    sync_dirs.push(directory.to_path_buf());
-                    match fs::metadata(directory) {
-                        Ok(_) => break,
-                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                        Err(error) => return Err(io_error(error)),
-                    }
-                }
-            }
             let mut builder = fs::DirBuilder::new();
             builder.recursive(true);
             #[cfg(unix)]
@@ -302,13 +285,38 @@ fn prepare_local_root(base_dir: &std::path::Path, fsync: bool) -> object_store::
     if canonical.parent().is_none() {
         return Err(config_error("local storage must not use a filesystem root"));
     }
+    // Repeat the complete same-device chain even when mkdir succeeded on
+    // an earlier failed startup. Existing directories are not proof that
+    // their parent entries were synced before a crash.
     #[cfg(unix)]
-    for directory in sync_dirs {
-        fs::File::open(directory)
-            .and_then(|file| file.sync_all())
-            .map_err(io_error)?;
+    if fsync {
+        sync_local_root_chain(&canonical, |_, directory| directory.sync_all()).map_err(io_error)?;
     }
     Ok(canonical)
+}
+
+#[cfg(unix)]
+fn sync_local_root_chain(
+    canonical: &std::path::Path,
+    mut sync: impl FnMut(&std::path::Path, &std::fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    use std::{fs, os::unix::fs::MetadataExt};
+
+    let device = fs::metadata(canonical)?.dev();
+    for path in canonical.ancestors() {
+        // The mount topology is host-owned. Do not sync unrelated ancestor
+        // filesystems; include the root of this device when it is reachable.
+        if fs::metadata(path)?.dev() != device {
+            break;
+        }
+        let directory = fs::File::open(path)?;
+        let metadata = directory.metadata()?;
+        if !metadata.is_dir() || metadata.dev() != device {
+            return Err(std::io::Error::other("local storage ancestor changed during initialization"));
+        }
+        sync(path, &directory)?;
+    }
+    Ok(())
 }
 
 fn validate_local_root_metadata(metadata: &std::fs::Metadata) -> object_store::Result<()> {
@@ -519,6 +527,34 @@ impl std::fmt::Debug for S3StorageConfig {
 #[cfg(test)]
 mod tests {
     use super::S3StorageConfig;
+
+    #[cfg(unix)]
+    #[test]
+    fn local_root_sync_retries_existing_directory_chain_after_failure() {
+        let temporary = tempfile::tempdir().unwrap();
+        let parent = temporary.path().join("new");
+        let root = parent.join("storage");
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let parent = parent.canonicalize().unwrap();
+        let mut first = Vec::new();
+        let error = super::sync_local_root_chain(&root, |path, _| {
+            first.push(path.to_path_buf());
+            if path == parent.as_path() {
+                return Err(std::io::Error::other("injected ancestor sync failure"));
+            }
+            Ok(())
+        }).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Other);
+        assert_eq!(first, vec![root.clone(), parent.clone()]);
+        let mut retry = Vec::new();
+        super::sync_local_root_chain(&root, |path, _| {
+            retry.push(path.to_path_buf());
+            Ok(())
+        }).unwrap();
+        assert!(retry.starts_with(&first));
+        assert!(retry.contains(&temporary.path().canonicalize().unwrap()));
+    }
 
     #[test]
     fn s3_debug_redacts_credential_bearing_urls_and_keys() {
