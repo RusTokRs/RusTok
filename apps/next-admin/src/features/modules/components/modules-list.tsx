@@ -73,6 +73,7 @@ import {
   listInstalledModules,
   listMarketplaceModules,
   listMarketplaceRegistryFreshness,
+  listModules,
   listRetentionHolds,
   listTenantModules,
   type BuildJob,
@@ -331,6 +332,7 @@ export function ModulesList({
     useState<PendingCompositionPreview | null>(null);
   const compositionPreviewRequest = useRef(0);
   const activeScope = useRef<GqlOpts | null>(null);
+  const tenantToggleScope = useRef<GqlOpts | null>(null);
   useLayoutEffect(() => {
     activeScope.current = apiOpts;
     return () => {
@@ -749,11 +751,18 @@ export function ModulesList({
   }, [activeBuild?.id, activeBuild?.status, apiOpts, appliedCatalogFilters]);
 
   const handleToggle = async (slug: string, enabled: boolean) => {
+    if (
+      activeScope.current !== apiOpts ||
+      tenantToggleScope.current === apiOpts
+    ) {
+      return;
+    }
     const module = modules.find((candidate) => candidate.moduleSlug === slug);
     if (!module) {
       toast.error(t('error.load'));
       return;
     }
+    tenantToggleScope.current = apiOpts;
     setLoading(slug);
     try {
       const idempotencyKey = crypto.randomUUID();
@@ -764,6 +773,7 @@ export function ModulesList({
         idempotencyKey,
         apiOpts
       );
+      if (activeScope.current !== apiOpts) return;
       setModules((prev) =>
         prev.map((module) =>
           module.moduleSlug === slug
@@ -777,10 +787,19 @@ export function ModulesList({
       );
       toast.success(updated.enabled ? t('toast.enabled') : t('toast.disabled'));
       router.refresh();
+      // An owner toggle may also change the effective state of its connectors.
+      // Read the registry rather than deriving those decisions from the receipt.
+      const registry = await listModules(apiOpts);
+      if (activeScope.current === apiOpts) setModules(registry.modules);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : t('error.load'));
+      if (activeScope.current === apiOpts) {
+        toast.error(err instanceof Error ? err.message : t('error.load'));
+      }
     } finally {
-      setLoading(null);
+      if (tenantToggleScope.current === apiOpts) {
+        tenantToggleScope.current = null;
+        setLoading(null);
+      }
     }
   };
 
@@ -1124,7 +1143,7 @@ export function ModulesList({
               <Switch
                 checked={tenantEnabled}
                 disabled={
-                  loading === module.moduleSlug ||
+                  Boolean(loading) ||
                   platformLoading === module.moduleSlug ||
                   !isInstalled
                 }
@@ -1817,7 +1836,7 @@ export function ModulesList({
                         catalogModule={
                           catalogMap.get(module.moduleSlug) ?? null
                         }
-                        loading={loading === module.moduleSlug}
+                        loading={Boolean(loading)}
                         platformLoading={platformLoading === module.moduleSlug}
                         platformInstalled
                         platformBusy={Boolean(activeBuild)}

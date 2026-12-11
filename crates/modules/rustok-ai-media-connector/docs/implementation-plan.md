@@ -10,6 +10,9 @@ existing Media assets, or other AI verticals.
 
 - Optional module requires `ai` and `media` and selects automatic membership
   in reviewed native composition.
+- Shipped tenant defaults select the connector without selecting Media.
+  Effective policy requires both owners, and Media toggles do not write
+  connector intent or run connector hooks. Connector opt-out is preserved.
 - AI refuses to call the image provider when the sink admission fails.
 - The Media owner commits asset, blob, initial translation and journal evidence
   in one database transaction and retains its existing object recovery rules.
@@ -40,6 +43,7 @@ existing Media assets, or other AI verticals.
 
 - `cargo xtask module lint ai_media_connector`
 - `cargo xtask module validate ai_media_connector`
+- `cargo test -p rustok-modules --test policy_commit_guard_sqlite ai_media_connector`
 - `cargo test -p rustok-ai-media-connector --lib`
 - `cargo test -p rustok-ai --features server --lib direct_image_asset_requires_admission_before_provider_and_preserves_receipt`
 - Pending: native release adoption, PostgreSQL runtime evidence, and a separate

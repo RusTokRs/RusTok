@@ -303,9 +303,10 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   automatic build membership in the shipped catalog. It registers a typed
   sink instead of linking Media from AI; before provider egress it requires
   a configured sink, owner availability and Media create/update permissions.
-  Media owns atomic localized persistence. Tenant activation, remote Media
-  upload, in-flight work during owner removal, and real admitted rollout are
-  separate gates. Installer apply still requires an admitted immutable
+  Media owns atomic localized persistence. Shipped profiles explicitly default
+  the connector on, but it follows effective AI and Media availability and
+  preserves tenant opt-out. Remote Media upload, in-flight work during owner
+  removal, and real admitted rollout are separate gates. Installer apply still requires an admitted immutable
   distribution; MP-05 and the deployment controller remain open.
 - AI ↔ Order uses the same automatic membership rule. It replaces the host's
   direct AI-to-checkout wiring with a factory for a read-only status reader.

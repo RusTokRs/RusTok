@@ -241,7 +241,7 @@ impl MigrationTrait for Migration {
 
 #[cfg(test)]
 mod tests {
-    use sea_orm::{ConnectionTrait, Database, DbBackend, TransactionTrait};
+    use sea_orm::{ConnectionTrait, Database, DbBackend};
     use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
     use uuid::Uuid;
 

@@ -341,7 +341,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_credential_fence_requires_exact_plan_and_current_drain() {
-        use sea_orm::{DbBackend, TransactionTrait};
+        use sea_orm::DbBackend;
         let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
             .await
             .unwrap();

@@ -175,6 +175,14 @@ pub trait RusToKModule: Send + Sync + MigrationSource {
         &[]
     }
 
+    /// Opts a stateless native connector into automatic unavailability when
+    /// either owner is disabled. No tenant override or hook is needed for the
+    /// derived change; the connector must not require tenant lifecycle hooks.
+    /// This does not select the connector for a build or enable tenant intent.
+    fn is_dependency_gated_connector(&self) -> bool {
+        false
+    }
+
     /// Returns the list of permissions this module declares.
     /// Used for dynamic RBAC permission registration.
     fn permissions(&self) -> Vec<Permission> {

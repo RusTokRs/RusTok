@@ -12,7 +12,11 @@ membership from their selection.
 Before asking its image provider to generate anything, AI requires an admitted
 sink. The connector checks the tenant's effective AI, Media and connector
 decisions and the caller's Media create/update permissions, and checks them
-again before saving. Tenant activation is distinct from installation. Media
+again before saving. The shipped profiles default the connector on, not Media:
+enabling Media makes the connector available if AI is present, and disabling
+Media makes it unavailable without altering its tenant override. An explicit
+connector opt-out survives an owner off/on cycle. This does not start inference.
+Media
 validates bytes and owns the asset, storage object, localization and journal;
 the connector does not write owner tables.
 

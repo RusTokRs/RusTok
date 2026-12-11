@@ -152,6 +152,7 @@ async fn serving_closure_fences_corequisite_security_and_selection() {
                 distribution_version: "1.0.0".into(),
             },
             dependencies: vec![],
+            dependency_gated_connector: false,
             permissions: vec![],
             settings_schema_digest: None,
             schema_documents: vec![],

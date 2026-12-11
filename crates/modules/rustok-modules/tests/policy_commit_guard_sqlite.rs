@@ -41,6 +41,201 @@ impl RusToKModule for NotificationsTestModule {
     }
 }
 
+struct ConnectorTestModule(&'static str, &'static [&'static str]);
+
+impl MigrationSource for ConnectorTestModule {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        Vec::new()
+    }
+}
+
+#[async_trait]
+impl RusToKModule for ConnectorTestModule {
+    fn slug(&self) -> &'static str {
+        self.0
+    }
+
+    fn name(&self) -> &'static str {
+        self.0
+    }
+
+    fn description(&self) -> &'static str {
+        "Dependency-gated connector test"
+    }
+
+    fn version(&self) -> &'static str {
+        "0.1.0"
+    }
+
+    fn kind(&self) -> rustok_core::module::ModuleKind {
+        use rustok_core::module::ModuleKind;
+        if self.0 == "ai" {
+            ModuleKind::Core
+        } else {
+            ModuleKind::Optional
+        }
+    }
+
+    fn dependencies(&self) -> &[&'static str] {
+        self.1
+    }
+
+    fn is_dependency_gated_connector(&self) -> bool {
+        self.0 == "ai_media_connector"
+    }
+}
+
+#[tokio::test]
+async fn ai_media_connector_follows_owner_toggles_and_preserves_opt_out() {
+    use rustok_modules::{
+        ModuleDefinitionCatalog, ModuleToggleValidationError, validate_module_toggle,
+    };
+
+    let db = setup().await;
+    let registry_without_ai = || {
+        ModuleRegistry::new()
+            .register(ConnectorTestModule("media", &[]))
+            .register(ConnectorTestModule("ai_media_connector", &["ai", "media"]))
+    };
+    let registry = registry_without_ai()
+        .register(ConnectorTestModule("ai", &[]))
+        .register(ConnectorTestModule(
+            "image_consumer",
+            &["ai_media_connector"],
+        ));
+    let catalog = ModuleDefinitionCatalog::from_static_registry(&registry).unwrap();
+    let no_ai = registry_without_ai();
+    let consumer = SeaOrmModulePolicyRevisionConsumer::new(db.clone());
+
+    for source in [
+        include_str!("../../../../modules.toml"),
+        include_str!("../../../../modules.runtime-local.toml"),
+    ] {
+        let manifest: toml::Value = toml::from_str(source).unwrap();
+        let defaults = manifest["settings"]["default_enabled"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap().to_owned())
+            .collect::<Vec<_>>();
+        let tenant_id = Uuid::new_v4();
+        let tx = db.begin().await.unwrap();
+        tx.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO tenants (id) VALUES (?1)",
+            [tenant_id.to_string().into()],
+        ))
+        .await
+        .unwrap();
+
+        for (step, overrides, active_registry, media_enabled, connector_enabled) in [
+            ("initial", &[][..], &registry, false, false),
+            (
+                "enable Media",
+                &[("media", true)][..],
+                &registry,
+                true,
+                true,
+            ),
+            (
+                "disable Media",
+                &[("media", false)][..],
+                &registry,
+                false,
+                false,
+            ),
+            (
+                "re-enable Media",
+                &[("media", true)][..],
+                &registry,
+                true,
+                true,
+            ),
+            (
+                "consumer enabled",
+                &[("image_consumer", true)][..],
+                &registry,
+                true,
+                true,
+            ),
+            (
+                "manual opt-out",
+                &[("ai_media_connector", false)][..],
+                &registry,
+                true,
+                false,
+            ),
+            (
+                "owner off",
+                &[("media", false)][..],
+                &registry,
+                false,
+                false,
+            ),
+            (
+                "owner on after opt-out",
+                &[("media", true)][..],
+                &registry,
+                true,
+                false,
+            ),
+            (
+                "AI absent",
+                &[("ai_media_connector", true)][..],
+                &no_ai,
+                true,
+                false,
+            ),
+        ] {
+            for (slug, enabled) in overrides {
+                tx.execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Sqlite,
+                    "INSERT INTO tenant_modules (tenant_id, module_slug, enabled) VALUES (?1, ?2, ?3)
+                     ON CONFLICT (tenant_id, module_slug) DO UPDATE SET enabled = excluded.enabled",
+                    [tenant_id.to_string().into(), (*slug).into(), (*enabled).into()],
+                ))
+                .await
+                .unwrap();
+            }
+            let policy = consumer
+                .lock_and_resolve_static_policy_in_transaction(
+                    &tx,
+                    tenant_id,
+                    "module.lifecycle",
+                    active_registry,
+                    defaults.clone(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(policy.contains("media"), media_enabled, "{step}");
+            assert_eq!(
+                policy.contains("ai_media_connector"),
+                connector_enabled,
+                "{step}"
+            );
+            if matches!(step, "enable Media" | "consumer enabled") {
+                let result = validate_module_toggle(
+                    &catalog,
+                    &policy.into_enabled_modules(),
+                    "media",
+                    false,
+                );
+                if step == "consumer enabled" {
+                    assert_eq!(
+                        result,
+                        Err(ModuleToggleValidationError::HasDependents(vec![
+                            "image_consumer".to_owned()
+                        ]))
+                    );
+                } else {
+                    assert_eq!(result, Ok(()));
+                }
+            }
+        }
+        tx.commit().await.unwrap();
+    }
+}
+
 #[tokio::test]
 async fn sqlite_aggregate_writes_follow_parent_uuid_and_fence_claims() {
     let mut options = ConnectOptions::new("sqlite::memory:");
