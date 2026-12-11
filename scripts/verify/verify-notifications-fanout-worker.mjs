@@ -68,7 +68,8 @@ if (contract.tenant_capability_gate?.authority !== "EffectiveModulePolicyService
 }
 for (const field of [
   "source_and_job_rows_transition_to_retryable_error",
-  "attempt_count_incremented",
+  "execution_attempt_count_preserved",
+  "exhausted_work_settled_terminally",
   "lease_fields_cleared",
   "stable_error_code_persisted",
   "cas_rejects_concurrent_claim",
@@ -104,7 +105,8 @@ for (const marker of [
   "NotificationSourceInboxStatus::RetryableError",
   "NotificationJobStatus::RetryableError",
   "AttemptCount.eq(current.attempt_count)",
-  "next_attempt_at: Set(Some(",
+  "next_attempt_at: Set((!exhausted).then_some(",
+  "UpdatedAt.eq(current.updated_at)",
   "lease_owner: Set(None)",
   "lease_expires_at: Set(None)",
   "NOTIFICATION_TENANT_CAPABILITY_DISABLED",
@@ -127,6 +129,9 @@ for (const marker of [
   "describe_event",
   "resolve_audience",
   "persist_fanout_page",
+  "MAX_FANOUT_ATTEMPTS: i32 = 10",
+  "RetryBudgetExhausted",
+  "attempt_count: Set(0)",
 ]) {
   requireText(service, marker, `canonical fanout service is missing ${marker}`);
 }

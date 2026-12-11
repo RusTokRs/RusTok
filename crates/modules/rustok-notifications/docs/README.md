@@ -143,8 +143,8 @@ capability and checks the worker stop signal again after the asynchronous
 policy evaluation, before admitting a new materialization or fanout page.
 
 Disabled tenant work is moved to `retryable_error` for 300 seconds; temporary policy
-lookup failure is deferred for 30 seconds. Owner CAS transitions increment attempt
-count, set `next_attempt_at`, clear lease fields, and persist stable error metadata
+lookup failure is deferred for 30 seconds. Owner CAS transitions preserve execution
+attempt count, set `next_attempt_at`, clear lease fields, and persist stable error metadata
 before any producer call. The loop is default-off behind
 `RUSTOK_NOTIFICATIONS_FANOUT_WORKER_ENABLED` and creates only pending candidates.
 
@@ -154,6 +154,15 @@ name after expiry does not let the old invocation finish a new claim. Source
 materialization inserts/validates the descriptor job and commits its completed
 inbox link in the same transaction; an unlinked new job cannot become runnable.
 Previously stranded jobs from older writers are not repaired by this change.
+Source materialization and each audience checkpoint admit at most ten execution
+attempts. Claims increment the counter atomically before provider work; crash
+recovery cannot admit an eleventh attempt. Successful page persistence resets the
+counter. Retryable failures back off exponentially (30 seconds to one hour).
+At exhaustion source work becomes rejected and fan-out becomes dead letter;
+policy deferral cannot reopen either terminal state or charge a new execution.
+Existing attempt counts are preserved. Long pending moderation currently consumes
+this budget through the generic retryable provider error; a typed provider deferral
+and authorized operator recovery remain separate release gates.
 
 A bounded producer scan may return zero recipients with a next cursor. The cursor
 must differ from the claimed cursor; the owner persists it under the same lease CAS,

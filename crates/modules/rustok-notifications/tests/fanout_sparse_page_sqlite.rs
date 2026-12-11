@@ -14,11 +14,11 @@ use rustok_notifications::api::{
 };
 use rustok_notifications::{
     NotificationFanoutService, NotificationsModule,
-    entities::{fanout_item, fanout_job},
-    model::NotificationJobStatus,
+    entities::{fanout_item, fanout_job, source_inbox},
+    model::{NotificationJobStatus, NotificationSourceInboxStatus},
 };
 use sea_orm::{
-    ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, EntityTrait,
+    ActiveValue::Set, ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseConnection, EntityTrait,
     PaginatorTrait, QueryFilter,
 };
 use sea_orm_migration::SchemaManager;
@@ -224,6 +224,98 @@ async fn cursor_cycle_is_rejected_across_worker_restarts_without_partial_candida
     assert_eq!(job.status, NotificationJobStatus::DeadLetter);
     assert_eq!(job.audience_cursor.as_deref(), Some("page-3"));
     assert_eq!(candidate_count(&db, tenant_id, job_id).await, 0);
+}
+
+#[tokio::test]
+async fn retry_budget_counts_claims_and_expired_leases_and_resets_only_on_progress() {
+    let db = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let recipient_id = Uuid::new_v4();
+    insert_tenant(&db, tenant_id).await;
+    insert_user(&db, tenant_id, recipient_id).await;
+    let healthy = service(db.clone(), recipient_id, false);
+    let job_id = materialize_job(&healthy, tenant_id).await;
+    let missing = NotificationFanoutService::new(
+        db.clone(), Arc::new(NotificationSourceRegistry::default())
+    );
+    let past = chrono::Utc::now().fixed_offset() - chrono::Duration::minutes(2);
+    for attempt in 1..=9 {
+        let error = missing.process_fanout_page(job_id, "retry-worker", 1).await.unwrap_err();
+        assert!(error.is_retryable());
+        let job = fanout_job::Entity::find_by_id(job_id).one(&db).await.unwrap().unwrap();
+        assert_eq!(job.attempt_count, attempt);
+        assert_eq!(job.status, NotificationJobStatus::RetryableError);
+        assert!(job.next_attempt_at.is_some());
+        fanout_job::Entity::update_many()
+            .set(fanout_job::ActiveModel { next_attempt_at: Set(Some(past)), ..Default::default() })
+            .filter(fanout_job::Column::Id.eq(job_id))
+            .exec(&db).await.unwrap();
+    }
+    let page = healthy.process_fanout_page(job_id, "progress-worker", 1).await.unwrap();
+    assert_eq!(page.next_cursor.as_deref(), Some(PAGE_TWO));
+    let job = fanout_job::Entity::find_by_id(job_id).one(&db).await.unwrap().unwrap();
+    assert_eq!(job.attempt_count, 0);
+    assert_eq!(job.status, NotificationJobStatus::Pending);
+
+    // The tenth admitted attempt crashed, leaving an expired fence.
+    fanout_job::Entity::update_many()
+        .set(fanout_job::ActiveModel {
+            status: Set(NotificationJobStatus::Leased),
+            attempt_count: Set(10),
+            lease_owner: Set(Some("crashed-worker".into())),
+            lease_expires_at: Set(Some(past)),
+            ..Default::default()
+        })
+        .filter(fanout_job::Column::Id.eq(job_id))
+        .exec(&db).await.unwrap();
+    let error = healthy.process_fanout_page(job_id, "restart-worker", 1).await.unwrap_err();
+    assert_eq!(error.stable_code(), "NOTIFICATION_FANOUT_RETRY_EXHAUSTED");
+    assert!(!error.is_retryable());
+    let job = fanout_job::Entity::find_by_id(job_id).one(&db).await.unwrap().unwrap();
+    assert_eq!(job.status, NotificationJobStatus::DeadLetter);
+    assert_eq!(job.attempt_count, 10);
+    assert!(job.lease_owner.is_none());
+    assert!(job.next_attempt_at.is_none());
+    assert_eq!(job.audience_cursor.as_deref(), Some(PAGE_TWO));
+    assert_eq!(candidate_count(&db, tenant_id, job_id).await, 0);
+}
+
+#[tokio::test]
+async fn retryable_source_and_job_failures_become_terminal_on_last_attempt() {
+    let db = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let recipient_id = Uuid::new_v4();
+    insert_tenant(&db, tenant_id).await;
+    insert_user(&db, tenant_id, recipient_id).await;
+    let healthy = service(db.clone(), recipient_id, false);
+    let missing = NotificationFanoutService::new(
+        db.clone(), Arc::new(NotificationSourceRegistry::default())
+    );
+    let source = healthy.enqueue_source_event(source_event(tenant_id)).await.unwrap();
+    let job_id = materialize_job(&healthy, tenant_id).await;
+    source_inbox::Entity::update_many()
+        .set(source_inbox::ActiveModel { attempt_count: Set(9), ..Default::default() })
+        .filter(source_inbox::Column::Id.eq(source.inbox_id))
+        .exec(&db).await.unwrap();
+    fanout_job::Entity::update_many()
+        .set(fanout_job::ActiveModel { attempt_count: Set(9), ..Default::default() })
+        .filter(fanout_job::Column::Id.eq(job_id))
+        .exec(&db).await.unwrap();
+    let source_error = missing.materialize_source_event(source.inbox_id, "retry-source").await.unwrap_err();
+    let job_error = missing.process_fanout_page(job_id, "retry-job", 1).await.unwrap_err();
+    for error in [source_error, job_error] {
+        assert_eq!(error.stable_code(), "NOTIFICATION_FANOUT_RETRY_EXHAUSTED");
+        assert!(!error.is_retryable());
+    }
+    let source = source_inbox::Entity::find_by_id(source.inbox_id).one(&db).await.unwrap().unwrap();
+    let job = fanout_job::Entity::find_by_id(job_id).one(&db).await.unwrap().unwrap();
+    assert_eq!(source.status, NotificationSourceInboxStatus::Rejected);
+    assert_eq!(job.status, NotificationJobStatus::DeadLetter);
+    assert_eq!(source.attempt_count, 10);
+    assert_eq!(job.attempt_count, 10);
+    assert!(source.completed_at.is_some());
+    assert!(source.next_attempt_at.is_none());
+    assert!(job.next_attempt_at.is_none());
 }
 
 fn service(

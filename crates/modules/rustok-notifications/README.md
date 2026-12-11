@@ -161,8 +161,9 @@ Before every source or job claim, the server calls
 `EffectiveModulePolicyService::is_enabled(..., "notifications")`. Disabled or
 unresolved tenant policy fails closed before any producer provider call. Disabled
 work receives a 300-second durable retry backoff; temporary policy lookup failure
-receives 30 seconds. Both paths increment attempt count, clear lease fields,
-persist stable error metadata, and remove the row from the bounded queue head.
+receives 30 seconds. Both paths preserve the execution attempt count, clear lease
+fields, persist stable error metadata, and remove the row from the bounded queue head.
+An already exhausted attempt budget is settled terminally, not deferred again.
 The host loop is default-off behind
 `RUSTOK_NOTIFICATIONS_FANOUT_WORKER_ENABLED`.
 
@@ -174,6 +175,17 @@ cursors remain terminal provider failures. A tenant/job-scoped cursor history
 records each advancing checkpoint in the same transaction as candidate writes;
 any previously committed cursor is rejected even across restarts. The migration
 seeds the current cursor of existing jobs; earlier checkpoints cannot be recovered.
+
+Source materialization and each fan-out checkpoint have ten admitted attempts.
+Admission charges the attempt before calling the provider; an expired claim is
+already charged. Successful page persistence resets the checkpoint budget.
+Retryable failures use exponential backoff from 30 seconds up to one hour.
+Exhaustion rejects source work or dead-letters the job with a stable exhaustion
+code; the original failure code is retained in the terminal diagnostic when known.
+Existing persisted attempt counts are retained. Moderation deferral currently
+shares the provider retry budget; a separate owner-issued deferral contract is
+still needed for arbitrarily long pending moderation. Operator replay of exhausted
+jobs and PostgreSQL runtime evidence remain open.
 
 Fanout creates only idempotent pending candidates—never final notifications or
 delivery attempts.

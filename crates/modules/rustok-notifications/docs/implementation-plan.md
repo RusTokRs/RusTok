@@ -60,9 +60,9 @@ Not executed in this session.
 ## Current state
 
 Forum publishes live neutral providers for `forum.topic.created` and
-`forum.mention.user_added`. Notifications owns five ordered PostgreSQL/SQLite
-migrations covering persistence, durable source intake, candidate processing,
-outbox acceptance receipts, and permanent intake quarantine.
+`forum.mention.user_added`. Notifications owns ten ordered PostgreSQL/SQLite migrations covering persistence,
+durable source intake, candidate processing, intake receipts/quarantine, group
+keys/indexing, tenant guards, mention email enrollment and fan-out cursor history.
 
 The runtime pipeline has three independent, default-off stages:
 
@@ -78,7 +78,14 @@ temporary policy lookup failure receives 30 seconds.
 Bounded audience owners may return a sparse page with zero recipients only when
 its next cursor differs from the claimed cursor. The fanout service persists that
 progress under the existing lease/CAS transition and creates no candidate items.
-A repeated cursor remains a non-retryable stalled-provider failure.
+Any previously committed cursor is a non-retryable stalled-provider failure,
+including cycles across worker restarts. Source materialization and each audience
+checkpoint admit ten attempts; claims charge before execution, successful pages
+reset the budget, and exhausted failures/leases settle terminally. Retry backoff
+is exponential (30 seconds to one hour). Tenant-policy deferrals preserve the
+execution budget. Existing counts are retained; typed moderation deferral and
+operator replay of exhausted work are still open. Regression sources authored;
+Rust and PostgreSQL verification pending.
 
 Candidate pre-claim resolution captures one effective-policy snapshot containing
 the deterministic revision and manifest default-enabled module set. The final
@@ -303,7 +310,7 @@ delivery transports, and PostgreSQL cross-consumer evidence remain open.
   policy-unavailable outcomes;
 - disabled work enters `retryable_error` for 300 seconds; lookup failures receive
   30 seconds;
-- CAS increments attempts, persists stable metadata, clears leases, and prevents
+- CAS preserves the execution attempt budget, persists stable metadata, clears leases, and prevents
   bounded queue starvation;
 - SQLite evidence is `tests/fanout_policy_deferral_sqlite.rs`.
 
