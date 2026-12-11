@@ -77,14 +77,25 @@ Each scenario creates:
 
 PostgreSQL cleanup drops only the unique schema. The harness does not call an unreviewed Iggy stream deletion API, so the broker must be disposable or have an operator-approved cleanup process.
 
-## Scenario 1: PostgreSQL commit before failed broker acknowledgement
+## Local PostgreSQL verification
+
+On base `650c08b8` plus the Events facade fixture update, both PostgreSQL-only
+tests passed on disposable PostgreSQL 16.16 (`C.UTF-8`, UTF8), with logical WAL.
+They cover journal publication without Outbox and draining legacy Outbox rows.
+The server fixture was built with `mod-commerce,embed-storefront`.
+
+The live broker case was not run: the repository-pinned Apache Iggy 0.10.0
+server could not start because the local environment rejects `io_uring`.
+The operator-approved external run remains pending.
+
+## Scenario 1: PostgreSQL commit before interrupted broker acknowledgement
 
 The harness advances the Product revision before the first Channel relation snapshot.
 It loads Product and ProductVariant mutations through the production source registry and
 publishes a locale refresh carrying the Product revision, followed by a variant refresh.
 The first Product graph epoch is lower than the Product revision.
 
-For the locale delivery it uses `ConsumedContractEvent` itself as the opaque acknowledgement token, exactly like the server worker. The evidence acknowledger changes only a clone of the returned broker acknowledgement token on its first call. `PersistentContractConsumerGroup::acknowledge` rejects the mismatched token before offset commit.
+The harness opens the cursor through the same Events `ContractConsumer` facade as the server worker. After the Index commit, the first acknowledgement attempt stops at a test-only interlock before calling the broker. This models interruption before ACK without mutating or reconstructing the opaque `ContractEventDelivery`. After reconnect, the real facade acknowledges the original delivery.
 
 The expected order is therefore:
 
@@ -92,7 +103,7 @@ The expected order is therefore:
 2. load the exact authoritative Product source key;
 3. check the owner revision and apply the canonical source mutation UUID and graph epoch through `PostgresMutationStore`;
 4. observe one `index_entities` row at the current source version and one `index_inbox` row in `applied` state;
-5. attempt the deliberately mismatched acknowledgement and receive an acknowledgement failure;
+5. stop the first acknowledgement attempt before sending it to the broker;
 6. leave the first consumer group and close the transport without committing its outstanding offset;
 7. reopen the same stream and production consumer group;
 8. require the same broker offset, same typed envelope UUID and exact raw payload bytes;
@@ -119,7 +130,7 @@ The static verifier pins the harness to the server worker and generic Index work
 
 - exact topic `domain` and group `rustok-product-index-refresh`;
 - exact `ProductIndexRefreshEvent` locale/variant mapping;
-- `ConsumedContractEvent` as the acknowledgement token;
+- the Events facade's opaque `ContractEventDelivery` as the acknowledgement token;
 - `IndexSourceRefreshEventWorker` plus materialized schema/source/event registries;
 - production `PostgresMutationStore`;
 - generic apply-before-ack ordering;

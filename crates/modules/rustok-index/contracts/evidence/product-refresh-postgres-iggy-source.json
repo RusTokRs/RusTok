@@ -59,7 +59,7 @@
       "assertions": [
         "canonical_locale_contract_published_through_iggy_transport",
         "production_product_source_loaded",
-        "postgres_index_entity_and_applied_inbox_visible_after_injected_ack_failure",
+        "postgres_index_entity_and_applied_inbox_visible_after_interruption_before_broker_ack",
         "same_iggy_offset_and_raw_payload_redelivered_after_restart",
         "redelivery_returns_durable_inbox_duplicate",
         "one_applied_inbox_identity_remains"
