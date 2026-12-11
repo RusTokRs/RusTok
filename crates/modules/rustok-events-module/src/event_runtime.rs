@@ -23,6 +23,87 @@ use crate::outbox_retention_worker::OutboxRetentionRuntimeConfig;
 use crate::outbox_retention_worker::OwnerReceiptRetentionRuntimeConfig;
 
 #[cfg(feature = "iggy-worker")]
+async fn verify_offline_source_settlement_on(
+    txn: &sea_orm::DatabaseTransaction,
+    route: &str,
+    profile: EventDeliveryProfile,
+) -> rustok_core::Result<serde_json::Value> {
+        match profile {
+            EventDeliveryProfile::OutboxIggy => {
+                rustok_outbox_storage::drain::verify_standalone_drain_in_tx(txn).await?;
+                Ok(serde_json::json!({"profile": "outbox_iggy"}))
+            }
+            EventDeliveryProfile::Iggy => {
+                let wal = rustok_iggy::postgres_journal::PostgresJournalTransport::verify_offline_wal_drain_on(txn, route).await?;
+                // A previously deployed SQL queue must not be stranded.
+                if sea_orm_migration::SchemaManager::new(txn).has_table("sys_events").await? {
+                    rustok_outbox_storage::drain::verify_standalone_drain_in_tx(txn).await?;
+                }
+                Ok(serde_json::json!({"profile": "iggy", "wal": wal}))
+            }
+            EventDeliveryProfile::Outbox => Err(rustok_core::Error::Validation(
+                "Events offline broker drain requires a broker-backed source profile".into(),
+            )),
+        }
+}
+
+/// Operator-only composition: an already-running broker, no publisher or
+/// consumer, and the persisted Events profile rather than a user-selected
+/// SQL verification branch.
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+pub struct OfflineContractDrainObserver {
+    broker: rustok_iggy::IggyDrainObserver,
+    profile: EventDeliveryProfile,
+}
+
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+impl OfflineContractDrainObserver {
+    pub async fn connect(
+        db: &sea_orm::DatabaseConnection,
+        config: IggyConfig,
+        route: &str,
+    ) -> rustok_core::Result<Self> {
+        let profile = crate::desired_profile(db, EventDeliveryProfile::Outbox).await
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+        if !profile.requires_iggy() {
+            return Err(rustok_core::Error::Validation(
+                "Offline contract drain requires a persisted broker-backed Events profile".into(),
+            ));
+        }
+        let broker = rustok_iggy::IggyDrainObserver::connect(config, route).await?;
+        Ok(Self { broker, profile })
+    }
+
+    pub async fn verify_paused_contract_group_drain(
+        &self, group: &str, topic: &str,
+    ) -> rustok_core::Result<rustok_iggy::IggyCutoverBoundary> {
+        self.broker.verify_paused_group_drain(group, topic).await
+    }
+
+    pub async fn verify_offline_contract_source_drain_on(
+        &self, txn: &sea_orm::DatabaseTransaction, route: &str,
+    ) -> rustok_core::Result<serde_json::Value> {
+        use sea_orm::{ConnectionTrait, DatabaseBackend};
+        if txn.get_database_backend() != DatabaseBackend::Postgres
+            || self.broker.route_fingerprint() != route
+        {
+            return Err(rustok_core::Error::Validation("Offline drain source mismatch".into()));
+        }
+        txn.execute_unprepared("LOCK TABLE event_delivery_settings IN SHARE MODE NOWAIT").await?;
+        let profile = crate::desired_profile(txn, EventDeliveryProfile::Outbox).await
+            .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+        if profile != self.profile {
+            return Err(rustok_core::Error::Validation("Events profile changed during offline drain".into()));
+        }
+        verify_offline_source_settlement_on(txn, route, profile).await
+    }
+
+    pub async fn shutdown(&self) -> rustok_core::Result<()> {
+        self.broker.shutdown().await
+    }
+}
+
+#[cfg(feature = "iggy-worker")]
 #[derive(Clone)]
 pub struct IggyConsumerRuntime {
     transport: Arc<IggyTransport>,
@@ -135,23 +216,7 @@ impl EventRuntime {
         if self.relay_fallback_active || runtime.transport.admitted_route_fingerprint() != route {
             return Err(rustok_core::Error::Validation("Events offline drain route mismatch".into()));
         }
-        match self.delivery_profile {
-            EventDeliveryProfile::OutboxIggy => {
-                rustok_outbox_storage::drain::verify_standalone_drain_in_tx(txn).await?;
-                Ok(serde_json::json!({"profile": "outbox_iggy"}))
-            }
-            EventDeliveryProfile::Iggy => {
-                let wal = rustok_iggy::postgres_journal::PostgresJournalTransport::verify_offline_wal_drain_on(txn, route).await?;
-                // A previously deployed SQL queue must not be stranded.
-                if sea_orm_migration::SchemaManager::new(txn).has_table("sys_events").await? {
-                    rustok_outbox_storage::drain::verify_standalone_drain_in_tx(txn).await?;
-                }
-                Ok(serde_json::json!({"profile": "iggy", "wal": wal}))
-            }
-            EventDeliveryProfile::Outbox => Err(rustok_core::Error::Validation(
-                "Events offline broker drain requires a broker-backed source profile".into(),
-            )),
-        }
+        verify_offline_source_settlement_on(txn, route, self.delivery_profile).await
     }
 
     #[cfg(feature = "iggy-worker")]

@@ -496,14 +496,35 @@ impl SocialGraphIndexDlqReceiptStore {
     /// lease, transition authority or replay floor.
     pub async fn record_coordinated_drain_observation(
         &self,
-        runtime: &rustok_events_module::EventRuntime,
+        runtime: &rustok_events_module::OfflineContractDrainObserver,
         route: &str,
         generation: i64,
         operator: &str,
     ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        validate_identity_part("operator", operator)?;
+        self.observe_coordinated_drain(runtime, route, generation, Some(operator)).await
+    }
+
+    /// Repeat every broker and SQL check and require exact saved evidence.
+    /// No insert or overwrite is allowed on the revalidation path.
+    pub async fn revalidate_coordinated_drain_observation(
+        &self,
+        runtime: &rustok_events_module::OfflineContractDrainObserver,
+        route: &str,
+        generation: i64,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        self.observe_coordinated_drain(runtime, route, generation, None).await
+    }
+
+    async fn observe_coordinated_drain(
+        &self,
+        runtime: &rustok_events_module::OfflineContractDrainObserver,
+        route: &str,
+        generation: i64,
+        operator: Option<&str>,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
         use crate::index_consumer::{SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC};
         let group = SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
-        validate_identity_part("operator", operator)?;
         validate_fingerprint("route_fingerprint", route)?;
         let admission = self.physical_route_admission(group).await?
             .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
@@ -553,7 +574,10 @@ impl SocialGraphIndexDlqReceiptStore {
                     SocialGraphIndexDlqReceiptError::CoordinatedDrainIncomplete
                 })?;
             let evidence = serde_json::json!({"broker": broker, "source": source});
-            Self::insert_drain_observation_on(&txn, group, generation, operator, evidence).await
+            match operator {
+                Some(operator) => Self::insert_drain_observation_on(&txn, group, generation, operator, evidence).await,
+                None => Self::require_drain_observation_on(&txn, group, generation, evidence).await,
+            }
         }.await;
         match result {
             Ok(()) => txn.commit().await.map_err(storage_error),
@@ -614,6 +638,23 @@ impl SocialGraphIndexDlqReceiptStore {
             DbBackend::Postgres,
             "SELECT 1 FROM social_graph_index_source_drain_observations WHERE consumer_group = $1 AND generation = $2 AND operator_id = $3 AND evidence = $4::jsonb",
             vec![group.to_owned().into(), generation.into(), operator.to_owned().into(), evidence.into()],
+        )).await.map_err(storage_error)?;
+        if row.is_none() {
+            return Err(SocialGraphIndexDlqReceiptError::DrainEvidenceConflict);
+        }
+        Ok(())
+    }
+
+    async fn require_drain_observation_on(
+        txn: &DatabaseTransaction,
+        group: &str,
+        generation: i64,
+        evidence: serde_json::Value,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT 1 FROM social_graph_index_source_drain_observations WHERE consumer_group = $1 AND generation = $2 AND evidence = $3::jsonb",
+            vec![group.to_owned().into(), generation.into(), evidence.into()],
         )).await.map_err(storage_error)?;
         if row.is_none() {
             return Err(SocialGraphIndexDlqReceiptError::DrainEvidenceConflict);

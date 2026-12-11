@@ -79,6 +79,10 @@ pub mod outbox_retention_worker;
 pub use event_runtime::EventRuntime;
 #[cfg(feature = "iggy-worker")]
 pub use event_runtime::IggyConsumerRuntime;
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+pub use event_runtime::OfflineContractDrainObserver;
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+pub use rustok_iggy::IggyConfig as OfflineIggyConfig;
 #[cfg(feature = "profile-control")]
 pub use event_runtime::legacy_iggy_relay;
 #[cfg(feature = "iggy-worker")]

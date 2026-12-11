@@ -286,8 +286,8 @@ states or offsets to pass this preflight.
 
 ### Coordinated durable drain observation (owner API)
 
-The owner maintenance API `record_coordinated_drain_observation` accepts the
-host's existing Events runtime, exact route and paused generation, and an
+The owner maintenance API `record_coordinated_drain_observation` accepts an
+Events-owned offline observer, exact route and paused generation, and an
 operator audit label. It first observes strict broker drain without joining
 or initializing a group, then checks the same paused generation and all
 poison receipts under PostgreSQL write-exclusion locks. Every retained
@@ -300,8 +300,23 @@ is written once per paused generation with synchronous commit enabled.
 Identical retries are accepted; conflicting evidence cannot overwrite it.
 Resume and a subsequent pause make earlier evidence historical only.
 
-This API is not yet wired to an operator command. It does not authorize a
-route transition or establish a replay floor. External publication, membership,
+The existing CLI now supports recording, displaying and revalidating:
+
+```sh
+cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- record-drain <bound-route> <paused-generation> <iggy-config.json> <operator-id> --attest-offline
+cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- show-drain
+cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- revalidate-drain <bound-route> <paused-generation> <iggy-config.json> --attest-offline
+```
+
+Use the exact historical, resolved Iggy configuration JSON (the IggyConfig
+object, not full server settings), stored in an operator-controlled file with
+restricted permissions. The broker must already be running, including the
+bundled loopback endpoint if applicable. The observer never launches it,
+creates or updates topology, joins groups or changes offsets. The persisted
+Events profile must be broker-backed; it is rechecked under SQL locks.
+The revalidation command repeats all checks and compares exact saved evidence;
+it never creates or replaces a record. The CLI is not a transition command.
+It does not authorize a route transition or establish a replay floor. External publication, membership,
 reset and restore changes must remain excluded before, during and after the
 observation; SQL cannot fence those changes, and no broker I/O is performed
 under the SQL locks. Revalidate live state before any subsequent transition.

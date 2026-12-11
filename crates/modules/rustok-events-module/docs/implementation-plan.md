@@ -92,10 +92,11 @@ evolves in its owning crates.
   observation: zero members, complete retained history, exact tail ACKs,
   repeated identity/offset checks and persisted message/offset policy.
   The owner now records generation-bound coordinated observations through
-  the existing runtime, combining broker tails, receipt coordinate coverage,
+  the offline Events observer, combining broker tails, receipt coordinate coverage,
   owner/neutral settlement and canonical Outbox or closed journal WAL checks.
-  The record is historical, not a cutover capability; offline operator
-  composition, live revalidation and external quiescence remain necessary.
+  The owner CLI now records/shows/revalidates the exact observation without
+  starting or modifying the broker. The record is historical, not a cutover
+  capability; commit-time revalidation and external quiescence remain necessary.
   Retain positive completions without TTL until a replay boundary is proven.
   Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.

@@ -358,12 +358,14 @@ preflight bound to the paused generation, rejecting unresolved owner/neutral
 receipts and optionally checking the canonical global Outbox drain. Standalone
 journal settlement uses the closed, confirmed, idle and route-bound slot.
 The Social Graph owner can now record coordinated drain observations with
-the existing Events runtime, matching receipt coordinates to the observed
+an Events-owned read-only existing-broker observer, matching receipt coordinates to the observed
 broker tails and checking SQL source obligations in the same transaction
 as the evidence write. Evidence is bound to one paused generation; resume
 invalidates its current eligibility. External quiescence remains mandatory,
-and the record is not a transition capability. Operator wiring and live
-commit-time transition revalidation remain separate.
+and the record is not a transition capability. The owner CLI can record,
+show and revalidate the exact paused-generation observation without creating
+broker resources. The persisted profile is rechecked under SQL locks.
+Commit-time transition revalidation remains separate.
 These guards are not an atomic broker fence or proof that earlier offsets cannot replay;
 metadata-preserving restore remains outside the observed identity.
 Stop old workers before

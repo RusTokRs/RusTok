@@ -346,11 +346,13 @@ checks the paused generation and poison settlements, plus the global Outbox
 drain for the historical Outbox profile. Events separately exposes strict
 paused broker drain. Neither component certifies the other or the standalone
 journal boundary. The owner now exposes a coordinated drain observation
-API using the existing Events runtime and source-specific settlement checks
-under SQL locks. It records evidence for one paused generation and checks
-retained receipt coordinate coverage. There is no operator command or
-transition authority for this API yet; continued quiescence and live
-revalidation remain required.
+API using the Events offline broker observer and source-specific settlement
+checks under SQL locks. The owner CLI supports record/show/revalidate for
+one paused generation using the persisted profile and exact historical
+Iggy settings. It never launches or modifies the broker. See the owner
+[coordinated drain procedure](../../../crates/modules/rustok-social-graph/README.md#coordinated-durable-drain-observation-owner-api).
+Continued quiescence and commit-time revalidation remain required; there
+is no transition authority yet.
 Before switching, drain work on the route that originally accepted it, including
 delivery obligations and recoverable failures. The Outbox service's
 [`--check-drained` preflight](../../../crates/modules/rustok-outbox/docs/README.md#durable-consumer-retention-contract)
