@@ -432,6 +432,13 @@ and an isolated database. It does not verify an authenticated additive-preset
 endpoint, build or sign the candidate, admit a release, or perform an observed
 rollout. In particular, a queued candidate is not an installation.
 
+The signed rollout preflight still stops before deployment. The trusted worker
+can materialize the exact admitted native candidate source and manifest, but
+does not execute the managed candidate build/asset plan through its fixed
+signing and role-bundle publication path. The promoted-module publisher and
+the signed-tag platform release workflow are not evidence of a matching
+candidate bundle. Do not install an unsigned or unmatched binary as a shortcut.
+
 ```sh
 # Set RUSTOK_PRESET_TEST_DATABASE_URL to a disposable PostgreSQL database first.
 cargo test -p rustok-server --no-default-features --test platform_composition_build_service \
