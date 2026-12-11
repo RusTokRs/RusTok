@@ -89,10 +89,7 @@ async fn stale_edit_preserves_owner_localized_rows_and_durable_events() {
         )
         .await;
     assert!(matches!(result, Err(BlogError::Conflict(_))));
-    let unchanged = post_edit_persisted_state(&db, post_id).await;
-    assert_eq!(unchanged.0, before.0);
-    assert_eq!(unchanged.1, before.1);
-    assert_eq!(unchanged.2.len(), before.2.len());
+    assert_eq!(post_edit_persisted_state(&db, post_id).await, before);
     let saved = service
         .get_post(tenant_id, admin, post_id, "en")
         .await
@@ -201,10 +198,7 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
         )
         .await;
     assert!(matches!(rejected, Err(BlogError::Validation(_))));
-    let unchanged = post_edit_persisted_state(&db, post_id).await;
-    assert_eq!(unchanged.0, before.0);
-    assert_eq!(unchanged.1, before.1);
-    assert_eq!(unchanged.2.len(), before.2.len());
+    assert_eq!(post_edit_persisted_state(&db, post_id).await, before);
 
     service
         .update_post(
@@ -964,18 +958,12 @@ async fn schedule_changes_require_publication_authority_and_equal_intents_are_no
         service.update_post(tenant_id, post_id, editor.clone(), edit(before.0.version, Patch::Set(schedule))).await,
         Err(BlogError::Forbidden(_))
     ));
-    let unchanged = post_edit_persisted_state(&db, post_id).await;
-    assert_eq!(unchanged.0, before.0);
-    assert_eq!(unchanged.1, before.1);
-    assert_eq!(unchanged.2.len(), before.2.len());
+    assert_eq!(post_edit_persisted_state(&db, post_id).await, before);
 
     // The editor can still save an ordinary unscheduled draft.
     service.update_post(tenant_id, post_id, editor.clone(), edit(before.0.version, Patch::Clear))
         .await.unwrap();
-    let unchanged = post_edit_persisted_state(&db, post_id).await;
-    assert_eq!(unchanged.0, before.0);
-    assert_eq!(unchanged.1, before.1);
-    assert_eq!(unchanged.2.len(), before.2.len());
+    assert_eq!(post_edit_persisted_state(&db, post_id).await, before);
 
     let scheduled = post_edit_persisted_state(&db, scheduled_id).await;
     assert!(matches!(
@@ -984,10 +972,7 @@ async fn schedule_changes_require_publication_authority_and_equal_intents_are_no
     ));
     service.update_post(tenant_id, scheduled_id, publisher.clone(), edit(scheduled.0.version, Patch::Set(schedule)))
         .await.unwrap();
-    let unchanged = post_edit_persisted_state(&db, scheduled_id).await;
-    assert_eq!(unchanged.0, scheduled.0);
-    assert_eq!(unchanged.1, scheduled.1);
-    assert_eq!(unchanged.2.len(), scheduled.2.len());
+    assert_eq!(post_edit_persisted_state(&db, scheduled_id).await, scheduled);
     service.update_post(tenant_id, scheduled_id, publisher.clone(), edit(scheduled.0.version, Patch::Clear))
         .await.unwrap();
     let cancelled = post_edit_persisted_state(&db, scheduled_id).await;
@@ -996,8 +981,5 @@ async fn schedule_changes_require_publication_authority_and_equal_intents_are_no
     assert_eq!(cancelled.2.len(), scheduled.2.len() + 1);
     service.update_post(tenant_id, scheduled_id, publisher, edit(cancelled.0.version, Patch::Clear))
         .await.unwrap();
-    let unchanged = post_edit_persisted_state(&db, scheduled_id).await;
-    assert_eq!(unchanged.0, cancelled.0);
-    assert_eq!(unchanged.1, cancelled.1);
-    assert_eq!(unchanged.2.len(), cancelled.2.len());
+    assert_eq!(post_edit_persisted_state(&db, scheduled_id).await, cancelled);
 }
