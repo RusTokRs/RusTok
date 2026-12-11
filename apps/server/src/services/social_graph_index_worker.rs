@@ -503,6 +503,12 @@ enum RawPoisonCompletion {
     Stopped,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum RawPoisonSettlement {
+    Published,
+    Stopped,
+}
+
 async fn process_delivery(
     consumer: &SocialGraphIndexConsumer,
     group: &Arc<ContractConsumer>,
@@ -823,15 +829,20 @@ async fn process_decode_failure(
                 match group.publish_poison(&poison).await {
                     Ok(()) => {
                         runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, "published");
-                        mark_raw_poison_published(
+                        match mark_raw_poison_published(
                             poison_receipts,
                             &identity,
                             poison_publisher_id,
                             config,
                             stop_rx,
                         )
-                        .await?;
-                        break false;
+                        .await?
+                        {
+                            RawPoisonSettlement::Published => break false,
+                            RawPoisonSettlement::Stopped => {
+                                return Ok(RawPoisonCompletion::Stopped);
+                            }
+                        }
                     }
                     Err(_error) => {
                         // Lost broker responses are indistinguishable from
@@ -916,14 +927,14 @@ async fn mark_raw_poison_published(
     poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-) -> std::result::Result<(), String> {
+) -> std::result::Result<RawPoisonSettlement, String> {
     let mut attempt = 1;
     loop {
         match poison_receipts
             .mark_published(identity, poison_publisher_id)
             .await
         {
-            Ok(()) => return Ok(()),
+            Ok(()) => return Ok(RawPoisonSettlement::Published),
             Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
                 let delay_ms = config.retry.retry_delay_ms(attempt);
                 runtime_consumer_metrics::record_failure(
@@ -940,10 +951,7 @@ async fn mark_raw_poison_published(
                     "Raw poison bytes were published but durable published state failed; retrying persistence only"
                 );
                 if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
-                    return Err(
-                        "worker stopped after raw poison publication with source offset uncommitted"
-                            .to_string(),
-                    );
+                    return Ok(RawPoisonSettlement::Stopped);
                 }
                 attempt += 1;
             }
@@ -1150,6 +1158,47 @@ mod tests {
         );
         assert!(!reason.contains("password"));
         assert!(!reason.contains("token"));
+    }
+
+    #[tokio::test]
+    async fn shutdown_during_raw_poison_settlement_retry_is_cooperative() {
+        // Missing receipt storage produces a retryable persistence error.
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let receipts = ConsumerPoisonReceiptStore::new(db);
+        let identity = ConsumerPoisonIdentity::new(
+            Uuid::from_u128(1),
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+            "rustok",
+            SOCIAL_GRAPH_INDEX_TOPIC,
+            1,
+            42,
+            vec![0xff],
+        )
+        .unwrap();
+        let config = SocialGraphIndexWorkerConfig {
+            retry: ConsumerRetryPolicy::new(
+                &rustok_events_module::RelayRetryPolicy {
+                    max_attempts: 2,
+                    base_backoff_ms: 100,
+                    max_backoff_ms: 100,
+                },
+                None,
+            )
+            .unwrap(),
+            idle_poll: Duration::from_millis(100),
+            dlq_enabled: true,
+        };
+        let (_stop_tx, mut stop_rx) = tokio::sync::watch::channel(true);
+        let result = mark_raw_poison_published(
+            &receipts,
+            &identity,
+            Uuid::from_u128(2),
+            &config,
+            &mut stop_rx,
+        )
+        .await
+        .unwrap();
+        assert_eq!(result, RawPoisonSettlement::Stopped);
     }
 
     #[test]
