@@ -1321,6 +1321,27 @@ UPDATE product_attribute_values SET value_boolean = FALSE
         super::storefront_shadow_executor::ProductStorefrontIndexShadowProjectionError::CategoryResolution(error)
             if error.kind == PortErrorKind::Unavailable || error.kind == PortErrorKind::Timeout
     ));
+    // The embedded Taxonomy collaborator is still reachable in this fixture.
+    // A scoped facet must nevertheless fail when its selected remote ancestry is down.
+    let facet_error = remote
+        .load_storefront_catalog_facets(
+            port_context(),
+            category_facet_request(combined_query(CATEGORY_SIBLING, "true")?),
+        )
+        .await
+        .expect_err("a category facet must not fall back to embedded ancestry");
+    assert!(matches!(
+        facet_error.kind,
+        PortErrorKind::Unavailable | PortErrorKind::Timeout
+    ));
+
+    let mut categoryless = combined_query(CATEGORY_SIBLING, "true")?;
+    categoryless.category_id = None;
+    let facets = remote
+        .load_storefront_catalog_facets(port_context(), category_facet_request(categoryless))
+        .await?;
+    assert_eq!(facets.len(), 1);
+    assert_eq!(facets[0].total_products, 3);
     let _ = stop_product.send(());
     product_task.await??;
     Ok(())

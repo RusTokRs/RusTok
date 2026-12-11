@@ -288,10 +288,12 @@ The loopback Product gRPC regression also compares full cards for the
 category-and-attribute intersection after reparenting. The fixture checks both
 requested and site-default copy, handles, tags and primary image. With native
 Pricing enabled, it also checks the USD channel price and compare-at amount.
-The separate Product facet call uses its embedded Taxonomy collaborator on
-the fixture database. It ignores the selected boolean's own value, retains the
-category subtree, and compares both buckets and the total against exact Index
-counts, despite a one-card page limit.
+The separate Product facet call uses the same selected Taxonomy ancestry
+provider as the Product list. It ignores the selected boolean's own value,
+retains the category subtree, and compares both buckets and the total against
+exact Index counts, despite a one-card page limit. The fixture stops the
+Taxonomy gRPC provider and checks that a category-filtered facet fails without
+an embedded fallback, while a category-less facet still succeeds.
 
 This extension has not been run. Use a disposable PostgreSQL database:
 
@@ -303,8 +305,8 @@ cargo test --locked -p rustok-distribution --no-default-features \
   -- product_storefront_remote_category_subtree_matches_direct_and_fails_closed --nocapture
 ```
 
-The fixture does not establish standalone facet ancestry, a shared snapshot,
-or admission to serve from Index.
+This loopback fixture does not establish separate-process deployment evidence,
+a shared Product/Taxonomy snapshot, or admission to serve from Index.
 
 ## Facet evidence and ownership
 

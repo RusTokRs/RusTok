@@ -15,22 +15,25 @@
 
 use sea_orm::sea_query::{Alias, Expr, ExprTrait, JoinType, Order, Query};
 use sea_orm::{
-    Condition, ConnectionTrait, DatabaseConnection, DbBackend, FromQueryResult, Statement,
+    Condition, ConnectionTrait, DatabaseTransaction, DbBackend, FromQueryResult, Statement,
     sea_query,
 };
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    time::Instant,
+};
 use uuid::Uuid;
 
-use rustok_api::PLATFORM_FALLBACK_LOCALE;
+use rustok_api::{PLATFORM_FALLBACK_LOCALE, PortContext};
 
 use crate::entities::product::ProductStatus;
 use crate::error::{CommerceError, CommerceResult};
-use crate::ports::{AsTaxonomyConnection, ProductTaxonomyPort};
 use crate::services::catalog_schema::AttributeValueType;
 
 use super::ProductAttributeFilter;
 use super::attribute_filters::load_catalog_attribute_filter_conditions;
 use super::helpers::{
+    begin_catalog_read_snapshot, catalog_sql_deadline, configure_catalog_read_sql,
     load_category_filter_subtree, product_channel_visibility_condition, sql_placeholder,
 };
 use super::queries::product_title_search_condition;
@@ -103,17 +106,45 @@ impl super::CatalogService {
         list_query: &super::StorefrontProductListQuery,
         facet_codes: &[String],
     ) -> CommerceResult<Vec<StorefrontCatalogFacet>> {
-        let fallback_locale = fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE);
-        super::types::validate_storefront_product_search(list_query.search.as_deref())?;
-        let taxonomy_port = self.taxonomy();
-        load_storefront_catalog_facets(
-            &self.db,
-            taxonomy_port.as_ref(),
+        self.storefront_catalog_facets_with_context(
             tenant_id,
             locale,
             fallback_locale,
             public_channel_slug,
             list_query,
+            facet_codes,
+            None,
+        )
+        .await
+    }
+
+    pub(crate) async fn storefront_catalog_facets_with_context(
+        &self,
+        tenant_id: Uuid,
+        locale: &str,
+        fallback_locale: Option<&str>,
+        public_channel_slug: Option<&str>,
+        list_query: &super::StorefrontProductListQuery,
+        facet_codes: &[String],
+        context: Option<&PortContext>,
+    ) -> CommerceResult<Vec<StorefrontCatalogFacet>> {
+        let fallback_locale = fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE);
+        super::types::validate_storefront_product_search(list_query.search.as_deref())?;
+        load_catalog_facets(
+            self,
+            context,
+            tenant_id,
+            locale,
+            fallback_locale,
+            CatalogFacetScope::Storefront {
+                public_channel_slug,
+            },
+            CatalogFacetFilters {
+                search: list_query.search.as_deref(),
+                vendor: None,
+                category_id: list_query.category_id,
+                attribute_filters: list_query.attribute_filters.as_slice(),
+            },
             facet_codes,
         )
         .await
@@ -139,10 +170,9 @@ impl super::CatalogService {
         let fallback_locale = fallback_locale.unwrap_or(PLATFORM_FALLBACK_LOCALE);
         super::types::validate_storefront_product_search(list_query.search.as_deref())?;
         let admin_status = list_query.status.map(ProductStatus::from);
-        let taxonomy_port = self.taxonomy();
         load_catalog_facets(
-            &self.db,
-            taxonomy_port.as_ref(),
+            self,
+            None,
             tenant_id,
             locale,
             fallback_locale,
@@ -185,41 +215,10 @@ pub(super) struct CatalogFacetFilters<'a> {
     pub attribute_filters: &'a [ProductAttributeFilter],
 }
 
-/// Storefront entry point: counted over the published, channel-visible population.
-pub(super) async fn load_storefront_catalog_facets(
-    db: &DatabaseConnection,
-    taxonomy_port: &dyn ProductTaxonomyPort,
-    tenant_id: Uuid,
-    locale: &str,
-    fallback_locale: &str,
-    public_channel_slug: Option<&str>,
-    list_query: &super::StorefrontProductListQuery,
-    facet_codes: &[String],
-) -> CommerceResult<Vec<StorefrontCatalogFacet>> {
-    load_catalog_facets(
-        db,
-        taxonomy_port,
-        tenant_id,
-        locale,
-        fallback_locale,
-        CatalogFacetScope::Storefront {
-            public_channel_slug,
-        },
-        CatalogFacetFilters {
-            search: list_query.search.as_deref(),
-            vendor: None,
-            category_id: list_query.category_id,
-            attribute_filters: list_query.attribute_filters.as_slice(),
-        },
-        facet_codes,
-    )
-    .await
-}
-
 /// Counts the requested facets under one scope and filter set.
-pub(super) async fn load_catalog_facets(
-    db: &DatabaseConnection,
-    taxonomy_port: &dyn ProductTaxonomyPort,
+async fn load_catalog_facets(
+    catalog: &super::CatalogService,
+    context: Option<&PortContext>,
     tenant_id: Uuid,
     locale: &str,
     fallback_locale: &str,
@@ -227,6 +226,7 @@ pub(super) async fn load_catalog_facets(
     filters: CatalogFacetFilters<'_>,
     facet_codes: &[String],
 ) -> CommerceResult<Vec<StorefrontCatalogFacet>> {
+    let deadline = catalog_sql_deadline(Instant::now(), context.and_then(|ctx| ctx.deadline_ms));
     let codes = normalize_facet_codes(facet_codes)?;
     if codes.is_empty() {
         return Ok(Vec::new());
@@ -234,10 +234,12 @@ pub(super) async fn load_catalog_facets(
 
     // SQL parts of one facet result must describe the same committed state:
     // a dictionary or channel change between queries cannot mix old and new counts.
-    let tx = super::helpers::begin_catalog_read_snapshot(db).await?;
+    let tx = begin_catalog_read_snapshot(&catalog.db).await?;
     let facets = load_catalog_facets_in_snapshot(
         &tx,
-        taxonomy_port,
+        catalog,
+        context,
+        deadline,
         tenant_id,
         locale,
         fallback_locale,
@@ -245,14 +247,24 @@ pub(super) async fn load_catalog_facets(
         filters,
         &codes,
     )
-    .await?;
-    tx.commit().await?;
-    Ok(facets)
+    .await;
+    match facets {
+        Ok(facets) => {
+            tx.commit().await?;
+            Ok(facets)
+        }
+        Err(error) => {
+            tx.rollback().await?;
+            Err(error)
+        }
+    }
 }
 
 async fn load_catalog_facets_in_snapshot(
-    db: &(impl ConnectionTrait + AsTaxonomyConnection),
-    taxonomy_port: &dyn ProductTaxonomyPort,
+    db: &DatabaseTransaction,
+    catalog: &super::CatalogService,
+    context: Option<&PortContext>,
+    deadline: Option<Instant>,
     tenant_id: Uuid,
     locale: &str,
     fallback_locale: &str,
@@ -260,16 +272,24 @@ async fn load_catalog_facets_in_snapshot(
     filters: CatalogFacetFilters<'_>,
     codes: &[String],
 ) -> CommerceResult<Vec<StorefrontCatalogFacet>> {
+    configure_catalog_read_sql(db, deadline).await?;
     let definitions = load_facet_definitions(db, tenant_id, codes).await?;
+    configure_catalog_read_sql(db, deadline).await?;
     let labels = load_facet_attribute_labels(db, &definitions, locale, fallback_locale).await?;
 
-    // Resolve the category filter's subtree once: every facet query aggregates by
-    // primary-category subtree, mirroring the storefront navigation tree.
-    let category_subtree = match filters.category_id {
-        Some(category_id) => {
-            Some(load_category_filter_subtree(db, taxonomy_port, tenant_id, category_id).await?)
+    // Resolve once inside the Product snapshot. Storefront uses the same
+    // selected Taxonomy provider as the Product list; admin stays on its native path.
+    let category_subtree = match (filters.category_id, scope) {
+        (Some(category_id), CatalogFacetScope::Storefront { .. }) => Some(
+            catalog
+                .storefront_category_subtree_on(db, tenant_id, category_id, context, deadline)
+                .await?,
+        ),
+        (Some(category_id), CatalogFacetScope::Admin { .. }) => {
+            let taxonomy = catalog.taxonomy();
+            Some(load_category_filter_subtree(db, taxonomy.as_ref(), tenant_id, category_id).await?)
         }
-        None => None,
+        (None, _) => None,
     };
 
     let mut facets = Vec::with_capacity(definitions.len());
@@ -298,6 +318,7 @@ async fn load_catalog_facets_in_snapshot(
             .filter(|filter| !filter.code.eq_ignore_ascii_case(&definition.code))
             .cloned()
             .collect::<Vec<_>>();
+        configure_catalog_read_sql(db, deadline).await?;
         let other_conditions = load_catalog_attribute_filter_conditions(
             db,
             tenant_id,
@@ -315,12 +336,14 @@ async fn load_catalog_facets_in_snapshot(
             category_subtree.as_deref(),
         );
 
+        configure_catalog_read_sql(db, deadline).await?;
         let total_products = count_facet_total(db, &definition.id, &products_condition).await?;
 
         let is_enumerable = value_type.is_enumerable_facet();
         let mut values = Vec::new();
         let mut is_truncated = false;
         if is_enumerable {
+            configure_catalog_read_sql(db, deadline).await?;
             let buckets = aggregate_facet_buckets(db, definition, &products_condition).await?;
             let mut collected = Vec::with_capacity(buckets.len());
             let mut slot_option_ids = Vec::new();
@@ -365,6 +388,7 @@ async fn load_catalog_facets_in_snapshot(
     }
 
     if !option_ids.is_empty() {
+        configure_catalog_read_sql(db, deadline).await?;
         let option_labels =
             load_facet_option_labels(db, &option_ids, locale, fallback_locale).await?;
         for (slot, ids) in option_bucket_slots {
