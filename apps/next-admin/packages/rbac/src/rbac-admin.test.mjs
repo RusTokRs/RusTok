@@ -37,6 +37,7 @@ const createApiModule = (mockGraphqlRequest) => {
       ASSIGN_USER_ROLE_MUTATION,
       listRoles,
       loadRbacOverview,
+      listAssignableUserRoles,
       createRole,
       updateRole,
       deleteRole,
@@ -252,6 +253,37 @@ test('createRole only accepts an owner receipt for a persisted role matching the
       /Role creation was not confirmed/
     );
   }
+});
+
+test('target-specific role choices preserve empty results and reject incoherent rows', async () => {
+  const userId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const role = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', slug: 'editor', displayName: 'Editor' };
+  const opts = { tenantSlug: 'acme', tenantId: 'tenant', expectedSessionId: 'session' };
+  const read = (choices) => createApiModule(async (_query, variables, _token, tenant, scope) => {
+    assert.deepEqual(variables, { userId });
+    assert.equal(tenant, 'acme');
+    assert.deepEqual(scope, { tenantId: 'tenant', expectedSessionId: 'session' });
+    return { assignableUserRoles: choices };
+  }).listAssignableUserRoles(userId, opts);
+  assert.deepEqual(await read([]), []);
+  assert.deepEqual(await read([role]), [role]);
+
+  for (const malformed of [
+    null,
+    [null],
+    [{ ...role, id: '00000000-0000-0000-0000-000000000000' }],
+    [{ ...role, slug: ' editor' }],
+    [{ ...role, displayName: ' ' }],
+    [role, { ...role, id: role.id.toUpperCase(), slug: 'moderator' }],
+    [role, { ...role, id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' }]
+  ]) {
+    await assert.rejects(() => read(malformed), /Invalid assignment role choices/);
+  }
+  const api = createApiModule(async () => assert.fail('must not dispatch for a nil target'));
+  await assert.rejects(
+    () => api.listAssignableUserRoles('00000000-0000-0000-0000-000000000000', opts),
+    /User ID must be a non-nil UUID/
+  );
 });
 
 test('assignment catalog preserves an authoritative empty list and rejects malformed reads', async () => {

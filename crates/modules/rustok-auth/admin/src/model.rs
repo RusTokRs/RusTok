@@ -290,6 +290,41 @@ pub struct UserRoleChoice {
     pub display_name: String,
 }
 
+impl UserRoleChoice {
+    pub(crate) fn valid_choices(choices: &[Self]) -> bool {
+        let mut ids = std::collections::HashSet::new();
+        let mut slugs = std::collections::HashSet::new();
+        choices.iter().all(|role| {
+            !role.id.is_nil()
+                && !role.slug.is_empty()
+                && role.slug == role.slug.trim()
+                && !role.display_name.trim().is_empty()
+                && ids.insert(role.id)
+                && slugs.insert(role.slug.as_str())
+        })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn user_role_choices_allow_empty_but_reject_duplicate_and_blank_choices() {
+    let role = UserRoleChoice {
+        id: uuid::Uuid::from_u128(1),
+        slug: "editor".into(),
+        display_name: "Editor".into(),
+    };
+    assert!(UserRoleChoice::valid_choices(&[]));
+    assert!(UserRoleChoice::valid_choices(&[role.clone()]));
+    assert!(!UserRoleChoice::valid_choices(&[
+        role.clone(),
+        role.clone()
+    ]));
+    assert!(!UserRoleChoice::valid_choices(&[UserRoleChoice {
+        display_name: " ".into(),
+        ..role
+    }]));
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct UpdateUserInput {

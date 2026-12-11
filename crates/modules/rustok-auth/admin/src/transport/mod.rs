@@ -846,7 +846,9 @@ pub async fn fetch_user_role_choices(
     scope: UserAdminScope,
     target_user_id: Option<uuid::Uuid>,
 ) -> Result<Vec<crate::model::UserRoleChoice>, ApiError> {
-    match selected_transport_path() {
+    use crate::model::UserRoleChoice;
+    let path = selected_transport_path();
+    let choices = match path {
         UiTransportPath::NativeServer => {
             native_server_adapter::user_role_choices_native(scope, target_user_id)
                 .await
@@ -864,7 +866,15 @@ pub async fn fetch_user_role_choices(
             .map(|response| response.user_role_choices)
             .map_err(|error| ApiError::Graphql(error.to_string()))
         }
+    }?;
+    if !UserRoleChoice::valid_choices(&choices) {
+        let message = "Invalid user role choices".into();
+        return Err(match path {
+            UiTransportPath::NativeServer => ApiError::ServerFn(message),
+            UiTransportPath::Graphql => ApiError::Graphql(message),
+        });
     }
+    Ok(choices)
 }
 
 pub const UPDATE_USER_MUTATION: &str = r#"

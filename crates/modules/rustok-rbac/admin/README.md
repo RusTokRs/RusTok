@@ -63,7 +63,9 @@ own admission. No date range or cursor is carried by the link.
   stays read-only until reloaded on its write transport. The owner still
   rechecks permissions independently.
 - Assignment uses the selected tenant role UUID/slug and user UUID, and
-  shows confirmation only after a matching owner receipt.
+  shows confirmation only after a matching owner receipt. An empty choice
+  list is valid. A nil or duplicated UUID, duplicated slug, or missing
+  label rejects the whole preview rather than letting a form pick a row.
 
 ## Documentation
 

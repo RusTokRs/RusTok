@@ -144,7 +144,8 @@ pub fn build_role_assignment(
     user_id: uuid::Uuid,
 ) -> Option<crate::model::RbacRoleAssignment> {
     let role_id = uuid::Uuid::parse_str(selected_role_id).ok()?;
-    if role_id.is_nil() || user_id.is_nil() {
+    if role_id.is_nil() || user_id.is_nil() || !crate::model::AssignableRole::valid_choices(choices)
+    {
         return None;
     }
     let role = choices.iter().find(|role| role.id == role_id)?;
@@ -322,6 +323,46 @@ mod tests {
         assert_eq!(selected.role_id, current);
         assert_eq!(selected.user_id, user);
         assert_eq!(selected.role_slug, "tenant-editor");
+    }
+
+    #[test]
+    fn role_assignment_choices_reject_ambiguous_and_invalid_rows() {
+        use crate::model::AssignableRole;
+        let role = AssignableRole {
+            id: uuid::Uuid::from_u128(1),
+            slug: "editor".into(),
+            display_name: "Editor".into(),
+        };
+        assert!(AssignableRole::validate_choices(vec![]).unwrap().is_empty());
+        assert!(AssignableRole::validate_choices(vec![role.clone()]).is_ok());
+        for bad in [
+            AssignableRole {
+                slug: "other".into(),
+                ..role.clone()
+            },
+            AssignableRole {
+                id: uuid::Uuid::from_u128(2),
+                ..role.clone()
+            },
+        ] {
+            let choices = vec![role.clone(), bad];
+            assert!(AssignableRole::validate_choices(choices.clone()).is_err());
+            assert!(
+                super::build_role_assignment(
+                    &choices,
+                    &role.id.to_string(),
+                    uuid::Uuid::from_u128(3)
+                )
+                .is_none()
+            );
+        }
+        assert!(
+            AssignableRole::validate_choices(vec![AssignableRole {
+                id: uuid::Uuid::nil(),
+                ..role
+            }])
+            .is_err()
+        );
     }
 
     use super::*;

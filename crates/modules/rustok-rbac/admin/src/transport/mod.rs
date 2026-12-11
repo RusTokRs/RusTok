@@ -235,14 +235,36 @@ pub async fn fetch_assignable_roles(
     scope: RbacMutationScope,
     user_id: uuid::Uuid,
 ) -> UiTransportResult<Vec<crate::model::AssignableRole>> {
+    use crate::model::AssignableRole;
+    use rustok_ui_transport::UiTransportError;
+    let path = selected_transport_path();
+    if user_id.is_nil() {
+        let error = "User ID must be a non-nil UUID";
+        return Err(match path {
+            UiTransportPath::NativeServer => {
+                UiTransportError::native("rbac.assignable_roles", error)
+            }
+            UiTransportPath::Graphql => UiTransportError::graphql("rbac.assignable_roles", error),
+        });
+    }
     let native_scope = scope.clone();
     execute_transport_policy(
         "rbac.assignable_roles",
-        selected_transport_path(),
+        path,
         UiTransportRetrySafety::SafeToRetry,
         false,
-        || native_server_adapter::assignable_roles_native(native_scope, user_id),
-        || graphql_adapter::fetch_assignable_roles(token, tenant_slug, locale, scope, user_id),
+        || async {
+            let choices = native_server_adapter::assignable_roles_native(native_scope, user_id)
+                .await
+                .map_err(|error| error.to_string())?;
+            AssignableRole::validate_choices(choices).map_err(str::to_owned)
+        },
+        || async {
+            let choices =
+                graphql_adapter::fetch_assignable_roles(token, tenant_slug, locale, scope, user_id)
+                    .await?;
+            AssignableRole::validate_choices(choices).map_err(str::to_owned)
+        },
     )
     .await
 }

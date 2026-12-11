@@ -214,6 +214,29 @@ pub struct AssignableRole {
     pub display_name: String,
 }
 
+impl AssignableRole {
+    pub(crate) fn valid_choices(choices: &[Self]) -> bool {
+        let mut ids = std::collections::HashSet::new();
+        let mut slugs = std::collections::HashSet::new();
+        choices.iter().all(|role| {
+            !role.id.is_nil()
+                && !role.slug.is_empty()
+                && role.slug == role.slug.trim()
+                && !role.display_name.trim().is_empty()
+                && ids.insert(role.id)
+                && slugs.insert(role.slug.as_str())
+        })
+    }
+
+    pub(crate) fn validate_choices(choices: Vec<Self>) -> Result<Vec<Self>, &'static str> {
+        if Self::valid_choices(&choices) {
+            Ok(choices)
+        } else {
+            Err("Invalid assignment role choices")
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RbacRoleAssignment {

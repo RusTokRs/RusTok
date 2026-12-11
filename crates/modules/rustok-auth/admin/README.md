@@ -51,6 +51,10 @@ PEM, deployment paths or host credentials.
 - Mounted by the Leptos admin host under the auth module route segment.
 - Calls server auth, user, and OAuth app endpoints through module-owned transport adapters while keeping host routing outside the package.
 - Native user and OAuth server functions use `HostRuntimeContext` for DB access and the host-provided `ModuleRuntimeExtensions` handle for owner mutation runtimes; the package has no host-framework dependency.
+- User creation and user details reject malformed role-choice responses on both
+  transports. An authoritative empty list is not a failed read; an unavailable
+  list never supplies a role target. Saving unrelated fields and creating a user
+  with the owner's default role follow the same rules as before.
 - The name field follows the shared Auth projection until edited. Its draft and
   feedback belong to the captured auth scope. The form allows one name save at
   a time; it does not apply a late result after navigation or a scope change.

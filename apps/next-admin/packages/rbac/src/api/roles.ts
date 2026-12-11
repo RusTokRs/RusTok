@@ -290,21 +290,41 @@ export interface AssignableRole {
   displayName: string;
 }
 
+function isAssignableRoleList(value: unknown): value is AssignableRole[] {
+  if (!Array.isArray(value)) return false;
+  const ids = new Set<string>();
+  const slugs = new Set<string>();
+  return value.every((role: unknown) => {
+    if (
+      !isRecord(role) ||
+      !isRoleId(role.id) ||
+      !isNonBlank(role.slug) ||
+      role.slug !== role.slug.trim() ||
+      !isNonBlank(role.displayName)
+    ) {
+      return false;
+    }
+    const id = role.id.toLowerCase();
+    if (ids.has(id) || slugs.has(role.slug)) return false;
+    ids.add(id);
+    slugs.add(role.slug);
+    return true;
+  });
+}
+
 export async function listAssignableUserRoles(userId: string, opts: GqlOpts): Promise<AssignableRole[]> {
-  const { assignableUserRoles } = await graphqlRequest<
-    { userId: string },
-    { assignableUserRoles: AssignableRole[] }
-  >(
+  if (!isRoleId(userId)) throw new Error('User ID must be a non-nil UUID');
+  const data = await graphqlRequest<{ userId: string }, unknown>(
     ASSIGNABLE_USER_ROLES_QUERY,
     { userId },
     opts.token,
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
-  if (!Array.isArray(assignableUserRoles)) {
+  if (!isRecord(data) || !isAssignableRoleList(data.assignableUserRoles)) {
     throw new Error('Invalid assignment role choices');
   }
-  return assignableUserRoles;
+  return data.assignableUserRoles;
 }
 
 export async function listRoles(opts: GqlOpts = {}): Promise<RoleInfo[]> {
