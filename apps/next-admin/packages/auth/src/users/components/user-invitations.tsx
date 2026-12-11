@@ -49,9 +49,17 @@ import {
   buildInvitationLink,
   DEFAULT_INVITE_ROLE,
   INVITE_LIST_LIMIT,
+  isRevocableInvitation,
   prepareInvite,
   type UserInvitation
 } from '../model/user-invitation';
+
+const INVITE_STATUS_LABELS = {
+  ISSUED: 'invites.issued',
+  USED: 'invites.used',
+  EXPIRED: 'invites.expired',
+  REVOKED: 'invites.revoked'
+} as const;
 
 type Action = { kind: 'issue' } | { kind: 'revoke'; id: string };
 
@@ -85,7 +93,7 @@ export function UserInvitations({
     result.status === 'ready' &&
     action?.kind === 'revoke'
       ? result.data.find(
-          (invite) => invite.id === action.id && invite.revokedAt === null
+          (invite) => invite.id === action.id && isRevocableInvitation(invite)
         )
       : undefined;
 
@@ -164,9 +172,7 @@ export function UserInvitations({
                     </span>
                     <Badge variant='outline'>{invite.role}</Badge>
                     <Badge variant='secondary'>
-                      {invite.revokedAt === null
-                        ? t('invites.issued')
-                        : t('invites.revoked')}
+                      {t(INVITE_STATUS_LABELS[invite.status])}
                     </Badge>
                     <span className='text-muted-foreground text-xs'>
                       {t('invites.expires')}{' '}
@@ -174,7 +180,7 @@ export function UserInvitations({
                         {invite.expiresAt}
                       </time>
                     </span>
-                    {canManage && invite.revokedAt === null && (
+                    {canManage && isRevocableInvitation(invite) && (
                       <Button
                         type='button'
                         size='sm'

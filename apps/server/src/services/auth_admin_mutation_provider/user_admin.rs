@@ -4,7 +4,7 @@ use rustok_api::{AuthPrincipalKind, Permission};
 use rustok_auth::{
     AuthAdminMutationContext, AuthAdminMutationError, CreateUserCommand, IssueUserInviteCommand,
     IssuedUserInviteResult, UpdateUserCommand, UserAdminMutationPort, UserInviteRecord,
-    UserMutationRecord, UserRoleChoice, lock_active_auth_tenant,
+    UserInviteStatus, UserMutationRecord, UserRoleChoice, lock_active_auth_tenant,
 };
 use rustok_cache::CacheService;
 use rustok_core::{UserRole, UserStatus};
@@ -16,9 +16,10 @@ use rustok_rbac::{
     replace_persisted_user_role_by_slug_on, validate_custom_role_grant_on,
     validate_persisted_role_grant_on,
 };
+use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set, TransactionTrait,
+    ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, FromQueryResult,
+    QueryFilter, QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use std::str::FromStr;
 use uuid::Uuid;
@@ -137,8 +138,9 @@ async fn verify_admin_invite_settlement(
     Ok(())
 }
 
-fn invite_record(invite: auth_invites::Model) -> UserInviteRecord {
+fn invite_record(invite: auth_invites::Model, status: UserInviteStatus) -> UserInviteRecord {
     UserInviteRecord {
+        status,
         id: invite.id,
         email: invite.email,
         role: invite.role,
@@ -147,6 +149,81 @@ fn invite_record(invite: auth_invites::Model) -> UserInviteRecord {
         revoked_at: invite.revoked_at.map(|value| value.with_timezone(&Utc)),
         created_at: invite.created_at.with_timezone(&Utc),
     }
+}
+
+#[derive(FromQueryResult)]
+struct InviteLedgerRow {
+    id: Uuid,
+    email: String,
+    role: String,
+    issued_by: Option<Uuid>,
+    expires_at: DateTime<chrono::FixedOffset>,
+    revoked_at: Option<DateTime<chrono::FixedOffset>>,
+    created_at: DateTime<chrono::FixedOffset>,
+    is_consumed: bool,
+}
+
+impl InviteLedgerRow {
+    fn into_record(self, observed_at: DateTime<Utc>) -> UserInviteRecord {
+        let expires_at = self.expires_at.with_timezone(&Utc);
+        UserInviteRecord {
+            status: UserInviteStatus::from_ledger(
+                self.revoked_at.is_some(),
+                self.is_consumed,
+                expires_at,
+                observed_at,
+            ),
+            id: self.id,
+            email: self.email,
+            role: self.role,
+            issued_by: self.issued_by,
+            expires_at,
+            revoked_at: self.revoked_at.map(|value| value.with_timezone(&Utc)),
+            created_at: self.created_at.with_timezone(&Utc),
+        }
+    }
+}
+
+async fn read_invite_ledger(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    limit: u64,
+) -> Result<Vec<InviteLedgerRow>, sea_orm::DbErr> {
+    use auth_invite_consumptions::{Column as Receipt, Entity as ReceiptTable};
+    use auth_invites::{Column as Invite, Entity as InviteTable};
+    use sea_orm::ExprTrait;
+
+    // The ledger row and same-tenant consumption must come from one SQL
+    // snapshot. Do not select the digest, receipt payload or recipient ID.
+    let consumed = Query::select()
+        .expr(Expr::val(1))
+        .from(ReceiptTable)
+        .and_where(
+            Expr::col((ReceiptTable, Receipt::TenantId)).equals((InviteTable, Invite::TenantId)),
+        )
+        .and_where(
+            Expr::col((ReceiptTable, Receipt::TokenHash)).equals((InviteTable, Invite::TokenHash)),
+        )
+        .to_owned();
+    InviteTable::find()
+        .select_only()
+        .columns([
+            Invite::Id,
+            Invite::Email,
+            Invite::Role,
+            Invite::IssuedBy,
+            Invite::ExpiresAt,
+            Invite::RevokedAt,
+            Invite::CreatedAt,
+        ])
+        .expr_as(Expr::exists(consumed), "is_consumed")
+        .filter(Invite::TenantId.eq(tenant_id))
+        .order_by_desc(Invite::CreatedAt)
+        .order_by_desc(Invite::Id)
+        .limit(super::clamp_auth_admin_list_limit(limit))
+        .into_model::<InviteLedgerRow>()
+        .all(db)
+        .await
 }
 
 fn parse_user_status(value: &str) -> Result<UserStatus, AuthAdminMutationError> {
@@ -2454,7 +2531,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 .map_err(super::internal_admin_error)?;
 
             return Ok(IssuedUserInviteResult {
-                invite: invite_record(expected),
+                invite: invite_record(expected, UserInviteStatus::Issued),
                 token,
             });
         }
@@ -2472,15 +2549,28 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         )
         .await?;
 
-        let invites = auth_invites::Entity::find()
-            .filter(auth_invites::Column::TenantId.eq(context.tenant_id))
-            .order_by_desc(auth_invites::Column::CreatedAt)
-            .limit(super::clamp_auth_admin_list_limit(limit))
-            .all(&self.db)
+        let revalidate = || async {
+            crate::services::rbac_request_scope::ensure_scope_authority(
+                Some(&self.db),
+                &context.tenant_id,
+                &context.actor_id,
+            )
+            .await
+            .map_err(|_| AuthAdminMutationError::Unauthorized)
+        };
+        revalidate().await?;
+        let invites = read_invite_ledger(&self.db, context.tenant_id, limit)
             .await
             .map_err(super::internal_admin_error)?;
-
-        Ok(invites.into_iter().map(invite_record).collect())
+        revalidate().await?;
+        // A display observation needs a trusted server clock but must not
+        // initiate a credential admission write just to read the ledger.
+        let observed_at =
+            rustok_auth::application_clock::local_now().map_err(super::internal_admin_error)?;
+        Ok(invites
+            .into_iter()
+            .map(|row| row.into_record(observed_at))
+            .collect())
     }
 
     async fn revoke_user_invite(
@@ -2584,7 +2674,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 crate::services::auth_lifecycle::commit_auth_transaction(tx, "revoke_user_invite")
                     .await
                     .map_err(super::internal_admin_error)?;
-                return Ok(invite_record(invite));
+                return Ok(invite_record(invite, UserInviteStatus::Revoked));
             }
 
             if let Err(error) =
@@ -2646,7 +2736,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 .await
                 .map_err(super::internal_admin_error)?;
 
-            return Ok(invite_record(expected));
+            return Ok(invite_record(expected, UserInviteStatus::Revoked));
         }
     }
 }
@@ -4097,6 +4187,45 @@ mod tests {
         .await;
         assert!(matches!(result, Err(AuthAdminMutationError::Conflict(_))));
         assert_eq!(failing.0.load(Ordering::SeqCst), 3);
+
+        // The ledger projection observes the committed receipt without
+        // discarding it after expiry or needing the deleted recipient.
+        let mut other: auth_invites::ActiveModel = consumed_invite.clone().into();
+        let other_tenant = tenants::ActiveModel::new("Other", "invite-ledger-other")
+            .insert(&db)
+            .await
+            .unwrap();
+        other.id = Set(Uuid::new_v4());
+        other.tenant_id = Set(other_tenant.id);
+        other.token_hash = Set("c".repeat(64));
+        other.insert(&db).await.unwrap();
+        let later = now + chrono::Duration::hours(2);
+        let rows = super::read_invite_ledger(&db, tenant.id, 100)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|row| row.into_record(later))
+            .map(|row| (row.id, row.status))
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[&consumed_invite.id],
+            rustok_auth::UserInviteStatus::Used
+        );
+        assert_eq!(rows[&invite_id], rustok_auth::UserInviteStatus::Revoked);
+        let other_rows = super::read_invite_ledger(&db, other_tenant.id, 100)
+            .await
+            .unwrap();
+        assert_eq!(other_rows.len(), 1);
+        assert_eq!(
+            other_rows
+                .into_iter()
+                .next()
+                .unwrap()
+                .into_record(later)
+                .status,
+            rustok_auth::UserInviteStatus::Expired
+        );
 
         // Losing the account fence also denies a previously idempotent retry.
         users::ActiveModel {

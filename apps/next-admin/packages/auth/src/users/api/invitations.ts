@@ -12,7 +12,7 @@ import { requestInUsersScope } from './session-scope';
 
 const INVITATIONS = `
 query UserInvitations($limit: Int) {
-  userInvites(limit: $limit) { id email role expiresAt revokedAt }
+  userInvites(limit: $limit) { id email role expiresAt revokedAt status }
 }`;
 
 const INVITE_ROLES = `
@@ -24,13 +24,13 @@ const ISSUE_INVITATION = `
 mutation IssueInvitation($input: IssueUserInviteInput!) {
   issueUserInvite(input: $input) {
     token
-    invite { id email role issuedBy expiresAt revokedAt }
+    invite { id email role issuedBy expiresAt revokedAt status }
   }
 }`;
 
 const REVOKE_INVITATION = `
 mutation RevokeInvitation($id: UUID!) {
-  revokeUserInvite(id: $id) { id email role expiresAt revokedAt }
+  revokeUserInvite(id: $id) { id email role expiresAt revokedAt status }
 }`;
 
 export async function loadUserInvitations(scope: DashboardSessionScope) {

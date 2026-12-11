@@ -9,7 +9,10 @@ export const INVITE_LIST_LIMIT = 100;
 export const DEFAULT_INVITE_ROLE = 'default';
 
 export type InviteInput = { email: string; roleTarget?: RoleTarget };
+export type UserInviteStatus = 'ISSUED' | 'USED' | 'EXPIRED' | 'REVOKED';
+
 export type UserInvitation = {
+  status: UserInviteStatus;
   id: string;
   email: string;
   role: string;
@@ -47,10 +50,23 @@ function isOwnerTimestamp(value: unknown): value is string {
   );
 }
 
+function isInviteStatus(value: unknown): value is UserInviteStatus {
+  return (
+    value === 'ISSUED' ||
+    value === 'USED' ||
+    value === 'EXPIRED' ||
+    value === 'REVOKED'
+  );
+}
+
+export function isRevocableInvitation(invite: UserInvitation): boolean {
+  return invite.status === 'ISSUED' && invite.revokedAt === null;
+}
+
 function readInvite(value: unknown): UserInvitation | null {
   const row = readRecord(value);
   if (!row) return null;
-  const { id, email, role, expiresAt, revokedAt } = row;
+  const { id, email, role, expiresAt, revokedAt, status } = row;
   if (
     !isCanonicalSessionId(id) ||
     typeof email !== 'string' ||
@@ -58,11 +74,13 @@ function readInvite(value: unknown): UserInvitation | null {
     /[\s\p{Cc}]/u.test(email) ||
     !isUserRoleSlug(role) ||
     !isOwnerTimestamp(expiresAt) ||
-    (revokedAt !== null && !isOwnerTimestamp(revokedAt))
+    !isInviteStatus(status) ||
+    (revokedAt !== null && !isOwnerTimestamp(revokedAt)) ||
+    (status === 'REVOKED') !== (revokedAt !== null)
   ) {
     return null;
   }
-  return { id, email, role, expiresAt, revokedAt };
+  return { id, email, role, expiresAt, revokedAt, status };
 }
 
 export function readInvitations(value: unknown): UserInvitation[] {
@@ -89,7 +107,7 @@ export function confirmedInviteToken(
   const issued = readRecord(value);
   const invite = readInvite(issued?.invite);
   return invite &&
-    invite.revokedAt === null &&
+    isRevocableInvitation(invite) &&
     invite.email === input.email.trim().toLowerCase() &&
     invite.role === (input.roleTarget?.slug ?? 'customer') &&
     readRecord(issued?.invite)?.issuedBy === actorId &&
@@ -106,12 +124,12 @@ export function isConfirmedRevocation(
   const receipt = readInvite(value);
   return (
     receipt !== null &&
-    expected.revokedAt === null &&
+    isRevocableInvitation(expected) &&
     receipt.id === expected.id &&
     receipt.email === expected.email &&
     receipt.role === expected.role &&
     receipt.expiresAt === expected.expiresAt &&
-    receipt.revokedAt !== null
+    receipt.status === 'REVOKED'
   );
 }
 

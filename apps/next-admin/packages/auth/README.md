@@ -41,8 +41,10 @@ and `users:manage` can also request explicit roles and revoke. Only managers
 opening the issue form read the Auth owner's `inviteRoleChoices`. An explicit
 choice sends the exact UUID and slug to `issueUserInvite`; an unavailable
 explicit choice never falls back to Customer. The owner applies live policy
-in the write transaction. The ledger reports issuance and revocation, not
-consumption, so “Issued” does not mean that a link is still usable.
+in the write transaction. The owner returns Issued, Used, Expired or Revoked
+from the tenant ledger and its consumption evidence. Refresh reads a new
+snapshot; only an Issued row offers revocation. Issued is not a guarantee
+that the link will still pass current policy checks.
 
 All invitation operations use the shared no-cache dashboard GraphQL gateway
 and the original tenant/session. Changing the verified scope or capabilities

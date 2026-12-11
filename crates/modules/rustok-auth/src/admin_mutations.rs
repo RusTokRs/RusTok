@@ -320,8 +320,62 @@ fn invite_role_arguments_keep_default_legacy_and_exact_targets_distinct() {
     assert!(command.requested_role().is_err());
 }
 
+/// The observable ledger state, not a guarantee that current policy accepts
+/// the link. The owner derives it without returning consumption credentials.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UserInviteStatus {
+    Issued,
+    Used,
+    Expired,
+    Revoked,
+}
+
+impl UserInviteStatus {
+    pub fn from_ledger(
+        revoked: bool,
+        consumed: bool,
+        expires_at: DateTime<Utc>,
+        observed_at: DateTime<Utc>,
+    ) -> Self {
+        if revoked {
+            Self::Revoked
+        } else if consumed {
+            Self::Used
+        } else if expires_at <= observed_at {
+            Self::Expired
+        } else {
+            Self::Issued
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn invitation_status_preserves_terminal_evidence_and_expires_at_the_boundary() {
+    let expiry = DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
+    let earlier = expiry - chrono::Duration::nanoseconds(1);
+    let later = expiry + chrono::Duration::seconds(1);
+    assert_eq!(
+        UserInviteStatus::from_ledger(false, false, expiry, earlier),
+        UserInviteStatus::Issued
+    );
+    assert_eq!(
+        UserInviteStatus::from_ledger(false, false, expiry, expiry),
+        UserInviteStatus::Expired
+    );
+    assert_eq!(
+        UserInviteStatus::from_ledger(false, true, expiry, later),
+        UserInviteStatus::Used
+    );
+    assert_eq!(
+        UserInviteStatus::from_ledger(true, false, expiry, later),
+        UserInviteStatus::Revoked
+    );
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UserInviteRecord {
+    pub status: UserInviteStatus,
     pub id: Uuid,
     pub email: String,
     pub role: String,
@@ -432,7 +486,8 @@ pub trait UserAdminMutationPort: Send + Sync {
         command: IssueUserInviteCommand,
     ) -> Result<IssuedUserInviteResult, AuthAdminMutationError>;
 
-    /// List issued invites for the tenant, newest first.
+    /// Snapshot of the tenant's invitation ledger, newest first. Includes
+    /// terminal states, without exposing credentials or consuming account IDs.
     async fn list_user_invites(
         &self,
         context: &AuthAdminMutationContext,

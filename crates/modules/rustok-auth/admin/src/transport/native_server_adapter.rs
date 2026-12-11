@@ -455,7 +455,14 @@ fn user_from_mutation_record(record: rustok_auth::UserMutationRecord) -> Graphql
 
 #[cfg(feature = "ssr")]
 fn invite_from_record(record: rustok_auth::UserInviteRecord) -> crate::model::UserInvite {
+    use crate::model::UserInviteStatus;
     crate::model::UserInvite {
+        status: match record.status {
+            rustok_auth::UserInviteStatus::Issued => UserInviteStatus::Issued,
+            rustok_auth::UserInviteStatus::Used => UserInviteStatus::Used,
+            rustok_auth::UserInviteStatus::Expired => UserInviteStatus::Expired,
+            rustok_auth::UserInviteStatus::Revoked => UserInviteStatus::Revoked,
+        },
         id: record.id.to_string(),
         email: record.email,
         role: record.role,

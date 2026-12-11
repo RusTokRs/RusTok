@@ -365,9 +365,19 @@ pub struct IssueUserInviteInput {
     pub role_target: Option<UserRoleTarget>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum UserInviteStatus {
+    Issued,
+    Used,
+    Expired,
+    Revoked,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UserInvite {
+    pub status: UserInviteStatus,
     pub id: String,
     pub email: String,
     pub role: String,

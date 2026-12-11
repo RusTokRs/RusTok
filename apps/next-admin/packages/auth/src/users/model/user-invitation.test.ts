@@ -6,6 +6,7 @@ import {
   DEFAULT_INVITE_ROLE,
   INVITE_LIST_LIMIT,
   isConfirmedRevocation,
+  isRevocableInvitation,
   prepareInvite,
   readInvitations
 } from './user-invitation';
@@ -16,6 +17,7 @@ const invite = {
   id: '33333333-3333-4333-8333-333333333333',
   email: 'editor@example.test',
   role: 'customer',
+  status: 'ISSUED' as const,
   expiresAt: '2026-12-18T15:00:00+00:00',
   revokedAt: null
 };
@@ -51,6 +53,27 @@ test('ledger rejects duplicate rows and strips unsolicited credentials', () => {
   );
 });
 
+test('terminal status comes from the owner and prevents revocation controls', () => {
+  assert.equal(isRevocableInvitation(invite), true);
+  for (const status of ['USED', 'EXPIRED'] as const) {
+    const [terminal] = readInvitations([{ ...invite, status }]);
+    assert.ok(terminal);
+    assert.equal(terminal.status, status);
+    assert.equal(isRevocableInvitation(terminal), false);
+  }
+  const [revoked] = readInvitations([
+    {
+      ...invite,
+      status: 'REVOKED',
+      revokedAt: '2026-12-12T15:00:00Z'
+    }
+  ]);
+  assert.ok(revoked);
+  assert.equal(isRevocableInvitation(revoked), false);
+  assert.throws(() => readInvitations([{ ...invite, status: 'UNKNOWN' }]));
+  assert.throws(() => readInvitations([{ ...invite, status: 'REVOKED' }]));
+});
+
 test('issuance exposes a token only for the expected actor, email and role', () => {
   const input = { email: ' Editor@Example.test ' };
   const issued = { invite: { ...invite, issuedBy: actorId }, token };
@@ -67,6 +90,7 @@ test('issuance exposes a token only for the expected actor, email and role', () 
   for (const invalid of [
     null,
     { ...issued, token: ' ' },
+    { ...issued, invite: { ...issued.invite, status: 'USED' } },
     { ...issued, invite: { ...issued.invite, id: '' } },
     { ...issued, invite: { ...issued.invite, revokedAt: invite.expiresAt } }
   ]) {
@@ -75,7 +99,11 @@ test('issuance exposes a token only for the expected actor, email and role', () 
 });
 
 test('revocation requires a receipt for the same invitation with a real revocation instant', () => {
-  const receipt = { ...invite, revokedAt: '2026-12-12T15:00:00Z' };
+  const receipt = {
+    ...invite,
+    status: 'REVOKED',
+    revokedAt: '2026-12-12T15:00:00Z'
+  };
   assert.equal(isConfirmedRevocation(receipt, invite), true);
   assert.equal(isConfirmedRevocation(invite, invite), false);
   assert.equal(

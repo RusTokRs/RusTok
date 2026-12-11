@@ -5,7 +5,7 @@ use rustok_grid::{
 
 use crate::model::{
     AppType, CreateOAuthAppInput, CreateUserInput, GraphqlUser, IssueUserInviteInput,
-    IssuedUserInvite, UpdateOAuthAppInput, UpdateUserInput, UserInvite,
+    IssuedUserInvite, UpdateOAuthAppInput, UpdateUserInput, UserInvite, UserInviteStatus,
 };
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -81,7 +81,7 @@ pub(crate) fn invite_issue_matches(
 ) -> bool {
     !issued.token.trim().is_empty()
         && invite_identity(&issued.invite).is_some()
-        && issued.invite.revoked_at.is_none()
+        && invite_is_revocable(&issued.invite)
         && issued.invite.email == input.email.to_lowercase()
         && issued.invite.role
             == input
@@ -96,6 +96,10 @@ pub(crate) fn invite_issue_matches(
             == Some(actor)
 }
 
+pub(crate) fn invite_is_revocable(invite: &UserInvite) -> bool {
+    invite.status == UserInviteStatus::Issued && invite.revoked_at.is_none()
+}
+
 pub(crate) fn invite_identity(invite: &UserInvite) -> Option<uuid::Uuid> {
     invite
         .id
@@ -106,6 +110,7 @@ pub(crate) fn invite_identity(invite: &UserInvite) -> Option<uuid::Uuid> {
 
 pub(crate) fn invite_revoke_matches(id: uuid::Uuid, receipt: &UserInvite) -> bool {
     invite_identity(receipt) == Some(id)
+        && receipt.status == UserInviteStatus::Revoked
         && receipt
             .revoked_at
             .as_deref()
@@ -1033,6 +1038,7 @@ mod tests {
         };
         let mut issued = IssuedUserInvite {
             invite: UserInvite {
+                status: crate::model::UserInviteStatus::Issued,
                 id: id.to_string(),
                 email: "invitee@example.test".into(),
                 role: "customer".into(),
@@ -1053,7 +1059,17 @@ mod tests {
         assert!(!super::invite_issue_matches(&input, actor, &issued));
         issued.invite.role = "customer".into();
         assert!(!super::invite_revoke_matches(id, &issued.invite));
+        for terminal in [
+            crate::model::UserInviteStatus::Used,
+            crate::model::UserInviteStatus::Expired,
+        ] {
+            issued.invite.status = terminal;
+            assert!(!super::invite_is_revocable(&issued.invite));
+            assert!(!super::invite_issue_matches(&input, actor, &issued));
+        }
         issued.invite.revoked_at = Some("2026-12-11T16:20:00Z".into());
+        assert!(!super::invite_revoke_matches(id, &issued.invite));
+        issued.invite.status = crate::model::UserInviteStatus::Revoked;
         assert!(!super::invite_issue_matches(&input, actor, &issued));
         assert!(super::invite_revoke_matches(id, &issued.invite));
         assert!(!super::invite_revoke_matches(

@@ -124,8 +124,10 @@ PEM, deployment paths or host credentials.
   tenant/session; update the Leptos server and client together because the
   native functions now require this scope. A session/tenant change discards
   drafts, old rows and one-time links. An unconfirmed write never exposes a
-  link or retries automatically. The ledger does not report consumption.
-  Next Admin currently has public acceptance, not operator invite controls.
+  link or retries automatically. Both admin hosts offer the same list,
+  issuance and revocation controls. The server reports Used, Expired, Issued
+  and Revoked; only an Issued row offers revocation. Refresh observes current
+  state without polling. Issued is not a guarantee of acceptance.
 - The Leptos creation dialog reads server-eligible explicit roles through
   `userRoleChoices` without a target UUID (GraphQL) or the same Auth owner
   port (native). The advisory read requires `users:manage` and checks the

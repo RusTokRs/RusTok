@@ -9,11 +9,11 @@ use rustok_ui_leptos::{
 use uuid::Uuid;
 
 use crate::core::{
-    InviteDraftError, UserDirectoryAccess, invite_identity, invite_issue_matches, invite_link,
-    invite_revoke_matches, prepare_invite_input,
+    InviteDraftError, UserDirectoryAccess, invite_identity, invite_is_revocable,
+    invite_issue_matches, invite_link, invite_revoke_matches, prepare_invite_input,
 };
 use crate::i18n::{auth_transport_error_message, t};
-use crate::model::{UserAdminScope, UserRoleChoice};
+use crate::model::{UserAdminScope, UserInviteStatus, UserRoleChoice};
 use crate::transport::{
     fetch_invite_role_choices, fetch_user_invites, issue_user_invite, revoke_user_invite,
     user_creation_scope,
@@ -148,6 +148,17 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
     let (issue_unconfirmed, set_issue_unconfirmed) = signal(false);
     let (issued_link, set_issued_link) = signal(Option::<String>::None);
     let (revoke_unconfirmed, set_revoke_unconfirmed) = signal(false);
+
+    let refresh_invites = Callback::new(move |_| {
+        if access.can_list
+            && is_current.get_untracked()
+            && !write_pending.get_untracked()
+            && !show_invite_modal.get_untracked()
+        {
+            set_revoke_unconfirmed.set(false);
+            set_refresh_counter.update(|value| *value += 1);
+        }
+    });
 
     let open_invite_modal = Callback::new(move |_| {
         if !access.can_create
@@ -307,11 +318,19 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                 <h4 class="text-lg font-semibold text-card-foreground">
                     {t_local("users.invites.title", "Invitations")}
                 </h4>
-                {access.can_create.then(|| view! {
-                    <Button on_click=open_invite_modal disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())>
-                        {t_local("users.invites.issueButton", "Invite user")}
-                    </Button>
-                })}
+                <div class="flex flex-wrap gap-2">
+                    {access.can_list.then(|| view! {
+                        <Button on_click=refresh_invites disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())
+                            class="border border-input bg-transparent text-foreground hover:bg-accent">
+                            {t_local("users.refresh", "Refresh")}
+                        </Button>
+                    })}
+                    {access.can_create.then(|| view! {
+                        <Button on_click=open_invite_modal disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())>
+                            {t_local("users.invites.issueButton", "Invite user")}
+                        </Button>
+                    })}
+                </div>
             </div>
             <p class="mb-4 text-sm text-muted-foreground">
                 {t_local(
@@ -352,8 +371,14 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                                 {invites
                                     .into_iter()
                                     .map(|invite| {
-                                        let revoked = invite.revoked_at.is_some();
-                                        let revocable = invite_identity(&invite).filter(|_| access.can_manage && !revoked);
+                                        let revocable = invite_identity(&invite)
+                                            .filter(|_| access.can_manage && invite_is_revocable(&invite));
+                                        let (variant, label) = match invite.status {
+                                            UserInviteStatus::Issued => (BadgeVariant::Success, t_local("users.invites.issued", "Issued")),
+                                            UserInviteStatus::Used => (BadgeVariant::Default, t_local("users.invites.used", "Used")),
+                                            UserInviteStatus::Expired => (BadgeVariant::Default, t_local("users.invites.expired", "Expired")),
+                                            UserInviteStatus::Revoked => (BadgeVariant::Default, t_local("users.invites.revoked", "Revoked")),
+                                        };
                                         view! {
                                             <div class="flex flex-wrap items-center gap-3 rounded-lg border border-border px-4 py-3">
                                                 <span class="font-medium text-foreground">
@@ -362,17 +387,7 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                                                 <span class="text-xs font-mono uppercase bg-muted text-muted-foreground px-2 py-0.5 rounded">
                                                     {invite.role}
                                                 </span>
-                                                <Badge variant=if revoked {
-                                                    BadgeVariant::Default
-                                                } else {
-                                                    BadgeVariant::Success
-                                                }>
-                                                    {if revoked {
-                                                        t_local("users.invites.revoked", "Revoked")
-                                                    } else {
-                                                        t_local("users.invites.issued", "Issued")
-                                                    }}
-                                                </Badge>
+                                                <Badge variant=variant>{label}</Badge>
                                                 <span class="text-xs text-muted-foreground font-mono">
                                                     {format!(
                                                         "{} {}",

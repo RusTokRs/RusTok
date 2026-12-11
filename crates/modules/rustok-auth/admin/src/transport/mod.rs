@@ -1036,7 +1036,7 @@ pub const ISSUE_USER_INVITE_MUTATION: &str = r#"
 mutation IssueUserInvite($input: IssueUserInviteInput!) {
     issueUserInvite(input: $input) {
         token
-        invite { id email role issuedBy expiresAt revokedAt createdAt }
+        invite { id email role issuedBy expiresAt revokedAt createdAt status }
     }
 }
 "#;
@@ -1044,7 +1044,7 @@ mutation IssueUserInvite($input: IssueUserInviteInput!) {
 pub const REVOKE_USER_INVITE_MUTATION: &str = r#"
 mutation RevokeUserInvite($id: UUID!) {
     revokeUserInvite(id: $id) {
-        id email role issuedBy expiresAt revokedAt createdAt
+        id email role issuedBy expiresAt revokedAt createdAt status
     }
 }
 "#;
@@ -1052,7 +1052,7 @@ mutation RevokeUserInvite($id: UUID!) {
 pub const USER_INVITES_QUERY: &str = r#"
 query UserInvites($limit: Int) {
     userInvites(limit: $limit) {
-        id email role issuedBy expiresAt revokedAt createdAt
+        id email role issuedBy expiresAt revokedAt createdAt status
     }
 }
 "#;

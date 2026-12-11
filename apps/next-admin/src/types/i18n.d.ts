@@ -3176,6 +3176,8 @@ export type AppMessageKey =
   | 'users.invites.emailLabel'
   | 'users-invites-empty'
   | 'users.invites.empty'
+  | 'users-invites-expired'
+  | 'users.invites.expired'
   | 'users-invites-expires'
   | 'users.invites.expires'
   | 'users-invites-issueButton'
@@ -3222,6 +3224,8 @@ export type AppMessageKey =
   | 'users.invites.subtitle'
   | 'users-invites-title'
   | 'users.invites.title'
+  | 'users-invites-used'
+  | 'users.invites.used'
   | 'users-noName'
   | 'users.noName'
   | 'users-pagination-next'
@@ -6456,6 +6460,8 @@ export interface AppMessageArgs {
   'users.invites.emailLabel'?: Record<string, never>;
   'users-invites-empty'?: Record<string, never>;
   'users.invites.empty'?: Record<string, never>;
+  'users-invites-expired'?: Record<string, never>;
+  'users.invites.expired'?: Record<string, never>;
   'users-invites-expires'?: Record<string, never>;
   'users.invites.expires'?: Record<string, never>;
   'users-invites-issueButton'?: Record<string, never>;
@@ -6502,6 +6508,8 @@ export interface AppMessageArgs {
   'users.invites.subtitle'?: Record<string, never>;
   'users-invites-title'?: Record<string, never>;
   'users.invites.title'?: Record<string, never>;
+  'users-invites-used'?: Record<string, never>;
+  'users.invites.used'?: Record<string, never>;
   'users-noName'?: Record<string, never>;
   'users.noName'?: Record<string, never>;
   'users-pagination-next'?: Record<string, never>;
@@ -9737,6 +9745,8 @@ export interface AppMessages {
   'users.invites.emailLabel': Record<string, never>;
   'users-invites-empty': Record<string, never>;
   'users.invites.empty': Record<string, never>;
+  'users-invites-expired': Record<string, never>;
+  'users.invites.expired': Record<string, never>;
   'users-invites-expires': Record<string, never>;
   'users.invites.expires': Record<string, never>;
   'users-invites-issueButton': Record<string, never>;
@@ -9783,6 +9793,8 @@ export interface AppMessages {
   'users.invites.subtitle': Record<string, never>;
   'users-invites-title': Record<string, never>;
   'users.invites.title': Record<string, never>;
+  'users-invites-used': Record<string, never>;
+  'users.invites.used': Record<string, never>;
   'users-noName': Record<string, never>;
   'users.noName': Record<string, never>;
   'users-pagination-next': Record<string, never>;

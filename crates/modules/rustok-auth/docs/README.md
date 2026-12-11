@@ -256,6 +256,15 @@ destination binding and re-authorizes the role under the transaction. The
 legacy GraphQL `role` slug remains supported on its own; supplying both is
 invalid. Deploy the owner before the updated editor.
 
+The tenant invitation ledger returns a status on each row. It observes
+issuance and same-tenant consumption in a single read; no token digest,
+consumption receipt or consuming account ID is returned. Revoked and Used
+take precedence over expiration; an unused, unrevoked row expires at the
+first server observation at or after its signed expiry. Refresh reads a new
+snapshot. No additional credential admission or ledger writes are needed to
+read status. An Issued row does not establish present-day eligibility to
+accept. Deploy the status field on the server before upgrading the editors.
+
 Administrative invite revocation checks the request permission ceiling and
 re-reads the active revoker and current module-filtered static `users:manage`
 under actor -> invite -> module policy -> ordered actor-role fences. The

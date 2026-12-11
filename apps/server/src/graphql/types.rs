@@ -169,8 +169,29 @@ pub struct IssueUserInviteInput {
     pub role_target: Option<UserRoleTargetInput>,
 }
 
+#[derive(Enum, Debug, Clone, Copy, PartialEq, Eq)]
+#[graphql(name = "UserInviteStatus")]
+pub enum GqlUserInviteStatus {
+    Issued,
+    Used,
+    Expired,
+    Revoked,
+}
+
+impl From<rustok_auth::UserInviteStatus> for GqlUserInviteStatus {
+    fn from(status: rustok_auth::UserInviteStatus) -> Self {
+        match status {
+            rustok_auth::UserInviteStatus::Issued => Self::Issued,
+            rustok_auth::UserInviteStatus::Used => Self::Used,
+            rustok_auth::UserInviteStatus::Expired => Self::Expired,
+            rustok_auth::UserInviteStatus::Revoked => Self::Revoked,
+        }
+    }
+}
+
 #[derive(SimpleObject, Debug, Clone)]
 pub struct UserInvite {
+    pub status: GqlUserInviteStatus,
     pub id: Uuid,
     pub email: String,
     pub role: String,
@@ -183,6 +204,7 @@ pub struct UserInvite {
 impl From<rustok_auth::UserInviteRecord> for UserInvite {
     fn from(record: rustok_auth::UserInviteRecord) -> Self {
         Self {
+            status: record.status.into(),
             id: record.id,
             email: record.email,
             role: record.role,
