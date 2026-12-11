@@ -275,8 +275,9 @@ async fn run_semantic_poison_proof(
 
     let (identity, first_entry) = semantic_poison_descriptor(&first_delivery, 1)?;
     let delivery_id = identity.delivery_id();
+    let publication_id = identity.publication_id();
     if first_entry.event_id != delivery_id
-        || first_entry.broker_message_id() != Some(delivery_id)
+        || first_entry.broker_message_id() != Some(publication_id)
         || first_entry.payload != first_raw_payload
         || first_entry.error != SEMANTIC_ERROR_CODE
     {
@@ -303,11 +304,9 @@ async fn run_semantic_poison_proof(
         ))
         .into());
     }
-    ensure_receipt(
-        &require_receipt(&store, &identity).await?,
-        ConsumerPoisonReceiptState::Publishing,
-        1,
-    )?;
+    let publishing_receipt = require_receipt(&store, &identity).await?;
+    assert_eq!(publishing_receipt.publication_id, publication_id);
+    ensure_receipt(&publishing_receipt, ConsumerPoisonReceiptState::Publishing, 1)?;
 
     first_transport.move_to_dlq(first_entry).await?;
     let physical_dlq = receive_cursor_message(&mut dlq_cursor).await?;
@@ -372,7 +371,7 @@ async fn run_semantic_poison_proof(
         let (redelivered_identity, redelivered_entry) =
             semantic_poison_descriptor(&redelivered, 9)?;
         if redelivered_identity.delivery_id() != delivery_id
-            || redelivered_entry.broker_message_id() != Some(delivery_id)
+            || redelivered_entry.broker_message_id() != Some(publication_id)
         {
             return Err(invalid_data(
                 "semantic poison redelivery changed the durable connector or DLQ identity",
@@ -449,7 +448,7 @@ async fn run_semantic_poison_proof(
                 "root_event_id": conflict_root_id,
                 "typed_envelope_id": first_typed_envelope_id,
                 "connector_delivery_id": delivery_id,
-                "dlq_broker_message_id": delivery_id,
+                "dlq_broker_message_id": publication_id,
                 "first_offset": first_offset,
                 "redelivered_offset": redelivered.offset(),
                 "durable_conflict_row_preserved": true,
@@ -510,7 +509,7 @@ fn semantic_poison_descriptor(
         observed_attempts,
     )
     .with_connector_metadata(consumed.connector_metadata.clone())
-    .with_broker_message_id(delivery_id);
+    .with_broker_message_id(identity.publication_id());
     Ok((identity, entry))
 }
 

@@ -203,9 +203,11 @@ async fn run_raw_poison_proof(evidence: &PostgresIggyEvidence) -> TestResult<Sce
     ensure_decode_failure(&first_failure, &first_payload)?;
     let first_offset = first_failure.offset();
     let first_delivery_id = first_failure.delivery_id();
-    let first_dlq_entry = first_failure.to_dlq_entry(1);
+    let identity = poison_identity(&first_failure)?;
+    let publication_id = identity.publication_id();
+    let first_dlq_entry = first_failure.to_dlq_entry(1).with_broker_message_id(publication_id);
     if first_dlq_entry.event_id != first_delivery_id
-        || first_dlq_entry.broker_message_id() != Some(first_delivery_id)
+        || first_dlq_entry.broker_message_id() != Some(publication_id)
         || first_dlq_entry.payload != first_payload
     {
         return Err(invalid_data(
@@ -214,7 +216,6 @@ async fn run_raw_poison_proof(evidence: &PostgresIggyEvidence) -> TestResult<Sce
         .into());
     }
 
-    let identity = poison_identity(&first_failure)?;
     let store = ConsumerPoisonReceiptStore::new(evidence.db.clone());
     let first_publisher_id = Uuid::new_v4();
     let first_claim = store
@@ -233,6 +234,7 @@ async fn run_raw_poison_proof(evidence: &PostgresIggyEvidence) -> TestResult<Sce
         .into());
     }
     let publishing_receipt = require_receipt(&store, &identity).await?;
+    assert_eq!(publishing_receipt.publication_id, publication_id);
     ensure_receipt(
         &publishing_receipt,
         ConsumerPoisonReceiptState::Publishing,
@@ -352,7 +354,7 @@ async fn run_raw_poison_proof(evidence: &PostgresIggyEvidence) -> TestResult<Sce
                 "topic": FORUM_SEARCH_CONTRACT_TOPIC,
                 "stable_error_code": redelivered.stable_error_code(),
                 "delivery_id": first_delivery_id,
-                "dlq_broker_message_id": first_delivery_id,
+                "dlq_broker_message_id": publication_id,
                 "first_offset": first_offset,
                 "redelivered_offset": redelivered.offset(),
                 "exact_payload_length": first_payload.len(),

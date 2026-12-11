@@ -101,7 +101,8 @@ requireAll(
     "ContractDecodeFailureKind::SchemaValidation",
     "ConsumedContractDecodeFailure::new",
     "ConsumerPoisonIdentity::new",
-    ".with_broker_message_id(delivery_id)",
+    ".with_broker_message_id(identity.publication_id())",
+    "publishing_receipt.publication_id, publication_id",
     "ConsumerPoisonPublishClaim::Claimed",
     "ConsumerPoisonReceiptState::Publishing",
     "first_transport.move_to_dlq(first_entry).await?",
@@ -158,7 +159,7 @@ requireAll(
     "consumed.raw_payload().to_vec()",
     "self.source.to_dlq_entry(self.attempts)",
     "entry.error = self.stable_error_code.to_owned()",
-    "self.transport.move_to_dlq(poison.entry()).await",
+    "self.transport.move_to_dlq(poison.entry(&self.consumer_group)).await",
   ],
   "Events exact-byte semantic poison boundary",
 );
