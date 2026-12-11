@@ -342,7 +342,6 @@ struct OwnerRoleInfo {
     description: Option<String>,
     is_system: bool,
     permissions: Vec<String>,
-    #[serde(default)]
     inactive_permissions: Vec<String>,
 }
 

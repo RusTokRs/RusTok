@@ -21,19 +21,9 @@ impl RbacAdminBootstrap {
         let mut slugs = HashSet::new();
         for role in &self.roles {
             if !role
-                .id
-                .as_deref()
-                .and_then(|raw| {
-                    Uuid::parse_str(raw).ok().filter(|id| {
-                        !id.is_nil() && id.hyphenated().to_string().eq_ignore_ascii_case(raw)
-                    })
-                })
+                .validated_persisted_id()
                 .is_some_and(|id| ids.insert(id))
-                || role.slug.trim().is_empty()
                 || !slugs.insert(role.slug.as_str())
-                || role.grant_snapshot.trim().is_empty()
-                || role.metadata_snapshot.trim().is_empty()
-                || !valid_permission_sets(&role.permissions, &role.inactive_permissions)
             {
                 return Err("Invalid RBAC role catalog".into());
             }
@@ -255,13 +245,26 @@ pub struct RbacRoleInfo {
 }
 
 impl RbacRoleInfo {
+    /// Both catalog rows and write receipts must carry a complete role
+    /// snapshot. Snapshot tokens remain opaque to the client.
+    fn validated_persisted_id(&self) -> Option<Uuid> {
+        let raw = self.id.as_deref()?;
+        let id = Uuid::parse_str(raw).ok()?;
+        (!id.is_nil()
+            && id.hyphenated().to_string().eq_ignore_ascii_case(raw)
+            && !self.slug.trim().is_empty()
+            && !self.grant_snapshot.trim().is_empty()
+            && !self.metadata_snapshot.trim().is_empty()
+            && valid_permission_sets(&self.permissions, &self.inactive_permissions))
+        .then_some(id)
+    }
+
     /// Creation has no known UUID yet, but must return a persisted identity
     /// and both snapshots for the requested role before it enters the editor.
     pub(crate) fn confirm_creation(self, requested_slug: &str) -> Result<Self, String> {
         if self.slug == requested_slug.trim().to_lowercase()
-            && self.id.as_deref().is_some_and(|id| !id.trim().is_empty())
-            && !self.grant_snapshot.is_empty()
-            && !self.metadata_snapshot.is_empty()
+            && !self.is_system
+            && self.validated_persisted_id().is_some()
         {
             Ok(self)
         } else {
@@ -292,9 +295,8 @@ impl RbacRoleTarget {
 
     pub fn confirm_update(&self, role: RbacRoleInfo) -> Result<RbacRoleInfo, String> {
         if role
-            .id
-            .as_deref()
-            .is_some_and(|id| self.matches(id, &role.slug))
+            .validated_persisted_id()
+            .is_some_and(|id| self.matches(&id.to_string(), &role.slug))
         {
             Ok(role)
         } else {

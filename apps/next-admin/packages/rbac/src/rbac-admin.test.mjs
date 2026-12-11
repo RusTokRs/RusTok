@@ -156,6 +156,18 @@ test('GraphQL queries and mutations expose required RBAC schema types and operat
   );
 });
 
+const persistedRoleReceipt = (patch = {}) => ({
+  id: '11111111-1111-4111-8111-111111111111',
+  slug: 'editor',
+  displayName: 'Editor',
+  isSystem: false,
+  grantSnapshot: 'grant-snapshot',
+  metadataSnapshot: 'metadata-snapshot',
+  permissions: [],
+  inactivePermissions: [],
+  ...patch
+});
+
 test('createRole validates input bounds and rejects reserved system role slugs', async () => {
   let capturedVars = null;
   const api = createApiModule(async (query, vars) => {
@@ -163,14 +175,11 @@ test('createRole validates input bounds and rejects reserved system role slugs',
     return {
       createRole: {
         success: true,
-        role: {
-          id: '11111111-1111-4111-8111-111111111111',
-          grantSnapshot: 'created-grant-snapshot',
-          metadataSnapshot: 'created-metadata-snapshot',
+        role: persistedRoleReceipt({
           slug: vars.input.slug,
           displayName: vars.input.name,
           permissions: vars.input.permissions
-        }
+        })
       }
     };
   });
@@ -222,12 +231,7 @@ test('createRole validates input bounds and rejects reserved system role slugs',
 });
 
 test('createRole only accepts an owner receipt for a persisted role matching the requested slug', async () => {
-  const role = {
-    id: '11111111-1111-4111-8111-111111111111',
-    slug: 'editor',
-    grantSnapshot: 'grant-snapshot',
-    metadataSnapshot: 'metadata-snapshot'
-  };
+  const role = persistedRoleReceipt();
   for (const createRole of [
     null,
     { success: false, role },
@@ -236,7 +240,10 @@ test('createRole only accepts an owner receipt for a persisted role matching the
       { slug: 'another-role' },
       { id: '00000000-0000-0000-0000-000000000000' },
       { grantSnapshot: '' },
-      { metadataSnapshot: undefined }
+      { metadataSnapshot: undefined },
+      { permissions: ['users:read', 'users:read'] },
+      { inactivePermissions: undefined },
+      { isSystem: true }
     ].map(patch => ({ success: true, role: { ...role, ...patch } }))
   ]) {
     const api = createApiModule(async () => ({ createRole }));
@@ -331,7 +338,7 @@ test('updateRole validates slug and preserves super_admin permission immutabilit
     return {
       updateRole: {
         success: true,
-        role: { id: vars.input.roleId, slug: vars.input.slug, displayName: vars.input.name ?? '' }
+        role: persistedRoleReceipt({ id: vars.input.roleId, slug: vars.input.slug, displayName: vars.input.name ?? '' })
       }
     };
   });
@@ -375,7 +382,7 @@ test('updateRole rejects blank name and preserves explicit null description clea
     return {
       updateRole: {
         success: true,
-        role: { id: vars.input.roleId, slug: vars.input.slug, displayName: vars.input.name ?? '' }
+        role: persistedRoleReceipt({ id: vars.input.roleId, slug: vars.input.slug, displayName: vars.input.name ?? '' })
       }
     };
   });
@@ -414,7 +421,7 @@ test('updateRole rejects missing identity or a receipt for a different role', as
   let calls = 0;
   const api = createApiModule(async () => {
     calls += 1;
-    return { updateRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111' } } };
+    return { updateRole: { success: true, role: persistedRoleReceipt() } };
   });
   await assert.rejects(() => api.updateRole({ slug: 'editor', name: 'Updated' }), /Role ID must be/);
   assert.equal(calls, 0);
@@ -436,6 +443,23 @@ test('roles-page fails closed without hardcoded fallback permissions and permiss
   );
   assert.equal(assignDialogSource.includes("t('btn.cancel')"), false);
   assert.equal(assignDialogSource.includes("t('btn-cancel')"), true);
+});
+
+test('updateRole does not apply a matching identity without a complete owner receipt', async () => {
+  const role = persistedRoleReceipt();
+  const draft = { slug: role.slug, roleId: role.id, name: 'Updated', expectedMetadataSnapshot: 'opened' };
+  for (const patch of [
+    { grantSnapshot: ' ' },
+    { metadataSnapshot: undefined },
+    { inactivePermissions: ['users:manage'] },
+    { permissions: null },
+    { isSystem: undefined }
+  ]) {
+    const api = createApiModule(async () => ({
+      updateRole: { success: true, role: { ...role, ...patch } }
+    }));
+    await assert.rejects(() => api.updateRole(draft), /Role update was not confirmed/);
+  }
 });
 
 test('deleteRole binds the requested identity and protects super_admin', async () => {
@@ -654,7 +678,7 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
       roles: [], platformPermissions: [],
       rbacRoleAssignmentHistoryAllowed: false,
       rbacWriteCapabilities: { manageRoleDefinitions: true, assignUserRoles: true },
-      createRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111', grantSnapshot: 'grant-snapshot', metadataSnapshot: 'metadata-snapshot' } }, updateRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111' } },
+      createRole: { success: true, role: persistedRoleReceipt() }, updateRole: { success: true, role: persistedRoleReceipt() },
       deleteRole: { success: true, slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111' }, assignUserRole: {
         success: true, userId: '11111111-1111-4111-8111-111111111111', roleId: '11111111-1111-4111-8111-111111111111', role: 'editor'
       }

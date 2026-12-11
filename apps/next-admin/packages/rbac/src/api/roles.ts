@@ -51,8 +51,8 @@ export interface UpdateRoleInput {
 }
 
 export interface RoleMutationPayload {
-  success: boolean;
-  role?: RoleInfo | null;
+  success: true;
+  role: RoleInfo & { id: string };
 }
 
 export interface DeleteRolePayload {
@@ -186,28 +186,32 @@ function readPermissionKeys(value: unknown): Set<string> | null {
   return keys.size === value.length ? keys : null;
 }
 
+function isPersistedRole(value: unknown): value is RoleInfo & { id: string } {
+  if (
+    !isRecord(value) ||
+    !isRoleId(value.id) ||
+    !isNonBlank(value.slug) ||
+    !isNonBlank(value.grantSnapshot) ||
+    !isNonBlank(value.metadataSnapshot) ||
+    typeof value.displayName !== 'string' ||
+    (value.description != null && typeof value.description !== 'string') ||
+    typeof value.isSystem !== 'boolean'
+  ) {
+    return false;
+  }
+  const grants = readPermissionKeys(value.permissions);
+  const inactive = readPermissionKeys(value.inactivePermissions);
+  return !!grants && !!inactive && [...inactive].every((key) => grants.has(key));
+}
+
 function isRoleCatalog(value: unknown): value is RoleInfo[] {
   if (!Array.isArray(value)) return false;
   const ids = new Set<string>();
   const slugs = new Set<string>();
   return value.every((role: unknown) => {
-    if (
-      !isRecord(role) ||
-      !isRoleId(role.id) ||
-      !isNonBlank(role.slug) ||
-      !isNonBlank(role.grantSnapshot) ||
-      !isNonBlank(role.metadataSnapshot) ||
-      typeof role.displayName !== 'string' ||
-      (role.description != null && typeof role.description !== 'string') ||
-      typeof role.isSystem !== 'boolean'
-    ) {
-      return false;
-    }
+    if (!isPersistedRole(role)) return false;
     const id = role.id.toLowerCase();
     if (ids.has(id) || slugs.has(role.slug)) return false;
-    const grants = readPermissionKeys(role.permissions);
-    const inactive = readPermissionKeys(role.inactivePermissions);
-    if (!grants || !inactive || [...inactive].some((key) => !grants.has(key))) return false;
     ids.add(id);
     slugs.add(role.slug);
     return true;
@@ -264,14 +268,6 @@ export async function loadRbacOverview(opts: GqlOpts = {}): Promise<RbacOverview
       assignUserRoles: data.rbacWriteCapabilities.assignUserRoles
     }
   };
-}
-
-interface CreateRoleResponse {
-  createRole: RoleMutationPayload;
-}
-
-interface UpdateRoleResponse {
-  updateRole: RoleMutationPayload;
 }
 
 interface DeleteRoleResponse {
@@ -349,20 +345,20 @@ export async function createRole(
   };
   const data = await graphqlRequest<
     { input: CreateRoleInput },
-    CreateRoleResponse
+    unknown
   >(CREATE_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
-  const receipt = data.createRole;
+  const receipt = isRecord(data) ? data.createRole : undefined;
   if (
-    receipt?.success !== true ||
-    receipt.role?.slug !== cleanSlug ||
-    !isRoleId(receipt.role.id) ||
-    !receipt.role.grantSnapshot ||
-    !receipt.role.metadataSnapshot
+    !isRecord(receipt) ||
+    receipt.success !== true ||
+    !isPersistedRole(receipt.role) ||
+    receipt.role.slug !== cleanSlug ||
+    receipt.role.isSystem !== false
   ) {
     throw new Error('Role creation was not confirmed for the requested slug');
   }
-  return receipt;
+  return { success: true, role: receipt.role };
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -420,15 +416,20 @@ export async function updateRole(
   };
   const data = await graphqlRequest<
     { input: UpdateRoleInput },
-    UpdateRoleResponse
+    unknown
   >(UPDATE_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
-  const receipt = data.updateRole;
-  if (receipt?.success !== true || receipt.role?.slug !== cleanSlug ||
-      typeof receipt.role.id !== 'string' || receipt.role.id.toLowerCase() !== roleId) {
+  const receipt = isRecord(data) ? data.updateRole : undefined;
+  if (
+    !isRecord(receipt) ||
+    receipt.success !== true ||
+    !isPersistedRole(receipt.role) ||
+    receipt.role.slug !== cleanSlug ||
+    receipt.role.id.toLowerCase() !== roleId
+  ) {
     throw new Error('Role update was not confirmed for the requested identity');
   }
-  return receipt;
+  return { success: true, role: receipt.role };
 }
 
 export interface DeleteRoleConfirmation {

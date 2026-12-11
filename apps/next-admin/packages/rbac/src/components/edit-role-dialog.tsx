@@ -123,14 +123,9 @@ export function EditRoleDialog({
         );
 
         if (!mounted.current) return;
-        if (result.success && result.role) {
-          toast.success(t('toast-update-success'));
-          onUpdated?.(result.role);
-          onOpenChange(false);
-        } else {
-          onUnconfirmed();
-          toast.error(t('mutation-unconfirmed'));
-        }
+        toast.success(t('toast-update-success'));
+        onUpdated?.(result.role);
+        onOpenChange(false);
       } catch (err: unknown) {
         if (!mounted.current) return;
         onUnconfirmed();

@@ -125,15 +125,10 @@ export function CreateRoleDialog({
         );
 
         if (!mounted.current) return;
-        if (result.success && result.role) {
-          toast.success(t('toast-create-success'));
-          onCreated?.(result.role);
-          resetForm();
-          onOpenChange(false);
-        } else {
-          onUnconfirmed();
-          toast.error(t('mutation-unconfirmed'));
-        }
+        toast.success(t('toast-create-success'));
+        onCreated?.(result.role);
+        resetForm();
+        onOpenChange(false);
       } catch (err: unknown) {
         if (!mounted.current) return;
         onUnconfirmed();
