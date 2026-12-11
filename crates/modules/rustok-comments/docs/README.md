@@ -39,7 +39,7 @@
   PostgreSQL acceptance remain pending;
 - the in-process `CommentsThreadPort` source profile is retained as
   `source_verified_no_compile` by
-  `scripts/verify/verify-comments-port-boundary.mjs`; all seven operations, shared
+  `scripts/verify/verify-comments-port-boundary.mjs`; all eight inventoried operations, shared
   read/write policy, typed errors, richtext, and approved-only public reads are
   locked while the remote adapter and runtime evidence remain pending;
 - shared rich-text/body-format and locale fallback contract are aligned with `rustok-content`;
@@ -92,8 +92,7 @@ The CommentsThreadPort write contract is durable and principal-bound. Comments a
 - the normal create-path only allows `pending|approved`;
 - `spam|trash` are considered moderation statuses and require `comments:moderate`
   or `comments:manage`;
-- thread status changes are made through the service-level
-  `set_thread_status_for_target`, not by direct DB write from the transport layer.
+- Thread status commands use the owner writer fence and reviewed status revision. The durable port uses exact thread identity and the shared owner receipt; the standalone admin still requires cutover from the direct service call.
 
 ## Observability
 

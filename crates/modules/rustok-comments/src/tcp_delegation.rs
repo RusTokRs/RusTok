@@ -771,6 +771,7 @@ mod tests {
             .with_deadline(Duration::from_secs(2)),
             comment_id: Uuid::new_v4(),
             request: crate::SetCommentStatusRequest {
+                expected_revision: 1,
                 status: crate::CommentStatus::Approved,
                 fallback_locale: Some("en".into()),
             },

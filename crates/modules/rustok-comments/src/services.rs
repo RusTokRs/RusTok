@@ -1154,47 +1154,63 @@ impl CommentsService {
         record_entrypoint("set_thread_status");
         let started = Instant::now();
         let result = async {
-            if tenant_id.is_nil() {
-                return Err(CommentsError::Validation(
-                    "tenant_id cannot be nil".to_string(),
-                ));
-            }
-            if thread_id.is_nil() {
-                return Err(CommentsError::Validation(
-                    "thread_id cannot be nil".to_string(),
-                ));
-            }
-            self.enforce_moderation_scope(&security)?;
             let txn = self.db.begin().await?;
-            let fence = comment_thread::Entity::update_many()
-                .col_expr(
-                    comment_thread::Column::UpdatedAt,
-                    sea_orm::sea_query::Expr::col(comment_thread::Column::UpdatedAt),
-                )
-                .filter(comment_thread::Column::TenantId.eq(tenant_id))
-                .filter(comment_thread::Column::Id.eq(thread_id))
-                .exec(&txn)
-                .await?;
-            let missing = || CommentsError::CommentThreadNotFound {
-                target_type: "unknown".to_string(),
-                target_id: Uuid::nil(),
-            };
-            if fence.rows_affected != 1 {
-                return Err(missing());
-            }
-            let thread = comment_thread::Entity::find_by_id(thread_id)
-                .filter(comment_thread::Column::TenantId.eq(tenant_id))
-                .lock_exclusive()
-                .one(&txn)
-                .await?
-                .ok_or_else(missing)?;
-            let thread = Self::apply_locked_thread_status(&txn, thread, status, expected_revision).await?;
+            let thread = self.set_thread_status_in_tx(
+                &txn, tenant_id, security, thread_id, status, expected_revision,
+            ).await?;
             txn.commit().await?;
-            Ok(Self::map_thread_summary(thread))
+            Ok(thread)
         }
         .await;
         record_operation_result("comments.set_thread_status", started, &result);
         result
+    }
+
+    /// The caller owns the transaction and must fence the command receipt first.
+    pub(crate) async fn set_thread_status_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        thread_id: Uuid,
+        status: crate::dto::CommentThreadStatus,
+        expected_revision: i64,
+    ) -> CommentsResult<CommentThreadSummary> {
+        if tenant_id.is_nil() {
+            return Err(CommentsError::Validation(
+                "tenant_id cannot be nil".to_string(),
+            ));
+        }
+        if thread_id.is_nil() {
+            return Err(CommentsError::Validation(
+                "thread_id cannot be nil".to_string(),
+            ));
+        }
+        self.enforce_moderation_scope(&security)?;
+        let fence = comment_thread::Entity::update_many()
+            .col_expr(
+                comment_thread::Column::UpdatedAt,
+                sea_orm::sea_query::Expr::col(comment_thread::Column::UpdatedAt),
+            )
+            .filter(comment_thread::Column::TenantId.eq(tenant_id))
+            .filter(comment_thread::Column::Id.eq(thread_id))
+            .exec(txn)
+            .await?;
+        let missing = || CommentsError::CommentThreadNotFound {
+            target_type: "unknown".to_string(),
+            target_id: Uuid::nil(),
+        };
+        if fence.rows_affected != 1 {
+            return Err(missing());
+        }
+        let thread = comment_thread::Entity::find_by_id(thread_id)
+            .filter(comment_thread::Column::TenantId.eq(tenant_id))
+            .lock_exclusive()
+            .one(txn)
+            .await?
+            .ok_or_else(missing)?;
+        let thread = Self::apply_locked_thread_status(txn, thread, status, expected_revision).await?;
+        Ok(Self::map_thread_summary(thread))
     }
 
     /// Caller must hold the tenant-qualified thread writer fence in this transaction.

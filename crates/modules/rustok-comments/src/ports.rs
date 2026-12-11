@@ -4,7 +4,7 @@ use uuid::Uuid;
 
 use crate::dto::{
     CommentListItem, CommentRecord, CreateCommentInput, ListCommentsFilter,
-    SetCommentStatusRequest, UpdateCommentInput,
+    CommentThreadSummary, SetCommentStatusRequest, SetThreadStatusRequest, UpdateCommentInput,
 };
 
 /// A status command has a confirmed failed receipt for its exact actor and input.
@@ -88,6 +88,20 @@ pub trait CommentsThreadPort: Send + Sync {
         comment_id: Uuid,
         request: SetCommentStatusRequest,
     ) -> Result<CommentRecord, PortError>;
+
+    /// Durable open/close decision for a reviewed thread. Providers without this
+    /// capability reject it explicitly rather than bypassing receipt admission.
+    async fn set_thread_status(
+        &self,
+        _context: PortContext,
+        _thread_id: Uuid,
+        _request: SetThreadStatusRequest,
+    ) -> Result<CommentThreadSummary, PortError> {
+        Err(PortError::unavailable(
+            "comments.thread_status_unsupported",
+            "The Comments provider does not support durable thread status commands",
+        ))
+    }
 
     async fn delete_comment(&self, context: PortContext, comment_id: Uuid, expected_revision: Option<i64>)
     -> Result<(), PortError>;
@@ -687,6 +701,114 @@ mod in_process {
             }
         }
 
+        async fn set_thread_status(
+            &self,
+            context: PortContext,
+            thread_id: Uuid,
+            request: SetThreadStatusRequest,
+        ) -> Result<CommentThreadSummary, PortError> {
+            context.require_policy(PortCallPolicy::write())?;
+            if thread_id.is_nil() {
+                return Err(PortError::validation(
+                    "comments.invalid_thread_id",
+                    "thread_id cannot be nil",
+                ));
+            }
+            let tenant_id = parse_tenant_id(&context)?;
+            let security = SecurityContext::try_from_port_context(&context)?;
+            self.service.enforce_moderation_scope(&security)
+                .map_err(comments_error_to_port_error)?;
+            let idempotency_key = required_idempotency_key(&context)?;
+            let target_request = (thread_id, &request);
+            let receipt_request = bind_idempotency_actor(&context, &target_request);
+
+            let lease = match idempotency::admit(
+                &self.db,
+                OwnerOperationScope::Tenant(tenant_id),
+                "comments",
+                idempotency_key,
+                "set_thread_status",
+                &receipt_request,
+            )
+            .await?
+            {
+                Admission::Run(lease) => lease,
+                Admission::Replay(value) => {
+                    let record: CommentThreadSummary = serde_json::from_value(value).map_err(|error| {
+                        PortError::invariant_violation(
+                            "comments.operation_receipt_corrupt",
+                            error.to_string(),
+                        )
+                    })?;
+                    return Ok(record);
+                }
+                Admission::ReplayError(error) => return Err(confirmed_moderation_rejection(error)),
+            };
+
+            let txn = match self.db.begin().await {
+                Ok(txn) => txn,
+                Err(error) => {
+                    let port_error = PortError::unavailable(
+                        "comments.operation_begin_failed",
+                        error.to_string(),
+                    );
+                    persist_idempotency_failure(&self.db, lease, &port_error).await;
+                    return Err(port_error);
+                }
+            };
+            // Fence a reclaimed lease before any owner-row locks or writes.
+            if let Err(error) = idempotency::lock_current(&txn, lease).await {
+                rollback_unconfirmed(txn, lease, &error).await?;
+                return Err(error);
+            }
+            let result = self
+                .service
+                .set_thread_status_in_tx(
+                    &txn,
+                    tenant_id,
+                    security,
+                    thread_id,
+                    request.status,
+                    request.expected_revision,
+                )
+                .await
+                .map_err(comments_error_to_port_error);
+
+            match result {
+                Ok(record) => {
+                    if let Err(error) = idempotency::complete(&txn, lease, &record).await {
+                        rollback_unconfirmed(txn, lease, &error).await?;
+                        let retryable = PortError::unavailable(
+                            "comments.operation_completion_failed",
+                            "Comments receipt completion was not confirmed; retry the same command",
+                        );
+                        persist_idempotency_failure(&self.db, lease, &retryable).await;
+                        tracing::error!(
+                            operation_id = %lease.operation_id,
+                            %error,
+                            "Failed to complete durable Comments thread status receipt"
+                        );
+                        return Err(retryable);
+                    }
+                    let commit_result = txn.commit().await.map_err(|error| {
+                        PortError::unavailable(
+                            "comments.operation_commit_failed",
+                            error.to_string(),
+                        )
+                    });
+                    if let Err(commit_error) = commit_result {
+                        persist_idempotency_failure(&self.db, lease, &commit_error).await;
+                        return Err(commit_error);
+                    }
+                    Ok(record)
+                }
+                Err(error) => {
+                    rollback_unconfirmed(txn, lease, &error).await?;
+                    Err(finalize_moderation_failure(&self.db, lease, error).await)
+                }
+            }
+        }
+
         async fn recover_comment_command(
             &self,
             context: PortContext,
@@ -969,7 +1091,7 @@ mod in_process {
             ),
             CommentsError::StaleRevision { .. } => PortError::conflict(
                 "comments.stale_revision",
-                "Comment changed since it was reviewed",
+                "Moderation target changed since it was reviewed",
             ),
             CommentsError::Forbidden(message) => PortError::new(
                 PortErrorKind::Forbidden,
@@ -1094,6 +1216,83 @@ mod in_process {
                 }
                 _ => panic!("expected durable rejection"),
             }
+        }
+
+        #[tokio::test]
+        async fn thread_status_receipt_replays_original_result_after_opposite_decision() {
+            use rustok_outbox::SysEventsMigration;
+            use sea_orm::{ActiveModelTrait, Database, Set};
+            use sea_orm_migration::{MigrationTrait, SchemaManager};
+            use crate::{CommentThreadStatus, entities::comment_thread};
+
+            let db = Database::connect("sqlite::memory:").await.unwrap();
+            let manager = SchemaManager::new(&db);
+            SysEventsMigration.up(&manager).await.unwrap();
+            for migration in crate::migrations::migrations() {
+                migration.up(&manager).await.unwrap();
+            }
+            let tenant_id = Uuid::new_v4();
+            let thread_id = Uuid::new_v4();
+            let actor = Uuid::new_v4();
+            let now = chrono::Utc::now();
+            comment_thread::ActiveModel {
+                id: Set(thread_id),
+                tenant_id: Set(tenant_id),
+                target_type: Set("blog_post".into()),
+                target_id: Set(Uuid::new_v4()),
+                status: Set(CommentThreadStatus::Open),
+                status_revision: Set(1),
+                comment_count: Set(0),
+                last_commented_at: Set(None),
+                created_at: Set(now.into()),
+                updated_at: Set(now.into()),
+            }.insert(&db).await.unwrap();
+            let provider = InProcessCommentsThreadProvider {
+                service: CommentsService::new(db.clone()),
+                db: db.clone(),
+            };
+            let context = |actor: Uuid, key: &str| {
+                PortContext::new(tenant_id.to_string(), PortActor::user(actor.to_string()), "en", "thread-test")
+                    .with_claim("comments:moderate")
+                    .with_role("admin")
+                    .with_idempotency_key(key)
+                    .with_deadline(std::time::Duration::from_secs(10))
+            };
+            let close = SetThreadStatusRequest {
+                expected_revision: 1, status: CommentThreadStatus::Closed,
+            };
+            let closed = provider.set_thread_status(context(actor, "close"), thread_id, close.clone()).await.unwrap();
+            assert_eq!(closed.status_revision, 2);
+            assert_eq!(closed.status, CommentThreadStatus::Closed);
+            let opened = provider.set_thread_status(context(actor, "open"), thread_id, SetThreadStatusRequest {
+                expected_revision: 2, status: CommentThreadStatus::Open,
+            }).await.unwrap();
+            assert_eq!(opened.status_revision, 3);
+            let replay = provider.set_thread_status(context(actor, "close"), thread_id, close.clone()).await.unwrap();
+            assert_eq!(replay.status, closed.status);
+            assert_eq!(replay.status_revision, closed.status_revision);
+            assert_eq!(replay.updated_at, closed.updated_at);
+
+            let other_actor = provider.set_thread_status(context(Uuid::new_v4(), "close"), thread_id, close.clone()).await.unwrap_err();
+            assert_ne!(other_actor.code, MODERATION_STALE_REVISION);
+            assert_ne!(other_actor.code, MODERATION_REJECTED);
+            let changed_input = provider.set_thread_status(context(actor, "close"), thread_id, SetThreadStatusRequest {
+                expected_revision: 3, status: CommentThreadStatus::Closed,
+            }).await.unwrap_err();
+            assert_ne!(changed_input.code, MODERATION_STALE_REVISION);
+            assert_ne!(changed_input.code, MODERATION_REJECTED);
+
+            for _ in 0..2 {
+                let stale = provider.set_thread_status(context(actor, "stale-close"), thread_id, close.clone()).await.unwrap_err();
+                assert_eq!(stale.code, MODERATION_STALE_REVISION);
+                assert!(!stale.retryable);
+            }
+            let current = provider.set_thread_status(context(actor, "observe-open"), thread_id, SetThreadStatusRequest {
+                expected_revision: 3, status: CommentThreadStatus::Open,
+            }).await.unwrap();
+            assert_eq!(current.status_revision, 3);
+            assert_eq!(current.status, CommentThreadStatus::Open);
+            assert_eq!(current.updated_at, opened.updated_at);
         }
 
         #[test]

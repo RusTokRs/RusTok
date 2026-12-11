@@ -62,6 +62,7 @@ const operations = [
   'list_public_comments_for_target',
   'update_comment',
   'set_comment_status',
+  'set_thread_status',
   'delete_comment',
 ];
 sameSet(

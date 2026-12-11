@@ -254,7 +254,7 @@ if (fallbackEvidence) {
 }
 
 const providerOperations = providerRegistry?.ports?.find((entry) => entry.name === 'CommentsThreadPort')?.operations ?? [];
-if (!sameSet(providerOperations, expectedOperations)) failures.push(`${providerRegistryPath}: port operation drift`);
+if (!sameSet(providerOperations, [...expectedOperations, 'set_thread_status'])) failures.push(`${providerRegistryPath}: port operation drift`);
 const dependency = consumerRegistry?.provider_dependencies?.find((entry) => entry.module === 'comments');
 if (!dependency || dependency.port !== 'CommentsThreadPort') failures.push(`${consumerRegistryPath}: Comments dependency drift`);
 if (!sameSet(dependency?.operations ?? [], expectedOperations)) failures.push(`${consumerRegistryPath}: dependency operation drift`);

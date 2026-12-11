@@ -438,9 +438,7 @@ The thread row now stores a positive `status_revision`, advanced only on actual
 open/close transitions and checked under the writer fence before no-op admission.
 The native admin sends the reviewed thread revision. Regression source covers
 ABA, stale no-op, invalid revision and independent counter refresh.
-The remaining cutover must add exact actor-bound command identity, atomic owner
-receipt completion, selected-provider transport and retained UI retry, using
-the reviewed thread ID rather than a mutable target lookup. A delayed retry after an intervening opposite transition
+The owner port now admits exact actor-bound thread command identity and commits the status transition and receipt in one transaction. Remote/TCP supports the same request through signed user delegation. The regression source exercises original success replay after an opposite transition, stale failure replay, actor and payload mismatch. The remaining admin cutover must use the selected provider and retain the exact command before dispatch; the direct service path is not yet removed. A delayed retry after an intervening opposite transition
 must replay the old receipt rather than overwrite the newer decision. Tab closure
 may still lose the local recovery journal. Regression sources
 cover retained payload identity and stale detail admission. Build, tests and

@@ -81,13 +81,12 @@ preserved. Receipt replay bypasses fresh CAS;
 revision conflicts do not publish lifecycle events. The standalone Comments
 admin uses the selected durable owner port for comment status changes; legacy
 successful receipts may omit the revision, never fabricate one. Thread open/close
-is still a scope-checked service operation without a durable command receipt. Both selectors acquire a
+is still a scope-checked service operation whose admin cutover to the durable port is pending. The owner port now supports actor-bound thread receipts by exact thread ID, including signed user TCP calls. Both selectors acquire a
 tenant-qualified SQL writer fence and require the reviewed positive
 `status_revision` before admitting a transition or no-op. The revision starts
 at 1 and advances only on real open/close transitions; counter refreshes do not
 advance it. This protects against stale decisions on the same thread, including
-ABA, but does not supply durable replay. The durable cutover must use the exact
-reviewed thread ID. Stop old status writers before applying the forward migration;
+ABA. Exact terminal receipt replay bypasses fresh CAS and returns the original summary. The admin must retain the exact reviewed thread ID and command before dispatch. Stop old status writers before applying the forward migration;
 downgrade and mixed old/new status writers are unsupported. The four existing lifecycle events are
 invalidation signals only. Blog re-reads the authoritative approved,
 non-deleted count through `CommentsThreadPort` and uses its own per-post

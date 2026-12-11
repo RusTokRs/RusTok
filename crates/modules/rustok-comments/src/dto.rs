@@ -96,6 +96,13 @@ pub struct SetCommentStatusRequest {
     pub fallback_locale: Option<String>,
 }
 
+/// A reviewed open/close decision for one immutable thread identity.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SetThreadStatusRequest {
+    pub expected_revision: i64,
+    pub status: CommentThreadStatus,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ListThreadsFilter {
     pub page: u64,

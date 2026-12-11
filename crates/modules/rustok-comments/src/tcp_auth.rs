@@ -370,6 +370,7 @@ mod tests {
                 "corr-1",
             ),
             comment_id: Uuid::new_v4(),
+            expected_revision: Some(1),
         };
 
         let authority = resolver
@@ -405,12 +406,14 @@ mod tests {
                 "corr-write",
             ),
             comment_id: Uuid::new_v4(),
+            expected_revision: Some(1),
         };
 
         for operation in [
             CommentsTcpOperation::CreateComment,
             CommentsTcpOperation::UpdateComment,
             CommentsTcpOperation::SetCommentStatus,
+            CommentsTcpOperation::SetThreadStatus,
             CommentsTcpOperation::DeleteComment,
         ] {
             let error = resolver
@@ -445,6 +448,7 @@ mod tests {
                 "corr-1",
             ),
             comment_id: Uuid::new_v4(),
+            expected_revision: Some(1),
         };
 
         for credential in [None, Some(&wrong)] {

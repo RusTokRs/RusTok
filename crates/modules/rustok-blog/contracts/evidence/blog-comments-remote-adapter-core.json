@@ -53,6 +53,12 @@
       "response": "CommentsThreadResponse::Comment"
     },
     {
+      "name": "set_thread_status",
+      "policy": "write",
+      "request": "CommentsThreadRequest::SetThreadStatus",
+      "response": "CommentsThreadResponse::Thread"
+    },
+    {
       "name": "delete_comment",
       "policy": "write",
       "request": "CommentsThreadRequest::DeleteComment",

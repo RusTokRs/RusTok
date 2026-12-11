@@ -49,6 +49,7 @@
     "ListPublicCommentsForTarget",
     "UpdateComment",
     "SetCommentStatus",
+    "SetThreadStatus",
     "DeleteComment"
   ],
   "pending": [

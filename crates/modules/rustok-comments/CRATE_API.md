@@ -46,7 +46,7 @@ Deliberate public modules and exports:
 - Closed threads reject new comment creation.
 - Non-moderators cannot set status directly to `Spam` or `Trash`.
 
-- Comments owns a positive `comment_threads.status_revision` BIGINT. It starts at 1, advances only on open/close transitions and is checked under the thread writer fence before any transition or no-op. Counter refresh is independent. Native thread status commands send the reviewed revision; durable receipt and selected-provider cutover remain pending.
+- Comments owns a positive `comment_threads.status_revision` BIGINT. It starts at 1, advances only on open/close transitions and is checked under the thread writer fence before any transition or no-op. Counter refresh is independent. The owner port binds thread ID, status and reviewed revision to the actor-scoped receipt; exact replay returns the original summary. Native thread status commands send the reviewed revision, but selected-provider dispatch and UI retention remain pending.
 
 ### Events / Outbox Side Effects
 - Outbox events: comment created, comment updated, comment deleted, comment status changed. The published payloads remain unchanged and do not yet carry the owner revision. The [revision authority cutover](../../../DECISIONS/2026-12-04-comment-revision-authority.md) is in progress.

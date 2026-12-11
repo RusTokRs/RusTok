@@ -63,12 +63,14 @@ const expectedOperations = [
   "list_public_comments_for_target",
   "update_comment",
   "set_comment_status",
+  "set_thread_status",
   "delete_comment",
 ];
 const writeOperations = [
   "create_comment",
   "update_comment",
   "set_comment_status",
+  "set_thread_status",
   "delete_comment",
 ];
 const readOperations = [

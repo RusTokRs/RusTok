@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::dto::{
     CommentListItem, CommentRecord, CreateCommentInput, ListCommentsFilter,
-    SetCommentStatusRequest, UpdateCommentInput,
+    CommentThreadSummary, SetCommentStatusRequest, SetThreadStatusRequest, UpdateCommentInput,
 };
 use crate::ports::{CommentRecoveryCommand, CommentRecoveryOutcome, CommentsThreadPort};
 
@@ -53,6 +53,11 @@ pub enum CommentsThreadRequest {
         comment_id: Uuid,
         request: SetCommentStatusRequest,
     },
+    SetThreadStatus {
+        context: PortContext,
+        thread_id: Uuid,
+        request: SetThreadStatusRequest,
+    },
     DeleteComment {
         context: PortContext,
         comment_id: Uuid,
@@ -76,6 +81,7 @@ impl CommentsThreadRequest {
             | Self::ListPublicCommentsForTarget { context, .. }
             | Self::UpdateComment { context, .. }
             | Self::SetCommentStatus { context, .. }
+            | Self::SetThreadStatus { context, .. }
             | Self::DeleteComment { context, .. }
             | Self::RecoverCommentCommand { context, .. } => context,
         }
@@ -87,6 +93,7 @@ impl CommentsThreadRequest {
 #[serde(tag = "result", content = "payload", rename_all = "snake_case")]
 pub enum CommentsThreadResponse {
     Comment(Box<CommentRecord>),
+    Thread(Box<CommentThreadSummary>),
     CommentsPage {
         items: Vec<CommentListItem>,
         total: u64,
@@ -274,6 +281,21 @@ impl CommentsThreadPort for RemoteCommentsThreadPort {
         }).await? {
             CommentsThreadResponse::Recovered(outcome) => Ok(outcome),
             response => Err(response_mismatch("recover_comment_command", &response)),
+        }
+    }
+
+    async fn set_thread_status(
+        &self,
+        context: PortContext,
+        thread_id: Uuid,
+        request: SetThreadStatusRequest,
+    ) -> Result<CommentThreadSummary, PortError> {
+        context.require_policy(PortCallPolicy::write())?;
+        match self.transport.execute(CommentsThreadRequest::SetThreadStatus {
+            context, thread_id, request,
+        }).await? {
+            CommentsThreadResponse::Thread(thread) => Ok(*thread),
+            response => Err(response_mismatch("set_thread_status", &response)),
         }
     }
 

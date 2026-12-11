@@ -556,8 +556,7 @@ read detail provides it as a decimal string. The system-only create compensation
 retains its revision-independent semantics. The standalone
 Comments admin now uses the selected durable Comments port for comment moderation
 with the same required CAS. Thread open/close remains a separate Comments-owned
-operation without durable receipts; its owner writer fence and reviewed
-status revision admission are in place, and the remaining cutover is tracked in the
+operation with a durable owner-port receipt, reviewed revision admission and a writer fence. Its standalone admin still uses the direct service path; the remaining cutover is tracked in the
 [Comments implementation plan](../rustok-comments/docs/implementation-plan.md#standalone-admin-durable-moderation-2026-12-11). Blog now forwards
 the authenticated moderator and permission ceiling; signed TCP delegation covers
 user moderation, while the explicit system path retains the service bearer.
