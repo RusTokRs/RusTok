@@ -53,6 +53,9 @@ own admission. No date range or cursor is carried by the link.
   the same transport and admits results only in the original tenant/session.
   The form stays open for review, without allowing a repeat submission. If
   the catalog read fails, retry the read before starting a new role form.
+  Both transports reject non-persisted or duplicate role identities, missing
+  snapshots and incoherent permission sets before publishing a catalog. A
+  valid empty catalog is distinct from a failed read.
 - Read admission matches GraphQL (`settings:read` or `users:read`); an unavailable composed policy reader fails closed.
 
 - All role mutations require the tenant and session scope from the overview

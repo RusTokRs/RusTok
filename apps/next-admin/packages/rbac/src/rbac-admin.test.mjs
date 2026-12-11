@@ -260,10 +260,15 @@ test('RBAC overview accepts an authoritative empty catalog without a second read
   const api = createApiModule(async (query) => {
     assert.equal(query, api.RBAC_OVERVIEW_QUERY);
     calls += 1;
-    return { roles: [], platformPermissions: [] };
+    return {
+      roles: [], platformPermissions: [],
+      rbacRoleAssignmentHistoryAllowed: false,
+      rbacWriteCapabilities: { manageRoleDefinitions: false, assignUserRoles: false }
+    };
   });
   assert.deepEqual(await api.loadRbacOverview(), {
     roles: [], platformPermissions: [],
+    rbacRoleAssignmentHistoryAllowed: false,
     rbacWriteCapabilities: { manageRoleDefinitions: false, assignUserRoles: false }
   });
   assert.equal(calls, 1);
@@ -275,11 +280,48 @@ test('RBAC overview does not infer assignment from role-definition management', 
   const api = createApiModule(async () => ({
     roles: [],
     platformPermissions: [],
-    rbacWriteCapabilities: { manageRoleDefinitions: true, assignUserRoles: 'true' }
+    rbacRoleAssignmentHistoryAllowed: false,
+    rbacWriteCapabilities: { manageRoleDefinitions: true, assignUserRoles: false }
   }));
   assert.deepEqual((await api.loadRbacOverview()).rbacWriteCapabilities, {
     manageRoleDefinitions: true, assignUserRoles: false
   });
+});
+
+test('RBAC overview rejects malformed role rows, permissions and write flags', async () => {
+  const role = {
+    id: '11111111-1111-4111-8111-111111111111',
+    slug: 'support',
+    displayName: 'Support',
+    isSystem: false,
+    grantSnapshot: 'grants',
+    metadataSnapshot: 'metadata',
+    permissions: ['users:read'],
+    inactivePermissions: []
+  };
+  const receipt = {
+    roles: [role],
+    platformPermissions: [{id: 'users:read', resource: 'users', action: 'read', moduleStatus: 'core'}],
+    rbacRoleAssignmentHistoryAllowed: false,
+    rbacWriteCapabilities: {manageRoleDefinitions: true, assignUserRoles: false}
+  };
+  const overview = (payload) => createApiModule(async () => payload).loadRbacOverview();
+  assert.deepEqual(await overview(receipt), receipt);
+  for (const override of [
+    {roles: [null]},
+    {roles: [{...role, id: '00000000-0000-0000-0000-000000000000'}]},
+    {roles: [{...role, grantSnapshot: ' '}]},
+    {roles: [{...role, inactivePermissions: undefined}]},
+    {roles: [{...role, inactivePermissions: ['settings:manage']}]},
+    {roles: [role, {...role, slug: 'moderator'}]},
+    {roles: [role, {...role, id: '22222222-2222-4222-8222-222222222222'}]},
+    {platformPermissions: [...receipt.platformPermissions, ...receipt.platformPermissions]},
+    {platformPermissions: [{...receipt.platformPermissions[0], moduleStatus: 'unknown'}]},
+    {rbacRoleAssignmentHistoryAllowed: undefined},
+    {rbacWriteCapabilities: {manageRoleDefinitions: true, assignUserRoles: 'true'}}
+  ]) {
+    await assert.rejects(() => overview({...receipt, ...override}), /Invalid RBAC overview/);
+  }
 });
 
 test('updateRole validates slug and preserves super_admin permission immutability', async () => {
@@ -600,7 +642,7 @@ test('RBAC navigation and direct route consume the owner read capability, not a 
   assert.doesNotMatch(route, /rustokToken|user\?\.role/);
   assert.match(provider, /rbacReadAllowed/);
   assert.match(page, /access.status !== 'allowed'/);
-  assert.match(page, /key=\{access.scope.key\}/);
+  assert.match(page, /key=\{JSON.stringify\(\[access.scope.key, initialHistoryUser\]\)\}/);
 });
 
 
@@ -610,6 +652,8 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
     calls.push(args);
     return {
       roles: [], platformPermissions: [],
+      rbacRoleAssignmentHistoryAllowed: false,
+      rbacWriteCapabilities: { manageRoleDefinitions: true, assignUserRoles: true },
       createRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111', grantSnapshot: 'grant-snapshot', metadataSnapshot: 'metadata-snapshot' } }, updateRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111' } },
       deleteRole: { success: true, slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111' }, assignUserRole: {
         success: true, userId: '11111111-1111-4111-8111-111111111111', roleId: '11111111-1111-4111-8111-111111111111', role: 'editor'

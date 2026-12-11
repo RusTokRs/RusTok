@@ -15,6 +15,46 @@ pub struct RbacAdminBootstrap {
 }
 
 impl RbacAdminBootstrap {
+    pub(crate) fn validate_catalog(self) -> Result<Self, String> {
+        use std::collections::HashSet;
+        let mut ids = HashSet::new();
+        let mut slugs = HashSet::new();
+        for role in &self.roles {
+            if !role
+                .id
+                .as_deref()
+                .and_then(|raw| {
+                    Uuid::parse_str(raw).ok().filter(|id| {
+                        !id.is_nil() && id.hyphenated().to_string().eq_ignore_ascii_case(raw)
+                    })
+                })
+                .is_some_and(|id| ids.insert(id))
+                || role.slug.trim().is_empty()
+                || !slugs.insert(role.slug.as_str())
+                || role.grant_snapshot.trim().is_empty()
+                || role.metadata_snapshot.trim().is_empty()
+                || !valid_permission_sets(&role.permissions, &role.inactive_permissions)
+            {
+                return Err("Invalid RBAC role catalog".into());
+            }
+        }
+        let mut modules = HashSet::new();
+        let mut permission_keys = HashSet::new();
+        for group in &self.module_permissions {
+            if group.module_slug.trim().is_empty()
+                || !modules.insert(group.module_slug.as_str())
+                || !valid_permission_sets(&group.permissions, &group.inactive_permissions)
+                || !group
+                    .permissions
+                    .iter()
+                    .all(|key| permission_keys.insert(key))
+            {
+                return Err("Invalid RBAC permission catalog".into());
+            }
+        }
+        Ok(self)
+    }
+
     pub(crate) fn matches_catalog_scope(
         &self,
         scope: &RbacMutationScope,
@@ -26,9 +66,19 @@ impl RbacAdminBootstrap {
     }
 }
 
+fn valid_permission_sets(permissions: &[String], inactive: &[String]) -> bool {
+    use std::collections::HashSet;
+    let grants: HashSet<_> = permissions.iter().collect();
+    let dormant: HashSet<_> = inactive.iter().collect();
+    grants.len() == permissions.len()
+        && dormant.len() == inactive.len()
+        && grants.iter().all(|key| !key.trim().is_empty())
+        && dormant.is_subset(&grants)
+}
+
 #[cfg(test)]
 #[test]
-fn role_catalog_recovery_requires_the_original_tenant_session_and_transport() {
+fn role_catalog_recovery_checks_snapshot_integrity_and_original_scope() {
     let tenant = Uuid::new_v4();
     let session = Uuid::new_v4();
     let native = RbacMutationScope::Native {
@@ -46,6 +96,46 @@ fn role_catalog_recovery_requires_the_original_tenant_session_and_transport() {
         mutation_scope: Some(native.clone()),
         role_assignment_history_allowed: false,
     };
+    assert!(data.clone().validate_catalog().is_ok());
+    let sample = RbacRoleInfo {
+        id: Some(Uuid::new_v4().to_string()),
+        slug: "support".into(),
+        display_name: "Support".into(),
+        description: None,
+        is_system: false,
+        grant_snapshot: "grants".into(),
+        metadata_snapshot: "metadata".into(),
+        permissions: vec!["users:read".into()],
+        inactive_permissions: vec![],
+    };
+    let mut catalog = data.clone();
+    catalog.roles.push(sample.clone());
+    assert!(catalog.clone().validate_catalog().is_ok());
+    catalog.roles.push(sample.clone());
+    assert!(catalog.clone().validate_catalog().is_err());
+    catalog.roles.pop().unwrap();
+    catalog.roles[0]
+        .inactive_permissions
+        .push("settings:read".into());
+    assert!(catalog.clone().validate_catalog().is_err());
+    catalog.roles[0] = sample;
+    catalog.roles[0].metadata_snapshot = " ".into();
+    assert!(catalog.validate_catalog().is_err());
+
+    let group = RbacModulePermissionGroup {
+        module_slug: "users".into(),
+        permissions: vec!["users:read".into()],
+        inactive_permissions: vec![],
+    };
+    let mut catalog = data.clone();
+    catalog.module_permissions.push(group.clone());
+    assert!(catalog.clone().validate_catalog().is_ok());
+    catalog.module_permissions.push(RbacModulePermissionGroup {
+        module_slug: "other".into(),
+        ..group
+    });
+    assert!(catalog.validate_catalog().is_err());
+
     assert!(data.matches_catalog_scope(&native, "original"));
     assert!(!data.matches_catalog_scope(&native, "other"));
     for other in [
@@ -146,7 +236,6 @@ pub struct RbacRoleAssignment {
 pub struct RbacModulePermissionGroup {
     pub module_slug: String,
     pub permissions: Vec<String>,
-    #[serde(default)]
     pub inactive_permissions: Vec<String>,
 }
 
@@ -160,10 +249,8 @@ pub struct RbacRoleInfo {
     pub display_name: String,
     #[serde(default)]
     pub description: Option<String>,
-    #[serde(default)]
     pub is_system: bool,
     pub permissions: Vec<String>,
-    #[serde(default)]
     pub inactive_permissions: Vec<String>,
 }
 

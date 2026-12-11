@@ -29,7 +29,6 @@ struct GraphqlRoleInfo {
     description: Option<String>,
     is_system: bool,
     permissions: Vec<String>,
-    #[serde(default)]
     inactive_permissions: Vec<String>,
 }
 
@@ -157,6 +156,9 @@ pub async fn fetch_bootstrap(
 
     let mut groups = BTreeMap::<String, RbacModulePermissionGroup>::new();
     for item in response.platform_permissions {
+        if !matches!(item.module_status.as_str(), "core" | "enabled" | "disabled") {
+            return Err("Invalid RBAC permission catalog".into());
+        }
         let module_slug = item.module_slug.unwrap_or(item.resource);
         let group =
             groups
@@ -173,9 +175,7 @@ pub async fn fetch_bootstrap(
     }
     for group in groups.values_mut() {
         group.permissions.sort();
-        group.permissions.dedup();
         group.inactive_permissions.sort();
-        group.inactive_permissions.dedup();
     }
 
     let mut granted_permissions = user.permissions;
@@ -184,7 +184,7 @@ pub async fn fetch_bootstrap(
     let mut roles: Vec<RbacRoleInfo> = response.roles.into_iter().map(RbacRoleInfo::from).collect();
     roles.sort_by(|left, right| left.slug.cmp(&right.slug));
 
-    Ok(RbacAdminBootstrap {
+    RbacAdminBootstrap {
         write_capabilities: response.rbac_write_capabilities,
         role_assignment_history_allowed: response.rbac_role_assignment_history_allowed,
         mutation_scope,
@@ -194,7 +194,8 @@ pub async fn fetch_bootstrap(
         granted_permissions,
         module_permissions: groups.into_values().collect(),
         roles,
-    })
+    }
+    .validate_catalog()
 }
 
 async fn execute_scoped_graphql_request<V, T>(

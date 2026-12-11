@@ -59,6 +59,9 @@ If a create, edit or delete has no matching receipt, the role catalog is
 reread in the same session and tenant without resubmitting. The open form
 keeps its draft for review but cannot write again; a new form uses the fresh
 catalog. If the read fails, retry the read before opening another role form.
+An empty, valid catalog is accepted. Malformed role identities or snapshots,
+duplicate rows, incoherent inactive grants, and incomplete capability flags
+are read failures and do not unlock a form.
 
 ## Filtering
 

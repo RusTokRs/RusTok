@@ -86,6 +86,13 @@ fn selected_transport_path() -> UiTransportPath {
     }
 }
 
+async fn fetch_bootstrap_native_checked() -> Result<RbacAdminBootstrap, String> {
+    fetch_bootstrap_native()
+        .await
+        .map_err(|error| error.to_string())?
+        .validate_catalog()
+}
+
 /// Read-only bootstrap is safe to retry through the other transport.
 pub async fn fetch_bootstrap(
     token: Option<String>,
@@ -98,7 +105,7 @@ pub async fn fetch_bootstrap(
         selected_transport_path(),
         UiTransportRetrySafety::SafeToRetry,
         true,
-        fetch_bootstrap_native,
+        fetch_bootstrap_native_checked,
         || graphql_adapter::fetch_bootstrap(token, tenant_slug, locale, user),
     )
     .await
@@ -116,7 +123,7 @@ pub async fn refresh_role_catalog(
         selected_transport_path(),
         UiTransportRetrySafety::SafeToRetry,
         false,
-        fetch_bootstrap_native,
+        fetch_bootstrap_native_checked,
         || graphql_adapter::fetch_bootstrap(token, tenant_slug, locale, user),
     )
     .await
