@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use sea_orm::sea_query::Expr;
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    DbBackend, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    Statement, TransactionTrait,
+    DbBackend, DbErr, EntityTrait, Iterable, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
+    Select, Set, Statement, TransactionTrait,
 };
 use sha2::{Digest, Sha256};
 use tracing::instrument;
@@ -107,9 +108,9 @@ impl TenantService {
                 txn.rollback().await?;
                 if tenant::Entity::find()
                     .filter(tenant::Column::Slug.eq(&slug))
-                    .one(&self.db)
+                    .count(&self.db)
                     .await?
-                    .is_some()
+                    > 0
                 {
                     return Err(TenantError::SlugAlreadyExists(slug));
                 }
@@ -177,12 +178,10 @@ impl TenantService {
             .flatten();
         tracing::debug!(slug = %slug, "ensuring tenant");
 
-        if let Some(existing) = tenant::Entity::find()
-            .filter(tenant::Column::Slug.eq(&slug))
-            .one(&self.db)
-            .await?
-        {
-            return reuse_provisioned_tenant(to_tenant_response(existing), domain.as_deref());
+        match self.get_tenant_by_slug(&slug).await {
+            Ok(existing) => return reuse_provisioned_tenant(existing, domain.as_deref()),
+            Err(TenantError::NotFound) => {}
+            Err(error) => return Err(error),
         }
 
         let name = input.name.trim().to_string();
@@ -222,11 +221,34 @@ impl TenantService {
             ));
         }
         tracing::debug!(tenant_id = %tenant_id, "getting tenant by id");
-        let model = tenant::Entity::find_by_id(tenant_id)
-            .one(db)
-            .await?
-            .ok_or(TenantError::NotFound)?;
-        Ok(to_tenant_response(model))
+        let backend = db.get_database_backend();
+        let query = tenant_metadata_query(backend);
+        let model = if backend == DbBackend::Sqlite {
+            // Use the existing case-insensitive identity index without
+            // normalizing the persisted key or changing any FK comparison.
+            let mut models = query
+                .filter(Expr::cust_with_values(
+                    "id COLLATE NOCASE IN (?, ?, ?)",
+                    [
+                        sea_orm::Value::from(tenant_id),
+                        tenant_id.hyphenated().to_string().into(),
+                        tenant_id.simple().to_string().into(),
+                    ],
+                ))
+                .limit(2)
+                .all(db)
+                .await?;
+            if models.len() > 1 {
+                return Err(DbErr::Type("ambiguous persisted tenant UUID".into()).into());
+            }
+            models.pop()
+        } else {
+            query
+                .filter(tenant::Column::Id.eq(tenant_id))
+                .one(db)
+                .await?
+        };
+        model.map(to_tenant_response).ok_or(TenantError::NotFound)
     }
 
     #[instrument(skip(self), fields(slug = %slug))]
@@ -246,7 +268,7 @@ impl TenantService {
             return Err(TenantError::NotFound);
         }
         tracing::debug!(slug = %slug, "getting tenant by slug");
-        let model = tenant::Entity::find()
+        let model = tenant_metadata_query(db.get_database_backend())
             .filter(tenant::Column::Slug.eq(slug))
             .one(db)
             .await?
@@ -265,7 +287,7 @@ impl TenantService {
     ) -> TenantResult<TenantResponse> {
         let domain = optional_domain(domain)?.ok_or(TenantError::NotFound)?;
         tracing::debug!(domain = %domain, "getting tenant by domain");
-        let model = tenant::Entity::find()
+        let model = tenant_metadata_query(db.get_database_backend())
             .filter(tenant::Column::Domain.eq(domain))
             .one(db)
             .await?
@@ -276,7 +298,7 @@ impl TenantService {
     #[instrument(skip(self))]
     pub async fn first_active_tenant(&self) -> TenantResult<TenantResponse> {
         tracing::debug!("fetching first active tenant");
-        tenant::Entity::find()
+        tenant_metadata_query(self.db.get_database_backend())
             .filter(tenant::Column::IsActive.eq(true))
             .order_by_asc(tenant::Column::CreatedAt)
             .order_by_asc(tenant::Column::Id)
@@ -405,7 +427,7 @@ impl TenantService {
         // iterating pages can skip a tenant entirely. `id` is the unique
         // tie-breaker for identical timestamps, matching the ordering other
         // paginated list endpoints in this workspace use.
-        let paginator = tenant::Entity::find()
+        let paginator = tenant_metadata_query(self.db.get_database_backend())
             .order_by_asc(tenant::Column::CreatedAt)
             .order_by_asc(tenant::Column::Id)
             .paginate(&self.db, per_page);
@@ -786,6 +808,26 @@ impl TenantService {
     }
 }
 
+/// Tenant metadata reads expose a typed UUID independently of how SQLite
+/// stores it. Do not use this query to construct an ActiveModel for writes:
+/// the original storage class is part of the database foreign key.
+fn tenant_metadata_query(backend: DbBackend) -> Select<tenant::Entity> {
+    let query = tenant::Entity::find();
+    if backend != DbBackend::Sqlite {
+        return query;
+    }
+    let normalized_uuid = crate::sqlite_active_tenant_cursor::UUID_KEY;
+    query
+        .select_only()
+        .columns(tenant::Column::iter().filter(|column| !matches!(column, tenant::Column::Id)))
+        .column_as(
+            Expr::cust(format!(
+                "CASE WHEN typeof(id) = 'blob' THEN id ELSE unhex({normalized_uuid}) END"
+            )),
+            "id",
+        )
+}
+
 /// Serialize Tenant owner writes on the canonical parent before reading state.
 async fn lock_tenant_for_owner_write(
     txn: &DatabaseTransaction,
@@ -864,7 +906,7 @@ where
     if let Some(tenant_id) = ignore_tenant_id {
         query = query.filter(tenant::Column::Id.ne(tenant_id));
     }
-    if query.one(db).await?.is_some() {
+    if query.count(db).await? > 0 {
         return Err(TenantError::DomainAlreadyExists(domain.to_string()));
     }
     Ok(())

@@ -297,6 +297,124 @@ async fn active_tenant_id_cursor_survives_deletion_and_activation_changes() {
 }
 
 #[tokio::test]
+async fn sqlite_tenant_metadata_reads_legacy_text_ids_without_rewriting_keys() {
+    use uuid::Uuid;
+
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    db.execute_unprepared(
+        "INSERT INTO tenants (id, name, slug, domain, default_locale) VALUES
+         ('00000000-0000-0000-0000-00000000000A', 'Legacy', 'legacy', 'legacy.example', 'en'),
+         ('0000000000000000000000000000000B', 'Compact', 'compact', NULL, 'en')",
+    )
+    .await
+    .unwrap();
+    let legacy_id = Uuid::from_u128(10);
+    let compact_id = Uuid::from_u128(11);
+    for selector in [
+        TenantReadSelector::Id(legacy_id),
+        TenantReadSelector::Slug(" LEGACY ".into()),
+        TenantReadSelector::Domain("LEGACY.EXAMPLE.".into()),
+    ] {
+        let tenant = service
+            .read_tenant(
+                PortContext::new(
+                    legacy_id.to_string(),
+                    PortActor::system(),
+                    "en",
+                    "legacy-read",
+                )
+                .with_deadline(Duration::from_secs(5)),
+                TenantReadRequest {
+                    selector,
+                    include_inactive: false,
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(tenant.id, legacy_id);
+    }
+    assert_eq!(service.get_tenant(compact_id).await.unwrap().id, compact_id);
+    assert_eq!(service.first_active_tenant().await.unwrap().id, legacy_id);
+
+    let (tenants, total) = service.list_tenants(1, 10).await.unwrap();
+    assert_eq!(total, 2);
+    assert!(tenants.iter().any(|tenant| tenant.id == legacy_id));
+    assert!(tenants.iter().any(|tenant| tenant.id == compact_id));
+
+    let (resolved, created) = service
+        .ensure_tenant(CreateTenantInput {
+            name: "Do not rename".into(),
+            slug: "legacy".into(),
+            domain: Some("legacy.example".into()),
+        })
+        .await
+        .unwrap();
+    assert!(!created);
+    assert_eq!(resolved.id, legacy_id);
+    assert_eq!(resolved.name, "Legacy");
+
+    let duplicate_slug = service
+        .create_tenant(CreateTenantInput {
+            name: "Duplicate".into(),
+            slug: "legacy".into(),
+            domain: None,
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(duplicate_slug, TenantError::SlugAlreadyExists(_)));
+    let duplicate_domain = service
+        .create_tenant(CreateTenantInput {
+            name: "Duplicate".into(),
+            slug: "new-tenant".into(),
+            domain: Some("legacy.example".into()),
+        })
+        .await
+        .unwrap_err();
+    assert!(matches!(
+        duplicate_domain,
+        TenantError::DomainAlreadyExists(_)
+    ));
+
+    let raw = db
+        .query_one_raw(Statement::from_string(
+            DatabaseBackend::Sqlite,
+            "SELECT id, typeof(id) AS storage_class FROM tenants WHERE slug = 'legacy'",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(raw.try_get::<String>("", "storage_class").unwrap(), "text");
+    assert_eq!(
+        raw.try_get::<String>("", "id").unwrap(),
+        "00000000-0000-0000-0000-00000000000A"
+    );
+}
+
+#[tokio::test]
+async fn sqlite_tenant_id_metadata_read_rejects_duplicate_legacy_storage_forms() {
+    let db = setup_db().await;
+    db.execute_unprepared(
+        "INSERT INTO tenants (id, name, slug, default_locale) VALUES
+         ('00000000-0000-0000-0000-00000000000A', 'Text', 'text-id', 'en'),
+         (x'0000000000000000000000000000000a', 'Blob', 'blob-id', 'en')",
+    )
+    .await
+    .unwrap();
+    let service = outbox_service(db);
+    let error = service
+        .get_tenant(uuid::Uuid::from_u128(10))
+        .await
+        .unwrap_err();
+    assert!(matches!(error, TenantError::Database(_)));
+    assert!(
+        error
+            .to_string()
+            .contains("ambiguous persisted tenant UUID")
+    );
+}
+
+#[tokio::test]
 async fn sqlite_active_tenant_cursor_orders_text_and_blob_uuid_keys_together() {
     use rustok_core::MigrationSource;
     use rustok_tenant::TenantModule;

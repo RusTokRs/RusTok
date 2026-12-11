@@ -88,7 +88,7 @@ for (const marker of [
   'match self.create_tenant(CreateTenantInput {',
   'self.get_tenant_by_slug(&slug).await',
   'Ok(existing) => reuse_provisioned_tenant(existing, domain.as_deref())',
-  'return reuse_provisioned_tenant(to_tenant_response(existing), domain.as_deref());',
+  'Ok(existing) => return reuse_provisioned_tenant(existing, domain.as_deref()),',
   'TenantError::ProvisioningDomainMismatch(existing.slug)',
   'Err(error @ TenantError::SlugAlreadyExists(_))',
   'Err(TenantError::NotFound) => Err(error)',
