@@ -29,7 +29,9 @@ Current compiler aliases covered by `PostgresQueryEntityAdmission` are:
 
 The admission changes no user binds, selected columns, plan fingerprint, or cursor contract. Unknown
 compiler alias families and missing canonical `is_deleted = FALSE` anchors fail closed.
-Each admission layer stages the page and optional exact-count SQL together.
+Index stages owner admission and link availability together for page and exact-count SQL.
+It locates insertion points in compiler SQL before adding either predicate,
+so an owner subquery can use a local alias without being rewritten again.
 If either statement has an unexpected alias or anchor, the layer leaves both
 statements unchanged. Successful rewrites do not change bind values.
 The PostgreSQL query port applies the combined owner rules to linked entities
@@ -60,7 +62,7 @@ predicate is added, so scalar-only Product queries do not become dependent on un
 SalesChannel materialization.
 
 When one or more Product links are referenced, the query port injects the same root predicate into page
-SQL and exact-count SQL before entity admission:
+SQL and exact-count SQL as part of the same rewrite as entity admission:
 
 - inspect only `index_links` rows whose source identity **and source_version** match the current
   materialized Product row;

@@ -91,7 +91,7 @@ requireMarkers('crates/modules/rustok-channel/src/migrations/m20260807_000012_ad
 requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/query_admission.rs', [
   '.referenced_paths()',
   'NestedPathUnsupported',
-  'compiled.rewrite_sql_atomically(|sql| apply_root_predicate(sql, &predicate))',
+  'compiled.rewrite_sql_atomically(|sql| apply_root_predicate(sql, &predicate, owner))',
   'failed_link_admission_preserves_compiled_sql',
   '{link}.source_version = {root}.source_version',
   'owner_dispatch_for_alias(&owner_rules, AVAILABILITY_TARGET_ALIAS)',

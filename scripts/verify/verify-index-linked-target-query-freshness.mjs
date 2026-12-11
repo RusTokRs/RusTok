@@ -32,8 +32,8 @@ const entityAdmission = requireMarkers(entityAdmissionPath, [
   '.strip_prefix("mx_t")',
   '.strip_prefix("mo_t")',
   'is_deleted = FALSE',
-  'sql.replace(&anchor, &replacement)',
-  'compiled.rewrite_sql_atomically(|sql| apply_to_sql(sql, self))',
+  'sql.match_indices(&anchor)',
+  'compiled.rewrite_sql_atomically(|sql| apply_to_sql(sql, self, None))',
   'failed_owner_admission_preserves_compiled_sql',
 ]);
 forbidMarkers(entityAdmissionPath, entityAdmission, [
@@ -69,7 +69,7 @@ requireMarkers(catalogPath, [
   'rule: Option<PostgresQueryEntityAdmission>',
   'required_link_targets: BTreeMap<SchemaRef, String>',
   'pub fn require_current_link_targets(',
-  'pub(crate) fn apply_link_target_availability(',
+  'pub(crate) fn apply_query_admissions(',
   'fn referenced_single_hop_links(',
   '.referenced_paths()',
   'NestedPathUnsupported',

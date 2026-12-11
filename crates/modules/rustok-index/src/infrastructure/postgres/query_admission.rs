@@ -5,7 +5,8 @@ use thiserror::Error;
 
 use crate::{
     CompiledPostgresQuery, FieldPath, IndexQuery, PostgresQueryEntityAdmission,
-    PostgresQueryEntityAdmissionError, SchemaFingerprint, SchemaRef, SchemaRegistry,
+    PostgresQueryEntityAdmissionApplyError, PostgresQueryEntityAdmissionError, SchemaFingerprint,
+    SchemaRef, SchemaRegistry,
 };
 
 const ENTITY_ALIAS_TOKEN: &str = "{{entity}}";
@@ -134,27 +135,32 @@ impl PostgresIndexQueryAdmissionCatalog {
         Ok(())
     }
 
-    /// Applies a root availability predicate only for link names the validated query actually uses.
+    /// Applies owner admission and, for a governed root, availability for the linked paths used.
     /// Scalar-only queries therefore do not become dependent on unrelated linked target materialization.
     /// The policy covers exactly one hop. A deeper path cannot use a fresh first target
     /// as evidence that its descendants are available; reject it before applying SQL.
-    pub(crate) fn apply_link_target_availability(
+    pub(crate) fn apply_query_admissions(
         &self,
         query: &IndexQuery,
         compiled: &mut CompiledPostgresQuery,
         registry: &SchemaRegistry,
-    ) -> Result<(), PostgresIndexQueryLinkAvailabilityApplyError> {
-        if !self.required_link_targets.contains_key(&query.schema) {
-            return Ok(());
-        }
-        let link_names = referenced_single_hop_links(query)?;
+    ) -> Result<(), PostgresIndexQueryAdmissionApplyError> {
+        let owner = self.entity_admission_for_query(&query.schema);
+        let link_names = if self.required_link_targets.contains_key(&query.schema) {
+            referenced_single_hop_links(query)?
+        } else {
+            BTreeSet::new()
+        };
         if link_names.is_empty() {
+            if let Some(admission) = owner {
+                admission.apply(compiled)?;
+            }
             return Ok(());
         }
 
         let root = registry
             .get(&query.schema)
-            .ok_or(PostgresIndexQueryLinkAvailabilityApplyError::MissingLinkContract)?;
+            .ok_or(PostgresIndexQueryAdmissionApplyError::MissingLinkContract)?;
         let mut targets = BTreeMap::new();
         for name in &link_names {
             let target = root
@@ -163,7 +169,7 @@ impl PostgresIndexQueryAdmissionCatalog {
                 .iter()
                 .find(|link| link.name.as_str() == name)
                 .and_then(|link| registry.get(&link.target_schema))
-                .ok_or(PostgresIndexQueryLinkAvailabilityApplyError::MissingLinkContract)?;
+                .ok_or(PostgresIndexQueryAdmissionApplyError::MissingLinkContract)?;
             targets.insert(
                 name.clone(),
                 (target.schema.reference.clone(), target.fingerprint),
@@ -173,7 +179,7 @@ impl PostgresIndexQueryAdmissionCatalog {
         let target_owner_admission =
             owner_dispatch_for_alias(&owner_rules, AVAILABILITY_TARGET_ALIAS);
         let predicate = require_requested_link_targets_predicate(&targets, &target_owner_admission);
-        compiled.rewrite_sql_atomically(|sql| apply_root_predicate(sql, &predicate))
+        compiled.rewrite_sql_atomically(|sql| apply_root_predicate(sql, &predicate, owner))
     }
 
     pub(crate) fn ensure_runtime_schema(
@@ -232,7 +238,7 @@ impl PostgresIndexQueryAdmissionCatalog {
 
 fn referenced_single_hop_links(
     query: &IndexQuery,
-) -> Result<BTreeSet<String>, PostgresIndexQueryLinkAvailabilityApplyError> {
+) -> Result<BTreeSet<String>, PostgresIndexQueryAdmissionApplyError> {
     let mut links = BTreeSet::new();
     for path in query.referenced_paths() {
         match path.links() {
@@ -242,7 +248,7 @@ fn referenced_single_hop_links(
             }
             _ => {
                 return Err(
-                    PostgresIndexQueryLinkAvailabilityApplyError::NestedPathUnsupported {
+                    PostgresIndexQueryAdmissionApplyError::NestedPathUnsupported {
                         path: path.clone(),
                     },
                 );
@@ -277,7 +283,9 @@ pub enum PostgresIndexQueryAdmissionError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Error)]
-pub(crate) enum PostgresIndexQueryLinkAvailabilityApplyError {
+pub(crate) enum PostgresIndexQueryAdmissionApplyError {
+    #[error(transparent)]
+    OwnerAdmission(#[from] PostgresQueryEntityAdmissionApplyError),
     #[error("Index cannot verify current link targets for a path deeper than one hop: {path:?}")]
     NestedPathUnsupported { path: FieldPath },
     #[error("selected Index schema is missing a referenced link target contract")]
@@ -316,12 +324,17 @@ pub fn register_postgres_index_query_link_target_availability(
 fn apply_root_predicate(
     sql: &mut String,
     predicate: &str,
-) -> Result<(), PostgresIndexQueryLinkAvailabilityApplyError> {
+    owner: Option<&PostgresQueryEntityAdmission>,
+) -> Result<(), PostgresIndexQueryAdmissionApplyError> {
     let actual = sql.matches(ROOT_ANCHOR).count();
     if actual != 1 {
-        return Err(PostgresIndexQueryLinkAvailabilityApplyError::RootAnchorMismatch { actual });
+        return Err(PostgresIndexQueryAdmissionApplyError::RootAnchorMismatch { actual });
     }
-    *sql = sql.replacen(ROOT_ANCHOR, &format!("{ROOT_ANCHOR} AND ({predicate})"), 1);
+    if let Some(owner) = owner {
+        owner.apply_to_statement_with_root_predicate(sql, predicate)?;
+    } else {
+        *sql = sql.replacen(ROOT_ANCHOR, &format!("{ROOT_ANCHOR} AND ({predicate})"), 1);
+    }
     Ok(())
 }
 
@@ -601,7 +614,7 @@ mod tests {
         let query = query_with_fields(vec![FieldPath::new(FieldName::new("title").unwrap())]);
         let mut compiled = compiled();
         catalog
-            .apply_link_target_availability(&query, &mut compiled, &registry())
+            .apply_query_admissions(&query, &mut compiled, &registry())
             .unwrap();
         assert!(!compiled.sql.contains("availability_link"));
         assert!(
@@ -639,7 +652,7 @@ mod tests {
         )]);
         let mut compiled = compiled();
         catalog
-            .apply_link_target_availability(&query, &mut compiled, &registry())
+            .apply_query_admissions(&query, &mut compiled, &registry())
             .unwrap();
         for sql in [
             compiled.sql.as_str(),
@@ -698,12 +711,12 @@ mod tests {
                 .into_compiled();
             let original = compiled.clone();
             unrestricted
-                .apply_link_target_availability(&query, &mut compiled, &registry)
+                .apply_query_admissions(&query, &mut compiled, &registry)
                 .unwrap();
             assert_eq!(
-                governed.apply_link_target_availability(&query, &mut compiled, &registry),
+                governed.apply_query_admissions(&query, &mut compiled, &registry),
                 Err(
-                    PostgresIndexQueryLinkAvailabilityApplyError::NestedPathUnsupported {
+                    PostgresIndexQueryAdmissionApplyError::NestedPathUnsupported {
                         path: nested.clone()
                     }
                 ),
@@ -742,8 +755,8 @@ mod tests {
             r#"SELECT COUNT(*) FROM index_entities AS "t0""#.to_owned();
         let original = compiled.clone();
         assert_eq!(
-            catalog.apply_link_target_availability(&query, &mut compiled, &registry()),
-            Err(PostgresIndexQueryLinkAvailabilityApplyError::RootAnchorMismatch { actual: 0 }),
+            catalog.apply_query_admissions(&query, &mut compiled, &registry()),
+            Err(PostgresIndexQueryAdmissionApplyError::RootAnchorMismatch { actual: 0 }),
         );
         assert_eq!(compiled, original);
     }
@@ -774,7 +787,7 @@ mod tests {
         )]);
         let mut compiled = compiled();
         catalog
-            .apply_link_target_availability(&query, &mut compiled, &registry())
+            .apply_query_admissions(&query, &mut compiled, &registry())
             .unwrap();
         assert!(compiled.sql.contains("availability_link"));
         assert!(

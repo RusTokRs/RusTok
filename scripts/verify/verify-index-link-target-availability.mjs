@@ -30,13 +30,14 @@ const catalog = requireMarkers(catalogPath, [
   'pub fn require_current_link_targets(',
   'DuplicateLinkAvailabilitySchema',
   'pub fn register_postgres_index_query_link_target_availability(',
-  'pub(crate) fn apply_link_target_availability(',
+  'pub(crate) fn apply_query_admissions(',
   'fn referenced_single_hop_links(',
   '.referenced_paths()',
   'NestedPathUnsupported',
   'if link_names.is_empty()',
   'require_requested_link_targets_predicate(&targets, &target_owner_admission)',
-  'compiled.rewrite_sql_atomically(|sql| apply_root_predicate(sql, &predicate))',
+  'compiled.rewrite_sql_atomically(|sql| apply_root_predicate(sql, &predicate, owner))',
+  'owner.apply_to_statement_with_root_predicate(sql, predicate)?;',
   'failed_link_admission_preserves_compiled_sql',
   '{link}.source_version = {root}.source_version',
   '{link}.link_name IN ({requested_links})',
@@ -65,16 +66,9 @@ forbidMarkers(catalogPath, catalog, [
 const portPath = 'crates/modules/rustok-index/src/infrastructure/postgres/query_port.rs';
 const port = requireMarkers(portPath, [
   'let mut compiled = page_query.compiled().clone()',
-  '.apply_link_target_availability(query, compiled, &self.registry)',
-  'if let Some(admission) = self.admissions.entity_admission_for_query(&query.schema)',
-  'admission.apply(compiled)',
+  '.apply_query_admissions(query, compiled, &self.registry)',
   'verify_persisted_schemas(transaction, tenant_id, required_schemas, None).await',
 ]);
-const availabilityOffset = port.indexOf('.apply_link_target_availability(query, compiled, &self.registry)');
-const entityOffset = port.indexOf('if let Some(admission) = self.admissions.entity_admission_for_query(&query.schema)');
-if (availabilityOffset < 0 || entityOffset < 0 || availabilityOffset >= entityOffset) {
-  fail('query_port.rs must apply link availability before generic entity admission');
-}
 
 requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/query_runtime.rs', [
   'LinkAvailabilitySchemaMissing',

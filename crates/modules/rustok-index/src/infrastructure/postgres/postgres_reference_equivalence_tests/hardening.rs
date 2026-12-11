@@ -680,6 +680,58 @@ async fn postgres_nested_locale_identity_and_target_admission_agree_in_page_and_
 
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
+async fn postgres_owner_rule_keeps_its_local_alias_in_page_and_count() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let result = exercise_owner_rule_local_alias(&test).await;
+    let cleanup = test.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn exercise_owner_rule_local_alias(test: &PostgresTestDb) -> TestResult<()> {
+    let fixture = Fixture::new();
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    for record in fixture.records.iter().cloned() {
+        save(&test.db, &fixture.registry, record).await?;
+    }
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    // The owner subquery uses a local alias that also happens to be a
+    // compiler-generated alias for the outer Channel join.
+    admissions.register(
+        "catalog",
+        schema_ref("product"),
+        PostgresQueryEntityAdmission::new(
+            r#"{{entity}}.source_version > 0 AND EXISTS (
+                SELECT 1 FROM (VALUES (FALSE)) AS "t1"(is_deleted) WHERE "t1".is_deleted = FALSE
+            )"#,
+        )?,
+    )?;
+    let reference = ReferenceFixture::new(&fixture.registry, &fixture.records);
+    let linked = query(
+        vec![root_path("id"), linked_path(&["channel"], "name")],
+        None,
+        vec![],
+    );
+    for availability in [false, true] {
+        if availability {
+            admissions.require_current_link_targets("catalog", schema_ref("product"))?;
+        }
+        let port = PostgresIndexQueryPort::with_admissions(
+            test.db.clone(),
+            fixture.registry.clone(),
+            admissions.clone(),
+        );
+        let page = assert_equivalent(&port, &reference, linked.clone()).await?;
+        assert_eq!(page.exact_count, Some(4));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_linked_schema_readiness_is_tenant_scoped_across_promotion() -> TestResult<()> {
     let test = PostgresTestDb::setup().await?;
     let outcome: TestResult<()> =

@@ -104,16 +104,10 @@ impl PostgresIndexQueryPort {
         compiled: &mut CompiledPostgresQuery,
     ) -> Result<(), IndexQueryExecutionError> {
         self.admissions
-            .apply_link_target_availability(query, compiled, &self.registry)
+            .apply_query_admissions(query, compiled, &self.registry)
             .map_err(|error| {
                 IndexQueryExecutionError::contract_preparation(query.schema.clone(), error)
-            })?;
-        if let Some(admission) = self.admissions.entity_admission_for_query(&query.schema) {
-            admission.apply(compiled).map_err(|error| {
-                IndexQueryExecutionError::contract_preparation(query.schema.clone(), error)
-            })?;
-        }
-        Ok(())
+            })
     }
 
     pub(super) async fn configure_snapshot_and_verify(

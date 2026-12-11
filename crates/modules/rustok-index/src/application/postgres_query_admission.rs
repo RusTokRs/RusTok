@@ -43,7 +43,16 @@ impl PostgresQueryEntityAdmission {
         &self,
         compiled: &mut CompiledPostgresQuery,
     ) -> Result<(), PostgresQueryEntityAdmissionApplyError> {
-        compiled.rewrite_sql_atomically(|sql| apply_to_sql(sql, self))
+        compiled.rewrite_sql_atomically(|sql| apply_to_sql(sql, self, None))
+    }
+
+    /// Rewrite one statement alongside a trusted predicate for its validated root anchor.
+    pub(crate) fn apply_to_statement_with_root_predicate(
+        &self,
+        sql: &mut String,
+        root_predicate: &str,
+    ) -> Result<(), PostgresQueryEntityAdmissionApplyError> {
+        apply_to_sql(sql, self, Some(root_predicate))
     }
 
     pub fn render(&self, entity_alias: &str) -> String {
@@ -160,20 +169,41 @@ fn numeric_component(value: &str) -> bool {
 fn apply_to_sql(
     sql: &mut String,
     admission: &PostgresQueryEntityAdmission,
+    root_predicate: Option<&str>,
 ) -> Result<(), PostgresQueryEntityAdmissionApplyError> {
     let aliases = entity_aliases(sql)?;
+    let mut predicates = Vec::with_capacity(aliases.len());
+    let mut insertions = Vec::new();
     for alias in aliases {
         let alias_q = quote_identifier(&alias);
         let anchor = format!("{alias_q}.is_deleted = FALSE");
-        if !sql.contains(&anchor) {
+        let mut anchors = sql.match_indices(&anchor).peekable();
+        if anchors.peek().is_none() {
             return Err(PostgresQueryEntityAdmissionApplyError::EntityAnchorMissing(
                 alias,
             ));
         }
+        insertions
+            .extend(anchors.map(|(start, matched)| (start + matched.len(), predicates.len())));
         let rendered = admission.render(&alias);
-        let replacement = format!("{anchor} AND ({rendered})");
-        *sql = sql.replace(&anchor, &replacement);
+        predicates.push(match (alias.as_str(), root_predicate) {
+            ("t0", Some(predicate)) => format!(" AND ({predicate}) AND ({rendered})"),
+            _ => format!(" AND ({rendered})"),
+        });
     }
+
+    // Locate every insertion in the original compiler SQL, never in the SQL
+    // supplied by owners or the availability predicate.
+    insertions.sort_unstable_by_key(|&(end, _)| end);
+    let mut rewritten = String::with_capacity(sql.len());
+    let mut copied = 0;
+    for (end, predicate) in insertions {
+        rewritten.push_str(&sql[copied..end]);
+        rewritten.push_str(&predicates[predicate]);
+        copied = end;
+    }
+    rewritten.push_str(&sql[copied..]);
+    *sql = rewritten;
     Ok(())
 }
 
@@ -227,7 +257,7 @@ mod tests {
         )
         .to_owned();
         let admission = PostgresQueryEntityAdmission::new("{{entity}}.source_version > 0").unwrap();
-        apply_to_sql(&mut sql, &admission).unwrap();
+        apply_to_sql(&mut sql, &admission, None).unwrap();
         for alias in ["t0", "t1", "mp0_t1", "mx_t1", "mo_t1"] {
             let marker =
                 format!("\"{alias}\".is_deleted = FALSE AND (\"{alias}\".source_version > 0)");
@@ -271,7 +301,7 @@ mod tests {
         let mut sql = "SELECT 1 FROM index_entities AS \"t0\"".to_owned();
         let admission = PostgresQueryEntityAdmission::new("{{entity}}.source_version > 0").unwrap();
         assert_eq!(
-            apply_to_sql(&mut sql, &admission),
+            apply_to_sql(&mut sql, &admission, None),
             Err(PostgresQueryEntityAdmissionApplyError::EntityAnchorMissing(
                 "t0".to_owned()
             ))
