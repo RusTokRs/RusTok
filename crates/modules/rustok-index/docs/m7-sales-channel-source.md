@@ -170,3 +170,11 @@ replay/evidence admission is complete.
 
 The linked Outbox run is isolated integration evidence. Deployment profile
 verification and release admission remain maintainer-run.
+
+The [2026-12-11 isolated CI run](https://github.com/RusTokRs/RusTok/actions/runs/48839756196)
+compiled both test targets and passed real Product/ProductVariant redelivery.
+The SalesChannel test stopped before its delivery assertions: it still looked
+for the previously shared raw transport rather than the configured journal
+publisher's broker. The fixture now reads offsets from that publisher's actual
+broker without exposing a new transport handle. The replacement CI run is
+required before treating SalesChannel Iggy delivery as verified.

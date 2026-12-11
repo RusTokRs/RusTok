@@ -510,7 +510,7 @@ async fn check_configured_iggy_profile(
         EventDeliverySettingsError, EventDeliverySettingsService,
     };
     use rustok_server::services::iggy_module_delivery_worker::{
-        IggyJournalPublisherHandle, IggyModuleDeliveryWorkerHandle,
+        IggyJournalPublisherConfig, IggyJournalPublisherHandle, IggyModuleDeliveryWorkerHandle,
     };
     use sea_orm::{ConnectionTrait, DbBackend, Statement};
 
@@ -703,9 +703,12 @@ async fn check_configured_iggy_profile(
             .unwrap_or(false)
         );
         assert!(!ctx.shared_contains::<OutboxRelayWorkerHandle>());
+        // Observe the actual journal worker's broker; Events no longer publishes a
+        // standalone transport handle in the server context.
         let broker = ctx
-            .shared_get::<Arc<IggyTransport>>()
-            .ok_or("configured Iggy connector")?;
+            .shared_get::<IggyJournalPublisherConfig>()
+            .ok_or("configured Iggy journal publisher")?
+            .broker;
 
         let id = event.id;
         let topic = event_topic(event.event.event_type());
