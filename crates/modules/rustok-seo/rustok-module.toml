@@ -65,7 +65,7 @@ submodule_bulk_editor_enabled = { type = "boolean", default = true, description 
 # Robots & Crawling
 default_robots = { type = "array", item_type = "string", default = ["index", "follow"], description = "Default meta robots directives." }
 robots_txt_custom_content = { type = "string", default = "", description = "Custom directives or user-agent rules appended to robots.txt." }
-crawl_delay = { type = "integer", default = 0, description = "Crawl delay in seconds for web crawlers in robots.txt." }
+crawl_delay = { type = "integer", description = "Optional crawl delay in seconds for web crawlers in robots.txt." }
 disallow_paths = { type = "array", item_type = "string", default = [], description = "Paths disallowed for web crawlers in robots.txt." }
 
 # Canonical URLs & Redirects

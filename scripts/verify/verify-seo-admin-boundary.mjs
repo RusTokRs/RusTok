@@ -85,7 +85,15 @@ assertNotContains(transportMod, "expect_context::<AppContext>", `${transportModP
 assertContains(nativeAdapter, /#\[server[^\n]*endpoint = "seo\/redirects"/, `${nativeAdapterPath}: native adapter must own redirect server-function endpoint`);
 assertContains(nativeAdapter, /#\[server[^\n]*endpoint = "seo\/index-repair-replay"/, `${nativeAdapterPath}: native adapter must own index repair/replay server-function endpoint`);
 assertContains(nativeAdapter, "seo_service_from_context", `${nativeAdapterPath}: native adapter must own host context extraction`);
-assertContains(nativeAdapter, "persist_seo_settings", `${nativeAdapterPath}: native adapter must own settings persistence helper`);
+assertContains(nativeAdapter, "SharedSeoDefaultsAdminWriter", `${nativeAdapterPath}: native settings must use the host-composed writer`);
+assertNotContains(nativeAdapter, "update_tenant_module_settings", `${nativeAdapterPath}: SEO must not bypass static lifecycle CAS`);
+const seoSettingsOwnerHost = readRepo("apps/server/src/services/static_module_settings_admin.rs");
+const seoSettingsRuntime = readRepo("apps/server/src/services/app_router.rs");
+assertContains(seoSettingsOwnerHost, "ModuleLifecycleService::update_module_settings(", "SEO writer must dispatch to the static lifecycle settings owner");
+assertContains(seoSettingsOwnerHost, 'read_view(tenant.id, "seo")', "SEO writer must obtain its own tenant-scoped revision");
+assertContains(seoSettingsRuntime, "ServerSeoDefaultsAdminWriter::shared(", "Runtime must compose the SEO defaults writer");
+const seoSettingsManifest = readRepo("crates/modules/rustok-seo/rustok-module.toml");
+assertNotContains(seoSettingsManifest, /^crawl_delay\s*=.*\bdefault\s*=/m, "Unset crawl delay must not materialize a robots directive");
 assertContains(nativeAdapter, "expect_context::<HostRuntimeContext>()", `${nativeAdapterPath}: native adapter must consume neutral host runtime context`);
 assertContains(nativeAdapter, "shared_get::<TransactionalEventBus>()", `${nativeAdapterPath}: native adapter must read the typed event bus from host runtime context`);
 assertContains(nativeAdapter, "shared_get::<std::sync::Arc<ModuleRuntimeExtensions>>()", `${nativeAdapterPath}: native adapter must read SEO runtime extensions from typed host handles`);

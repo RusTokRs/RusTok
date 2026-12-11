@@ -97,6 +97,7 @@ for (const forbidden of [
   'OutboxEventWriter',
   'OutboxTransport',
   'pub async fn toggle_module(',
+  'pub async fn update_tenant_module_settings(',
   'ToggleModuleInput',
   'TenantModuleActiveModel',
   'DomainEvent::TenantModuleToggled',

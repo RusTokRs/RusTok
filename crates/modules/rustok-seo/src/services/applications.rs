@@ -89,6 +89,21 @@ impl SeoApplicationServices {
     }
 }
 
+/// Host-composed write capability for the SEO defaults form. Static settings
+/// persistence remains with the platform module lifecycle owner.
+#[async_trait::async_trait]
+pub trait SeoDefaultsAdminWriter: Send + Sync {
+    async fn save_defaults(
+        &self,
+        tenant: &TenantContext,
+        auth: &rustok_api::AuthContext,
+        input: SeoModuleSettings,
+    ) -> Result<SeoModuleSettings, rustok_api::PortError>;
+}
+
+#[derive(Clone)]
+pub struct SharedSeoDefaultsAdminWriter(pub Arc<dyn SeoDefaultsAdminWriter>);
+
 #[derive(Clone)]
 pub struct SeoSettingsService {
     runtime: SeoService,
@@ -109,6 +124,95 @@ impl SeoSettingsService {
 
     pub fn normalize_settings(settings: SeoModuleSettings) -> SeoModuleSettings {
         SeoService::normalize_settings(settings)
+    }
+
+    /// Convert the native form to a patch over the latest owner settings. The
+    /// form edits seven fields; everything else remains owned by its editor.
+    pub fn apply_admin_defaults(
+        mut snapshot: serde_json::Value,
+        input: SeoModuleSettings,
+    ) -> SeoResult<serde_json::Value> {
+        if let Some(locale) = input.x_default_locale.as_deref()
+            && !locale.is_empty()
+            && rustok_api::normalize_locale_tag(locale).is_none()
+        {
+            return Err(SeoError::validation("invalid SEO x-default locale"));
+        }
+        let input = Self::normalize_settings(input);
+        let object = snapshot.as_object_mut().ok_or_else(|| {
+            SeoError::configuration("persisted SEO settings must be a JSON object")
+        })?;
+
+        // Old SEO writes serialized every optional field, including None as
+        // JSON null. The manifest represents these as absent or defaulted.
+        for key in [
+            "robots_txt_custom_content",
+            "crawl_delay",
+            "organization_name",
+            "organization_logo_url",
+            "og_site_name",
+            "default_og_image_url",
+            "twitter_site_handle",
+            "title_suffix",
+        ] {
+            if object.get(key).is_some_and(serde_json::Value::is_null) {
+                object.remove(key);
+            }
+        }
+
+        let template = |rules| -> SeoResult<serde_json::Value> {
+            let mut value = serde_json::to_value(rules)
+                .map_err(|_| SeoError::validation("invalid SEO template rules"))?;
+            if let Some(fields) = value.as_object_mut() {
+                fields.retain(|_, value| !value.is_null());
+            }
+            Ok(value)
+        };
+        let overrides = input
+            .template_overrides
+            .into_iter()
+            .map(|(target, rules)| Ok((target, template(rules)?)))
+            .collect::<SeoResult<serde_json::Map<String, serde_json::Value>>>()?;
+
+        for (key, value) in [
+            ("default_robots", serde_json::json!(input.default_robots)),
+            ("sitemap_enabled", serde_json::json!(input.sitemap_enabled)),
+            (
+                "allowed_redirect_hosts",
+                serde_json::json!(input.allowed_redirect_hosts),
+            ),
+            (
+                "allowed_canonical_hosts",
+                serde_json::json!(input.allowed_canonical_hosts),
+            ),
+            (
+                "x_default_locale",
+                serde_json::json!(input.x_default_locale.unwrap_or_default()),
+            ),
+            ("template_defaults", template(input.template_defaults)?),
+            ("template_overrides", serde_json::Value::Object(overrides)),
+        ] {
+            object.insert(key.to_string(), value);
+        }
+        // Preserve the size budget of the native tenant defaults form when
+        // using the schema-based writer instead of the retired raw writer.
+        const MAX_ADMIN_DEFAULTS_BYTES: usize = 16 * 1024;
+        if serde_json::to_vec(&snapshot)
+            .map_err(|_| SeoError::validation("invalid SEO settings document"))?
+            .len()
+            > MAX_ADMIN_DEFAULTS_BYTES
+        {
+            return Err(SeoError::validation(
+                "SEO settings exceed the 16 KiB save limit",
+            ));
+        }
+        Self::decode_settings(snapshot.clone())?;
+        Ok(snapshot)
+    }
+
+    /// Decode and validate the SEO-owned semantics of a static settings document.
+    pub fn decode_settings(value: serde_json::Value) -> SeoResult<SeoModuleSettings> {
+        super::parse_persisted_settings(value).map(Self::normalize_settings)
     }
 }
 

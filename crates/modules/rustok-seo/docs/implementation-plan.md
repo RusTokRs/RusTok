@@ -1,5 +1,19 @@
 # rustok-seo implementation plan
 
+## Static defaults persistence
+
+The native defaults form sends only its SEO-owned changes through the
+host-composed writer. The host reads the exact tenant/SEO settings and revision
+from the Modules owner, overlays the supported form fields, and submits the
+replacement through static lifecycle CAS and receipts. A lifecycle or settings
+write that wins the revision first causes a conflict rather than being
+overwritten. Dormant settings edits do not change enablement intent. Missing
+crawl delay remains omitted; saving defaults does not create a robots rule.
+Tenant no
+longer exposes a direct writer for module settings. Source regressions cover
+normalization and preservation of settings outside the form; execution remains
+separate from source verification.
+
 ## FS-07 deep audit remediation — 2026-10-30 (completed)
 
 - **Comprehensive Behavioral & Logic Audit**: Systematically verified the 6 Universal Logic Dimensions across all 52 source files in `crates/modules/rustok-seo`, 15 files in `admin`, 6 files in `storefront`, 6 files in `panel`, and `rustok-seo-targets`.

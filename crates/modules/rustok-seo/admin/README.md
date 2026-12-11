@@ -23,7 +23,7 @@ Entity-specific SEO authoring now lives in owner-module admin packages.
 - enforce explicit bulk remediation modes: preview only, apply missing only, overwrite generated only, or force overwrite explicit
 - expose bulk job history and tenant-scoped artifact downloads
 - manage manual redirects exposed by `rustok-seo`
-- edit tenant-scoped SEO defaults through the shared module settings contract
+- edit tenant-scoped SEO defaults through the host-composed writer and the static module lifecycle revision; preserve settings outside the SEO defaults form
 - manage tenant-scoped SEO template defaults and per-target template overrides
 - preview tenant-level `robots.txt` and linked public URLs
 - trigger sitemap generation and show the latest sitemap status

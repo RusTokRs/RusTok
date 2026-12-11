@@ -765,6 +765,16 @@ pub fn compose_application_router(
                 &middleware_runtime_ctx,
             ),
         );
+    #[cfg(feature = "mod-seo")]
+    let server_fn_runtime_ctx = server_fn_runtime_ctx.with_shared_value(
+        crate::services::static_module_settings_admin::ServerSeoDefaultsAdminWriter::shared(
+            middleware_runtime_ctx.db_clone(),
+            runtime.registry.clone(),
+            crate::services::event_bus::transactional_event_bus_from_context(
+                &middleware_runtime_ctx,
+            ),
+        ),
+    );
     let server_fn_runtime_ctx = if let Some(build_control) =
         middleware_runtime_ctx.shared_get::<rustok_build::SharedBuildControl>()
     {

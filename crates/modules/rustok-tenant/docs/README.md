@@ -51,7 +51,11 @@ domain contract and must not dissolve into middleware or host-specific logic.
 - tenant admin native server-function transport consumes host-provided `rustok_api::HostRuntimeContext` for DB access and the shared owner-issued effective-policy reader; it must not import a host-wide `AppContext` or reconstruct availability from tenant rows;
 - Redis/in-memory cache semantics and cross-instance invalidation belong to the host cache layer, but must remain synchronized with the module contract;
 - host provisioning/deprovisioning flows must call tenant cache invalidation hooks (`invalidate_tenant_cache_by_uuid/slug/host`) after create/update/deactivate/domain-change; without this, stale positive cache may live up to `TENANT_CACHE_TTL=300s`, and negative cache miss up to `TENANT_NEGATIVE_CACHE_TTL=60s`;
-- runtime enable/disable of modules must go through `ModuleLifecycleService` / `ModuleControlPlane`, which perform policy/dependency checks, lifecycle hooks and journaling; `TenantService` has no public low-level module-state writer;
+- Module enablement and static settings writes go through
+  `ModuleLifecycleService` / `ModuleControlPlane`, which own policy checks,
+  lifecycle revisions and receipts. `TenantService` exposes no low-level
+  module-state or module-settings writer; SEO defaults use the host-composed
+  lifecycle path rather than editing the tenant module row directly;
 - locale-policy writes lock the tenant before looking up the durable receipt or
   comparing revisions. PostgreSQL/MySQL lock the parent row; SQLite reserves
   its writer slot before any reads. Identical concurrent commands replay the

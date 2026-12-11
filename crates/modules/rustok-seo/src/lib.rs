@@ -66,9 +66,10 @@ pub use rustok_seo_targets::{
 };
 #[cfg(feature = "server")]
 pub use services::{
-    SeoApplicationServices, SeoBulkService, SeoMediaAssetReadProvider, SeoMetadataService,
-    SeoOperationsService, SeoRedirectService, SeoRoutingService, SeoSettingsService,
-    SeoSitemapService, SeoTranslationTargetProvider, register_seo_translation_target_provider,
+    SeoApplicationServices, SeoBulkService, SeoDefaultsAdminWriter, SeoMediaAssetReadProvider,
+    SeoMetadataService, SeoOperationsService, SeoRedirectService, SeoRoutingService,
+    SeoSettingsService, SeoSitemapService, SeoTranslationTargetProvider,
+    SharedSeoDefaultsAdminWriter, register_seo_translation_target_provider,
 };
 
 #[cfg(feature = "server")]

@@ -18901,7 +18901,6 @@ name = "rustok-seo-admin"
 version = "0.1.0"
 dependencies = [
  "async-graphql",
- "chrono",
  "leptos",
  "leptos-ui-routing",
  "leptos_axum",
@@ -18909,10 +18908,8 @@ dependencies = [
  "rustok-core",
  "rustok-seo",
  "rustok-seo-targets",
- "rustok-tenant",
  "rustok-ui-core",
  "rustok-ui-i18n",
- "sea-orm",
  "serde",
  "serde_json",
  "tokio",
