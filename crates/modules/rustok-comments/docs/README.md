@@ -74,7 +74,7 @@ publication serving stays available. See the canonical state matrix in
 ## Module-owned admin UI and transport rule
 
 - `rustok-comments-admin` is mounted in Leptos Admin as a module-owned UI at `/modules/comments`.
-- The internal data-layer for the moderation surface is built through `admin/src/transport/mod.rs` facade and `admin/src/transport/native_server_adapter.rs` native `#[server]` calls over `CommentsService`.
+- The internal data-layer for the moderation surface is built through `admin/src/transport/mod.rs` facade and `admin/src/transport/native_server_adapter.rs` native `#[server]` calls: thread reads/status use `CommentsService`; comment moderation uses the host-selected `CommentsThreadPort` and its durable operation receipts. The session journal retains the exact tenant/actor-scoped decision across reload and thread navigation; closing a tab may lose the local journal but not the server receipt.
 - The native admin transport consumes host-provided `rustok_api::HostRuntimeContext` for DB access and must not depend on a host-wide `AppContext`.
 - Selected-thread and locale route/query policy belongs to `admin/src/core.rs` and uses shared `UiRouteQueryUpdate`; the Leptos adapter only applies the ready host writer update.
 - Fast boundary guardrail: `npm run verify:comments:admin-boundary` checks the FFA split and documented native-only transport exception.

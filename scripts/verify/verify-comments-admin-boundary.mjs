@@ -137,10 +137,13 @@ assertContains(nativeAdapter, "comments_threads_native", `${nativeAdapterPath}: 
 assertContains(nativeAdapter, "comments_set_comment_status_native", `${nativeAdapterPath}: native adapter must own comment status server function`);
 const moderationStart = nativeAdapter.indexOf("async fn comments_set_comment_status_native(");
 const moderation = moderationStart === -1 ? "" : nativeAdapter.slice(moderationStart);
-assertContains(moderation, ".shared_get::<rustok_core::events::TransactionalEventBus>()", `${nativeAdapterPath}: comment moderation must require the host transactional event writer`);
-assertContains(moderation, "CommentsService::with_event_bus(", `${nativeAdapterPath}: comment moderation must publish through the host event writer`);
-assertNotContains(moderation, "CommentsService::new(", `${nativeAdapterPath}: comment moderation must not use an eventless service`);
-assertContains(moderation, "Comments event writer unavailable", `${nativeAdapterPath}: missing writer must fail closed`);
+assertContains(moderation, ".shared_get::<Arc<dyn CommentsThreadPort>>()", `${nativeAdapterPath}: comment moderation must require the host owner port`);
+assertContains(moderation, ".with_idempotency_key(", `${nativeAdapterPath}: comment moderation must bind the retained command ID`);
+assertContains(moderation, "MODERATION_REJECTED", `${nativeAdapterPath}: only a confirmed owner rejection is terminal`);
+assertNotContains(moderation, "CommentsService::", `${nativeAdapterPath}: comment moderation must not bypass owner receipts`);
+assertContains(moderation, "Comments owner provider unavailable", `${nativeAdapterPath}: missing provider must fail closed`);
+assertContains(ui, "moderation_journal::retain", `${uiPath}: retain exact decision before dispatch`);
+assertContains(ui, "moderation_journal::clear", `${uiPath}: clear only acknowledged decision`);
 assertContains(cargoToml, "rustok-ui-leptos.workspace = true", `${cargoPath}: comments admin must depend on the shared Leptos richtext view boundary`);
 
 assertContains(localPlan, "native-only comments admin exception", `${localPlanPath}: local plan must document native-only exception`);

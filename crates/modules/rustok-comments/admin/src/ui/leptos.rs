@@ -1,7 +1,7 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_ui_routing::{use_route_query_value, use_route_query_writer};
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
 use rustok_comments::{CommentStatus, CommentThreadStatus};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::RichTextHtml;
@@ -9,7 +9,8 @@ use rustok_ui_leptos::RichTextHtml;
 use crate::core::{
     COMMENTS_ADMIN_LOCALE_QUERY_KEY, COMMENTS_ADMIN_THREAD_QUERY_KEY, CommentRowViewModel,
     CommentThreadDetailRequest, CommentThreadDetailViewModel, CommentThreadListItemViewModel,
-    CommentThreadsRequest, SetCommentStatusCommand, SetThreadStatusCommand,
+    CommentThreadsRequest, DetailKey, ModerationOutcome, ModerationSession, RetainedModeration,
+    SetCommentStatusCommand, SetThreadStatusCommand,
     comments_admin_locale_query_intent, comments_admin_select_thread_query_intent,
 };
 use crate::i18n::t;
@@ -41,6 +42,8 @@ pub fn CommentsAdmin() -> impl IntoView {
     let query_writer = use_route_query_writer();
     let token = use_token();
     let tenant = use_tenant();
+    let current_user = use_current_user();
+    let principal = Memo::new(move |_| (current_user.get().map(|user| user.id), tenant.get()));
     let badge_text = t(ui_locale.as_deref(), "comments.badge", "comments");
     let title_text = t(
         ui_locale.as_deref(),
@@ -108,67 +111,89 @@ pub fn CommentsAdmin() -> impl IntoView {
     );
     let (mutation_error, set_mutation_error) = signal(Option::<String>::None);
     let (busy_key, set_busy_key) = signal(Option::<String>::None);
+    let pending = RwSignal::new(None::<RetainedModeration>);
+    let session = RwSignal::new(None::<((Option<String>, Option<String>), Option<String>, ModerationSession)>);
+    let journal_failed = RwSignal::new(false);
+    let epoch = RwSignal::new(uuid::Uuid::new_v4());
+
+    // Recover independently of the currently selected thread.
+    Effect::new(move |_| {
+        let owner = principal.get();
+        let credential = token.get();
+        let attempt = uuid::Uuid::new_v4();
+        epoch.set(attempt);
+        session.set(None);
+        pending.set(None);
+        set_busy_key.set(None);
+        set_mutation_error.set(None);
+        journal_failed.set(false);
+        set_refresh_nonce.update(|value| *value = value.saturating_add(1));
+        if owner.0.is_none() || credential.is_none() { return; }
+        spawn_local(async move {
+            let result = transport::fetch_moderation_session().await;
+            if epoch.try_get_untracked() != Some(attempt)
+                || principal.try_get_untracked().as_ref() != Some(&owner)
+                || token.try_get_untracked() != Some(credential)
+            { return; }
+            match result {
+                Ok(current) if current.scope.matches_actor(owner.0.as_deref()) => {
+                    match transport::moderation_journal::load(current.scope) {
+                        Ok(saved) => {
+                            pending.set(saved);
+                            session.set(Some((owner, credential, current)));
+                        }
+                        Err(_) => journal_failed.set(true),
+                    }
+                }
+                _ => journal_failed.set(true),
+            }
+        });
+    });
     let locale_query_writer = query_writer.clone();
     let thread_query_writer = query_writer.clone();
     let select_thread_query_writer = thread_query_writer.clone();
     let detail_error_locale = ui_locale.clone();
     let route_effect_locale = ui_locale.clone();
 
+    let threads_key = Memo::new(move |_| (
+        principal.get(), page.get(), refresh_nonce.get(),
+        target_type_filter.get(), thread_status_filter.get(), comment_status_filter.get(),
+    ));
     let threads = loaded_resource(
-        move || {
-            (
-                token.get(),
-                tenant.get(),
-                page.get(),
-                refresh_nonce.get(),
-                target_type_filter.get(),
-                thread_status_filter.get(),
-                comment_status_filter.get(),
-            )
-        },
-        move |(_, _, page_value, _, target_type, thread_status, comment_status)| async move {
+        move || (threads_key.get(), token.get()),
+        move |(key, _)| async move {
             let request = CommentThreadsRequest::from_filters(
-                page_value,
-                crate::core::DEFAULT_PAGE_SIZE,
-                target_type,
-                &thread_status,
-                &comment_status,
+                key.1, crate::core::DEFAULT_PAGE_SIZE,
+                key.3.clone(), &key.4, &key.5,
             );
-            transport::fetch_threads(request).await
+            transport::fetch_threads(request).await.map(|payload| (key, payload))
         },
     );
 
+    let detail_key = Memo::new(move |_| {
+        let (actor_id, tenant) = principal.get();
+        DetailKey {
+            actor_id, tenant, thread_id: selected_thread_query.get(),
+            locale: locale.get(), generation: refresh_nonce.get(),
+        }
+    });
     let detail = loaded_resource(
-        move || {
-            (
-                token.get(),
-                tenant.get(),
-                selected_thread_id.get(),
-                refresh_nonce.get(),
-                locale.get(),
-            )
-        },
-        move |(_, _, thread_id, _, locale_value)| {
+        move || (detail_key.get(), token.get()),
+        move |(key, _)| {
             let detail_error_locale = detail_error_locale.clone();
             async move {
-                match thread_id {
+                match key.thread_id.clone() {
                     Some(thread_id) => {
                         let request = CommentThreadDetailRequest::new(
-                            thread_id,
-                            locale_value,
-                            1,
-                            crate::core::DEFAULT_DETAIL_PER_PAGE,
+                            thread_id, key.locale.clone(), 1, crate::core::DEFAULT_DETAIL_PER_PAGE,
                         );
                         if let Err(err) = request.validate() {
-                            return Err(transport::CommentsAdminTransportError::ServerFn(
-                                err.to_string(),
-                            ));
+                            return Err(transport::CommentsAdminTransportError::ServerFn(err.to_string()));
                         }
-                        transport::fetch_thread_detail(request).await
+                        transport::fetch_thread_detail(request).await.map(|payload| (key, payload))
                     }
                     None => Err(transport::CommentsAdminTransportError::ServerFn(t(
-                        detail_error_locale.as_deref(),
-                        "comments.error.selectThread",
+                        detail_error_locale.as_deref(), "comments.error.selectThread",
                         "Select a thread first",
                     ))),
                 }
@@ -187,69 +212,93 @@ pub fn CommentsAdmin() -> impl IntoView {
     });
 
     let update_thread_status = move |status: CommentThreadStatus| {
-        set_mutation_error.set(None);
-        let Some(thread_id) = selected_thread_id.get_untracked() else {
-            set_mutation_error.set(Some(
-                t(
-                    Some(locale.get_untracked().as_str()),
-                    "comments.error.selectThread",
-                    "Select a thread first",
-                )
-                .into_owned(),
-            ));
-            return;
-        };
+        if busy_key.get_untracked().is_some() || pending.get_untracked().is_some()
+            || journal_failed.get_untracked() { return; }
+        let Some((owner, credential, current)) = session.get_untracked() else { return; };
+        if principal.get_untracked() != owner || token.get_untracked() != credential
+            || !current.scope.matches_actor(owner.0.as_deref()) { return; }
+        let Some(Ok((key, loaded))) = untrack(|| detail.get()) else { return; };
+        if loaded.thread.tenant_id != current.scope.tenant_id || key != detail_key.get_untracked()
+            || key.thread_id.as_deref().and_then(|id| uuid::Uuid::parse_str(id).ok()) != Some(loaded.thread.id)
+        { return; }
+        let thread_id = loaded.thread.id.to_string();
         let command = SetThreadStatusCommand::new(thread_id.clone(), status);
         if let Err(err) = command.validate() {
             set_mutation_error.set(Some(err.to_string()));
             return;
         }
+        set_mutation_error.set(None);
+        let attempt = epoch.get_untracked();
         set_busy_key.set(Some(crate::core::format_busy_key("thread", &thread_id)));
         spawn_local(async move {
-            match transport::set_thread_status(command).await {
-                Ok(_) => set_refresh_nonce.update(|value| *value += 1),
-                Err(err) => set_mutation_error.set(Some(format!(
-                    "{}: {err}",
-                    t(
-                        Some(locale.get_untracked().as_str()),
-                        "comments.error.updateThread",
-                        "Failed to update thread",
-                    )
-                ))),
+            let result = transport::set_thread_status(current.scope, command).await;
+            if epoch.try_get_untracked() != Some(attempt)
+                || principal.try_get_untracked().as_ref() != Some(&owner)
+                || token.try_get_untracked() != Some(credential)
+            { return; }
+            if let Err(err) = result {
+                set_mutation_error.set(Some(format!("{}: {err}", t(
+                    Some(locale.get_untracked().as_str()), "comments.error.updateThread",
+                    "Failed to update thread",
+                ))));
             }
+            set_refresh_nonce.update(|value| *value = value.saturating_add(1));
             set_busy_key.set(None);
         });
     };
 
-    let update_comment_status = move |comment_id: String, expected_revision: Option<i64>, status: CommentStatus| {
-        let Some(expected_revision) = expected_revision else { return; };
-        set_mutation_error.set(None);
-        let locale_value = locale.get_untracked();
-        let command =
-            SetCommentStatusCommand::new(comment_id.clone(), expected_revision, status, locale_value.clone());
-        if let Err(err) = command.validate() {
-            set_mutation_error.set(Some(err.to_string()));
+    let submit = Callback::new(move |decision: Option<(DetailKey, String, i64, CommentStatus)>| {
+        if busy_key.get_untracked().is_some() || journal_failed.get_untracked() { return; }
+        let Some((owner, credential, current)) = session.get_untracked() else { return; };
+        if principal.get_untracked() != owner || token.get_untracked() != credential
+            || !current.scope.matches_actor(owner.0.as_deref()) { return; }
+        let retained = pending.get_untracked();
+        let retry = retained.is_some();
+        let request = match (retained, decision) {
+            (Some(request), None) => request,
+            (None, Some((rendered_key, comment_id, expected_revision, status))) => {
+                let Some(Ok((key, loaded))) = untrack(|| detail.get()) else { return; };
+                if loaded.thread.tenant_id != current.scope.tenant_id || key != rendered_key || !key.admits(&detail_key.get_untracked(), &loaded, &comment_id, expected_revision) {
+                    return;
+                }
+                let Some(row) = loaded.comments.iter().find(|row| row.id.to_string() == comment_id) else { return; };
+                let command = SetCommentStatusCommand::new(comment_id, expected_revision, status, row.requested_locale.clone());
+                RetainedModeration::new(current, command)
+            }
+            _ => return,
+        };
+        if transport::moderation_journal::retain(&request, retry).is_err() {
+            journal_failed.set(true);
             return;
         }
-        set_busy_key.set(Some(crate::core::format_busy_key("comment", &comment_id)));
+        let attempt = epoch.get_untracked();
+        set_mutation_error.set(None);
+        pending.set(Some(request.clone()));
+        set_busy_key.set(Some(crate::core::format_busy_key("comment", &request.command.comment_id)));
         spawn_local(async move {
-            match transport::set_comment_status(command).await {
-                Ok(_) => set_refresh_nonce.update(|value| *value += 1),
-                Err(err) => {
-                    set_mutation_error.set(Some(format!(
-                        "{}: {err}",
-                        t(
-                            Some(locale_value.as_str()),
-                            "comments.error.updateComment",
-                            "Failed to update comment",
-                        )
-                    )));
-                    set_refresh_nonce.update(|value| *value += 1);
+            let result = transport::set_comment_status(request.clone()).await;
+            if epoch.try_get_untracked() != Some(attempt)
+                || principal.try_get_untracked().as_ref() != Some(&owner)
+                || token.try_get_untracked() != Some(credential)
+                || pending.try_get_untracked().flatten().as_ref() != Some(&request)
+            { return; }
+            if let Ok(outcome) = result {
+                if transport::moderation_journal::clear(&request).is_err() {
+                    journal_failed.set(true);
+                } else {
+                    pending.set(None);
+                    set_refresh_nonce.update(|value| *value = value.saturating_add(1));
+                    if outcome == ModerationOutcome::Rejected {
+                        set_mutation_error.set(Some(t(
+                            Some(locale.get_untracked().as_str()), "comments.moderation.rejected",
+                            "Decision rejected. Review the refreshed comment before trying again.",
+                        ).into_owned()));
+                    }
                 }
             }
             set_busy_key.set(None);
         });
-    };
+    });
 
     view! {
         <div class="space-y-6">
@@ -268,6 +317,30 @@ pub fn CommentsAdmin() -> impl IntoView {
                     {error}
                 </div>
             })}
+
+            {move || {
+                if journal_failed.get() {
+                    Some(view! {
+                        <p role="alert" class="text-sm text-destructive">
+                            {t(Some(locale.get().as_str()), "comments.moderation.journalError",
+                                "Moderation recovery is unavailable. Reload before continuing.")}
+                        </p>
+                    }.into_any())
+                } else if let Some(request) = pending.get() {
+                    Some(view! {
+                        <div role="status" class="space-y-2 rounded-xl border border-border p-4 text-sm">
+                            <p>{t(Some(locale.get().as_str()), "comments.moderation.outcomeUnknown",
+                                "Moderation outcome is not confirmed. Retry the exact decision before continuing.")}</p>
+                            <p class="text-muted-foreground">{format!("{} · {} · revision {}", request.command.comment_id, crate::core::comment_status_label(request.command.status), request.command.expected_revision)}</p>
+                            <button type="button" class="rounded-lg border border-border px-3 py-2 disabled:opacity-50"
+                                disabled=move || busy_key.get().is_some() || session.get().is_none()
+                                on:click=move |_| submit.run(None)>
+                                {t(Some(locale.get().as_str()), "comments.moderation.retry", "Retry moderation")}
+                            </button>
+                        </div>
+                    }.into_any())
+                } else { None }
+            }}
 
             <section class="rounded-2xl border border-border bg-card p-6 shadow-sm">
                 <div class="grid gap-3 md:grid-cols-4">
@@ -350,9 +423,8 @@ pub fn CommentsAdmin() -> impl IntoView {
                                     paging_threads
                                         .get()
                                         .and_then(|res| res.ok())
-                                        .map(|payload| {
-                                            (page.get() * crate::core::DEFAULT_PAGE_SIZE)
-                                                >= payload.total
+                                        .map(|(key, payload)| {
+                                            key != threads_key.get() || page.get().saturating_mul(crate::core::DEFAULT_PAGE_SIZE) >= payload.total
                                         })
                                         .unwrap_or(true)
                                 }
@@ -365,7 +437,7 @@ pub fn CommentsAdmin() -> impl IntoView {
                     <Suspense fallback=move || view! { <div class="h-64 animate-pulse rounded-xl bg-muted"></div> }>
                         {move || {
                             view_threads.get().map(|result| match result {
-                                Ok(payload) => view! {
+                                Ok((key, payload)) if key == threads_key.get() => view! {
                                     <div class="space-y-3">
                                         <div class="text-sm text-muted-foreground">
                                             {crate::i18n::format(
@@ -415,6 +487,7 @@ pub fn CommentsAdmin() -> impl IntoView {
                                         </div>
                                     </div>
                                 }.into_any(),
+                                Ok(_) => view! { <div role="status" class="h-16 animate-pulse rounded-xl bg-muted"></div> }.into_any(),
                                 Err(err) => view! {
                                     <div class="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
                                         {format!("{}: {err}", load_threads_error.clone())}
@@ -432,7 +505,7 @@ pub fn CommentsAdmin() -> impl IntoView {
                             <button
                                 type="button"
                                 class="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50"
-                                disabled=move || selected_thread_id.get().is_none() || busy_key.get().is_some()
+                                disabled=move || selected_thread_id.get().is_none() || busy_key.get().is_some() || pending.get().is_some() || journal_failed.get() || session.get().is_none()
                                 on:click=move |_| update_thread_status(CommentThreadStatus::Open)
                             >
                                 {open_label}
@@ -440,7 +513,7 @@ pub fn CommentsAdmin() -> impl IntoView {
                             <button
                                 type="button"
                                 class="rounded-lg border border-border px-3 py-2 text-sm disabled:opacity-50"
-                                disabled=move || selected_thread_id.get().is_none() || busy_key.get().is_some()
+                                disabled=move || selected_thread_id.get().is_none() || busy_key.get().is_some() || pending.get().is_some() || journal_failed.get() || session.get().is_none()
                                 on:click=move |_| update_thread_status(CommentThreadStatus::Closed)
                             >
                                 {closed_label}
@@ -450,7 +523,7 @@ pub fn CommentsAdmin() -> impl IntoView {
                     <Suspense fallback=move || view! { <div class="h-72 animate-pulse rounded-xl bg-muted"></div> }>
                         {move || {
                             detail.get().map(|result| match result {
-                                Ok(detail) => {
+                                Ok((key, detail)) if key == detail_key.get() => {
                                     let detail_view_model = CommentThreadDetailViewModel::from_detail(&detail);
                                     view! {
                                     <div class="space-y-4">
@@ -474,10 +547,10 @@ pub fn CommentsAdmin() -> impl IntoView {
                                                 let comment_id = comment_view_model.id.clone();
                                                 let comment_status = comment_view_model.status;
                                                 let expected_revision = comment_view_model.revision;
-                                                let is_comment_busy = {
-                                                    let cid = comment_id.clone();
-                                                    Signal::derive(move || !expected_revision.is_some_and(|revision| revision > 0) || crate::core::is_busy(busy_key.get().as_deref(), "comment", &cid) || busy_key.get().is_some())
-                                                };
+                                                let is_comment_busy = Signal::derive(move || !expected_revision.is_some_and(|revision| revision > 0)
+                                                    || busy_key.get().is_some() || pending.get().is_some()
+                                                    || journal_failed.get() || session.get().is_none());
+                                                let rendered_key = key.clone();
                                                 view! {
                                                     <div class="rounded-xl border border-border p-4">
                                                         <div class="flex flex-wrap items-center justify-between gap-3">
@@ -501,7 +574,8 @@ pub fn CommentsAdmin() -> impl IntoView {
                                                                     disabled=is_comment_busy
                                                                     on_click=Callback::new({
                                                                         let comment_id = comment_id.clone();
-                                                                        move |_| update_comment_status(comment_id.clone(), expected_revision, CommentStatus::Pending)
+                                                                        let key = rendered_key.clone();
+                                                                        move |_| { if let Some(revision) = expected_revision { submit.run(Some((key.clone(), comment_id.clone(), revision, CommentStatus::Pending))); } }
                                                                     })
                                                                 />
                                                                 <StatusButton
@@ -510,7 +584,8 @@ pub fn CommentsAdmin() -> impl IntoView {
                                                                     disabled=is_comment_busy
                                                                     on_click=Callback::new({
                                                                         let comment_id = comment_id.clone();
-                                                                        move |_| update_comment_status(comment_id.clone(), expected_revision, CommentStatus::Approved)
+                                                                        let key = rendered_key.clone();
+                                                                        move |_| { if let Some(revision) = expected_revision { submit.run(Some((key.clone(), comment_id.clone(), revision, CommentStatus::Approved))); } }
                                                                     })
                                                                 />
                                                                 <StatusButton
@@ -519,14 +594,15 @@ pub fn CommentsAdmin() -> impl IntoView {
                                                                     disabled=is_comment_busy
                                                                     on_click=Callback::new({
                                                                         let comment_id = comment_id.clone();
-                                                                        move |_| update_comment_status(comment_id.clone(), expected_revision, CommentStatus::Spam)
+                                                                        let key = rendered_key.clone();
+                                                                        move |_| { if let Some(revision) = expected_revision { submit.run(Some((key.clone(), comment_id.clone(), revision, CommentStatus::Spam))); } }
                                                                     })
                                                                 />
                                                                 <StatusButton
                                                                     label=trash_label.clone()
                                                                     active=comment_status == CommentStatus::Trash
                                                                     disabled=is_comment_busy
-                                                                    on_click=Callback::new(move |_| update_comment_status(comment_id.clone(), expected_revision, CommentStatus::Trash))
+                                                                    on_click=Callback::new(move |_| { if let Some(revision) = expected_revision { submit.run(Some((rendered_key.clone(), comment_id.clone(), revision, CommentStatus::Trash))); } })
                                                                 />
                                                             </div>
                                                         </div>
@@ -550,6 +626,7 @@ pub fn CommentsAdmin() -> impl IntoView {
                                     </div>
                                 }.into_any()
                                 },
+                                Ok(_) => view! { <div role="status" class="h-16 animate-pulse rounded-xl bg-muted"></div> }.into_any(),
                                 Err(err) => view! {
                                     <div class="rounded-xl border border-dashed border-border px-4 py-8 text-sm text-muted-foreground">
                                         {format!("{err}")}

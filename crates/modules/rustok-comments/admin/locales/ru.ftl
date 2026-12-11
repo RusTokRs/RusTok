@@ -44,3 +44,7 @@ comments-threads-total =
        *[other] найдено { $count } треда
     }
 comments-title = Модерация комментариев
+comments-moderation-journalError = Восстановление модерации недоступно. Перезагрузите страницу перед продолжением.
+comments-moderation-outcomeUnknown = Результат модерации не подтверждён. Повторите исходное решение перед продолжением.
+comments-moderation-retry = Повторить модерацию
+comments-moderation-rejected = Решение отклонено. Проверьте обновлённый комментарий перед повторной попыткой.

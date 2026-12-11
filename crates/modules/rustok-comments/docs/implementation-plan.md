@@ -415,3 +415,18 @@ Maintainers should run the relevant broader subset, including:
    evidence.
 7. Keep migrations append-only and preserve both database uniqueness invariants.
 8. Update local/central contracts when the Comments boundary changes.
+
+### Standalone admin durable moderation (2026-12-11)
+
+Comment status actions use the host-selected CommentsThreadPort, not a direct
+service mutation. Native requests check current tenant, authenticated user,
+module enablement and moderation permission; command identity, exact expected
+revision and both locale inputs remain stable on replay. The Leptos session
+journal is one unresolved command per tenant/actor and tab, survives reload and
+thread navigation, blocks new actions on unknown results or storage failures,
+and clears only for confirmed success/rejection. Principal/credential epochs
+and detail generation keys guard late acknowledgements and stale rows.
+Thread-status changes remain scope-checked service operations, not durable
+commands; tab closure may lose the local recovery journal. Regression sources
+cover retained payload identity and stale detail admission. Build, tests and
+mounted transport/storage acceptance not executed.

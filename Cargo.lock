@@ -15562,6 +15562,7 @@ version = "0.1.0"
 dependencies = [
  "leptos",
  "leptos-ui-routing",
+ "leptos-use",
  "leptos_axum",
  "rustok-api",
  "rustok-auth-ui",

@@ -38,3 +38,7 @@ comments-threads-total =
        *[other] { $count } matching threads
     }
 comments-title = Comments Moderation
+comments-moderation-journalError = Moderation recovery is unavailable. Reload before continuing.
+comments-moderation-outcomeUnknown = Moderation outcome is not confirmed. Retry the exact decision before continuing.
+comments-moderation-retry = Retry moderation
+comments-moderation-rejected = Decision rejected. Review the refreshed comment before trying again.

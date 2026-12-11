@@ -8,16 +8,17 @@
 //! headless fallback contract.
 
 pub(crate) mod native_server_adapter;
+pub(crate) mod moderation_journal;
 
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 
 use crate::core::{
-    CommentThreadDetailRequest, CommentThreadsRequest, SetCommentStatusCommand,
-    SetThreadStatusCommand,
+    CommentThreadDetailRequest, CommentThreadsRequest, ModerationOutcome, ModerationScope,
+    ModerationSession, RetainedModeration, SetThreadStatusCommand,
 };
-use rustok_comments::{CommentRecord, CommentThreadDetail, CommentThreadSummary};
+use rustok_comments::{CommentThreadDetail, CommentThreadSummary};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum CommentsAdminTransportError {
@@ -77,11 +78,12 @@ pub(crate) async fn fetch_thread_detail(
 }
 
 pub(crate) async fn set_thread_status(
+    scope: ModerationScope,
     command: SetThreadStatusCommand,
 ) -> Result<CommentThreadSummary, CommentsAdminTransportError> {
     match ACTIVE_TRANSPORT_PATH {
         CommentsAdminTransportPath::NativeServer => {
-            native_server_adapter::set_thread_status(command)
+            native_server_adapter::set_thread_status(scope, command)
                 .await
                 .map_err(Into::into)
         }
@@ -89,8 +91,8 @@ pub(crate) async fn set_thread_status(
 }
 
 pub(crate) async fn set_comment_status(
-    command: SetCommentStatusCommand,
-) -> Result<CommentRecord, CommentsAdminTransportError> {
+    command: RetainedModeration,
+) -> Result<ModerationOutcome, CommentsAdminTransportError> {
     match ACTIVE_TRANSPORT_PATH {
         CommentsAdminTransportPath::NativeServer => {
             native_server_adapter::set_comment_status(command)
@@ -98,6 +100,10 @@ pub(crate) async fn set_comment_status(
                 .map_err(Into::into)
         }
     }
+}
+
+pub(crate) async fn fetch_moderation_session() -> Result<ModerationSession, CommentsAdminTransportError> {
+    native_server_adapter::fetch_moderation_session().await.map_err(Into::into)
 }
 
 #[cfg(test)]

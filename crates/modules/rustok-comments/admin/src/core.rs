@@ -147,7 +147,8 @@ impl SetThreadStatusCommand {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SetCommentStatusCommand {
     pub comment_id: String,
     pub expected_revision: i64,
@@ -180,6 +181,80 @@ impl SetCommentStatusCommand {
         }
         Ok(parsed)
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ModerationScope {
+    pub tenant_id: Uuid,
+    pub actor_id: Uuid,
+}
+
+impl ModerationScope {
+    pub(crate) fn matches_actor(self, actor: Option<&str>) -> bool {
+        !self.tenant_id.is_nil() && !self.actor_id.is_nil()
+            && actor.and_then(|id| Uuid::parse_str(id).ok()) == Some(self.actor_id)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct ModerationSession {
+    pub scope: ModerationScope,
+    pub fallback_locale: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct RetainedModeration {
+    pub scope: ModerationScope,
+    pub command_id: Uuid,
+    pub command: SetCommentStatusCommand,
+    pub fallback_locale: String,
+}
+
+impl RetainedModeration {
+    pub(crate) fn new(session: ModerationSession, command: SetCommentStatusCommand) -> Self {
+        Self {
+            scope: session.scope,
+            command_id: Uuid::new_v4(),
+            command,
+            fallback_locale: session.fallback_locale,
+        }
+    }
+
+    pub(crate) fn valid_for(&self, scope: ModerationScope) -> bool {
+        self.scope == scope
+            && !scope.tenant_id.is_nil()
+            && !scope.actor_id.is_nil()
+            && !self.command_id.is_nil()
+            && self.command.validate().is_ok()
+            && !self.command.locale.trim().is_empty()
+            && !self.fallback_locale.trim().is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DetailKey {
+    pub actor_id: Option<String>,
+    pub tenant: Option<String>,
+    pub thread_id: Option<String>,
+    pub locale: String,
+    pub generation: u64,
+}
+
+impl DetailKey {
+    pub(crate) fn admits(&self, live: &Self, detail: &CommentThreadDetail, comment_id: &str, revision: i64) -> bool {
+        self == live
+            && revision > 0
+            && self.thread_id.as_deref().and_then(|id| Uuid::parse_str(id).ok()) == Some(detail.thread.id)
+            && detail.comments.iter().any(|row| row.id.to_string() == comment_id && row.revision == Some(revision))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) enum ModerationOutcome {
+    Applied,
+    Rejected,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,11 +363,6 @@ pub(crate) fn comment_status_label(status: CommentStatus) -> &'static str {
 
 pub(crate) fn format_busy_key(entity: &str, id: &str) -> String {
     format!("{entity}:{id}")
-}
-
-pub(crate) fn is_busy(busy_key: Option<&str>, entity: &str, id: &str) -> bool {
-    let expected = format_busy_key(entity, id);
-    busy_key == Some(&expected)
 }
 
 fn format_target_label(target_type: &str, target_id: &str) -> String {
@@ -562,13 +632,34 @@ mod tests {
     }
 
     #[test]
-    fn verifies_busy_key_formatting_and_predicate() {
-        let key = format_busy_key("thread", "123");
-        assert_eq!(key, "thread:123");
-        assert!(is_busy(Some("thread:123"), "thread", "123"));
-        assert!(!is_busy(Some("thread:456"), "thread", "123"));
-        assert!(!is_busy(Some("comment:123"), "thread", "123"));
-        assert!(!is_busy(None, "thread", "123"));
+    fn verifies_busy_key_formatting() {
+        assert_eq!(format_busy_key("thread", "123"), "thread:123");
+    }
+
+    #[test]
+    fn detail_admission_rejects_stale_generation_thread_actor_and_revision() {
+        let thread = thread_summary(Uuid::new_v4(), CommentThreadStatus::Open, 1);
+        let row = comment_record();
+        let id = row.id.to_string();
+        let key = DetailKey {
+            actor_id: Some(Uuid::new_v4().to_string()),
+            tenant: Some("tenant".into()),
+            thread_id: Some(thread.id.to_string()),
+            locale: "ru".into(),
+            generation: 4,
+        };
+        let detail = CommentThreadDetail { thread, comments: vec![row], total_comments: 1 };
+        assert!(key.admits(&key, &detail, &id, 1));
+        assert!(!key.admits(&key, &detail, &id, 2));
+        for live in [
+            DetailKey { generation: 5, ..key.clone() },
+            DetailKey { actor_id: Some(Uuid::new_v4().to_string()), ..key.clone() },
+            DetailKey { tenant: Some("other".into()), ..key.clone() },
+            DetailKey { thread_id: Some(Uuid::new_v4().to_string()), ..key.clone() },
+            DetailKey { locale: "en".into(), ..key.clone() },
+        ] {
+            assert!(!key.admits(&live, &detail, &id, 1));
+        }
     }
 
     #[test]
