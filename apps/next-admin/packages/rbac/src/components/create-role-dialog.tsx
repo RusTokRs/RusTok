@@ -13,7 +13,7 @@ import {
 import { Input } from '@/shared/ui/shadcn/input';
 import { Button } from '@/shared/ui/shadcn/button';
 import { toast } from 'sonner';
-import { useRoleSubmission } from './use-role-submission';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import {
   createRole,
   type PlatformPermissionItem,
@@ -50,7 +50,7 @@ export function CreateRoleDialog({
   const [selectedPermissions, setSelectedPermissions] = React.useState<
     string[]
   >([]);
-  const { submitting, pending, mounted, submit } = useRoleSubmission();
+  const { submitting, pending, mounted, submit } = useAdminSubmission();
 
   // Auto-slug from name
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {

@@ -20,11 +20,24 @@ link or unknown outcome closes the form and removes the matching token from the
 browser URL where possible. An input or rate-limit refusal can be corrected
 manually. Invitation acceptance does not sign in or change the current session.
 
+On the Users page, the Create user action independently asks the server for
+the current actor's `users:create` and `users:manage` decisions. The existing
+directory route and list admission remain separate. The default command
+creates an active Customer without an explicit role or status; the
+`users:manage` path can choose a status and roles from `userRoleChoices`
+without a target user. The form sends the chosen UUID and slug together to
+`createUser`. It binds every call to the original dashboard tenant/session
+and clears the password on submission. The owner checks live write authority
+and the client verifies the receipt's user ID, email, role and status.
+A missing or mismatched receipt never triggers a retry; the operator closes
+the dialog and checks the refreshed directory before deciding to try again.
+
 The Users table and profile use the same RBAC role-assignment dialog.
 The dashboard's tenant/session-bound owner hint controls whether either
 entry point appears. An unavailable or negative hint leaves assignment
 unavailable; it does not block profile metadata editing. The dialog loads
-the persisted tenant role catalog only when opened. Both entry points pin
+the server-filtered choices only for the selected user, and does not fall back
+to the tenant catalog. Both entry points pin
 the target user, selected role UUID and slug, and dashboard session.
 Role assignment is a separate action from saving a profile name. After a
 matching owner receipt, the table re-fetches its current query and the

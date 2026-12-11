@@ -27,9 +27,11 @@
 
 ## Build composition
 
-Default builds select Blog and Forum via `ui-blog` and `ui-forum`. Without
-default features, `ssr` does not select either UI package. Managed build plans
-select both from the target snapshot. Live native
+Default builds select Blog, Forum, and Profiles via `ui-blog`, `ui-forum`,
+and `ui-profiles`. Without default features, `ssr` does not select these UI
+packages. Build plans select them from the target snapshot; the server's
+`mod-profiles` forwards `ui-profiles` only when Storefront is embedded. Without
+it, the generated storefront has no Profiles registration. Live native
 membership changes still require a candidate build and activation boundary;
 selecting compile features does not change the serving composition.
 

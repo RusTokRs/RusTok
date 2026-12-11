@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use rustok_iggy::IggyTransport;
 use rustok_iggy_connector::migrations::{
     ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceiptStore,
 };
@@ -15,9 +14,9 @@ use rustok_social_graph::index_consumer::{
 };
 use rustok_telemetry::runtime_consumer_metrics;
 use rustok_events_module::{
-    ContractDecodeFailure, ContractDelivery, ContractEventDelivery, ConsumerLoopExit,
-    ConsumerOpenError, ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll,
-    finish_iggy_consumer, open_contract_consumer,
+    ContractConsumer, ContractDecodeFailure, ContractDelivery, ContractEventDelivery,
+    ConsumerLoopExit, ConsumerOpenError, ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS,
+    consumer_idle_poll, finish_iggy_consumer,
 };
 use tokio::task::JoinHandle;
 use uuid::Uuid;
@@ -44,7 +43,6 @@ const STAGE_PROJECTION: &str = "projection";
 const STAGE_DLQ_PUBLISH: &str = "dlq_publish";
 const STAGE_POISON_RECEIPT: &str = "poison_receipt";
 const STAGE_ACKNOWLEDGEMENT: &str = "acknowledgement";
-const DLQ_RECEIPT_IN_PROGRESS_CODE: &str = "social_graph.index.dlq_publish_in_progress";
 const POISON_CLAIM_BUSY_CODE: &str = "iggy.connector.poison_claim_busy";
 static SOCIAL_GRAPH_INDEX_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 
@@ -149,10 +147,6 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
             "{ENABLE_ENV}=true requires an Iggy-backed Events profile"
         )));
     }
-    let transport = ctx.shared_get::<Arc<IggyTransport>>().ok_or_else(|| {
-        Error::Message("Events runtime did not provide the configured Iggy transport".to_string())
-    })?;
-
     let stop = StopHandle::ensure(ctx);
     if stop.is_stopping() {
         return Err(Error::Message(
@@ -202,8 +196,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
             )));
         }
     };
-    let cursor = open_contract_consumer(
-        &transport,
+    let cursor = event_runtime.open_contract_consumer(
         SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
         SOCIAL_GRAPH_INDEX_TOPIC,
         &stop.subscribe(),
@@ -239,7 +232,8 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
             )));
         }
     };
-    let consumer = preparation.attach_cursor(group);
+    let consumer = preparation.into_consumer();
+    let group = Arc::new(group);
     let poison_receipts = ConsumerPoisonReceiptStore::new(ctx.db_clone());
     let poison_publisher_id = Uuid::new_v4();
 
@@ -269,6 +263,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
                 instance_id,
                 _handle: tokio::spawn(social_graph_index_worker_loop(
                     consumer,
+                    group,
                     poison_receipts,
                     poison_publisher_id,
                     config,
@@ -282,7 +277,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
     if let Err(error) = finish_iggy_consumer(
         "Social Graph Index consumer",
         ConsumerLoopExit::Stopped,
-        consumer.shutdown(),
+        group.shutdown(),
     )
     .await
     {
@@ -299,6 +294,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
 
 async fn social_graph_index_worker_loop(
     consumer: SocialGraphIndexConsumer,
+    group: Arc<ContractConsumer>,
     poison_receipts: ConsumerPoisonReceiptStore,
     poison_publisher_id: Uuid,
     config: SocialGraphIndexWorkerConfig,
@@ -313,7 +309,7 @@ async fn social_graph_index_worker_loop(
 
         let Some(received) = rustok_events_module::receive_delivery_until_stop(
             &mut stop_rx,
-            consumer.receive_delivery(),
+            group.receive_delivery(),
         )
         .await
         else {
@@ -328,7 +324,7 @@ async fn social_graph_index_worker_loop(
         match received {
             Ok(Some(ContractDelivery::Event(consumed))) => {
                 if let Err(exit) =
-                    handle_event_delivery(&consumer, &config, &mut stop_rx, consumed).await
+                    handle_event_delivery(&consumer, &group, &config, &mut stop_rx, consumed).await
                 {
                     break exit;
                 }
@@ -336,6 +332,7 @@ async fn social_graph_index_worker_loop(
             Ok(Some(ContractDelivery::DecodeFailure(failure))) => {
                 if let Err(exit) = handle_decode_failure(
                     &consumer,
+                    &group,
                     &poison_receipts,
                     poison_publisher_id,
                     &config,
@@ -353,35 +350,36 @@ async fn social_graph_index_worker_loop(
                     break ConsumerLoopExit::Stopped;
                 }
             }
-            Err(error) => {
+            Err(_error) => {
+                let error_code = "social_graph.index.transport_unavailable";
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_RECEIVE,
-                    error.stable_code(),
+                    error_code,
                 );
                 record_worker_termination("receive_failure");
                 tracing::error!(
                     worker = METRICS_CONSUMER,
-                    error_code = error.stable_code(),
-                    retryable = error.is_retryable(),
+                    error_code,
                     "Social Graph Index broker receive failed; persistent cursor remains uncommitted"
                 );
                 break ConsumerLoopExit::Failed("social_graph_index_receive_failed");
             }
         }
     };
-    finish_iggy_consumer("Social Graph Index", exit, consumer.shutdown()).await
+    finish_iggy_consumer("Social Graph Index", exit, group.shutdown()).await
 }
 
 async fn handle_event_delivery(
     consumer: &SocialGraphIndexConsumer,
+    group: &Arc<ContractConsumer>,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     let delivery_started = Instant::now();
     runtime_consumer_metrics::begin_delivery(METRICS_CONSUMER, consumed.offset());
-    match process_delivery(consumer, config, stop_rx, &consumed).await {
+    match process_delivery(consumer, group, config, stop_rx, &consumed).await {
         Ok(DeliveryCompletion::Completed(outcome)) => {
             let outcome_label = process_outcome_label(&outcome);
             runtime_consumer_metrics::complete_delivery(
@@ -422,6 +420,7 @@ async fn handle_event_delivery(
 
 async fn handle_decode_failure(
     consumer: &SocialGraphIndexConsumer,
+    group: &Arc<ContractConsumer>,
     poison_receipts: &ConsumerPoisonReceiptStore,
     poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
@@ -432,6 +431,7 @@ async fn handle_decode_failure(
     runtime_consumer_metrics::begin_delivery(METRICS_CONSUMER, Some(failure.offset()));
     match process_decode_failure(
         consumer,
+        group,
         poison_receipts,
         poison_publisher_id,
         config,
@@ -505,6 +505,7 @@ enum RawPoisonCompletion {
 
 async fn process_delivery(
     consumer: &SocialGraphIndexConsumer,
+    group: &Arc<ContractConsumer>,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: &ContractEventDelivery,
@@ -513,7 +514,7 @@ async fn process_delivery(
     loop {
         match consumer.project_consumed(consumed).await {
             Ok(outcome) => {
-                return acknowledge_terminal_result(consumer, config, stop_rx, consumed, outcome)
+                return acknowledge_terminal_result(consumer, group, config, stop_rx, consumed, outcome)
                     .await;
             }
             Err(error) => {
@@ -542,21 +543,25 @@ async fn process_delivery(
                     continue;
                 }
 
-                let continuing_durable_receipt = error_code == DLQ_RECEIPT_IN_PROGRESS_CODE;
-                if config.dlq_enabled || continuing_durable_receipt {
+                let should_terminalize = consumer
+                    .should_terminalize_to_dlq(consumed, config.dlq_enabled)
+                    .await
+                    .map_err(|error| {
+                        format!("failed to resolve terminal outcome [{}]", error.stable_code())
+                    })?;
+                if should_terminalize {
                     let publish_outcome = match publish_dead_lettered_result(
-                        consumer, config, stop_rx, consumed, error_code, attempt,
+                        consumer, group, config, stop_rx, consumed, error_code, attempt,
                     )
                     .await?
                     {
                         DlqPublishCompletion::Published(outcome) => outcome,
                         DlqPublishCompletion::Stopped => return Ok(DeliveryCompletion::Stopped),
                     };
-                    let terminal_error_code = if continuing_durable_receipt
-                        || matches!(
-                            publish_outcome,
-                            SocialGraphIndexDlqPublishOutcome::PreviouslyPublished
-                        ) {
+                    let terminal_error_code = if matches!(
+                        publish_outcome,
+                        SocialGraphIndexDlqPublishOutcome::PreviouslyPublished
+                    ) {
                         SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE
                     } else {
                         error_code
@@ -572,6 +577,7 @@ async fn process_delivery(
                     );
                     return acknowledge_terminal_result(
                         consumer,
+                        group,
                         config,
                         stop_rx,
                         consumed,
@@ -592,6 +598,7 @@ async fn process_delivery(
 
 async fn publish_dead_lettered_result(
     consumer: &SocialGraphIndexConsumer,
+    group: &Arc<ContractConsumer>,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: &ContractEventDelivery,
@@ -600,8 +607,17 @@ async fn publish_dead_lettered_result(
 ) -> std::result::Result<DlqPublishCompletion, String> {
     let mut attempt = 1;
     loop {
+        let publish_group = Arc::clone(group);
         match consumer
-            .publish_consumed_to_dlq(consumed, stable_error_code, projection_attempt_count)
+            .publish_consumed_to_dlq(
+                consumed,
+                stable_error_code,
+                projection_attempt_count,
+                move |poison| {
+                    let group = Arc::clone(&publish_group);
+                    async move { group.publish_poison(&poison).await }
+                },
+            )
             .await
         {
             Ok(outcome) => {
@@ -651,6 +667,7 @@ async fn publish_dead_lettered_result(
 
 async fn process_decode_failure(
     consumer: &SocialGraphIndexConsumer,
+    group: &Arc<ContractConsumer>,
     poison_receipts: &ConsumerPoisonReceiptStore,
     poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
@@ -772,7 +789,8 @@ async fn process_decode_failure(
                 );
             }
             Ok(ConsumerPoisonPublishClaim::Claimed) => {
-                match consumer.publish_decode_failure_to_dlq(failure).await {
+                let poison = failure.poison();
+                match group.publish_poison(&poison).await {
                     Ok(()) => {
                         runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, "published");
                         mark_raw_poison_published(
@@ -842,6 +860,7 @@ async fn process_decode_failure(
 
     acknowledge_raw_poison_result(
         consumer,
+        group,
         poison_receipts,
         &identity,
         config,
@@ -915,6 +934,7 @@ async fn mark_raw_poison_published(
 
 async fn acknowledge_raw_poison_result(
     consumer: &SocialGraphIndexConsumer,
+    group: &Arc<ContractConsumer>,
     poison_receipts: &ConsumerPoisonReceiptStore,
     identity: &ConsumerPoisonIdentity,
     config: &SocialGraphIndexWorkerConfig,
@@ -924,7 +944,17 @@ async fn acknowledge_raw_poison_result(
 ) -> std::result::Result<RawPoisonCompletion, String> {
     let mut attempt = 1;
     loop {
-        match consumer.acknowledge_decode_failure(failure).await {
+        let acknowledgement = match consumer
+            .prepare_decode_failure_acknowledgement(failure)
+            .await
+        {
+            Ok(()) => group
+                .acknowledge_decode_failure(failure)
+                .await
+                .map_err(|_| "social_graph.index.transport_unavailable"),
+            Err(error) => Err(error.stable_code()),
+        };
+        match acknowledgement {
             Ok(()) => {
                 if let Err(error) = poison_receipts.mark_acknowledged(identity).await {
                     runtime_consumer_metrics::record_failure(
@@ -940,17 +970,17 @@ async fn acknowledge_raw_poison_result(
                 }
                 return Ok(RawPoisonCompletion::Completed { recovered });
             }
-            Err(error) if config.retry.can_retry(attempt) => {
+            Err(error_code) if config.retry.can_retry(attempt) => {
                 let delay_ms = config.retry.retry_delay_ms(attempt);
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_ACKNOWLEDGEMENT,
-                    error.stable_code(),
+                    error_code,
                 );
                 runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_ACKNOWLEDGEMENT);
                 tracing::warn!(
                     worker = METRICS_CONSUMER,
-                    error_code = error.stable_code(),
+                    error_code,
                     attempt,
                     retry_delay_ms = delay_ms,
                     "Durable neutral poison result exists but broker acknowledgement failed; retrying acknowledgement only"
@@ -960,15 +990,14 @@ async fn acknowledge_raw_poison_result(
                 }
                 attempt += 1;
             }
-            Err(error) => {
+            Err(error_code) => {
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_ACKNOWLEDGEMENT,
-                    error.stable_code(),
+                    error_code,
                 );
                 return Err(format!(
-                    "raw poison broker acknowledgement failed after {attempt} attempt(s) [{}]; durable neutral receipt remains published and redelivery retries acknowledgement only",
-                    error.stable_code()
+                    "raw poison broker acknowledgement failed after {attempt} attempt(s) [{error_code}]; durable neutral receipt remains published and redelivery retries acknowledgement only"
                 ));
             }
         }
@@ -977,14 +1006,23 @@ async fn acknowledge_raw_poison_result(
 
 async fn acknowledge_terminal_result(
     consumer: &SocialGraphIndexConsumer,
+    group: &Arc<ContractConsumer>,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: &ContractEventDelivery,
     outcome: SocialGraphIndexProcessOutcome,
 ) -> std::result::Result<DeliveryCompletion, String> {
+    let group = Arc::clone(group);
     let mut attempt = 1;
     loop {
-        match consumer.acknowledge_consumed(consumed).await {
+        let acknowledge_group = Arc::clone(&group);
+        match consumer
+            .acknowledge_consumed(consumed, move |delivery| {
+                let group = Arc::clone(&acknowledge_group);
+                async move { group.acknowledge(&delivery).await }
+            })
+            .await
+        {
             Ok(()) => return Ok(DeliveryCompletion::Completed(outcome)),
             Err(error) if config.retry.can_retry(attempt) => {
                 let delay_ms = config.retry.retry_delay_ms(attempt);

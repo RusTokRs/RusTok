@@ -8,7 +8,8 @@ import { useSearchParams } from 'next/navigation';
 import type { UsersResponse } from '@/entities/user';
 import { parseAsPositiveSafeInteger } from '@/shared/lib/parsers';
 import { USERS_DEFAULT_PAGE_SIZE, UsersTable } from './users-table';
-import { parseUserDirectoryStatus } from './users-table/columns';
+import { parseUserDirectoryStatus } from '../model/user-status';
+import { UserCreationAction } from './user-creation-action';
 
 const USERS_QUERY = `
 query Users($pagination: PaginationInput, $filter: UsersFilter, $search: String) {
@@ -53,18 +54,21 @@ export default function UsersView() {
     );
   }, [scope, page, perPage, search, roleFilter, statusFilter, t]);
   const { result, reload } = useAdminQuery(fetchUsers);
-  if (result.status === 'loading') return <p role='status'>{t('detail.loading')}</p>;
-  if (result.status === 'error') return <p role='alert'>{result.message}</p>;
-  const { edges, pageInfo } = result.data.users;
+  const users = result.status === 'ready' ? result.data.users : null;
 
   return (
     <div className='flex flex-1 flex-col space-y-4'>
-      <UsersTable
-        data={edges.map((edge) => edge.node)}
-        totalItems={pageInfo.totalCount}
-        pagination={{ pageIndex: page - 1, pageSize: perPage }}
-        onRoleAssigned={reload}
-      />
+      {scope && <UserCreationAction key={scope.key} scope={scope} onRefresh={reload} />}
+      {result.status === 'loading' && <p role='status'>{t('detail.loading')}</p>}
+      {result.status === 'error' && <p role='alert'>{result.message}</p>}
+      {users && (
+        <UsersTable
+          data={users.edges.map((edge) => edge.node)}
+          totalItems={users.pageInfo.totalCount}
+          pagination={{ pageIndex: page - 1, pageSize: perPage }}
+          onRoleAssigned={reload}
+        />
+      )}
     </div>
   );
 }

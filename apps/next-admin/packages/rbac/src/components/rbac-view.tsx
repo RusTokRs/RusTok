@@ -187,7 +187,6 @@ export function RbacView({
       <AssignRoleDialog
         open={assignUserRoles && assignDialogOpen}
         onOpenChange={setAssignDialogOpen}
-        roles={roles}
         defaultRoleId={assignRoleId}
         onSuccess={onAuthorityChanged}
         token={token}

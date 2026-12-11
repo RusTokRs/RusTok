@@ -1,8 +1,9 @@
 use rustok_events::{
-    ContractEventEnvelope, DomainEvent, EVENT_SCHEMAS, EventEnvelope, RootDomainEvent,
-    RootEventEnvelope, ValidateEvent, contract_event_envelope_json_schema,
-    contract_event_payload_json_schema, domain_event_json_schema, event_contract_digests,
-    event_envelope_json_schema, event_schema, event_schemas,
+    ContractEventEnvelope, ContractEventPayload, DomainEvent, EVENT_SCHEMAS, EventEnvelope,
+    ProductIndexRefreshEvent, RootDomainEvent, RootEventEnvelope, ValidateEvent,
+    contract_event_envelope_json_schema, contract_event_payload_json_schema,
+    domain_event_json_schema, event_contract_digests, event_envelope_json_schema, event_schema,
+    event_schemas,
 };
 use uuid::Uuid;
 
@@ -594,6 +595,84 @@ fn every_domain_event_variant_roundtrips_through_envelope_json() {
         assert_eq!(restored.tenant_id, envelope.tenant_id);
         assert_eq!(restored.actor_id, envelope.actor_id);
         assert_eq!(restored.event, envelope.event);
+    }
+}
+
+#[test]
+fn product_index_refresh_envelopes_match_registered_wire_shapes() {
+    let (product_id, variant_id, refresh_id, tenant, actor, cause) =
+        (id(1), id(2), id(3), id(4), id(5), id(6));
+    for (event_type, variant, event, data, fields) in [
+        (
+            "product.index.locale_refresh_requested",
+            "LocaleRefreshRequested",
+            ProductIndexRefreshEvent::LocaleRefreshRequested {
+                product_id,
+                locale: "de".into(),
+                source_version: 7,
+            },
+            serde_json::json!({ "product_id": product_id, "locale": "de", "source_version": 7 }),
+            [
+                ("product_id", "uuid"),
+                ("locale", "string"),
+                ("source_version", "uint64"),
+            ],
+        ),
+        (
+            "product.index.variant_refresh_requested",
+            "VariantRefreshRequested",
+            ProductIndexRefreshEvent::VariantRefreshRequested {
+                product_id,
+                variant_id,
+                source_version: 7,
+            },
+            serde_json::json!({ "product_id": product_id, "variant_id": variant_id, "source_version": 7 }),
+            [
+                ("product_id", "uuid"),
+                ("variant_id", "uuid"),
+                ("source_version", "uint64"),
+            ],
+        ),
+    ] {
+        let schema = event_schema(event_type).expect("Product refresh schema");
+        assert_eq!(schema.version, 1);
+        assert!(schema.fields.iter().all(|field| !field.optional));
+        assert_eq!(
+            schema
+                .fields
+                .iter()
+                .map(|field| (field.name, field.data_type))
+                .collect::<Vec<_>>(),
+            fields,
+        );
+        let envelope = ContractEventEnvelope::new_with_envelope_id_and_causation(
+            refresh_id,
+            tenant,
+            Some(actor),
+            cause,
+            event.clone(),
+        )
+        .expect("registered Product refresh");
+        let wire = serde_json::to_value(envelope).unwrap();
+        assert_eq!(wire["event_type"], event_type);
+        assert_eq!(wire["schema_version"], 1);
+        assert_eq!(
+            wire["event"],
+            serde_json::json!({
+                "family": "product_index_refresh",
+                "event": { "type": variant, "data": data },
+            })
+        );
+        let decoded: ContractEventEnvelope = serde_json::from_value(wire).unwrap();
+        assert_eq!(
+            decoded.payload().unwrap(),
+            &ContractEventPayload::ProductIndexRefresh(event)
+        );
+        assert_eq!(decoded.id(), refresh_id);
+        assert_eq!(decoded.correlation_id(), refresh_id);
+        assert_eq!(decoded.tenant_id(), tenant);
+        assert_eq!(decoded.actor_id(), Some(actor));
+        assert_eq!(decoded.causation_id(), Some(cause));
     }
 }
 

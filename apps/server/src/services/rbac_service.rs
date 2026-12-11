@@ -328,6 +328,17 @@ impl RbacService {
         Self::get_user_role_slug_authoritative(db, tenant_id, user_id).await
     }
 
+    pub(crate) async fn get_user_role_slugs(
+        db: &DatabaseConnection,
+        tenant_id: uuid::Uuid,
+        user_ids: &[uuid::Uuid],
+    ) -> Result<std::collections::HashMap<uuid::Uuid, String>> {
+        Self::record_authz_entrypoint_call("get_user_role_slugs", "library");
+        rustok_rbac::resolve_persisted_role_slugs_on(db, tenant_id, user_ids)
+            .await
+            .map_err(|error| sea_orm::DbErr::Custom(error.to_string()).into())
+    }
+
     fn resolver(db: &DatabaseConnection) -> ServerRuntimePermissionResolver {
         rbac_runtime_resolver(db)
     }

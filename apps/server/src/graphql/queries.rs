@@ -1066,10 +1066,12 @@ impl RootQuery {
         Ok(user.as_ref().map(User::from))
     }
 
-    /// Persisted role destinations for the user profile editor.
+    /// Advisory role destinations for creation, or for replacement when a target user ID is supplied.
+    /// Requires users:manage. Default Customer creation does not require this query.
     async fn user_role_choices(
         &self,
         ctx: &Context<'_>,
+        target_user_id: Option<uuid::Uuid>,
     ) -> Result<Vec<super::types::UserRoleChoice>> {
         use super::mutations::{
             effective_request_locale, map_user_mutation_error, user_mutation_context,
@@ -1084,7 +1086,7 @@ impl RootQuery {
             user_mutation_context(ctx, auth, tenant, effective_request_locale(ctx, tenant))?;
         user_mutation_runtime(ctx)?
             .port()
-            .list_user_role_choices(&context)
+            .list_user_role_choices(&context, target_user_id)
             .await
             .map(|roles| {
                 roles

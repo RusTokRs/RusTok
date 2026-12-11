@@ -1,18 +1,17 @@
 # Product Index refresh typed event family
 
-Status: `source_ready_digest_regeneration_pending`.
+Status: `canonical_digest_verified_runtime_admission_pending`.
 
 ## Admission basis
 
-The previously stale canonical event-contract digest baseline was regenerated, admitted through PR #3390, and
-then regenerated again by the maintainer on the admitted commit `7983092f96e14c002c57451709de936e40c01356`
-with an empty diff. The later mainline change before this source slice is Page Builder/Telemetry-only and does not
-change `rustok-events`, Product or Index wire contracts.
+The canonical event-contract digest covers this sealed family. Index CI
+regenerates the digest and rejects a change to the committed artifact; its
+canonical test also checks both Product refresh envelope shapes, registered
+fields, and the separation of identity and causation from the payload.
 
-That completes the baseline gate that previously blocked `ProductIndexRefreshEvent`. This source slice adds the
-family itself. Its new digest values are intentionally **not** guessed: the same canonical generator must be run
-again on this exact branch and the generated artifact must be committed in this reviewed wire-contract PR before
-merge.
+On base `3eca6986` plus the wire regression, the generator matched the
+committed artifact byte for byte and all 15 canonical contract tests passed.
+No digest update was needed.
 
 ## Family
 
@@ -81,32 +80,20 @@ The old source-test-only event-domain string `product.index.product-locale-refre
 wire type. The canonical family carries schema version structurally through `EventContract`, consistent with the
 rest of `rustok-events`, rather than embedding a format version in the event name.
 
-## Remaining work after digest admission
+## Remaining runtime evidence
 
-This slice does **not** register Product/ProductVariant Index mutation routes, start an Outbox/Iggy consumer,
-acknowledge source deliveries, add retry/DLQ behavior, switch Storefront traffic, or alter the M6 concrete-repair
-gate. Those remain separate boundaries.
+Distribution registers both exact Product and ProductVariant refresh routes.
+The server adapter uses the generic `IndexSourceRefreshEventWorker`, which
+commits before acknowledgement. [Live Iggy redelivery
+evidence](../../rustok-index/docs/m5-product-refresh-postgres-iggy-redelivery-evidence.md)
+is still a separate gate. The wire checks do not authorize a Storefront cutover.
 
-The next wire step after this PR is admitted is a concrete Product/ProductVariant typed-delivery adapter into the
-existing generic `IndexSourceRefreshEventWorker`, with commit-before-ack behavior and source-route registration.
-
-## Required maintainer generation
-
-Run on the exact branch/head for this PR:
+## Verify the contract
 
 ```bash
 node scripts/verify/verify-event-contract-digest-admission.mjs
 cargo run --locked -p rustok-events --example event_contract_digests -- --write
-git diff -- crates/libs/rustok-events/contracts/event-contract-digests.json
-```
-
-Then commit the generated `crates/libs/rustok-events/contracts/event-contract-digests.json` in this same PR and run:
-
-```bash
+git diff --exit-code -- crates/libs/rustok-events/contracts/event-contract-digests.json
+cargo test --locked -p rustok-events --test canonical_contracts
 node scripts/verify/verify-index-product-refresh-event-family.mjs
-cargo check -p rustok-events --all-targets
-cargo check -p rustok-product --all-targets
-git diff --check
 ```
-
-The implementation agent does not claim those commands have run on this branch yet.

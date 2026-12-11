@@ -65,7 +65,7 @@ const registry = readRepo(registryPath);
 assertContains(lib, "mod core;", `${libPath}: crate root must wire core`);
 assertContains(lib, "mod transport;", `${libPath}: crate root must wire transport facade`);
 assertContains(lib, "mod ui;", `${libPath}: crate root must wire UI adapters`);
-assertContains(lib, "pub use ui::leptos::MediaAdmin;", `${libPath}: crate root must re-export the Leptos adapter surface`);
+assertContains(lib, /pub use ui::\{[^}]*leptos::MediaAdmin[^}]*\};/, `${libPath}: crate root must re-export the Leptos adapter surface`);
 
 for (const marker of ["leptos::", "leptos_", "#[component]", /#\[server\s*\]/, "LocalResource", "GraphqlHttpError"]) {
   assertNotContains(core, marker, `${corePath}: core must stay framework/transport-runtime free (${marker})`);
@@ -87,15 +87,18 @@ assertContains(transportMod, "mod native_server_adapter;", `${transportModPath}:
 assertContains(transportMod, "mod graphql_adapter;", `${transportModPath}: transport facade must wire GraphQL adapter`);
 assertContains(transportMod, "mod rest_adapter;", `${transportModPath}: transport facade must wire REST adapter`);
 assertContains(transportMod, "native_server_adapter::media_library_native", `${transportModPath}: facade must prefer native media library path`);
-assertContains(transportMod, "graphql_adapter::fetch_media_library_graphql", `${transportModPath}: facade must retain GraphQL fallback`);
+assertContains(transportMod, "graphql_adapter::fetch_media_library_graphql", `${transportModPath}: facade must retain selected GraphQL transport`);
 assertContains(transportMod, "rest_adapter::upload_media_rest", `${transportModPath}: facade must keep upload on REST adapter`);
 assertNotContains(transportMod, "#[server", `${transportModPath}: server-function endpoints belong in native_server_adapter.rs`);
 
 assertContains(nativeAdapter, "#[server", `${nativeAdapterPath}: native adapter must contain server-function endpoints`);
 assertContains(nativeAdapter, "media_library_native", `${nativeAdapterPath}: native adapter must expose library endpoint`);
-assertContains(nativeAdapter, "MediaService", `${nativeAdapterPath}: native adapter must call module-owned service layer`);
+assertContains(nativeAdapter, "MediaAdminProvider", `${nativeAdapterPath}: native adapter must use the Media-owned port`);
 assertContains(nativeAdapter, "HostRuntimeContext", `${nativeAdapterPath}: native adapter must consume neutral host runtime context`);
-assertContains(nativeAdapter, "shared_get::<rustok_storage::StorageRuntime>()", `${nativeAdapterPath}: native adapter must receive storage through neutral host runtime context`);
+assertContains(nativeAdapter, "SharedModuleEffectivePolicyReader", `${nativeAdapterPath}: native adapter must use effective module policy`);
+assertNotContains(nativeAdapter, /rustok_media::|rustok_storage::|is_tenant_module_enabled/, `${nativeAdapterPath}: do not construct the owner or read raw tenant overrides`);
+assertContains(cargoToml, /^(rustok-media-ports)\s*=/m, `${cargoPath}: consume the owner contract crate`);
+assertNotContains(cargoToml, /^(rustok-media|rustok-storage)\s*=/m, `${cargoPath}: do not link Media or its storage implementation`);
 assertContains(graphqlAdapter, "query MediaLibrary", `${graphqlAdapterPath}: GraphQL adapter must retain media library headless contract`);
 assertContains(restAdapter, "/api/media", `${restAdapterPath}: REST adapter must retain upload endpoint`);
 

@@ -18,10 +18,11 @@ use rustok_core::{
     events::{EventTransport, TransactionalEventBus},
 };
 use rustok_events::{ContractEventEnvelope, DomainEvent, ProductIndexRefreshEvent};
+use rustok_events_module::{
+    ContractConsumer, ContractDelivery, ContractEventDelivery, IggyConsumerRuntime,
+};
 use rustok_iggy::{
-    ConsumedContractEvent, ExternalConfig, IggyConfig, IggyMode, IggyTransport,
-    PersistentContractConsumerGroup, PersistentContractDelivery, SerializationFormat,
-    TopologyConfig,
+    ExternalConfig, IggyConfig, IggyMode, IggyTransport, SerializationFormat, TopologyConfig,
     migrations::{EventEvidenceMigration, JournalCheckpointMigration},
     postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
 };
@@ -156,12 +157,12 @@ struct Runtime {
 
 #[derive(Clone)]
 struct BrokerAcknowledger {
-    group: Arc<PersistentContractConsumerGroup>,
+    group: Arc<ContractConsumer>,
     fail_next: Arc<AtomicBool>,
 }
 
 impl BrokerAcknowledger {
-    fn new(group: Arc<PersistentContractConsumerGroup>, fail_first: bool) -> Self {
+    fn new(group: Arc<ContractConsumer>, fail_first: bool) -> Self {
         Self {
             group,
             fail_next: Arc::new(AtomicBool::new(fail_first)),
@@ -171,23 +172,22 @@ impl BrokerAcknowledger {
 
 #[async_trait]
 impl IndexMutationEventAcknowledger for BrokerAcknowledger {
-    type Token = ConsumedContractEvent;
+    type Token = ContractEventDelivery;
 
     async fn acknowledge(
         &self,
         token: &Self::Token,
     ) -> Result<(), IndexMutationAcknowledgeFailure> {
-        let mut attempted = token.clone();
-        if self.fail_next.swap(false, Ordering::SeqCst) {
-            let exact = attempted
-                .ack_token()
-                .expect("real Iggy delivery must retain an acknowledgement token");
-            attempted.connector_metadata.ack_token = Some(format!("{exact}-injected-failure"));
-        }
-        self.group.acknowledge(&attempted).await.map_err(|_| {
+        let failure = || {
             IndexMutationAcknowledgeFailure::retryable(ACK_FAILURE_CODE)
-                .expect("static evidence acknowledgement failure code is valid: invariant validated at startup")
-        })
+                .expect("static evidence acknowledgement failure code is valid")
+        };
+        // Model interruption after the Index commit, before invoking the real broker ACK.
+        // The Events facade keeps the original broker token opaque.
+        if self.fail_next.swap(false, Ordering::SeqCst) {
+            return Err(failure());
+        }
+        self.group.acknowledge(token).await.map_err(|_| failure())
     }
 }
 
@@ -454,15 +454,8 @@ async fn run_ack_failure_redelivery(
         let variant_version = variant_source.source_version();
 
         let config = iggy.config("ack-redelivery");
-        let first_transport = IggyTransport::new(config.clone()).await?;
-        let first_group = Arc::new(
-            first_transport
-                .open_persistent_contract_consumer_group(
-                    PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
-                    PRODUCT_INDEX_REFRESH_TOPIC,
-                )
-                .await?,
-        );
+        let first_transport = Arc::new(IggyTransport::new(config.clone()).await?);
+        let first_group = open_evidence_consumer(&first_transport).await?;
 
         let locale_event_id = Uuid::new_v4();
         let variant_event_id = Uuid::new_v4();
@@ -520,18 +513,12 @@ async fn run_ack_failure_redelivery(
 
         drop(worker);
         first_group.shutdown().await?;
+        drop(first_group);
         first_transport.shutdown().await?;
         drop(first_transport);
 
-        let restarted_transport = IggyTransport::new(config).await?;
-        let restarted_group = Arc::new(
-            restarted_transport
-                .open_persistent_contract_consumer_group(
-                    PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
-                    PRODUCT_INDEX_REFRESH_TOPIC,
-                )
-                .await?,
-        );
+        let restarted_transport = Arc::new(IggyTransport::new(config).await?);
+        let restarted_group = open_evidence_consumer(&restarted_transport).await?;
 
         let redelivered = receive_event(
             &restarted_group,
@@ -642,15 +629,8 @@ async fn run_behind_source_redelivery(
         })?;
 
         let config = iggy.config("behind-source");
-        let first_transport = IggyTransport::new(config.clone()).await?;
-        let first_group = Arc::new(
-            first_transport
-                .open_persistent_contract_consumer_group(
-                    PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
-                    PRODUCT_INDEX_REFRESH_TOPIC,
-                )
-                .await?,
-        );
+        let first_transport = Arc::new(IggyTransport::new(config.clone()).await?);
+        let first_group = open_evidence_consumer(&first_transport).await?;
         let event_id = Uuid::new_v4();
         first_transport
             .publish_contract(locale_envelope(event_id, required_version)?)
@@ -686,18 +666,12 @@ async fn run_behind_source_redelivery(
 
         drop(worker);
         first_group.shutdown().await?;
+        drop(first_group);
         first_transport.shutdown().await?;
         drop(first_transport);
 
-        let restarted_transport = IggyTransport::new(config).await?;
-        let restarted_group = Arc::new(
-            restarted_transport
-                .open_persistent_contract_consumer_group(
-                    PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
-                    PRODUCT_INDEX_REFRESH_TOPIC,
-                )
-                .await?,
-        );
+        let restarted_transport = Arc::new(IggyTransport::new(config).await?);
+        let restarted_group = open_evidence_consumer(&restarted_transport).await?;
         let redelivered = receive_event(
             &restarted_group,
             "behind-source locale refresh after restart",
@@ -802,10 +776,10 @@ async fn load_current_source_mutation(
 }
 
 fn delivery_from_consumed(
-    consumed: &ConsumedContractEvent,
+    consumed: &ContractEventDelivery,
     events: &SharedIndexMutationEventRegistry,
-) -> TestResult<IndexSourceRefreshEventDelivery<ConsumedContractEvent>> {
-    product_index_refresh_delivery_from_envelope(&consumed.envelope, consumed.clone(), |domain| {
+) -> TestResult<IndexSourceRefreshEventDelivery<ContractEventDelivery>> {
+    product_index_refresh_delivery_from_envelope(consumed.envelope(), consumed.clone(), |domain| {
         events.get(domain).map(|route| route.schema().clone())
     })?
     .ok_or_else(|| {
@@ -839,17 +813,33 @@ fn variant_envelope(event_id: Uuid, source_version: u64) -> TestResult<ContractE
     )?)
 }
 
+async fn open_evidence_consumer(
+    transport: &Arc<IggyTransport>,
+) -> TestResult<Arc<ContractConsumer>> {
+    let (_stop, receiver) = tokio::sync::watch::channel(false);
+    let runtime = IggyConsumerRuntime::new(Arc::clone(transport));
+    let consumer = runtime.open_contract_consumer(
+        PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
+        PRODUCT_INDEX_REFRESH_TOPIC,
+        &receiver,
+    )
+    .await
+    .map_err(|error| invalid_data(error.to_string()))?
+    .ok_or_else(|| invalid_data("Product refresh consumer did not open"))?;
+    Ok(Arc::new(consumer))
+}
+
 async fn receive_event(
-    group: &PersistentContractConsumerGroup,
+    group: &ContractConsumer,
     expected: &str,
-) -> TestResult<ConsumedContractEvent> {
+) -> TestResult<ContractEventDelivery> {
     let delivery = timeout(RECEIVE_TIMEOUT, group.receive_delivery())
         .await
         .map_err(|_| invalid_data(format!("timed out waiting for {expected}")))??
         .ok_or_else(|| invalid_data(format!("Iggy cursor ended before {expected}")))?;
     match delivery {
-        PersistentContractDelivery::Event(consumed) => Ok(*consumed),
-        PersistentContractDelivery::DecodeFailure(failure) => Err(invalid_data(format!(
+        ContractDelivery::Event(consumed) => Ok(consumed),
+        ContractDelivery::DecodeFailure(failure) => Err(invalid_data(format!(
             "canonical Product refresh decoded as poison: {}",
             failure.stable_error_code()
         ))
@@ -857,12 +847,11 @@ async fn receive_event(
     }
 }
 
-fn ensure_delivery_identity(delivery: &ConsumedContractEvent, event_id: Uuid) -> TestResult<()> {
-    if delivery.topic != PRODUCT_INDEX_REFRESH_TOPIC
-        || delivery.envelope.id() != event_id
-        || delivery.envelope.tenant_id() != TENANT_ID
+fn ensure_delivery_identity(delivery: &ContractEventDelivery, event_id: Uuid) -> TestResult<()> {
+    if delivery.topic() != PRODUCT_INDEX_REFRESH_TOPIC
+        || delivery.envelope().id() != event_id
+        || delivery.envelope().tenant_id() != TENANT_ID
         || delivery.offset().is_none()
-        || delivery.ack_token().is_none()
         || delivery.raw_payload().is_empty()
     {
         return Err(invalid_data(format!(
@@ -871,11 +860,11 @@ fn ensure_delivery_identity(delivery: &ConsumedContractEvent, event_id: Uuid) ->
         .into());
     }
     delivery.validate_connector_metadata()?;
-    delivery.envelope.validate_registered_schema()?;
+    delivery.envelope().validate_registered_schema()?;
     Ok(())
 }
 
-fn required_offset(delivery: &ConsumedContractEvent) -> TestResult<u64> {
+fn required_offset(delivery: &ContractEventDelivery) -> TestResult<u64> {
     delivery
         .offset()
         .ok_or_else(|| invalid_data("Product Index refresh delivery has no broker offset").into())

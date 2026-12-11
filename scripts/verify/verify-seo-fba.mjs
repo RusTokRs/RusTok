@@ -31,7 +31,8 @@ if (dependency.contract_version !== provider.contract_version || dependency.port
 const gap = registry.implementation_gap;
 if (!gap || gap.status !== 'product_consumer_composed_other_target_providers_pending' || !gap.remaining_work.includes('media_asset_id') || !gap.remaining_work.includes('live provider')) fail('SEO media consumer implementation gap drift');
 const seoCargo = read('crates/modules/rustok-seo/Cargo.toml');
-if (!seoCargo.includes('rustok-media')) fail('SEO media consumer must depend on rustok-media');
+hasAll(seoCargo, ['"dep:rustok-media-ports"', 'rustok-media-ports = { workspace = true, optional = true }'], 'SEO media port dependency');
+if (/^rustok-media\s*=|"dep:rustok-media"/m.test(seoCargo)) fail('SEO must not compile the Media owner implementation');
 const seoTargets = read('crates/modules/rustok-seo/src/services/targets.rs');
 const seoService = read('crates/modules/rustok-seo/src/services/mod.rs');
 const serverComposition = read('apps/server/src/services/module_event_dispatcher.rs');

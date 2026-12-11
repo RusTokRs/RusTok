@@ -227,7 +227,7 @@ the host-selected writer in their owner transactions.
   handler failure leaves the broker delivery pending for retry.
 
 The optional Forum Search, Product Index refresh, and Social Graph Index
-workers open their own persistent Iggy groups when enabled. They accept the
+workers obtain opaque persistent consumer handles from Events when enabled. They accept the
 `iggy` and transitional `outbox_iggy` profiles and settle results through owner
 persistence and broker offsets. Social Graph also settles its exact Outbox
 retention obligations when consuming the transitional route.
@@ -252,35 +252,44 @@ topic requires a controlled worker restart; no offset is skipped.
 Forum Search, Product Index refresh and Social Graph Index use the Events-owned
 receive admission gate. The host waits for each admitted operation before
 closing its cursor; a cursor close error is a failed runtime drain, not a
-successful task join. Events also owns cursor finalization for these consumers. Explicit stop and
-terminal processing failure remain distinct through cursor close; a failed
-receive, exhausted retry, or unresolved poison remains a failed worker even
-when closing the cursor succeeds. A secondary close failure cannot hide the
-primary failure. This does not change their ACK, retry or poison policies.
-Events also admits specialized consumer opening immediately before broker
-setup, settles admitted setup without cancellation, and closes unpublished
-cursors if stop arrives during opening. Open and cleanup errors remain
-visible to startup. The host retains the final registration fence; a close
-failure during either unpublished cleanup path is recorded as incomplete shutdown. Social Graph still
-owns legacy Outbox obligation registration and backfill. Source regression
-tests for cursor opening and finalization are authored, not run.
+successful task join. Events also owns cursor finalization for these consumers.
+Explicit stop and terminal processing failure remain distinct through cursor
+close; a failed receive, exhausted retry, or unresolved poison remains a failed
+worker even when closing the cursor succeeds. A secondary close failure cannot
+hide the primary failure. This does not change their ACK, retry or poison
+policies. Events admits specialized consumer opening against shutdown, settles
+admitted setup without cancellation, and closes unpublished cursors if stop
+arrives during opening. Open and cleanup errors remain visible to startup.
+The host retains the final registration fence; a close failure during either
+unpublished cleanup path is recorded as incomplete shutdown. Social Graph
+still owns legacy Outbox obligation registration and backfill. Source
+regression tests for cursor opening and finalization are authored, not run.
 
 The three specialized workers share the Events-owned validated attempt
-budget, exponential backoff and idle-poll bounds. Product Index still
-uses the relay limit only; Forum Search and Social Graph use the DLQ limit
-when enabled. Existing stage-specific retryability, attempt counters, ACK
-ordering, poison recovery and interruptible waits remain unchanged.
-The host retains its existing environment names and parsing rules.
-Retry policy regressions are authored, not run.
+budget, exponential backoff and idle-poll bounds. Product Index still uses the
+relay limit only; Forum Search and Social Graph use the DLQ limit when enabled.
+Product Index retries owner refresh persistence until it succeeds, then retries
+only acknowledgement of the original Events delivery. An ACK failure never
+reloads the source or reapplies a successful projection within that delivery
+attempt sequence. The ACK stage inherits the remaining relay attempt budget;
+exhaustion leaves the cursor pending for broker redelivery and reports the ACK
+failure separately from processing failure. Forum Search and Social Graph
+retain their stage-specific retryability, poison recovery and ACK ordering.
+The host retains its existing environment names, parsing rules and interruptible
+retry waits. Retry policy and remaining ACK-budget regressions are authored,
+not run.
 
 Forum Search, Product Index, and Social Graph receive opaque contract
-deliveries from Events. The host opens the Social Graph cursor only after
-owner-specific retention preparation, then attaches the Events cursor to the
-owner processor. The Events cursor retains exact broker ACK authority; domain
-code cannot construct or mutate the token. Semantic and raw poison publication
-uses immutable Events descriptors preserving physical identity and exact bytes.
-The host still owns broker construction; replacing its raw Iggy handle with an
-opaque runtime capability remains the next boundary review.
+deliveries from Events. The host opens the Social Graph group through
+`EventRuntime::open_contract_consumer` only after owner-specific retention
+preparation, then keeps the opaque `ContractConsumer` in the server worker;
+it is never attached to the domain processor. Events retains the exact broker
+ACK authority, cursor and physical poison send. Social Graph retains projection,
+idempotency and terminal receipts, and invokes Events-supplied ACK/publication
+callbacks only after durable result checks. The event factory installs a
+private `IggyConsumerRuntime` in `EventRuntime`; no raw `Arc<IggyTransport>`
+is published in `ServerRuntimeContext`. Shutdown closes the connector through
+`EventRuntime` after workers drain.
 
 Settings and runtime locations:
 

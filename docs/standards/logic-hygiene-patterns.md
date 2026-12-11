@@ -1188,6 +1188,23 @@ hydrate = ["example-admin?/hydrate"]
 
 Find these declarations with `rg -n '\?/hydrate|\?/ssr' apps/admin/Cargo.toml`.
 
+### P-OPTIONAL-OWNER-PORT-EDGE — Keep optional provider implementations out of consumers
+
+- **Category:** Build composition. **Logic dimensions:** Preconditions and branch completeness.
+- **Failure mode:** SEO imported a read-port re-export from the Media runtime.
+  Cargo linked the owner implementation even when no Media provider was selected.
+- **Owner contract:** Import optional collaboration ports from the provider's
+  contract crate. The host selects and injects the implementation; the consumer
+  follows its documented behavior when no provider is available. Check the
+  normal/build dependency graph as well as the declared feature list.
+
+```sh
+cargo tree --locked -p rustok-seo -e normal,build --prefix none |
+  grep -E '^rustok-media v'
+```
+
+The command must find no Media runtime crate; `rustok-media-ports` may remain.
+
 ### P-FLEX-LOCALE-STORAGE-SCOPE — Keep authoring in the exact storage scope
 
 - **Category:** Localized owner data. **Logic dimensions:** Preconditions, state transitions and side effects.

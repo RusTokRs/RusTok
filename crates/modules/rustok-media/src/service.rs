@@ -108,12 +108,7 @@ pub enum MediaReconciliationDecision {
     RetryLater,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MediaUsageSnapshot {
-    pub tenant_id: Uuid,
-    pub file_count: i64,
-    pub total_bytes: i64,
-}
+pub use rustok_media_ports::MediaUsageSnapshot;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct VerifiedMediaType {

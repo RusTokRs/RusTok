@@ -170,7 +170,7 @@ pub async fn fetch_bootstrap(
     })
 }
 
-async fn execute_scoped_mutation<V, T>(
+async fn execute_scoped_graphql_request<V, T>(
     scope: &RbacMutationScope,
     query: &'static str,
     variables: V,
@@ -195,7 +195,7 @@ pub async fn create_role(
     scope: RbacMutationScope,
     draft: RbacRoleCreation,
 ) -> Result<RbacRoleInfo, String> {
-    let response: GraphqlCreateRoleData = execute_scoped_mutation(
+    let response: GraphqlCreateRoleData = execute_scoped_graphql_request(
         &scope,
         CREATE_ROLE_MUTATION,
         json!({ "input": &draft }),
@@ -222,7 +222,7 @@ pub async fn update_role(
     scope: RbacMutationScope,
     update: RbacRoleUpdate,
 ) -> Result<RbacRoleInfo, String> {
-    let response: GraphqlUpdateRoleData = execute_scoped_mutation(
+    let response: GraphqlUpdateRoleData = execute_scoped_graphql_request(
         &scope,
         UPDATE_ROLE_MUTATION,
         super::documents::role_update_variables(&update),
@@ -249,7 +249,7 @@ pub async fn delete_role(
     scope: RbacMutationScope,
     target: RbacRoleDeletion,
 ) -> Result<(), String> {
-    let response: DeleteRoleData = execute_scoped_mutation(
+    let response: DeleteRoleData = execute_scoped_graphql_request(
         &scope,
         DELETE_ROLE_MUTATION,
         &target,
@@ -302,7 +302,7 @@ pub async fn assign_user_role(
     scope: RbacMutationScope,
     intent: RbacRoleAssignment,
 ) -> Result<(), String> {
-    let response: AssignUserRoleData = execute_scoped_mutation(
+    let response: AssignUserRoleData = execute_scoped_graphql_request(
         &scope,
         ASSIGN_USER_ROLE_MUTATION,
         json!({ "input": &intent }),
@@ -312,4 +312,24 @@ pub async fn assign_user_role(
     )
     .await?;
     response.confirm(&intent)
+}
+
+pub async fn fetch_assignable_roles(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    scope: RbacMutationScope,
+    user_id: uuid::Uuid,
+) -> Result<Vec<crate::model::AssignableRole>, String> {
+    use super::documents::{ASSIGNABLE_ROLES_QUERY, AssignableRolesData};
+    let response: AssignableRolesData = execute_scoped_graphql_request(
+        &scope,
+        ASSIGNABLE_ROLES_QUERY,
+        serde_json::json!({ "userId": user_id }),
+        token,
+        tenant_slug,
+        locale,
+    )
+    .await?;
+    Ok(response.assignable_user_roles)
 }

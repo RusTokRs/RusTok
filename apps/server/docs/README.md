@@ -1006,15 +1006,22 @@ commit, and process telemetry.
 Request permission snapshots enter through an authenticated host adapter; HTTP
 `RequestContext` consumes upstream trusted tenant/locale/channel/auth extensions.
 A valid request snapshot preserves its permission ceiling, and persisted role-user
-membership filters use the RBAC-owned `tenant_role_user_ids_query` subquery. Request-scope fast paths
-also evaluate membership in `RbacService`. After invalidation of a matching
+membership filters use the RBAC-owned `tenant_role_user_ids_query` subquery.
+GraphQL `User.role` loads display slugs on demand through an uncached,
+tenant-bound loader created per operation. Pending users share bounded RBAC
+projections instead of issuing a membership query per row. The resolver
+revalidates the original request authority before enqueueing and after the
+result, while committed mutation receipts keep their recorded role.
+
+Request-scope fast paths also evaluate membership in `RbacService`. After invalidation of a matching
 snapshot, its scope-aware permission and role fallbacks now report unavailable
 authority instead of using unscoped grants. Credential-bearing scopes also
 expire terminally at their exclusive deadline or a failed Auth local clock
 observation. This is not durable reauthorization; retry needs a freshly authenticated
 scope, and a mutation may already have committed. The GraphQL schema also checks
-the matching task-local scope before starting a normal root resolver; nested
-fields of an already admitted root are not rechecked. GraphQL role-grant
+the matching task-local scope before starting a normal root resolver. Nested
+fields are not blanket-checked by that hook; protected fields such as `User.role`
+perform their own revalidation. GraphQL role-grant
 replacements advance the durable generation transactionally; after commit the
 server role writer clears the local cache, invalidates the calling snapshot, and
 attempts all-users fan-out. The compatibility role-membership invalidation path
@@ -3328,3 +3335,21 @@ success/refusal, including a real revoked direct session. The provider reuses
 existing Auth/OAuth fence code; live PostgreSQL contention and delegated/service
 end-to-end execution remain unverified. No external effect or arbitrary
 privileged SQL trigger is covered by this application authority guarantee.
+
+
+## Iggy consumer cursor boundary
+
+Forum Search, Product Index and Social Graph open persistent contract groups
+through `EventRuntime::open_contract_consumer`. The Events runtime privately
+owns the admitted Iggy connection, cursor implementation, exact ACK authority
+and physical poison publication. The host retains opaque `ContractConsumer`
+handles only for worker lifecycle; no raw `Arc<IggyTransport>` is published
+in `ServerRuntimeContext`.
+
+The Social Graph processor is cursor-free. It owns projection/idempotency,
+semantic DLQ receipts and terminal-outcome selection. It invokes Events-owned
+ACK or poison-publication callbacks only after verifying the durable owner
+result and any source-retention obligation. Raw decode failures keep their
+neutral exact-byte receipt-before-send-before-ACK order. No public event
+envelope, REST/API contract, database schema or migration history changes.
+Runtime tests are left to the repository owner as requested.

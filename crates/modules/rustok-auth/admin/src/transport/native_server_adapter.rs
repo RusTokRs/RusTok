@@ -591,13 +591,14 @@ pub async fn create_user_native(
 #[server(prefix = "/api/fn", endpoint = "admin/user-role-choices")]
 pub async fn user_role_choices_native(
     scope: UserAdminScope,
+    target_user_id: Option<uuid::Uuid>,
 ) -> Result<Vec<crate::model::UserRoleChoice>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         let (context, runtime) = user_mutation_context(Some(&scope)).await?;
         runtime
             .port()
-            .list_user_role_choices(&context)
+            .list_user_role_choices(&context, target_user_id)
             .await
             .map(|roles| {
                 roles
@@ -620,7 +621,7 @@ pub async fn user_role_choices_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = scope;
+        let _ = (scope, target_user_id);
         Err(ServerFnError::new(
             "admin/user-role-choices requires the `ssr` feature",
         ))

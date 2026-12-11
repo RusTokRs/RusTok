@@ -1,7 +1,9 @@
+'use client';
+
 import * as React from 'react';
 
 /** Serialize a dialog's writes immediately, not after the next React render. */
-export function useRoleSubmission() {
+export function useAdminSubmission() {
   const [submitting, setSubmitting] = React.useState(false);
   const pending = React.useRef(false);
   const mounted = React.useRef(false);

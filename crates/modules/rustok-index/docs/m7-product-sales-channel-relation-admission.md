@@ -130,7 +130,8 @@ Detailed contract:
 9. Materialized/query freshness admission for the source-read -> mutation-apply window: source complete;
    PostgreSQL execution/admission evidence pending.
 10. PostgreSQL concurrency/restart/delete-recreate/freshness/convergence evidence: pending.
-11. Product typed event route/consumer after event-contract digest admission: pending.
+11. Product typed event routes and canonical digest: verified; live broker redelivery
+    and deployment admission remain pending.
 12. Storefront/production cutover and query equivalence: pending.
 
 Automatic convergence plus the query fence closes the source-level authority gap, but neither authorizes

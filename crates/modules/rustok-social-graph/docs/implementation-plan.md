@@ -16,7 +16,8 @@ The source-complete path includes durable command receipts, bounded cleanup,
 transactional sealed relation events, bounded owner replay, the approved generic
 Index relation projection, Index-owned tenant schema registration, result-first
 persistent Iggy consumption, typed exact-byte decode failures, connector-owned neutral
-poison receipts, one shared EventRuntime Iggy transport, default-off server lifecycle,
+poison receipts, an opaque EventRuntime Iggy consumer capability, cursor-free domain
+processing, default-off server lifecycle,
 bounded projection/DLQ/receipt/ack retry, decoded-event and raw-delivery durable DLQ
 recovery, deterministic UUIDv8 broker message IDs, graceful shutdown, enabled-worker
 readiness, bounded per-consumer Prometheus telemetry, a read-only partition-qualified
@@ -116,9 +117,10 @@ runtime evidence remain maintainer-run or pending.
 
 - Events `ContractConsumer::receive_delivery` returns either a validated
   `ContractEventDelivery` or a typed `ContractDecodeFailure`; neither branch commits.
-- The server completes owner-specific retention preparation, opens the cursor
-  through Events, and attaches the opaque `ContractConsumer` to the Social Graph
-  processor. The owner no longer imports Iggy transport or cursor types.
+- The server completes owner-specific retention preparation, then opens
+  the persistent group through `EventRuntime`. The opaque `ContractConsumer`
+  remains in the server worker; the Social Graph processor receives only typed
+  delivery values and never retains a cursor or connection.
 - Decode/schema failures retain exact bytes, stream, topic, partition, offset, opaque
   acknowledgement metadata, bounded classification, and a deterministic connector
   delivery UUID without inventing tenant, actor, relation, or event identity.
@@ -153,13 +155,23 @@ runtime evidence remain maintainer-run or pending.
 - The host completes owner retention preparation before calling Events'
   `open_contract_consumer`; Social Graph then receives the opaque
   `ContractConsumer` handle and retains one outstanding cursor delivery.
-- `receive_delivery`, `project_consumed`, `acknowledge_consumed`, and
-  `acknowledge_decode_failure` expose result-first decoded and raw paths.
+- `project_consumed` owns decoded event processing and durable idempotency.
+  `should_terminalize_to_dlq` preserves previously selected durable DLQ work.
+  `publish_consumed_to_dlq` settles the owner receipt around an Events-owned
+  physical publication callback.
+- `acknowledge_consumed` checks the terminal receipt and Outbox retention
+  obligation before invoking an Events-owned ACK callback.
+- `prepare_decode_failure_acknowledgement` commits only a verified candidate
+  Outbox source row; the server performs the physical cursor ACK through Events
+  after the neutral poison receipt is durable.
 - Execution is default-off until
   `RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED=true` and then requires a worker host
   plus effective `iggy` or transitional `outbox_iggy` delivery.
-- `EventRuntime` publishes the configured shared `Arc<IggyTransport>`; relay and
-  consumer reuse it and never start a second bundled broker process.
+- `EventRuntime` privately retains the admitted `IggyConsumerRuntime`; the
+  host context publishes only EventRuntime, not a raw `Arc<IggyTransport>`.
+  Relay and consumers reuse the admitted connection and never start a second
+  bundled broker process. Shutdown closes it through EventRuntime after workers
+  drain.
 - Projection, decoded DLQ, neutral receipt, raw DLQ, and source acknowledgement use
   bounded exponential backoff from reviewed event settings.
 - After a durable Index or DLQ result, only acknowledgement is retried.

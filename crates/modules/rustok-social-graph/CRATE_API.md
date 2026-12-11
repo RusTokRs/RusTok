@@ -187,50 +187,52 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
 - `SocialGraphIndexProjector` registers the owner schema, persists or exactly recognizes the
   tenant contract through `PostgresSchemaRegistrationStore`, and applies through
   `PostgresMutationStore`.
-- `SocialGraphIndexConsumer::open_standalone` uses the existing `domain` cursor
-  group and settles the cursor from durable Index or DLQ receipts. It performs no
-  Outbox reads, writes, or registration. In `outbox_iggy`, source retention is
-  additionally enforced as described below.
-- `SocialGraphIndexConsumer::open` registers required Outbox consumer
+- `SocialGraphIndexConsumer::prepare_standalone` prepares the owner-side
+  processor and receipt state for the existing `domain` group without opening
+  a broker cursor or performing Outbox registration.
+- `SocialGraphIndexConsumer::prepare` registers required Outbox consumer
   `rustok-social-graph-index` for the exact event type
-  `social_graph.relation.state_changed` before opening persistent group
-  `rustok-social-graph-index` on topic `domain`.
+  `social_graph.relation.state_changed`, then backfills durable Index inbox and
+  terminal DLQ receipts before the server opens the group through Events.
+- `SocialGraphIndexConsumerPreparation::into_consumer` creates a processor
+  containing only the projector, owner DLQ receipt store and publisher identity.
+  It does not retain `ContractConsumer`, a cursor, or an Iggy connection.
 - The Index inbox/projection and exact tenant/type/payload-verified Outbox ACK
   commit in one caller-owned SQL transaction through
   `PostgresMutationStore::apply_in_transaction`.
-- Consumer startup backfills applied Index inbox and terminal DLQ receipts in
-  bounded keyset pages after registering the exact event type and before opening
-  the persistent group/host retention worker.
-- Live new-effect ACK requires the canonical source row. Post-commit cursor retry
-  may use terminal backfill only after verifying the exact durable Index/DLQ receipt;
-  a pre-registration message with no terminal owner receipt and a missing source
-  remains fail-closed for operator reconciliation.
-- Schema persistence is tenant-scoped, exact-version idempotent, monotonic, and fail-closed
-  for drift, retired state, invalid tenant, unsupported backend, or storage failure.
-- `SocialGraphIndexConsumer` opens persistent group `rustok-social-graph-index` on topic
-  `domain`.
-- `receive_delivery()` returns either a validated event or an exact-byte decode failure and
-  never acknowledges either result.
-- `project_consumed` and `acknowledge_consumed` retain one outstanding decoded delivery
-  across bounded retries.
-- The decoded path is result-first: it checks durable DLQ state before projection and
-  acknowledges only after a terminal Index or DLQ result exists and that result is committed.
-- `acknowledge_decode_failure` commits the exact raw-delivery cursor only after durable
-  neutral poison state. A schema-validation failure may carry candidate envelope
-  tenant/UUID/type/payload, but the Outbox ACK is written only after all facts match
-  the canonical source row. Pure deserialization failures carry no candidate and do
-  not release Outbox retention.
-- `process_next()` remains the direct validated-event compatibility path and durably projects
-  before source acknowledgement.
+- Live new-effect ACK requires the canonical source row. Post-commit recovery
+  may use terminal backfill only after verifying the exact durable Index/DLQ
+  receipt; a pre-registration message with no terminal owner receipt and a
+  missing source remains fail-closed for operator reconciliation.
+- Schema persistence is tenant-scoped, exact-version idempotent, monotonic, and
+  fail-closed for drift, retired state, invalid tenant, unsupported backend, or
+  storage failure.
+- The server obtains the opaque `ContractConsumer` from
+  `EventRuntime::open_contract_consumer` and keeps it in the worker. The
+  processor receives only `ContractEventDelivery` and `ContractDecodeFailure`
+  values from the Events boundary.
+- `project_consumed` persists or recognizes the owner result without receiving,
+  acknowledging, or closing a broker cursor.
+- `should_terminalize_to_dlq` preserves already-selected durable DLQ work even
+  if policy for new DLQ decisions is disabled.
+- `publish_consumed_to_dlq` reserves and settles the owner receipt around an
+  Events-supplied physical publication callback.
+- `acknowledge_consumed` verifies a terminal Index/DLQ receipt and commits any
+  Outbox retention obligation before invoking the Events ACK callback. Post-ACK
+  DLQ bookkeeping remains best-effort.
+- `prepare_decode_failure_acknowledgement` commits the exact Outbox retention
+  obligation only when candidate envelope tenant/UUID/type/payload match the
+  canonical source row. The server performs physical cursor ACK through Events
+  only after the neutral poison receipt is durably published.
 - `Applied`, `Duplicate`, and `StaleIgnored` are terminal outcomes.
-- Unrelated validated sealed families are acknowledged without schema registration or
-  mutation.
-- Stable error classification exposes no schema JSON, payload, identity, or private storage
-  cause.
+- Unrelated validated sealed families are acknowledged without schema
+  registration or mutation.
+- Stable error classification exposes no schema JSON, payload, identity, or
+  private storage cause.
 
-The persistent consumer acknowledges only after durable projection or a durable terminal DLQ
-result exists and that result is committed. It must not authorize privacy from projection,
-receipt, broker, or lag state.
+The Events cursor is acknowledged only after durable projection or a durable
+terminal DLQ result exists and that result is committed. The processor must not
+authorize privacy from projection, receipt, broker, or lag state.
 
 ## Decoded and raw poison recovery
 
@@ -256,8 +258,10 @@ receipt, broker, or lag state.
 - `mod-social_graph` composes `index-consumer`, but execution remains default-off until
   `RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED=true`.
 - Explicit worker enablement requires a worker-capable host and effective `iggy` or `outbox_iggy`.
-- The shared configured `IggyTransport` is used by outbound relay, inbound consumer, and
-  identified DLQ publication; the worker never starts or stops another broker process.
+- The server worker obtains its opaque `ContractConsumer` through
+  `EventRuntime::open_contract_consumer`; the domain processor never retains the
+  cursor or raw transport. `EventRuntime` owns the private `IggyConsumerRuntime`
+  and closes the connector after all consumer workers drain.
 - Projection, DLQ publication, receipt transitions, and acknowledgement use bounded retry.
 - Existing durable poison work continues toward its selected terminal result if policy for
   new DLQ decisions changes.
@@ -295,10 +299,10 @@ receipt, broker, or lag state.
 - `rustok-api`: port context, actor, deadlines, idempotency, replay policy, typed errors.
 - `rustok-core`: module and migration contracts.
 - `rustok-events`: sealed relation event family.
+- optional `rustok-events-module`: typed contract delivery values and Events-owned
+  cursor/poison capability; no raw transport construction.
 - optional `rustok-index`: schema conversion, registration, mutation persistence, and typed
   query runtime consumption.
-- optional `rustok-iggy`: persistent typed cursor, exact payload retention, DLQ publication,
-  acknowledgement, and read-only position observation.
 - `rustok-outbox`: current SQL delivery and receipt integration.
 - `sha2`: deterministic receipt-bound UUIDv8 derivation.
 

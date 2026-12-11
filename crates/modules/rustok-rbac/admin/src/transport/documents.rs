@@ -307,3 +307,15 @@ mod tests {
         }
     }
 }
+
+pub const ASSIGNABLE_ROLES_QUERY: &str = r#"
+query AssignableUserRoles($userId: UUID!) {
+    assignableUserRoles(userId: $userId) { id slug displayName }
+}
+"#;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignableRolesData {
+    pub assignable_user_roles: Vec<crate::model::AssignableRole>,
+}

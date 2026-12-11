@@ -5,7 +5,8 @@ import type { User } from '@/entities/user';
 import { useMemo } from 'react';
 import type { PaginationState } from '@tanstack/react-table';
 import { useTranslations } from '@rustok/next-fluent/client';
-import { createColumns, USER_DIRECTORY_STATUSES } from './columns';
+import { createColumns } from './columns';
+import { USER_DIRECTORY_STATUSES } from '../../model/user-status';
 
 export const USERS_DEFAULT_PAGE_SIZE = 12;
 

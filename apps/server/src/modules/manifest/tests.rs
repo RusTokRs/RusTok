@@ -522,11 +522,11 @@ fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
     );
     assert_eq!(
         removed.storefront_build.unwrap().cargo_features,
-        ["ssr", "ui-blog", "forms-intake"]
+        ["ssr", "ui-blog", "forms-intake", "ui-profiles"]
     );
     assert_eq!(
         restored.storefront_build.unwrap().cargo_features,
-        ["ssr", "ui-blog", "ui-forum", "forms-intake"]
+        ["ssr", "ui-blog", "ui-forum", "forms-intake", "ui-profiles"]
     );
 }
 

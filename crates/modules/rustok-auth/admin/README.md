@@ -102,18 +102,26 @@ PEM, deployment paths or host credentials.
   treated as text. The native and GraphQL paths order pages by creation time,
   then user ID. The grid renders the returned page and count unchanged, and
   requests a new server page when the operator changes filters or page size.
-- The user creation dialog reads assignable role candidates from the same
-  tenant catalog as user details. Its default leaves the owner to create a
-  Customer. An explicit built-in or custom role is submitted by UUID and slug
-  on both transports. The creation form holds its original tenant/session,
-  clears the password on submission, and only closes as successful for a
-  matching account receipt. To use the new GraphQL input, deploy the server
-  and standalone Leptos admin together.
-- User details offer persisted tenant roles by UUID, including custom roles.
+- The Leptos creation dialog reads server-eligible explicit roles through
+  `userRoleChoices` without a target UUID (GraphQL) or the same Auth owner
+  port (native). The advisory read requires `users:manage` and checks the
+  request and live operator authority, persisted role grants and artifact
+  delegation. It does not seed roles. A denied, failed or empty projection
+  does not block requesting an active Customer via the default selection
+  with `users:create`. This default omits the explicit role target. Explicit
+  choices carry both UUID and slug and the creation write rechecks authority
+  under the transaction. The form holds its original tenant/session, clears
+  the password on submission and requires a matching account receipt.
+- User details ask the owner for role choices for the exact user UUID. The list
+  is advisory, including eligible custom roles, and the write rechecks policy.
   Loading role choices requires `users:manage`; a denied or unavailable
   lookup never prevents profile-only changes. Selecting “Keep current role”
   omits the role field. The server validates the chosen ID and slug together;
   stale selections cannot redirect the update to a replacement role.
+  If a write including a role change is not confirmed, the editor clears the
+  role selection and refreshes the read-only choices without replaying the
+  write or discarding other fields. The operator must choose a role again
+  or explicitly keep the current role before saving.
   Role choices, profile saves and deletion confirmations keep the tenant and
   session from the user observation. Native dispatch compares the routed tenant
   UUID and authenticated session; standalone GraphQL checks the original tenant

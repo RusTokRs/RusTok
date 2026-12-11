@@ -1,19 +1,31 @@
 #![cfg(feature = "mod-product")]
 
-use std::{env, error::Error};
+use std::{env, error::Error, sync::Arc};
+
+use rustok_api::Patch;
 
 use rustok_core::{MigrationSource, ModuleRegistry};
+use rustok_events::{ContractEventEnvelope, ContractEventPayload, ProductIndexRefreshEvent};
 use rustok_index::{
     EntityKey, EntityName, FieldName, FieldPath, FilterExpr, IndexModule, IndexMutation,
-    IndexQuery, IndexQueryPort, IndexQueryScope, IndexSourceLoadRequest, IndexValue, LocaleKey,
-    ModuleName, MutationApplyOutcome, MutationDelivery, OrderDirection, OrderExpr, Pagination,
+    IndexQuery, IndexQueryPort, IndexQueryScope, IndexReplayMutationOutcome,
+    IndexSourceLoadRequest, IndexSourceRefreshEventDelivery, IndexValue, LocaleKey, ModuleName,
+    MutationApplyOutcome, MutationDelivery, OrderDirection, OrderExpr, Pagination,
     PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRef, SchemaVersion,
-    SharedIndexQueryRuntime, SharedIndexSchemaRegistry, SharedIndexSourceRegistry,
+    SharedIndexMutationEventRegistry, SharedIndexQueryRuntime, SharedIndexSchemaRegistry,
+    SharedIndexSourceRegistry, materialize_index_mutation_event_registry,
     materialize_index_source_registry, materialize_postgres_index_query_runtime,
-    materialize_postgres_index_sources,
+    materialize_postgres_index_sources, persist_index_source_refresh,
+};
+use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration, TransactionalEventBus};
+use rustok_product::{
+    CatalogService, ProductIndexRefreshRelayStep, ProductIndexRefreshRelayStepOutcome,
+    dto::UpdateProductInput,
+    services::{CanonicalProductIndexRefreshEventFactory, ProductIndexLocaleRefreshSource},
 };
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
+    Statement,
 };
 use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
 use uuid::Uuid;
@@ -135,6 +147,7 @@ impl TestDatabase {
 }
 
 struct ProductIndexRuntime {
+    events: SharedIndexMutationEventRegistry,
     sources: SharedIndexSourceRegistry,
     schemas: SharedIndexSchemaRegistry,
     query: SharedIndexQueryRuntime,
@@ -176,6 +189,7 @@ async fn run_materialized_freshness_scenarios(database: &TestDatabase) -> TestRe
         STALE_PRODUCT_ID,
         "en",
         delayed_source_version,
+        false,
     )
     .await?;
 
@@ -242,6 +256,7 @@ async fn run_materialized_freshness_scenarios(database: &TestDatabase) -> TestRe
         LOCALE_DELETE_PRODUCT_ID,
         "en",
         locale_delayed_source_version,
+        false,
     )
     .await?;
 
@@ -253,7 +268,196 @@ async fn run_materialized_freshness_scenarios(database: &TestDatabase) -> TestRe
     assert_eq!(deleted_locale.exact_count, Some(0));
     assert!(!deleted_locale.has_more);
 
-    verify_existing_projection_repair(database, &runtime).await
+    verify_existing_projection_repair(database, &runtime).await?;
+    verify_product_update_refreshes_all_locales(database, &runtime).await
+}
+
+async fn verify_product_update_refreshes_all_locales(
+    database: &TestDatabase,
+    runtime: &ProductIndexRuntime,
+) -> TestResult<()> {
+    let writer = &database.writer;
+    SysEventsMigration.up(&SchemaManager::new(writer)).await?;
+    writer
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO product_translations (id, tenant_id, product_id, locale, title, handle)
+             VALUES (gen_random_uuid(), $1, $2, 'de', 'Deutscher Titel', 'product-de'),
+                    (gen_random_uuid(), $1, $2, 'fr', 'Titre français', 'product-fr')",
+            [TENANT_ID.into(), CONTROL_PRODUCT_ID.into()],
+        ))
+        .await?;
+    let french = load_product_mutation(&runtime.sources, CONTROL_PRODUCT_ID, "fr").await?;
+    apply_product_mutation(runtime, french).await?;
+    writer
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "DELETE FROM product_translations
+             WHERE tenant_id = $1 AND product_id = $2 AND locale = 'fr'",
+            [TENANT_ID.into(), CONTROL_PRODUCT_ID.into()],
+        ))
+        .await?;
+
+    let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(writer.clone())));
+    let catalog = CatalogService::new(writer.clone(), bus.clone());
+    let actor = Uuid::new_v4();
+    let vendor = "fan-out vendor";
+    catalog
+        .update_product(
+            TENANT_ID,
+            actor,
+            CONTROL_PRODUCT_ID,
+            UpdateProductInput {
+                vendor: Patch::Set(vendor.to_owned()),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+    let refreshes = ProductIndexLocaleRefreshSource::new(database.source.clone())
+        .list(TENANT_ID, 0, 8)
+        .await?;
+    assert_eq!(
+        refreshes.iter().map(|row| row.locale()).collect::<Vec<_>>(),
+        ["de", "en", "fr"]
+    );
+    let root_event_id = refreshes[0].root_event_id();
+    let committed = database
+        .source
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT product.index_revision
+             FROM sys_events event
+             JOIN product_index_refresh_causes cause ON cause.root_event_id = event.id
+             JOIN products product ON product.tenant_id = cause.tenant_id AND product.id = cause.product_id
+             WHERE event.id = $1 AND event.event_type = 'product.updated'
+               AND cause.tenant_id = $2 AND cause.product_id = $3 AND cause.actor_id = $4",
+            [root_event_id.into(), TENANT_ID.into(), CONTROL_PRODUCT_ID.into(), actor.into()],
+        ))
+        .await?
+        .ok_or_else(|| std::io::Error::other("missing committed ProductUpdated cause"))?;
+    let live_revision = u64::try_from(committed.try_get::<i64>("", "index_revision")?)?;
+
+    let last_sequence_no = refreshes
+        .last()
+        .expect("three locale targets")
+        .sequence_no();
+    let relay = ProductIndexRefreshRelayStep::with_event_bus(
+        writer.clone(),
+        CanonicalProductIndexRefreshEventFactory,
+        bus.clone(),
+    );
+    for refresh in refreshes {
+        assert_eq!(refresh.root_event_id(), root_event_id);
+        assert_eq!(refresh.product_id(), CONTROL_PRODUCT_ID);
+        let locale = refresh.locale();
+        let deleted = locale == "fr";
+        if !deleted {
+            assert_eq!(refresh.source_version(), live_revision);
+        }
+        assert_eq!(
+            relay.publish_next_locale(TENANT_ID).await?,
+            ProductIndexRefreshRelayStepOutcome::Published {
+                sequence_no: refresh.sequence_no(),
+                refresh_id: refresh.refresh_id(),
+            }
+        );
+        let row = SysEvents::find_by_id(refresh.refresh_id())
+            .one(&database.source)
+            .await?
+            .ok_or_else(|| std::io::Error::other("missing committed locale refresh event"))?;
+        let envelope: ContractEventEnvelope = serde_json::from_value(row.payload)?;
+        assert_eq!(envelope.id(), refresh.refresh_id());
+        assert_eq!(envelope.tenant_id(), TENANT_ID);
+        assert_eq!(envelope.actor_id(), Some(actor));
+        assert_eq!(envelope.causation_id(), Some(root_event_id));
+        let ContractEventPayload::ProductIndexRefresh(
+            ProductIndexRefreshEvent::LocaleRefreshRequested {
+                product_id,
+                locale: published_locale,
+                source_version,
+            },
+        ) = envelope.payload()?
+        else {
+            return Err(std::io::Error::other("expected a sealed Product locale refresh").into());
+        };
+        assert_eq!(
+            (*product_id, published_locale.as_str(), *source_version),
+            (CONTROL_PRODUCT_ID, locale, refresh.source_version())
+        );
+        let delivery = IndexSourceRefreshEventDelivery::new(
+            envelope.event_type(),
+            envelope.id(),
+            product_key(*product_id, published_locale)?,
+            *source_version,
+            (),
+        )?;
+        let outcome = persist_index_source_refresh(
+            &runtime.mutations,
+            runtime.schemas.registry(),
+            &runtime.sources,
+            &runtime.events,
+            &delivery,
+        )
+        .await?;
+        assert_eq!(
+            outcome.mutation_outcome(),
+            IndexReplayMutationOutcome::Applied
+        );
+        if deleted {
+            assert_eq!(outcome.source_version(), refresh.source_version());
+        }
+        let repeated = persist_index_source_refresh(
+            &runtime.mutations,
+            runtime.schemas.registry(),
+            &runtime.sources,
+            &runtime.events,
+            &delivery,
+        )
+        .await?;
+        assert_eq!(
+            repeated.mutation_outcome(),
+            IndexReplayMutationOutcome::Duplicate
+        );
+
+        assert_materialized_source_version(
+            &database.mutation,
+            CONTROL_PRODUCT_ID,
+            locale,
+            outcome.source_version(),
+            deleted,
+        )
+        .await?;
+        let mut query = product_identity_query(CONTROL_PRODUCT_ID)?;
+        query.scope = product_scope(locale)?;
+        query.fields.push(field_path("vendor")?);
+        let page = runtime.query.execute_query(query).await?;
+        if deleted {
+            assert!(page.items.is_empty());
+            assert_eq!(page.exact_count, Some(0));
+        } else {
+            assert_eq!(page.exact_count, Some(1));
+            assert_eq!(page.items.len(), 1);
+            assert_eq!(projected_string(&page.items[0], "vendor")?, vendor);
+            let title = if locale == "de" {
+                "Deutscher Titel"
+            } else {
+                CONTROL_TITLE
+            };
+            assert_eq!(projected_string(&page.items[0], "title")?, title);
+        }
+    }
+    drop(relay);
+    let restarted = ProductIndexRefreshRelayStep::with_event_bus(
+        writer.clone(),
+        CanonicalProductIndexRefreshEventFactory,
+        bus,
+    );
+    assert_eq!(
+        restarted.publish_next_locale(TENANT_ID).await?,
+        ProductIndexRefreshRelayStepOutcome::Idle { last_sequence_no }
+    );
+    Ok(())
 }
 
 async fn verify_existing_projection_repair(
@@ -367,7 +571,11 @@ async fn product_runtime(database: &TestDatabase) -> TestResult<ProductIndexRunt
     let query = materialize_postgres_index_query_runtime(&mut extensions, database.query.clone())?
         .ok_or_else(|| std::io::Error::other("Product query runtime is missing"))?;
 
+    let events = materialize_index_mutation_event_registry(&extensions)?
+        .ok_or_else(|| std::io::Error::other("Product mutation event registry is missing"))?;
+
     Ok(ProductIndexRuntime {
+        events,
         sources,
         schemas,
         query,
@@ -545,6 +753,7 @@ async fn assert_materialized_source_version(
     product_id: Uuid,
     locale: &str,
     expected_source_version: u64,
+    deleted: bool,
 ) -> TestResult<()> {
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
@@ -558,16 +767,21 @@ WHERE tenant_id = $1
   AND schema_version = 4
   AND entity_id = $2
   AND locale_key = $3
-  AND is_deleted = FALSE
+  AND is_deleted = $4
 "#,
             vec![
                 TENANT_ID.into(),
                 product_id.into(),
                 locale.to_owned().into(),
+                deleted.into(),
             ],
         ))
         .await?
-        .ok_or_else(|| std::io::Error::other("expected stale Product row to be materialized"))?;
+        .ok_or_else(|| {
+            std::io::Error::other(
+                "expected Product row to be materialized with the requested deletion state",
+            )
+        })?;
     let source_version: String = row.try_get("", "source_version_text")?;
     assert_eq!(source_version.parse::<u64>()?, expected_source_version);
     Ok(())

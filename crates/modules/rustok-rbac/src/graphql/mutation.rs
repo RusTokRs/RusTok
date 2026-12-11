@@ -37,7 +37,7 @@ pub struct AssignUserRoleInput {
 #[derive(Default)]
 pub struct RbacMutation;
 
-fn map_role_write_error(error: RbacGraphqlRoleWriteError) -> FieldError {
+pub(super) fn map_role_write_error(error: RbacGraphqlRoleWriteError) -> FieldError {
     match error {
         RbacGraphqlRoleWriteError::Forbidden(message) => {
             <FieldError as GraphQLError>::permission_denied(&message)

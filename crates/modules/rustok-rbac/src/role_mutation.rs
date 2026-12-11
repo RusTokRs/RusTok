@@ -582,6 +582,78 @@ async fn holds_canonical_super_admin_on<C: sea_orm::ConnectionTrait>(
     Ok(membership.is_some())
 }
 
+/// Observe whether this target must retain its active super-admin membership.
+pub async fn is_last_active_super_admin_on<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    user_id: Uuid,
+) -> Result<bool, RbacRolePersistenceError> {
+    let row = db
+        .query_one_raw(role_statement(
+            db,
+            "SELECT EXISTS (
+            SELECT 1 FROM roles r JOIN user_roles m ON m.role_id = r.id
+            JOIN users u ON u.id = m.user_id AND u.tenant_id = r.tenant_id
+            WHERE r.tenant_id = ? AND r.slug = 'super_admin' AND r.is_system = TRUE
+              AND u.id = ? AND u.status = 'active'
+              AND NOT EXISTS (
+                  SELECT 1 FROM users peer JOIN user_roles pm ON pm.user_id = peer.id
+                  WHERE peer.tenant_id = r.tenant_id AND peer.id <> u.id
+                    AND peer.status = 'active' AND pm.role_id = r.id
+              )
+         ) AS last_admin",
+            vec![tenant_id.into(), user_id.into()],
+        )?)
+        .await?
+        .ok_or(RbacRolePersistenceError::InconsistentAuthority)?;
+    Ok(row.try_get("", "last_admin")?)
+}
+
+/// Return the destinations protected by the separate artifact grant plane,
+/// and whether any of those grants currently protects an existing target user.
+/// Advisory only: the writer independently fences these facts at commit.
+pub async fn artifact_role_delegation_restrictions_on<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    target_user_id: Option<Uuid>,
+) -> Result<(std::collections::HashSet<Uuid>, bool), RbacRolePersistenceError> {
+    if db.get_database_backend() == sea_orm::DbBackend::Postgres {
+        let visible = db
+            .query_one_raw(role_statement(
+                db,
+                "SELECT NOT row_security_active('users'::regclass)
+                AND NOT row_security_active('roles'::regclass)
+                AND NOT row_security_active('user_roles'::regclass)
+                AND NOT row_security_active('rbac_artifact_role_permissions'::regclass) AS visible",
+                vec![],
+            )?)
+            .await?
+            .ok_or(RbacRolePersistenceError::InconsistentAuthority)?;
+        if !visible.try_get::<bool>("", "visible")? {
+            return Err(RbacRolePersistenceError::InconsistentAuthority);
+        }
+    }
+    let rows = db.query_all_raw(role_statement(
+        db,
+        "SELECT r.id, EXISTS (
+            SELECT 1 FROM user_roles m JOIN users u ON u.id = m.user_id
+            WHERE m.role_id = r.id AND u.id = ? AND u.tenant_id = r.tenant_id
+         ) AS protects_target
+         FROM roles r
+         WHERE r.tenant_id = ? AND EXISTS (
+             SELECT 1 FROM rbac_artifact_role_permissions g WHERE g.role_id = r.id AND g.tenant_id = r.tenant_id
+         )",
+        vec![target_user_id.into(), tenant_id.into()],
+    )?).await?;
+    let mut roles = std::collections::HashSet::new();
+    let mut target_is_protected = false;
+    for row in rows {
+        roles.insert(row.try_get("", "id")?);
+        target_is_protected |= row.try_get::<bool>("", "protects_target")?;
+    }
+    Ok((roles, target_is_protected))
+}
+
 /// Replace a persisted role within the caller's transaction. Returns false only
 /// for an exact canonical single-role assignment. Host commit and invalidation
 /// remain outside this owner operation.
@@ -781,7 +853,7 @@ pub async fn resolve_role_hierarchy_with_permissions_on<C: sea_orm::ConnectionTr
 }
 
 /// Maximum number of users in a single bounded primary-role projection.
-const MAX_ROLE_PROJECTION_USERS: usize = 100;
+pub const MAX_ROLE_PROJECTION_USERS: usize = 100;
 
 /// Resolve the primary persisted role of each existing user in this tenant.
 /// A missing or foreign user is absent, whereas an existing user with no
@@ -918,7 +990,7 @@ async fn load_role_permissions_on<C: sea_orm::ConnectionTrait>(
     Ok(permissions)
 }
 
-fn has_artifact_administration_authority(
+pub fn has_artifact_administration_authority(
     principal_kind: Option<rustok_api::AuthPrincipalKind>,
     admitted_permissions: &[rustok_api::Permission],
     live_permissions: &[rustok_api::Permission],
@@ -1072,6 +1144,18 @@ pub async fn validate_persisted_role_grant_on(
         },
     };
 
+    require_persisted_role_grants(&slug, actor_permissions, permissions)?;
+    Ok(slug)
+}
+
+/// Apply the persisted-grant ceiling to an already observed role grant set.
+/// The authoritative writer supplies grants read under its role fence.
+pub fn require_persisted_role_grants(
+    slug: &str,
+    actor_permissions: &[rustok_api::Permission],
+    permissions: impl IntoIterator<Item = rustok_api::Permission>,
+) -> Result<(), RbacRoleMutationPolicyError> {
+    let builtin_role = slug.parse::<UserRole>().ok();
     for permission in permissions {
         // Customer is the baseline role granted by users:create. Preserve that
         // exception for its canonical seed grants, but never let an edited
@@ -1084,21 +1168,17 @@ pub async fn validate_persisted_role_grant_on(
         if !crate::has_effective_permission_in_set(actor_permissions, &permission) {
             return match builtin_role {
                 Some(role) => {
-                    Err(
-                        RbacRoleMutationPolicyError::RequestAuthorityCeiling { role, permission }
-                            .into(),
-                    )
+                    Err(RbacRoleMutationPolicyError::RequestAuthorityCeiling { role, permission })
                 }
                 None => Err(RbacRoleMutationPolicyError::CustomRequestAuthorityCeiling {
-                    role_slug: slug.clone(),
+                    role_slug: slug.to_owned(),
                     permission,
-                }
-                .into()),
+                }),
             };
         }
     }
 
-    Ok(slug)
+    Ok(())
 }
 
 /// Validate that an actor may grant a custom role in the future (invite
@@ -1161,15 +1241,11 @@ pub async fn plan_persisted_custom_role_assignment_on(
     // Authority ceiling: the actor may only hand out grants it effectively
     // holds itself. This is the custom-role analogue of
     // `require_request_role_grant` for built-in roles.
-    for permission in load_role_permissions_on(db, request.tenant_id, role_id).await? {
-        if !crate::has_effective_permission_in_set(&request.actor_permissions, &permission) {
-            return Err(RbacRoleMutationPolicyError::CustomRequestAuthorityCeiling {
-                role_slug: slug.clone(),
-                permission,
-            }
-            .into());
-        }
-    }
+    require_persisted_role_grants(
+        &slug,
+        &request.actor_permissions,
+        load_role_permissions_on(db, request.tenant_id, role_id).await?,
+    )?;
 
     let target_permissions =
         crate::resolve_persisted_permissions_on(db, &request.tenant_id, &request.target_user_id)
@@ -1279,6 +1355,26 @@ pub async fn replace_persisted_user_role_by_slug_on(
 mod tests {
     use super::*;
     use rustok_events::{RBAC_EVENT_USER_ROLE_ASSIGNMENT_REPAIRED, RBAC_EVENT_USER_ROLE_REPLACED};
+
+    #[test]
+    fn preview_and_write_grant_ceiling_preserve_only_customer_baseline() {
+        use rustok_api::Permission;
+
+        let baseline = rustok_core::Rbac::permissions_for_role(&UserRole::Customer);
+        assert!(!baseline.is_empty());
+        assert!(require_persisted_role_grants("customer", &[], baseline.iter().copied()).is_ok());
+        assert!(matches!(
+            require_persisted_role_grants("customer", &[], [Permission::MODULES_MANAGE]),
+            Err(RbacRoleMutationPolicyError::RequestAuthorityCeiling {
+                role: UserRole::Customer,
+                ..
+            })
+        ));
+        assert!(matches!(
+            require_persisted_role_grants("tenant-editor", &[], baseline.iter().copied()),
+            Err(RbacRoleMutationPolicyError::CustomRequestAuthorityCeiling { .. })
+        ));
+    }
 
     #[tokio::test]
     async fn primary_role_batch_matches_single_reads_and_preserves_tenant_scope() {
@@ -1638,6 +1734,8 @@ mod tests {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
             "CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, slug TEXT NOT NULL, UNIQUE(tenant_id, slug));
+             CREATE TABLE users (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL);
+             CREATE TABLE user_roles (user_id BLOB NOT NULL, role_id BLOB NOT NULL);
              CREATE TABLE rbac_artifact_role_permissions (tenant_id BLOB NOT NULL, role_id BLOB NOT NULL);",
         ).await.unwrap();
         let tenant = Uuid::new_v4();
@@ -1674,6 +1772,39 @@ mod tests {
             .await
             .unwrap();
         }
+        let user = Uuid::new_v4();
+        tx.execute_raw(
+            role_statement(
+                &tx,
+                "INSERT INTO users VALUES (?, ?)",
+                vec![user.into(), tenant.into()],
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        tx.execute_raw(
+            role_statement(
+                &tx,
+                "INSERT INTO user_roles VALUES (?, ?)",
+                vec![user.into(), role.into()],
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        let (destinations, protects_target) =
+            artifact_role_delegation_restrictions_on(&tx, tenant, None)
+                .await
+                .unwrap();
+        assert_eq!(destinations, std::collections::HashSet::from([role]));
+        assert!(!protects_target, "creation has no target membership");
+        let (destinations, protects_target) =
+            artifact_role_delegation_restrictions_on(&tx, tenant, Some(user))
+                .await
+                .unwrap();
+        assert_eq!(destinations, std::collections::HashSet::from([role]));
+        assert!(protects_target);
         let manage = [Permission::MODULES_MANAGE];
         let users = [Permission::USERS_MANAGE];
         for (principal, admitted, live) in [
@@ -1833,6 +1964,16 @@ mod tests {
                 .await
                 .unwrap(),
             0
+        );
+        assert!(
+            is_last_active_super_admin_on(&tx, tenant, admin)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !is_last_active_super_admin_on(&tx, tenant, foreign_admin)
+                .await
+                .unwrap()
         );
         let request = RbacUserRoleMutationRequest {
             tenant_id: tenant,

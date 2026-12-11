@@ -66,7 +66,9 @@ Rust gate passes on the same revision.
   remains tracked while storefront SSR consumes the canonical context directly.
 - The intended `MediaAssetReadPort` / `media.asset_read.v1` consumer contract
   is implemented through `SeoMediaAssetReadProvider` and the host-composed
-  `MediaAssetReadPort`. The shared target image contract supports an optional
+  `MediaAssetReadPort` from `rustok-media-ports`, not the Media runtime.
+  If no provider is injected, even a record with a Media asset UUID retains
+  its owner-supplied image fields. The shared target image contract supports an optional
   owner-provided media asset UUID, and Product forwards its canonical
   `ProductImageResponse.media_id`. URL-only target records retain their
   owner-provided descriptors. Other target providers and live consumer

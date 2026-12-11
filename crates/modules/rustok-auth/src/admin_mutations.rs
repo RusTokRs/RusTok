@@ -351,9 +351,14 @@ pub fn require_auth_admin_tenant_match(
 
 #[async_trait]
 pub trait UserAdminMutationPort: Send + Sync {
+    /// Requires users:manage. Without a target, read the advisory explicit
+    /// role destinations for creating a user. With a target, read the
+    /// advisory destinations for replacing that user's roles in this tenant.
+    /// Default Customer creation does not depend on this projection.
     async fn list_user_role_choices(
         &self,
         context: &AuthAdminMutationContext,
+        target_user_id: Option<Uuid>,
     ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError>;
 
     async fn create_user(

@@ -21,9 +21,10 @@ path = "src/main.rs"
 required-features = ["csr"]
 
 [features]
-default = ["ssr", "ui-blog", "ui-forum", "forms-intake"]
+default = ["ssr", "ui-blog", "ui-forum", "forms-intake", "ui-profiles"]
 ui-blog = ["dep:rustok-blog-storefront"]
 ui-forum = ["dep:rustok-forum-storefront"]
+ui-profiles = ["dep:rustok-profiles-storefront"]
 forms-intake = ["rustok-page-builder-storefront?/forms-intake"]
 csr = ["leptos/csr", "rustok-auth-ui/csr"]
 hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate"]
@@ -95,8 +96,7 @@ ssr = [
   "rustok-pricing-storefront/ssr",
   "dep:rustok-product-storefront",
   "rustok-product-storefront/ssr",
-  "dep:rustok-profiles-storefront",
-  "rustok-profiles-storefront/ssr",
+  "rustok-profiles-storefront?/ssr",
   "dep:rustok-region-storefront",
   "rustok-region-storefront/ssr",
   "dep:rustok-search-storefront",

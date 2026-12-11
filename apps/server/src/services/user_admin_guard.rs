@@ -101,13 +101,16 @@ impl UserAdminMutationPort for GuardedUserAdminMutationProvider {
     async fn list_user_role_choices(
         &self,
         context: &AuthAdminMutationContext,
+        target_user_id: Option<Uuid>,
     ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError> {
         Self::require_any(
             context,
             &[Permission::USERS_MANAGE],
             "users:manage required to list role destinations",
         )?;
-        self.inner.list_user_role_choices(context).await
+        self.inner
+            .list_user_role_choices(context, target_user_id)
+            .await
     }
 
     async fn create_user(

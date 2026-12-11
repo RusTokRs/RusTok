@@ -45,9 +45,8 @@ const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/
   'verify_persisted_schemas(transaction, tenant_id, required_schemas, None).await',
   'async fn execute_localized_in_transaction(',
   'self.run_localized_query(query, Some(deadline)).await',
-  'set_remaining_statement_timeout(transaction, deadline, 2_000, "page")',
-  'set_remaining_statement_timeout(transaction, deadline, 1_000, "exact count")',
-  "SELECT set_config('statement_timeout', $1, true)",
+  'cap_statement_timeout(transaction, remaining, stage).await?;',
+  'LEAST(COALESCE(NULLIF(setting::bigint, 0), $1::bigint), $1::bigint)',
   'if remaining_ms == 0',
   'let page_rows = execute_page_rows(transaction, compiled).await?;',
   'execute_exact_count(transaction, count).await?',
@@ -57,8 +56,13 @@ const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/
   '.compile_postgres_localized_page_query(&query)?;',
   'let page_query = self.admitted_localized_page_query(&query, page_query)?;',
   'begin localized query snapshot',
+  'tokio::time::timeout_at(deadline.into(), self.db.begin())',
   'Self::finish_transaction(transaction, result).await',
 ]);
+for (const [cap, phase] of [['PAGE', 'page'], ['COUNT', 'exact count']]) {
+  const deadlineCall = new RegExp(`set_remaining_statement_timeout\\(\\s*transaction,\\s*deadline,\\s*${cap}_STATEMENT_TIMEOUT_MS,\\s*"${phase}",?\\s*\\)`);
+  if (!deadlineCall.test(postgres)) fail(`localized ${phase} must honor the request deadline`);
+}
 if (!/Self::configure_snapshot_and_verify\(\s*transaction,\s*query\.query\.scope\.tenant_id,\s*required_schemas,?\s*\)\s*\.await\?;/.test(postgres)) {
   fail('localized queries must verify persisted schemas in the request tenant snapshot');
 }

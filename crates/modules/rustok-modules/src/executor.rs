@@ -2784,6 +2784,7 @@ mod tests {
                 kind: ModuleDefinitionKind::Optional,
                 source: ModuleDefinitionSource::Artifact { release },
                 dependencies: Vec::new(),
+                dependency_gated_connector: false,
                 permissions: Vec::new(),
                 settings_schema_digest: None,
                 schema_documents: Vec::new(),

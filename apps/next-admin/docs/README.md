@@ -62,7 +62,8 @@ Local documentation for `apps/next-admin`.
   a fresh UUID idempotency key and replaces its revision from the mutation
   result; tenant, actor, permission, correlation, replay, and lifecycle error
   semantics remain authenticated server and owner responsibilities rather than
-  Next-local state;
+  Next-local state. After a committed toggle the list rereads the registry in
+  the same tenant scope because an owner toggle can affect other entries;
 - opening module settings reads the current tenant module snapshot and its
   revision together; a failed or missing read blocks editing instead of
   substituting empty settings, and responses from a previous session are ignored.

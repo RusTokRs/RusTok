@@ -37,9 +37,9 @@ durable asynchronous effect. [Owner-local operations ADR](../../DECISIONS/2026-1
 Events is the single required platform delivery capability. Domain publishers
 use the injected transactional Events writer; independent writers resolve it
 through `rustok-events-module`. Outbox and Iggy are alternative delivery
-backends behind Events, not parallel publication paths. The host composes,
-starts and drains the admitted route. Business consumers own their effects;
-`rustok-events` owns typed contracts, not delivery. Future backends such as
+backends behind Events, not parallel publication paths. The host composes and supervises worker tasks. Events owns the admitted
+transport runtime and delivery lifecycle; business consumers own their durable
+effects. `rustok-events` owns typed contracts, not delivery. Future backends such as
 RabbitMQ must integrate behind Events and satisfy its atomic publication,
 acknowledgement, retry/replay, readiness and cutover contracts. RabbitMQ is
 not currently implemented or selectable.
@@ -60,7 +60,9 @@ See the [adapter implementation plan](../../crates/modules/rustok-events-module/
   the server calls them through Events and supplies live operator authority.
 - Iggy Connector owns broker selection and readiness. The Iggy profile owns
   its broker stream, offsets and the PostgreSQL handoff used before broker
-  acceptance. Effect owners retain their durable completion evidence.
+  acceptance. Events owns the persistent consumer cursor, receive admission,
+  exact ACK, physical DLQ send and cursor shutdown. Effect owners retain their
+  durable completion evidence.
 
 ## Delivery profiles
 
@@ -291,6 +293,23 @@ can restart it for redelivery.
 this contract. In-memory consumer registries and per-partition re-subscribe
 acknowledgement APIs are not valid remote-consumer paths because they cannot
 prove that receive and acknowledgement use the same cursor.
+
+### Specialized contract consumer ownership
+
+For Forum Search, Product Index and Social Graph, the Events runtime owns the
+Iggy connection, persistent cursor, receive admission, physical ACK, physical
+DLQ publication and cursor shutdown. The host composes and supervises worker
+tasks but does not publish a raw broker handle through `ServerRuntimeContext`.
+Workers obtain an opaque `ContractConsumer` from `EventRuntime`.
+
+Domain processors own event handling, idempotency, durable terminal receipts
+and terminal-outcome selection. They do not retain `ContractConsumer` or
+manage cursor lifecycle. They may invoke an Events-owned ACK or poison-send
+capability only after the owner result is durable. For Social Graph, the
+decoded path verifies the terminal Index/DLQ receipt and any Outbox retention
+obligation before broker ACK; raw poison requires a durable neutral exact-byte
+receipt before physical DLQ send and source ACK. Post-ACK receipt bookkeeping
+remains best-effort and cannot reverse a committed broker ACK.
 
 ## Event Data Classification
 

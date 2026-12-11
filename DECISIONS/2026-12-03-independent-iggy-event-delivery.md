@@ -31,9 +31,14 @@ Bundled and external Iggy use the same consumer and publication contracts.
 
 The publishing owner and its transaction own the business fact. Outbox owns
 the atomic append, publication attempt, retry schedule, and retention hold.
-Iggy owns delivery positions. Each projection owner owns durable completion
-and replay safety for its side effects. Core owns acknowledged listener
-invocation. The server composes the producer, consumer, and host lifecycle.
+Iggy owns delivery positions and persistent broker-cursor primitives.
+`rustok-events-module` owns the acknowledged module-dispatch adapter, its
+module-completion receipt, and the opaque contract-delivery/poison facade.
+That module-completion receipt is separate from each projection owner's durable
+evidence and replay safety for its domain side effects. Core owns acknowledged
+listener invocation. The server composes the producer, opens and attaches
+consumer cursors after owner-specific retention preparation, and owns host
+lifecycle.
 
 ## Invariants
 

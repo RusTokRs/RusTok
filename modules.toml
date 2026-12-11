@@ -110,4 +110,4 @@ ai = { crate = "rustok-ai", source = "path", path = "crates/modules/rustok-ai", 
 iggy_connector = { crate = "rustok-iggy-connector", source = "path", path = "crates/modules/rustok-iggy-connector", runtime = "extension" }
 
 [settings]
-default_enabled = ["content", "tax", "cart", "customer", "product", "ai_product_connector", "ai_blog_connector", "product_relations", "brand", "product_bundles", "taxonomy", "region", "pricing", "inventory", "order", "ai_order_connector", "payment", "fulfillment", "commerce", "pages", "navigation", "page_builder", "forms", "messenger"]
+default_enabled = ["content", "tax", "cart", "customer", "product", "ai_product_connector", "ai_blog_connector", "ai_media_connector", "product_relations", "brand", "product_bundles", "taxonomy", "region", "pricing", "inventory", "order", "ai_order_connector", "payment", "fulfillment", "commerce", "pages", "navigation", "page_builder", "forms", "messenger"]

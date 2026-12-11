@@ -815,8 +815,8 @@ pub async fn create_user(
 }
 
 const USER_ROLE_CHOICES_QUERY: &str = r#"
-query UserRoleChoices {
-    userRoleChoices { id slug displayName }
+query UserRoleChoices($targetUserId: UUID) {
+    userRoleChoices(targetUserId: $targetUserId) { id slug displayName }
 }
 "#;
 
@@ -830,16 +830,19 @@ pub async fn fetch_user_role_choices(
     token: Option<String>,
     tenant: Option<String>,
     scope: UserAdminScope,
+    target_user_id: Option<uuid::Uuid>,
 ) -> Result<Vec<crate::model::UserRoleChoice>, ApiError> {
     match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::user_role_choices_native(scope)
-            .await
-            .map_err(ApiError::from),
+        UiTransportPath::NativeServer => {
+            native_server_adapter::user_role_choices_native(scope, target_user_id)
+                .await
+                .map_err(ApiError::from)
+        }
         UiTransportPath::Graphql => {
             require_graphql_admin_scope(&scope, token.as_deref(), tenant.as_deref())?;
             request::<Value, UserRoleChoicesResponse>(
                 USER_ROLE_CHOICES_QUERY,
-                serde_json::json!({}),
+                serde_json::json!({ "targetUserId": target_user_id }),
                 token,
                 tenant,
             )

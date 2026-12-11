@@ -64,6 +64,35 @@ This proves normal cursor behavior is restored after current Product materializa
 This proves live locale ownership is part of admission: a stale upsert cannot become query-authoritative
 while the retained Product delete mutation is still in transit.
 
+## Scenario 3: ProductUpdated locale fan-out
+
+The real Product command updates a shared field (vendor) once with two live
+locales, English and German, and a retained French deletion. The committed
+`product.updated` outbox row and actor-scoped cause identify exactly three
+ledger targets. Both live targets carry the final owner revision; the deleted
+target carries its retained revision. The production Index refresh handler
+consumes each ledger target as a minimum owner revision. It updates the vendor
+in both live locales without replacing their language-specific titles, and
+persists a tombstone for the previously indexed French row.
+
+The expanded fixture passed without a skip on disposable PostgreSQL 16.16
+(`C.UTF-8`, UTF8), on base `a888c0ea` plus this scenario. It covers the owner
+transaction, ledger and Index application on one instance, not a relay,
+broker delivery or acknowledgement.
+
+### Committed event handoff
+
+The same scenario now runs the canonical Product relay against the PostgreSQL
+Outbox transport. It decodes the committed envelopes, checks their tenant,
+actor, causation and locale payloads, and builds the Index delivery from the
+decoded payload. Reprocessing each of the three envelopes is a duplicate,
+not a second mutation. A newly composed relay resumes at the saved position
+and reports no remaining events.
+
+The expanded scenario passed on disposable PostgreSQL 16.16 (`C.UTF-8`,
+UTF8) on base `eec040e2` plus this change. It checks the database handoff
+and idempotence, not Iggy transport, broker acknowledgement or crash recovery.
+
 ## Deliberate scope boundary
 
 This first packet proves the materialized stale-mutation mechanism for Product revision/projection

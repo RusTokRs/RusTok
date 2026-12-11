@@ -21,8 +21,8 @@
       ],
       "runtime_evidence": "pending_consumer_runtime",
       "source_markers": {
-        "provider_port": "crates/modules/rustok-media/src/ports.rs",
-        "provider_descriptor": "crates/modules/rustok-media/src/dto.rs",
+        "provider_port": "crates/modules/rustok-media/ports/src/ports.rs",
+        "provider_descriptor": "crates/modules/rustok-media/ports/src/dto.rs",
         "consumer_alias": "crates/libs/rustok-seo-targets/src/lib.rs"
       }
     },
@@ -39,8 +39,8 @@
       ],
       "runtime_evidence": "pending_consumer_runtime",
       "source_markers": {
-        "provider_port": "crates/modules/rustok-media/src/ports.rs",
-        "provider_descriptor": "crates/modules/rustok-media/src/dto.rs",
+        "provider_port": "crates/modules/rustok-media/ports/src/ports.rs",
+        "provider_descriptor": "crates/modules/rustok-media/ports/src/dto.rs",
         "consumer_alias": "crates/libs/rustok-seo-targets/src/lib.rs"
       }
     }
@@ -61,11 +61,17 @@
   "static_source_assertions": [
     {
       "name": "media read port exposes descriptor operation",
-      "path": "crates/modules/rustok-media/src/ports.rs",
+      "path": "crates/modules/rustok-media/ports/src/ports.rs",
       "must_contain": [
         "trait MediaAssetReadPort",
         "async fn get_image_descriptor",
-        "Result<Option<MediaImageDescriptor>, PortError>",
+        "Result<Option<MediaImageDescriptor>, PortError>"
+      ]
+    },
+    {
+      "name": "embedded Media authorizes descriptor reads",
+      "path": "crates/modules/rustok-media/src/ports.rs",
+      "must_contain": [
         "require_media_read_policy(&context)?",
         "context.require_policy(PortCallPolicy::read())",
         "MediaImageDescriptor::from_media_item(&item, alt)"
@@ -73,7 +79,7 @@
     },
     {
       "name": "media descriptor normalization helpers stay typed",
-      "path": "crates/modules/rustok-media/src/dto.rs",
+      "path": "crates/modules/rustok-media/ports/src/dto.rs",
       "must_contain": [
         "pub struct MediaImageDescriptor",
         "pub fn from_parts",

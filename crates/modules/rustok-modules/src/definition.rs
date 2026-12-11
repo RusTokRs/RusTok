@@ -73,6 +73,8 @@ pub struct ModuleDefinition {
     pub source: ModuleDefinitionSource,
     #[serde(default)]
     pub dependencies: Vec<ModuleDependencyConstraint>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dependency_gated_connector: bool,
     #[serde(default)]
     pub permissions: Vec<ArtifactPermissionDescriptor>,
     #[serde(default)]
@@ -119,6 +121,7 @@ impl ModuleDefinition {
                     version_requirement: "*".to_string(),
                 })
                 .collect(),
+            dependency_gated_connector: module.is_dependency_gated_connector(),
             permissions: module
                 .permissions()
                 .into_iter()
@@ -158,6 +161,7 @@ impl ModuleDefinition {
                 release: descriptor.release_ref(),
             },
             dependencies: descriptor.dependencies.clone(),
+            dependency_gated_connector: false,
             permissions: descriptor.permissions.clone(),
             settings_schema_digest: descriptor.settings_schema_digest.clone(),
             schema_documents: descriptor.schema_documents.clone(),
@@ -512,6 +516,16 @@ fn validate_definition(definition: &ModuleDefinition) -> Result<(), ModuleDefini
         }
     }
 
+    if definition.dependency_gated_connector
+        && (definition.kind != ModuleDefinitionKind::Optional
+            || matches!(&definition.source, ModuleDefinitionSource::Artifact { .. })
+            || definition.dependencies.len() != 2)
+    {
+        return Err(ModuleDefinitionError::InvalidDependencyGatedConnector {
+            slug: definition.slug.clone(),
+        });
+    }
+
     let mut dependency_slugs = BTreeSet::new();
     for dependency in &definition.dependencies {
         if !is_valid_module_slug(&dependency.slug) {
@@ -693,6 +707,10 @@ pub enum ModuleDefinitionError {
     InvalidVersion { slug: String, version: String },
     #[error("module `{slug}` source identity is inconsistent with its definition")]
     InvalidSourceIdentity { slug: String },
+    #[error(
+        "dependency-gated connector `{slug}` must be Optional, native and have exactly two dependencies"
+    )]
+    InvalidDependencyGatedConnector { slug: String },
     #[error("module `{slug}` declares invalid dependency `{dependency}`")]
     InvalidDependency { slug: String, dependency: String },
     #[error("module `{slug}` depends on itself")]

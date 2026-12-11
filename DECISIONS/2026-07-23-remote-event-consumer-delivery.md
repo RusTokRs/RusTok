@@ -31,6 +31,23 @@ acknowledgement API are removed. The first concrete owner is
 remote Iggy connection requires TLS and the dispatcher does not fall back to a
 server-local polling or build path.
 
+## Specialized contract consumer extension (2026-12-11)
+
+The specialized Forum Search, Product Index and Social Graph contract consumers
+use an Events-owned runtime capability. `EventRuntime` privately retains the
+admitted Iggy connection and exposes `open_contract_consumer`; the host context
+publishes only EventRuntime, not a raw `Arc<IggyTransport>`. The server owns
+worker task lifecycle and retains an opaque `ContractConsumer` handle, while
+Events owns cursor receive, exact ACK, physical poison publication and close.
+
+Domain processors own event handling, idempotency, durable receipts and
+terminal-outcome selection. They never retain a broker cursor. An owner may
+invoke an Events-supplied ACK or poison-publication callback only after its
+durable terminal result is verified or committed. For Social Graph, the decoded
+path verifies the Index/DLQ receipt and Outbox retention obligation before ACK;
+raw poison requires a durable neutral exact-byte receipt before physical send
+and source ACK. Post-ACK bookkeeping remains best-effort.
+
 ## Consequences
 
 - Remote delivery is at-least-once; consumers must use durable idempotency.

@@ -549,19 +549,33 @@ pub fn validate_module_toggle(
             ));
         }
     } else {
-        let dependents = catalog
-            .definitions()
-            .filter(|candidate| enabled_modules.contains(&candidate.slug))
-            .filter(|candidate| {
-                candidate
-                    .dependencies
-                    .iter()
-                    .any(|dependency| dependency.slug == module_slug)
-            })
-            .map(|candidate| candidate.slug.clone())
-            .collect::<Vec<_>>();
-        if !dependents.is_empty() {
-            return Err(ModuleToggleValidationError::HasDependents(dependents));
+        // Stateless connectors follow their owners' availability without
+        // rewriting intent or running hooks. Anything else that would lose
+        // a dependency (including a connector consumer) must block the toggle.
+        let mut pending = vec![module_slug];
+        let mut dependency_gated = HashSet::from([module_slug]);
+        let mut blocking = BTreeSet::new();
+        while let Some(unavailable) = pending.pop() {
+            for candidate in catalog.definitions().filter(|candidate| {
+                enabled_modules.contains(&candidate.slug)
+                    && candidate
+                        .dependencies
+                        .iter()
+                        .any(|dependency| dependency.slug == unavailable)
+            }) {
+                if candidate.dependency_gated_connector {
+                    if dependency_gated.insert(candidate.slug.as_str()) {
+                        pending.push(candidate.slug.as_str());
+                    }
+                } else {
+                    blocking.insert(candidate.slug.clone());
+                }
+            }
+        }
+        if !blocking.is_empty() {
+            return Err(ModuleToggleValidationError::HasDependents(
+                blocking.into_iter().collect(),
+            ));
         }
     }
 
@@ -2562,6 +2576,7 @@ mod tests {
                     distribution_version: "1.0.0".to_string(),
                 },
                 dependencies: Vec::new(),
+                dependency_gated_connector: false,
                 permissions: Vec::new(),
                 settings_schema_digest: None,
                 schema_documents: Vec::new(),
@@ -2582,6 +2597,7 @@ mod tests {
                     slug: "provider".to_string(),
                     version_requirement: ">=2.0.0".to_string(),
                 }],
+                dependency_gated_connector: false,
                 permissions: Vec::new(),
                 settings_schema_digest: None,
                 schema_documents: Vec::new(),
@@ -2616,6 +2632,7 @@ mod tests {
                             version_requirement: "*".to_string(),
                         })
                         .collect(),
+                    dependency_gated_connector: false,
                     permissions: Vec::new(),
                     settings_schema_digest: None,
                     schema_documents: Vec::new(),
@@ -2643,6 +2660,7 @@ mod tests {
                     },
                 },
                 dependencies: Vec::new(),
+                dependency_gated_connector: false,
                 permissions: Vec::new(),
                 settings_schema_digest: None,
                 schema_documents: Vec::new(),

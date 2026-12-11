@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use rustok_api::{PortActor, PortContext, TenantContext};
-use rustok_media::MediaAssetReadPort;
+use rustok_media_ports::MediaAssetReadPort;
 use rustok_seo_targets::{
     SeoLoadedTargetRecord, SeoTargetLoadRequest, SeoTargetLoadScope, SeoTargetLoadTargetsRequest,
     SeoTargetOpenGraphRecord, SeoTargetRuntimeContext, SeoTargetSlug,
@@ -283,6 +283,37 @@ mod runtime_capability_tests {
     use sea_orm::Database;
 
     use super::SeoService;
+
+    #[tokio::test]
+    async fn media_asset_reference_without_provider_keeps_owner_image() {
+        let asset_id = uuid::Uuid::new_v4();
+        let image = rustok_seo_targets::SeoTargetImageRecord::from_parts(
+            "/assets/hero.png",
+            Some("Owner image".to_owned()),
+            Some(640),
+            Some(480),
+            Some("image/png".to_owned()),
+        )
+        .unwrap()
+        .with_media_asset_id(asset_id);
+        let open_graph = super::map_open_graph(
+            rustok_seo_targets::SeoTargetOpenGraphRecord {
+                images: vec![image],
+                ..Default::default()
+            },
+            uuid::Uuid::new_v4(),
+            "en",
+            None,
+        )
+        .await;
+
+        assert_eq!(open_graph.images.len(), 1);
+        let image = &open_graph.images[0];
+        assert_eq!(image.url, "/assets/hero.png");
+        assert_eq!(image.alt.as_deref(), Some("Owner image"));
+        assert_eq!((image.width, image.height), (Some(640), Some(480)));
+        assert_eq!(image.mime_type.as_deref(), Some("image/png"));
+    }
 
     struct ProviderCapability;
 

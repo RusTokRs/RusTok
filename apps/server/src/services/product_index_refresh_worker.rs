@@ -3,19 +3,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_events::{
     ContractEventEnvelope, ContractEventPayload, EventContractEnvelopeError,
     PRODUCT_INDEX_LOCALE_REFRESH_REQUESTED_EVENT_TYPE,
     PRODUCT_INDEX_VARIANT_REFRESH_REQUESTED_EVENT_TYPE, ProductIndexRefreshEvent,
 };
-use rustok_iggy::IggyTransport;
 use rustok_index::{
-    DomainError, EntityKey, IndexMutationAcknowledgeFailure, IndexMutationEventAcknowledger,
-    IndexSourceRefreshEventDelivery, IndexSourceRefreshEventError, IndexSourceRefreshEventWorker,
+    DomainError, EntityKey, IndexSourceRefreshEventDelivery, IndexSourceRefreshEventError,
     LocaleKey, PostgresMutationStore, SchemaRef, SharedIndexMutationEventRegistry,
-    SharedIndexSchemaRegistry, SharedIndexSourceRegistry,
+    SharedIndexSchemaRegistry, SharedIndexSourceRegistry, persist_index_source_refresh,
 };
 use rustok_telemetry::runtime_consumer_metrics;
 use rustok_events_module::{
@@ -89,30 +86,9 @@ impl ProductIndexRefreshWorkerHandle {
     }
 }
 
-#[derive(Clone)]
-struct ProductIndexRefreshAcknowledger {
-    group: Arc<ContractConsumer>,
-}
-
-#[async_trait]
-impl IndexMutationEventAcknowledger for ProductIndexRefreshAcknowledger {
-    type Token = ContractEventDelivery;
-
-    async fn acknowledge(
-        &self,
-        token: &Self::Token,
-    ) -> std::result::Result<(), IndexMutationAcknowledgeFailure> {
-        self.group.acknowledge(token).await.map_err(|_| {
-            // INVARIANT: ACK_FAILURE_CODE is a statically valid failure code constant.
-            IndexMutationAcknowledgeFailure::retryable(ACK_FAILURE_CODE)
-                .expect("static Product Index acknowledgement failure code is valid: invariant validated at startup")
-        })
-    }
-}
-
 struct ProductIndexRefreshRuntime {
     group: Arc<ContractConsumer>,
-    worker: IndexSourceRefreshEventWorker<PostgresMutationStore, ProductIndexRefreshAcknowledger>,
+    mutation_store: PostgresMutationStore,
     schemas: SharedIndexSchemaRegistry,
     sources: SharedIndexSourceRegistry,
     events: SharedIndexMutationEventRegistry,
@@ -179,9 +155,6 @@ pub async fn start_product_index_refresh_worker_if_enabled(
             "{ENABLE_ENV}=true requires an Iggy-backed Events profile"
         )));
     }
-    let transport = ctx.shared_get::<Arc<IggyTransport>>().ok_or_else(|| {
-        Error::Message("Events runtime did not provide the configured Iggy transport".to_string())
-    })?;
 
     let extensions = require_index_runtime_extensions(ctx)?;
     let schemas = extensions
@@ -249,8 +222,7 @@ pub async fn start_product_index_refresh_worker_if_enabled(
     }
     let config = ProductIndexRefreshWorkerConfig::from_context(ctx)?;
 
-    let group = rustok_events_module::open_contract_consumer(
-        &transport,
+    let group = event_runtime.open_contract_consumer(
         PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
         PRODUCT_INDEX_REFRESH_TOPIC,
         &stop.subscribe(),
@@ -276,15 +248,9 @@ pub async fn start_product_index_refresh_worker_if_enabled(
         Error::Message("Product Index refresh consumer startup interrupted by server shutdown".into())
     })?;
     let group = Arc::new(group);
-    let acknowledger = ProductIndexRefreshAcknowledger {
-        group: Arc::clone(&group),
-    };
     let runtime = ProductIndexRefreshRuntime {
         group,
-        worker: IndexSourceRefreshEventWorker::new(
-            PostgresMutationStore::new(ctx.db_clone()),
-            acknowledger,
-        ),
+        mutation_store: PostgresMutationStore::new(ctx.db_clone()),
         schemas,
         sources,
         events,
@@ -438,29 +404,37 @@ async fn process_consumed_delivery(
     };
 
     let Some(delivery) = delivery else {
-        return acknowledge_unrelated(runtime, config, stop_rx, &consumed).await;
+        return acknowledge_delivery(config, stop_rx, consumed.envelope().id(), 1, || {
+            runtime.group.acknowledge(&consumed)
+        })
+        .await;
     };
 
     let mut attempt = 1;
     loop {
-        match runtime
-            .worker
-            .process(
-                runtime.schemas.registry(),
-                &runtime.sources,
-                &runtime.events,
-                delivery.clone(),
-            )
-            .await
+        match persist_index_source_refresh(
+            &runtime.mutation_store,
+            runtime.schemas.registry(),
+            &runtime.sources,
+            &runtime.events,
+            &delivery,
+        )
+        .await
         {
             Ok(outcome) => {
+                // Persistence is already durable. Retry only the exact Events ACK,
+                // carrying forward the existing attempt budget.
+                acknowledge_delivery(config, stop_rx, consumed.envelope().id(), attempt, || {
+                    runtime.group.acknowledge(&consumed)
+                })
+                .await?;
                 tracing::debug!(
                     worker = METRICS_CONSUMER,
                     event_id = %outcome.event_id(),
                     source_name = outcome.source_name(),
                     source_version = outcome.source_version(),
                     mutation_outcome = ?outcome.mutation_outcome(),
-                    attempt,
+                    projection_attempt = attempt,
                     "Product Index refresh delivery durably applied and acknowledged"
                 );
                 return Ok(());
@@ -566,15 +540,19 @@ pub fn product_index_refresh_delivery_from_envelope<T>(
     )?))
 }
 
-async fn acknowledge_unrelated(
-    runtime: &ProductIndexRefreshRuntime,
+async fn acknowledge_delivery<F, Fut, E>(
     config: &ProductIndexRefreshWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    consumed: &ContractEventDelivery,
-) -> std::result::Result<(), ConsumerLoopExit> {
-    let mut attempt = 1;
+    event_id: uuid::Uuid,
+    mut attempt: u32,
+    mut acknowledge: F,
+) -> std::result::Result<(), ConsumerLoopExit>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = std::result::Result<(), E>>,
+{
     loop {
-        match runtime.group.acknowledge(consumed).await {
+        match acknowledge().await {
             Ok(()) => return Ok(()),
             Err(_error) if config.retry.can_retry(attempt) => {
                 let delay_ms = config.retry.retry_delay_ms(attempt);
@@ -586,11 +564,11 @@ async fn acknowledge_unrelated(
                 runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_ACKNOWLEDGEMENT);
                 tracing::warn!(
                     worker = METRICS_CONSUMER,
-                    event_id = %consumed.envelope().id(),
+                    event_id = %event_id,
                     error_code = ACK_FAILURE_CODE,
                     attempt,
                     retry_delay_ms = delay_ms,
-                    "Unrelated sealed domain event acknowledgement failed; retrying acknowledgement only"
+                    "Product Index delivery acknowledgement failed; retrying acknowledgement only"
                 );
                 if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     record_worker_termination("shutdown_in_flight");
@@ -604,13 +582,13 @@ async fn acknowledge_unrelated(
                     STAGE_ACKNOWLEDGEMENT,
                     ACK_FAILURE_CODE,
                 );
-                record_worker_termination("unrelated_ack_failure");
+                record_worker_termination("acknowledgement_failure");
                 tracing::error!(
                     worker = METRICS_CONSUMER,
-                    event_id = %consumed.envelope().id(),
+                    event_id = %event_id,
                     error_code = ACK_FAILURE_CODE,
                     attempt,
-                    "Unrelated sealed domain event acknowledgement exhausted bounded retries; source offset remains uncommitted"
+                    "Product Index delivery acknowledgement exhausted bounded retries; source offset remains uncommitted"
                 );
                 return Err(ConsumerLoopExit::Failed(ACK_FAILURE_CODE));
             }
@@ -753,6 +731,31 @@ mod tests {
             Err(ProductIndexRefreshProjectionError::MissingRoute(domain))
                 if domain == PRODUCT_INDEX_VARIANT_REFRESH_REQUESTED_EVENT_TYPE
         ));
+    }
+
+    #[tokio::test]
+    async fn acknowledgement_retries_use_remaining_attempt_budget() {
+        let config = ProductIndexRefreshWorkerConfig {
+            retry: ConsumerRetryPolicy::new(
+                &rustok_events_module::RelayRetryPolicy {
+                    max_attempts: 3,
+                    base_backoff_ms: 1,
+                    max_backoff_ms: 1,
+                },
+                None,
+            )
+            .unwrap(),
+            idle_poll: Duration::from_millis(1),
+        };
+        let (_stop_tx, mut stop_rx) = tokio::sync::watch::channel(false);
+        let mut calls = 0;
+        let result = acknowledge_delivery(&config, &mut stop_rx, Uuid::nil(), 2, || {
+            calls += 1;
+            std::future::ready(Err::<(), ()>(()))
+        })
+        .await;
+        assert!(matches!(result, Err(ConsumerLoopExit::Failed(ACK_FAILURE_CODE))));
+        assert_eq!(calls, 2);
     }
 
     #[test]

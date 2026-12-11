@@ -24,7 +24,7 @@ use super::index_drift_diagnosis::IndexDriftDiagnosisMutation;
 use super::index_drift_source_page_diagnosis::IndexDriftSourcePageDiagnosisMutation;
 use super::index_replay::IndexReplayMutation;
 use super::legacy_disable_user::LegacyDisableUserPolicy;
-use super::loaders::TenantNameLoader;
+use super::loaders::{PrimaryUserRoleBatching, TenantNameLoader};
 #[cfg(feature = "mod-moderation")]
 use super::moderation_recovery::ModerationRecoveryMutation;
 use super::module_rollback::ModuleRollbackMutation;
@@ -276,6 +276,7 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
     .extension(StorefrontPrincipalPolicy)
     .extension(ForumPrincipalPolicy)
     .extension(GraphqlObservability)
+    .extension(PrimaryUserRoleBatching)
     // DataLoaders for efficient batched queries
     .data(DataLoader::new(
         TenantNameLoader::new(db.clone()),

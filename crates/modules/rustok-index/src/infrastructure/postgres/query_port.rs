@@ -26,8 +26,8 @@ const EXACT_COUNT_ALIAS: &str = "__exact_count";
 const READ_ONLY_SNAPSHOT_SQL: &str = "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY";
 const SELECT_SCHEMA_READINESS_SQL: &str = "SELECT schema_fingerprint, schema_json, status FROM index_schemas WHERE tenant_id = $1 AND module_name = $2 AND entity_name = $3 AND schema_version = $4";
 
-const PAGE_STATEMENT_TIMEOUT: &str = "SET LOCAL statement_timeout = '2000ms'";
-const COUNT_STATEMENT_TIMEOUT: &str = "SET LOCAL statement_timeout = '1000ms'";
+const PAGE_STATEMENT_TIMEOUT_MS: u32 = 2_000;
+const COUNT_STATEMENT_TIMEOUT_MS: u32 = 1_000;
 const MAX_PAGE_BYTES: usize = 8 * 1024 * 1024;
 
 #[derive(Debug)]
@@ -127,10 +127,12 @@ impl PostgresIndexQueryPort {
             .map_err(|error| {
                 IndexQueryExecutionError::storage("configure read-only snapshot", error)
             })?;
-        transaction
-            .execute_unprepared(PAGE_STATEMENT_TIMEOUT)
-            .await
-            .map_err(|error| IndexQueryExecutionError::storage("configure page budget", error))?;
+        cap_statement_timeout(
+            transaction,
+            PAGE_STATEMENT_TIMEOUT_MS,
+            "configure page budget",
+        )
+        .await?;
         verify_persisted_schemas(transaction, tenant_id, required_schemas, None).await
     }
 
@@ -165,6 +167,13 @@ impl PostgresIndexQueryPort {
         deadline: Option<Instant>,
     ) -> Result<IndexQueryPage, IndexQueryExecutionError> {
         if let Some(deadline) = deadline {
+            // Acquisition can become ready in the same poll as the deadline.
+            // Return through the normal rollback path before issuing any read SQL.
+            remaining_statement_ms(
+                deadline,
+                PAGE_STATEMENT_TIMEOUT_MS,
+                "configure read-only snapshot",
+            )?;
             transaction
                 .execute_unprepared(READ_ONLY_SNAPSHOT_SQL)
                 .await
@@ -176,7 +185,13 @@ impl PostgresIndexQueryPort {
                 Some(deadline),
             )
             .await?;
-            set_remaining_statement_timeout(transaction, deadline, 2_000, "page").await?;
+            set_remaining_statement_timeout(
+                transaction,
+                deadline,
+                PAGE_STATEMENT_TIMEOUT_MS,
+                "page",
+            )
+            .await?;
         } else {
             Self::configure_snapshot_and_verify(
                 transaction,
@@ -190,15 +205,24 @@ impl PostgresIndexQueryPort {
         let page_rows = execute_page_rows(transaction, compiled).await?;
         let exact_count_row = match (compiled.exact_count.as_ref(), deadline) {
             (Some(count), Some(deadline)) => {
-                set_remaining_statement_timeout(transaction, deadline, 1_000, "exact count")
-                    .await?;
+                set_remaining_statement_timeout(
+                    transaction,
+                    deadline,
+                    COUNT_STATEMENT_TIMEOUT_MS,
+                    "exact count",
+                )
+                .await?;
                 Some(read_exact_count(transaction, count).await?)
             }
             (Some(count), None) => Some(execute_exact_count(transaction, count).await?),
             (None, _) => None,
         };
         if let Some(deadline) = deadline {
-            remaining_statement_ms(deadline, 2_000, "finalize localized query")?;
+            remaining_statement_ms(
+                deadline,
+                PAGE_STATEMENT_TIMEOUT_MS,
+                "finalize localized query",
+            )?;
         }
 
         self.registry
@@ -289,12 +313,16 @@ impl PostgresIndexQueryPort {
         // Trusted owner/link admission is applied to every physical fold alias before the read-only
         // transaction begins. A malformed admission contract therefore cannot execute page/count SQL.
         let page_query = self.admitted_localized_page_query(&query, page_query)?;
-        if let Some(deadline) = deadline {
-            remaining_statement_ms(deadline, 2_000, "begin localized query snapshot")?;
+        let stage = "begin localized query snapshot";
+        let transaction = if let Some(deadline) = deadline {
+            remaining_statement_ms(deadline, PAGE_STATEMENT_TIMEOUT_MS, stage)?;
+            tokio::time::timeout_at(deadline.into(), self.db.begin())
+                .await
+                .map_err(|_| IndexQueryExecutionError::BudgetExceeded { stage })?
+        } else {
+            self.db.begin().await
         }
-        let transaction = self.db.begin().await.map_err(|error| {
-            IndexQueryExecutionError::storage("begin localized query snapshot", error)
-        })?;
+        .map_err(|error| query_error(stage, error))?;
         let result = self
             .execute_localized_in_transaction(
                 &transaction,
@@ -359,7 +387,7 @@ async fn verify_persisted_schemas(
             set_remaining_statement_timeout(
                 transaction,
                 deadline,
-                2_000,
+                PAGE_STATEMENT_TIMEOUT_MS,
                 "load persisted schema readiness",
             )
             .await?;
@@ -427,9 +455,9 @@ async fn verify_persisted_schemas(
 
 fn remaining_statement_ms(
     deadline: Instant,
-    cap_ms: u64,
+    cap_ms: u32,
     stage: &'static str,
-) -> Result<u64, IndexQueryExecutionError> {
+) -> Result<u32, IndexQueryExecutionError> {
     let remaining_ms = deadline
         .saturating_duration_since(Instant::now())
         .as_millis();
@@ -437,25 +465,40 @@ fn remaining_statement_ms(
         // PostgreSQL interprets zero as no timeout. Never send it.
         return Err(IndexQueryExecutionError::BudgetExceeded { stage });
     }
-    Ok(u64::try_from(remaining_ms.min(u128::from(cap_ms))).unwrap_or(cap_ms))
+    Ok(u32::try_from(remaining_ms).unwrap_or(u32::MAX).min(cap_ms))
 }
 
 async fn set_remaining_statement_timeout(
     transaction: &DatabaseTransaction,
     deadline: Instant,
-    cap_ms: u64,
+    cap_ms: u32,
     stage: &'static str,
 ) -> Result<(), IndexQueryExecutionError> {
     let remaining = remaining_statement_ms(deadline, cap_ms, stage)?;
+    cap_statement_timeout(transaction, remaining, stage).await?;
+    remaining_statement_ms(deadline, cap_ms, stage)?;
+    Ok(())
+}
+
+/// Cap the current timeout without overriding a stricter operator setting.
+/// PostgreSQL reports this setting in milliseconds; zero means unlimited.
+async fn cap_statement_timeout(
+    transaction: &DatabaseTransaction,
+    cap_ms: u32,
+    stage: &'static str,
+) -> Result<(), IndexQueryExecutionError> {
     transaction
         .execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT set_config('statement_timeout', $1, true)",
-            [format!("{remaining}ms").into()],
+            "SELECT set_config(
+                'statement_timeout',
+                LEAST(COALESCE(NULLIF(setting::bigint, 0), $1::bigint), $1::bigint)::text,
+                true
+             ) FROM pg_settings WHERE name = 'statement_timeout'",
+            [i64::from(cap_ms).into()],
         ))
         .await
         .map_err(|error| query_error(stage, error))?;
-    remaining_statement_ms(deadline, cap_ms, stage)?;
     Ok(())
 }
 
@@ -613,12 +656,12 @@ async fn execute_exact_count(
     transaction: &DatabaseTransaction,
     count: &CompiledPostgresCount,
 ) -> Result<CompiledPostgresRow, IndexQueryExecutionError> {
-    transaction
-        .execute_unprepared(COUNT_STATEMENT_TIMEOUT)
-        .await
-        .map_err(|error| {
-            IndexQueryExecutionError::storage("configure exact-count budget", error)
-        })?;
+    cap_statement_timeout(
+        transaction,
+        COUNT_STATEMENT_TIMEOUT_MS,
+        "configure exact-count budget",
+    )
+    .await?;
     read_exact_count(transaction, count).await
 }
 

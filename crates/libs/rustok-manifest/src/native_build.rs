@@ -192,6 +192,12 @@ pub fn leptos_features(
         // native membership/lifecycle transition. Do not admit AI candidates
         // merely because the frontend edge is now optional.
         .chain((surface == LeptosSurface::Admin && installed("ai")).then(|| "ui-ai".to_owned()))
+        // Profiles has selectable Storefront UI, not live native membership
+        // support. Its backend and other consumers still require Media.
+        .chain(
+            (surface == LeptosSurface::Storefront && installed("profiles"))
+                .then(|| "ui-profiles".to_owned()),
+        )
         .chain(
             (surface == LeptosSurface::Admin && installed("digital_key"))
                 .then(|| "ui-digital-key".to_owned()),
@@ -399,6 +405,59 @@ loop = ["checkout"]
             leptos_features(LeptosSurface::Storefront, "ssr", |_| false),
             ["ssr"],
         );
+    }
+
+    #[test]
+    fn profiles_storefront_is_selected_by_membership_not_ssr() {
+        let storefront: toml::Value =
+            toml::from_str(include_str!("../../../../apps/storefront/Cargo.toml")).unwrap();
+        let server =
+            ServerFeatureGraph::from_cargo_toml(include_str!("../../../../apps/server/Cargo.toml"))
+                .unwrap();
+        let feature = |name: &str| {
+            storefront["features"][name]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|edge| edge.as_str().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            storefront["dependencies"]["rustok-profiles-storefront"]["optional"].as_bool(),
+            Some(true)
+        );
+        assert_eq!(feature("ui-profiles"), ["dep:rustok-profiles-storefront"]);
+        assert!(feature("default").contains(&"ui-profiles"));
+        assert!(feature("ssr").contains(&"rustok-profiles-storefront?/ssr"));
+        assert!(!feature("ssr").iter().any(|edge| {
+            *edge == "ui-profiles"
+                || *edge == "dep:rustok-profiles-storefront"
+                || edge.starts_with("rustok-profiles-storefront/")
+        }));
+        assert!(
+            server.features["mod-profiles"]
+                .iter()
+                .any(|edge| edge == "rustok-storefront?/ui-profiles")
+        );
+        assert!(
+            !server.features["embed-storefront"]
+                .iter()
+                .any(|edge| edge.contains("ui-profiles"))
+        );
+        let profiles_only = |slug: &str| slug == "profiles";
+        assert_eq!(
+            leptos_features(LeptosSurface::Storefront, "ssr", profiles_only),
+            ["ssr", "ui-profiles"]
+        );
+        assert_eq!(
+            leptos_features(LeptosSurface::Storefront, "ssr", |_| false),
+            ["ssr"]
+        );
+        assert_eq!(
+            leptos_features(LeptosSurface::Admin, "hydrate", profiles_only),
+            ["hydrate"]
+        );
+        assert!(!supports_native_membership_candidate("profiles"));
     }
 
     #[test]

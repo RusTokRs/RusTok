@@ -7,8 +7,9 @@ mod types;
 pub use mutation::RbacMutation;
 pub use query::RbacQuery;
 pub use runtime::{
-    RbacGraphqlRoleWriteError, RbacGraphqlRoleWriter, RbacGraphqlRoleWriterHandle,
-    RbacLockedMutationAuthority, RbacModuleAvailabilityError, RbacModuleAvailabilityHandle,
-    RbacModuleAvailabilityProvider, RbacMutationAuthority, RbacMutationAuthorityHandle,
+    RbacAssignableRole, RbacGraphqlRoleWriteError, RbacGraphqlRoleWriter,
+    RbacGraphqlRoleWriterHandle, RbacLockedMutationAuthority, RbacModuleAvailabilityError,
+    RbacModuleAvailabilityHandle, RbacModuleAvailabilityProvider, RbacMutationAuthority,
+    RbacMutationAuthorityHandle,
 };
 pub use types::*;

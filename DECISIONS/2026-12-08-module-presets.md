@@ -45,6 +45,19 @@ plan. Release admission and lifecycle/drain policy still govern execution; do
 not treat computed removal as completed uninstall. A generated connector is not
 eligible for automatic selection merely because it has scaffolded dependencies.
 
+### Tenant availability of a stateless connector
+
+Tenant intent remains separate: the deployed profile may explicitly default a
+connector on, and a tenant's explicit off override takes precedence. Effective
+availability then requires both owners. A reviewed stateless native connector
+can declare dependency-gated tenant lifecycle: owner disablement does not run
+connector hooks, create or clear overrides, or disable ordinary dependents.
+An enabled ordinary dependent of the owner or of a connector that would lose
+availability still blocks the owner toggle. The Modules owner applies both
+rules; the connector still authorizes each request before any provider call.
+AI ↔ Media uses this contract in the shipped profiles. Custom profiles keep
+control of their tenant defaults.
+
 ## Invariants
 
 ### Allowed states

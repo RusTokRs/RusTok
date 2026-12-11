@@ -18,7 +18,7 @@ use rustok_rbac::{
 };
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DbBackend, EntityTrait, QueryFilter,
-    QueryOrder, QuerySelect, Set,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use std::str::FromStr;
 use uuid::Uuid;
@@ -286,10 +286,9 @@ fn map_custom_field_error(error: rustok_core::field_schema::FlexError) -> AuthAd
     }
 }
 
-/// Resolve an admin-supplied role string to a built-in role or a
-/// tenant-defined custom role slug layered over the baseline customer
-/// membership. A malformed slug is a validation error rather than a
-/// silent downgrade to customer.
+/// Resolve a built-in role or a tenant-defined destination slug. Customer
+/// is only a placeholder in the tuple when a custom slug is present; the
+/// creation command gives the user that custom membership directly.
 fn parse_requested_role(
     raw_role: &str,
 ) -> Result<(UserRole, Option<String>), AuthAdminMutationError> {
@@ -819,6 +818,222 @@ impl ServerAuthAdminMutationProvider {
         Ok((target, role, permissions, credential_deadline, availability))
     }
 
+    /// Project explicit destinations for creating a user (no target) or
+    /// replacing an existing user's roles. This read never bootstraps a role.
+    async fn eligible_user_role_choices(
+        &self,
+        context: &AuthAdminMutationContext,
+        target_user_id: Option<Uuid>,
+    ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError> {
+        use crate::services::rbac_request_scope::ensure_scope_authority;
+
+        if target_user_id.is_some_and(|id| id.is_nil()) {
+            return Err(AuthAdminMutationError::Validation(
+                "User ID must not be nil".into(),
+            ));
+        }
+        if target_user_id == Some(context.actor_id)
+            || context.principal_kind == Some(AuthPrincipalKind::Service)
+        {
+            return Ok(Vec::new());
+        }
+        let tenant_id = context.tenant_id;
+        let actor_id = context.actor_id;
+        let revalidate = || async {
+            ensure_scope_authority(Some(&self.db), &tenant_id, &actor_id)
+                .await
+                .map_err(|_| AuthAdminMutationError::Unauthorized)
+        };
+        revalidate().await?;
+        let request_role = self.actor_role(context).await?;
+        let admitted = self.request_permissions(context)?;
+        let principal = credential_for_admin(context)?.map(|evidence| evidence.principal_kind);
+        let availability =
+            crate::services::rbac_module_availability::authoritative_permission_availability_for(
+                &self.runtime()?,
+                tenant_id,
+                false,
+            )
+            .await
+            .map_err(super::internal_admin_error)?;
+        let availability = availability
+            .as_ref()
+            .map(|snapshot| snapshot.availability());
+
+        let tx = match self.db.get_database_backend() {
+            DbBackend::Postgres => {
+                self.db
+                    .begin_with_config(
+                        Some(sea_orm::IsolationLevel::RepeatableRead),
+                        Some(sea_orm::AccessMode::ReadOnly),
+                    )
+                    .await
+            }
+            _ => self.db.begin().await,
+        }
+        .map_err(super::internal_admin_error)?;
+        let roles = async {
+            let actor_exists = users::Entity::find_by_id(actor_id)
+                .filter(users::Column::TenantId.eq(tenant_id))
+                .filter(users::Column::Status.eq(UserStatus::Active))
+                .one(&tx)
+                .await
+                .map_err(super::internal_admin_error)?
+                .is_some();
+            if !actor_exists {
+                return Err(AuthAdminMutationError::Unauthorized);
+            }
+            let live = RbacService::get_user_permissions_authoritative(&tx, &tenant_id, &actor_id)
+                .await
+                .map_err(super::internal_admin_error)?;
+            let live = match availability {
+                Some(snapshot) => snapshot.active_permissions(&live),
+                None => live,
+            };
+            let live = scope_live_admin_permissions(context, live)?;
+            if !rustok_rbac::has_effective_permission_in_set(&live, &Permission::USERS_MANAGE) {
+                return Err(AuthAdminMutationError::Forbidden(
+                    "current users:manage required".into(),
+                ));
+            }
+
+            let live_role = rustok_rbac::resolve_role_hierarchy_with_permissions_on(
+                &tx, tenant_id, actor_id, &live,
+            )
+            .await
+            .map_err(super::internal_admin_error)?;
+            let last_admin = if let Some(user_id) = target_user_id {
+                let target_exists = users::Entity::find_by_id(user_id)
+                    .filter(users::Column::TenantId.eq(tenant_id))
+                    .one(&tx)
+                    .await
+                    .map_err(super::internal_admin_error)?
+                    .is_some();
+                if !target_exists {
+                    return Ok(Vec::new());
+                }
+                let target_role = self
+                    .user_role(&tx, tenant_id, user_id, availability)
+                    .await?;
+                let persisted_target =
+                    rustok_rbac::resolve_role_hierarchy_on(&tx, tenant_id, user_id)
+                        .await
+                        .map_err(super::internal_admin_error)?;
+                if [&request_role, &live_role].into_iter().any(|actor_role| {
+                    rustok_rbac::require_user_management(
+                        actor_id,
+                        user_id,
+                        actor_role,
+                        &target_role,
+                    )
+                    .is_err()
+                }) || rustok_rbac::require_user_management(
+                    actor_id,
+                    user_id,
+                    &live_role,
+                    &persisted_target,
+                )
+                .is_err()
+                {
+                    return Ok(Vec::new());
+                }
+                rustok_rbac::is_last_active_super_admin_on(&tx, tenant_id, user_id)
+                    .await
+                    .map_err(super::internal_admin_error)?
+            } else {
+                false
+            };
+
+            let protected_roles = if rustok_rbac::has_artifact_administration_authority(
+                principal, &admitted, &live,
+            ) {
+                std::collections::HashSet::new()
+            } else {
+                let (role_ids, protected_target) =
+                    rustok_rbac::artifact_role_delegation_restrictions_on(
+                        &tx,
+                        tenant_id,
+                        target_user_id,
+                    )
+                    .await
+                    .map_err(super::internal_admin_error)?;
+                if protected_target {
+                    return Ok(Vec::new());
+                }
+                role_ids
+            };
+            let mut choices = Vec::new();
+            for role in rustok_rbac::load_tenant_roles_overview_on(
+                &tx,
+                tenant_id,
+                None,
+                context.locale.as_deref(),
+            )
+            .await
+            .map_err(super::internal_admin_error)?
+            {
+                let Some(id) = role.id.filter(|id| !id.is_nil()) else {
+                    continue;
+                };
+                if protected_roles.contains(&id) || (last_admin && role.slug != "super_admin") {
+                    continue;
+                }
+                let (builtin, custom) = match parse_requested_role(&role.slug) {
+                    Ok(value) => value,
+                    Err(AuthAdminMutationError::Validation(_)) => continue,
+                    Err(error) => return Err(error),
+                };
+                let hierarchy_allows = if let Some(slug) = custom {
+                    slug == role.slug
+                        && request_role != UserRole::Customer
+                        && live_role != UserRole::Customer
+                } else {
+                    // A built-in write requires the actual system row and canonical slug.
+                    role.is_system
+                        && builtin.to_string() == role.slug
+                        && ((target_user_id.is_none() && builtin == UserRole::Customer)
+                            || (rustok_rbac::require_request_role_grant(
+                                &request_role,
+                                &admitted,
+                                &builtin,
+                            )
+                            .is_ok()
+                                && rustok_rbac::require_role_assignment(&live_role, &builtin)
+                                    .is_ok()))
+                };
+                if !hierarchy_allows {
+                    continue;
+                }
+                let permissions = role
+                    .permissions
+                    .iter()
+                    .map(|item| item.parse::<Permission>())
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(super::internal_admin_error)?;
+                if [&admitted, &live].into_iter().all(|ceiling| {
+                    rustok_rbac::require_persisted_role_grants(
+                        &role.slug,
+                        ceiling,
+                        permissions.iter().copied(),
+                    )
+                    .is_ok()
+                }) {
+                    choices.push(UserRoleChoice {
+                        id,
+                        slug: role.slug,
+                        display_name: role.display_name,
+                    });
+                }
+            }
+            Ok(choices)
+        }
+        .await;
+        tx.rollback().await.map_err(super::internal_admin_error)?;
+        let roles = roles?;
+        revalidate().await?;
+        Ok(roles)
+    }
+
     async fn user_role<C>(
         &self,
         db: &C,
@@ -942,6 +1157,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
     async fn list_user_role_choices(
         &self,
         context: &AuthAdminMutationContext,
+        target_user_id: Option<Uuid>,
     ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError> {
         self.authorize_user(
             context,
@@ -949,27 +1165,8 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             "users:manage required to list role destinations",
         )
         .await?;
-        rustok_rbac::load_tenant_roles_overview_on(
-            &self.db,
-            context.tenant_id,
-            None,
-            context.locale.as_deref(),
-        )
-        .await
-        .map(|roles| {
-            roles
-                .into_iter()
-                .filter_map(|role| {
-                    let id = role.id.filter(|id| !id.is_nil())?;
-                    Some(UserRoleChoice {
-                        id,
-                        slug: role.slug,
-                        display_name: role.display_name,
-                    })
-                })
-                .collect()
-        })
-        .map_err(super::internal_admin_error)
+        self.eligible_user_role_choices(context, target_user_id)
+            .await
     }
 
     async fn create_user(
@@ -2433,7 +2630,7 @@ mod tests {
 
     #[tokio::test]
     async fn custom_role_provisioning_requires_live_actor_and_assigns_only_target() {
-        use crate::models::_entities::{roles, user_roles};
+        use crate::models::_entities::{permissions, role_permissions, roles, user_roles};
         use crate::models::{tenants, users};
         use crate::services::rbac_request_scope::{RbacRequestScope, with_rbac_request_scope};
         use rustok_api::Permission;
@@ -2479,6 +2676,19 @@ mod tests {
             tenant_id: Set(tenant.id),
             name: Set("Content moderator".to_string()),
             slug: Set("content_moderator".to_string()),
+            description: Set(None),
+            is_system: Set(false),
+            created_at: Set(chrono::Utc::now().into()),
+            updated_at: Set(chrono::Utc::now().into()),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let restricted_role = roles::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            tenant_id: Set(tenant.id),
+            name: Set("Tenant settings".to_string()),
+            slug: Set("tenant_settings".to_string()),
             description: Set(None),
             is_system: Set(false),
             created_at: Set(chrono::Utc::now().into()),
@@ -2547,8 +2757,28 @@ mod tests {
         .await
         .unwrap();
         tx.commit().await.unwrap();
+        let settings_grant = permissions::Entity::find()
+            .filter(permissions::Column::TenantId.eq(tenant.id))
+            .filter(
+                permissions::Column::Resource.eq(Permission::SETTINGS_MANAGE.resource.to_string()),
+            )
+            .filter(permissions::Column::Action.eq(Permission::SETTINGS_MANAGE.action.to_string()))
+            .one(&db)
+            .await
+            .unwrap()
+            .expect("the built-in admin grants settings:manage");
+        role_permissions::ActiveModel {
+            id: Set(Uuid::new_v4()),
+            role_id: Set(restricted_role.id),
+            permission_id: Set(settings_grant.id),
+        }
+        .insert(&db)
+        .await
+        .unwrap();
+        let definitions_before = roles::Entity::find().count(&db).await.unwrap();
+        let memberships_before = user_roles::Entity::find().count(&db).await.unwrap();
         let choices = with_rbac_request_scope(Some(scope()), async {
-            guarded.list_user_role_choices(&context).await
+            guarded.list_user_role_choices(&context, None).await
         })
         .await
         .expect("guarded role choices delegate to the tenant owner");
@@ -2559,6 +2789,65 @@ mod tests {
                     .any(|choice| choice.id == role.id && choice.slug == role.slug)
             );
         }
+        assert!(!choices.iter().any(|choice| {
+            choice.id == restricted_role.id
+                || choice.slug == "admin"
+                || choice.slug == "super_admin"
+        }));
+        let wider_scope = RbacRequestScope::new(
+            tenant.id,
+            actor.id,
+            vec![Permission::USERS_MANAGE, Permission::SETTINGS_MANAGE],
+            UserRole::Admin,
+        );
+        let wider_choices = with_rbac_request_scope(Some(wider_scope), async {
+            guarded.list_user_role_choices(&context, None).await
+        })
+        .await
+        .unwrap();
+        assert!(
+            wider_choices
+                .iter()
+                .any(|choice| choice.id == restricted_role.id)
+        );
+        assert_eq!(
+            roles::Entity::find().count(&db).await.unwrap(),
+            definitions_before
+        );
+        assert_eq!(
+            user_roles::Entity::find().count(&db).await.unwrap(),
+            memberships_before
+        );
+        let preview_target = users::ActiveModel::new(tenant.id, "preview@example.test", "hash")
+            .insert(&db)
+            .await
+            .unwrap();
+        let role_count_before = user_roles::Entity::find().count(&db).await.unwrap();
+        let preview = with_rbac_request_scope(Some(scope()), async {
+            guarded
+                .list_user_role_choices(&context, Some(preview_target.id))
+                .await
+        })
+        .await
+        .unwrap();
+        assert!(preview.iter().any(|choice| choice.id == second_role.id));
+        assert!(
+            !preview
+                .iter()
+                .any(|choice| choice.slug == "admin" || choice.slug == "super_admin")
+        );
+        assert_eq!(
+            user_roles::Entity::find().count(&db).await.unwrap(),
+            role_count_before
+        );
+        let self_choices = with_rbac_request_scope(Some(scope()), async {
+            guarded
+                .list_user_role_choices(&context, Some(actor.id))
+                .await
+        })
+        .await
+        .unwrap();
+        assert!(self_choices.is_empty());
         let read_only_scope = RbacRequestScope::new(
             tenant.id,
             actor.id,
@@ -2566,7 +2855,7 @@ mod tests {
             UserRole::Admin,
         );
         let denied = with_rbac_request_scope(Some(read_only_scope), async {
-            guarded.list_user_role_choices(&context).await
+            guarded.list_user_role_choices(&context, None).await
         })
         .await;
         assert!(matches!(denied, Err(AuthAdminMutationError::Forbidden(_))));
@@ -2927,10 +3216,10 @@ mod tests {
         tx.commit().await.unwrap();
 
         let runtime = outbox_test_context(db.clone(), Default::default());
-        let provider = super::ServerAuthAdminMutationProvider::new(
+        let provider = std::sync::Arc::new(super::ServerAuthAdminMutationProvider::new(
             &runtime,
             crate::auth::test_auth_config("aB3!zY7@qW8#eR2$".repeat(4)),
-        );
+        ));
         let context = AuthAdminMutationContext {
             actor_id: actor.id,
             tenant_id: tenant.id,
@@ -2955,14 +3244,25 @@ mod tests {
             status: None,
             custom_fields: None,
         };
-        let created = with_rbac_request_scope(Some(scope()), async {
-            provider
+        let creator_scope = RbacRequestScope::new(
+            tenant.id,
+            actor.id,
+            vec![Permission::USERS_CREATE],
+            UserRole::Admin,
+        );
+        let guarded = crate::services::user_admin_guard::GuardedUserAdminMutationProvider::new(
+            provider.clone(),
+        );
+        let (choices, created) = with_rbac_request_scope(Some(creator_scope), async {
+            let choices = guarded.list_user_role_choices(&context, None).await;
+            let created = guarded
                 .create_user(&context, create("allowed@example.test"))
-                .await
+                .await;
+            (choices, created)
         })
-        .await
-        .unwrap();
-        assert_eq!(created.role, "customer");
+        .await;
+        assert!(matches!(choices, Err(AuthAdminMutationError::Forbidden(_))));
+        assert_eq!(created.unwrap().role, "customer");
 
         // A profile-only write must not silently change account access.
         db.execute_unprepared(

@@ -29,7 +29,10 @@ Deliberate public modules and exports:
 
 ## Domain Collaborations
 - **Content**: Subscribes to content lifecycle events to create canonical redirects and update sitemap entries.
-- **Media**: Validates and attaches OpenGraph and Twitter card image assets.
+- **Media**: SEO consumes the optional `MediaAssetReadPort` from
+  `rustok-media-ports` for OpenGraph image descriptors. The host injects the
+  provider when it is available; otherwise SEO preserves the target owner's
+  URL and image fields. The SEO server does not link Media storage or runtime.
 - **Tenant**: Multi-tenant host domain resolution for sitemaps, robots.txt, and canonical origins.
 - **Owner capabilities**: `SeoApplicationServices::from_runtime_extensions` preserves a cloned `ModuleRuntimeExtensions` snapshot in the internal SEO service and forwards it as `SeoTargetRuntimeContext.runtime_extensions`. Providers compose their own typed owner ports; SEO does not import Forum/Taxonomy to assemble a target. Standalone `SeoService::new` starts with an explicit empty snapshot. The `target_context_keeps_the_same_injected_provider_capability` unit regression is authored but requires Cargo execution.
 - **Translation Targets**: Integrates with translation target providers for localized meta title and description variations.

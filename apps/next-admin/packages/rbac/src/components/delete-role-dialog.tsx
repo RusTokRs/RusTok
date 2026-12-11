@@ -12,7 +12,7 @@ import {
 import { Button } from '@/shared/ui/shadcn/button';
 import { IconAlertTriangle, IconLock } from '@tabler/icons-react';
 import { toast } from 'sonner';
-import { useRoleSubmission } from './use-role-submission';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { deleteRole, type RoleInfo } from '../api/roles';
 
 interface DeleteRoleDialogProps {
@@ -37,7 +37,7 @@ export function DeleteRoleDialog({
   expectedSessionId
 }: DeleteRoleDialogProps) {
   const t = useTranslations('rbac');
-  const { submitting, pending, mounted, submit } = useRoleSubmission();
+  const { submitting, pending, mounted, submit } = useAdminSubmission();
 
   if (!role) return null;
 

@@ -125,7 +125,6 @@ ssr = [
   "dep:rustok-comments",
   "rustok-comments/server",
   "dep:rustok-core",
-  "dep:rustok-media",
   "dep:rustok-modules",
   "dep:rustok-seo",
   "dep:rustok-rbac",
@@ -222,7 +221,6 @@ rustok-cache = { workspace = true, optional = true }
 rustok-build = { workspace = true, optional = true }
 rustok-comments = { workspace = true, optional = true }
 rustok-core = { workspace = true, optional = true }
-rustok-media = { workspace = true, optional = true }
 rustok-modules = { workspace = true, optional = true }
 rustok-seo = { workspace = true, optional = true }
 rustok-rbac = { workspace = true, optional = true }
@@ -325,7 +323,6 @@ normal = [
   "rustok-groups-admin",
   "rustok-marketplace-seller-admin",
   "rustok-marketplace-listing-admin",
-  "rustok-media",
   "rustok-media-admin",
   "rustok-mcp-admin",
   "rustok-notifications-admin",
@@ -380,7 +377,6 @@ ignored = [
   "rustok-inventory-admin",
   "rustok-marketplace-listing-admin",
   "rustok-marketplace-seller-admin",
-  "rustok-media",
   "rustok-media-admin",
   "rustok-notifications-admin",
   "rustok-order-admin",

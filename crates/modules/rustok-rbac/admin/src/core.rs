@@ -137,20 +137,17 @@ pub fn build_role_update(
     })
 }
 
-/// Bind user intent to a selected role UUID from the currently displayed list.
+/// Bind user intent to a selected role from the current target's owner preview.
 pub fn build_role_assignment(
-    roles: &[RbacRoleInfo],
+    choices: &[crate::model::AssignableRole],
     selected_role_id: &str,
-    user_id: &str,
+    user_id: uuid::Uuid,
 ) -> Option<crate::model::RbacRoleAssignment> {
-    let role = roles
-        .iter()
-        .find(|role| role.id.as_deref() == Some(selected_role_id))?;
     let role_id = uuid::Uuid::parse_str(selected_role_id).ok()?;
-    let user_id = uuid::Uuid::parse_str(user_id.trim()).ok()?;
     if role_id.is_nil() || user_id.is_nil() {
         return None;
     }
+    let role = choices.iter().find(|role| role.id == role_id)?;
     Some(crate::model::RbacRoleAssignment {
         user_id,
         role_id,
@@ -306,6 +303,27 @@ pub fn format_rbac_admin_bootstrap_error(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn role_assignment_requires_the_selected_role_in_the_current_preview() {
+        let current = uuid::Uuid::from_u128(1);
+        let stale = uuid::Uuid::from_u128(2);
+        let user = uuid::Uuid::from_u128(3);
+        let choices = [crate::model::AssignableRole {
+            id: current,
+            slug: "tenant-editor".into(),
+            display_name: "Editor".into(),
+        }];
+        assert!(super::build_role_assignment(&choices, &stale.to_string(), user).is_none());
+        assert!(
+            super::build_role_assignment(&choices, &current.to_string(), uuid::Uuid::nil())
+                .is_none()
+        );
+        let selected = super::build_role_assignment(&choices, &current.to_string(), user).unwrap();
+        assert_eq!(selected.role_id, current);
+        assert_eq!(selected.user_id, user);
+        assert_eq!(selected.role_slug, "tenant-editor");
+    }
+
     use super::*;
 
     fn without_bidi_isolates(value: &str) -> String {
