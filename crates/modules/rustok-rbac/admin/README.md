@@ -17,7 +17,7 @@ from that fresh list to send another command.
 - Keeps RBAC-specific visibility inside the module package.
 - Participates in the manifest-driven admin UI composition path through `rustok-module.toml`.
 - Keeps the admin surface in FFA shape: Leptos-free `core.rs`, module-owned dual-path `transport/` facade, and explicit `ui/leptos.rs` render adapter.
-- Uses native server functions for SSR/hydrate and the shared `rustok-graphql` client for CSR. Both mutation adapters execute the same `rustok-rbac::graphql::RbacMutation` owner resolvers; native calls use the trusted host request context.
+- Uses native server functions for SSR/hydrate and the shared `rustok-graphql` client for CSR. Both mutation adapters execute the same `rustok-rbac::graphql::RbacMutation` owner resolvers; native calls use the trusted host request context. Native payload codec failures return a public error without serializer details; server logs record the codec category and stage.
 
 ## Entry Points
 

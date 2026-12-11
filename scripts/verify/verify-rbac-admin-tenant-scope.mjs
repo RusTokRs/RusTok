@@ -7,7 +7,11 @@ const source = readFileSync(
   new URL('crates/modules/rustok-rbac/admin/src/transport/native_server_adapter.rs', root),
   'utf8',
 );
-const bootstrap = source.split('async fn execute_owner_mutation')[0];
+const bootstrapEnd = source.indexOf('async fn execute_scoped_owner_request(');
+const bootstrap = source.slice(0, bootstrapEnd);
+const principalStart = bootstrap.indexOf('let principal = RbacControlPlanePrincipal {');
+const principalEnd = bootstrap.indexOf('require_direct_control_plane_user(principal, tenant.id)', principalStart);
+const principalConstruction = bootstrap.slice(principalStart, principalEnd);
 const owner = readFileSync(
   new URL('crates/modules/rustok-rbac/src/control_plane.rs', root),
   'utf8',
@@ -20,6 +24,10 @@ const fail = (message) => {
   console.error(`[verify-rbac-admin-tenant-scope] ${message}`);
   process.exit(1);
 };
+
+if (bootstrapEnd < 0 || principalStart < 0 || principalEnd <= principalStart) {
+  fail('Could not locate the native bootstrap and direct principal construction');
+}
 
 for (const marker of [
   'AuthPrincipalContext',
@@ -51,15 +59,25 @@ if (principalIndex < 0 || permissionIndex <= principalIndex || policyIndex <= pe
 for (const forbidden of [
   'fn require_rbac_admin_tenant_scope<T>(',
   'fn rbac_admin_scope_matches<T: PartialEq>(',
-  '.map_err(ServerFnError::new)?',
-  '.map_err(|error| ServerFnError::new(error))?',
   'ModuleControlPlane::new',
   'SharedModuleEffectivePolicyReader',
-  'session_id: auth.session_id',
-  'client_id: auth.client_id',
-  'grant_type: &auth.grant_type',
 ]) {
   if (bootstrap.includes(forbidden)) fail(`RBAC Admin retains obsolete or unsafe path ${forbidden}`);
+}
+
+// The bootstrap receipt may echo the verified session to bind subsequent
+// requests. It must not use session or OAuth fields as proof of principal kind.
+for (const forbidden of ['session_id:', 'client_id:', 'grant_type:']) {
+  if (principalConstruction.includes(forbidden)) {
+    fail(`RBAC Admin principal construction depends on ${forbidden}`);
+  }
+}
+
+for (const forbidden of [
+  '.map_err(ServerFnError::new)?',
+  '.map_err(|error| ServerFnError::new(error))?',
+]) {
+  if (source.includes(forbidden)) fail(`RBAC Admin forwards internal errors via ${forbidden}`);
 }
 
 for (const marker of [
