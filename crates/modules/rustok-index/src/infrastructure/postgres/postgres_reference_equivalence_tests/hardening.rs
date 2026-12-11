@@ -732,6 +732,65 @@ async fn exercise_owner_rule_local_alias(test: &PostgresTestDb) -> TestResult<()
 
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
+async fn postgres_exact_count_preserves_projected_link_availability() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let result = exercise_projected_link_count(&test).await;
+    let cleanup = test.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn exercise_projected_link_count(test: &PostgresTestDb) -> TestResult<()> {
+    let fixture = Fixture::new();
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    for mut record in fixture.records {
+        if record.key.schema == schema_ref("channel") && record.key.entity_id == Uuid::from_u128(1)
+        {
+            record.source_version = 2;
+        }
+        save(&test.db, &fixture.registry, record).await?;
+    }
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    admissions.register(
+        "catalog",
+        schema_ref("channel"),
+        PostgresQueryEntityAdmission::new("{{entity}}.source_version >= 2")?,
+    )?;
+    admissions.require_current_link_targets("catalog", schema_ref("product"))?;
+    let port =
+        PostgresIndexQueryPort::with_admissions(test.db.clone(), fixture.registry, admissions);
+
+    let mut request = query(
+        vec![root_path("id"), linked_path(&["channel"], "name")],
+        None,
+        vec![],
+    );
+    request.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    for filter in [
+        None,
+        Some(FilterExpr::Eq(
+            linked_path(&["channel"], "name"),
+            IndexValue::String("retail".to_owned()),
+        )),
+    ] {
+        request.filter = filter;
+        let page = port.execute_query(request.clone()).await?;
+        assert_eq!(page.exact_count, Some(2));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].entity_id, Uuid::from_u128(101));
+        assert!(page.next_cursor.is_some());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_linked_schema_readiness_is_tenant_scoped_across_promotion() -> TestResult<()> {
     let test = PostgresTestDb::setup().await?;
     let outcome: TestResult<()> =

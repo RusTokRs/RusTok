@@ -5,7 +5,9 @@ use crate::domain::{
 
 use super::{
     cursor::IndexCursor,
-    planner::{ExecutableQueryPlan, PlannedField, PlannedManyProjection, PlannedOrder},
+    planner::{
+        ExecutableQueryPlan, PlannedField, PlannedJoin, PlannedManyProjection, PlannedOrder,
+    },
     postgres_compiler::{
         CompiledManyRelationColumn, CompiledPostgresCount, CompiledPostgresQuery,
         CompiledQueryColumn, PostgresBindValue, PostgresQueryCompileError, quote_identifier,
@@ -22,7 +24,7 @@ pub(super) fn compile_postgres_plan(
     cursor: Option<&IndexCursor>,
 ) -> Result<CompiledPostgresQuery, PostgresQueryCompileError> {
     let mut bindings = Bindings::default();
-    let base = compile_base(plan, &mut bindings);
+    let base = compile_base(plan, &mut bindings, plan.outer_joins());
     let mut select = Vec::new();
     let mut columns = Vec::new();
     let mut many_relations = Vec::new();
@@ -127,7 +129,11 @@ struct CompiledBase {
     predicates: Vec<String>,
 }
 
-fn compile_base(plan: &ExecutableQueryPlan, bindings: &mut Bindings) -> CompiledBase {
+fn compile_base<'a>(
+    plan: &ExecutableQueryPlan,
+    bindings: &mut Bindings,
+    joins: impl Iterator<Item = &'a PlannedJoin>,
+) -> CompiledBase {
     let root_alias = quote_identifier(&plan.root_alias);
     let scope = schema_scope_sql(
         &format!("{root_alias}."),
@@ -143,7 +149,7 @@ fn compile_base(plan: &ExecutableQueryPlan, bindings: &mut Bindings) -> Compiled
     ));
 
     let mut from_sql = format!("FROM index_entities AS {root_alias}");
-    for (index, join) in plan.outer_joins().enumerate() {
+    for (index, join) in joins.enumerate() {
         let source_alias = quote_identifier(&join.source_alias);
         let target_alias = quote_identifier(&join.alias);
         let link_alias = quote_identifier(&format!("l{}", index + 1));
@@ -725,7 +731,22 @@ fn compile_exact_count(
     plan: &ExecutableQueryPlan,
 ) -> Result<CompiledPostgresCount, PostgresQueryCompileError> {
     let mut bindings = Bindings::default();
-    let base = compile_base(plan, &mut bindings);
+    let mut paths = Vec::new();
+    if let Some(filter) = &plan.filter {
+        filter.field_paths(&mut paths);
+    }
+    let filter_fields = paths
+        .into_iter()
+        .map(|path| planned_field(plan, path))
+        .collect::<Result<Vec<_>, _>>()?;
+    // Many-link filters compile their own EXISTS chains. Count needs only
+    // the outer join prefixes used by filters that read a scalar join alias.
+    let joins = plan.outer_joins().filter(|join| {
+        filter_fields
+            .iter()
+            .any(|field| !field.traverses_many && field.path.links().starts_with(&join.path))
+    });
+    let base = compile_base(plan, &mut bindings, joins);
     let mut predicates = base.predicates;
     if let Some(filter) = &plan.filter {
         predicates.push(compile_filter(plan, filter, &mut bindings)?);

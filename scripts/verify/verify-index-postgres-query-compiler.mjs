@@ -64,6 +64,8 @@ const sql = requireMarkers(sqlPath, [
   'DESC NULLS FIRST',
   'SELECT COUNT(*)::bigint AS \\"__exact_count\\"',
   'bindings.finish()?',
+  'let base = compile_base(plan, &mut bindings, joins);',
+  'field.path.links().starts_with(&join.path)',
 ]);
 
 requireMarkers('crates/modules/rustok-index/src/application/postgres_value_sql.rs', [
@@ -76,7 +78,7 @@ requireMarkers('crates/modules/rustok-index/src/application/postgres_value_sql.r
   'IndexValueType::Timestamp => format!("(left({text}, -1) COLLATE \\"C\\")")',
 ]);
 
-const basePosition = sql.indexOf('let base = compile_base(plan, &mut bindings);');
+const basePosition = sql.indexOf('let base = compile_base(plan, &mut bindings, plan.outer_joins());');
 const projectionPosition = sql.indexOf('for (index, projection) in plan.many_projections.iter().enumerate()');
 const filterPosition = sql.indexOf('predicates.push(compile_filter(plan, filter, &mut bindings)?);');
 const paginationPosition = sql.indexOf('let pagination = compile_pagination(&plan.pagination, &mut bindings)?;');

@@ -130,6 +130,11 @@ variant, executes page and optional count in one read-only repeatable-read Postg
 transaction, maps only compiler-declared aliases, and delegates semantic validation and
 cursor creation to the strict decoder.
 
+The count statement keeps only outer joins used by its filters. Filters through
+many links keep their own correlated subqueries. Dropping joins used only for
+projection or ordering does not remove query-wide schema verification or the
+linked-target availability predicate on the count.
+
 ## Retained snapshots
 
 `query_snapshot_tests::retained_v4_plan_and_sql_snapshots_are_stable` compares a fixed

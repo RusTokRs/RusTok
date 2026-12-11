@@ -338,6 +338,42 @@ fn compiles_typed_filters_order_exact_count_and_bounded_offset() {
 }
 
 #[test]
+fn exact_count_joins_only_relations_needed_for_filtering() {
+    let registry = registry(LinkCardinality::One);
+    let channel = linked_path(&["sales_channel"], "id");
+    let mut query = root_query(Uuid::new_v4());
+    query.fields.push(channel.clone());
+    query.order_by.push(OrderExpr {
+        field: channel.clone(),
+        direction: OrderDirection::Asc,
+    });
+    query.include_exact_count = true;
+
+    let compiled = registry.compile_postgres_query(&query).unwrap();
+    assert!(compiled.sql.contains("LEFT JOIN index_links"));
+    let count = compiled.exact_count.unwrap();
+    assert!(!count.sql.contains("JOIN"), "{}", count.sql);
+    assert_eq!(count.binds, [PostgresBindValue::Text("en-US".to_owned())]);
+
+    let id = Uuid::new_v4();
+    query.filter = Some(FilterExpr::Eq(channel, IndexValue::Uuid(id)));
+    let count = registry
+        .compile_postgres_query(&query)
+        .unwrap()
+        .exact_count
+        .unwrap();
+    assert!(count.sql.contains("LEFT JOIN index_links"));
+    assert_eq!(
+        count.binds,
+        [
+            PostgresBindValue::Text("en-US".to_owned()),
+            PostgresBindValue::Text("sales_channel".to_owned()),
+            PostgresBindValue::Uuid(id),
+        ]
+    );
+}
+
+#[test]
 fn compiles_validated_lexicographic_keyset_with_entity_tie_breaker() {
     let registry = registry(LinkCardinality::One);
     let tenant_id = Uuid::new_v4();
