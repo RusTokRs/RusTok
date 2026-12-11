@@ -87,6 +87,8 @@ mod scheduled;
 
 pub use routes::{BLOG_POST_TARGET_TYPE, BLOG_ROUTE_PREFIX, BlogPostRedirect, BlogPostRouteOwner};
 pub use scheduled::ScheduledPublishReport;
+#[cfg(feature = "runtime")]
+pub(crate) use scheduled::ScheduledPublishCursor;
 
 pub(crate) use queries::{
     order_published_post_scan, published_post_scan_after_condition, published_post_scan_cursor,

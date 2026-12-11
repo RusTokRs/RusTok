@@ -131,7 +131,7 @@ async fn scheduled_claim_rotates_tenants_when_the_oldest_stays_due() {
 }
 
 /// The oldest due draft can be permanently invalid. The command must walk
-/// beyond the first fixed-size page rather than retrying that row forever.
+/// beyond the first bounded pass rather than retrying that row forever.
 #[tokio::test]
 async fn failed_due_draft_does_not_starve_a_later_healthy_draft() {
     let (db, events) = setup_hardening_schema().await;
@@ -150,14 +150,39 @@ async fn failed_due_draft_does_not_starve_a_later_healthy_draft() {
         .await
         .expect("invalid post revision fixture should be stored");
 
-    let published = PostService::new(db.clone(), events.clone())
-        .publish_scheduled_posts(tenant_id, 1)
+    let service = PostService::new(db.clone(), events.clone());
+    let (first, cursor) = service
+        .publish_scheduled_posts_after(tenant_id, 1, None)
         .await
         .expect("a failed row must not abort the batch");
+    assert!(first.published_ids.is_empty());
+    assert_eq!(first.unconfirmed_attempts, 1);
+    assert!(first.interruption.is_none());
+    assert!(first.needs_retry());
+    assert!(cursor.is_some());
+    assert_eq!(
+        post_status(&db, healthy).await,
+        status_to_storage(BlogPostStatus::Draft)
+    );
+
+    let (published, cursor) = service
+        .publish_scheduled_posts_after(tenant_id, 1, cursor)
+        .await
+        .expect("later healthy draft must be attempted on the next pass");
     assert_eq!(published.published_ids, vec![healthy]);
-    assert_eq!(published.unconfirmed_attempts, 1);
-    assert!(published.interruption.is_none());
-    assert!(published.needs_retry());
+    assert_eq!(published.unconfirmed_attempts, 0);
+    assert!(!published.needs_retry());
+    let (exhausted, cursor) = service
+        .publish_scheduled_posts_after(tenant_id, 1, cursor)
+        .await
+        .unwrap();
+    assert!(exhausted.published_ids.is_empty());
+    assert!(cursor.is_none());
+    let (retry, _) = service
+        .publish_scheduled_posts_after(tenant_id, 1, cursor)
+        .await
+        .unwrap();
+    assert_eq!(retry.unconfirmed_attempts, 1);
     assert_eq!(
         post_status(&db, healthy).await,
         status_to_storage(BlogPostStatus::Published)
@@ -166,6 +191,49 @@ async fn failed_due_draft_does_not_starve_a_later_healthy_draft() {
         post_status(&db, invalid).await,
         status_to_storage(BlogPostStatus::Draft),
         "the poisoned post stays due for explicit repair/retry"
+    );
+}
+
+/// The runtime adapter, not only the owner page command, must retain a
+/// continuation when every candidate in the first batch fails.
+#[tokio::test]
+async fn scheduled_worker_bounds_failed_attempts_and_resumes() {
+    let (db, events) = setup_hardening_schema().await;
+    let tenant_id = Uuid::new_v4();
+    let healthy = create_draft_post(&db, &events, tenant_id, "after-poisoned-page").await;
+    make_post_due(&db, healthy, 1).await;
+
+    for index in 0..MAX_SCHEDULED_PUBLISH_BATCH {
+        let invalid = create_draft_post(
+            &db,
+            &events,
+            tenant_id,
+            &format!("invalid-page-{index}"),
+        )
+        .await;
+        make_post_due(&db, invalid, 3).await;
+        blog_post::Entity::update_many()
+            .col_expr(blog_post::Column::Version, Expr::value(i32::MAX))
+            .filter(blog_post::Column::Id.eq(invalid))
+            .exec(&db)
+            .await
+            .unwrap();
+    }
+
+    let adapter = adapter(&db, &events);
+    let item = adapter.claim(BLOG_SCHEDULED_PUBLISH_WORKER).await.unwrap().unwrap();
+    let outcome = adapter.execute(item).await.unwrap();
+    assert!(matches!(outcome, ModuleWorkOutcome::Retryable { .. }));
+    assert_eq!(
+        post_status(&db, healthy).await,
+        status_to_storage(BlogPostStatus::Draft)
+    );
+
+    let item = adapter.claim(BLOG_SCHEDULED_PUBLISH_WORKER).await.unwrap().unwrap();
+    assert!(matches!(adapter.execute(item).await.unwrap(), ModuleWorkOutcome::Completed));
+    assert_eq!(
+        post_status(&db, healthy).await,
+        status_to_storage(BlogPostStatus::Published)
     );
 }
 

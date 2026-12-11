@@ -19,6 +19,7 @@
 //! backlog cannot starve another tenant, and every discovery rotates tenants so a
 //! pinned (always failing) tenant cannot starve the others either.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -40,6 +41,7 @@ use crate::services::{
     BLOG_POST_TARGET_TYPE, BlogPostRouteOwner, MAX_SCHEDULED_PUBLISH_BATCH, PostService,
     status_to_storage,
 };
+use crate::services::post::ScheduledPublishCursor;
 use crate::state_machine::BlogPostStatus;
 
 /// Stable scheduler identity for Blog scheduled publishing.
@@ -112,6 +114,9 @@ pub struct BlogScheduledPublishWorkAdapter {
     // the cursor across adapter clones and serialize local claims; another host
     // can still claim the same tenant, which the owner version CAS tolerates.
     last_claimed_tenant: Arc<tokio::sync::Mutex<Option<Uuid>>>,
+    // Serialize local publication passes so duplicate claims cannot move a
+    // tenant's continuation backwards. The database CAS remains authoritative.
+    post_cursors: Arc<tokio::sync::Mutex<HashMap<Uuid, ScheduledPublishCursor>>>,
 }
 
 impl BlogScheduledPublishWorkAdapter {
@@ -120,6 +125,7 @@ impl BlogScheduledPublishWorkAdapter {
             database,
             events,
             last_claimed_tenant: Arc::new(tokio::sync::Mutex::new(None)),
+            post_cursors: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -177,6 +183,8 @@ impl BlogScheduledPublishWorkAdapter {
 
         if let Some(tenant_id) = next {
             *last = Some(tenant_id);
+        } else {
+            self.post_cursors.lock().await.clear();
         }
         Ok(next)
     }
@@ -234,10 +242,18 @@ impl ModuleWorkHandler for BlogScheduledPublishWorkAdapter {
     async fn execute(&self, item: ModuleWorkItem) -> Result<ModuleWorkOutcome, ModuleWorkError> {
         let tenant_id = work_item_tenant(&item, BLOG_SCHEDULED_PUBLISH_WORKER)?;
         let service = PostService::new(self.database.clone(), self.events.clone());
-        let report = service
-            .publish_scheduled_posts(tenant_id, MAX_SCHEDULED_PUBLISH_BATCH)
+        let mut cursors = self.post_cursors.lock().await;
+        let after = cursors.get(&tenant_id).copied();
+        let (report, next) = service
+            .publish_scheduled_posts_after(tenant_id, MAX_SCHEDULED_PUBLISH_BATCH, after)
             .await
             .map_err(|error| ModuleWorkError::Handler(error.to_string()))?;
+        if let Some(next) = next {
+            cursors.insert(tenant_id, next);
+        } else {
+            cursors.remove(&tenant_id);
+        }
+        drop(cursors);
 
         if !report.published_ids.is_empty() {
             tracing::info!(

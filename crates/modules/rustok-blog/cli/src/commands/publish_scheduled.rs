@@ -117,7 +117,8 @@ pub(crate) async fn execute(
         processed_tenants += 1;
         match service.publish_scheduled_posts(tenant_id, remaining).await {
             Ok(report) => {
-                remaining = remaining.saturating_sub(report.published_ids.len() as u32);
+                let attempted = report.published_ids.len() as u64 + report.unconfirmed_attempts;
+                remaining = remaining.saturating_sub(attempted as u32);
                 published_ids.extend(report.published_ids);
                 unconfirmed_attempts += report.unconfirmed_attempts;
                 if let Some(error) = report.interruption {

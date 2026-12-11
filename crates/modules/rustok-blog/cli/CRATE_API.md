@@ -19,7 +19,7 @@
 ## Minimum Contract Set
 
 ### Input DTOs/Commands
-- `blog publish-scheduled`: Command publishing due scheduled blog posts (accepts `--limit`, `--tenant-id`, `--dry-run`).
+- `blog publish-scheduled`: Command publishing due scheduled blog posts (accepts `--limit`, `--tenant-id`, `--dry-run`); the limit bounds attempts across all selected tenants, not only successes.
 - `blog cleanup-tokens`: Command removing expired preview tokens (accepts `--limit`, `--tenant-id`, `--dry-run`).
 - `blog reconcile-comment-counts`: Bounded, cursor-based repair of persisted Blog public comment counts from the host-composed Comments owner port (requires `--tenant-id`; accepts `--after-post-id`, `--limit`, `--dry-run`; page size defaults to 100 and is capped at 100).
   The result includes each changed post ID, previous count, authoritative count and the next cursor.

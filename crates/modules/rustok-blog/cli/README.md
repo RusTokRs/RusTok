@@ -24,7 +24,10 @@ passes in `processed_tenants`, and `unconfirmed_attempts`. A scan or
 transaction-admission failure stops the pass and sets `interruption` without
 discarding previously committed IDs. Either kind of incomplete result has
 exit code 1; a fully confirmed pass has exit code 0. The same command can be
-run again: already-published drafts are not republished.
+run again: already-published drafts are not republished. The `--limit` is a
+shared attempt budget across tenants, including unsuccessful attempts (default
+100, maximum 200). Standalone invocations restart discovery from the beginning;
+use the runtime worker for fair rotation through a persistently failing backlog.
 
 ## Reconcile persisted comment counts
 

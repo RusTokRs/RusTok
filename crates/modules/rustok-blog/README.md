@@ -350,13 +350,13 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   in-memory scheduling hint, **not** durable retry state or a lease; other host
   instances may claim the same tenant. The authoritative owner command scans
   due drafts and uses post-version CAS to reject concurrent edits.
-- `PostService::publish_scheduled_posts(tenant_id, limit)` publishes at most
-  `limit.clamp(1, MAX_SCHEDULED_PUBLISH_BATCH)` = 200 **successful** due
-  drafts per call. Database reads are individually bounded and seek forward by
-  `(scheduled_at, id)`; a failing draft is logged, left due for repair/retry,
-  and does not hide healthy drafts behind the first fixed-size page. Because
-  failures do not count against the success budget, a run with many damaged
-  rows can inspect more than 200 candidates. Each post runs the same versioned
+- `PostService::publish_scheduled_posts(tenant_id, limit)` attempts at most
+  `limit.clamp(1, MAX_SCHEDULED_PUBLISH_BATCH)` = 200 due drafts per call,
+  including failed attempts. The runtime worker resumes by `(scheduled_at, id)`
+  on the next tenant pass and wraps when the remaining page is exhausted.
+  This in-memory hint prevents a full page of failing drafts from hiding later
+  healthy work during steady-state execution; it is reset on process restart.
+  Each post runs the same versioned
   transition as manual publishing in its own transaction, with
   `BlogPostPublished` atomically announced under the system actor. The owner
   command is not reachable from an end-user transport. Its report distinguishes
@@ -364,7 +364,9 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   conflicts and transaction/outbox errors). The worker reports Retryable when
   any attempt is unconfirmed; the CLI preserves committed IDs, reports the
   actual number of tenants processed, and returns a nonzero exit code for
-  unconfirmed attempts. An unconfirmed attempt does not prove the post is
+  unconfirmed attempts. Its limit is a global attempt budget across tenants;
+  each standalone invocation starts a new scan, so use the runtime worker for
+  continuous fair processing of a backlog. An unconfirmed attempt does not prove the post is
   still due: another transaction may already have resolved it. A fatal scan or
   transaction-admission error interrupts the pass and is retained as a typed
   error in the same report, without dropping IDs already committed. The CLI
