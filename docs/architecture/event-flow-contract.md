@@ -473,3 +473,10 @@ remote cursor, Index persistence or exactly-once evidence.
 keeps current-authority Distribution source, durable initial replay, generic Index worker/ACK,
 digest/compiler/backend/runtime and step-8 gates false. No live baseline before real handlers
 plus operator preflight/recovery.
+
+The Social Graph prepared consumer carries its physical group through the
+Events cursor, owner receipt, positive completion and raw recovery paths.
+Physical poison identities remain group-scoped; the Index inbox source and
+logical Outbox consumer key remain stable. The original namespace is still
+the only admitted runtime group. Selecting a fresh successor is intentionally
+blocked until commit-time cutover authority and target admission are defined.

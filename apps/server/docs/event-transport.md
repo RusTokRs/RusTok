@@ -460,3 +460,9 @@ through `TransactionalEventBus`, not this compatibility bridge.
 The event forwarder is included in worker readiness once it has been started.
 A terminated supervisor therefore cannot leave the host reporting ready while
 the in-memory-to-outbox bridge is absent.
+
+The Social Graph physical cursor group is carried by owner preparation and is
+not the logical Outbox retention identity. Existing deployments still select
+the original group. Do not manually provision a replacement runtime group or
+reset offsets to simulate a namespace transition; activation remains gated on
+a durable transition protocol.

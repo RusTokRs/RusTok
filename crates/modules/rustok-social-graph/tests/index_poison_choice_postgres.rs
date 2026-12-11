@@ -173,6 +173,23 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             Err(ConsumerPoisonReceiptError::IdentityConflict)));
         assert!(neutral.find(&neutral_id).await?.is_none());
 
+        // A distinct physical group on another route must not collide with
+        // this decision, even if broker coordinates and logical event match.
+        let successor = "fixture-successor-namespace";
+        owner.bind_physical_route(successor, &other_route).await?;
+        let successor_neutral = ConsumerPoisonIdentity::new(
+            Uuid::new_v4(), successor, "rustok", "domain", 1, 10, vec![0xff, 0x01],
+        )?;
+        let successor_owner = SocialGraphIndexDlqIdentity::new(
+            tenant, owner_id.event_id, successor, "rustok", "domain", 1, 10, vec![0xff, 0x01],
+        )?;
+        assert!(owner.find(&successor_owner).await?.is_none());
+        assert_eq!(neutral.reserve_and_claim(&successor_neutral, "fixture.neutral", 1, Uuid::new_v4(), LEASE).await?,
+            ConsumerPoisonPublishClaim::Claimed);
+        assert!(matches!(owner.reserve_and_claim(&successor_owner, "fixture.owner", 1, Uuid::new_v4(), LEASE).await,
+            Err(SocialGraphIndexDlqReceiptError::IdentityConflict)));
+        assert!(owner.find(&owner_id).await?.is_some());
+
         let (owner_id, neutral_id) = identities(tenant, 11)?;
         assert_eq!(neutral.reserve_and_claim(&neutral_id, "fixture.neutral", 1, Uuid::new_v4(), LEASE).await?,
             ConsumerPoisonPublishClaim::Claimed);

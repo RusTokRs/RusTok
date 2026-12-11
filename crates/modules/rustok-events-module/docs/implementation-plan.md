@@ -327,3 +327,8 @@ evidence are retained.
 - Evidence: `source files, unit regressions, the boundary verifier and operator runbook are merged at 1ce83819b077ef6e0df009fd5675f556315ef63a; PR #2735 exact-head jobs were queued at merge and are not claimed as passed; Rust-host smoke remained in its pre-build migration phase; no pull-request workflow runs are currently returned for the merge commit; connector-only local execution remains unavailable because github.com DNS resolution fails; superseded PR #2726 is not merge-SHA evidence`
 - Next action: `collect any completed PR #2735 exact-head result without treating queued jobs as evidence, then retain live HTTP/native admission, denial, rotation, revocation, audit and replica evidence before closing issue #2680`
 - Resume command: `node scripts/verify/verify-host-global-authority-boundary.mjs && cargo test -p rustok-api host_authority -- --nocapture && cargo test -p rustok-server host_authority --lib -- --nocapture && cargo check -p rustok-events-module && cargo test -p rustok-events-module && cargo check -p rustok-iggy-connector-admin --features ssr && cargo check -p rustok-server --lib`
+
+- Social Graph physical cursor identity is now separate from the logical
+  Outbox obligation; the host opens the exact group carried by preparation.
+  Existing namespace and receipt formats are unchanged. Successor selection
+  remains gated on a durable, revalidated transition and target admission.

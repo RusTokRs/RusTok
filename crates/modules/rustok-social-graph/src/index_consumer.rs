@@ -1339,6 +1339,7 @@ mod tests {
 
     #[tokio::test]
     async fn startup_backfill_reconciles_terminal_dlq_receipts_before_retention() {
+        let physical_group = "fixture-successor-namespace";
         let (db, _projector, tenant_id) = projector_fixture(true).await;
         let envelope = relation_event(tenant_id, Uuid::from_u128(892), true, 1);
         publish_outbox_event(&db, &envelope).await;
@@ -1351,7 +1352,7 @@ mod tests {
             "INSERT INTO social_graph_index_dlq_receipts (tenant_id, event_id, consumer_group, state) VALUES ('{}', '{}', '{}', 'published')",
             tenant_id,
             envelope.id(),
-            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP
+            physical_group
         ))
         .await
         .unwrap();
@@ -1359,6 +1360,7 @@ mod tests {
         let inserted = backfill_terminal_dlq_outbox_acknowledgements(
             &SocialGraphIndexDlqReceiptStore::new(db.clone()),
             &OutboxConsumer::new(db.clone()),
+            physical_group,
         )
         .await
         .unwrap();
@@ -1373,7 +1375,14 @@ mod tests {
             )
             .await,
             1,
-            "a published owner DLQ receipt must backfill its Outbox retention ACK"
+            "a published owner DLQ receipt must backfill its stable logical Outbox retention ACK"
+        );
+        assert_eq!(
+            scalar_i64(&db, &format!(
+                "SELECT COUNT(*) AS value FROM sys_event_consumer_receipts WHERE consumer_key = '{physical_group}'"
+            )).await,
+            0,
+            "a successor physical namespace must not create a logical Outbox obligation",
         );
     }
 
