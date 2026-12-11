@@ -582,5 +582,9 @@ exact retained predecessor. Blog moderation forwards the actual authenticated
 actor and effective permissions to Comments. The signed TCP delegation binds
 the user, tenant, operation and complete request; the owner rechecks permissions
 and binds the receipt and status event to that actor. Typed durable rejection
-and predecessor revision admission remain open owner/transport gaps. Receipts
+is now emitted only when Comments confirms the exact failed moderation receipt;
+GraphQL uses the existing rejection extension and native has a typed outcome.
+Both clients release the retained command on this proof, not on arbitrary
+nonretryable errors. Predecessor revision admission and target preflight before
+receipt replay remain open owner/transport gaps. Receipts
 created under the former system actor are not transferable to a user.

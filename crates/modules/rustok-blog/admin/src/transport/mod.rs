@@ -12,7 +12,7 @@ use crate::core::BlogPostAdminSort;
 use crate::core::creation::CreationScope;
 use crate::model::{
     BlogCategoryDetail, BlogCategoryDraft, BlogCategoryOption, BlogCategoryUpdate,
-    BlogModerationCommentList, BlogModerationStatus, BlogPostDetail, BlogPostDraft, BlogPostList,
+    BlogModerationCommentList, BlogModerationOutcome, BlogModerationStatus, BlogPostDetail, BlogPostDraft, BlogPostList,
     BlogPostUpdate, BlogPreviewToken,
 };
 use rustok_ui_transport::{UiTransportError, UiTransportPath, execute_selected_transport};
@@ -362,7 +362,7 @@ pub(crate) async fn moderate_comment(
     command_id: String,
     status: BlogModerationStatus,
     locale: Option<String>,
-) -> Result<bool, ApiError> {
+) -> Result<BlogModerationOutcome, ApiError> {
     let native_comment_id = comment_id.clone();
     let native_command_id = command_id.clone();
     let native_locale = locale.clone();

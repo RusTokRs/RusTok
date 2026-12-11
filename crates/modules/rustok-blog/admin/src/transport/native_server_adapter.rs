@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::core::creation::CreationScope;
 use crate::model::{
-    BlogCategoryOption, BlogModerationCommentList, BlogModerationStatus, BlogPostDetail,
+    BlogCategoryOption, BlogModerationCommentList, BlogModerationOutcome, BlogModerationStatus, BlogPostDetail,
     BlogPostDraft, BlogPostList, BlogPostUpdate,
 };
 #[cfg(feature = "ssr")]
@@ -112,7 +112,7 @@ pub(super) async fn moderate_comment(
     command_id: String,
     status: BlogModerationStatus,
     locale: Option<String>,
-) -> Result<bool, ServerFnError> {
+) -> Result<BlogModerationOutcome, ServerFnError> {
     blog_admin_moderate_comment_native(scope, comment_id, command_id, status, locale).await
 }
 
@@ -894,7 +894,7 @@ async fn blog_admin_moderate_comment_native(
     command_id: String,
     status: BlogModerationStatus,
     locale: Option<String>,
-) -> Result<bool, ServerFnError> {
+) -> Result<BlogModerationOutcome, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use rustok_blog::{ModerateCommentInput, ModerateCommentStatus};
@@ -911,7 +911,7 @@ async fn blog_admin_moderate_comment_native(
             BlogModerationStatus::Spam => ModerateCommentStatus::Spam,
             BlogModerationStatus::Trash => ModerateCommentStatus::Trash,
         };
-        comment_service(&context)
+        let result = comment_service(&context)
             .moderate_comment(
                 context.tenant.id,
                 comment_id,
@@ -923,9 +923,12 @@ async fn blog_admin_moderate_comment_native(
                 },
                 Some(context.tenant.default_locale.as_str()),
             )
-            .await
-            .map_err(public_blog_error)?;
-        Ok(true)
+            .await;
+        match result {
+            Ok(_) => Ok(BlogModerationOutcome::Applied),
+            Err(rustok_blog::BlogError::ModerationRejected(_)) => Ok(BlogModerationOutcome::Rejected),
+            Err(error) => Err(public_blog_error(error)),
+        }
     }
     #[cfg(not(feature = "ssr"))]
     {

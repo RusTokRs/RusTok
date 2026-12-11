@@ -7,6 +7,10 @@ use crate::dto::{
     SetCommentStatusRequest, UpdateCommentInput,
 };
 
+/// A status command has a confirmed failed receipt for its exact actor and input.
+/// This is not an attempt-local permission, validation, or admission error.
+pub const MODERATION_REJECTED: &str = "comments.moderation_rejected";
+
 /// Transport-neutral owner boundary for generic comment threads.
 ///
 /// The Comments module owns the implementation and persistence. Consumers receive
@@ -570,7 +574,7 @@ mod in_process {
                     })?;
                     return Ok(record);
                 }
-                Admission::ReplayError(error) => return Err(error),
+                Admission::ReplayError(error) => return Err(confirmed_moderation_rejection(error)),
             };
 
             let txn = match self.db.begin().await {
@@ -633,9 +637,53 @@ mod in_process {
                 }
                 Err(error) => {
                     rollback_unconfirmed(txn, lease, &error).await?;
-                    persist_idempotency_failure(&self.db, lease, &error).await;
-                    Err(error)
+                    Err(finalize_moderation_failure(&self.db, lease, error).await)
                 }
+            }
+        }
+    }
+
+    // Only a confirmed failed receipt is terminal for client recovery.
+    // Keep the original domain failure in storage and expose the proof at
+    // this operation's port boundary; admission failures never use this code.
+    fn confirmed_moderation_rejection(error: PortError) -> PortError {
+        if !error.retryable && matches!(
+            error.kind,
+            PortErrorKind::Validation | PortErrorKind::NotFound
+                | PortErrorKind::Conflict | PortErrorKind::Forbidden
+        ) {
+            PortError::new(
+                error.kind,
+                MODERATION_REJECTED,
+                "The moderation decision was rejected without a committed change",
+                false,
+            )
+        } else {
+            error
+        }
+    }
+
+    async fn finalize_moderation_failure(
+        db: &DatabaseConnection,
+        lease: idempotency::Lease,
+        error: PortError,
+    ) -> PortError {
+        if error.retryable {
+            persist_idempotency_failure(db, lease, &error).await;
+            return error;
+        }
+        match idempotency::fail(db, lease, &error).await {
+            Ok(()) => confirmed_moderation_rejection(error),
+            Err(receipt_error) => {
+                tracing::error!(
+                    operation_id = %lease.operation_id,
+                    %receipt_error,
+                    "Comments moderation rejection receipt was not confirmed"
+                );
+                PortError::unavailable(
+                    "comments.moderation_rejection_unconfirmed",
+                    "Comments moderation outcome is unknown; retry the same command",
+                )
             }
         }
     }
@@ -834,6 +882,38 @@ mod in_process {
                 ),
                 "terminal validation failures must still replay deterministically"
             );
+        }
+
+        #[tokio::test]
+        async fn moderation_rejection_requires_a_confirmed_failed_receipt() {
+            use rustok_outbox::SysEventsMigration;
+            use sea_orm::Database;
+            use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+            let db = Database::connect("sqlite::memory:").await.unwrap();
+            SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+            let tenant = Uuid::new_v4();
+            let request = serde_json::json!({"comment": Uuid::new_v4()});
+            let scope = OwnerOperationScope::Tenant(tenant);
+            let lease = match idempotency::admit(&db, scope, "comments", "moderation-test", "set_comment_status", &request).await.unwrap() {
+                Admission::Run(lease) => lease,
+                _ => panic!("expected first admission"),
+            };
+            let failure = PortError::conflict("comments.stale_revision", "stale revision");
+            let stale = idempotency::Lease { token: Uuid::new_v4(), ..lease };
+            let unconfirmed = finalize_moderation_failure(&db, stale, failure.clone()).await;
+            assert!(unconfirmed.retryable);
+            assert_ne!(unconfirmed.code, MODERATION_REJECTED);
+            let confirmed = finalize_moderation_failure(&db, lease, failure.clone()).await;
+            assert_eq!(confirmed.code, MODERATION_REJECTED);
+            assert!(!confirmed.retryable);
+            match idempotency::admit(&db, scope, "comments", "moderation-test", "set_comment_status", &request).await.unwrap() {
+                Admission::ReplayError(stored) => {
+                    assert_eq!(stored, failure);
+                    assert_eq!(confirmed_moderation_rejection(stored), confirmed);
+                }
+                _ => panic!("expected durable rejection"),
+            }
         }
 
         #[test]

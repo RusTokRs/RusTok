@@ -123,7 +123,7 @@ export function BlogModerationPanel({
     setPendingId(request.id);
     setPending(request);
     try {
-      await moderateBlogComment(request, {
+      const outcome = await moderateBlogComment(request, {
         expectedSessionId,
         tenantSlug,
         tenantId,
@@ -138,7 +138,8 @@ export function BlogModerationPanel({
       }
       if (journalRef.current !== journal) return;
       setPending(undefined);
-      toast.success(t('moderation.updated'));
+      if (outcome === 'rejected') toast.error(t('moderation.rejected'));
+      else toast.success(t('moderation.updated'));
       setLoading(true);
       setRevision((value) => value + 1);
     } catch {

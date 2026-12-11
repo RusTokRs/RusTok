@@ -2313,3 +2313,19 @@ be adopted by a different principal; unresolved commands need operator review.
 Regression sources cover signed authority, tampering, bearer rejection for a
 user request, nonce replay, fresh delegation for the same logical command and
 cross-moderator receipt rejection. No tests or compilation were executed.
+
+### Confirmed moderation rejection (2026-12-11)
+
+The Comments status-command port exposes a dedicated `comments.moderation_rejected`
+code only after the exact failed receipt is durably committed following confirmed
+rollback, or replayed under current authority. Failed finalization, admission
+conflicts, permission loss, preflight reads, infrastructure errors and false or
+missing acknowledgements remain uncertain. Blog maps the marker to
+`BlogError::ModerationRejected`; GraphQL retains its boolean success schema and
+uses the existing `extensions.outcome = rejected` contract. Native returns a typed
+applied/rejected outcome. Both admin clients clear only the exact retained
+predecessor on either confirmed terminal outcome and refresh the queue. A
+regression covers failed receipt finalization with a stale lease, followed by
+confirmed failure and replay. No checks executed. Target preflight before
+receipt replay, expected revision, old system actor receipts and mounted
+browser acceptance remain open.

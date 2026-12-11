@@ -236,6 +236,14 @@ pub enum BlogModerationStatus {
     Trash,
 }
 
+/// Only owner-confirmed outcomes are represented here. Transport errors remain errors.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BlogModerationOutcome {
+    Applied,
+    Rejected,
+}
+
 impl BlogModerationStatus {
     pub const fn graphql_value(self) -> &'static str {
         match self {

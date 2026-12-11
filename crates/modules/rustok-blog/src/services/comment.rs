@@ -721,9 +721,15 @@ fn comments_port_error_to_blog_error(error: PortError) -> BlogError {
         PortErrorKind::Timeout => rustok_core::error::ErrorKind::Timeout,
         PortErrorKind::InvariantViolation => rustok_core::error::ErrorKind::Internal,
     };
-    BlogError::Rich(Box::new(
+    let rejected = !error.retryable && error.code == rustok_comments::ports::MODERATION_REJECTED;
+    let mapped = BlogError::Rich(Box::new(
         rustok_core::error::RichError::new(kind, error.message).with_error_code(error.code),
-    ))
+    ));
+    if rejected {
+        BlogError::ModerationRejected(Box::new(crate::error::BlogPublicError::from(mapped)))
+    } else {
+        mapped
+    }
 }
 
 #[cfg(test)]

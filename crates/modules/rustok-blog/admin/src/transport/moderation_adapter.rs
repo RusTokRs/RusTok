@@ -1,7 +1,7 @@
 use rustok_graphql::{GraphqlHttpError, GraphqlRequest, execute as execute_graphql, graphql_url};
 use serde::{Deserialize, Serialize};
 
-use crate::model::{BlogModerationCommentList, BlogModerationStatus};
+use crate::model::{BlogModerationCommentList, BlogModerationOutcome, BlogModerationStatus};
 
 const BLOG_MODERATION_COMMENTS_QUERY: &str = "query BlogModerationComments($postId: UUID!, $locale: String, $page: Int!, $perPage: Int!) { post(id: $postId, locale: $locale) { moderationComments(locale: $locale, page: $page, perPage: $perPage) { total items { id effectiveLocale authorId contentPreview status parentCommentId createdAt } } } }";
 const MODERATE_BLOG_COMMENT_MUTATION: &str = "mutation ModerateBlogComment($id: UUID!, $commandId: UUID!, $status: BlogCommentModerationStatus!, $locale: String) { moderateComment(id: $id, commandId: $commandId, status: $status, locale: $locale) }";
@@ -96,21 +96,25 @@ pub async fn moderate_comment(
     command_id: String,
     status: BlogModerationStatus,
     locale: Option<String>,
-) -> Result<bool, GraphqlHttpError> {
-    let response: ModerateCommentResponse = request(
+) -> Result<BlogModerationOutcome, GraphqlHttpError> {
+    let request = GraphqlRequest::new(
         MODERATE_BLOG_COMMENT_MUTATION,
-        ModerateCommentVariables {
+        Some(ModerateCommentVariables {
             id: comment_id,
             command_id,
             status: status.graphql_value().to_string(),
             locale,
-        },
-        token,
-        tenant_slug,
-    )
-    .await?;
-
-    Ok(response.moderate_comment)
+        }),
+    );
+    match rustok_graphql::execute_with_metadata::<_, ModerateCommentResponse>(
+        &graphql_url(), request, token, tenant_slug, None,
+    ).await {
+        Ok(response) if response.moderate_comment => Ok(BlogModerationOutcome::Applied),
+        Ok(_) => Err(GraphqlHttpError::Graphql("Moderation returned false".into())),
+        Err(error) if error.extensions.as_ref().and_then(|e| e.outcome.as_deref()) == Some("rejected") =>
+            Ok(BlogModerationOutcome::Rejected),
+        Err(error) => Err(error.error),
+    }
 }
 
 pub(crate) fn is_contract_unavailable_message(message: &str) -> bool {

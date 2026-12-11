@@ -271,3 +271,5 @@ blog-editor-editRejected = The edit was rejected. Review the current revision be
 blog-moderation-outcomeUnknown = Moderation is not confirmed. Retry the same decision before making another.
 blog-moderation-retry = Retry moderation
 blog-moderation-journalError = The moderation recovery record could not be accessed. Reload before continuing.
+
+blog-moderation-rejected = The moderation decision was rejected. Review the refreshed comment before trying again.

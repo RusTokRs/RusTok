@@ -1,5 +1,6 @@
 import { graphqlRequest } from '@/lib/graphql';
 import type { GqlOpts } from './posts';
+import { isDurablePostRejection } from '../model/creation-journal';
 
 export type BlogModerationStatus = 'APPROVED' | 'SPAM' | 'TRASH';
 
@@ -69,11 +70,14 @@ export interface ModerationInput {
   locale: string;
 }
 
+export type ModerationOutcome = 'applied' | 'rejected';
+
 export async function moderateBlogComment(
   input: ModerationInput,
   opts: GqlOpts
-): Promise<void> {
-  const response = await graphqlRequest<
+): Promise<ModerationOutcome> {
+  try {
+    const response = await graphqlRequest<
     {
       id: string;
       commandId: string;
@@ -88,7 +92,12 @@ export async function moderateBlogComment(
     opts.tenantSlug,
     { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
   );
-  if (!response.moderateComment) {
-    throw new Error('Blog comment moderation was rejected by the owner');
+    if (response.moderateComment !== true) {
+      throw new Error('Blog comment moderation outcome is unknown');
+    }
+    return 'applied';
+  } catch (error) {
+    if (isDurablePostRejection(error)) return 'rejected';
+    throw error;
   }
 }

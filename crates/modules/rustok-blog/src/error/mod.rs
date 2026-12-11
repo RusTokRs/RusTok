@@ -17,6 +17,9 @@ pub enum BlogError {
     /// A durable failed edit receipt proves that no edit committed.
     #[error("Blog edit rejected: {0:?}")]
     EditRejected(Box<BlogPublicError>),
+    /// Comments confirmed a failed receipt for this exact moderation command.
+    #[error("Blog moderation rejected: {0:?}")]
+    ModerationRejected(Box<BlogPublicError>),
     #[error("Database error: {0}")]
     Database(#[from] sea_orm::DbErr),
 
@@ -111,7 +114,7 @@ pub type BlogResult<T> = Result<T, BlogError>;
 impl From<BlogError> for RichError {
     fn from(err: BlogError) -> Self {
         match err {
-            BlogError::CreationRejected(public) | BlogError::EditRejected(public) => {
+            BlogError::CreationRejected(public) | BlogError::EditRejected(public) | BlogError::ModerationRejected(public) => {
                 let mut rich = RichError::new(ErrorKind::BusinessLogic, public.message.clone())
                     .with_user_message(public.message)
                     .with_error_code(public.code);

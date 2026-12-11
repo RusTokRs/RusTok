@@ -7,7 +7,7 @@ use rustok_ui_leptos::{Button, ButtonVariant, Size};
 
 use crate::core;
 use crate::i18n::t;
-use crate::model::{BlogModerationComment, BlogModerationCommentList, BlogModerationStatus};
+use crate::model::{BlogModerationComment, BlogModerationCommentList, BlogModerationOutcome, BlogModerationStatus};
 use crate::transport;
 
 const MODERATION_PAGE_SIZE: u64 = 20;
@@ -34,6 +34,7 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
     let journal_scope = RwSignal::new(None::<(core::EditorPrincipal, String, core::creation::CreationScope)>);
     let journal_epoch = RwSignal::new(uuid::Uuid::new_v4());
     let journal_failed = RwSignal::new(false);
+    let moderation_rejected = RwSignal::new(false);
 
     Effect::new(move |_| {
         let selected = core::moderation_post_id(selected_post_query.get());
@@ -44,6 +45,7 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
         pending_request.set(None);
         busy_request.set(None);
         journal_failed.set(false);
+        moderation_rejected.set(false);
         set_page.set(1);
         let Some(post_id) = selected else { return; };
         let token = token.get_untracked();
@@ -131,11 +133,13 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
         let token = token.get_untracked();
         let tenant = tenant.get_untracked();
         let epoch = journal_epoch.get_untracked();
+        moderation_rejected.set(false);
         pending_request.set(Some(request.clone()));
         busy_request.set(Some(request.clone()));
         spawn_local(async move {
             let result = transport::moderate_comment(token, tenant, scope, request.comment_id().to_string(), request.command_id(), request.status(), request.locale()).await;
-            let acknowledged = matches!(result, Ok(true));
+            let acknowledged = result.is_ok();
+            let rejected = matches!(result, Ok(BlogModerationOutcome::Rejected));
             let cleanup_failed = acknowledged && transport::creation_journal::clear_moderation(scope, &request).is_err();
             if journal_epoch.try_get_untracked() != Some(epoch)
                 || principal.try_get_untracked().as_ref() != Some(&owner)
@@ -144,6 +148,7 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
             if cleanup_failed { journal_failed.set(true); }
             else if acknowledged {
                 pending_request.set(None);
+                moderation_rejected.set(rejected);
                 set_refresh_nonce.update(|value| *value += 1);
             }
             busy_request.set(None);
@@ -198,6 +203,12 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
                                     {t(locale.as_deref(), "blog.moderation.retry", "Retry moderation")}
                                 </Button>
                             </div>
+                        }.into_any())
+                    } else if moderation_rejected.get() {
+                        Some(view! {
+                            <p role="alert" class="mt-4 text-sm text-destructive">
+                                {t(locale.as_deref(), "blog.moderation.rejected", "The moderation decision was rejected. Review the refreshed comment before trying again.")}
+                            </p>
                         }.into_any())
                     } else { None }
                 }
