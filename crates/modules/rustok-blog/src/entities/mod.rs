@@ -8,4 +8,6 @@ pub mod blog_post_route;
 pub mod blog_post_tag;
 pub mod blog_post_translation;
 pub mod blog_preview_token;
+#[cfg(feature = "runtime")]
+pub mod blog_scheduled_publish_cursor;
 pub mod blog_tag_usage;

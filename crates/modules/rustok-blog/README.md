@@ -358,18 +358,30 @@ policy is substituted.
   `blog_comment_projection_retention`. A deployment that does not
   run the host's module-work scheduler in `full`/`worker` mode gets no scheduled publishing.
 - Every work item is tenant-scoped. The first discovery chooses the oldest due
-  schedule; later local claims rotate over due tenant ids, even if an earlier
-  tenant has a permanently failing draft. This fairness cursor is an
-  in-memory scheduling hint, **not** durable retry state or a lease; other host
-  instances may claim the same tenant. The authoritative owner command scans
+  schedule; later claims rotate over due tenant ids, even if an earlier
+  tenant has a permanently failing draft. The Blog-owned
+  `blog_scheduled_publish_cursors` table persists one global rotation position
+  and at most one continuation per tenant. A fresh equality token protects
+  each compare-and-set, including deletion and recreation. This is a fairness
+  hint, **not** a publication receipt or a lease; other host instances may
+  claim the same tenant. The authoritative owner command scans
   due drafts and uses post-version CAS plus an exact scheduled timestamp
   predicate to reject concurrent edits, cancellations, and rescheduling.
 - `PostService::publish_scheduled_posts(tenant_id, limit)` attempts at most
   `limit.clamp(1, MAX_SCHEDULED_PUBLISH_BATCH)` = 200 due drafts per call,
   including failed attempts. The runtime worker resumes by `(scheduled_at, id)`
   on the next tenant pass and wraps when the remaining page is exhausted.
-  This in-memory hint prevents a full page of failing drafts from hiding later
-  healthy work during steady-state execution; it is reset on process restart.
+  The persisted continuation prevents a full page of failing drafts from
+  hiding later healthy work across completed passes and process restarts.
+  The worker saves it after the bounded pass, removes it on exhaustion, and
+  prunes up to 200 idle tenant rows per discovery with both a fresh due
+  predicate and the observed CAS token.
+  A crash before checkpoint persistence can replay the page; the post CAS
+  and transactional event append remain the only publication authority.
+  A losing checkpoint CAS never overwrites the winner and is reported as
+  retryable. No process-local tenant cursor map remains. Stop old scheduled
+  workers before applying the forward cursor migration and start the updated
+  workers afterward; standalone CLI cursor handling remains explicit.
   Each post runs the same versioned
   transition as manual publishing in its own transaction, with
   `BlogPostPublished` atomically announced under the system actor. The owner

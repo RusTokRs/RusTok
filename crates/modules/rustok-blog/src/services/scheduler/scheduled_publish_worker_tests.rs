@@ -1,5 +1,6 @@
 use super::*;
 use crate::services::status_to_storage;
+use crate::state_machine::BlogPostStatus;
 use crate::tests::hardening::{
     create_draft_post, make_post_due, scheduled_publish_fixture, set_post_schedule,
     setup_hardening_schema,
@@ -22,7 +23,7 @@ async fn post_status(db: &DatabaseConnection, post_id: Uuid) -> String {
         .status
 }
 
-/// The claim is a read-only scan of due drafts, so the worker must hand the host the
+/// Discovery scans due drafts without reserving them, so the worker must hand the host the
 /// tenant whose schedule is oldest and never a tenant without due work.
 #[tokio::test]
 async fn claim_selects_the_tenant_of_the_earliest_due_draft_and_drains_it() {
@@ -116,7 +117,11 @@ async fn scheduled_claim_rotates_tenants_when_the_oldest_stays_due() {
         .expect("oldest tenant has work");
     assert_eq!(first.tenant_id, oldest_tenant);
 
-    let second = adapter
+    // A different process must continue the durable rotation.
+    let restarted = BlogScheduledPublishWorkAdapter::new(
+        db.clone(), events.clone(), scheduled_publish_fixture(),
+    );
+    let second = restarted
         .claim(BLOG_SCHEDULED_PUBLISH_WORKER)
         .await
         .expect("second claim must succeed")
@@ -231,8 +236,12 @@ async fn scheduled_worker_bounds_failed_attempts_and_resumes() {
         status_to_storage(BlogPostStatus::Draft)
     );
 
-    let item = adapter.claim(BLOG_SCHEDULED_PUBLISH_WORKER).await.unwrap().unwrap();
-    assert!(matches!(adapter.execute(item).await.unwrap(), ModuleWorkOutcome::Completed));
+    // Rebuild the adapter: a poisoned full page must not hide healthy work after restart.
+    let restarted = BlogScheduledPublishWorkAdapter::new(
+        db.clone(), events.clone(), scheduled_publish_fixture(),
+    );
+    let item = restarted.claim(BLOG_SCHEDULED_PUBLISH_WORKER).await.unwrap().unwrap();
+    assert!(matches!(restarted.execute(item).await.unwrap(), ModuleWorkOutcome::Completed));
     assert_eq!(
         post_status(&db, healthy).await,
         status_to_storage(BlogPostStatus::Published)
@@ -368,4 +377,105 @@ async fn denied_or_missing_admission_leaves_due_post_and_cursor_unchanged() {
     let item = allowed.claim(BLOG_SCHEDULED_PUBLISH_WORKER).await.unwrap().unwrap();
     assert!(matches!(allowed.execute(item).await.unwrap(), ModuleWorkOutcome::Completed));
     assert_eq!(post_status(&db, post).await, status_to_storage(BlogPostStatus::Published));
+}
+
+#[tokio::test]
+async fn cursor_cas_rejects_stale_updates_and_reset_aba() {
+    let (db, _) = setup_hardening_schema().await;
+    let left = PublishCursorStore::new(db.clone());
+    let right = PublishCursorStore::new(db);
+    let tenant = Uuid::new_v4();
+    let initial = left.load(tenant).await.unwrap();
+    let stale = right.load(tenant).await.unwrap();
+    let position = (chrono::Utc::now().fixed_offset(), Uuid::new_v4());
+    assert!(left.finish(&initial, Some(position)).await.unwrap());
+    assert!(!right.finish(&stale, None).await.unwrap());
+    let current = right.load(tenant).await.unwrap();
+    assert_eq!(current.position_at.zip(current.position_id), Some(position));
+    assert!(right.finish(&current, None).await.unwrap());
+    let recreated = left.load(tenant).await.unwrap();
+    assert_ne!(initial.token, recreated.token);
+    assert!(!left.finish(&initial, Some(position)).await.unwrap());
+    assert!(left.finish(&recreated, None).await.unwrap());
+}
+
+#[tokio::test]
+async fn idle_cursor_pruning_preserves_global_and_busy_tenant() {
+    use crate::entities::blog_scheduled_publish_cursor as cursor;
+
+    let (db, events) = setup_hardening_schema().await;
+    let store = PublishCursorStore::new(db.clone());
+    let idle = Uuid::new_v4();
+    let busy = Uuid::new_v4();
+    let post = create_draft_post(&db, &events, busy, "busy-cursor").await;
+    make_post_due(&db, post, 1).await;
+    let global = store.load(Uuid::nil()).await.unwrap();
+    let stale = store.load(idle).await.unwrap();
+    let active = store.load(busy).await.unwrap();
+    store.prune_idle(chrono::Utc::now().fixed_offset()).await.unwrap();
+    assert!(cursor::Entity::find_by_id(idle).one(&db).await.unwrap().is_none());
+    assert_eq!(store.load(Uuid::nil()).await.unwrap().token, global.token);
+    assert_eq!(store.load(busy).await.unwrap().token, active.token);
+    assert!(!store.finish(&stale, Some((chrono::Utc::now().fixed_offset(), post))).await.unwrap());
+}
+
+#[tokio::test]
+#[ignore = "requires explicit RUSTOK_BLOG_TEST_DATABASE_URL and disposable-database permission"]
+async fn postgres_cursor_cas_between_worker_connections() {
+    use rustok_test_utils::db::{
+        connect_postgres, create_postgres_database, drop_postgres_database_if_exists,
+        postgres_database_url, unique_postgres_database_name,
+    };
+    use sea_orm_migration::{MigrationTrait, SchemaManager};
+
+    let url = std::env::var("RUSTOK_BLOG_TEST_DATABASE_URL").unwrap();
+    let control = connect_postgres(&url).await.unwrap();
+    let name = unique_postgres_database_name("blog_cursor_cas");
+    create_postgres_database(&control, &name).await.unwrap();
+    let isolated = postgres_database_url(&url, &name);
+    let result = tokio::spawn(async move {
+        let db = connect_postgres(&isolated).await.unwrap();
+        crate::migrations::m20261211_000001_create_blog_scheduled_publish_cursors::Migration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
+        let left = PublishCursorStore::new(db);
+        let right = PublishCursorStore::new(connect_postgres(&isolated).await.unwrap());
+
+        let tenant = Uuid::new_v4();
+        let (a, b) = tokio::join!(left.load(tenant), right.load(tenant));
+        let a = a.unwrap();
+        let b = b.unwrap();
+        assert_eq!(a.token, b.token);
+        let position_a = (chrono::Utc::now().fixed_offset(), Uuid::new_v4());
+        let position_b = (position_a.0, Uuid::new_v4());
+        let (won_a, won_b) = tokio::join!(
+            left.finish(&a, Some(position_a)),
+            right.finish(&b, Some(position_b)),
+        );
+        let won_a = won_a.unwrap();
+        let won_b = won_b.unwrap();
+        assert_ne!(won_a, won_b);
+        let persisted = right.load(tenant).await.unwrap();
+        // PostgreSQL timestamps have microsecond precision; compare identity.
+        assert_eq!(persisted.position_id, Some(if won_a { position_a.1 } else { position_b.1 }));
+        assert!(!left.finish(&a, None).await.unwrap());
+        assert!(right.finish(&persisted, None).await.unwrap());
+        let recreated = left.load(tenant).await.unwrap();
+        assert!(!right.finish(&persisted, Some(position_b)).await.unwrap());
+        assert!(left.finish(&recreated, None).await.unwrap());
+
+        let global_a = left.load(Uuid::nil()).await.unwrap();
+        let global_b = right.load(Uuid::nil()).await.unwrap();
+        let (won_a, won_b) = tokio::join!(
+            left.advance(&global_a, None, Some(tenant)),
+            right.advance(&global_b, None, Some(Uuid::new_v4())),
+        );
+        assert_ne!(won_a.unwrap(), won_b.unwrap());
+    })
+    .await;
+    drop_postgres_database_if_exists(&control, &name).await.unwrap();
+    if let Err(error) = result {
+        std::panic::resume_unwind(error.into_panic());
+    }
 }

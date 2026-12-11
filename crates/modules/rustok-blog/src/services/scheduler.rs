@@ -16,10 +16,9 @@
 //!   identities only and never define the projection's causal frontier.
 //!
 //! Every queue is tenant-scoped, like every other platform work item: one tenant's
-//! backlog cannot starve another tenant, and every discovery rotates tenants so a
-//! pinned (always failing) tenant cannot starve the others either.
+//! backlog cannot starve another tenant. Scheduled publishing persists both
+//! tenant rotation and per-tenant continuation; other retention queues rotate locally.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -39,10 +38,11 @@ use crate::entities::{blog_post, blog_post_route, blog_preview_token};
 use crate::services::preview_token::{MAX_PREVIEW_TOKEN_CLEANUP_BATCH, PreviewTokenService};
 use crate::services::{
     BLOG_POST_TARGET_TYPE, BlogPostRouteOwner, MAX_SCHEDULED_PUBLISH_BATCH, PostService,
-    status_to_storage,
 };
-use crate::services::post::{ScheduledPublishCursor, SharedScheduledPublishAdmission};
-use crate::state_machine::BlogPostStatus;
+use crate::services::post::SharedScheduledPublishAdmission;
+
+mod publish_cursor;
+use publish_cursor::{PublishCursorStore, due_posts};
 
 /// Stable scheduler identity for Blog scheduled publishing.
 pub const BLOG_SCHEDULED_PUBLISH_WORKER: &str = "blog_scheduled_publish";
@@ -64,8 +64,8 @@ fn tenant_scoped_work_item(worker_slug: &str, tenant_id: Uuid) -> ModuleWorkItem
         id: tenant_id,
         tenant_id,
         worker_slug: worker_slug.to_string(),
-        // This envelope carries no exclusive lease: `claim` is a read-only
-        // discovery hint, the token is not persisted anywhere, and two
+        // This envelope carries no exclusive lease: claim discovers work
+        // without reserving it, the token is not persisted anywhere, and two
         // scheduler instances may legitimately receive the same tenant at
         // the same time. Every handler is therefore required to be safe
         // under concurrent duplicate execution — scheduled publishing relies
@@ -111,13 +111,7 @@ pub struct BlogScheduledPublishWorkAdapter {
     database: DatabaseConnection,
     events: TransactionalEventBus,
     admission: SharedScheduledPublishAdmission,
-    // Fairness hint only: due drafts remain the durable source of work. Share
-    // the cursor across adapter clones and serialize local claims; another host
-    // can still claim the same tenant, which the owner version CAS tolerates.
-    last_claimed_tenant: Arc<tokio::sync::Mutex<Option<Uuid>>>,
-    // Serialize local publication passes so duplicate claims cannot move a
-    // tenant's continuation backwards. The database CAS remains authoritative.
-    post_cursors: Arc<tokio::sync::Mutex<HashMap<Uuid, ScheduledPublishCursor>>>,
+    cursors: PublishCursorStore,
 }
 
 impl BlogScheduledPublishWorkAdapter {
@@ -127,11 +121,10 @@ impl BlogScheduledPublishWorkAdapter {
         admission: SharedScheduledPublishAdmission,
     ) -> Self {
         Self {
+            cursors: PublishCursorStore::new(database.clone()),
             database,
             events,
             admission,
-            last_claimed_tenant: Arc::new(tokio::sync::Mutex::new(None)),
-            post_cursors: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -145,54 +138,54 @@ impl BlogScheduledPublishWorkAdapter {
         scheduler.register(adapter.clone(), adapter).await
     }
 
-    /// Rotate due tenants instead of re-claiming the earliest poisoned draft
-    /// forever. The cursor does not replace the durable due-post predicate,
-    /// and an instance restart simply begins a new fair cycle.
+    /// Rotate tenants using a shared durable fairness position, not a work lease.
     async fn next_due_tenant(&self) -> Result<Option<Uuid>, ModuleWorkError> {
-        // An async mutex is held over discovery to prevent concurrent local
-        // claims from advancing the fairness cursor based on the same state.
-        let mut last = self.last_claimed_tenant.lock().await;
         let now = chrono::Utc::now().fixed_offset();
-        let due_posts = || {
-            blog_post::Entity::find()
-                .filter(blog_post::Column::TenantId.is_not_null())
-                .filter(blog_post::Column::Status.eq(status_to_storage(BlogPostStatus::Draft)))
-                .filter(blog_post::Column::ScheduledAt.is_not_null())
-                .filter(blog_post::Column::ScheduledAt.lte(now.to_owned()))
-        };
-
-        let next = if let Some(last_tenant) = *last {
-            let higher = due_posts()
-                .filter(blog_post::Column::TenantId.gt(last_tenant))
-                .order_by_asc(blog_post::Column::TenantId)
-                .one(&self.database)
-                .await
-                .map_err(|error| ModuleWorkError::Source(error.to_string()))?;
-            match higher {
-                Some(post) => Some(post.tenant_id),
-                None => due_posts()
+        self.cursors.prune_idle(now).await?;
+        // A losing replica must discover again from the winning position.
+        // Bound retries under sustained contention; the host can poll again.
+        for _ in 0..8 {
+            let snapshot = self.cursors.load(Uuid::nil()).await?;
+            let next = if let Some(last_tenant) = snapshot.position_id {
+                let higher = due_posts(now)
+                    .filter(blog_post::Column::TenantId.gt(last_tenant))
                     .order_by_asc(blog_post::Column::TenantId)
                     .one(&self.database)
                     .await
+                    .map_err(|error| ModuleWorkError::Source(error.to_string()))?;
+                match higher {
+                    Some(post) => Some(post.tenant_id),
+                    None => due_posts(now)
+                        .order_by_asc(blog_post::Column::TenantId)
+                        .one(&self.database)
+                        .await
+                        .map(|post| post.map(|post| post.tenant_id))
+                        .map_err(|error| ModuleWorkError::Source(error.to_string()))?,
+                }
+            } else {
+                due_posts(now)
+                    .order_by_asc(blog_post::Column::ScheduledAt)
+                    .order_by_asc(blog_post::Column::Id)
+                    .one(&self.database)
+                    .await
                     .map(|post| post.map(|post| post.tenant_id))
-                    .map_err(|error| ModuleWorkError::Source(error.to_string()))?,
+                    .map_err(|error| ModuleWorkError::Source(error.to_string()))?
+            };
+            let Some(tenant_id) = next else {
+                return Ok(None);
+            };
+            if tenant_id.is_nil() {
+                return Err(ModuleWorkError::Source(
+                    "Due Blog post has a nil tenant".into(),
+                ));
             }
-        } else {
-            due_posts()
-                .order_by_asc(blog_post::Column::ScheduledAt)
-                .order_by_asc(blog_post::Column::Id)
-                .one(&self.database)
-                .await
-                .map(|post| post.map(|post| post.tenant_id))
-                .map_err(|error| ModuleWorkError::Source(error.to_string()))?
-        };
-
-        if let Some(tenant_id) = next {
-            *last = Some(tenant_id);
-        } else {
-            self.post_cursors.lock().await.clear();
+            if self.cursors.advance(&snapshot, None, Some(tenant_id)).await? {
+                return Ok(Some(tenant_id));
+            }
         }
-        Ok(next)
+        Err(ModuleWorkError::Source(
+            "Scheduled Blog tenant cursor contention; retry discovery".into(),
+        ))
     }
 }
 
@@ -238,8 +231,9 @@ impl ModuleWorkSource for BlogScheduledPublishWorkAdapter {
         _item: &ModuleWorkItem,
         _outcome: ModuleWorkOutcome,
     ) -> Result<(), ModuleWorkError> {
-        // The published post row is the durable completion state: a published post is
-        // no longer a due draft, so there is no second state to write here.
+        // The published post row is the durable completion state. The handler
+        // has already attempted its separate fairness checkpoint; completion
+        // must never overwrite it.
         Ok(())
     }
 }
@@ -254,19 +248,12 @@ impl ModuleWorkHandler for BlogScheduledPublishWorkAdapter {
         let tenant_id = work_item_tenant(&item, BLOG_SCHEDULED_PUBLISH_WORKER)?;
         let service = PostService::new(self.database.clone(), self.events.clone())
             .with_scheduled_publish_admission(self.admission.clone());
-        let mut cursors = self.post_cursors.lock().await;
-        let after = cursors.get(&tenant_id).copied();
+        let snapshot = self.cursors.load(tenant_id).await?;
+        let after = snapshot.position_at.zip(snapshot.position_id);
         let (report, next) = service
             .publish_scheduled_posts_after(tenant_id, MAX_SCHEDULED_PUBLISH_BATCH, after)
             .await
             .map_err(|error| ModuleWorkError::Handler(error.to_string()))?;
-        if let Some(next) = next {
-            cursors.insert(tenant_id, next);
-        } else {
-            cursors.remove(&tenant_id);
-        }
-        drop(cursors);
-
         if !report.published_ids.is_empty() {
             tracing::info!(
                 tenant_id = %tenant_id,
@@ -274,7 +261,19 @@ impl ModuleWorkHandler for BlogScheduledPublishWorkAdapter {
                 "Blog scheduled publishing published due drafts"
             );
         }
-        if report.needs_retry() {
+        // Post effects are already committed independently. A lost checkpoint
+        // CAS must never overwrite a newer pass or acknowledge a failed one.
+        let checkpoint_saved = self
+            .cursors
+            .finish(&snapshot, next)
+            .await
+            .map_err(|error| {
+                ModuleWorkError::Handler(format!(
+                    "Scheduled Blog checkpoint failed after {} confirmed publications: {error}",
+                    report.published_ids.len(),
+                ))
+            })?;
+        if report.needs_retry() || !checkpoint_saved {
             if let Some(error) = &report.interruption {
                 tracing::error!(
                     tenant_id = %tenant_id,
@@ -284,10 +283,11 @@ impl ModuleWorkHandler for BlogScheduledPublishWorkAdapter {
             }
             return Ok(ModuleWorkOutcome::Retryable {
                 message: format!(
-                    "Scheduled Blog publication: {} committed, {} unconfirmed attempts, interrupted={}",
+                    "Scheduled Blog publication: {} committed, {} unconfirmed attempts, interrupted={}, checkpoint_conflict={}",
                     report.published_ids.len(),
                     report.unconfirmed_attempts,
                     report.interruption.is_some(),
+                    !checkpoint_saved,
                 ),
             });
         }
