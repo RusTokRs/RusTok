@@ -145,9 +145,17 @@ requireAll(
     "group.publish_poison(poison).await",
     "establish_poison_result",
     "acknowledge_event_with_receipt",
+    "event_poison_identity(&consumed)",
+    "ConsumerPoisonReceiptState::Published | ConsumerPoisonReceiptState::Acknowledged",
   ],
   "server Forum Search semantic poison protocol",
 );
+
+const ownerEntry = worker.indexOf("async fn process_contract_event(");
+const poisonRecovery = worker.indexOf("lookup_poison_receipt(poison_receipts, &identity", ownerEntry);
+const ingressCall = worker.indexOf("ingress.ingest(consumed.envelope())", ownerEntry);
+assert.ok(ownerEntry >= 0 && poisonRecovery > ownerEntry && ingressCall > poisonRecovery,
+  "Forum Search must recover the durable poison decision before owner ingress");
 
 const deliveryBoundary = read("crates/modules/rustok-events-module/src/contract_consumer.rs");
 requireAll(

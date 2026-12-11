@@ -61,22 +61,31 @@ impl ContractEventDelivery {
         stable_error_code: &str,
         attempts: u32,
     ) -> Result<ContractPoison> {
-        let consumed = &self.0;
-        consumed.validate_connector_metadata()?;
-        let source = ConsumedContractDecodeFailure::new(
-            consumed.stream.clone(),
-            consumed.topic.clone(),
-            consumed.connector_metadata.clone(),
-            consumed.raw_payload().to_vec(),
-            ContractDecodeFailureKind::SchemaValidation,
-        )?;
         Ok(ContractPoison {
-            source,
+            source: self.poison_source()?,
             stable_error_code: stable_error_code.to_owned(),
             attempts,
             event_id: None,
             broker_message_id: None,
         })
+    }
+
+    /// Physical identity is independent of classification and is needed to
+    /// recover an existing poison result before invoking an owner handler.
+    pub fn physical_delivery_id(&self) -> Result<uuid::Uuid> {
+        Ok(self.poison_source()?.delivery_id())
+    }
+
+    fn poison_source(&self) -> Result<ConsumedContractDecodeFailure> {
+        let consumed = &self.0;
+        consumed.validate_connector_metadata()?;
+        ConsumedContractDecodeFailure::new(
+            consumed.stream.clone(),
+            consumed.topic.clone(),
+            consumed.connector_metadata.clone(),
+            consumed.raw_payload().to_vec(),
+            ContractDecodeFailureKind::SchemaValidation,
+        )
     }
 }
 
@@ -307,6 +316,7 @@ mod tests {
         );
         assert_eq!(event.envelope().id(), Uuid::from_u128(1));
         assert_eq!(semantic.delivery_id(), raw_poison.delivery_id());
+        assert_eq!(event.physical_delivery_id().unwrap(), raw_poison.delivery_id());
         assert_ne!(semantic.delivery_id(), event.envelope().id());
         assert_eq!(semantic.stream(), "rustok");
         assert_eq!(semantic.topic(), "domain");

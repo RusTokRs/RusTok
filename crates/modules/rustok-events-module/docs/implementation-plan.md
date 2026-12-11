@@ -45,7 +45,11 @@ evolves in its owning crates.
   Social Graph raw-poison publication now delegates to the Events-owned
   `ContractConsumer`; the server worker retains the neutral receipt state,
   while the domain processor retains semantic DLQ receipts and terminal
-  decisions. Events settles the three specialized cursor close results without
+  decisions. Forum Search checks the exact physical poison receipt before
+  re-entering typed owner ingress. Published/acknowledged receipts recover by
+  ACK only, while reserved/publishing receipts remain on their original
+  poison path even when owner validation later changes.
+  Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.
   Events admits cursor opening against shutdown for all three consumers and
   owns the sealed cursor factory. The server completes Social Graph owner

@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use rustok_iggy_connector::migrations::{
-    ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceiptError,
-    ConsumerPoisonReceiptStore,
+    ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceipt,
+    ConsumerPoisonReceiptError, ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore,
 };
 use rustok_search::{
     FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC, ForumSearchContractIngress,
@@ -328,6 +328,31 @@ async fn process_contract_event(
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
+    // A durable poison decision takes precedence over a new owner effect,
+    // even when a previously rejected envelope would now pass admission.
+    let identity = event_poison_identity(&consumed).map_err(|_| {
+        ConsumerLoopExit::Failed("forum_search_semantic_poison_identity_failed")
+    })?;
+    if let Some(receipt) = lookup_poison_receipt(poison_receipts, &identity, config, stop_rx).await? {
+        return match receipt.state {
+            ConsumerPoisonReceiptState::Published | ConsumerPoisonReceiptState::Acknowledged => {
+                acknowledge_event_with_receipt(group, poison_receipts, &identity, config, stop_rx, &consumed).await
+            }
+            ConsumerPoisonReceiptState::Reserved | ConsumerPoisonReceiptState::Publishing => {
+                terminalize_semantic_poison(
+                    group,
+                    poison_receipts,
+                    poison_publisher_id,
+                    config,
+                    stop_rx,
+                    &consumed,
+                    &receipt.stable_error_code,
+                    receipt.first_delivery_attempt_count,
+                ).await
+            }
+        };
+    }
+
     let mut attempt = 1;
     loop {
         match ingress.ingest(consumed.envelope()).await {
@@ -405,7 +430,7 @@ async fn terminalize_semantic_poison(
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: &ContractEventDelivery,
-    stable_error_code: &'static str,
+    stable_error_code: &str,
     observed_attempts: u32,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     let (identity, poison) = semantic_poison_descriptor(
@@ -484,7 +509,7 @@ async fn process_decode_failure(
 
 fn semantic_poison_descriptor(
     consumed: &ContractEventDelivery,
-    stable_error_code: &'static str,
+    stable_error_code: &str,
     observed_attempts: u32,
 ) -> std::result::Result<(ConsumerPoisonIdentity, ContractPoison), String> {
     let poison = consumed
@@ -492,6 +517,22 @@ fn semantic_poison_descriptor(
         .map_err(|error| error.to_string())?;
     let identity = poison_receipt_identity(&poison).map_err(|error| error.to_string())?;
     Ok((identity, poison))
+}
+
+fn event_poison_identity(
+    consumed: &ContractEventDelivery,
+) -> std::result::Result<ConsumerPoisonIdentity, String> {
+    let delivery_id = consumed.physical_delivery_id().map_err(|error| error.to_string())?;
+    let offset = consumed.offset().ok_or_else(|| "missing physical delivery offset".to_owned())?;
+    ConsumerPoisonIdentity::new(
+        delivery_id,
+        FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
+        consumed.stream(),
+        consumed.topic(),
+        consumed.partition(),
+        offset,
+        consumed.raw_payload().to_vec(),
+    ).map_err(|error| error.stable_code().to_owned())
 }
 
 fn poison_receipt_identity(
@@ -517,15 +558,11 @@ async fn establish_poison_result(
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     identity: &ConsumerPoisonIdentity,
     poison: &ContractPoison,
-    stable_error_code: &'static str,
+    stable_error_code: &str,
     observed_attempts: u32,
 ) -> std::result::Result<(), ConsumerLoopExit> {
-    let continuing_receipt =
-        match lookup_poison_receipt(poison_receipts, identity, config, stop_rx).await {
-            Ok(value) => value,
-            Err(exit) => return Err(exit),
-        };
-    if !config.dlq_enabled && !continuing_receipt {
+    let continuing_receipt = lookup_poison_receipt(poison_receipts, identity, config, stop_rx).await?;
+    if !config.dlq_enabled && continuing_receipt.is_none() {
         tracing::error!(
             error_code = stable_error_code,
             "Forum Search poison cannot choose a new terminal result while DLQ is disabled; broker offset remains uncommitted"
@@ -632,11 +669,11 @@ async fn lookup_poison_receipt(
     identity: &ConsumerPoisonIdentity,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-) -> std::result::Result<bool, ConsumerLoopExit> {
+) -> std::result::Result<Option<ConsumerPoisonReceipt>, ConsumerLoopExit> {
     let mut attempt = 1;
     loop {
         match poison_receipts.find(identity).await {
-            Ok(receipt) => return Ok(receipt.is_some()),
+            Ok(receipt) => return Ok(receipt),
             Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
                 let delay_ms = config.retry.retry_delay_ms(attempt);
                 tracing::warn!(
