@@ -182,23 +182,13 @@ async fn s3_compatible_backend_conforms_when_environment_is_configured() {
         eprintln!("skipping S3 conformance: RUSTOK_TEST_S3_ENDPOINT is not set");
         return;
     };
-    let bucket =
-        std::env::var("RUSTOK_TEST_S3_BUCKET").unwrap_or_else(|_| "rustok-media-test".to_string());
+    let bucket = std::env::var("RUSTOK_TEST_S3_BUCKET")
+        .expect("explicit test bucket is required when the S3 endpoint is configured");
     let runtime = s3_runtime(endpoint, bucket).await;
     exercise_runtime(&runtime).await;
-    let path = Path::from("conformance/signed-put.bin");
-    let upload_url = runtime
-        .signed_upload_url(&path, std::time::Duration::from_secs(60))
-        .await
-        .expect("signed PUT should succeed")
-        .expect("S3 runtime should provide a signer");
-    let download_url = runtime
-        .signed_download_url(&path, std::time::Duration::from_secs(60))
-        .await
-        .expect("signed GET should succeed")
-        .expect("S3 runtime should provide a signer");
-    assert!(upload_url.contains("X-Amz-Signature="));
-    assert!(download_url.contains("X-Amz-Signature="));
+    exercise_signed_roundtrip(&runtime).await
+        .expect("signed PUT and GET must transfer the expected bytes");
+
 }
 
 #[cfg(feature = "s3")]
@@ -219,6 +209,53 @@ async fn s3_translation_expiry_fence_conforms() -> FenceResult {
 }
 
 #[cfg(feature = "s3")]
+async fn exercise_signed_roundtrip(runtime: &StorageRuntime) -> FenceResult {
+    let path = ObjectKey::chronological(
+        "storage-conformance", ObjectZone::Staging, ObjectScope::Platform,
+        Utc::now(), Uuid::new_v4(), "bin",
+    )?.into_path();
+    let payload = Bytes::from_static(b"presigned roundtrip payload");
+    let result: FenceResult = async {
+        let ttl = std::time::Duration::from_secs(60);
+        let upload_url = runtime.signed_upload_url(&path, ttl).await?
+            .ok_or_else(|| io::Error::other("missing S3 PUT signer"))?;
+        let download_url = runtime.signed_download_url(&path, ttl).await?
+            .ok_or_else(|| io::Error::other("missing S3 GET signer"))?;
+        // Never print bearer URLs in test errors or follow unexpected redirects.
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(30))
+            .build()
+            .map_err(|_| io::Error::other("could not construct signed URL client"))?;
+        let uploaded = client.put(upload_url).body(payload.clone()).send().await
+            .map_err(|_| io::Error::other("signed PUT request failed"))?;
+        if !uploaded.status().is_success() {
+            return Err(io::Error::other("signed PUT returned a non-success status").into());
+        }
+        let stored = runtime.objects.get(&path).await?.bytes().await?;
+        if stored != payload {
+            return Err(io::Error::other("signed PUT stored unexpected bytes").into());
+        }
+        let downloaded = client.get(download_url).send().await
+            .map_err(|_| io::Error::other("signed GET request failed"))?;
+        if !downloaded.status().is_success() {
+            return Err(io::Error::other("signed GET returned a non-success status").into());
+        }
+        let body = downloaded.bytes().await
+            .map_err(|_| io::Error::other("signed GET body failed"))?;
+        if body != payload {
+            return Err(io::Error::other("signed GET returned unexpected bytes").into());
+        }
+        Ok(())
+    }.await;
+    let cleanup: FenceResult = match runtime.objects.delete(&path).await {
+        Ok(()) | Err(object_store::Error::NotFound { .. }) => Ok(()),
+        Err(error) => Err(error.into()),
+    };
+    result.and(cleanup)
+}
+
+#[cfg(feature = "s3")]
 async fn s3_runtime(endpoint: String, bucket: String) -> StorageRuntime {
     let allow_http = endpoint.starts_with("http://");
     StorageRuntime::from_config(&rustok_storage::StorageConfig {
@@ -232,11 +269,11 @@ async fn s3_runtime(endpoint: String, bucket: String) -> StorageRuntime {
             endpoint_url: Some(endpoint),
             access_key_id: Some(
                 std::env::var("RUSTOK_TEST_S3_ACCESS_KEY")
-                    .unwrap_or_else(|_| "rustok-test".to_string()),
+                    .expect("explicit S3 test access key is required"),
             ),
             secret_access_key: Some(
                 std::env::var("RUSTOK_TEST_S3_SECRET_KEY")
-                    .unwrap_or_else(|_| "rustok-test-secret".to_string()),
+                    .expect("explicit S3 test secret key is required"),
             ),
             session_token: None,
             public_base_url: None,

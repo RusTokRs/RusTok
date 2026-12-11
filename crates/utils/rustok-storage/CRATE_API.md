@@ -49,12 +49,13 @@ Readback is an observation, not an authenticated provider fence certificate.
 
 - `KeyError`:
   - `InvalidNamespaceIdentity`: Tenant, owner, or instance UUID is nil.
-  - `InvalidSegment { name, value }`: Segment exceeds 64 characters, is empty, or contains non-lowercase alphanumeric / non-hyphen characters.
+  - `InvalidSegment { name, value }`: Segment exceeds 64 characters, is empty, or contains non-lowercase alphanumeric / non-hyphen characters, uses a Windows device alias, or represents a year outside 0001–9999.
   - `InvalidExtension(String)`: Extension exceeds 16 characters, is empty, or contains non-lowercase alphanumeric characters.
   - `InvalidSha256Digest`: Hex string is not exactly 64 lowercase hexadecimal characters.
 - **Path Sanitization & Injection Prevention:** Validated segments reject uppercase characters, slashes, backslashes, control characters, and path traversal sequences (`..`).
 - **Local Attribute Degradation:** Local filesystem backends reject arbitrary metadata attributes; `put_options()` returns default options for `StorageKind::Local` while preserving `ContentType` on S3.
 - **Public delivery:** Local, in-memory and S3 runtimes are private by default (no direct public URL). Blank base disables URL generation. Nonblank bases require HTTP(S) or a single-root relative path without credentials, query, fragment or unsafe path segments. Invalid configuration fails before Local directory creation or S3 construction. Public URL generation requires the canonical `namespace/objects/...` zone and URL-safe segments; staging is never advertised. It does not authorize reads or configure a public origin. The owner must authorize each object and the origin must not expose private keys. Explicit S3 keys must be paired and a configured session token requires that pair.
+- **Signing admission:** GET/PUT require a non-empty object key and a lifetime from one second through seven days. The native provider can impose a shorter validity (e.g. temporary credential expiry). Authorization and lifetime selection remain owner responsibilities.
 - **Credential Redaction:** `S3StorageConfig` implements custom `Debug` formatting that redacts access keys, secret keys, and session tokens, reporting only whether they are configured.
 
 ---

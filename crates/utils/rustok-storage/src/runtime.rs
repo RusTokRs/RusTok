@@ -153,6 +153,7 @@ impl StorageRuntime {
         path: &object_store::path::Path,
         expires_in: std::time::Duration,
     ) -> object_store::Result<Option<String>> {
+        validate_signing_request(path, expires_in)?;
         let Some(signer) = &self.signer else {
             return Ok(None);
         };
@@ -167,6 +168,7 @@ impl StorageRuntime {
         path: &object_store::path::Path,
         expires_in: std::time::Duration,
     ) -> object_store::Result<Option<String>> {
+        validate_signing_request(path, expires_in)?;
         let Some(signer) = &self.signer else {
             return Ok(None);
         };
@@ -175,6 +177,22 @@ impl StorageRuntime {
             .await
             .map(|url| Some(url.to_string()))
     }
+}
+
+fn validate_signing_request(
+    path: &object_store::path::Path,
+    expires_in: std::time::Duration,
+) -> object_store::Result<()> {
+    if path.as_ref().is_empty() {
+        return Err(config_error("signed URL requires a non-empty object key"));
+    }
+    // S3 SigV4 uses integer seconds and has a seven-day upper bound.
+    if expires_in < std::time::Duration::from_secs(1)
+        || expires_in > std::time::Duration::from_secs(7 * 24 * 60 * 60)
+    {
+        return Err(config_error("signed URL validity must be between one second and seven days"));
+    }
+    Ok(())
 }
 
 fn non_empty(value: Option<&str>) -> Option<&str> {

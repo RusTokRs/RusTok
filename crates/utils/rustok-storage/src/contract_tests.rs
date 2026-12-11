@@ -370,3 +370,51 @@ async fn default_local_storage_writes_without_implicit_public_delivery() {
     assert_eq!(runtime.objects.get(key.as_path()).await.unwrap().bytes().await.unwrap(), payload);
     assert!(runtime.public_url(key.as_path()).is_none());
 }
+
+
+#[test]
+fn portable_keys_reject_device_aliases_and_non_four_digit_years() {
+    let tenant_id = Uuid::new_v4();
+    let now = Utc::now();
+    let id = Uuid::new_v4();
+    let digest = "a".repeat(64);
+    for reserved in ["con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"] {
+        assert!(matches!(
+            DigestObjectKey::sha256(reserved, ObjectScope::Platform, &digest),
+            Err(KeyError::InvalidSegment { name: "namespace", .. })
+        ));
+        assert!(matches!(
+            ObjectKey::chronological("media", ObjectZone::Objects,
+                ObjectScope::TenantModule { tenant_id, module: reserved.to_string() },
+                now, id, "bin"),
+            Err(KeyError::InvalidSegment { name: "module", .. })
+        ));
+    }
+    for year in [-1, 0, 10000] {
+        let date = Utc.with_ymd_and_hms(year, 1, 1, 0, 0, 0).unwrap();
+        assert!(matches!(
+            ObjectKey::chronological("media", ObjectZone::Objects,
+                ObjectScope::Tenant(tenant_id), date, id, "bin"),
+            Err(KeyError::InvalidSegment { name: "year", .. })
+        ));
+    }
+    assert!(DigestObjectKey::sha256("company", ObjectScope::Platform, &digest).is_ok());
+}
+
+#[tokio::test]
+async fn signed_url_admission_rejects_empty_keys_and_invalid_lifetimes() {
+    use std::time::Duration;
+    let runtime = StorageRuntime::in_memory();
+    let path = Path::from("documents/objects/platform/example.pdf");
+    for ttl in [Duration::ZERO, Duration::from_millis(999), Duration::from_secs(604_801)] {
+        assert!(runtime.signed_download_url(&path, ttl).await.is_err());
+        assert!(runtime.signed_upload_url(&path, ttl).await.is_err());
+    }
+    let empty = Path::from("");
+    assert!(runtime.signed_download_url(&empty, Duration::from_secs(60)).await.is_err());
+    assert!(runtime.signed_upload_url(&empty, Duration::from_secs(60)).await.is_err());
+    for ttl in [Duration::from_secs(1), Duration::from_secs(604_800)] {
+        assert!(runtime.signed_download_url(&path, ttl).await.unwrap().is_none());
+        assert!(runtime.signed_upload_url(&path, ttl).await.unwrap().is_none());
+    }
+}

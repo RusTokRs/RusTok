@@ -19,7 +19,7 @@ This crate has no UI or cross-module business port.
 ## Runtime contract
 
 - `StorageRuntime.objects`: `Arc<dyn object_store::ObjectStore>` used directly.
-- `StorageRuntime.signer`: optional native GET/PUT presigner.
+- `StorageRuntime.signer`: optional native GET/PUT presigner; non-empty keys and validity from one second through seven days are required. The provider may impose shorter validity.
 - `StorageRuntime.kind`: diagnostics only; never persisted as domain state.
 - `StorageConfig`: Local by default; S3 support is a Cargo feature. No runtime implicitly advertises direct public URLs. Explicitly configured delivery bases format owner-approved object-zone paths only; staging and private origin access remain separate concerns.
 - Local base directories are caller placement. The portable installer target
@@ -41,7 +41,7 @@ namespace/objects/{tenants/{id}|platform}/sha256/{aa}/{bb}/{digest}
 ```
 
 Identity and time are supplied by the owner. Namespaces/extensions are
-controlled lowercase ASCII. No mutable filename, title, locale, backend name,
+controlled lowercase ASCII; Windows reserved device names and dates outside the four-digit Gregorian year range are rejected. No mutable filename, title, locale, backend name,
 or layout version enters a key. Database indexes, not storage folders, serve
 domain queries.
 
