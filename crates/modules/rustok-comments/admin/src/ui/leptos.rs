@@ -137,7 +137,12 @@ pub fn CommentsAdmin() -> impl IntoView {
             { return; }
             match result {
                 Ok(current) if current.scope.matches_actor(owner.0.as_deref()) => {
-                    match transport::moderation_journal::load(current.scope) {
+                    let saved = transport::moderation_journal::load(current.scope).await;
+                    if epoch.try_get_untracked() != Some(attempt)
+                        || principal.try_get_untracked().as_ref() != Some(&owner)
+                        || token.try_get_untracked() != Some(credential.clone())
+                    { return; }
+                    match saved {
                         Ok(saved) => {
                             pending.set(saved);
                             session.set(Some((owner, credential, current)));
@@ -240,26 +245,33 @@ pub fn CommentsAdmin() -> impl IntoView {
             }
             _ => return,
         };
-        if transport::moderation_journal::retain(&request, retry).is_err() {
-            journal_failed.set(true);
-            return;
-        }
         let attempt = epoch.get_untracked();
         set_mutation_error.set(None);
-        pending.set(Some(request.clone()));
         set_busy_key.set(Some(request.command.busy_key()));
         spawn_local(async move {
+            let is_current = || {
+                epoch.try_get_untracked() == Some(attempt)
+                    && principal.try_get_untracked().as_ref() == Some(&owner)
+                    && token.try_get_untracked() == Some(credential.clone())
+                    && busy_key.try_get_untracked().flatten().as_ref() == Some(&request.command.busy_key())
+            };
+            let admission = transport::moderation_journal::retain(&request, retry).await;
+            if !is_current() { return; }
+            if admission.is_err() {
+                journal_failed.set(true);
+                set_busy_key.set(None);
+                return;
+            }
+            pending.set(Some(request.clone()));
             let result = match &request.command {
                 ModerationCommand::Comment(_) => transport::set_comment_status(request.clone()).await,
                 ModerationCommand::Thread(_) => transport::set_thread_status(request.clone()).await,
             };
-            if epoch.try_get_untracked() != Some(attempt)
-                || principal.try_get_untracked().as_ref() != Some(&owner)
-                || token.try_get_untracked() != Some(credential)
-                || pending.try_get_untracked().flatten().as_ref() != Some(&request)
-            { return; }
+            if !is_current() || pending.try_get_untracked().flatten().as_ref() != Some(&request) { return; }
             if let Ok(outcome) = result {
-                if transport::moderation_journal::clear(&request).is_err() {
+                let cleanup = transport::moderation_journal::clear(&request).await;
+                if !is_current() || pending.try_get_untracked().flatten().as_ref() != Some(&request) { return; }
+                if cleanup.is_err() {
                     journal_failed.set(true);
                 } else {
                     pending.set(None);

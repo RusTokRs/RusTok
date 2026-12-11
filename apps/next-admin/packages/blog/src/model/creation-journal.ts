@@ -192,30 +192,183 @@ const moderationRecordSchema = z.strictObject({
   input: moderationInputSchema
 });
 
-/** One unresolved moderation command per actor, tenant and post in this tab. */
-export class ModerationJournal extends RetainedPostJournal<ModerationInput> {
-  acknowledgeIfCurrent(current: ModerationJournal | null): boolean {
+/** Durable storage must serialize comparison and mutation in one transaction. */
+export interface ModerationStorage {
+  read(key: string): Promise<string | null>;
+  compareExchange(key: string, expected: string | null, replacement: string | null): Promise<boolean>;
+}
+
+const moderationDatabase = 'rustok-retained-commands';
+const moderationStore = 'commands';
+
+function openModerationDatabase(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(moderationDatabase, 1);
+    let blocked = false;
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(moderationStore)) db.createObjectStore(moderationStore);
+    };
+    request.onblocked = () => {
+      blocked = true;
+      reject(new PostJournalError('Moderation database upgrade blocked'));
+    };
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+      const db = request.result;
+      if (blocked) { db.close(); return; }
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
+  });
+}
+
+async function moderationTransaction(
+  key: string,
+  operation: { expected: string | null; replacement: string | null } | null
+): Promise<string | null | boolean> {
+  const db = await openModerationDatabase();
+  try {
+    return await new Promise<string | null | boolean>((resolve, reject) => {
+      const tx = operation
+        ? db.transaction(moderationStore, 'readwrite', { durability: 'strict' })
+        : db.transaction(moderationStore, 'readonly');
+      const store = tx.objectStore(moderationStore);
+      let result: string | null | boolean = null;
+      tx.oncomplete = () => resolve(result);
+      tx.onabort = () => reject(tx.error ?? new PostJournalError('Moderation transaction aborted'));
+      tx.onerror = () => reject(tx.error ?? new PostJournalError('Moderation transaction failed'));
+      const request = store.get(key);
+      request.onsuccess = () => {
+        try {
+          const current: unknown = request.result === undefined ? null : request.result;
+          if (current !== null && typeof current !== 'string') {
+            tx.abort();
+            return;
+          }
+          if (!operation) {
+            result = current;
+            return;
+          }
+          result = current === operation.expected;
+          if (!result) return;
+          if (operation.replacement === null) store.delete(key);
+          else store.put(operation.replacement, key);
+        } catch (error) {
+          try { tx.abort(); } finally { reject(error); }
+        }
+      };
+    });
+  } finally {
+    db.close();
+  }
+}
+
+export const indexedDbModerationStorage: ModerationStorage = {
+  async read(key) {
+    const value = await moderationTransaction(key, null);
+    if (value === null || typeof value === 'string') return value;
+    throw new PostJournalError('Invalid moderation journal read result');
+  },
+  async compareExchange(key, expected, replacement) {
+    const value = await moderationTransaction(key, { expected, replacement });
+    if (typeof value === 'boolean') return value;
+    throw new PostJournalError('Invalid moderation journal transaction result');
+  }
+};
+
+/** One unresolved moderation command per actor, tenant and post across tabs. */
+export class ModerationJournal {
+  private readonly storage: ModerationStorage;
+  private readonly key: string;
+  private readonly scope: Scope;
+  private readonly postId: string;
+  private raw: string | null = null;
+  private pending: ModerationInput | undefined;
+
+  private constructor(storage: ModerationStorage, key: string, scope: Scope, postId: string) {
+    this.storage = storage;
+    this.key = key;
+    this.scope = scope;
+    this.postId = postId;
+  }
+
+  static async open(
+    storage: ModerationStorage,
+    legacyStorage: JournalStorage,
+    actorId: string,
+    tenantId: string | null | undefined,
+    postId: string
+  ): Promise<ModerationJournal> {
+    const scope = ownerScope(actorId, tenantId);
+    const post = id.parse(postId.toLowerCase());
+    const key = `rustok:blog:moderation:next:${scope.tenant_id}:${scope.actor_id}:${post}`;
+    const journal = new ModerationJournal(storage, key, scope, post);
+    const legacy = legacyStorage.getItem(key);
+    let raw = await storage.read(key);
+    if (raw !== null) journal.decode(raw);
+    if (legacy !== null) {
+      journal.decode(legacy);
+      if (raw === null) {
+        if (!await storage.compareExchange(key, null, legacy) && await storage.read(key) !== legacy) {
+          throw new PostJournalError('Moderation journal predecessor changed');
+        }
+        raw = legacy;
+      }
+      const source = legacyStorage.getItem(key);
+      if (raw !== legacy || (source !== null && source !== legacy)) {
+        throw new PostJournalError('Conflicting retained moderation commands');
+      }
+      // A parallel hydration attempt can already have removed this exact source.
+      if (source !== null) legacyStorage.removeItem(key);
+      if (legacyStorage.getItem(key) !== null) throw new PostJournalError('Moderation migration cleanup failed');
+      raw = await storage.read(key);
+    }
+    journal.raw = raw;
+    journal.pending = raw === null ? undefined : journal.decode(raw);
+    return journal;
+  }
+
+  get request(): ModerationInput | undefined {
+    return this.pending && structuredClone(this.pending);
+  }
+
+  async prepare(input: Omit<ModerationInput, 'commandId'>, allocate: () => string): Promise<ModerationInput> {
+    if (this.pending) {
+      // Recheck the durable predecessor, including an acknowledgement by another tab.
+      if (await this.storage.read(this.key) !== this.raw) throw new PostJournalError('Moderation journal predecessor changed');
+      return structuredClone(this.pending);
+    }
+    const pending = moderationInputSchema.parse({ ...structuredClone(input), commandId: allocate() });
+    const raw = JSON.stringify({ scope: this.scope, post_id: this.postId, input: pending });
+    if (!await this.storage.compareExchange(this.key, null, raw)) {
+      throw new PostJournalError('Moderation journal predecessor changed');
+    }
+    this.raw = raw;
+    this.pending = pending;
+    return structuredClone(pending);
+  }
+
+  async clear(): Promise<void> {
+    if (this.raw === null || !await this.storage.compareExchange(this.key, this.raw, null)) {
+      throw new PostJournalError('Moderation journal predecessor changed');
+    }
+    this.raw = null;
+    this.pending = undefined;
+  }
+
+  async acknowledgeIfCurrent(current: ModerationJournal | null): Promise<boolean> {
     if (current !== this) return false;
-    this.clear();
+    await this.clear();
     return true;
   }
 
-  constructor(storage: JournalStorage, actorId: string, tenantId: string | null | undefined, postId: string) {
-    const scope = ownerScope(actorId, tenantId);
-    const post_id = id.parse(postId.toLowerCase());
-    super(
-      storage,
-      `rustok:blog:moderation:next:${scope.tenant_id}:${scope.actor_id}:${post_id}`,
-      moderationInputSchema,
-      (raw) => {
-        const record = moderationRecordSchema.parse(JSON.parse(raw));
-        if (!sameScope(record.scope, scope) || record.post_id !== post_id) {
-          throw new PostJournalError('Moderation journal scope changed');
-        }
-        return record.input;
-      },
-      (input) => JSON.stringify({ scope, post_id, input })
-    );
+  private decode(raw: string): ModerationInput {
+    const record = moderationRecordSchema.parse(JSON.parse(raw));
+    if (!sameScope(record.scope, this.scope) || record.post_id !== this.postId) {
+      throw new PostJournalError('Moderation journal scope changed');
+    }
+    return record.input;
   }
 }
 

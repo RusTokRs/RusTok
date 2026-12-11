@@ -1,7 +1,6 @@
 use crate::core::{ModerationScope, RetainedModeration};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum JournalError { Unavailable, Invalid, Changed }
+use rustok_ui_leptos::retained_journal::{self as persistent, JournalError};
 
 fn key(scope: ModerationScope) -> String {
     format!("rustok:comments:moderation:leptos:v1:{}:{}", scope.tenant_id, scope.actor_id)
@@ -13,55 +12,19 @@ fn decode(scope: ModerationScope, raw: &str) -> Result<RetainedModeration, Journ
     Ok(request)
 }
 
-pub(crate) fn load(scope: ModerationScope) -> Result<Option<RetainedModeration>, JournalError> {
-    read(&key(scope))?.map(|raw| decode(scope, &raw)).transpose()
+pub(crate) async fn load(scope: ModerationScope) -> Result<Option<RetainedModeration>, JournalError> {
+    persistent::load(&key(scope), |raw| decode(scope, raw)).await
 }
 
-pub(crate) fn retain(request: &RetainedModeration, retry: bool) -> Result<(), JournalError> {
+pub(crate) async fn retain(request: &RetainedModeration, retry: bool) -> Result<(), JournalError> {
     let scope = request.scope;
     if !request.valid_for(scope) { return Err(JournalError::Invalid); }
-    match (retry, load(scope)?) {
-        (true, Some(saved)) if &saved == request => Ok(()),
-        (false, None) => {
-            let raw = serde_json::to_string(request).map_err(|_| JournalError::Invalid)?;
-            write(&key(scope), Some(&raw))?;
-            if load(scope)?.as_ref() == Some(request) { Ok(()) } else { Err(JournalError::Changed) }
-        }
-        _ => Err(JournalError::Changed),
-    }
+    let raw = serde_json::to_string(request).map_err(|_| JournalError::Invalid)?;
+    persistent::retain(&key(scope), request, &raw, retry, |raw| decode(scope, raw)).await
 }
 
-pub(crate) fn clear(request: &RetainedModeration) -> Result<(), JournalError> {
-    if load(request.scope)?.as_ref() != Some(request) { return Err(JournalError::Changed); }
-    let key = key(request.scope);
-    write(&key, None)?;
-    if read(&key)?.is_some() { return Err(JournalError::Changed); }
-    Ok(())
-}
-
-fn read(_key: &str) -> Result<Option<String>, JournalError> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        leptos_use::storage::StorageType::Session.into_storage()
-            .map_err(|_| JournalError::Unavailable)?.ok_or(JournalError::Unavailable)?
-            .get_item(_key).map_err(|_| JournalError::Unavailable)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    Err(JournalError::Unavailable)
-}
-
-fn write(_key: &str, _value: Option<&str>) -> Result<(), JournalError> {
-    #[cfg(target_arch = "wasm32")]
-    {
-        let storage = leptos_use::storage::StorageType::Session.into_storage()
-            .map_err(|_| JournalError::Unavailable)?.ok_or(JournalError::Unavailable)?;
-        match _value {
-            Some(value) => storage.set_item(_key, value),
-            None => storage.remove_item(_key),
-        }.map_err(|_| JournalError::Unavailable)
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    Err(JournalError::Unavailable)
+pub(crate) async fn clear(request: &RetainedModeration) -> Result<(), JournalError> {
+    persistent::clear(&key(request.scope), request, |raw| decode(request.scope, raw)).await
 }
 
 #[cfg(test)]

@@ -535,6 +535,17 @@ policy is substituted.
   (`bulk_publish_posts`, `bulk_unpublish_posts`, `bulk_archive_posts`, `bulk_restore_posts`, `bulk_delete_posts` in
   the GraphQL rate-limit table), so one request is at most 100 transactions and 100 events.
 
+## Moderation browser recovery
+
+Both Blog admin clients persist the exact scoped moderation command in IndexedDB
+before dispatch and recover it after closing and reopening a tab. Per-post,
+tenant and actor slots use atomic compare/exchange; an old acknowledgement
+cannot delete a different successor. Previous session records are imported
+without changing command identity. Storage failure or conflicting records
+blocks moderation rather than sending an unretained command. Browser storage
+eviction or clearing site data can still lose recovery data; server receipts
+remain authoritative. Creation/edit journals are unchanged.
+
 ## Known Limitations / Pending Implementation
 
 Both admin clients retain moderation commands across ambiguous responses and tab

@@ -46,7 +46,7 @@
 - `SetCommentStatusCommand`: Validated non-nil comment UUID, positive expected revision, status, and locale. `RetainedModeration` additionally binds a non-nil command UUID, tenant/actor scope and fallback locale.
 
 ### Domain Invariants
-- Moderation operations bind authenticated tenant/actor to the exact retained command and preserve audit integrity. Session storage is per tenant/actor; retries retain the original command ID, expected revision, status and locale. Only owner success or confirmed `comments.moderation_rejected` / `comments.moderation_stale_revision` clears the journal. Attempt-local errors remain unresolved. Stale detail keys and late replies cannot dispatch or clear a newer attempt.
+- Moderation operations bind authenticated tenant/actor to the exact retained command and preserve audit integrity. IndexedDB storage is per tenant/actor and browser origin; exact predecessor admission and deletion are atomic, retries retain the original command ID, expected revision, status and locale. Only owner success or confirmed `comments.moderation_rejected` / `comments.moderation_stale_revision` clears the journal. Attempt-local errors remain unresolved. Stale detail keys and late replies cannot dispatch or clear a newer attempt.
 - Zero business logic inside UI view layer; pure state mapping in `core`.
 - Comment content sanitized and rendered via typed rich text projections (`RichTextView`).
 - Native-only comments admin transport exception documented and strictly preserved.

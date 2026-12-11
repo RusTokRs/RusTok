@@ -25,6 +25,7 @@ pub mod input;
 pub mod label;
 pub mod language_toggle;
 pub mod progress;
+pub mod retained_journal;
 pub mod richtext;
 pub mod select;
 pub mod separator;

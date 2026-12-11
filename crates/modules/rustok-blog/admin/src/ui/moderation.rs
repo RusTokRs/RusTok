@@ -48,16 +48,23 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
         moderation_rejected.set(None);
         set_page.set(1);
         let Some(post_id) = selected else { return; };
-        let token = token.get_untracked();
+        let credential = token.get();
         spawn_local(async move {
-            let result = transport::fetch_creation_scope(token, owner.tenant.clone()).await;
+            let result = transport::fetch_creation_scope(credential.clone(), owner.tenant.clone()).await;
             if journal_epoch.try_get_untracked() != Some(epoch)
                 || principal.try_get_untracked().as_ref() != Some(&owner)
+                || token.try_get_untracked() != Some(credential.clone())
                 || core::moderation_post_id(selected_post_query.try_get_untracked().flatten()).as_deref() != Some(post_id.as_str())
             { return; }
             match result {
                 Ok(scope) if scope.matches_actor(owner.actor_id.as_deref()) => {
-                    match transport::creation_journal::load_moderation(scope, &post_id) {
+                    let saved = transport::creation_journal::load_moderation(scope, &post_id).await;
+                    if journal_epoch.try_get_untracked() != Some(epoch)
+                        || principal.try_get_untracked().as_ref() != Some(&owner)
+                        || token.try_get_untracked() != Some(credential)
+                        || core::moderation_post_id(selected_post_query.try_get_untracked().flatten()).as_deref() != Some(post_id.as_str())
+                    { return; }
+                    match saved {
                         Ok(saved) => {
                             pending_request.set(saved);
                             journal_scope.set(Some((owner, post_id, scope)));
@@ -126,27 +133,33 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
             },
             _ => return,
         };
-        if transport::creation_journal::retain_moderation(scope, &request, retry).is_err() {
-            journal_failed.set(true);
-            return;
-        }
-        let token = token.get_untracked();
+        let credential = token.get_untracked();
         let tenant = tenant.get_untracked();
         let epoch = journal_epoch.get_untracked();
         moderation_rejected.set(None);
-        pending_request.set(Some(request.clone()));
+        // Fence synchronous clicks before the asynchronous IndexedDB admission.
         busy_request.set(Some(request.clone()));
         spawn_local(async move {
-            let result = transport::moderate_comment(token, tenant, scope, request.comment_id().to_string(), request.command_id(), request.expected_revision().to_string(), request.status(), request.locale()).await;
+            let is_current = || {
+                request.is_current_attempt(epoch, journal_epoch.try_get_untracked(), busy_request.try_get_untracked().flatten().as_ref())
+                    && principal.try_get_untracked().as_ref() == Some(&owner)
+                    && token.try_get_untracked() == Some(credential.clone())
+                    && request.targets_post(core::moderation_post_id(selected_post_query.try_get_untracked().flatten()).as_deref())
+            };
+            let admission = transport::creation_journal::retain_moderation(scope, &request, retry).await;
+            if !is_current() { return; }
+            if admission.is_err() {
+                journal_failed.set(true);
+                busy_request.set(None);
+                return;
+            }
+            pending_request.set(Some(request.clone()));
+            let result = transport::moderate_comment(credential.clone(), tenant, scope, request.comment_id().to_string(), request.command_id(), request.expected_revision().to_string(), request.status(), request.locale()).await;
             let acknowledged = result.is_ok();
             let rejected = result.ok().filter(|outcome| *outcome != BlogModerationOutcome::Applied);
-            // Check the live attempt before touching shared session storage.
-            // A reopened post may have loaded this exact retained command.
-            if !request.is_current_attempt(epoch, journal_epoch.try_get_untracked(), busy_request.try_get_untracked().flatten().as_ref())
-                || principal.try_get_untracked().as_ref() != Some(&owner)
-                || !request.targets_post(core::moderation_post_id(selected_post_query.try_get_untracked().flatten()).as_deref())
-            { return; }
-            let cleanup_failed = acknowledged && transport::creation_journal::clear_moderation(scope, &request).is_err();
+            if !is_current() { return; }
+            let cleanup_failed = acknowledged && transport::creation_journal::clear_moderation(scope, &request).await.is_err();
+            if !is_current() { return; }
             if cleanup_failed { journal_failed.set(true); }
             else if acknowledged {
                 pending_request.set(None);

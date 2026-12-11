@@ -19,7 +19,7 @@ import {
   type ModerationInput
 } from '../api/moderation';
 import type { GqlOpts } from '../api/posts';
-import { ModerationJournal } from '../model/creation-journal';
+import { indexedDbModerationStorage, ModerationJournal } from '../model/creation-journal';
 
 const PER_PAGE = 20;
 const STATUSES = [
@@ -63,18 +63,24 @@ export function BlogModerationPanel({
     setPendingId(null);
     setPending(undefined);
     setJournalReady(false);
-    try {
-      const journal = new ModerationJournal(window.sessionStorage, actorId, tenantId, postId);
-      journalRef.current = journal;
-      setPending(journal.request);
-      setJournalFailed(false);
-      setJournalReady(true);
-    } catch {
-      journalRef.current = null;
-      setJournalFailed(true);
-      setJournalReady(false);
-    }
+    let active = true;
+    journalRef.current = null;
+    setJournalFailed(false);
+    // The old tab journal is only a migration source, not a fallback.
+    void (async () => {
+      try {
+        const journal = await ModerationJournal.open(indexedDbModerationStorage, window.sessionStorage, actorId, tenantId, postId);
+        if (!active) return;
+        journalRef.current = journal;
+        setPending(journal.request);
+        setJournalReady(true);
+      } catch {
+        if (!active) return;
+        setJournalFailed(true);
+      }
+    })();
     return () => {
+      active = false;
       journalRef.current = null;
       queueRef.current = null;
     };
@@ -121,19 +127,21 @@ export function BlogModerationPanel({
     // A different decision must never replace an unresolved command.
     if ((retained && input) || (!retained && !input)) return;
     if (input && (loading || loadError || !data || queueRef.current !== data || !data.items.some((comment) => comment.id === input.id && comment.revision === input.expectedRevision))) return;
-    let request: ModerationInput;
+    const candidate = retained ?? input;
+    if (!candidate) return;
+    // Fence clicks synchronously before IndexedDB yields to another task.
+    pendingIdRef.current = candidate.id;
+    setPendingId(candidate.id);
     try {
-      const candidate = retained ?? input;
-      if (!candidate) return;
-      request = journal.prepare(candidate, () => crypto.randomUUID());
-    } catch {
-      setJournalFailed(true);
-      return;
-    }
-    pendingIdRef.current = request.id;
-    setPendingId(request.id);
-    setPending(request);
-    try {
+      let request: ModerationInput;
+      try {
+        request = await journal.prepare(candidate, () => crypto.randomUUID());
+      } catch {
+        if (journalRef.current === journal) setJournalFailed(true);
+        return;
+      }
+      if (journalRef.current !== journal) return;
+      setPending(request);
       const outcome = await moderateBlogComment(request, {
         expectedSessionId,
         tenantSlug,
@@ -143,7 +151,7 @@ export function BlogModerationPanel({
       // A retired screen must not clear the journal of a reopened screen,
       // even when both instances retained the same logical command.
       try {
-        if (!journal.acknowledgeIfCurrent(journalRef.current)) return;
+        if (!await journal.acknowledgeIfCurrent(journalRef.current) || journalRef.current !== journal) return;
       } catch {
         if (journalRef.current === journal) setJournalFailed(true);
         return;

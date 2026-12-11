@@ -50,7 +50,7 @@ Creation initializes it to 1; only a real thread status transition advances it.
 Counter/position maintenance does not invalidate a reviewed status decision.
 Both current owner selectors compare the expected status revision under the
 tenant-qualified writer fence, before even a no-op. The native admin echoes the
-reviewed thread revision. The owner port now supports exact durable replay bound to the authenticated actor and reviewed thread ID; the status transition and receipt completion commit together. Remote user commands use signed delegation. Native admin dispatch and retained retry now use the selected port and the same per-principal journal as comment moderation. Stop old status writers before the forward migration.
+reviewed thread revision. The owner port now supports exact durable replay bound to the authenticated actor and reviewed thread ID; the status transition and receipt completion commit together. Remote user commands use signed delegation. Native admin dispatch and retained retry now use the selected port and the same per-principal IndexedDB journal as comment moderation. Blog and Comments moderation use atomic browser compare/exchange, preserving exact prior command identities and rejecting different predecessors; browser storage is a recovery aid, not the authority for mutation or receipt identity. Stop old status writers before the forward migration.
 
 Existing CommentCreated, CommentUpdated, CommentStatusChanged and CommentDeleted
 events are invalidation signals for Blog's derived public count, not visibility

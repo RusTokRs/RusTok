@@ -2280,13 +2280,22 @@ cargo check -p rustok-blog
 
 ### Moderation command recovery (2026-12-11)
 
-Next admin retains the complete actor/tenant/post-scoped moderation request in
-session storage before dispatch and exposes explicit same-command retry even
-when a refreshed queue no longer contains the comment. The API adapter no
+Next and Leptos admin retain the complete actor/tenant/post-scoped moderation
+request in IndexedDB before dispatch and expose explicit same-command retry even
+when a refreshed queue no longer contains the comment or the tab was closed.
+A strict read/write transaction compares the exact predecessor before inserting
+or deleting the slot. Two tabs cannot replace each other's commands; concurrent
+exact retries may reach the owner, whose durable receipt prevents duplicate
+mutation. A valid prior tab record is imported without allocating a new command
+ID; different records or storage failures block actions without discarding either
+command. Scope/credential/screen epochs are rechecked after asynchronous storage
+operations. Browser eviction, clearing site data and another browser profile
+remain outside local recovery guarantees. The API adapter no
 longer allocates command IDs. Positive acknowledgement clears only the exact
 journal predecessor. Regression source covers reload and scope isolation; no
-checks were executed. Leptos now has a corresponding scoped session journal and
-verifies the expected principal on native and explicit-bearer GraphQL dispatch.
+checks were executed. Leptos shares the persistent Rust browser adapter with
+Comments admin and verifies the expected principal on native and explicit-bearer
+GraphQL dispatch.
 Both clients expose explicit same-command retry. Rust regression source covers
 scope, target and serialization. Typed terminal rejection, moderation revision
 preconditions and browser verification remain open. TCP user attribution is

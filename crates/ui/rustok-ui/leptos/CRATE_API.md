@@ -44,3 +44,10 @@
 - **Boundary Rules**:
   - Contains no business logic, domain entities, or direct network transport calls.
   - Reactive signal bindings and route connections are managed by consuming views and modules.
+
+### Retained browser journal
+
+- `retained_journal::{load, retain, clear, JournalError}`: asynchronous, typed
+  browser storage with atomic exact-predecessor admission and acknowledgement.
+  The caller supplies the scoped key, validation/encoding and confirmed owner
+  outcome. Server-side calls fail unavailable. No automatic network retry.

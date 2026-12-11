@@ -86,7 +86,7 @@ tenant-qualified SQL writer fence and require the reviewed positive
 `status_revision` before admitting a transition or no-op. The revision starts
 at 1 and advances only on real open/close transitions; counter refreshes do not
 advance it. This protects against stale decisions on the same thread, including
-ABA. Exact terminal receipt replay bypasses fresh CAS and returns the original summary. The admin retains the exact reviewed thread ID and command before dispatch in the shared per-principal session journal. Stop old status writers before applying the forward migration;
+ABA. Exact terminal receipt replay bypasses fresh CAS and returns the original summary. The admin retains the exact reviewed thread ID and command before dispatch in the shared per-principal IndexedDB journal. Stop old status writers before applying the forward migration;
 downgrade and mixed old/new status writers are unsupported. The four existing lifecycle events are
 invalidation signals only. Blog re-reads the authoritative approved,
 non-deleted count through `CommentsThreadPort` and uses its own per-post

@@ -125,33 +125,37 @@ fn moderation_key(scope: CreationScope, post_id: &str) -> String {
     format!("rustok:blog:moderation:leptos:{}:{}:{}", scope.tenant_id, scope.actor_id, post_id)
 }
 
-pub(crate) fn load_moderation(scope: CreationScope, post_id: &str) -> Result<Option<crate::core::ModerationRequest>, JournalError> {
-    read(&moderation_key(scope, post_id))?
-        .map(|raw| crate::core::decode_moderation(scope, post_id, &raw))
-        .transpose()
-}
+// Post creation/editing still have their own tab journal. Moderation uses the
+// shared persistent browser adapter; domain encoding and scope stay Blog-owned.
+use rustok_ui_leptos::retained_journal as persistent;
 
-pub(crate) fn retain_moderation(scope: CreationScope, request: &crate::core::ModerationRequest, retry: bool) -> Result<(), JournalError> {
-    let post_id = request.post_id().ok_or(JournalError::Invalid)?;
-    let saved = load_moderation(scope, post_id)?;
-    match (retry, saved) {
-        (true, Some(saved)) if saved == *request => Ok(()),
-        (false, None) => {
-            let raw = crate::core::encode_moderation(scope, request)?;
-            write(&moderation_key(scope, post_id), Some(&raw))?;
-            if load_moderation(scope, post_id)?.as_ref() == Some(request) { Ok(()) } else { Err(JournalError::Changed) }
-        }
-        _ => Err(JournalError::Changed),
+fn persistent_error(error: persistent::JournalError) -> JournalError {
+    match error {
+        persistent::JournalError::Unavailable => JournalError::Unavailable,
+        persistent::JournalError::Invalid => JournalError::Invalid,
+        persistent::JournalError::Changed => JournalError::Changed,
     }
 }
 
-pub(crate) fn clear_moderation(scope: CreationScope, request: &crate::core::ModerationRequest) -> Result<(), JournalError> {
+fn decode_persistent(scope: CreationScope, post_id: &str, raw: &str) -> Result<crate::core::ModerationRequest, persistent::JournalError> {
+    crate::core::decode_moderation(scope, post_id, raw).map_err(|error| match error {
+        JournalError::Unavailable => persistent::JournalError::Unavailable,
+        JournalError::Invalid => persistent::JournalError::Invalid,
+        JournalError::Changed => persistent::JournalError::Changed,
+    })
+}
+
+pub(crate) async fn load_moderation(scope: CreationScope, post_id: &str) -> Result<Option<crate::core::ModerationRequest>, JournalError> {
+    persistent::load(&moderation_key(scope, post_id), |raw| decode_persistent(scope, post_id, raw)).await.map_err(persistent_error)
+}
+
+pub(crate) async fn retain_moderation(scope: CreationScope, request: &crate::core::ModerationRequest, retry: bool) -> Result<(), JournalError> {
     let post_id = request.post_id().ok_or(JournalError::Invalid)?;
-    if load_moderation(scope, post_id)?.as_ref() != Some(request) {
-        return Err(JournalError::Changed);
-    }
-    let key = moderation_key(scope, post_id);
-    write(&key, None)?;
-    if read(&key)?.is_some() { return Err(JournalError::Changed); }
-    Ok(())
+    let raw = crate::core::encode_moderation(scope, request)?;
+    persistent::retain(&moderation_key(scope, post_id), request, &raw, retry, |raw| decode_persistent(scope, post_id, raw)).await.map_err(persistent_error)
+}
+
+pub(crate) async fn clear_moderation(scope: CreationScope, request: &crate::core::ModerationRequest) -> Result<(), JournalError> {
+    let post_id = request.post_id().ok_or(JournalError::Invalid)?;
+    persistent::clear(&moderation_key(scope, post_id), request, |raw| decode_persistent(scope, post_id, raw)).await.map_err(persistent_error)
 }
