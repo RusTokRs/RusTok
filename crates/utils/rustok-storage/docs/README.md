@@ -59,7 +59,7 @@ jobs may list only their controlled namespace prefix.
 - Rotate S3 credentials through host configuration. Presigned URLs are short
   lived and scoped to one exact object key; they are not credentials to persist. Storage rejects empty keys and validity outside one second through seven days. Actual validity may be shorter due to provider credentials. Use shorter owner-specific lifetimes.
 
-The Local/S3 conformance suite is the pre-deployment backend gate. The S3 suite requires an explicit test bucket and credentials when enabled; signed PUT and GET are exercised with actual HTTP requests, byte equality, unique keys and cleanup on failure. These are authored regression sources, not current live-provider evidence. For the
+The Local/S3 conformance suite is the pre-deployment backend gate. The common suite exercises simultaneous conditional creates with different payloads, complete overwrite snapshots, component-boundary listing, multipart invisibility/abort/ordered completion, range reads and isolated deletion. Every synthetic key is cleaned up even on a failed assertion; provider lifecycle rules still cover abandoned uploads after process termination. Local runs the same source with fsync disabled and enabled; this is not a power-loss simulation. The S3 suite requires an explicit test bucket and credentials when enabled; signed PUT and GET are exercised with actual HTTP requests, byte equality, unique keys and cleanup on failure. These are authored regression sources, not current live-provider evidence. For the
 Translation expiry fence, run the explicit live probe against the target
 provider and bucket:
 

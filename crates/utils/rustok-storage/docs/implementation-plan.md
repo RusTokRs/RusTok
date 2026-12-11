@@ -54,7 +54,7 @@ domain queries.
    owners to chronological or digest keys. Durable staging keys also use the
    chronological policy.
 4. Added Local and env-gated S3-compatible conformance for conditional create,
-   read, prefix listing, multipart abort, delete, and GET/PUT signing.
+   read, prefix listing, multipart abort, delete, and GET/PUT signing. Expanded source coverage for concurrent create winners, immutable read snapshots, neighboring prefix isolation, multipart completion, range reads and failure cleanup. Local also exercises fsync enabled; no current runtime/power-loss evidence is claimed.
 5. Added live Media Local/S3 lifecycle evidence and production health/recovery
    guidance.
 
