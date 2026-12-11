@@ -26,7 +26,7 @@ neutral poison-receipt observer with stale-snapshot clearing.
 
 The append-only migration tail now contains both decoded and neutral receipt
 migrations. An opt-in PostgreSQL harness defines isolated-schema evidence for
-concurrent neutral claim ownership, lease reclaim/fencing, collision rollback,
+concurrent neutral claim ownership, expired-lease reconciliation/fencing, collision rollback,
 first-diagnostic retention, empty payloads, terminal recognition, and aggregate
 inspection.
 
@@ -101,7 +101,8 @@ runtime evidence remain maintainer-run or pending.
   and exact payload bytes for poison deliveries that already have trusted tenant and
   event identity.
 - States are `reserved`, leased `publishing`, terminal `published`, and post-source-ack
-  `acknowledged`. Publisher leases are bounded and reclaimable after process loss.
+  `acknowledged`. Publisher leases bound ownership observation but are not reclaimable
+  after expiry; an ambiguous send requires operator reconciliation.
 - `project_consumed` checks receipts before Index projection. Published receipts enter
   acknowledgement-only recovery; unfinished receipts remain retryable DLQ work.
 - A versioned length-framed SHA-256 construction derives one RFC 9562 UUIDv8 from the
@@ -232,7 +233,8 @@ The opt-in `consumer_poison_receipt_postgres` target:
 - uses one connection per pool so session-local `search_path` is deterministic;
 - uses independent pools for concurrent claim ownership;
 - verifies one `Claimed` and one `Busy` result;
-- verifies lease reclaim fences the previous publisher with `ClaimLost`;
+- verifies expired publishing claims require reconciliation, preserve the original
+  publisher token, and cannot be claimed or settled by a replacement publisher;
 - verifies UUID/source/payload conflicts roll back without rewriting the original row;
 - verifies the winning reservation retains one atomic first-observed diagnostic pair;
 - verifies reserved/published/acknowledged aggregate consistency and terminal redelivery.
