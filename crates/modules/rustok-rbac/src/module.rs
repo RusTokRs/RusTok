@@ -1,6 +1,10 @@
 use crate::catalog::BuiltinTenantRbacCatalog;
 use async_trait::async_trait;
 use rustok_api::{Permission, SharedTenantRbacCatalog};
+use rustok_core::{
+    MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
+    MigrationSafetyMetadata,
+};
 use rustok_core::module::{
     HealthStatus, MigrationSource, ModuleKind, ModuleRuntimeExtensions, RusToKModule,
 };
@@ -37,7 +41,23 @@ impl MigrationSource for RbacModule {
             Box::new(crate::m20261201_000242_verify_role_identity_revision_successor::Migration),
             Box::new(crate::m20261201_000243_guard_static_parent_identity::Migration),
             Box::new(crate::m20261203_000006_fence_rbac_tenant_parent_cascades::Migration),
+            Box::new(crate::m20261210_000002_refresh_rbac_parent_cascade_function::Migration),
         ]
+    }
+
+    fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
+        vec![MigrationDependencyDescriptor::new(
+            crate::m20261210_000002_refresh_rbac_parent_cascade_function::NAME,
+            vec!["m20261203_000006_fence_rbac_tenant_parent_cascades"],
+        )]
+    }
+
+    fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
+        vec![MigrationSafetyMetadata::new(
+            crate::m20261210_000002_refresh_rbac_parent_cascade_function::NAME,
+            MigrationSafetyClass::MaintenanceOnly,
+            MigrationPhaseConstraint::MaintenanceWindow,
+        )]
     }
 }
 

@@ -918,3 +918,10 @@ writers before applying. No uncertain commit retry. Source tests unrun.
   artifact permission IDs, not legacy installation/key columns. Archiving
   history for eventual parent deletion remains an owner-coordinated workflow.
   SQLite GraphQL and PostgreSQL cascade regression sources are unrun.
+
+
+- Existing PostgreSQL installations need the forward-only RBAC cascade
+  function refresh; editing the old migration cannot change an already
+  journaled installation. The replacement is function-only, with static
+  registration checks and an opt-in PostgreSQL upgrade regression. Run the
+  migration in the normal maintenance window; live upgrade evidence is pending.

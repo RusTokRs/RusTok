@@ -25,6 +25,8 @@ const FIXTURE_FILES = [
   "crates/modules/rustok-channel/tests/lifecycle_invariants_sqlite.rs",
   "crates/modules/rustok-channel/tests/lifecycle_invariants_postgres.rs",
   "crates/modules/rustok-commerce/src/controllers/store/mod.rs",
+  "crates/modules/rustok-channel/src/translation_target.rs",
+  "crates/modules/rustok-channel/admin/src/transport/native_server_adapter.rs",
 ];
 
 function buildFixture(mutate = () => {}) {

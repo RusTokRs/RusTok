@@ -192,10 +192,15 @@ entrypoint materializes the pinned code archive and candidate TOML without
 changing the archive's default manifest. The Modules owner issues a separate
 native work lease by admitted build ID. It authenticates the worker and
 rechecks the serving base and build after verifying the CAS, then serializes
-a fixed 15-minute lease against the intake record using database time.
-An exact active retry returns the unchanged lease to the same worker;
-an expired request cannot be reused, but a new request can claim. Lease
-history is append-only. The lease is not a completion or signing permit.
+an initial 15-minute lease against the intake record using database time.
+An exact active claim retry returns the same token and its current deadline.
+The same authenticated worker can renew the current lease before expiration
+using its token and observed deadline. Each extension is appended 15 minutes
+from database time; replay of the same extension does not extend it again.
+Renewal rechecks the serving base and build. An expired or superseded request
+cannot be renewed or reused, but a new request can claim after the effective
+deadline. Lease and renewal history are append-only. The lease is not a
+completion or signing permit.
 The production host adapter, lease-consuming executor and publisher, and
 release activation with exact role-bundle evidence remain open.
 

@@ -18,7 +18,7 @@ const requireMarkers = (relative, markers) => {
   return source;
 };
 
-const terms = requireMarkers('crates/modules/rustok-product/src/services/catalog_attribute_terms.rs', [
+const contract = requireMarkers('crates/modules/rustok-product/ports/src/storefront_filters.rs', [
   'pub enum ProductAttributeTermExpr',
   'Term(String)',
   'And(Vec<ProductAttributeTermExpr>)',
@@ -26,6 +26,14 @@ const terms = requireMarkers('crates/modules/rustok-product/src/services/catalog
   'Not(Box<ProductAttributeTermExpr>)',
   'Never',
   'pub struct ProductResolvedAttributeFilter',
+  'pub struct ProductStorefrontAttributeFilterResolutionRequest',
+  'pub trait ProductStorefrontAttributeFilterReadPort',
+  'async fn resolve_storefront_attribute_filters(',
+  'MAX_ATTRIBUTE_FILTER_ENTRIES',
+  'MAX_ATTRIBUTE_FILTER_CODE_LENGTH',
+  'MAX_ATTRIBUTE_FILTER_VALUE_LENGTH',
+]);
+const terms = requireMarkers('crates/modules/rustok-product/src/services/catalog_attribute_terms.rs', [
   'pub(crate) fn parse_product_attribute_filter_value(',
   '"true" | "1"',
   '"false" | "0"',
@@ -37,12 +45,15 @@ const terms = requireMarkers('crates/modules/rustok-product/src/services/catalog
   'ProductAttributeTermExpr::Not(Box::new(requested_present))',
   'normalize_locale_tag(trimmed)',
 ]);
-if (terms.includes('rustok_index')) {
+if ([contract, terms].some((source) => source.includes('rustok_index'))) {
   fail('Product-owned canonical term contract must not depend on rustok-index');
 }
 
+requireMarkers('crates/modules/rustok-product/ports/src/types.rs', [
+  'pub struct ProductAttributeFilter {',
+]);
+
 requireMarkers('crates/modules/rustok-product/src/services/catalog/types.rs', [
-  'pub struct ProductAttributeFilter',
   'pub(crate) fn validate_product_attribute_filters(',
   'MAX_ATTRIBUTE_FILTERS',
   'MAX_ATTRIBUTE_FILTER_CODE_LENGTH',
@@ -81,10 +92,9 @@ requireMarkers('crates/modules/rustok-product/src/services/catalog/attribute_fil
 ]);
 
 requireMarkers('crates/modules/rustok-product/src/catalog_schema_read_port.rs', [
-  'pub struct ProductStorefrontAttributeFilterResolutionRequest',
   'async fn resolve_storefront_attribute_filters(',
   '"product.storefront_attribute_filter_resolution_unavailable"',
-  'ProductCatalogSchemaService::resolve_storefront_attribute_filter_terms(',
+  '.resolve_storefront_attribute_filter_terms_before(',
   'context.locale.as_str()',
   'request.fallback_locale.as_str()',
 ]);

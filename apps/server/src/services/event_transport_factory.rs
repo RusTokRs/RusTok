@@ -1088,7 +1088,10 @@ mod contract_delivery_tests {
     use rustok_events::{
         DomainEvent, InventoryReservationEvent, InventorySourceEvent, ProductIndexRefreshEvent,
     };
-    use std::sync::{Mutex, atomic::AtomicBool};
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicBool, Ordering},
+    };
     use uuid::Uuid;
 
     /// A transport contract double, not evidence of a running Iggy broker/cursor.

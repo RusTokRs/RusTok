@@ -88,6 +88,8 @@ pub struct ProductCatalogReadRuntime {
         Option<Arc<dyn ProductStorefrontAttributeFilterReadPort>>,
     storefront_http_read_port: Option<Arc<dyn ProductStorefrontHttpReadPort>>,
     storefront_tag_read_port: Option<Arc<dyn ProductStorefrontTagReadPort>>,
+    storefront_category_read_port:
+        Option<Arc<dyn rustok_product_ports::ProductStorefrontCategoryReadPort>>,
     attached_values_read_port: Option<Arc<dyn ProductAttachedValuesReadPort>>,
     profile: ProductCatalogReadProfile,
 }
@@ -104,6 +106,7 @@ impl ProductCatalogReadRuntime {
             storefront_attribute_filter_read_port: None,
             storefront_http_read_port: None,
             storefront_tag_read_port: None,
+            storefront_category_read_port: None,
             attached_values_read_port: None,
             profile,
         }
@@ -160,10 +163,13 @@ impl ProductCatalogReadRuntime {
         if let Some(taxonomy) = taxonomy_port {
             schema_service = schema_service.with_taxonomy_port(taxonomy);
         }
+        let schema_service = Arc::new(schema_service);
         Self::new(catalog.clone(), ProductCatalogReadProfile::EmbeddedNative)
-            .with_schema_read_port(Arc::new(schema_service))
+            .with_schema_read_port(schema_service.clone())
+            .with_storefront_attribute_filter_read_port(schema_service)
             .with_storefront_http_read_port(catalog.clone())
             .with_storefront_tag_read_port(catalog.clone())
+            .with_storefront_category_read_port(catalog.clone())
             .with_variant_identity_read_port(catalog.clone())
             .with_attached_values_read_port(catalog)
     }
@@ -200,6 +206,20 @@ impl ProductCatalogReadRuntime {
     ) -> Self {
         self.storefront_http_read_port = Some(storefront_http_read_port);
         self
+    }
+
+    pub fn with_storefront_category_read_port(
+        mut self,
+        provider: Arc<dyn rustok_product_ports::ProductStorefrontCategoryReadPort>,
+    ) -> Self {
+        self.storefront_category_read_port = Some(provider);
+        self
+    }
+
+    pub fn storefront_category_read_port(
+        &self,
+    ) -> Option<Arc<dyn rustok_product_ports::ProductStorefrontCategoryReadPort>> {
+        self.storefront_category_read_port.clone()
     }
 
     pub fn with_storefront_tag_read_port(

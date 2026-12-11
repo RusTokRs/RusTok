@@ -351,6 +351,7 @@ async fn run() -> Result<()> {
         .with_variant_identity_read_port(provider.clone())
         .with_storefront_http_read_port(provider.clone())
         .with_storefront_tag_read_port(provider.clone())
+        .with_storefront_category_read_port(provider.clone())
         .with_storefront_attribute_filter_read_port(attribute_filter_provider);
     let mut interceptor = ProductCatalogGrpcBearerInterceptor::from_bearer_token(
         config.bearer_token.expose(),

@@ -5,7 +5,9 @@ use sea_orm_migration::sea_orm::{ConnectionTrait, DatabaseBackend};
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
-const POSTGRES: &str = r#"
+// Shared by the fresh install and the forward repair. Keep this migration's
+// function body stable; any later behavior change must install a new revision.
+pub(crate) const POSTGRES_CASCADE_FUNCTION: &str = r#"
 CREATE OR REPLACE FUNCTION rbac_fence_static_parent_cascade() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_TABLE_NAME = 'users' THEN
@@ -33,8 +35,8 @@ BEGIN
         ) ORDER BY u.id FOR NO KEY UPDATE OF u NOWAIT;
         PERFORM 1 FROM user_roles WHERE role_id = OLD.id ORDER BY id FOR UPDATE NOWAIT;
         PERFORM 1 FROM role_permissions WHERE role_id = OLD.id ORDER BY id FOR UPDATE NOWAIT;
-        -- Artifact grants have no FK by design: they are owner-managed rows
-        -- with a separate durable generation. Refuse to orphan them.
+        -- Check owner-managed live grants before the restrictive parent FK;
+        -- never let parent deletion act as an implicit grant revocation.
         PERFORM 1 FROM rbac_artifact_role_permissions
             WHERE tenant_id = OLD.tenant_id AND role_id = OLD.id
             ORDER BY artifact_permission_id FOR UPDATE NOWAIT;
@@ -107,7 +109,9 @@ BEGIN
 EXCEPTION WHEN lock_not_available THEN
     RAISE EXCEPTION 'RBAC static parent cascade fence busy' USING ERRCODE = '55P03';
 END; $$;
+"#;
 
+const POSTGRES_TENANT_TRIGGER: &str = r#"
 CREATE TRIGGER rbac_tenant_static_cascade_fence BEFORE DELETE ON tenants
 FOR EACH ROW EXECUTE FUNCTION rbac_fence_static_parent_cascade();
 "#;
@@ -154,7 +158,7 @@ impl MigrationTrait for Migration {
             DatabaseBackend::Postgres => {
                 manager
                     .get_connection()
-                    .execute_unprepared(POSTGRES)
+                    .execute_unprepared(&format!("{POSTGRES_CASCADE_FUNCTION}{POSTGRES_TENANT_TRIGGER}"))
                     .await?;
                 Ok(())
             }
@@ -244,7 +248,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_RBAC_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
-    async fn postgres_tenant_cascade_prelocks_rbac_children_and_preserves_operation_receipts() {
+    async fn postgres_cascade_upgrade_prelocks_rbac_children_and_preserves_operation_receipts() {
         let db = Database::connect(std::env::var("RUSTOK_RBAC_TEST_DATABASE_URL").unwrap())
             .await
             .unwrap();
@@ -257,10 +261,10 @@ mod tests {
         let setup = tx(&db, &schema).await;
         setup.execute_unprepared(&format!(
             "CREATE TABLE tenants (id UUID PRIMARY KEY);
-             CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE);
+             CREATE TABLE users (id UUID PRIMARY KEY, tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE, UNIQUE(tenant_id,id));
              CREATE TABLE roles (
                  id UUID PRIMARY KEY, tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
-                 slug TEXT NOT NULL, is_system BOOLEAN NOT NULL
+                 slug TEXT NOT NULL, is_system BOOLEAN NOT NULL, UNIQUE(tenant_id,id)
              );
              CREATE TABLE permissions (
                  id UUID PRIMARY KEY, tenant_id UUID NOT NULL REFERENCES tenants(id) ON DELETE CASCADE,
@@ -277,11 +281,15 @@ mod tests {
              CREATE TABLE rbac_artifact_role_permissions (
                  tenant_id UUID NOT NULL, role_id UUID NOT NULL, artifact_permission_id UUID NOT NULL,
                  permission_scope_key TEXT NOT NULL, granted_by_actor_id UUID NOT NULL,
-                 UNIQUE (tenant_id,role_id,artifact_permission_id)
+                 UNIQUE (tenant_id,role_id,artifact_permission_id),
+                 FOREIGN KEY (tenant_id,role_id) REFERENCES roles(tenant_id,id) ON DELETE RESTRICT,
+                 FOREIGN KEY (tenant_id,granted_by_actor_id) REFERENCES users(tenant_id,id) ON DELETE RESTRICT
              );
              CREATE TABLE rbac_artifact_role_permission_operations (
                  id UUID PRIMARY KEY, tenant_id UUID NOT NULL, idempotency_key TEXT NOT NULL,
-                 role_id UUID NOT NULL, actor_id UUID NOT NULL
+                 role_id UUID NOT NULL, actor_id UUID NOT NULL,
+                 CONSTRAINT fk_rbac_artifact_operation_role FOREIGN KEY (tenant_id,role_id) REFERENCES roles(tenant_id,id) ON DELETE RESTRICT,
+                 CONSTRAINT fk_rbac_artifact_operation_actor FOREIGN KEY (tenant_id,actor_id) REFERENCES users(tenant_id,id) ON DELETE RESTRICT
              );
              CREATE TABLE rbac_artifact_operation_witnesses (
                  tenant_id UUID NOT NULL, idempotency_key TEXT NOT NULL,
@@ -301,8 +309,8 @@ mod tests {
              INSERT INTO permissions VALUES ('{P}','{T}','posts','write'), ('{OTHER_PERMISSION}','{OTHER_TENANT}','posts','read');
              INSERT INTO user_roles VALUES ('{M}','{U}','{R}'), ('{OTHER_MEMBERSHIP}','{OTHER_USER}','{OTHER_ROLE}');
              INSERT INTO role_permissions VALUES ('{G}','{R}','{P}'), ('{OTHER_GRANT}','{OTHER_ROLE}','{OTHER_PERMISSION}');
-             INSERT INTO rbac_artifact_role_permission_operations VALUES ('{OPERATION}','{T}','operation-1','{R}','{U}');
-             INSERT INTO rbac_artifact_operation_witnesses VALUES ('{T}','operation-1');"
+             INSERT INTO rbac_artifact_role_permission_operations VALUES ('{OPERATION}','{OTHER_TENANT}','operation-1','{OTHER_ROLE}','{OTHER_USER}');
+             INSERT INTO rbac_artifact_operation_witnesses VALUES ('{OTHER_TENANT}','operation-1');"
         ))
         .await
         .unwrap();
@@ -315,7 +323,23 @@ mod tests {
             .await
             .unwrap();
         Migration.up(&SchemaManager::new(&setup)).await.unwrap();
+        // Simulate a database whose journal already contains the original
+        // migration and whose installed function still uses the retired columns.
+        let legacy = POSTGRES_CASCADE_FUNCTION
+            .replace("ORDER BY artifact_permission_id", "ORDER BY installation_id, permission_key")
+            .replace(
+                "ORDER BY role_id, artifact_permission_id",
+                "ORDER BY role_id, installation_id, permission_key",
+            );
+        setup.execute_unprepared(&legacy).await.unwrap();
         setup.commit().await.unwrap();
+
+        let upgrade = tx(&db, &schema).await;
+        crate::m20261210_000002_refresh_rbac_parent_cascade_function::Migration
+            .up(&SchemaManager::new(&upgrade))
+            .await
+            .unwrap();
+        upgrade.commit().await.unwrap();
 
         let delete_tenant = format!("DELETE FROM tenants WHERE id = '{T}'");
         for lock in [
@@ -368,16 +392,25 @@ mod tests {
         assert!(error.to_string().contains("RBAC role has active artifact grants"));
         writer.rollback().await.unwrap();
         let writer = tx(&db, &schema).await;
-        assert!(writer.execute_unprepared(&delete_tenant).await.is_err());
+        let error = writer.execute_unprepared(&delete_tenant).await.unwrap_err();
+        assert!(error.to_string().contains("RBAC tenant has active artifact grants"));
         writer.rollback().await.unwrap();
         let superadmin_delete = format!("DELETE FROM tenants WHERE id = '{SUPERADMIN_TENANT}'");
         let writer = tx(&db, &schema).await;
         assert!(writer.execute_unprepared(&superadmin_delete).await.is_err());
         writer.rollback().await.unwrap();
 
-        // Once the live grant is revoked, the static relations are deleted
-        // before their parents. Permanent operation receipts/witnesses survive.
-        // A locked row in another tenant does not widen this tenant's fence.
+        let writer = tx(&db, &schema).await;
+        let error = writer
+            .execute_unprepared(&format!("DELETE FROM roles WHERE id = '{OTHER_ROLE}'"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("fk_rbac_artifact_operation_role"));
+        writer.rollback().await.unwrap();
+
+        // Without live grants or retained receipts on these parents, static
+        // relations are removed before the tenant's parents. Receipts and
+        // witnesses in another tenant survive, without widening the fence.
         let holder = tx(&db, &schema).await;
         holder
             .execute_unprepared(&format!(

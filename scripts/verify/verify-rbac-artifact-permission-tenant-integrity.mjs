@@ -38,6 +38,10 @@ const grantMigration =
   "crates/modules/rustok-rbac/src/m20260717_000001_artifact_role_permissions.rs";
 const cutoverMigration =
   "crates/modules/rustok-rbac/src/m20260803_000001_canonicalize_artifact_permissions.rs";
+const parentCascade =
+  "crates/modules/rustok-rbac/src/m20261203_000006_fence_rbac_tenant_parent_cascades.rs";
+const cascadeUpgradeName = "m20261210_000002_refresh_rbac_parent_cascade_function";
+const cascadeUpgrade = `crates/modules/rustok-rbac/src/${cascadeUpgradeName}.rs`;
 const supersededMigration =
   "crates/modules/rustok-rbac/src/m20260801_000001_enforce_artifact_permission_tenant_integrity.rs";
 const platformMigrator = "crates/utils/rustok-migrations/src/lib.rs";
@@ -81,8 +85,10 @@ forbidAll(exports, ["m20260801_000001_enforce_artifact_permission_tenant_integri
 // migration plan itself is immutable: CI exports base and head plans and accepts
 // only a head that preserves the complete base prefix.
 requireAll(platformMigrator, [
-  "MigrationInventory::compose(platform_migrations(), &module_migration_sources())",
-  "&rustok_rbac::RbacModule",
+  "super::MigrationInventory::compose(",
+  "platform_migrations(self)",
+  "&module_migration_sources(self)",
+  "super::ModuleMigrationSource::new(&rustok_rbac::RbacModule)",
 ]);
 requireAll("crates/utils/rustok-migrations/src/inventory.rs", [
   "all.sort_by(|a, b| a.name().cmp(b.name()));",
@@ -168,13 +174,30 @@ requireAll(cutoverMigration, [
 ]);
 forbidAll(cutoverMigration, ["BEGIN IMMEDIATE", "finish_sqlite_transaction"]);
 
+requireAll(exports, [`mod ${cascadeUpgradeName};`]);
+requireOrdered(moduleSource, [
+  "m20261203_000006_fence_rbac_tenant_parent_cascades::Migration",
+  `${cascadeUpgradeName}::Migration`,
+]);
+requireAll(parentCascade, [
+  "ORDER BY artifact_permission_id FOR UPDATE NOWAIT",
+  "ORDER BY role_id, artifact_permission_id FOR UPDATE NOWAIT",
+]);
+requireAll(cascadeUpgrade, [
+  "execute_unprepared(POSTGRES_CASCADE_FUNCTION)",
+  "DatabaseBackend::Sqlite => Ok(())",
+]);
+forbidAll(cascadeUpgrade, ["CREATE TRIGGER", "DROP TRIGGER"]);
+
 requireAll(catalog, [
   "const MAX_PERMISSION_KEY_LENGTH: usize = 256;",
   "normalize_locale_tag",
   "let mut permission_keys = HashSet::new()",
-  "permission.key.len() > MAX_PERMISSION_KEY_LENGTH",
-  "permission.key.trim() != permission.key",
-  "permission.key.chars().any(char::is_control)",
+  "valid_module_key(module_slug, &permission.key)",
+  "key.len() <= MAX_PERMISSION_KEY_LENGTH",
+  "valid_identity(key)",
+  "value.trim() == value",
+  "!value.chars().any(char::is_control)",
   "!permission_keys.insert(permission.key.as_str())",
   "let mut normalized_locales = HashSet::new()",
   "!normalized_locales.insert(normalized_locale)",
@@ -200,7 +223,7 @@ requireAll(owner, [
   "ArtifactPermissionAssignmentScope::Platform => \"platform\".to_string()",
   "ArtifactPermissionAssignmentScope::Tenant => format!(\"tenant:{tenant_id}\")",
   "struct ArtifactPermissionIdentity",
-  "resolve_artifact_permission_identity(&transaction, &command).await?",
+  "resolve_artifact_permission_identity(transaction, &command).await?",
   "SELECT id, scope_key, installation_id, permission_key FROM rbac_artifact_permission_definitions WHERE scope_key = {scope_key} AND installation_id = {installation_id} AND permission_key = {permission_key}",
   "permission_scope_key != artifact_permission.scope_key",
   "INNER JOIN rbac_artifact_permission_definitions apd ON apd.id = arp.artifact_permission_id AND apd.scope_key = arp.permission_scope_key",

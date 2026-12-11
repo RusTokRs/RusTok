@@ -117,7 +117,6 @@ for (const marker of [
   "artifact_permission_id: artifact_permission.id",
   "permission_scope_key",
   "reserve_assignment_state_write(transaction).await?",
-  "let previously_granted = assignment_state_on(",
   "let changed = previously_granted != command.granted",
   "artifact grant mutation did not establish the requested state",
   "if changed",
@@ -137,12 +136,14 @@ const wrapper = between(content.owner, "pub async fn assign(", "pub async fn ass
 const delegated = wrapper.indexOf("self.assign_in_transaction(&transaction, command).await");
 const commitIndex = wrapper.indexOf("transaction.commit().await.map_err(database_error)?");
 const rollbackIndex = wrapper.indexOf("transaction.rollback().await.map_err(database_error)?");
+const priorState = /let previously_granted =\s*assignment_state_on\(transaction, &artifact_permission, &command\)\.await\?/.exec(content.owner);
 const changedIndex = content.owner.indexOf("if changed");
 const verifiedIndex = content.owner.indexOf("artifact grant mutation did not establish the requested state", changedIndex);
 const flushIndex = content.owner.indexOf("flush_artifact_grant_invalidation_generation(", changedIndex);
 const publishIndex = content.owner.indexOf(".publish_assignment_changed(", changedIndex);
 if (!(delegated >= 0 && commitIndex > delegated && rollbackIndex > delegated &&
-      changedIndex >= 0 && verifiedIndex > changedIndex && flushIndex > verifiedIndex && publishIndex > flushIndex)) {
+      priorState && changedIndex > priorState.index &&
+      verifiedIndex > changedIndex && flushIndex > verifiedIndex && publishIndex > flushIndex)) {
   failures.push(`${paths.owner}: expected state change -> generation flush -> publisher port, with owner commit or rollback in the transaction wrapper`);
 }
 const existingIndex = content.owner.indexOf("if let Some(existing) = find_operation");

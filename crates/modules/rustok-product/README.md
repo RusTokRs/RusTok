@@ -130,6 +130,14 @@ dependency when Taxonomy is not wired. Without an Inventory provider, published
 detail and storefront SKU reads expose zero available units, not unscoped
 catalog stock; the existing backorder policy remains effective.
 
+The authenticated catalog read service exposes a typed
+`ResolveStorefrontCategorySubtree` for Storefront Index comparison. It returns
+the requested live structural root followed by its live structural descendants,
+or an empty predicate for a missing, deleted, or non-structural root. The same
+resolver backs the Product filtered list. It keeps Product lifecycle
+tenant-scoped, resolves parent links through the selected Taxonomy provider,
+and refuses incomplete or oversized results rather than dropping the filter.
+
 Set `RUSTOK_PRODUCT_TAXONOMY_GRPC_ENDPOINT` to the Taxonomy HTTPS origin and
 `RUSTOK_TAXONOMY_TERM_NAMES_GRPC_BEARER_TOKEN` to the dedicated read credential.
 Taxonomy's allowlist must include the Product tenants that use tags. For a

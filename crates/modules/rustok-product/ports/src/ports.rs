@@ -317,3 +317,18 @@ pub fn product_catalog_command_error_is_terminal(error: &PortError) -> bool {
                 | "product.image_not_found"
         )
 }
+
+/// Maximum number of live structural categories in one storefront subtree.
+pub const MAX_CATEGORY_FILTER_SUBTREE: usize = 1024;
+
+/// Narrow read for consumers of the Product storefront category predicate.
+#[async_trait]
+pub trait ProductStorefrontCategoryReadPort: Send + Sync {
+    /// Returns root then live descendants, or an empty predicate for an absent,
+    /// deleted, or non-structural root. Owner failures must not become no-match.
+    async fn resolve_storefront_category_subtree(
+        &self,
+        context: PortContext,
+        root: Uuid,
+    ) -> Result<Vec<Uuid>, PortError>;
+}

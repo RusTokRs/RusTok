@@ -131,6 +131,9 @@
       "ListLegacyStorefrontProducts",
       "ListLegacyStorefrontHttpProducts"
     ],
+    "storefront_category_read_port": "ProductStorefrontCategoryReadPort",
+    "storefront_category_read_operation": "ResolveStorefrontCategorySubtree",
+    "storefront_category_read_wire": "typed_protobuf",
     "attached_values_read_port": "ProductAttachedValuesReadPort",
     "attached_values_read_operation": "ReadAttachedValues",
     "attached_values_read_bearer_token_env": "RUSTOK_PRODUCT_ATTACHED_VALUES_READ_GRPC_BEARER_TOKEN",

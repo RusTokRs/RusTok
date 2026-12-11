@@ -1038,6 +1038,13 @@ witnesses and RBAC identity witnesses remain retained. The reserved
 `super_admin` identity continues to reject tenant hard deletion; no role
 identity is rewritten to make a cascade succeed.
 
+For installations that already recorded the cascade migration with the
+legacy PostgreSQL function, apply
+`m20261210_000002_refresh_rbac_parent_cascade_function` through the normal
+migration runner in a maintenance window. It transactionally replaces the
+installed function in place, keeping the trigger bindings and all rows.
+Fresh installs use the same function body; SQLite does not change.
+
 SQLite keeps its serialized-writer contract and uses the same owner trigger
 for static relation teardown and active artifact-grant rejection. Source
 regressions cover PostgreSQL busy rows/table modes, unrelated-tenant

@@ -144,6 +144,36 @@ impl CatalogService {
         .await
     }
 
+    pub(crate) async fn storefront_category_subtree_on(
+        &self,
+        tx: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        category_id: Uuid,
+        context: Option<&rustok_api::PortContext>,
+        sql_deadline: Option<std::time::Instant>,
+    ) -> CommerceResult<Vec<Uuid>> {
+        configure_catalog_read_sql(tx, sql_deadline).await?;
+        if let Some(port) = &self.category_parents_port {
+            let context = context.ok_or_else(|| {
+                CommerceError::Validation(
+                    "Product remote category filters require the catalog read context".into(),
+                )
+            })?;
+            helpers::load_remote_category_filter_subtree(
+                tx,
+                port.as_ref(),
+                context,
+                tenant_id,
+                category_id,
+                sql_deadline,
+            )
+            .await
+        } else {
+            let taxonomy = self.taxonomy();
+            load_category_filter_subtree(tx, taxonomy.as_ref(), tenant_id, category_id).await
+        }
+    }
+
     #[instrument(skip(self, context))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) async fn list_published_products_in_brand_scope(
@@ -201,33 +231,15 @@ impl CatalogService {
             if let Some(category_id) = list_query.category_id {
                 // A storefront category filter selects the category and its live
                 // descendant subtree, mirroring the storefront navigation tree.
-                configure_catalog_read_sql(&tx, sql_deadline).await?;
-                let subtree = if let Some(port) = &self.category_parents_port {
-                    let context = context.ok_or_else(|| {
-                        CommerceError::Validation(
-                            "Product remote category filters require the catalog read context"
-                                .into(),
-                        )
-                    })?;
-                    helpers::load_remote_category_filter_subtree(
+                let subtree = self
+                    .storefront_category_subtree_on(
                         &tx,
-                        port.as_ref(),
-                        context,
                         tenant_id,
                         category_id,
+                        context,
                         sql_deadline,
                     )
-                    .await?
-                } else {
-                    let taxonomy_port = self.taxonomy();
-                    load_category_filter_subtree(
-                        &tx,
-                        taxonomy_port.as_ref(),
-                        tenant_id,
-                        category_id,
-                    )
-                    .await?
-                };
+                    .await?;
                 query = if subtree.is_empty() {
                     // Unknown or deleted category: the filter matches no products.
                     query.filter(

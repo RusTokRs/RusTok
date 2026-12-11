@@ -108,16 +108,18 @@ jobs:
           npm ci --prefix apps/next-admin --no-audit --no-fund
           (cd apps/next-admin && npx --no-install playwright install --with-deps chromium)
 
-      # The host refuses to start when a module the manifest declares is not compiled in
-      # (`validate_registry_vs_manifest`), so this check runs before the build that would hide the
-      # mismatch behind a startup panic.
-      - name: Verify the default build matches modules.toml
-        run: node scripts/ci/modules-manifest-features.mjs --check
-
       - name: Build monolith browser host
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/browser-server
-        run: cargo build --locked -p rustok-server --bin rustok-server
+          RUSTOK_MODULES_MANIFEST: ${{ github.workspace }}/modules.toml
+        run: |
+          set -euo pipefail
+          repo_root="$GITHUB_WORKSPACE"
+          source "$repo_root/scripts/build/release-composition-input.sh"
+          resolve_release_composition_input
+          server_features=$(release_composition_features server "$repo_root/apps/server/Cargo.toml")
+          cargo build --locked -p rustok-server --bin rustok-server \
+            --no-default-features --features "$server_features"
 
       - name: Provision disposable browser login
         run: |
@@ -129,6 +131,7 @@ jobs:
       - name: Start monolith browser host
         env:
           CARGO_TARGET_DIR: ${{ github.workspace }}/target/browser-server
+          RUSTOK_MODULES_MANIFEST: ${{ github.workspace }}/modules.toml
           DATABASE_URL: postgres://${{ env.RUSTOK_BROWSER_DATABASE_ROLE }}:${{ env.RUSTOK_BROWSER_DATABASE_PASSWORD }}@127.0.0.1:5432/${{ env.RUSTOK_BROWSER_DATABASE }}
           RUSTOK_ENV: browser-smoke
           RUSTOK_JWT_KEYRING_FILE: ${{ runner.temp }}/rustok-jwt/jwt.json
@@ -139,7 +142,7 @@ jobs:
           RUST_LOG: rustok_server=info,tower_http=warn
         run: |
           set -euo pipefail
-          cargo run --locked -p rustok-server --bin rustok-server > rust-host-browser.log 2>&1 &
+          "$CARGO_TARGET_DIR/debug/rustok-server" > rust-host-browser.log 2>&1 &
           echo "$!" > rust-host-browser.pid
           for attempt in $(seq 1 300); do
             if curl --fail --silent --show-error http://127.0.0.1:5150/health >/dev/null; then
