@@ -222,6 +222,76 @@ async fn expired_lease_requires_reconciliation_and_preserves_original_publisher(
 }
 
 #[tokio::test]
+async fn group_scope_upgrade_preserves_ambiguous_receipt_and_admits_second_group() -> TestResult<()> {
+    let Some(test_db) = PostgresPoisonReceiptTestDb::setup("group_scope_upgrade").await? else {
+        return Ok(());
+    };
+    let manager = SchemaManager::new(&test_db.db);
+    let migration = rustok_iggy_connector::migrations::migrations()
+        .pop()
+        .expect("group-scope migration must be registered");
+    assert_eq!(migration.name(), "m20261211_000001_scope_consumer_poison_receipts");
+    migration.down(&manager).await?;
+
+    let delivery = identity(Uuid::new_v4(), 1, 49, vec![0xff, 0x00])?;
+    let original_publisher = Uuid::new_v4();
+    test_db.db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO iggy_consumer_poison_receipts
+         (delivery_id, consumer_group, source_stream, source_topic, source_partition,
+          source_offset, payload, stable_error_code, delivery_attempt_count,
+          state, publisher_id, lease_expires_at)
+         VALUES ($1, $2, 'rustok', 'domain', 1, 49, $3,
+          'iggy.contract.decode_invalid', 1, 'publishing', $4,
+          CURRENT_TIMESTAMP - INTERVAL '1 second')",
+        vec![
+            delivery.delivery_id().into(),
+            CONSUMER_GROUP.to_owned().into(),
+            delivery.payload().to_vec().into(),
+            original_publisher.into(),
+        ],
+    )).await?;
+
+    migration.up(&manager).await?;
+    let first_store = ConsumerPoisonReceiptStore::new(test_db.connect_worker().await?);
+    let second_store = ConsumerPoisonReceiptStore::new(test_db.connect_worker().await?);
+    let old = first_store.find(&delivery).await?.expect("old receipt survives upgrade");
+    assert_eq!(old.state, ConsumerPoisonReceiptState::Publishing);
+    assert_eq!(old.publication_id, delivery.delivery_id());
+    assert_eq!(
+        first_store.reserve_and_claim(
+            &delivery, "iggy.contract.decode_invalid", 1, Uuid::new_v4(), Duration::from_secs(30),
+        ).await?,
+        ConsumerPoisonPublishClaim::ReconciliationRequired,
+    );
+
+    let second = ConsumerPoisonIdentity::new(
+        delivery.delivery_id(), "rustok-forum-fixture", "rustok", "domain", 1, 49,
+        delivery.payload().to_vec(),
+    )?;
+    let second_publisher = Uuid::new_v4();
+    assert_eq!(
+        second_store.reserve_and_claim(
+            &second, "iggy.contract.decode_invalid", 1, second_publisher, Duration::from_secs(30),
+        ).await?,
+        ConsumerPoisonPublishClaim::Claimed,
+    );
+    let new = second_store.find(&second).await?.expect("independent receipt must exist");
+    assert_eq!(new.publication_id, second.publication_id());
+    assert_ne!(old.publication_id, new.publication_id);
+    second_store.mark_published(&second, second_publisher).await?;
+    second_store.mark_acknowledged(&second).await?;
+    assert_eq!(first_store.find(&delivery).await?.unwrap().state, ConsumerPoisonReceiptState::Publishing);
+
+    first_store.mark_published(&delivery, original_publisher).await?;
+    first_store.mark_acknowledged(&delivery).await?;
+    assert_eq!(first_store.find(&delivery).await?.unwrap().publication_id, delivery.delivery_id());
+    assert!(migration.down(&manager).await.is_err(), "downgrade must not discard group publication identity");
+    assert_eq!(count_receipts(&test_db.db).await?, 2);
+    test_db.cleanup().await
+}
+
+#[tokio::test]
 async fn conflicts_roll_back_without_overwriting_original_identity() -> TestResult<()> {
     let Some(test_db) = PostgresPoisonReceiptTestDb::setup("identity_conflict").await? else {
         return Ok(());
@@ -400,8 +470,8 @@ async fn expire_publishing_lease(
 ) -> Result<(), sea_orm::DbErr> {
     db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Postgres,
-        "UPDATE iggy_consumer_poison_receipts SET lease_expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE delivery_id = $1 AND state = 'publishing'",
-        vec![delivery_id.into()],
+        "UPDATE iggy_consumer_poison_receipts SET lease_expires_at = CURRENT_TIMESTAMP - INTERVAL '1 second' WHERE delivery_id = $1 AND consumer_group = $2 AND state = 'publishing'",
+        vec![delivery_id.into(), CONSUMER_GROUP.to_owned().into()],
     ))
     .await?;
     Ok(())
