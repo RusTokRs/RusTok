@@ -79,6 +79,7 @@ impl PostgresIndexQueryAdmissionCatalog {
             .map(|(schema, owner)| (schema, owner.as_str()))
     }
 
+    /// Publish the rule only if the combined owner predicate remains valid.
     pub fn register(
         &mut self,
         owner_module: impl Into<String>,
@@ -94,16 +95,12 @@ impl PostgresIndexQueryAdmissionCatalog {
                 incoming_owner: owner_module,
             });
         }
-        self.entries.insert(
-            schema.clone(),
-            PostgresIndexQueryAdmissionDescriptor {
-                owner_module,
-                schema,
-                rule: Some(admission.clone()),
-                admission,
-            },
-        );
-        self.rebuild_owner_composite()
+        self.insert_with_owner_composite(PostgresIndexQueryAdmissionDescriptor {
+            owner_module,
+            schema,
+            rule: Some(admission.clone()),
+            admission,
+        })
     }
 
     pub fn require_current_link_targets(
@@ -180,16 +177,12 @@ impl PostgresIndexQueryAdmissionCatalog {
             return Ok(());
         }
         let admission = PostgresQueryEntityAdmission::new(RUNTIME_PASSTHROUGH_RULE)?;
-        self.entries.insert(
-            schema.clone(),
-            PostgresIndexQueryAdmissionDescriptor {
-                owner_module: RUNTIME_PASSTHROUGH_OWNER.to_owned(),
-                schema,
-                rule: None,
-                admission,
-            },
-        );
-        self.rebuild_owner_composite()
+        self.insert_with_owner_composite(PostgresIndexQueryAdmissionDescriptor {
+            owner_module: RUNTIME_PASSTHROUGH_OWNER.to_owned(),
+            schema,
+            rule: None,
+            admission,
+        })
     }
 
     fn owner_rules(&self) -> BTreeMap<SchemaRef, String> {
@@ -204,18 +197,28 @@ impl PostgresIndexQueryAdmissionCatalog {
             .collect()
     }
 
-    fn rebuild_owner_composite(&mut self) -> Result<(), PostgresIndexQueryAdmissionError> {
-        let owner_rules = self.owner_rules();
-        if owner_rules.is_empty() {
-            return Ok(());
+    fn insert_with_owner_composite(
+        &mut self,
+        mut incoming: PostgresIndexQueryAdmissionDescriptor,
+    ) -> Result<(), PostgresIndexQueryAdmissionError> {
+        let mut owner_rules = self.owner_rules();
+        if let Some(rule) = &incoming.rule {
+            owner_rules.insert(incoming.schema.clone(), rule.template().to_owned());
         }
-        let composite = PostgresQueryEntityAdmission::new(owner_dispatch_for_alias(
-            &owner_rules,
-            ENTITY_ALIAS_TOKEN,
-        ))?;
-        for descriptor in self.entries.values_mut() {
-            descriptor.admission = composite.clone();
+
+        if !owner_rules.is_empty() {
+            // Validate the prospective dispatch before changing the catalog:
+            // a failed registration must not reserve a schema or affect link lookups.
+            let composite = PostgresQueryEntityAdmission::new(owner_dispatch_for_alias(
+                &owner_rules,
+                ENTITY_ALIAS_TOKEN,
+            ))?;
+            for descriptor in self.entries.values_mut() {
+                descriptor.admission = composite.clone();
+            }
+            incoming.admission = composite;
         }
+        self.entries.insert(incoming.schema.clone(), incoming);
         Ok(())
     }
 }
@@ -504,6 +507,46 @@ mod tests {
             catalog.register("other", schema("product"), admission),
             Err(PostgresIndexQueryAdmissionError::DuplicateSchema { .. })
         ));
+    }
+
+    #[test]
+    fn rejected_owner_registration_keeps_the_catalog_unchanged_and_can_retry() {
+        // Each rule fits alone; together the owner dispatch exceeds the SQL limit.
+        let large_rule = PostgresQueryEntityAdmission::new(format!(
+            "{{{{entity}}}}.source_version > 10{}",
+            " ".repeat(16 * 1024),
+        ))
+        .unwrap();
+        let product = schema("product");
+        let variant = schema("product_variant");
+        let other = schema("unrelated");
+        let mut catalog = PostgresIndexQueryAdmissionCatalog::new();
+        catalog
+            .register("product", product.clone(), large_rule.clone())
+            .unwrap();
+        catalog.ensure_runtime_schema(other.clone()).unwrap();
+        let before = catalog.get(&product).unwrap().admission().clone();
+
+        assert_eq!(
+            catalog.register("product", variant.clone(), large_rule),
+            Err(PostgresIndexQueryAdmissionError::InvalidAdmission(
+                PostgresQueryEntityAdmissionError::TooLarge,
+            ))
+        );
+        assert_eq!(catalog.len(), 2);
+        assert!(catalog.get(&variant).is_none());
+        assert!(!catalog.owner_rules().contains_key(&variant));
+        for root in [&product, &other] {
+            assert_eq!(catalog.get(root).unwrap().admission(), &before);
+        }
+
+        let retry = PostgresQueryEntityAdmission::new("{{entity}}.source_version > 20").unwrap();
+        catalog.register("product", variant.clone(), retry).unwrap();
+        let after = catalog.get(&variant).unwrap().admission();
+        assert!(after.render("t0").contains(r#""t0".source_version > 20"#));
+        for root in [&product, &other] {
+            assert_eq!(catalog.get(root).unwrap().admission(), after);
+        }
     }
 
     #[test]

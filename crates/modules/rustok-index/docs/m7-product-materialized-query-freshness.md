@@ -30,6 +30,12 @@ Current compiler aliases covered by `PostgresQueryEntityAdmission` are:
 The admission changes no user binds, selected columns, plan fingerprint, or cursor contract. Unknown
 compiler alias families and missing canonical `is_deleted = FALSE` anchors fail closed.
 
+The catalog validates the combined owner predicate before publishing a new
+rule. If the combined SQL exceeds its size limit, neither the new rule nor
+any change to the existing query and linked-target predicates is retained.
+The owner can register a smaller rule for the same schema without rebuilding
+the catalog.
+
 Current Product graph owner rules are:
 
 - Product: current projection/revision/relation freshness/Channel generation/visibility request/locale;
