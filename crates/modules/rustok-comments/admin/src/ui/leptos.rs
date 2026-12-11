@@ -222,7 +222,7 @@ pub fn CommentsAdmin() -> impl IntoView {
             || key.thread_id.as_deref().and_then(|id| uuid::Uuid::parse_str(id).ok()) != Some(loaded.thread.id)
         { return; }
         let thread_id = loaded.thread.id.to_string();
-        let command = SetThreadStatusCommand::new(thread_id.clone(), status);
+        let command = SetThreadStatusCommand::new(thread_id.clone(), status, loaded.thread.status_revision);
         if let Err(err) = command.validate() {
             set_mutation_error.set(Some(err.to_string()));
             return;

@@ -156,14 +156,14 @@ fn pagination_and_bound_constants() {
 fn command_validation_boundary_cases() {
     let nil_uuid = Uuid::nil().to_string();
 
-    let cmd_thread_nil = SetThreadStatusCommand::new(nil_uuid.clone(), CommentThreadStatus::Open);
+    let cmd_thread_nil = SetThreadStatusCommand::new(nil_uuid.clone(), CommentThreadStatus::Open, 1);
     assert_eq!(
         cmd_thread_nil.validate().unwrap_err(),
         CommentsAdminValidationError::NilThreadId
     );
 
     let cmd_thread_empty =
-        SetThreadStatusCommand::new("   ".to_string(), CommentThreadStatus::Open);
+        SetThreadStatusCommand::new("   ".to_string(), CommentThreadStatus::Open, 1);
     assert_eq!(
         cmd_thread_empty.validate().unwrap_err(),
         CommentsAdminValidationError::EmptyThreadId

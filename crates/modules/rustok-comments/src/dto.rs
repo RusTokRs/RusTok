@@ -159,6 +159,8 @@ pub struct CommentThreadSummary {
     pub target_type: String,
     pub target_id: Uuid,
     pub status: CommentThreadStatus,
+    /// Positive owner revision of the open/closed state, independent of counters.
+    pub status_revision: i64,
     pub comment_count: i32,
     pub last_commented_at: Option<String>,
     pub created_at: String,

@@ -126,11 +126,12 @@ impl CommentThreadDetailRequest {
 pub(crate) struct SetThreadStatusCommand {
     pub thread_id: String,
     pub status: CommentThreadStatus,
+    pub expected_revision: i64,
 }
 
 impl SetThreadStatusCommand {
-    pub(crate) fn new(thread_id: String, status: CommentThreadStatus) -> Self {
-        Self { thread_id, status }
+    pub(crate) fn new(thread_id: String, status: CommentThreadStatus, expected_revision: i64) -> Self {
+        Self { thread_id, status, expected_revision }
     }
 
     pub(crate) fn validate(&self) -> Result<Uuid, CommentsAdminValidationError> {
@@ -142,6 +143,9 @@ impl SetThreadStatusCommand {
             .map_err(|e| CommentsAdminValidationError::InvalidThreadId(e.to_string()))?;
         if parsed.is_nil() {
             return Err(CommentsAdminValidationError::NilThreadId);
+        }
+        if self.expected_revision <= 0 {
+            return Err(CommentsAdminValidationError::InvalidRevision);
         }
         Ok(parsed)
     }
@@ -582,16 +586,18 @@ mod tests {
     #[test]
     fn validates_set_thread_status_command() {
         let valid_id = Uuid::new_v4();
-        let cmd = SetThreadStatusCommand::new(valid_id.to_string(), CommentThreadStatus::Closed);
+        let cmd = SetThreadStatusCommand::new(valid_id.to_string(), CommentThreadStatus::Closed, 1);
         assert_eq!(cmd.validate().unwrap(), valid_id);
+        let invalid_revision = SetThreadStatusCommand::new(valid_id.to_string(), CommentThreadStatus::Closed, 0);
+        assert_eq!(invalid_revision.validate().unwrap_err(), CommentsAdminValidationError::InvalidRevision);
 
-        let empty = SetThreadStatusCommand::new("".to_string(), CommentThreadStatus::Open);
+        let empty = SetThreadStatusCommand::new("".to_string(), CommentThreadStatus::Open, 1);
         assert_eq!(
             empty.validate().unwrap_err(),
             CommentsAdminValidationError::EmptyThreadId
         );
 
-        let nil = SetThreadStatusCommand::new(Uuid::nil().to_string(), CommentThreadStatus::Open);
+        let nil = SetThreadStatusCommand::new(Uuid::nil().to_string(), CommentThreadStatus::Open, 1);
         assert_eq!(
             nil.validate().unwrap_err(),
             CommentsAdminValidationError::NilThreadId
@@ -702,6 +708,7 @@ mod tests {
             target_type: "blog_post".to_string(),
             target_id,
             status,
+            status_revision: 1,
             comment_count,
             last_commented_at: Some("2026-06-07T00:00:00Z".to_string()),
             created_at: "2026-06-07T00:00:00Z".to_string(),

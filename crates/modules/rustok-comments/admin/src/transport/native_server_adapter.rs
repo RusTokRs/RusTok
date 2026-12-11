@@ -39,7 +39,7 @@ pub(crate) async fn set_thread_status(
     scope: ModerationScope,
     command: SetThreadStatusCommand,
 ) -> Result<CommentThreadSummary, ServerFnError> {
-    comments_set_thread_status_native(scope, command.thread_id, command.status).await
+    comments_set_thread_status_native(scope, command.thread_id, command.status, command.expected_revision).await
 }
 
 pub(crate) async fn set_comment_status(
@@ -181,6 +181,7 @@ async fn comments_set_thread_status_native(
     scope: ModerationScope,
     thread_id: String,
     status: CommentThreadStatus,
+    expected_revision: i64,
 ) -> Result<CommentThreadSummary, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -188,7 +189,7 @@ async fn comments_set_thread_status_native(
         if scope != (ModerationScope { tenant_id: tenant.id, actor_id: auth.user_id }) {
             return Err(ServerFnError::new("Comments moderation scope changed"));
         }
-        let command = crate::core::SetThreadStatusCommand::new(thread_id, status);
+        let command = crate::core::SetThreadStatusCommand::new(thread_id, status, expected_revision);
         let parsed_thread_id = command.validate().map_err(ServerFnError::new)?;
         let service = rustok_comments::CommentsService::new(runtime_ctx.db_clone());
         service
@@ -197,13 +198,14 @@ async fn comments_set_thread_status_native(
                 security_context(&auth),
                 parsed_thread_id,
                 command.status,
+                command.expected_revision,
             )
             .await
             .map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (scope, thread_id, status);
+        let _ = (scope, thread_id, status, expected_revision);
         Err(ServerFnError::new(
             "comments/set-thread-status requires the `ssr` feature",
         ))

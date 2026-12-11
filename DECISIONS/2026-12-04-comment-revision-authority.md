@@ -41,9 +41,18 @@ Only a confirmed failed moderation receipt exposes the terminal
 confirmed domain failures use `comments.moderation_rejected`. Attempt-local
 conflicts and authorization failures are not terminal receipt evidence.
 Browser-facing GraphQL transports use a decimal string to preserve BIGINT
-precision. The standalone Comments admin direct-service path uses the same required
-precondition. Legacy successful receipts may omit revision; live reads always
+precision. The standalone Comments admin uses the selected durable owner port with the same
+required precondition. Legacy successful receipts may omit revision; live reads always
 provide it.
+
+Thread open/close has an independent positive `comment_threads.status_revision`.
+Creation initializes it to 1; only a real thread status transition advances it.
+Counter/position maintenance does not invalidate a reviewed status decision.
+Both current owner selectors compare the expected status revision under the
+tenant-qualified writer fence, before even a no-op. The native admin echoes the
+reviewed thread revision. Exact durable replay for thread commands remains
+pending and must bind the authenticated actor and reviewed thread ID. Stop old
+status writers before the forward migration.
 
 Existing CommentCreated, CommentUpdated, CommentStatusChanged and CommentDeleted
 events are invalidation signals for Blog's derived public count, not visibility

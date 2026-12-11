@@ -830,6 +830,7 @@ impl CommentsService {
         target_type: &str,
         target_id: Uuid,
         status: crate::dto::CommentThreadStatus,
+        expected_revision: i64,
     ) -> CommentsResult<()> {
         record_entrypoint("set_thread_status_for_target");
         let started = Instant::now();
@@ -878,7 +879,7 @@ impl CommentsService {
                 .one(&txn)
                 .await?
                 .ok_or_else(missing)?;
-            Self::apply_locked_thread_status(&txn, thread, status).await?;
+            Self::apply_locked_thread_status(&txn, thread, status, expected_revision).await?;
             txn.commit().await?;
             Ok(())
         }
@@ -1148,6 +1149,7 @@ impl CommentsService {
         security: SecurityContext,
         thread_id: Uuid,
         status: crate::dto::CommentThreadStatus,
+        expected_revision: i64,
     ) -> CommentsResult<CommentThreadSummary> {
         record_entrypoint("set_thread_status");
         let started = Instant::now();
@@ -1186,7 +1188,7 @@ impl CommentsService {
                 .one(&txn)
                 .await?
                 .ok_or_else(missing)?;
-            let thread = Self::apply_locked_thread_status(&txn, thread, status).await?;
+            let thread = Self::apply_locked_thread_status(&txn, thread, status, expected_revision).await?;
             txn.commit().await?;
             Ok(Self::map_thread_summary(thread))
         }
@@ -1200,13 +1202,29 @@ impl CommentsService {
         txn: &DatabaseTransaction,
         thread: comment_thread::Model,
         status: crate::dto::CommentThreadStatus,
+        expected_revision: i64,
     ) -> CommentsResult<comment_thread::Model> {
+        if expected_revision <= 0 {
+            return Err(CommentsError::Validation("Expected thread status revision must be positive".into()));
+        }
+        if thread.status_revision <= 0 {
+            return Err(sea_orm::DbErr::Custom("Invalid stored thread status revision".into()).into());
+        }
+        if expected_revision != thread.status_revision {
+            return Err(CommentsError::StaleRevision {
+                expected: expected_revision,
+                actual: thread.status_revision,
+            });
+        }
         if thread.status == status {
             return Ok(thread);
         }
 
+        let revision = thread.status_revision.checked_add(1)
+            .ok_or_else(|| sea_orm::DbErr::Custom("Thread status revision exhausted".into()))?;
         let mut active: comment_thread::ActiveModel = thread.into();
         active.status = Set(status);
+        active.status_revision = Set(revision);
         active.updated_at = Set(Utc::now().into());
         Ok(active.update(txn).await?)
     }
@@ -1251,6 +1269,7 @@ impl CommentsService {
             target_type: Set(target_type.to_string()),
             target_id: Set(target_id),
             status: Set(crate::dto::CommentThreadStatus::Open),
+            status_revision: Set(1),
             comment_count: Set(0),
             last_commented_at: Set(None),
             created_at: Set(now.into()),
@@ -1500,6 +1519,7 @@ impl CommentsService {
             target_type: thread.target_type,
             target_id: thread.target_id,
             status: thread.status,
+            status_revision: thread.status_revision,
             comment_count: thread.comment_count,
             last_commented_at: thread.last_commented_at.map(|value| value.to_rfc3339()),
             created_at: thread.created_at.to_rfc3339(),
@@ -2153,6 +2173,7 @@ mod richtext_validation_tests {
                 "blog_post",
                 target_id,
                 crate::dto::CommentThreadStatus::Closed,
+                1,
             )
             .await
             .expect("moderator should be able to close the thread");
