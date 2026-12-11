@@ -18,6 +18,11 @@ The modular monolith uses those tables in the shared PostgreSQL deployment. Whol
 - Exact translation apply uses durable locale revisions and one transaction
   over the active asset plus ordered source/target rows. Stale source, stale
   target, unexpected target creation, and revision exhaustion fail closed.
+  Ordinary upserts, exact apply, deletion admission and missing-object reconciliation
+  share the owner asset write fence; SQLite acquires its write reservation before
+  reading. Reconciliation rechecks the blob state under the asset fence instead of
+  overwriting a newer lifecycle transition with a stale probe. Source regressions
+  are authored; PostgreSQL concurrency execution remains a maintainer gate.
 - `MediaTranslationTargetProvider` is registered by the server composition
   root as `media/asset`. It exposes bounded UUID cursor discovery, exact
   locale-only snapshots, stable field identities and hashes, permission floors,

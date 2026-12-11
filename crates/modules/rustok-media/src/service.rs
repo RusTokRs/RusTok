@@ -440,6 +440,35 @@ impl MediaService {
         &self.db
     }
 
+    // Serialize lifecycle transitions and locale writes on the same asset.
+    // SQLite has no row locks: acquire its write reservation before reading.
+    async fn lock_asset_for_write(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        media_id: Uuid,
+    ) -> Result<Option<crate::entities::asset::Model>> {
+        let query = AssetEntity::find_by_id(media_id)
+            .filter(AssetCol::TenantId.eq(tenant_id));
+        if transaction.get_database_backend() == DbBackend::Sqlite {
+            let locked = AssetEntity::update_many()
+                .col_expr(
+                    AssetCol::UpdatedAt,
+                    sea_orm::sea_query::Expr::col(AssetCol::UpdatedAt),
+                )
+                .filter(AssetCol::TenantId.eq(tenant_id))
+                .filter(AssetCol::Id.eq(media_id))
+                .exec(transaction)
+                .await?;
+            if locked.rows_affected == 0 {
+                return Ok(None);
+            }
+            Ok(query.one(transaction).await?)
+        } else {
+            Ok(query.lock_exclusive().one(transaction).await?)
+        }
+    }
+
     pub fn with_image_worker(mut self, image_worker: ImageWorker) -> Self {
         self.image_worker = image_worker;
         self
@@ -1939,23 +1968,25 @@ impl MediaService {
         if id.is_nil() {
             return Err(MediaError::NotFound(id));
         }
-        let asset = AssetEntity::find_by_id(id)
-            .filter(AssetCol::TenantId.eq(tenant_id))
-            .one(&self.db)
+        let transaction = self.db.begin().await?;
+        let asset = self
+            .lock_asset_for_write(&transaction, tenant_id, id)
             .await?
             .ok_or(MediaError::NotFound(id))?;
         if asset.lifecycle_state == AssetState::Deleted.as_str() {
+            transaction.commit().await?;
             return Ok(());
         }
         let retained = AssetReferenceEntity::find()
             .filter(AssetReferenceCol::TenantId.eq(tenant_id))
             .filter(AssetReferenceCol::MediaId.eq(id))
-            .count(&self.db)
+            .count(&transaction)
             .await?;
         if retained > 0 {
             return Err(MediaError::AssetReferenced(id));
         }
         if asset.lifecycle_state == AssetState::DeletePending.as_str() {
+            transaction.commit().await?;
             self.reconcile_asset_deletion(tenant_id, id).await?;
             return Ok(());
         }
@@ -1965,7 +1996,6 @@ impl MediaService {
             return Err(MediaError::NotFound(id));
         }
         let now = Utc::now().fixed_offset();
-        let transaction = self.db.begin().await?;
         let mut active: AssetActiveModel = asset.into();
         active.lifecycle_state = Set(AssetState::DeletePending.as_str().to_string());
         active.active_blob_id = Set(None);
@@ -2042,11 +2072,10 @@ impl MediaService {
         if media_id.is_nil() {
             return Err(MediaError::NotFound(media_id));
         }
-        let asset = AssetEntity::find_by_id(media_id)
-            .filter(AssetCol::TenantId.eq(tenant_id))
-            .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
-            .one(transaction)
+        let asset = self
+            .lock_asset_for_write(transaction, tenant_id, media_id)
             .await?
+            .filter(|asset| asset.lifecycle_state == AssetState::Active.as_str())
             .ok_or(MediaError::NotFound(media_id))?;
         let input = input
             .normalize()
@@ -2179,15 +2208,11 @@ impl MediaService {
         let target_locale = input.target.locale.into_inner();
         let backend = self.db.get_database_backend();
 
-        let asset_query = AssetEntity::find()
-            .filter(AssetCol::TenantId.eq(tenant_id))
-            .filter(AssetCol::Id.eq(media_id));
-        let asset = match backend {
-            DbBackend::Sqlite => asset_query.one(transaction).await?,
-            _ => asset_query.lock_exclusive().one(transaction).await?,
-        }
-        .filter(|asset| asset.lifecycle_state == AssetState::Active.as_str())
-        .ok_or(MediaError::NotFound(media_id))?;
+        let asset = self
+            .lock_asset_for_write(transaction, tenant_id, media_id)
+            .await?
+            .filter(|asset| asset.lifecycle_state == AssetState::Active.as_str())
+            .ok_or(MediaError::NotFound(media_id))?;
         if media_resource_revision(&asset) != input.expected_resource_revision {
             return Err(MediaError::ResourceRevisionConflict { media_id });
         }
@@ -2453,7 +2478,24 @@ impl MediaService {
                     let blob_id = row.id;
                     let tenant_id = row.tenant_id;
                     let transaction = self.db.begin().await?;
-                    let mut active: BlobActiveModel = row.into();
+                    // Deletion acquires the asset before its blobs. Reuse that
+                    // order and never overwrite a newer lifecycle transition
+                    // with a stale object-store probe.
+                    let asset = self
+                        .lock_asset_for_write(&transaction, tenant_id, asset_id)
+                        .await?
+                        .ok_or(MediaError::NotFound(asset_id))?;
+                    let current = BlobEntity::find_by_id(blob_id)
+                        .filter(BlobCol::TenantId.eq(tenant_id))
+                        .filter(BlobCol::AssetId.eq(asset_id))
+                        .one(&transaction)
+                        .await?
+                        .ok_or(MediaError::NotFound(blob_id))?;
+                    if current.state != BlobState::Ready.as_str() {
+                        transaction.commit().await?;
+                        continue;
+                    }
+                    let mut active: BlobActiveModel = current.into();
                     active.state = Set(BlobState::Failed.as_str().to_string());
                     active.reconcile_attempts = Set(active
                         .reconcile_attempts
@@ -2463,11 +2505,7 @@ impl MediaService {
                     active.last_error = Set(Some("object missing from storage".to_string()));
                     active.last_reconciled_at = Set(Utc::now().fixed_offset());
                     active.update(&transaction).await?;
-                    let asset = AssetEntity::find_by_id(asset_id)
-                        .filter(AssetCol::TenantId.eq(tenant_id))
-                        .one(&transaction)
-                        .await?;
-                    if asset.as_ref().and_then(|asset| asset.active_blob_id) == Some(blob_id) {
+                    if asset.active_blob_id == Some(blob_id) {
                         let now = Utc::now().fixed_offset();
                         let update = AssetEntity::update_many()
                             .col_expr(

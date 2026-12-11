@@ -86,6 +86,9 @@ session, and a confirmed deletion triggers a fresh list and usage read.
   active assets, counts only exact target-row values, and brackets the
   aggregate with its owner cursor. Translation writes, translated-asset
   deletion, and active-asset failure all append cursor evidence transactionally.
+  Ordinary and exact locale writers, deletion admission and missing-object
+  reconciliation serialize on the tenant-scoped asset before reading mutable
+  state. A stale missing-object probe cannot overwrite a newer tombstone.
   PostgreSQL assigns journal positions at commit under a tenant-local head;
   SQLite serializes writers. The migration backfills retained history. Roll
   out the migration before switching Media readers, and drain old inventory

@@ -97,6 +97,74 @@ async fn media_change_cursor_follows_commit_order_not_uuid_order() -> TestResult
     cleanup
 }
 
+#[tokio::test]
+#[ignore = "requires RUSTOK_MEDIA_TEST_POSTGRES_URL"]
+async fn concurrent_media_translation_upserts_advance_distinct_revisions() -> TestResult<()> {
+    let database = TestDatabase::setup().await?;
+    let result = run_concurrent_upserts(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn run_concurrent_upserts(database: &TestDatabase) -> TestResult<()> {
+    let directory = tempfile::tempdir()?;
+    let storage = StorageRuntime::local(&LocalStorageConfig {
+        base_dir: directory.path().display().to_string(),
+        base_url: "/media".to_string(),
+        fsync: false,
+    })?;
+    let tenant_id = Uuid::new_v4();
+    let observer = database.connection().await?;
+    observer
+        .execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Postgres,
+            "INSERT INTO tenants (id) VALUES ($1)",
+            [tenant_id.into()],
+        ))
+        .await?;
+    let left = MediaService::new(database.connection().await?, storage.clone());
+    let right = MediaService::new(database.connection().await?, storage);
+    let media = left.upload(png_upload(tenant_id)).await?;
+    let input = |title: &str| UpsertTranslationInput {
+        locale: "en".to_string(),
+        title: Some(title.to_string()),
+        alt_text: None,
+        caption: None,
+    };
+    let initial = left.upsert_translation(tenant_id, media.id, input("initial")).await?;
+    assert_eq!(initial.revision, 1);
+
+    // Both ordinary writers must use the same asset fence as exact apply.
+    let lock = observer.begin().await?;
+    lock.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "UPDATE media_assets SET updated_at = updated_at WHERE id = $1 AND tenant_id = $2",
+        [media.id.into(), tenant_id.into()],
+    ))
+    .await?;
+    let writes = async {
+        tokio::join!(
+            left.upsert_translation(tenant_id, media.id, input("left")),
+            right.upsert_translation(tenant_id, media.id, input("right")),
+        )
+    };
+    tokio::pin!(writes);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(250), &mut writes).await.is_err(),
+        "ordinary writes must wait for the asset fence"
+    );
+    lock.commit().await?;
+    let (left_result, right_result) = tokio::time::timeout(Duration::from_secs(5), &mut writes).await?;
+    let mut revisions = [left_result?.revision, right_result?.revision];
+    revisions.sort_unstable();
+    assert_eq!(revisions, [2, 3]);
+    let translations = left.get_translations(tenant_id, media.id).await?;
+    assert_eq!(translations.len(), 1);
+    assert_eq!(translations[0].revision, 3);
+    Ok(())
+}
+
 async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
     let directory = tempfile::tempdir()?;
     let storage = StorageRuntime::local(&LocalStorageConfig {

@@ -111,7 +111,9 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
   become `None`, and translation lists are returned in locale order.
 - `apply_exact_translation` locks the asset and ordered source/target locale
   rows in one owner transaction, checks both expected revisions, and advances
-  only the exact target revision.
+  only the exact target revision. Ordinary upserts, deletion admission, and
+  missing-object reconciliation use the same asset write fence; stale probes
+  cannot overwrite a newer blob lifecycle state.
 - Provider apply admits a `media`-scoped shared receipt before the owner write,
   then commits its result with the Media mutation and change evidence in the
   same transaction; the generic ledger never owns Media lifecycle semantics.

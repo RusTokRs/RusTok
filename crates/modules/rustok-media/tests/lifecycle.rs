@@ -194,6 +194,22 @@ async fn upload_persists_asset_and_immutable_blob_then_deletes_through_tombstone
         .expect("blob tombstone should remain");
     assert_eq!(deleted_asset.lifecycle_state, AssetState::Deleted.as_str());
     assert_eq!(deleted_blob.state, BlobState::Deleted.as_str());
+    let delete_changes = translation_change::Entity::find()
+        .filter(translation_change::Column::AssetId.eq(item.id))
+        .count(&database)
+        .await
+        .expect("translation journal should query");
+    service.delete(tenant_id, item.id).await.expect("repeat delete must be idempotent");
+    let after_repeat = asset::Entity::find_by_id(item.id).one(&database).await.unwrap().unwrap();
+    assert_eq!(after_repeat.deleted_at, deleted_asset.deleted_at);
+    assert_eq!(
+        translation_change::Entity::find()
+            .filter(translation_change::Column::AssetId.eq(item.id))
+            .count(&database)
+            .await
+            .unwrap(),
+        delete_changes
+    );
     assert!(matches!(
         service.get(tenant_id, item.id).await,
         Err(MediaError::NotFound(_))
