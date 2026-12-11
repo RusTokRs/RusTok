@@ -1,23 +1,10 @@
 use semver::{Version, VersionReq};
-use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::validation::{module_package_manifest_path, resolve_module_specs};
 use super::{ManifestError, ManifestManager, ManifestModuleSpec, ModulesManifest};
 
 type ModulePolicyCoRequisites = BTreeMap<String, BTreeMap<String, String>>;
-
-#[derive(Debug, Deserialize, Default)]
-struct PackageCoRequisiteManifest {
-    #[serde(default)]
-    co_requisites: BTreeMap<String, PackageCoRequisiteSpec>,
-}
-
-#[derive(Debug, Deserialize, Default)]
-struct PackageCoRequisiteSpec {
-    #[serde(default)]
-    version_req: String,
-}
 
 #[derive(Debug, Clone, Default)]
 struct StaticSelectionModule {
@@ -114,27 +101,12 @@ pub(super) fn load_package_corequisites(
         path: path.display().to_string(),
         error: error.to_string(),
     })?;
-    let package: PackageCoRequisiteManifest =
-        toml::from_str(&raw).map_err(|error| ManifestError::ModulePackageParse {
+    rustok_manifest::parse_package_corequisites(&raw).map_err(|error| {
+        ManifestError::ModulePackageParse {
             path: path.display().to_string(),
             error: error.to_string(),
-        })?;
-
-    Ok(package
-        .co_requisites
-        .into_iter()
-        .map(|(slug, spec)| {
-            let version_requirement = spec.version_req.trim();
-            (
-                slug,
-                if version_requirement.is_empty() {
-                    "*".to_string()
-                } else {
-                    version_requirement.to_string()
-                },
-            )
-        })
-        .collect())
+        }
+    })
 }
 
 fn validate_corequisite_selection(

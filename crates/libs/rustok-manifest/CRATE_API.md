@@ -51,3 +51,8 @@ dependency feature unification and runtime admission remain separate.
 - `ManifestError::MissingDependency`: Declared dependency not present in the manifest.
 - `ManifestError::CyclicDependency`: Cycle detected in the dependency graph.
 - `ManifestError::InvalidOwnership` / `InvalidTrustLevel`: Unsupported contract enum values.
+
+`parse_package_corequisites(raw)` projects package-owned deployment co-requisites,
+normalizes empty version requirements to `*`, and returns TOML parse errors.
+Topology and version validation against the active definition catalog remain
+with Modules.

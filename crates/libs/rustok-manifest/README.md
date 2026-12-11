@@ -21,6 +21,7 @@ It provides one canonical source of truth for both build-time tooling (`apps/ser
 
 - `load_modules_manifest` / `parse_modules_manifest`: Read and parse `modules.toml`.
 - `load_module_package_manifest` / `parse_module_package_manifest`: Read and parse `rustok-module.toml`.
+- `parse_package_corequisites`: Shared package co-requisite projection for serving and operational static policy.
 - `validate_modules_manifest`: Ensure platform composition invariants hold.
 - `validate_module_package_manifest`: Ensure scoped module contracts hold.
 - `compute_modules_manifest_hash`: Generate deterministic state hash.

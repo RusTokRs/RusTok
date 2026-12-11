@@ -216,42 +216,35 @@ async fn lock_static_module_policy_snapshot_in_transaction(
 )> {
     use crate::error::Error;
 
-    let owner_snapshot =
-        rustok_modules::SeaOrmModuleCompositionService::lock_active_snapshot_in_transaction(tx)
-            .await
-            .map_err(|error| Error::Message(format!("module composition lock failed: {error}")))?;
-    let snapshot = super::platform_composition::PlatformCompositionService::snapshot_from_owner(
-        owner_snapshot,
-    )
-    .map_err(|error| Error::Message(format!("module composition decode failed: {error}")))?;
-    let corequisites =
-        crate::modules::ManifestManager::module_policy_corequisites(&snapshot.manifest)
-            .map_err(|error| Error::Message(format!("module co-requisites unavailable: {error}")))?
-            .into_iter()
-            .flat_map(|(module_slug, required_modules)| {
-                required_modules.into_iter().map(
-                    move |(required_module_slug, version_requirement)| {
-                        rustok_modules::ModuleEffectivePolicyCoRequisite {
-                            module_slug: module_slug.clone(),
-                            required_module_slug,
-                            version_requirement,
-                        }
-                    },
-                )
-            });
-    let (policy, state) = ModuleControlPlane::new(db.clone())
+    ModuleControlPlane::new(db.clone())
         .policy_revision_consumer()
-        .lock_and_resolve_static_policy_state_in_transaction(
-            tx,
-            tenant_id,
-            "module.lifecycle",
-            registry,
-            snapshot.manifest.settings.default_enabled.iter().cloned(),
-            corequisites,
-        )
+        .lock_active_static_policy_in_transaction(tx, tenant_id, registry, |owner_snapshot| {
+            let snapshot =
+                super::platform_composition::PlatformCompositionService::snapshot_from_owner(
+                    owner_snapshot,
+                )
+                .map_err(|error| ModuleLifecycleDbWriterError::Configuration(error.to_string()))?;
+            let defaults = snapshot.manifest.settings.default_enabled.clone();
+            let corequisites =
+                crate::modules::ManifestManager::module_policy_corequisites(&snapshot.manifest)
+                    .map_err(|error| ModuleLifecycleDbWriterError::Configuration(error.to_string()))?
+                    .into_iter()
+                    .flat_map(|(module_slug, required_modules)| {
+                        required_modules.into_iter().map(
+                            move |(required_module_slug, version_requirement)| {
+                                rustok_modules::ModuleEffectivePolicyCoRequisite {
+                                    module_slug: module_slug.clone(),
+                                    required_module_slug,
+                                    version_requirement,
+                                }
+                            },
+                        )
+                    })
+                    .collect();
+            Ok((snapshot, defaults, corequisites))
+        })
         .await
-        .map_err(|error| Error::Message(format!("module policy lock failed: {error}")))?;
-    Ok((snapshot, policy, state))
+        .map_err(|error| Error::Message(format!("module policy lock failed: {error}")))
 }
 
 /// Begin a Flex owner transaction with the tenant-parent fence only.

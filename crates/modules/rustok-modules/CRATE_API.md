@@ -406,3 +406,12 @@ restart evidence remains open. See the [Inventory packet](../rustok-inventory/co
   returns the same lease without extending it; after expiry only a fresh
   request can claim. Claim history is append-only. This is not a completion
   receipt or authority to sign, publish, or activate.
+
+### Transaction-bound serving static policy
+
+`SeaOrmModulePolicyRevisionConsumer::lock_active_static_policy_in_transaction`
+locks the verified active composition before the canonical `module.lifecycle`
+cursor, then resolves effective policy on the caller's transaction. The host
+adapts the locked manifest into registry-specific defaults and package
+co-requisites. Earlier tenant/identity fences and the final mutation/outbox
+commit remain the caller's responsibility.
