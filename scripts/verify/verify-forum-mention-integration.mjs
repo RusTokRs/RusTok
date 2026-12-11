@@ -105,10 +105,22 @@ requireText(profileServices, "if handles.len() > MAX_PROFILE_HANDLE_BATCH", "Pro
 requireText(profileServices, "pub async fn find_profile_records_by_handles", "Profiles owner must implement bounded batch handle lookup");
 requireText(profileMentionPort, "pub trait ProfileMentionReader", "Profiles must publish the narrow mention lookup contract");
 requireText(profilesReader, "impl ProfileMentionReader for ProfileService", "Profiles must own the mention lookup adapter");
-requireText(profilesReader, "record.status != ProfileStatus::Active", "Profiles must exclude inactive mention targets");
+requireText(profilesReader, "status == ProfileStatus::Active", "Profiles must exclude inactive mention targets");
 requireText(profilesReader, "ProfileVisibility::Public | ProfileVisibility::Authenticated", "Profiles must exclude private mention targets");
 requireText(mentionSource, ".find_mention_targets(", "Forum mention resolution must use bounded Profiles mention lookup");
-requireText(mentionService, ".find_mention_targets(", "Forum mention persistence must recheck eligibility through the same port");
+requireText(profileMentionPort, "pub trait ProfileMentionTransactionReader: ProfileMentionReader", "Profiles must publish a transaction-bound recheck");
+requireText(mentionService, ".find_mention_targets_in_tx(txn, prepared.tenant_id, &handles)", "Forum mention persistence must pass its write transaction to Profiles");
+requireText(profilesReader, ".order_by_asc(entities::profile::Column::UserId)", "Profiles must acquire the mention locks in stable order");
+requireText(profilesReader, "DbBackend::Postgres => Ok(query.lock_shared())", "Profiles must fence concurrent changes to the admitted identities");
+requireOrder(
+  mentionService,
+  [
+    "lock_source_in_tx(txn, prepared.tenant_id, prepared.target)",
+    "self.revalidate_resolved(txn, &prepared)",
+    "forum_relation_revision::ActiveModel",
+  ],
+  "Forum must recheck admission after locking the source and before writing relations",
+);
 requireText(importRelations, "normalize_profile_handle(&binding.handle)", "Import mention bindings must use the same canonical handle grammar");
 if (importRelations.includes("rustok_profiles::")) {
   failures.push("Forum import mention preparation must not link the Profiles implementation");

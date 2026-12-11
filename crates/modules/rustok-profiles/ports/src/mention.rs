@@ -37,3 +37,20 @@ pub trait ProfileMentionReader: Send + Sync {
         tenant_default_locale: Option<&str>,
     ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError>;
 }
+
+/// Revalidate identity on the caller's write transaction before committing a
+/// mention relation. Implementations may not substitute a pool connection.
+///
+/// PostgreSQL implementations hold the matching owner rows until transaction
+/// settlement so visibility, status, and handle changes cannot interleave
+/// between successful admission and the caller's write.
+#[cfg(feature = "transactions")]
+#[async_trait]
+pub trait ProfileMentionTransactionReader: ProfileMentionReader {
+    async fn find_mention_targets_in_tx(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        handles: &[String],
+    ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError>;
+}

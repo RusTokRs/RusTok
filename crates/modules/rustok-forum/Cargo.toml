@@ -91,6 +91,7 @@ server = [
     "dep:rustok-notifications",
     "dep:rustok-outbox-storage",
     "dep:rustok-profiles-ports",
+    "rustok-profiles-ports/transactions",
     "dep:rustok-reactions",
     "dep:rustok-seo-targets",
     "dep:rustok-translation-targets",

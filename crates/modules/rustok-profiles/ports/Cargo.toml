@@ -8,9 +8,14 @@ repository.workspace = true
 description = "Profiles-owned audience and summary read contracts"
 readme = "README.md"
 
+[features]
+default = []
+transactions = ["dep:sea-orm"]
+
 [dependencies]
 async-graphql.workspace = true
 async-trait.workspace = true
+sea-orm = { workspace = true, optional = true }
 serde.workspace = true
 thiserror.workspace = true
 uuid.workspace = true

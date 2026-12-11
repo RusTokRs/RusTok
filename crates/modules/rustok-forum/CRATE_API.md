@@ -346,9 +346,12 @@ remains mandatory in the canonical plan.
   import callers can bind the reader explicitly with `with_mention_reader`.
   Plain content and moderator-audience mentions need no Profiles provider.
   Writes containing individual mentions fail closed when the provider is absent.
-  The Forum relation owner revalidates the exact identity before persistence.
-  The embedded Profiles reader still uses its own connection, so the recheck is
-  not an atomic cross-owner transaction fence.
+  The preflight resolves mentions through the deployment reader. At persistence,
+  Forum locks the source and passes its write transaction back to the Profiles
+  owner to recheck exact identity, active status and mention visibility. On
+  PostgreSQL the matching profile rows are share-locked in user-ID order until
+  the content, relation and events commit or roll back. SQLite uses the same
+  caller transaction, without a second pool connection.
 
 - `ForumMentionEvent` is a sealed `rustok-events` family with v1 `forum.mention.user_added` and `forum.mention.audience_added` contracts.
 - Event payloads contain the source kind/ID/relation revision/locale plus resolved user ID or typed audience; they contain no contact data, profile handle snapshot or rendered body.

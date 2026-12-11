@@ -102,8 +102,9 @@ solution reconciliation uses the same topic visibility rule.
   narrower Profiles mention port and import preparation uses the published
   handle grammar. The host selects the reader for GraphQL, REST and native
   commands; standalone import callers bind it explicitly. Text without
-  individual mentions does not require Profiles. The embedded reader still
-  uses its own connection for revalidation, not a shared transaction;
+  individual mentions does not require Profiles. The final identity and mention
+  admission check runs on the borrowed Forum write transaction; PostgreSQL holds
+  the admitted profile rows until settlement;
 - uses `rustok-channel` for visibility and SEO gating;
 - the canonical `use_reactions` engagement setting is persisted in static module
   settings and consumed through the tenant-module runtime API. Forum never imports

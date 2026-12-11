@@ -11,3 +11,8 @@ depending on Profiles persistence or its provider implementations.
   handle for eligible mentions. The Profiles owner admits active public or
   authenticated profiles; other targets are omitted. A mention identity is
   neither a presentation grant nor authority to deliver a notification.
+
+Server consumers opt into the `transactions` feature for
+`ProfileMentionTransactionReader`. It rechecks identity, status and visibility
+on the caller's write transaction and must not fall back to a pool connection.
+The default presentation and handle contracts remain independent of SeaORM.

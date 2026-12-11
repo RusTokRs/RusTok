@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::{RichTextDocument, RichTextNode, normalize_locale_tag};
 use rustok_profiles_ports::{
-    ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget, normalize_profile_handle,
+    ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget,
+    ProfileMentionTransactionReader, normalize_profile_handle,
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -10,7 +11,7 @@ use uuid::Uuid;
 use crate::error::{ForumError, ForumResult};
 
 /// Deployment-selected reader for Forum mention admission.
-pub type SharedForumMentionReader = std::sync::Arc<dyn ProfileMentionReader>;
+pub type SharedForumMentionReader = std::sync::Arc<dyn ProfileMentionTransactionReader>;
 
 pub const FORUM_MAX_MENTION_TARGETS_PER_REVISION: usize = 32;
 pub const FORUM_MAX_QUOTE_REFERENCES_PER_REVISION: usize = 32;

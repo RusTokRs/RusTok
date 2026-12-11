@@ -5,7 +5,10 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::RichTextDocument;
 use rustok_core::SecurityContext;
-use rustok_profiles_ports::{ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget};
+use rustok_profiles_ports::{
+    ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget,
+    ProfileMentionTransactionReader,
+};
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectOptions, ConnectionTrait, Database,
     DatabaseConnection, EntityTrait, IntoActiveModel, PaginatorTrait, QueryFilter,
@@ -44,6 +47,19 @@ impl ProfileMentionReader for FakeProfileMentionReader {
             }
         }
         Ok(result)
+    }
+}
+
+#[async_trait]
+impl ProfileMentionTransactionReader for FakeProfileMentionReader {
+    async fn find_mention_targets_in_tx(
+        &self,
+        _txn: &sea_orm::DatabaseTransaction,
+        tenant_id: Uuid,
+        handles: &[String],
+    ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
+        self.find_mention_targets(tenant_id, handles, None, None)
+            .await
     }
 }
 
@@ -1933,10 +1949,7 @@ async fn quote_history_schema_and_capture_refuse_rollback_after_first_snapshot()
 
 #[tokio::test]
 async fn revoked_mention_target_is_not_persisted() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
     struct RevocableReader {
-        admitted: AtomicBool,
         target: ProfileMentionTarget,
     }
 
@@ -1951,25 +1964,58 @@ async fn revoked_mention_target_is_not_persisted() {
         ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
             assert_eq!(tenant_id, self.target.tenant_id);
             assert_eq!(handles, &[self.target.handle.as_str()]);
-            Ok(if self.admitted.load(Ordering::SeqCst) {
-                HashMap::from([(self.target.handle.clone(), self.target.clone())])
-            } else {
-                HashMap::new()
-            })
+            // The preflight keeps admitting Alice. Only the transaction
+            // sees the revocation below, so falling back to this method fails.
+            Ok(HashMap::from([(
+                self.target.handle.clone(),
+                self.target.clone(),
+            )]))
+        }
+    }
+
+    #[async_trait]
+    impl ProfileMentionTransactionReader for RevocableReader {
+        async fn find_mention_targets_in_tx(
+            &self,
+            txn: &sea_orm::DatabaseTransaction,
+            tenant_id: Uuid,
+            handles: &[String],
+        ) -> Result<HashMap<String, ProfileMentionTarget>, ProfileMentionReadError> {
+            assert_eq!(tenant_id, self.target.tenant_id);
+            assert_eq!(handles, &[self.target.handle.as_str()]);
+            let row = txn
+                .query_one_raw(sea_orm::Statement::from_string(
+                    sea_orm::DbBackend::Sqlite,
+                    "SELECT admitted FROM mention_test_admission",
+                ))
+                .await
+                .expect("read admission on the Forum transaction")
+                .expect("admission row exists");
+            let admitted: i32 = row.try_get("", "admitted").expect("admission flag");
+            assert_eq!(
+                admitted, 0,
+                "the same transaction sees the uncommitted revocation"
+            );
+            Ok(HashMap::new())
         }
     }
 
     let db = setup_db().await;
+    db.execute_unprepared("CREATE TABLE mention_test_admission (admitted INTEGER NOT NULL);")
+        .await
+        .expect("create admission fixture");
+    db.execute_unprepared("INSERT INTO mention_test_admission VALUES (1);")
+        .await
+        .expect("seed admitted identity");
     let tenant = Uuid::new_v4();
     let topic = Uuid::new_v4();
     let body = "Hello @alice";
     insert_topic_source(&db, tenant, topic, body).await;
     let before = relation_revision_count(&db, tenant).await;
     let reader = Arc::new(RevocableReader {
-        admitted: AtomicBool::new(true),
         target: profile(tenant, Uuid::new_v4(), "alice"),
     });
-    let service = MentionRelationService::with_profiles(db.clone(), reader.clone());
+    let service = MentionRelationService::with_profiles(db.clone(), reader);
     let prepared = service
         .prepare(
             tenant,
@@ -1981,8 +2027,10 @@ async fn revoked_mention_target_is_not_persisted() {
         )
         .await
         .expect("initial lookup admits Alice");
-    reader.admitted.store(false, Ordering::SeqCst);
     let txn = db.begin().await.expect("transaction");
+    txn.execute_unprepared("UPDATE mention_test_admission SET admitted = 0;")
+        .await
+        .expect("revoke mention admission in the caller transaction");
     let result = service.persist_in_tx(&txn, prepared).await;
     assert!(matches!(
         result,

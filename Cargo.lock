@@ -18431,6 +18431,7 @@ version = "0.1.0"
 dependencies = [
  "async-graphql",
  "async-trait",
+ "sea-orm",
  "serde",
  "thiserror 2.0.21",
  "uuid",

@@ -17,6 +17,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = ["server"]
 server = [
   "ports",
+  "rustok-profiles-ports/transactions",
   "migrations",
   "dep:async-graphql",
   "dep:serde",

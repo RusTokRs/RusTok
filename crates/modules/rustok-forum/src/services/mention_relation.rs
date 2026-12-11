@@ -10,9 +10,7 @@ use crate::mentions::{
     validate_forum_quote_references,
 };
 use chrono::Utc;
-use rustok_api::{
-    Action, PLATFORM_FALLBACK_LOCALE, PortContext, Resource, RichTextDocument, normalize_locale_tag,
-};
+use rustok_api::{Action, PortContext, Resource, RichTextDocument, normalize_locale_tag};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext};
 use rustok_events::ForumMentionEvent;
@@ -301,7 +299,11 @@ impl MentionRelationService {
         Self::new(db, None).with_mention_reader(Some(profiles))
     }
 
-    async fn revalidate_resolved(&self, prepared: &PreparedMentionRelations) -> ForumResult<()> {
+    async fn revalidate_resolved(
+        &self,
+        txn: &DatabaseTransaction,
+        prepared: &PreparedMentionRelations,
+    ) -> ForumResult<()> {
         if prepared.resolved.users().is_empty() {
             return Ok(());
         }
@@ -315,12 +317,7 @@ impl MentionRelationService {
             .profiles
             .as_deref()
             .ok_or_else(crate::mentions::mention_reader_unavailable)?
-            .find_mention_targets(
-                prepared.tenant_id,
-                &handles,
-                Some(prepared.locale.as_str()),
-                Some(PLATFORM_FALLBACK_LOCALE),
-            )
+            .find_mention_targets_in_tx(txn, prepared.tenant_id, &handles)
             .await
             .map_err(|_| ForumError::MentionTargetUnavailable)?;
         if fresh.len() != prepared.resolved.users().len() {
@@ -368,7 +365,9 @@ impl MentionRelationService {
         };
         let candidates = extract_forum_mention_candidates(document, policy)?;
         let resolved = resolve_forum_mentions_with_reader(
-            self.profiles.as_deref(),
+            self.profiles
+                .as_deref()
+                .map(|reader| reader as &dyn rustok_profiles_ports::ProfileMentionReader),
             tenant_id,
             candidates,
             Some(&locale),
@@ -412,10 +411,9 @@ impl MentionRelationService {
     ) -> ForumResult<MentionRelationSyncResult> {
         lock_source_in_tx(txn, prepared.tenant_id, prepared.target).await?;
         ensure_prepared_matches_source_in_tx(txn, &prepared).await?;
-        // Revalidate after acquiring the source lock. The Profiles reader still
-        // uses its own connection, so this is a fresh admission check, not a
-        // cross-owner transaction fence.
-        self.revalidate_resolved(&prepared).await?;
+        // Source rows are fenced first; the Profiles owner reads and holds
+        // the admitted identities on this transaction before any relation write.
+        self.revalidate_resolved(txn, &prepared).await?;
         let latest =
             latest_revision_in_tx(txn, prepared.tenant_id, prepared.target, &prepared.locale)
                 .await?;
