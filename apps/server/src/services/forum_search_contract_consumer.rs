@@ -96,7 +96,7 @@ struct ForumSearchContractStartupReservation;
 
 pub struct ForumSearchContractConsumerWorkerHandle {
     instance_id: u64,
-    _handle: JoinHandle<()>,
+    _handle: JoinHandle<rustok_core::Result<()>>,
 }
 
 impl ForumSearchContractConsumerWorkerHandle {
@@ -112,7 +112,7 @@ impl ForumSearchContractConsumerWorkerHandle {
         !self.is_finished()
     }
 
-    pub(crate) fn into_task(self) -> JoinHandle<()> {
+    pub(crate) fn into_task(self) -> JoinHandle<rustok_core::Result<()>> {
         self._handle
     }
 }
@@ -270,36 +270,22 @@ async fn forum_search_contract_consumer_loop(
     poison_publisher_id: Uuid,
     config: ForumSearchContractWorkerConfig,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
-) {
+) -> rustok_core::Result<()> {
     loop {
         if !may_admit_next_worker_operation(&stop_rx) {
             tracing::info!("Forum Search typed invalidation consumer stopped");
             break;
         }
 
-        let received = tokio::select! {
-            result = group.receive_delivery() => Some(result),
-            changed = stop_rx.changed() => {
-                if changed.is_err() || *stop_rx.borrow() {
-                    None
-                } else {
-                    continue;
-                }
-            }
-        };
-        let Some(received) = received else {
-            tracing::info!("Forum Search typed invalidation consumer stopped before receive");
+        let Some(received) = rustok_events_module::receive_delivery_until_stop(
+            &mut stop_rx,
+            group.receive_delivery(),
+        )
+        .await
+        else {
+            tracing::info!("Forum Search typed invalidation consumer stopped before delivery admission");
             break;
         };
-        // The broker receive and shutdown notification may become ready
-        // simultaneously. Never admit a new projection/DLQ side effect after
-        // stop, even if select returned the delivery branch.
-        if !may_admit_next_worker_operation(&stop_rx) {
-            tracing::info!(
-                "Forum Search typed consumer received a broker delivery during shutdown; source offset remains uncommitted"
-            );
-            break;
-        }
 
         let keep_running = match received {
             Ok(Some(PersistentContractDelivery::Event(consumed))) => {
@@ -341,9 +327,9 @@ async fn forum_search_contract_consumer_loop(
             break;
         }
     }
-    if group.shutdown().await.is_err() {
-        tracing::warn!("Forum Search contract consumer group shutdown failed");
-    }
+    group.shutdown().await.map_err(|_| {
+        rustok_core::Error::External("Forum Search contract consumer group shutdown failed".into())
+    })
 }
 
 #[allow(clippy::too_many_arguments)]

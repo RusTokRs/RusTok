@@ -196,6 +196,7 @@ for (const marker of [
 }
 
 for (const marker of [
+  "rustok_events_module::receive_delivery_until_stop(",
   "forum_search_dlq_publication_ambiguous",
   "forum_search_poison_reconciliation_required",
   "ConsumerPoisonPublishClaim::ReconciliationRequired",

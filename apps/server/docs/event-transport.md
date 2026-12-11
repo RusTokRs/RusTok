@@ -249,6 +249,11 @@ keep their existing cursor ownership and are drained on host shutdown rather
 than being aborted with the failed task. Incident recovery for the failed
 topic requires a controlled worker restart; no offset is skipped.
 
+Forum Search, Product Index refresh and Social Graph Index use the Events-owned
+receive admission gate. The host waits for each admitted operation before
+closing its cursor; a cursor close error is a failed runtime drain, not a
+successful task join. This does not change their ACK, retry or poison policies.
+
 Settings and runtime locations:
 
 - bootstrap settings: `apps/server/src/common/settings.rs`

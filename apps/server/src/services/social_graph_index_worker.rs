@@ -106,7 +106,7 @@ struct SocialGraphIndexStartupReservation;
 
 pub struct SocialGraphIndexWorkerHandle {
     instance_id: u64,
-    _handle: JoinHandle<()>,
+    _handle: JoinHandle<rustok_core::Result<()>>,
 }
 
 impl SocialGraphIndexWorkerHandle {
@@ -118,7 +118,7 @@ impl SocialGraphIndexWorkerHandle {
         self._handle.is_finished()
     }
 
-    pub(crate) fn into_task(self) -> JoinHandle<()> {
+    pub(crate) fn into_task(self) -> JoinHandle<rustok_core::Result<()>> {
         self._handle
     }
 
@@ -283,7 +283,7 @@ async fn social_graph_index_worker_loop(
     poison_publisher_id: Uuid,
     config: SocialGraphIndexWorkerConfig,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
-) {
+) -> rustok_core::Result<()> {
     loop {
         if !may_admit_next_worker_operation(&stop_rx) {
             record_worker_termination("shutdown");
@@ -349,9 +349,9 @@ async fn social_graph_index_worker_loop(
             }
         }
     }
-    if consumer.shutdown().await.is_err() {
-        tracing::warn!("Social Graph Index consumer group shutdown failed");
-    }
+    consumer.shutdown().await.map_err(|_| {
+        rustok_core::Error::External("Social Graph Index consumer group shutdown failed".into())
+    })
 }
 
 async fn handle_event_delivery(

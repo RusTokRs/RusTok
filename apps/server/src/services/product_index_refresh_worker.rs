@@ -98,7 +98,7 @@ impl ProductIndexRefreshWorkerConfig {
 struct ProductIndexRefreshStartupReservation;
 
 pub struct ProductIndexRefreshWorkerHandle {
-    handle: JoinHandle<()>,
+    handle: JoinHandle<rustok_core::Result<()>>,
 }
 
 impl ProductIndexRefreshWorkerHandle {
@@ -106,7 +106,7 @@ impl ProductIndexRefreshWorkerHandle {
         !self.handle.is_finished()
     }
 
-    pub(crate) fn into_task(self) -> JoinHandle<()> {
+    pub(crate) fn into_task(self) -> JoinHandle<rustok_core::Result<()>> {
         self.handle
     }
 }
@@ -346,7 +346,7 @@ async fn product_index_refresh_worker_loop(
     runtime: ProductIndexRefreshRuntime,
     config: ProductIndexRefreshWorkerConfig,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
-) {
+) -> rustok_core::Result<()> {
     loop {
         if !may_admit_next_worker_operation(&stop_rx) {
             record_worker_termination("shutdown");
@@ -404,9 +404,9 @@ async fn product_index_refresh_worker_loop(
             }
         }
     }
-    if runtime.group.shutdown().await.is_err() {
-        tracing::warn!("Product Index refresh consumer group shutdown failed");
-    }
+    runtime.group.shutdown().await.map_err(|_| {
+        rustok_core::Error::External("Product Index refresh consumer group shutdown failed".into())
+    })
 }
 
 async fn process_consumed_delivery(

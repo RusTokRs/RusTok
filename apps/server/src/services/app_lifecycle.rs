@@ -973,13 +973,21 @@ async fn drain_iggy_journal_publisher(
     ctx: &ServerRuntimeContext,
     worker: IggyJournalPublisherHandle,
 ) {
-    let mut task = ShutdownJoinHandle::new(worker.into_task());
-    let stage = "Iggy journal publisher";
+    drain_fallible_event_worker(ctx, "Iggy journal publisher", worker.into_task()).await;
+}
+
+// Preserve transport close failures as well as task join failures.
+async fn drain_fallible_event_worker(
+    ctx: &ServerRuntimeContext,
+    stage: &'static str,
+    task: JoinHandle<rustok_core::Result<()>>,
+) {
+    let mut task = ShutdownJoinHandle::new(task);
     match tokio::time::timeout(Duration::from_secs(5), task.handle_mut()).await {
         Ok(Ok(Ok(()))) => task.disarm(),
         Ok(result) => {
             task.disarm();
-            tracing::warn!(?result, "Iggy journal publisher failed during shutdown");
+            tracing::warn!(worker = stage, ?result, "Event worker failed during shutdown");
             record_runtime_shutdown_failure(ctx, stage);
         }
         Err(_) => {
@@ -990,7 +998,7 @@ async fn drain_iggy_journal_publisher(
             {
                 task.disarm();
             }
-            tracing::warn!("Iggy journal publisher shutdown timed out");
+            tracing::warn!(worker = stage, "Event worker shutdown timed out");
             record_runtime_shutdown_failure(ctx, stage);
         }
     }
@@ -2038,10 +2046,9 @@ async fn drain_runtime_workers(
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::product_index_refresh_worker::ProductIndexRefreshWorkerHandle,
         >(runtime_ctx)
-            && !await_runtime_worker_shutdown("Product index refresh", Some(worker.into_task()))
-                .await
         {
-            failures.record("Product index refresh");
+            drain_fallible_event_worker(runtime_ctx, "Product index refresh", worker.into_task())
+                .await;
         }
     };
     #[cfg(not(feature = "mod-product"))]
@@ -2053,13 +2060,9 @@ async fn drain_runtime_workers(
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::social_graph_index_worker::SocialGraphIndexWorkerHandle,
         >(runtime_ctx)
-            && !await_runtime_worker_shutdown(
-                "Social Graph Index consumer",
-                Some(worker.into_task()),
-            )
-            .await
         {
-            failures.record("Social Graph Index consumer");
+            drain_fallible_event_worker(runtime_ctx, "Social Graph Index consumer", worker.into_task())
+                .await;
         }
     };
     #[cfg(not(feature = "mod-social_graph"))]
@@ -2154,10 +2157,9 @@ async fn drain_runtime_workers(
         if let Some(worker) = take_direct_worker_for_shutdown::<
             crate::services::forum_search_inbox_worker::ForumSearchContractConsumerWorkerHandle,
         >(runtime_ctx)
-            && !await_module_worker_shutdown("Forum Search contract consumer", worker.into_task())
-                .await
         {
-            failures.record("Forum Search contract consumer");
+            drain_fallible_event_worker(runtime_ctx, "Forum Search contract consumer", worker.into_task())
+                .await;
         }
     };
     #[cfg(not(feature = "mod-forum"))]
@@ -2926,6 +2928,29 @@ mod tests {
 
         finish_tx.send(()).expect("release send");
         shutdown.await.expect("shutdown finishes after email");
+    }
+
+    #[tokio::test]
+    async fn event_worker_close_failure_is_retained_by_runtime_drain() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        super::drain_fallible_event_worker(
+            &ctx,
+            "event cursor",
+            tokio::spawn(async { Err(rustok_core::Error::External("close failed".into())) }),
+        )
+        .await;
+        assert!(super::RuntimeShutdownFailures::ensure(&ctx).result().is_err());
+
+        super::drain_fallible_event_worker(
+            &ctx,
+            "event cursor",
+            tokio::spawn(async { Ok(()) }),
+        )
+        .await;
+        assert!(super::RuntimeShutdownFailures::ensure(&ctx).result().is_err());
     }
 
     #[test]
