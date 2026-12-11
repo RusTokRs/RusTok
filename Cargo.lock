@@ -16217,6 +16217,7 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-iggy",
+ "rustok-iggy-connector",
  "rustok-outbox",
  "rustok-outbox-storage",
  "rustok-runtime",

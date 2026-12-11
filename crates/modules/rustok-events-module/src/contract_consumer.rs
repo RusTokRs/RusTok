@@ -3,6 +3,18 @@
 //! The caller still chooses terminal results and settles durable receipts.
 
 use std::sync::Arc;
+use std::time::Duration;
+
+use rustok_iggy_connector::migrations::{
+    ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceipt,
+    ConsumerPoisonReceiptStore,
+};
+use rustok_runtime::wait_for_worker_retry_or_stop;
+use rustok_telemetry::runtime_consumer_metrics;
+use tokio::sync::watch;
+use uuid::Uuid;
+
+use crate::ConsumerRetryPolicy;
 
 use rustok_core::Result;
 use rustok_events::ContractEventEnvelope;
@@ -140,6 +152,7 @@ impl ContractDecodeFailure {
 
 /// Immutable poison publication descriptor. The receipt owner can read the
 /// exact physical identity but cannot mutate the packet or its ACK metadata.
+#[derive(Clone)]
 pub struct ContractPoison {
     source: ConsumedContractDecodeFailure,
     stable_error_code: String,
@@ -249,11 +262,229 @@ impl ContractConsumer {
     }
 }
 
+
+/// Policy for neutral poison only. Domain owners still decide whether a
+/// delivery is poison and satisfy their owner-specific obligations before ACK.
+#[derive(Clone, Copy)]
+pub struct NeutralPoisonPolicy {
+    pub retry: ConsumerRetryPolicy,
+    pub dlq_enabled: bool,
+    pub metrics_consumer: Option<&'static str>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NeutralPoisonError {
+    Stopped,
+    Identity,
+    Lookup,
+    Disabled,
+    Claim,
+    ReconciliationRequired,
+    PublicationAmbiguous,
+    Settlement,
+}
+
+impl NeutralPoisonPolicy {
+    fn failure(self, stage: &'static str, code: &str) {
+        if let Some(consumer) = self.metrics_consumer {
+            runtime_consumer_metrics::record_failure(consumer, stage, code);
+        }
+    }
+
+    fn dlq(self, result: &'static str) {
+        if let Some(consumer) = self.metrics_consumer {
+            runtime_consumer_metrics::record_dlq(consumer, result);
+        }
+    }
+
+    async fn retry_receipt(
+        self,
+        code: &'static str,
+        attempt: u32,
+        stop: &mut watch::Receiver<bool>,
+    ) -> std::result::Result<(), NeutralPoisonError> {
+        let delay_ms = self.retry.retry_delay_ms(attempt);
+        if let Some(consumer) = self.metrics_consumer {
+            runtime_consumer_metrics::record_retry(consumer, "poison_receipt");
+        }
+        tracing::warn!(error_code = code, attempt, retry_delay_ms = delay_ms,
+            "Neutral poison receipt operation failed; source offset remains uncommitted");
+        if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop).await {
+            return Err(NeutralPoisonError::Stopped);
+        }
+        Ok(())
+    }
+}
+
+/// Read an exact receipt before a new owner effect or terminalization.
+pub async fn lookup_neutral_poison_receipt(
+    store: &ConsumerPoisonReceiptStore,
+    identity: &ConsumerPoisonIdentity,
+    policy: NeutralPoisonPolicy,
+    stop: &mut watch::Receiver<bool>,
+) -> std::result::Result<Option<ConsumerPoisonReceipt>, NeutralPoisonError> {
+    let mut attempt = 1;
+    loop {
+        match store.find(identity).await {
+            Ok(receipt) => return Ok(receipt),
+            Err(error) => {
+                policy.failure("poison_receipt", error.stable_code());
+                if !error.is_retryable() || !policy.retry.can_retry(attempt) {
+                    tracing::error!(error_code = error.stable_code(), attempt,
+                        "Neutral poison receipt lookup failed");
+                    return Err(NeutralPoisonError::Lookup);
+                }
+                policy.retry_receipt(error.stable_code(), attempt, stop).await?;
+                attempt += 1;
+            }
+        }
+    }
+}
+
+/// Returns true for an already published result, false for a newly settled
+/// publication. No ACK is performed here: the owner must first satisfy its
+/// own retention and terminal-result obligations.
+pub async fn establish_neutral_poison_result(
+    group: &ContractConsumer,
+    store: &ConsumerPoisonReceiptStore,
+    publisher: Uuid,
+    policy: NeutralPoisonPolicy,
+    stop: &mut watch::Receiver<bool>,
+    identity: &ConsumerPoisonIdentity,
+    poison: &ContractPoison,
+) -> std::result::Result<bool, NeutralPoisonError> {
+    // Never claim one group's receipt and send with another group's identity.
+    // Explicit semantic owner publication overrides belong to the owner path,
+    // not to the neutral receipt protocol.
+    if identity.consumer_group() != group.consumer_group
+        || identity.delivery_id() != poison.delivery_id()
+        || identity.source_stream() != poison.stream()
+        || identity.source_topic() != poison.topic()
+        || identity.source_partition() != poison.partition()
+        || identity.source_offset() != poison.offset()
+        || identity.payload() != poison.raw_payload()
+        || poison.event_id.is_some()
+        || poison.broker_message_id.is_some()
+    {
+        return Err(NeutralPoisonError::Identity);
+    }
+
+    let existing = lookup_neutral_poison_receipt(store, identity, policy, stop).await?;
+    if !policy.dlq_enabled && existing.is_none() {
+        policy.failure("dlq_publish", &poison.stable_error_code);
+        return Err(NeutralPoisonError::Disabled);
+    }
+
+    // A resumed reservation keeps the original diagnostic, even if decoder
+    // classification changed between deliveries.
+    let mut poison = poison.clone();
+    if let Some(receipt) = existing {
+        poison.stable_error_code = receipt.stable_error_code;
+        poison.attempts = receipt.first_delivery_attempt_count;
+    }
+    let mut attempt = 1;
+    loop {
+        let code = match store.reserve_and_claim(
+            identity,
+            &poison.stable_error_code,
+            poison.attempts.max(1),
+            publisher,
+            Duration::from_secs(30),
+        ).await {
+            Ok(ConsumerPoisonPublishClaim::AlreadyPublished | ConsumerPoisonPublishClaim::AlreadyAcknowledged) => {
+                policy.dlq("already_published");
+                return Ok(true);
+            }
+            Ok(ConsumerPoisonPublishClaim::Claimed) => {
+                if group.publish_poison(&poison).await.is_err() {
+                    // The broker may have accepted the send. Never release or
+                    // replay this claim based on an ambiguous response.
+                    policy.failure("dlq_publish", "iggy.connector.poison_publication_ambiguous");
+                    policy.dlq("uncertain");
+                    tracing::error!("Neutral poison publication outcome uncertain; reconciliation required");
+                    return Err(NeutralPoisonError::PublicationAmbiguous);
+                }
+                policy.dlq("published");
+                settle_neutral_poison_publication(store, identity, publisher, policy, stop).await?;
+                return Ok(false);
+            }
+            Ok(ConsumerPoisonPublishClaim::ReconciliationRequired) => {
+                policy.failure("poison_receipt", "iggy.connector.poison_reconciliation_required");
+                return Err(NeutralPoisonError::ReconciliationRequired);
+            }
+            Ok(ConsumerPoisonPublishClaim::Busy) => "iggy.connector.poison_claim_busy",
+            Err(error) => {
+                if !error.is_retryable() {
+                    policy.failure("poison_receipt", error.stable_code());
+                    tracing::error!(error_code = error.stable_code(), "Neutral poison claim rejected");
+                    return Err(NeutralPoisonError::Claim);
+                }
+                error.stable_code()
+            }
+        };
+        policy.failure("poison_receipt", code);
+        if !policy.retry.can_retry(attempt) {
+            return Err(NeutralPoisonError::Claim);
+        }
+        policy.retry_receipt(code, attempt, stop).await?;
+        attempt += 1;
+    }
+}
+
+// After a confirmed external send, retry persistence only. Shutdown or a
+// permanent receipt error leaves the source offset uncommitted.
+async fn settle_neutral_poison_publication(
+    store: &ConsumerPoisonReceiptStore,
+    identity: &ConsumerPoisonIdentity,
+    publisher: Uuid,
+    policy: NeutralPoisonPolicy,
+    stop: &mut watch::Receiver<bool>,
+) -> std::result::Result<(), NeutralPoisonError> {
+    let mut attempt = 1;
+    loop {
+        match store.mark_published(identity, publisher).await {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                policy.failure("poison_receipt", error.stable_code());
+                if !error.is_retryable() || !policy.retry.can_retry(attempt) {
+                    tracing::error!(error_code = error.stable_code(), attempt,
+                        "Confirmed poison publication could not settle its durable receipt");
+                    return Err(NeutralPoisonError::Settlement);
+                }
+                policy.retry_receipt(error.stable_code(), attempt, stop).await?;
+                attempt += 1;
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use rustok_events::ProductIndexRefreshEvent;
-    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn shutdown_during_neutral_poison_settlement_retry_is_cooperative() {
+        // A disconnected database yields a retryable persistence failure.
+        // Use SQLite with no receipt table, as in the former host regression.
+        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+        let store = ConsumerPoisonReceiptStore::new(db);
+        let identity = ConsumerPoisonIdentity::new(
+            Uuid::from_u128(1), "fixture-group", "rustok", "domain", 1, 42, vec![0xff],
+        ).unwrap();
+        let policy = NeutralPoisonPolicy {
+            retry: ConsumerRetryPolicy::new(&crate::RelayRetryPolicy {
+                max_attempts: 2, base_backoff_ms: 100, max_backoff_ms: 100,
+            }, None).unwrap(),
+            dlq_enabled: true,
+            metrics_consumer: None,
+        };
+        let (_stop_tx, mut stop_rx) = watch::channel(true);
+        assert_eq!(
+            settle_neutral_poison_publication(&store, &identity, Uuid::from_u128(2), policy, &mut stop_rx).await,
+            Err(NeutralPoisonError::Stopped),
+        );
+    }
 
     fn fixture() -> ConsumedContractEvent {
         // Use the existing serialized connector metadata contract, without

@@ -38,7 +38,8 @@ mod contract_consumer;
 #[cfg(feature = "iggy-worker")]
 pub use contract_consumer::{
     ContractConsumer, ContractDecodeFailure, ContractDelivery, ContractEventDelivery,
-    ContractPoison,
+    ContractPoison, NeutralPoisonError, NeutralPoisonPolicy,
+    establish_neutral_poison_result, lookup_neutral_poison_receipt,
 };
 #[cfg(feature = "iggy-worker")]
 mod consumer_retry;

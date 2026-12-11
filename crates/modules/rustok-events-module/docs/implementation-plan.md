@@ -42,9 +42,10 @@ evolves in its owning crates.
   admission are authored, not executed. Product refresh and Social Graph
   Index now use the same Events receive/stop admission helper; it preserves
   idle and receive failure results and never cancels admitted owner work.
-  Social Graph raw-poison publication now delegates to the Events-owned
-  `ContractConsumer`; the server worker retains the neutral receipt state,
-  while the domain processor retains semantic DLQ receipts and terminal
+  Forum Search and Social Graph delegate the neutral receipt lookup, claim,
+  one physical publication and confirmed-send settlement to Events. The host
+  supplies the connector-owned store and policy; the domain processor retains
+  semantic DLQ receipts, owner-specific ACK preparation and terminal
   decisions. Forum Search checks the exact physical poison receipt before
   re-entering typed owner ingress. Published/acknowledged receipts recover by
   ACK only, while reserved/publishing receipts remain on their original

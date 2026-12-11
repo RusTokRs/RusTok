@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use rustok_iggy_connector::migrations::{
-    ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceiptStore,
+    ConsumerPoisonIdentity, ConsumerPoisonReceiptStore,
 };
 use rustok_index::MutationApplyOutcome;
 use rustok_social_graph::index_consumer::{
@@ -14,6 +14,7 @@ use rustok_social_graph::index_consumer::{
 };
 use rustok_telemetry::runtime_consumer_metrics;
 use rustok_events_module::{
+    NeutralPoisonError, NeutralPoisonPolicy, establish_neutral_poison_result,
     ContractConsumer, ContractDecodeFailure, ContractDelivery, ContractEventDelivery,
     ConsumerLoopExit, ConsumerOpenError, ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS,
     consumer_idle_poll, finish_iggy_consumer,
@@ -35,7 +36,6 @@ use crate::services::stop_handle::{
 
 const ENABLE_ENV: &str = "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED";
 const IDLE_POLL_ENV: &str = "RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_IDLE_POLL_MS";
-const RAW_POISON_PUBLISH_LEASE: Duration = Duration::from_secs(30);
 const METRICS_CONSUMER: &str = "social_graph_index";
 const STAGE_STARTUP: &str = "startup";
 const STAGE_RECEIVE: &str = "receive";
@@ -43,7 +43,6 @@ const STAGE_PROJECTION: &str = "projection";
 const STAGE_DLQ_PUBLISH: &str = "dlq_publish";
 const STAGE_POISON_RECEIPT: &str = "poison_receipt";
 const STAGE_ACKNOWLEDGEMENT: &str = "acknowledgement";
-const POISON_CLAIM_BUSY_CODE: &str = "iggy.connector.poison_claim_busy";
 static SOCIAL_GRAPH_INDEX_WORKER_INSTANCE_IDS: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone)]
@@ -503,12 +502,6 @@ enum RawPoisonCompletion {
     Stopped,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum RawPoisonSettlement {
-    Published,
-    Stopped,
-}
-
 async fn process_delivery(
     consumer: &SocialGraphIndexConsumer,
     group: &Arc<ContractConsumer>,
@@ -721,182 +714,17 @@ async fn process_decode_failure(
     )
     .map_err(|error| format!("neutral poison identity rejected [{}]", error.stable_code()))?;
 
-    let mut lookup_attempt = 1;
-    let continuing_durable_receipt = loop {
-        match poison_receipts.find(&identity).await {
-            Ok(existing) => break existing.is_some(),
-            Err(error) if error.is_retryable() && config.retry.can_retry(lookup_attempt) => {
-                let delay_ms = config.retry.retry_delay_ms(lookup_attempt);
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_POISON_RECEIPT,
-                    error.stable_code(),
-                );
-                runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_POISON_RECEIPT);
-                tracing::warn!(
-                    worker = METRICS_CONSUMER,
-                    error_code = error.stable_code(),
-                    attempt = lookup_attempt,
-                    retry_delay_ms = delay_ms,
-                    "Neutral poison receipt lookup failed; retaining source offset"
-                );
-                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
-                    return Ok(RawPoisonCompletion::Stopped);
-                }
-                lookup_attempt += 1;
-            }
-            Err(error) => {
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_POISON_RECEIPT,
-                    error.stable_code(),
-                );
-                return Err(format!(
-                    "neutral poison receipt lookup failed after {lookup_attempt} attempt(s) [{}]",
-                    error.stable_code()
-                ));
-            }
-        }
+    let policy = NeutralPoisonPolicy {
+        retry: config.retry,
+        dlq_enabled: config.dlq_enabled,
+        metrics_consumer: Some(METRICS_CONSUMER),
     };
-
-    if !config.dlq_enabled && !continuing_durable_receipt {
-        runtime_consumer_metrics::record_failure(
-            METRICS_CONSUMER,
-            STAGE_DLQ_PUBLISH,
-            failure.stable_error_code(),
-        );
-        return Err(format!(
-            "undecodable contract delivery [{}] cannot choose a new terminal result while DLQ is disabled",
-            failure.stable_error_code()
-        ));
-    }
-
-    let mut attempt = 1;
-    let recovered = loop {
-        match poison_receipts
-            .reserve_and_claim(
-                &identity,
-                failure.stable_error_code(),
-                1,
-                poison_publisher_id,
-                RAW_POISON_PUBLISH_LEASE,
-            )
-            .await
-        {
-            Ok(ConsumerPoisonPublishClaim::AlreadyPublished)
-            | Ok(ConsumerPoisonPublishClaim::AlreadyAcknowledged) => {
-                runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, "already_published");
-                break true;
-            }
-            Ok(ConsumerPoisonPublishClaim::Busy) if config.retry.can_retry(attempt) => {
-                let delay_ms = config.retry.retry_delay_ms(attempt);
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_POISON_RECEIPT,
-                    POISON_CLAIM_BUSY_CODE,
-                );
-                runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_POISON_RECEIPT);
-                tracing::warn!(
-                    worker = METRICS_CONSUMER,
-                    error_code = failure.stable_error_code(),
-                    attempt,
-                    retry_delay_ms = delay_ms,
-                    "Neutral poison receipt is owned by another publisher; retaining the source delivery"
-                );
-                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
-                    return Ok(RawPoisonCompletion::Stopped);
-                }
-                attempt += 1;
-            }
-            Ok(ConsumerPoisonPublishClaim::Busy) => {
-                return Err(format!(
-                    "neutral poison receipt remained busy after {attempt} attempt(s)"
-                ));
-            }
-            Ok(ConsumerPoisonPublishClaim::ReconciliationRequired) => {
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_POISON_RECEIPT,
-                    "social_graph.index.poison_reconciliation_required",
-                );
-                return Err(
-                    "neutral poison DLQ publication requires reconciliation; automatic replay is forbidden and source offset remains uncommitted"
-                        .to_string(),
-                );
-            }
-            Ok(ConsumerPoisonPublishClaim::Claimed) => {
-                let poison = failure.poison();
-                match group.publish_poison(&poison).await {
-                    Ok(()) => {
-                        runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, "published");
-                        match mark_raw_poison_published(
-                            poison_receipts,
-                            &identity,
-                            poison_publisher_id,
-                            config,
-                            stop_rx,
-                        )
-                        .await?
-                        {
-                            RawPoisonSettlement::Published => break false,
-                            RawPoisonSettlement::Stopped => {
-                                return Ok(RawPoisonCompletion::Stopped);
-                            }
-                        }
-                    }
-                    Err(_error) => {
-                        // Lost broker responses are indistinguishable from
-                        // failed sends. Keep the publishing claim durable;
-                        // the source remains unacknowledged until this
-                        // delivery has been explicitly reconciled.
-                        runtime_consumer_metrics::record_failure(
-                            METRICS_CONSUMER,
-                            STAGE_DLQ_PUBLISH,
-                            "social_graph.index.dlq_publish_ambiguous",
-                        );
-                        runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, "uncertain");
-                        tracing::error!(
-                            worker = METRICS_CONSUMER,
-                            failure_code = "social_graph_index_dlq_publication_ambiguous",
-                            attempt,
-                            "Raw poison DLQ outcome is uncertain; retaining publishing claim and source offset for reconciliation"
-                        );
-                        return Err(raw_poison_publish_failure(attempt));
-                    }
-                }
-            }
-            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
-                let delay_ms = config.retry.retry_delay_ms(attempt);
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_POISON_RECEIPT,
-                    error.stable_code(),
-                );
-                runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_POISON_RECEIPT);
-                tracing::warn!(
-                    worker = METRICS_CONSUMER,
-                    error_code = error.stable_code(),
-                    attempt,
-                    retry_delay_ms = delay_ms,
-                    "Neutral poison receipt persistence failed; retaining source offset"
-                );
-                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
-                    return Ok(RawPoisonCompletion::Stopped);
-                }
-                attempt += 1;
-            }
-            Err(error) => {
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_POISON_RECEIPT,
-                    error.stable_code(),
-                );
-                return Err(format!(
-                    "neutral poison receipt failed after {attempt} attempt(s) [{}]",
-                    error.stable_code()
-                ));
-            }
-        }
+    let recovered = match establish_neutral_poison_result(
+        group, poison_receipts, poison_publisher_id, policy, stop_rx, &identity, &failure.poison(),
+    ).await {
+        Ok(recovered) => recovered,
+        Err(NeutralPoisonError::Stopped) => return Ok(RawPoisonCompletion::Stopped),
+        Err(error) => return Err(format!("neutral poison terminalization failed [{error:?}]; source offset remains uncommitted")),
     };
 
     acknowledge_raw_poison_result(
@@ -910,64 +738,6 @@ async fn process_decode_failure(
         recovered,
     )
     .await
-}
-
-/// Stable diagnostic for an uncertain DLQ transport outcome. Never put the
-/// transport's raw error string on worker error surfaces: its content is
-/// controlled by a remote broker and may include sensitive connection data.
-fn raw_poison_publish_failure(attempt: u32) -> String {
-    format!(
-        "exact-byte raw poison publication outcome unknown after {attempt} attempt(s); reconciliation required; source offset remains uncommitted"
-    )
-}
-
-async fn mark_raw_poison_published(
-    poison_receipts: &ConsumerPoisonReceiptStore,
-    identity: &ConsumerPoisonIdentity,
-    poison_publisher_id: Uuid,
-    config: &SocialGraphIndexWorkerConfig,
-    stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-) -> std::result::Result<RawPoisonSettlement, String> {
-    let mut attempt = 1;
-    loop {
-        match poison_receipts
-            .mark_published(identity, poison_publisher_id)
-            .await
-        {
-            Ok(()) => return Ok(RawPoisonSettlement::Published),
-            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
-                let delay_ms = config.retry.retry_delay_ms(attempt);
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_POISON_RECEIPT,
-                    error.stable_code(),
-                );
-                runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_POISON_RECEIPT);
-                tracing::warn!(
-                    worker = METRICS_CONSUMER,
-                    error_code = error.stable_code(),
-                    attempt,
-                    retry_delay_ms = delay_ms,
-                    "Raw poison bytes were published but durable published state failed; retrying persistence only"
-                );
-                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
-                    return Ok(RawPoisonSettlement::Stopped);
-                }
-                attempt += 1;
-            }
-            Err(error) => {
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_POISON_RECEIPT,
-                    error.stable_code(),
-                );
-                return Err(format!(
-                    "raw poison publication succeeded but durable published state failed after {attempt} attempt(s) [{}]",
-                    error.stable_code()
-                ));
-            }
-        }
-    }
 }
 
 async fn acknowledge_raw_poison_result(
@@ -1147,58 +917,6 @@ mod tests {
         assert_eq!(parse_bool(ENABLE_ENV, "true"), Ok(true));
         assert_eq!(parse_bool(ENABLE_ENV, "0"), Ok(false));
         assert!(parse_bool(ENABLE_ENV, "enabled").is_err());
-    }
-
-    #[test]
-    fn raw_poison_publication_failure_is_bounded_and_preserves_retry_state() {
-        let reason = raw_poison_publish_failure(3);
-        assert_eq!(
-            reason,
-            "exact-byte raw poison publication outcome unknown after 3 attempt(s); reconciliation required; source offset remains uncommitted"
-        );
-        assert!(!reason.contains("password"));
-        assert!(!reason.contains("token"));
-    }
-
-    #[tokio::test]
-    async fn shutdown_during_raw_poison_settlement_retry_is_cooperative() {
-        // Missing receipt storage produces a retryable persistence error.
-        let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
-        let receipts = ConsumerPoisonReceiptStore::new(db);
-        let identity = ConsumerPoisonIdentity::new(
-            Uuid::from_u128(1),
-            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-            "rustok",
-            SOCIAL_GRAPH_INDEX_TOPIC,
-            1,
-            42,
-            vec![0xff],
-        )
-        .unwrap();
-        let config = SocialGraphIndexWorkerConfig {
-            retry: ConsumerRetryPolicy::new(
-                &rustok_events_module::RelayRetryPolicy {
-                    max_attempts: 2,
-                    base_backoff_ms: 100,
-                    max_backoff_ms: 100,
-                },
-                None,
-            )
-            .unwrap(),
-            idle_poll: Duration::from_millis(100),
-            dlq_enabled: true,
-        };
-        let (_stop_tx, mut stop_rx) = tokio::sync::watch::channel(true);
-        let result = mark_raw_poison_published(
-            &receipts,
-            &identity,
-            Uuid::from_u128(2),
-            &config,
-            &mut stop_rx,
-        )
-        .await
-        .unwrap();
-        assert_eq!(result, RawPoisonSettlement::Stopped);
     }
 
     #[test]
