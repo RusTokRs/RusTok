@@ -2,7 +2,7 @@
 
 ## Platform Capability Bindings
 - Implements `CommandProvider` from `rustok-cli-core` for Blog module CLI operational commands.
-- Uses `rustok-blog` and the shared CLI runtime. Standalone publication resolves the PostgreSQL journal or local Outbox writer.
+- Uses `rustok-blog` and the shared CLI runtime. Standalone publication resolves the PostgreSQL journal or local Outbox writer and requires the selected distribution's transaction-bound Modules admission.
 
 ## Domain Collaborations
 - Collaborates with `rustok-blog` services for scheduled post publication, preview token cleanup and authoritative comment-count reconciliation through the host Comments port.

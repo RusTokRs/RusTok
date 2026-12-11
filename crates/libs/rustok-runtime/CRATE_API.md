@@ -31,3 +31,6 @@ Host runtime foundation helpers providing neutral composition of database handle
 - [`InstanceLayoutError`]: Returned on path escape or layout corruption.
 - [`RoleMaterializationError`]: Returned on digest mismatch or filesystem I/O failure.
 - [`ModulePayloadCacheError`]: Returned on cache payload verification failure.
+
+`RuntimeComposition::map_host` enriches an existing typed host without changing
+settings or instance placement. A database-free runtime remains database-free.

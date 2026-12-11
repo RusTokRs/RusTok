@@ -24,10 +24,14 @@ before runtime admission, including on dry runs.
 ## Publish scheduled posts
 
 Write invocations require `SharedScheduledPublishAdmission` from host composition.
-The autonomous environment-only CLI runtime does not yet attach the canonical
-Modules authority and therefore rejects writes rather than bypassing module
-disablement. Dry-run still counts due drafts without writing. Host-integrated
-callers may provide the transaction admission capability.
+The selected CLI distribution attaches the canonical compiled registry and
+Modules transaction authority. The serving composition is read only from its
+locked database snapshot; the local package tree supplies co-requisite
+metadata. Set `RUSTOK_MODULES_MANIFEST` to the deployment's manifest path when
+running outside the build workspace. A mismatched registry, missing package
+metadata, or unavailable serving composition fails closed. Dry-run still counts
+due drafts without writing. Host-integrated callers retain their supplied
+transaction admission capability.
 
 `blog publish-scheduled` reports confirmed committed IDs in
 `published_post_ids`, `published_count`, the actual number of attempted tenant

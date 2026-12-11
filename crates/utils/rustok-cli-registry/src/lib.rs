@@ -65,7 +65,10 @@ impl SelectedDistributionRegistry {
 pub fn selected_distribution_registry(
     runtime: &RuntimeComposition,
 ) -> SelectedDistributionRegistry {
-    SelectedDistributionRegistry::from_providers(generated::generated_providers(runtime))
+    let runtime = runtime
+        .clone()
+        .map_host(rustok_distribution::attach_standalone_blog_admission);
+    SelectedDistributionRegistry::from_providers(generated::generated_providers(&runtime))
 }
 
 #[cfg(test)]
