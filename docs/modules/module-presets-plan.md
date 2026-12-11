@@ -421,8 +421,11 @@ Forum slices.
 
 A diagnostic rerun with a fresh command ID, the same selection and the same
 unchanged serving base queued a second build while the first was pending. Exact
-retry safety is not yet deduplication of pending work across independent
-commands. Address that distinction before expanding the operator workflow.
+retry safety alone was not deduplication of pending work across independent
+commands. The Build owner now serializes admission by exact candidate identity
+and reuses a queued, running, or completed candidate across separate command
+receipts. A new command may retry a failed or cancelled candidate. Existing
+duplicate rows are left intact.
 
 This stage uses the real owner and build queue with fixture registry descriptors
 and an isolated database. It does not verify an authenticated additive-preset

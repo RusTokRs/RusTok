@@ -712,19 +712,20 @@ async fn postgres_blog_and_forum_preset_reuses_shared_dependencies_and_replays_b
         });
 
     let url = std::env::var("RUSTOK_PRESET_TEST_DATABASE_URL").expect("disposable PostgreSQL URL");
+    let admin = Database::connect(&url).await.unwrap();
+    assert_eq!(admin.get_database_backend(), DbBackend::Postgres);
+    let schema = format!("native_preset_probe_{}", Uuid::new_v4().simple());
+    admin
+        .execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+        .await
+        .unwrap();
     let mut options = ConnectOptions::new(url);
     options
-        .max_connections(1)
-        .min_connections(1)
+        .max_connections(4)
+        .min_connections(2)
+        .set_schema_search_path(&schema)
         .sqlx_logging(false);
     let db = Database::connect(options).await.unwrap();
-    assert_eq!(db.get_database_backend(), DbBackend::Postgres);
-    let schema = format!("native_preset_probe_{}", Uuid::new_v4().simple());
-    db.execute_unprepared(&format!(
-        "CREATE SCHEMA {schema}; SET search_path TO {schema}"
-    ))
-    .await
-    .unwrap();
     let tx = db.begin().await.unwrap();
     let manager = SchemaManager::new(&tx);
     let migrations = rustok_migrations::Migrator::migrations();
@@ -802,8 +803,28 @@ async fn postgres_blog_and_forum_preset_reuses_shared_dependencies_and_replays_b
         )
     };
 
-    let queued = enqueue(request.clone()).await.unwrap();
-    let replay = enqueue(request).await.unwrap();
+    let fresh_request = || PlatformPresetMutation {
+        context: platform_command_context(request.context.actor_id, Uuid::new_v4()),
+        ..request.clone()
+    };
+    let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(15), async {
+        tokio::join!(enqueue(request.clone()), enqueue(fresh_request()))
+    })
+    .await
+    .expect("concurrent confirmations must not deadlock");
+    let queued = first.unwrap();
+    let equivalent = second.unwrap();
+    assert!(!queued.replayed);
+    assert!(
+        !equivalent.replayed,
+        "different command receipts are not exact retries"
+    );
+    assert_eq!(queued.build.id, equivalent.build.id);
+    assert_eq!(
+        enqueue(fresh_request()).await.unwrap().build.id,
+        queued.build.id
+    );
+    let replay = enqueue(request.clone()).await.unwrap();
     assert!(replay.replayed);
     assert_eq!(queued.build.id, replay.build.id);
     assert_eq!(queued.build.status, rustok_build::BuildStatus::Queued);
@@ -851,8 +872,75 @@ async fn postgres_blog_and_forum_preset_reuses_shared_dependencies_and_replays_b
             1
         );
     }
+    builds
+        .claim_queued_build(queued.build.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let running = enqueue(fresh_request()).await.unwrap();
+    assert_eq!(running.build.id, queued.build.id);
+    assert_eq!(running.build.status, rustok_build::BuildStatus::Running);
+    assert_eq!(BuildEntity::find().all(&db).await.unwrap().len(), 1);
+    builds
+        .fail_build(queued.build.id, "test executor failure".to_owned())
+        .await
+        .unwrap();
+
+    let replacement = enqueue(fresh_request()).await.unwrap();
+    assert_ne!(replacement.build.id, queued.build.id);
+    assert_eq!(replacement.build.manifest_hash, queued.build.manifest_hash);
+    assert_eq!(replacement.build.status, rustok_build::BuildStatus::Queued);
+    assert_eq!(
+        enqueue(fresh_request()).await.unwrap().build.id,
+        replacement.build.id
+    );
+    assert_eq!(
+        enqueue(request.clone()).await.unwrap().build.id,
+        queued.build.id
+    );
+    assert_eq!(BuildEntity::find().all(&db).await.unwrap().len(), 2);
+    builds
+        .update_build_status(
+            replacement.build.id,
+            rustok_build::BuildStatus::Cancelled,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let final_attempt = enqueue(fresh_request()).await.unwrap();
+    assert_ne!(final_attempt.build.id, replacement.build.id);
+    assert_eq!(
+        final_attempt.build.manifest_hash,
+        queued.build.manifest_hash
+    );
+    assert_eq!(BuildEntity::find().all(&db).await.unwrap().len(), 3);
+
+    // Exercise queue reuse at every reusable status without publishing a
+    // release or claiming a real artifact was built by this fixture.
+    builds
+        .claim_queued_build(final_attempt.build.id)
+        .await
+        .unwrap()
+        .unwrap();
+    builds
+        .update_build_status(
+            final_attempt.build.id,
+            rustok_build::BuildStatus::Success,
+            Some(rustok_build::BuildStage::Complete),
+            Some(100),
+        )
+        .await
+        .unwrap();
+    let reused = enqueue(fresh_request()).await.unwrap();
+    assert_eq!(reused.build.id, final_attempt.build.id);
+    assert_eq!(reused.build.status, rustok_build::BuildStatus::Success);
+    assert_eq!(BuildEntity::find().all(&db).await.unwrap().len(), 3);
+
     assert_snapshot_unchanged(&db, &serving, "candidate export").await;
-    db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+    db.close().await.unwrap();
+    admin
+        .execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
         .await
         .unwrap();
 }

@@ -23,6 +23,17 @@ receipts use the same data as persistence. Existing immutable receipts are not
 rewritten; a historical replay can still contain an incomplete older result,
 and operators should consult the build read surface for current state.
 
+Native candidate enqueue takes the serving composition fence first. In
+PostgreSQL the existing owner transaction uses READ COMMITTED and takes a
+transaction-scoped advisory lock for the canonical candidate request hash
+before looking up or inserting the build. The hash includes the serving base
+revision and manifest hash, target manifest hash, deployment profile, and
+execution plan. SQLite uses its existing composition writer reservation.
+Separate operator receipts can therefore point at one queued, running, or
+completed candidate. Failed or cancelled work does not prevent a new attempt.
+Existing duplicate records are not rewritten or cancelled. This rule does not
+grant deployment authority and does not change non-candidate build admission.
+
 The transport boundary is the read-only `BuildControl`, shared as
 `SharedBuildControl`. GraphQL and native admin adapters consume the same active
 build and history snapshots.
