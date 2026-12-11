@@ -57,18 +57,24 @@ deciding what remains pending.
 
 Distribution can run one explicit non-serving pass over a bounded Product page
 and a complete, fixed set of up to eight independently delegated price
-contexts. It checks that tenant, SKU membership and revisions agree in every
-snapshot, intersects with exact pending versions, applies every context, then
-calls Pricing completion. An error can leave earlier contexts applied; a retry
+contexts. The trusted setup path must install one row in
+`pricing_base_price_refresh_config`: the exact tenant, a non-nil configuration
+UUID, and a JSON array of `[channel_uuid, canonical_slug, currency_code]` tuples
+ordered by UUID, slug and uppercase currency. The application does not install
+a default from the requested contexts. It checks the installed set, tenant,
+SKU membership and revisions, intersects with exact pending versions, applies
+every context, then under a row lock completes against the same configuration
+identity and scope set. An error can leave earlier contexts applied; a retry
 reuses the same immutable Index mutation IDs. Zero candidates is not proof of a
 drained queue: a newer revision may have superseded the snapshot.
 
 No scheduler, subscription, public endpoint or grant is installed. These rows
 confer no tenant or Product authority. Before enabling a global worker, bind
-the complete projection scope configuration, resolve retained Variant deletion
-through the Product owner, reconcile the baseline (and rebuild when scopes
-change), and durably apply all configured projections before recording
-completion. Do not use this single checkpoint to acknowledge fan-out consumers
+the Index destination, resolve retained Variant deletion through the Product
+owner and reconcile the baseline. There is no live configuration replacement
+API: fence running passes, use a fresh configuration ID and rebuild when
+scopes change. The row lock fences completion, not historical Index writes
+from an in-flight pass. Do not silently reuse a prior configuration ID. Do not use this single checkpoint to acknowledge fan-out consumers
 independently.
 
 ## Purpose

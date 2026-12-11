@@ -34,6 +34,7 @@ const harness = requireMarkers(harnessPath, [
   'pricing_snapshot_applies_and_deletes_only_the_selected_price_scope',
   'refresh_pending_base_price_index_batch(',
   'injected EUR Index failure',
+  'replace_price_configuration',
   'read_storefront_variant_base_prices(',
   'CursorCodec::decode_scoped_for_query(&token, &query, &registry)',
   'LocalizedEntityQuery::new(',

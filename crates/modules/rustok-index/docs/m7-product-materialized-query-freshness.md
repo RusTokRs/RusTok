@@ -321,5 +321,7 @@ fixed scope set agree on the tenant, SKU membership and exact revision. A
 fixture forces the EUR Index write to fail after USD commits. Pricing remains
 pending; the retry handles the duplicate USD mutation and completes only after
 EUR commits. A later scoped deletion also completes without touching the other
-currency. This is not automatic discovery, durable configuration fencing, or
-authority for removed Product Variants.
+currency. The reconciler also rejects a missing or incomplete configured scope
+set and withholds completion if the configuration identity changes while a
+projection is being written. These are not automatic work discovery,
+destination binding, or authority for removed Product Variants.

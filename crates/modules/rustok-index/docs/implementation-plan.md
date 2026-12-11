@@ -554,9 +554,10 @@ needed for Direct.
       batch as versioned upserts or tombstones for the exact price scope.
       For one explicit Product page and complete fixed scope set, the
       bounded reconciler completes the exact Pricing version only after every
-      projection commits. Automatic work discovery, configuration fencing,
-      deleted-Variant authority, current query admission and live delivery are
-      still pending. Contextual
+      projection commits. Pricing requires the full set of preprovisioned
+      scopes and fences completion against configuration replacement.
+      Automatic work discovery, destination binding, deleted-Variant authority,
+      current query admission and live delivery are still pending. Contextual
       price-list, regional, quantity and time-window rules are not admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.

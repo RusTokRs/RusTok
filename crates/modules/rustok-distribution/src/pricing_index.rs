@@ -58,6 +58,8 @@ pub enum BasePriceIndexRefreshError {
     Pricing(#[from] PortError),
     #[error(transparent)]
     Apply(#[from] BasePriceIndexApplyError),
+    #[error("Pricing refresh requires the installed, complete set of price scopes")]
+    Configuration(#[source] DbErr),
     #[error("Pricing refresh checkpoint failed")]
     Checkpoint(#[from] DbErr),
 }
@@ -69,7 +71,7 @@ pub struct BasePriceIndexRefreshReport {
 }
 
 /// Process one bounded Product page for the complete, fixed set of price scopes
-/// supplied by a trusted host. Each scope carries its own existing delegated
+/// installed for the tenant. Each scope carries its own existing delegated
 /// context; the adapter creates no authority. All scopes must agree on SKU
 /// ownership and revision. Apply every scope before completing the exact
 /// Pricing checkpoint. This is an explicit non-serving pass, not a scheduler
@@ -120,6 +122,10 @@ pub async fn refresh_pending_base_price_index_batch(
             snapshots.push(snapshot);
         }
 
+        let configuration_id = pricing
+            .require_base_price_refresh_configuration(&snapshots)
+            .await
+            .map_err(BasePriceIndexRefreshError::Configuration)?;
         let first = &snapshots[0];
         let pending = pricing
             .pending_storefront_base_price_refreshes(first)
@@ -136,7 +142,7 @@ pub async fn refresh_pending_base_price_index_batch(
             }
         }
         let completed = pricing
-            .complete_storefront_base_price_refreshes(first, &pending)
+            .complete_storefront_base_price_refreshes(&snapshots, configuration_id, &pending)
             .await?;
         Ok(BasePriceIndexRefreshReport {
             candidates: pending.len(),

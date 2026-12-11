@@ -50,7 +50,9 @@
   snapshot before passing it to the non-serving Index adapter.
   The embedded reconciler can intersect that snapshot with pending Pricing work,
   and complete the exact revisions only after all configured Index contexts
-  commit. These methods do not expose global SKU enumeration, a transport port,
+  commit. The admitted scope set must exactly match preprovisioned PostgreSQL
+  configuration; completion fences the same configuration identity. These
+  methods do not expose global SKU enumeration, a transport port,
   a new claim or an event contract.
 - `PricingWritePort` operations: `upsert_variant_price`, `set_price_list_scope`,
   `apply_variant_discount`, `set_price_list_percentage_rule`.

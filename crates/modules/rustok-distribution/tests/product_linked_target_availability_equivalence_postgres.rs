@@ -858,6 +858,37 @@ mod m8_base_price {
                 ],
             )
         };
+        assert!(matches!(
+            refresh().await,
+            Err(BasePriceIndexRefreshError::Configuration(_))
+        ));
+        let config_id = Uuid::from_u128(717);
+        let scope_set = serde_json::json!([
+            [CHANNEL_A_ID.to_string(), "alpha", "EUR"],
+            [CHANNEL_A_ID.to_string(), "alpha", "USD"],
+        ]);
+        writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes)
+             VALUES ($1, $2, $3)",
+            [TENANT_ID.into(), config_id.into(), scope_set.into()],
+        )).await?;
+        let subset = refresh_pending_base_price_index_batch(
+            db,
+            &pricing,
+            vec![PRODUCT_A_ID],
+            vec![(context.clone(), "USD".to_owned())],
+        )
+        .await;
+        assert!(matches!(
+            subset,
+            Err(BasePriceIndexRefreshError::Configuration(_))
+        ));
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(6)
+        );
+
         let duplicate_scope = refresh_pending_base_price_index_batch(
             db,
             &pricing,
@@ -953,6 +984,50 @@ mod m8_base_price {
         );
         let page = port.execute_query(query).await?;
         assert_ids_unordered(page, &[key("EUR")], 1);
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            None
+        );
+        // Replace the configuration identity after a price projection has committed,
+        // but before the older pass completes. The older pass must not clear work.
+        let next_configuration = Uuid::from_u128(718);
+        writer
+            .execute_unprepared(&format!(
+                r#"
+            CREATE FUNCTION replace_price_configuration() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW.entity_id = '{eur_key}' THEN
+                    UPDATE pricing_base_price_refresh_config
+                    SET configuration_id = '{next_configuration}'
+                    WHERE tenant_id = '{TENANT_ID}';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE TRIGGER replace_price_configuration BEFORE INSERT OR UPDATE ON index_entities
+                FOR EACH ROW EXECUTE FUNCTION replace_price_configuration();
+            UPDATE prices SET amount = 1700, amount_decimal = 17.00 WHERE id = '{eur_id}';
+        "#
+            ))
+            .await?;
+        assert!(matches!(
+            refresh().await,
+            Err(BasePriceIndexRefreshError::Checkpoint(_))
+        ));
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(9)
+        );
+        writer.execute_unprepared(
+            "DROP TRIGGER replace_price_configuration ON index_entities; DROP FUNCTION replace_price_configuration()"
+        ).await?;
+        assert_eq!(
+            refresh().await?,
+            BasePriceIndexRefreshReport {
+                candidates: 1,
+                completed: 1
+            }
+        );
         assert_eq!(
             pending_revision(&database.source, VARIANT_A_ID).await?,
             None
