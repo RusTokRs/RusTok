@@ -1067,6 +1067,99 @@ async fn tenant_locale_policy_rejects_und_invalid_fallback_and_key_reuse() {
 }
 
 #[tokio::test]
+async fn tenant_update_only_publishes_for_a_validated_state_change() {
+    let db = setup_db().await;
+    let writer = outbox_service(db.clone());
+    let without_publisher = TenantService::new(db.clone());
+    let tenant = writer
+        .create_tenant(CreateTenantInput {
+            name: "Store".into(),
+            slug: "tenant-store".into(),
+            domain: Some("old.example".into()),
+        })
+        .await
+        .unwrap();
+    let update = UpdateTenantInput {
+        name: Some(" New Store ".into()),
+        domain: Some("NEW.Example.".into()),
+        is_active: Some(false),
+        settings: Some(serde_json::json!({ "brand": "new" })),
+    };
+
+    // A real change still requires a transactional publisher and rolls back
+    // the entire patch if publication is unavailable.
+    assert!(matches!(
+        without_publisher
+            .update_tenant(tenant.id, update.clone())
+            .await,
+        Err(TenantError::EventPublish(_))
+    ));
+    let unchanged = writer.get_tenant(tenant.id).await.unwrap();
+    assert_eq!(unchanged.name, tenant.name);
+    assert_eq!(unchanged.domain, tenant.domain);
+    assert_eq!(unchanged.is_active, tenant.is_active);
+    assert_eq!(unchanged.settings, tenant.settings);
+    assert_eq!(unchanged.updated_at, tenant.updated_at);
+
+    let changed = writer.update_tenant(tenant.id, update).await.unwrap();
+    for retry in [
+        UpdateTenantInput {
+            name: Some("New Store".into()),
+            domain: Some(" new.example ".into()),
+            is_active: Some(false),
+            settings: Some(serde_json::json!({ "brand": "new" })),
+        },
+        UpdateTenantInput {
+            name: None,
+            domain: None,
+            is_active: None,
+            settings: None,
+        },
+    ] {
+        let replay = without_publisher
+            .update_tenant(tenant.id, retry)
+            .await
+            .unwrap();
+        assert_eq!(replay.updated_at, changed.updated_at);
+        assert_eq!(replay.name, "New Store");
+        assert_eq!(replay.domain.as_deref(), Some("new.example"));
+        assert!(!replay.is_active);
+        assert_eq!(replay.settings, changed.settings);
+    }
+    let invalid = without_publisher
+        .update_tenant(
+            tenant.id,
+            UpdateTenantInput {
+                name: None,
+                domain: Some("new.example..".into()),
+                is_active: Some(false),
+                settings: None,
+            },
+        )
+        .await;
+    assert!(matches!(invalid, Err(TenantError::Validation(_))));
+    assert_eq!(SysEvents::find().all(&db).await.unwrap().len(), 2);
+
+    let clear = UpdateTenantInput {
+        name: None,
+        domain: Some("  ".into()),
+        is_active: None,
+        settings: None,
+    };
+    let cleared = writer
+        .update_tenant(tenant.id, clear.clone())
+        .await
+        .unwrap();
+    assert_eq!(cleared.domain, None);
+    let replay = without_publisher
+        .update_tenant(tenant.id, clear)
+        .await
+        .unwrap();
+    assert_eq!(replay.updated_at, cleared.updated_at);
+    assert_eq!(SysEvents::find().all(&db).await.unwrap().len(), 3);
+}
+
+#[tokio::test]
 async fn tenant_mutations_always_publish_outbox_events() {
     let db = setup_db().await;
     let service = outbox_service(db.clone());

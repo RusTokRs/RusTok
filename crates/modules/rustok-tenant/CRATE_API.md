@@ -59,6 +59,10 @@
 
 ### Events / Outbox Side Effects
 - Every tenant, tenant-module, or locale-policy mutation that changes owner state must publish its lifecycle event in the same owner transaction before commit.
+- `TenantService::update_tenant` validates supplied fields and compares their
+  canonical values under the tenant write fence. An unchanged patch preserves
+  `updated_at` and emits no lifecycle event. Omitted domain preserves the claim;
+  supplied blank domain releases it when one exists.
 - Installer/bootstrap calls to `TenantService::ensure_tenant` use the same owner transaction and event contract as ordinary tenant creation.
 - Event payload and event-type format must remain backward-compatible for cross-module consumers.
 

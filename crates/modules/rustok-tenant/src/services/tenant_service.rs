@@ -254,6 +254,10 @@ impl TenantService {
             .ok_or(TenantError::NotFound)
     }
 
+    /// Applies a validated patch against the locked tenant snapshot.
+    ///
+    /// If the requested fields already have their canonical values, return
+    /// that snapshot without changing its timestamp or publishing an event.
     #[instrument(skip(self, input), fields(tenant_id = %tenant_id))]
     pub async fn update_tenant(
         &self,
@@ -270,9 +274,7 @@ impl TenantService {
 
         let existing = lock_tenant_for_owner_write(&txn, tenant_id).await?;
 
-        let now = chrono::Utc::now().into();
-        let mut active: tenant::ActiveModel = existing.into();
-        if let Some(name) = input.name {
+        let name = if let Some(name) = input.name {
             let name = name.trim().to_string();
             if name.is_empty() {
                 return Err(TenantError::Validation(
@@ -284,25 +286,51 @@ impl TenantService {
                     "tenant name cannot exceed 255 characters".to_string(),
                 ));
             }
+            (name != existing.name).then_some(name)
+        } else {
+            None
+        };
+        // Outer None means keep the field; Some(None) releases the domain.
+        let domain = input
+            .domain
+            .as_deref()
+            .map(optional_domain)
+            .transpose()?
+            .filter(|domain| domain != &existing.domain);
+        let requested_domain = domain.as_ref().and_then(|value| value.as_deref());
+        if let Some(domain) = requested_domain {
+            // Keep an existing claim on this row, but reject a claim owned by another tenant.
+            ensure_domain_available(&txn, domain, Some(tenant_id)).await?;
+        }
+        let is_active = input.is_active.filter(|value| *value != existing.is_active);
+        let settings = if let Some(settings) = input.settings {
+            validate_tenant_settings(&settings)?;
+            (settings != existing.settings).then_some(settings)
+        } else {
+            None
+        };
+
+        if name.is_none() && domain.is_none() && is_active.is_none() && settings.is_none() {
+            // SQLite uses a self-update to reserve the writer slot. Roll back
+            // that fence rather than persisting any effects of the reservation.
+            txn.rollback().await?;
+            return Ok(to_tenant_response(existing));
+        }
+
+        let mut active: tenant::ActiveModel = existing.into();
+        if let Some(name) = name {
             active.name = Set(name);
         }
-        let mut requested_domain = None;
-        if let Some(raw_domain) = input.domain {
-            requested_domain = optional_domain(&raw_domain)?;
-            if let Some(domain) = &requested_domain {
-                // Keep an existing claim on this row, but reject a claim owned by another tenant.
-                ensure_domain_available(&txn, domain, Some(tenant_id)).await?;
-            }
-            active.domain = Set(requested_domain.clone());
+        if let Some(domain) = &domain {
+            active.domain = Set(domain.clone());
         }
-        if let Some(is_active) = input.is_active {
+        if let Some(is_active) = is_active {
             active.is_active = Set(is_active);
         }
-        if let Some(settings) = input.settings {
-            validate_tenant_settings(&settings)?;
+        if let Some(settings) = settings {
             active.settings = Set(settings);
         }
-        active.updated_at = Set(now);
+        active.updated_at = Set(chrono::Utc::now().into());
 
         let model = match active.update(&txn).await {
             Ok(model) => model,
@@ -315,7 +343,7 @@ impl TenantService {
                 // conflict via a fresh probe instead of leaking the raw
                 // constraint violation.
                 txn.rollback().await?;
-                if let Some(domain) = requested_domain.as_deref() {
+                if let Some(domain) = requested_domain {
                     ensure_domain_available(&self.db, domain, Some(tenant_id)).await?;
                 }
                 return Err(error.into());

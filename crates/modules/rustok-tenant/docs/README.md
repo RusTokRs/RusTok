@@ -49,6 +49,11 @@ domain contract and must not dissolve into middleware or host-specific logic.
   claim. Blank create input stores no domain; on update an omitted field
   preserves the claim, while a supplied blank value clears it. Malformed
   nonblank input fails validation instead of querying a different host;
+- Update compares the validated patch under the tenant write fence. Empty and
+  equivalent patches return the locked snapshot without advancing `updated_at`
+  or emitting `tenant.updated`; a real change still commits atomically with
+  its lifecycle event. A PostgreSQL row-lock race fixture checks one event
+  for two concurrent equivalent updates;
 - Events owns delivery selection. The host supplies its transactional publisher to Tenant for lifecycle and locale-policy writes. The installer resolves the database publisher through Events before seeding the tenant;
 - `TenantService::new` supports readers. `TenantService::with_event_bus` admits event-producing writes. A missing or failing publisher rolls back the mutation and any locale receipt;
 - installer/bootstrap callers delegate tenant creation to `ensure_tenant`; its owner-side replay keeps independent provisioning calls idempotent without host-local retries;

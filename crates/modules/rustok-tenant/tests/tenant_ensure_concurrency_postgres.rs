@@ -3,12 +3,12 @@ use std::{error::Error, io, time::Duration};
 use rustok_core::events::TransactionalEventBus;
 use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration};
 use rustok_tenant::{
-    CreateTenantInput, TenantService,
+    CreateTenantInput, TenantService, UpdateTenantInput,
     entities::{tenant, tenant_locale},
 };
 use sea_orm::{
     ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
-    EntityTrait, PaginatorTrait, QueryFilter, Statement, TransactionTrait,
+    EntityTrait, PaginatorTrait, QueryFilter, QuerySelect, Statement, TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use std::sync::Arc;
@@ -33,7 +33,7 @@ impl PostgresTenantTestDb {
     async fn setup(prefix: &str) -> TestResult<Option<Self>> {
         let Some(database_url) = postgres_database_url() else {
             tracing::info!(
-                "{TENANT_TEST_DATABASE_ENV} is not set to a PostgreSQL URL; skipping tenant ensure concurrency test"
+                "{TENANT_TEST_DATABASE_ENV} is not set to a PostgreSQL URL; skipping tenant concurrency test"
             );
             return Ok(None);
         };
@@ -191,6 +191,85 @@ async fn postgres_concurrent_ensure_tenant_replays_unique_winner() -> TestResult
     outcome
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn postgres_concurrent_equivalent_tenant_updates_emit_one_event() -> TestResult<()> {
+    let Some(test_db) = PostgresTenantTestDb::setup("update_race").await? else {
+        return Ok(());
+    };
+
+    let outcome = async {
+        let service_a = outbox_service(test_db.db_a.clone());
+        let service_b = outbox_service(test_db.db_b.clone());
+        let tenant = service_a
+            .create_tenant(CreateTenantInput {
+                name: "Tenant Before".into(),
+                slug: "tenant-update-race".into(),
+                domain: None,
+            })
+            .await?;
+        let tenant_id = tenant.id;
+
+        let blocker = test_db.blocker.begin().await?;
+        tenant::Entity::find_by_id(tenant_id)
+            .lock_exclusive()
+            .one(&blocker)
+            .await?
+            .ok_or_else(|| test_error("expected existing tenant row under the barrier"))?;
+
+        let input = UpdateTenantInput {
+            name: Some("Tenant After".into()),
+            domain: Some("CLAIM.Example.".into()),
+            is_active: Some(false),
+            settings: None,
+        };
+        let equivalent = UpdateTenantInput {
+            domain: Some(" claim.example ".into()),
+            ..input.clone()
+        };
+        let task_a = tokio::spawn(async move { service_a.update_tenant(tenant_id, input).await });
+        let task_b =
+            tokio::spawn(async move { service_b.update_tenant(tenant_id, equivalent).await });
+
+        let wait_result = wait_for_lock_waiters(
+            &test_db.control,
+            &test_db.application_name_a,
+            &test_db.application_name_b,
+        )
+        .await;
+        blocker.commit().await?;
+        if let Err(error) = wait_result {
+            task_a.abort();
+            task_b.abort();
+            drop(task_a.await);
+            drop(task_b.await);
+            return Err(error);
+        }
+
+        let first = task_a.await??;
+        let second = task_b.await??;
+        assert_eq!(first.updated_at, second.updated_at);
+        for response in [first, second] {
+            assert_eq!(response.name, "Tenant After");
+            assert_eq!(response.domain.as_deref(), Some("claim.example"));
+            assert!(!response.is_active);
+        }
+        let events = SysEvents::find().all(&test_db.db_a).await?;
+        assert_eq!(events.len(), 2);
+        assert_eq!(
+            events
+                .iter()
+                .filter(|event| event.event_type == "tenant.updated")
+                .count(),
+            1
+        );
+        Ok(())
+    }
+    .await;
+
+    test_db.cleanup().await?;
+    outcome
+}
+
 async fn install_insert_barrier(db: &DatabaseConnection) -> TestResult<()> {
     db.execute_unprepared(&format!(
         r#"
@@ -238,7 +317,7 @@ async fn wait_for_lock_waiters(
         }
         if Instant::now() >= deadline {
             return Err(test_error(format!(
-                "expected two ensure writers to wait at the insert barrier, observed {waiter_count}"
+                "expected both Tenant writers to wait at the barrier, observed {waiter_count}"
             )));
         }
         sleep(Duration::from_millis(20)).await;
