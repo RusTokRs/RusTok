@@ -226,6 +226,22 @@ the two unscoped counts. The runner captured the baseline list response and
 all cancellation and outage markers. It did not run a browser or move serving
 traffic to Index.
 
+### Mounted Direct list: combined category, search and attribute
+
+The same separate-owner runner checks that both mounted callers return one
+localized Product for the root category, title search and `featured=true`.
+Changing to `featured=false` yields an empty page in that subtree, but returns
+the untagged Product when the category is omitted. Both callers must agree on
+the items and page metadata. With Taxonomy stopped, category-scoped requests
+must fail rather than return an empty or partial page; the category-less
+`featured=false` list must still succeed. This exercises Product Direct over
+HTTP, not materialized Index serving or browser rendering.
+
+The reference runner passed all three selected tests on base `f9a00cd9`
+plus this fixture change. It used PostgreSQL 16.16 (`C.UTF-8`, UTF8) for the
+separate Product and Taxonomy databases, with the mounted host on loopback.
+The runner requires both list-filter markers, before and after the outage.
+
 ### Browser catalog evidence
 
 The same separate-process fixture passed the Playwright Chromium catalog probe

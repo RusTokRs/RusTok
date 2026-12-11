@@ -987,6 +987,7 @@ impl TaggedStorefrontLists {
         let stdout = String::from_utf8_lossy(&out);
         if !status.as_ref().is_ok_and(|exit| exit.success())
             || !stdout.contains("PRODUCT_REMOTE_STOREFRONT_HTTP_OK")
+            || !stdout.contains("PRODUCT_MOUNTED_STOREFRONT_LIST_FILTERS_OK")
             || !stdout.contains("PRODUCT_MOUNTED_STOREFRONT_FACETS_OK")
         {
             return Err(format!(
@@ -999,6 +1000,9 @@ impl TaggedStorefrontLists {
         {
             println!(
                 "Mounted Commerce storefront verified with Taxonomy available={taxonomy_available}"
+            );
+            println!(
+                "Mounted storefront list filters verified with Taxonomy available={taxonomy_available}"
             );
             println!(
                 "Mounted storefront facets verified with Taxonomy available={taxonomy_available}"

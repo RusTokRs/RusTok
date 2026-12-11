@@ -87,9 +87,12 @@ requireMarkers('apps/server/src/services/commerce_provider_runtime.rs', [
 // not only the legacy compatibility readers over the same Product port.
 requireMarkers('apps/server/tests/product_remote_storefront_http.rs', [
   'let direct_result = verify_standalone_direct_catalog(',
-  'query DirectCatalog($search: String!) { storefrontProductCatalog(',
+  'query DirectCatalog($filter: StorefrontProductCatalogFilter) { storefrontProductCatalog(',
   'const PRODUCT_CATALOG_NATIVE_PATH: &str = "/api/fn/product/storefront/catalog-list";',
   'direct_result?;',
+  '("Published", Some(category_id), Some(false), 0, false)',
+  '("Published", None, Some(false), 1, false)',
+  'PRODUCT_MOUNTED_STOREFRONT_LIST_FILTERS_OK',
   'let facets_result = verify_standalone_storefront_facets(',
   'storefrontProductCatalogFacets(locale:',
   'const PRODUCT_FACETS_NATIVE_PATH: &str = "/api/fn/product/storefront/catalog-facets";',
@@ -108,6 +111,8 @@ requireMarkers('crates/modules/rustok-product/tests/flex_schema_projection.rs', 
 requireMarkers('scripts/ci/run-m7-direct-postgres.sh', [
   "require_line 'PRODUCT_STOREFRONT_FACET_SQL_CANCELLATION_OK'",
   "require_line 'PRODUCT_STOREFRONT_FACET_TAXONOMY_OUTAGE_OK'",
+  "require_line 'Mounted storefront list filters verified with Taxonomy available=true'",
+  "require_line 'Mounted storefront list filters verified with Taxonomy available=false'",
   "require_line 'Mounted storefront facets verified with Taxonomy available=true'",
   "require_line 'Mounted storefront facets verified with Taxonomy available=false'",
 ]);

@@ -110,6 +110,7 @@ async fn mounted_storefront_lists_use_the_selected_product_process() -> TestResu
         &endpoint,
         tenant_id,
         product_id,
+        facet_category_id,
         taxonomy_available,
     )
     .await;
@@ -186,6 +187,7 @@ async fn mounted_storefront_lists_use_the_selected_product_process() -> TestResu
         assert!(graphql_body["data"]["storefrontProducts"].is_null());
     }
     direct_result?;
+    println!("PRODUCT_MOUNTED_STOREFRONT_LIST_FILTERS_OK");
     facets_result?;
     println!("PRODUCT_MOUNTED_STOREFRONT_FACETS_OK");
     println!("PRODUCT_REMOTE_STOREFRONT_HTTP_OK");
@@ -287,27 +289,47 @@ async fn verify_standalone_direct_catalog(
     endpoint: &str,
     tenant_id: Uuid,
     tagged_product_id: Uuid,
+    category_id: Uuid,
     taxonomy_available: bool,
 ) -> TestResult<()> {
-    for (search, expected_count) in [("Published", 2), ("no-fixture-match-451e", 0)] {
+    // The tagged Product belongs to a child category and is the only featured
+    // web Product. The untagged Product is outside that subtree and not featured.
+    for (search, category, featured, expected_count, expect_tagged) in [
+        ("Published", None, None, 2, true),
+        ("no-fixture-match-451e", None, None, 0, false),
+        ("Published", Some(category_id), Some(true), 1, true),
+        ("Published", Some(category_id), Some(false), 0, false),
+        ("Published", None, Some(false), 1, false),
+    ] {
+        let attributes = featured.map(|value| format!("featured={value}"));
         let graphql = client
             .post(format!("{endpoint}/api/graphql"))
             .header("X-Tenant-ID", tenant_id.to_string())
             .json(&json!({
-                "query": "query DirectCatalog($search: String!) { storefrontProductCatalog(locale: \"de\", filter: { page: 1, perPage: 12, search: $search }) { items { id title handle tags } total page perPage hasNext } }",
-                "variables": { "search": search },
+                "query": "query DirectCatalog($filter: StorefrontProductCatalogFilter) { storefrontProductCatalog(locale: \"de\", filter: $filter) { items { id title handle tags } total page perPage hasNext } }",
+                "variables": { "filter": {
+                    "page": 1, "perPage": 12, "search": search,
+                    "categoryId": category, "attributeFilters": attributes.iter().collect::<Vec<_>>(),
+                } },
             }))
             .send()
             .await?;
         let (graphql_status, graphql) = response_json(graphql).await?;
         assert_eq!(graphql_status, StatusCode::OK, "{graphql}");
         let native = if cfg!(feature = "embed-storefront") {
+            let mut form = format!("locale=de&page=1&search={search}");
+            if let Some(id) = category {
+                form.push_str(&format!("&category_id={id}"));
+            }
+            if let Some(value) = featured {
+                form.push_str(&format!("&attribute_filters[0]=featured%3D{value}"));
+            }
             let response = client
                 .post(format!("{endpoint}{PRODUCT_CATALOG_NATIVE_PATH}"))
                 .header("X-Tenant-ID", tenant_id.to_string())
                 .header("content-type", "application/x-www-form-urlencoded")
                 .header("accept", "application/json")
-                .body(format!("locale=de&page=1&search={search}"))
+                .body(form)
                 .send()
                 .await?;
             Some((response.status(), response.text().await?))
@@ -315,7 +337,7 @@ async fn verify_standalone_direct_catalog(
             None
         };
 
-        if expected_count != 0 && !taxonomy_available {
+        if (category.is_some() || expect_tagged) && !taxonomy_available {
             assert_eq!(
                 graphql["errors"][0]["extensions"]["code"], "PRODUCT_TEMPORARILY_UNAVAILABLE",
                 "{graphql}"
@@ -330,19 +352,28 @@ async fn verify_standalone_direct_catalog(
 
         assert!(graphql.get("errors").is_none(), "{graphql}");
         let page = &graphql["data"]["storefrontProductCatalog"];
-        assert_eq!(page["total"], expected_count);
+        assert_eq!(
+            page["total"], expected_count,
+            "search={search}, category={category:?}, featured={featured:?}: {page}"
+        );
         assert_eq!(page["page"], 1);
         assert_eq!(page["perPage"], 12);
         assert_eq!(page["hasNext"], false);
         let items = page["items"].as_array().expect("catalog items");
         assert_eq!(items.len(), expected_count as usize);
-        if expected_count != 0 {
+        if expect_tagged {
             let tagged = items
                 .iter()
                 .find(|item| item["id"] == tagged_product_id.to_string())
                 .expect("tagged Product must be in the requested tenant and channel");
             assert_eq!(tagged["title"], "Published fixture");
             assert_eq!(tagged["tags"], json!(["Remote tag"]));
+        } else {
+            for item in items {
+                assert_ne!(item["id"], tagged_product_id.to_string());
+                assert_eq!(item["title"], "Published fixture");
+                assert_eq!(item["tags"], json!([]));
+            }
         }
 
         if let Some((status, body)) = native {

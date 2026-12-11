@@ -90,6 +90,8 @@ require_line 'PRODUCT_STOREFRONT_FACET_SQL_CANCELLATION_OK' "$evidence_dir/separ
 require_line 'PRODUCT_STOREFRONT_FACET_TAXONOMY_OUTAGE_OK' "$evidence_dir/separate-owners.log"
 require_line 'Mounted Commerce storefront verified with Taxonomy available=true' "$evidence_dir/separate-owners.log"
 require_line 'Mounted Commerce storefront verified with Taxonomy available=false' "$evidence_dir/separate-owners.log"
+require_line 'Mounted storefront list filters verified with Taxonomy available=true' "$evidence_dir/separate-owners.log"
+require_line 'Mounted storefront list filters verified with Taxonomy available=false' "$evidence_dir/separate-owners.log"
 require_line 'Mounted storefront facets verified with Taxonomy available=true' "$evidence_dir/separate-owners.log"
 require_line 'Mounted storefront facets verified with Taxonomy available=false' "$evidence_dir/separate-owners.log"
 test -s "$M7_DIRECT_BASELINE_OUTPUT"
