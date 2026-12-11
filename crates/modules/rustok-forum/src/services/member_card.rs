@@ -1,7 +1,13 @@
 mod member_card {
-    use std::collections::{HashMap, HashSet};
+    use std::{
+        collections::{HashMap, HashSet},
+        sync::Arc,
+    };
 
-    use rustok_profiles::{ProfileAccessAudience, ProfilePresentationService, ProfileSummary};
+    use rustok_api::HostRuntimeContext;
+    use rustok_profiles_ports::{
+        ProfileSummary, ProfileSummaryAudience, ProfileSummaryReadError, ProfileSummaryReader,
+    };
     use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
     use serde::{Deserialize, Serialize};
     use uuid::Uuid;
@@ -19,10 +25,24 @@ mod member_card {
         TrustedService { actor_id: Option<Uuid> },
     }
 
+    impl From<ProfileSummaryAudience> for ForumMemberCardAudience {
+        fn from(audience: ProfileSummaryAudience) -> Self {
+            match audience {
+                ProfileSummaryAudience::Anonymous => Self::Anonymous,
+                ProfileSummaryAudience::Authenticated { actor_id } => {
+                    Self::Authenticated { actor_id }
+                }
+                ProfileSummaryAudience::TrustedService { actor_id } => {
+                    Self::TrustedService { actor_id }
+                }
+            }
+        }
+    }
+
     impl ForumMemberCardAudience {
-        fn into_profile_audience(self) -> ForumResult<ProfileAccessAudience> {
+        fn into_profile_audience(self) -> ForumResult<ProfileSummaryAudience> {
             match self {
-                Self::Anonymous => Ok(ProfileAccessAudience::Anonymous),
+                Self::Anonymous => Ok(ProfileSummaryAudience::Anonymous),
                 Self::Authenticated { actor_id } => {
                     if actor_id.is_nil() {
                         return Err(ForumError::Validation(
@@ -30,7 +50,7 @@ mod member_card {
                                 .to_string(),
                         ));
                     }
-                    Ok(ProfileAccessAudience::Authenticated { actor_id })
+                    Ok(ProfileSummaryAudience::Authenticated { actor_id })
                 }
                 Self::TrustedService { actor_id } => {
                     if actor_id.is_some_and(|actor_id| actor_id.is_nil()) {
@@ -39,7 +59,7 @@ mod member_card {
                                 .to_string(),
                         ));
                     }
-                    Ok(ProfileAccessAudience::TrustedService { actor_id })
+                    Ok(ProfileSummaryAudience::TrustedService { actor_id })
                 }
             }
         }
@@ -61,11 +81,22 @@ mod member_card {
 
     pub struct ForumMemberCardService {
         db: DatabaseConnection,
+        profile_reader: Option<Arc<dyn ProfileSummaryReader>>,
     }
 
     impl ForumMemberCardService {
-        pub fn new(db: DatabaseConnection) -> Self {
-            Self { db }
+        pub fn new(
+            db: DatabaseConnection,
+            profile_reader: Option<Arc<dyn ProfileSummaryReader>>,
+        ) -> Self {
+            Self { db, profile_reader }
+        }
+
+        pub fn from_host(runtime: &HostRuntimeContext) -> Self {
+            Self::new(
+                runtime.db_clone(),
+                runtime.shared_get::<Arc<dyn ProfileSummaryReader>>(),
+            )
         }
 
         pub fn normalize_user_ids(user_ids: &[Uuid]) -> ForumResult<Vec<Uuid>> {
@@ -94,7 +125,8 @@ mod member_card {
         ///
         /// Transport authorization remains the caller's responsibility. This method
         /// always applies the Profiles-owned presentation/privacy decision for the
-        /// supplied audience before any Forum statistics are queried.
+        /// supplied audience before any Forum statistics are queried. If the
+        /// host has no Profiles provider, there are no admitted cards.
         pub async fn read_for_audience(
             &self,
             tenant_id: Uuid,
@@ -113,16 +145,17 @@ mod member_card {
                 return Ok(Vec::new());
             }
 
-            let presentation = ProfilePresentationService::for_audience(
-                self.db.clone(),
-                audience.into_profile_audience()?,
-            );
-            let profiles = presentation
+            let audience = audience.into_profile_audience()?;
+            let Some(reader) = self.profile_reader.as_ref() else {
+                return Ok(Vec::new());
+            };
+            let profiles = reader
                 .find_profile_summaries(
                     tenant_id,
                     &requested_user_ids,
                     requested_locale,
                     tenant_default_locale,
+                    audience,
                 )
                 .await
                 .map_err(profile_presentation_error)?;
@@ -131,7 +164,7 @@ mod member_card {
                 .await
         }
 
-        pub(crate) async fn compose_admitted_profiles(
+        async fn compose_admitted_profiles(
             &self,
             tenant_id: Uuid,
             requested_user_ids: &[Uuid],
@@ -152,7 +185,11 @@ mod member_card {
             let visible_user_ids = requested_user_ids
                 .iter()
                 .copied()
-                .filter(|user_id| profiles.contains_key(user_id))
+                .filter(|user_id| {
+                    profiles
+                        .get(user_id)
+                        .is_some_and(|profile| profile.user_id == *user_id)
+                })
                 .collect::<Vec<_>>();
             if visible_user_ids.is_empty() {
                 return Ok(Vec::new());
@@ -178,7 +215,7 @@ mod member_card {
                 .collect::<HashMap<_, _>>();
 
             let mut cards = Vec::with_capacity(visible_user_ids.len());
-            for user_id in requested_user_ids {
+            for user_id in visible_user_ids {
                 let Some(profile) = profiles.remove(&user_id) else {
                     continue;
                 };
@@ -192,11 +229,10 @@ mod member_card {
         }
     }
 
-    fn profile_presentation_error(error: rustok_profiles::ProfileError) -> ForumError {
+    fn profile_presentation_error(error: ProfileSummaryReadError) -> ForumError {
         let source_code = error.code();
-        let retryable = error.is_retryable();
+        let retryable = matches!(error, ProfileSummaryReadError::Unavailable);
         tracing::warn!(
-            error = %error,
             source_code,
             retryable,
             "Forum member-card profile presentation failed"
@@ -212,6 +248,121 @@ mod member_card {
     #[cfg(test)]
     mod tests {
         use super::*;
+
+        #[tokio::test]
+        async fn missing_host_reader_returns_no_cards_without_querying_statistics() {
+            let host = HostRuntimeContext::new(DatabaseConnection::default());
+            let service = ForumMemberCardService::from_host(&host);
+            let result = service
+                .read_for_audience(
+                    Uuid::new_v4(),
+                    ForumMemberCardAudience::Anonymous,
+                    &[Uuid::new_v4()],
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            assert!(result.is_empty());
+        }
+
+        #[tokio::test]
+        async fn host_reader_receives_the_audience_and_only_admitted_users_get_statistics() {
+            use rustok_profiles_ports::ProfileSummaryVisibility;
+            use sea_orm::{ActiveModelTrait, ConnectionTrait, Database, Schema, Set};
+
+            struct Reader {
+                tenant_id: Uuid,
+                actor_id: Uuid,
+                visible_id: Uuid,
+                denied_id: Uuid,
+            }
+
+            #[async_trait::async_trait]
+            impl ProfileSummaryReader for Reader {
+                async fn find_profile_summaries(
+                    &self,
+                    tenant_id: Uuid,
+                    user_ids: &[Uuid],
+                    requested_locale: Option<&str>,
+                    tenant_default_locale: Option<&str>,
+                    audience: ProfileSummaryAudience,
+                ) -> Result<HashMap<Uuid, ProfileSummary>, ProfileSummaryReadError>
+                {
+                    assert_eq!(tenant_id, self.tenant_id);
+                    assert_eq!(user_ids, [self.denied_id, self.visible_id]);
+                    assert_eq!(requested_locale, Some("de"));
+                    assert_eq!(tenant_default_locale, Some("en"));
+                    assert_eq!(
+                        audience,
+                        ProfileSummaryAudience::Authenticated {
+                            actor_id: self.actor_id
+                        }
+                    );
+                    let profile = ProfileSummary {
+                        user_id: self.visible_id,
+                        handle: "allowed".into(),
+                        display_name: "Allowed".into(),
+                        tags: vec![],
+                        avatar_media_id: None,
+                        preferred_locale: None,
+                        visibility: ProfileSummaryVisibility::Public,
+                    };
+                    // A mismatched payload must not admit the denied identity.
+                    Ok(HashMap::from([
+                        (self.visible_id, profile.clone()),
+                        (self.denied_id, profile),
+                    ]))
+                }
+            }
+
+            let db = Database::connect("sqlite::memory:").await.unwrap();
+            let backend = db.get_database_backend();
+            let schema = Schema::new(backend);
+            db.execute_raw(
+                backend.build(&schema.create_table_from_entity(forum_user_stat::Entity)),
+            )
+            .await
+            .unwrap();
+            let tenant_id = Uuid::new_v4();
+            let visible_id = Uuid::new_v4();
+            let denied_id = Uuid::new_v4();
+            let actor_id = Uuid::new_v4();
+            let now = chrono::Utc::now().fixed_offset();
+            forum_user_stat::ActiveModel {
+                tenant_id: Set(tenant_id),
+                user_id: Set(visible_id),
+                topic_count: Set(4),
+                reply_count: Set(5),
+                solution_count: Set(2),
+                created_at: Set(now),
+                updated_at: Set(now),
+            }
+            .insert(&db)
+            .await
+            .unwrap();
+            let host = HostRuntimeContext::new(db).with_shared_value(Arc::new(Reader {
+                tenant_id,
+                actor_id,
+                visible_id,
+                denied_id,
+            })
+                as Arc<dyn ProfileSummaryReader>);
+
+            let cards = ForumMemberCardService::from_host(&host)
+                .read_for_audience(
+                    tenant_id,
+                    ForumMemberCardAudience::Authenticated { actor_id },
+                    &[denied_id, visible_id, denied_id],
+                    Some("de"),
+                    Some("en"),
+                )
+                .await
+                .unwrap();
+            assert_eq!(cards.len(), 1);
+            assert_eq!(cards[0].user_id, visible_id);
+            assert_eq!(cards[0].forum_stats.topic_count, 4);
+        }
 
         #[test]
         fn normalize_user_ids_deduplicates_in_order() {
@@ -242,7 +393,7 @@ mod member_card {
             let audience = ForumMemberCardAudience::Anonymous;
             assert_eq!(
                 audience.into_profile_audience().unwrap(),
-                ProfileAccessAudience::Anonymous
+                ProfileSummaryAudience::Anonymous
             );
         }
 
@@ -252,7 +403,7 @@ mod member_card {
             let audience = ForumMemberCardAudience::Authenticated { actor_id };
             assert_eq!(
                 audience.into_profile_audience().unwrap(),
-                ProfileAccessAudience::Authenticated { actor_id }
+                ProfileSummaryAudience::Authenticated { actor_id }
             );
 
             let nil_audience = ForumMemberCardAudience::Authenticated {
@@ -266,7 +417,7 @@ mod member_card {
             let audience = ForumMemberCardAudience::TrustedService { actor_id: None };
             assert_eq!(
                 audience.into_profile_audience().unwrap(),
-                ProfileAccessAudience::TrustedService { actor_id: None }
+                ProfileSummaryAudience::TrustedService { actor_id: None }
             );
 
             let actor_id = Uuid::new_v4();
@@ -275,7 +426,7 @@ mod member_card {
             };
             assert_eq!(
                 audience_actor.into_profile_audience().unwrap(),
-                ProfileAccessAudience::TrustedService {
+                ProfileSummaryAudience::TrustedService {
                     actor_id: Some(actor_id)
                 }
             );

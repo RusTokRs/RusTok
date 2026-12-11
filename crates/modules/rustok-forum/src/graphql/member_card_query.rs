@@ -1,12 +1,10 @@
-use std::collections::HashMap;
-
-use async_graphql::{Context, FieldError, Object, Result, SimpleObject, dataloader::DataLoader};
+use async_graphql::{Context, FieldError, Object, Result, SimpleObject};
 use rustok_api::{
     AuthContext, Permission, TenantContext,
     graphql::{GraphQLError, require_module_enabled, resolve_graphql_locale},
     has_any_effective_permission,
 };
-use rustok_profiles::{ProfileSummaryLoader, ProfileSummaryLoaderKey, graphql::GqlProfileSummary};
+use rustok_profiles_ports::{GqlProfileSummary, ProfileSummaryAudience};
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -49,42 +47,28 @@ impl ForumMemberCardQuery {
         let db = ctx.data::<DatabaseConnection>()?;
         let tenant = ctx.data::<TenantContext>()?;
         let requested_locale = resolve_graphql_locale(ctx, locale.as_deref());
-        let service = ForumMemberCardService::new(db.clone());
+        let service = super::forum_graphql_runtime(ctx).member_card_service(db.clone());
         let requested_user_ids = ForumMemberCardService::normalize_user_ids(&user_ids)?;
         if requested_user_ids.is_empty() {
             return Ok(Vec::new());
         }
 
-        let cards = if let Some(loader) = ctx.data_opt::<DataLoader<ProfileSummaryLoader>>() {
-            let keys = requested_user_ids
-                .iter()
-                .map(|user_id| ProfileSummaryLoaderKey {
-                    tenant_id: tenant.id,
-                    user_id: *user_id,
-                    requested_locale: Some(requested_locale.clone()),
-                    tenant_default_locale: Some(tenant.default_locale.clone()),
-                })
-                .collect::<Vec<_>>();
-            let profiles = loader
-                .load_many(keys)
-                .await?
-                .into_iter()
-                .map(|(key, summary)| (key.user_id, summary))
-                .collect::<HashMap<_, _>>();
-            service
-                .compose_admitted_profiles(tenant.id, &requested_user_ids, profiles)
-                .await?
-        } else {
-            service
-                .read_for_audience(
-                    tenant.id,
-                    ForumMemberCardAudience::Anonymous,
-                    &requested_user_ids,
-                    Some(requested_locale.as_str()),
-                    Some(tenant.default_locale.as_str()),
-                )
-                .await?
-        };
+        // The host binds the trusted request audience; detached schemas may
+        // only ask for anonymous presentation.
+        let audience = ctx
+            .data_opt::<ProfileSummaryAudience>()
+            .copied()
+            .map(ForumMemberCardAudience::from)
+            .unwrap_or(ForumMemberCardAudience::Anonymous);
+        let cards = service
+            .read_for_audience(
+                tenant.id,
+                audience,
+                &requested_user_ids,
+                Some(requested_locale.as_str()),
+                Some(tenant.default_locale.as_str()),
+            )
+            .await?;
 
         Ok(cards.into_iter().map(map_member_card).collect())
     }

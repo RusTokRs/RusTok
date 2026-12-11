@@ -46,7 +46,7 @@ for (const marker of [
 
 for (const marker of [
   "pub async fn read_for_audience(",
-  "ProfilePresentationService::for_audience(",
+  "runtime.shared_get::<Arc<dyn ProfileSummaryReader>>()",
   "forum_user_stat::Entity::find()",
 ]) need(owner, marker, "FORUM-15D shared owner baseline");
 

@@ -10,6 +10,7 @@ use rustok_media::MediaAssetReadPort;
 use rustok_notifications::{
     NotificationInboxReconciliationInspectPort, NotificationInboxReconciliationInspectPortFactory,
 };
+use rustok_profiles_ports::ProfileSummaryReader;
 use sea_orm::DatabaseConnection;
 
 use crate::moderation_report::SharedForumModerationReportPort;
@@ -39,6 +40,7 @@ pub struct ForumGraphqlRuntimeData {
     attachment_hold_media: Option<Arc<dyn MediaAssetReadPort>>,
     notification_reconciliation: Option<Arc<dyn NotificationInboxReconciliationInspectPort>>,
     taxonomy_port: Option<Arc<dyn ForumTaxonomyPort>>,
+    profile_summary_reader: Option<Arc<dyn ProfileSummaryReader>>,
 }
 
 /// Error returned when initializing Forum GraphQL runtime data fails.
@@ -87,6 +89,7 @@ pub fn attach_schema_data(
         attachment_hold_media,
         notification_reconciliation,
         taxonomy_port,
+        profile_summary_reader: inputs.shared_get::<Arc<dyn ProfileSummaryReader>>(),
     })
 }
 
@@ -108,6 +111,16 @@ impl ForumGraphqlRuntimeData {
         self.settings_providers
             .anonymous_reading_allowed(tenant_id)
             .await
+    }
+
+    pub(crate) fn member_card_service(
+        &self,
+        db: DatabaseConnection,
+    ) -> crate::services::user_stats::ForumMemberCardService {
+        crate::services::user_stats::ForumMemberCardService::new(
+            db,
+            self.profile_summary_reader.clone(),
+        )
     }
 
     pub(crate) fn taxonomy_port(&self) -> Arc<dyn ForumTaxonomyPort> {

@@ -332,8 +332,10 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   runtime and UI packages, and checks the whole dependent fixture. The shared
   Media picker remains a UI package dependency of Pages and Brand, not a
   Media runtime or a mounted library route. Removing Profiles alone still
-  leaves its runtime reachable through Forum's profile presentation and
-  mention resolution. This is build selection, not live membership admission. Media and Profiles still require lifecycle, staged
+  leaves its runtime reachable through Forum's author projections and mention
+  resolution. Forum member cards now use the host-selected Profiles reader
+  in GraphQL and the native storefront. Their absence path reads no Forum
+  statistics. This is build selection, not live membership admission. Media and Profiles still require lifecycle, staged
   rollout and rollback evidence before live membership can be admitted.
 - AI ↔ Order uses the same automatic membership rule. It replaces the host's
   direct AI-to-checkout wiring with a factory for a read-only status reader.

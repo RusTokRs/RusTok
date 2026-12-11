@@ -19,7 +19,7 @@ for (const region of DOMAIN_ERROR_REGIONS) {
       assert.notDeepEqual(inspectDomainErrors(mutated, region), []);
     });
   }
-  for (const marker of [".can_disclose_public_gone(", ".compose_admitted_profiles(", ".read_for_audience("]) {
+  for (const marker of [".can_disclose_public_gone(", ".read_for_audience("]) {
     const call = body.indexOf(marker);
     if (call < 0) continue;
     test(`${region.file} rejects source erasure after ${marker}`, () => {

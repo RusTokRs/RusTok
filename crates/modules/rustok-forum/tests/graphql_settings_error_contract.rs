@@ -18,6 +18,9 @@ use rustok_forum::{
     graphql::{ForumGraphqlErrorExtension, attach_schema_data},
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
+use rustok_profiles_ports::{
+    ProfileSummary, ProfileSummaryAudience, ProfileSummaryReadError, ProfileSummaryReader,
+};
 use sea_orm::{ConnectionTrait, Database, DatabaseBackend, DatabaseTransaction, Statement};
 use uuid::Uuid;
 
@@ -52,11 +55,28 @@ impl StaticModuleSettingsTransactionReader for TransactionOnlySettings {
     }
 }
 
+struct UnavailableProfiles;
+
+#[async_trait]
+impl ProfileSummaryReader for UnavailableProfiles {
+    async fn find_profile_summaries(
+        &self,
+        _tenant: Uuid,
+        _users: &[Uuid],
+        _requested_locale: Option<&str>,
+        _tenant_default_locale: Option<&str>,
+        _audience: ProfileSummaryAudience,
+    ) -> Result<std::collections::HashMap<Uuid, ProfileSummary>, ProfileSummaryReadError> {
+        Err(ProfileSummaryReadError::Unavailable)
+    }
+}
+
 #[derive(Clone, Copy)]
 enum SettingsMode {
     Unavailable,
     TransactionOnly,
     DefaultOnly,
+    ProfilesUnavailable,
 }
 
 type TestSchema = Schema<ForumQuery, EmptyMutation, EmptySubscription>;
@@ -88,6 +108,8 @@ async fn test_schema(mode: SettingsMode) -> (TestSchema, Arc<AtomicUsize>) {
             SharedStaticModuleSettingsReader(Arc::new(UnavailableSettings(reads.clone()))),
         ),
         SettingsMode::DefaultOnly => HostRuntimeContext::new(db.clone()),
+        SettingsMode::ProfilesUnavailable => HostRuntimeContext::new(db.clone())
+            .with_shared_value(Arc::new(UnavailableProfiles) as Arc<dyn ProfileSummaryReader>),
     };
     let runtime = attach_schema_data(&GraphqlRuntimeInputs::new(host)).unwrap();
     let schema = Schema::build(ForumQuery::default(), EmptyMutation, EmptySubscription)
@@ -213,6 +235,44 @@ async fn graphql_selected_reads_preserve_typed_storage_failures_under_aliases() 
         assert_eq!(extensions.get("retryable"), Some(&Value::from(true)));
         assert_eq!(extensions.get("retryAfter"), None);
     }
+}
+
+#[tokio::test]
+async fn graphql_member_cards_omit_enrichment_without_a_profiles_provider() {
+    let (schema, _) = test_schema(SettingsMode::DefaultOnly).await;
+    let response = schema
+        .execute(format!(
+            "{{ forumMemberCards(userIds: [\"{}\"]) {{ userId }} }}",
+            Uuid::new_v4(),
+        ))
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(
+        response.data.into_json().unwrap(),
+        serde_json::json!({"forumMemberCards": []})
+    );
+}
+
+#[tokio::test]
+async fn graphql_member_cards_preserve_typed_profiles_provider_failure() {
+    let (schema, _) = test_schema(SettingsMode::ProfilesUnavailable).await;
+    let response = schema
+        .execute(format!(
+            "{{ forumMemberCards(userIds: [\"{}\"]) {{ userId }} }}",
+            Uuid::new_v4(),
+        ))
+        .await;
+    assert_eq!(response.errors.len(), 1, "{:?}", response.errors);
+    let error = &response.errors[0];
+    assert!(matches!(
+        error.source::<ForumError>(),
+        Some(ForumError::CapabilityFailure {
+            capability: "profiles",
+            source_code,
+            retryable: true,
+            ..
+        }) if source_code == "profiles.summary_unavailable"
+    ));
 }
 
 #[tokio::test]
