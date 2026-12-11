@@ -400,3 +400,63 @@ fn sanitize_identifier(value: &str) -> String {
         normalized.to_string()
     }
 }
+
+// Moderation is an owner command, not a direct ActiveModel status change.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() -> TestResult<()> {
+    use rustok_comments::{CommentsService, CreateCommentInput, CommentsError};
+    use rustok_core::SecurityContext;
+
+    let Some(test_db) = PostgresCommentsTestDb::setup("moderate_delete").await? else {
+        return Ok(());
+    };
+    let tenant = Uuid::new_v4();
+    let actor = SecurityContext::new(rustok_core::UserRole::Admin, Some(Uuid::new_v4()));
+    let a = CommentsService::new(test_db.db_a.clone());
+    let b = CommentsService::new(test_db.db_b.clone());
+    let created = a.create_comment(tenant, actor.clone(), CreateCommentInput {
+        target_type: "blog_post".into(),
+        target_id: Uuid::new_v4(),
+        locale: "en".into(),
+        body: rustok_api::RichTextDocument::single_paragraph("Moderate concurrently"),
+        parent_comment_id: None,
+        status: CommentStatus::Pending,
+    }).await?;
+    let id = created.id;
+    let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            a.set_comment_status(tenant, actor.clone(), id, CommentStatus::Approved, "en", None),
+            b.set_comment_status(tenant, actor.clone(), id, CommentStatus::Approved, "en", None),
+        )
+    }).await?;
+    first?;
+    second?;
+    let approved = comment::Entity::find_by_id(id).one(&test_db.db_a).await?.unwrap();
+    assert_eq!(approved.status, CommentStatus::Approved);
+    assert_eq!(approved.revision, 2, "identical concurrent moderation advances once");
+
+    let (moderated, deleted) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(
+            a.set_comment_status(tenant, actor.clone(), id, CommentStatus::Spam, "en", None),
+            b.delete_comment(tenant, actor.clone(), id),
+        )
+    }).await?;
+    deleted?;
+    let final_row = comment::Entity::find_by_id(id).one(&test_db.db_a).await?.unwrap();
+    assert!(final_row.deleted_at.is_some());
+    match moderated {
+        Ok(_) => {
+            assert_eq!(final_row.status, CommentStatus::Spam);
+            assert_eq!(final_row.revision, 4);
+        }
+        Err(CommentsError::CommentNotFound(missing)) => {
+            assert_eq!(missing, id);
+            assert_eq!(final_row.status, CommentStatus::Approved);
+            assert_eq!(final_row.revision, 3);
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let thread = comment_thread::Entity::find_by_id(final_row.thread_id).one(&test_db.db_a).await?.unwrap();
+    assert_eq!(thread.comment_count, 0);
+    test_db.cleanup().await
+}

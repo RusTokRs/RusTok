@@ -213,6 +213,7 @@ copy must use the canonical Taxonomy owner contract.
   discussion mode after the Comments owner response. Cached approved-comment
   snapshots are never returned after the discussion becomes disabled, even if
   the mode changes during an upstream timeout.
+- Concurrent moderation and deletion serialize at the Comments owner. Its port locks the live receipt before writes and retains uncertain rollback outcomes for recovery. Blog does not use a mutation response as counter authority.
 - The projected `comment_count` on a post counts **approved comments only** — the
   number a public reader can actually see. Creation is moderation-pending and does
   not move the counter; approval moves it exactly once; moving a comment to

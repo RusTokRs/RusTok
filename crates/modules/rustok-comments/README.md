@@ -34,7 +34,7 @@
 
 ## Durable port idempotency
 
-All write operations exposed through CommentsThreadPort use a durable owner-operation receipt. The receipt remains scoped to the tenant, Comments owner, operation and caller idempotency key, and its request identity additionally includes the authenticated PortContext.actor plus the exact request payload. A terminal replay therefore cannot cross users or service actors inside the same tenant, while retries from the same principal replay the original committed result. Only non-retryable domain failures become terminal error receipts. For retryable failures (including temporary unavailability and an uncertain commit), the Comments port uses Outbox's lease- and status-fenced `release_retryable` command: a command can be retried with the original key, and no already-completed receipt may be removed.
+All write operations exposed through CommentsThreadPort use a durable owner-operation receipt. The receipt remains scoped to the tenant, Comments owner, operation and caller idempotency key, and its request identity additionally includes the authenticated PortContext.actor plus the exact request payload. A terminal replay therefore cannot cross users or service actors inside the same tenant, while retries from the same principal replay the original committed result. Every port mutation fences the active receipt lease inside its transaction before owner-row writes. Only a domain failure with a confirmed rollback may become a terminal error receipt. Receipt completion errors remain retryable; an unconfirmed rollback leaves the lease fenced for recovery. Moderation checks current authority before replay. For retryable failures (including temporary unavailability and an uncertain commit), the Comments port uses Outbox's lease- and status-fenced `release_retryable` command: a command can be retried with the original key, and no already-completed receipt may be removed.
 
 ## Public read consistency
 
@@ -59,8 +59,7 @@ reconstructed history.
 The native admin moderation endpoint requires the host-composed transactional
 writer; missing writer fails before mutation. The low-level transactional
 create/delete commands own publication when configured, rather than depending
-on their response wrappers. Delete acquires the tenant thread lock before the
-live comment lock and reads the event identity from the locked owner state.
+on their response wrappers. Delete and moderation acquire the tenant thread lock before the live comment lock and read the event identity from locked owner state. Moderation takes a real thread write fence on SQLite as well as PostgreSQL, including identical-status requests.
 
 Publication uses only the host-selected Events capability
 (`rustok_core::events::TransactionalEventBus`), not an Outbox-specific

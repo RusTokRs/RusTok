@@ -188,6 +188,11 @@ mod in_process {
                     return Err(port_error);
                 }
             };
+            // Fence a reclaimed lease before any owner-row locks or writes.
+            if let Err(error) = idempotency::lock_current(&txn, lease).await {
+                rollback_unconfirmed(txn, lease, &error).await?;
+                return Err(error);
+            }
             let result = self
                 .service
                 .create_comment_record_in_tx(&txn, tenant_id, security, request)
@@ -197,21 +202,18 @@ mod in_process {
             match result {
                 Ok(record) => {
                     if let Err(error) = idempotency::complete(&txn, lease, &record).await {
-                        if let Err(rollback_error) = txn.rollback().await {
-                            tracing::error!(
-                                operation_id = %lease.operation_id,
-                                %error,
-                                %rollback_error,
-                                "Failed to rollback Comments transaction after receipt completion failure: Failed to complete durable Comments create receipt"
-                            );
-                        }
-                        persist_idempotency_failure(&self.db, lease, &error).await;
+                        rollback_unconfirmed(txn, lease, &error).await?;
+                        let retryable = PortError::unavailable(
+                            "comments.operation_completion_failed",
+                            "Comments receipt completion was not confirmed; retry the same command",
+                        );
+                        persist_idempotency_failure(&self.db, lease, &retryable).await;
                         tracing::error!(
                             operation_id = %lease.operation_id,
                             %error,
                             "Failed to complete durable Comments create receipt"
                         );
-                        return Err(error);
+                        return Err(retryable);
                     }
                     let commit_result = txn.commit().await.map_err(|error| {
                         PortError::unavailable(
@@ -226,14 +228,7 @@ mod in_process {
                     Ok(record)
                 }
                 Err(error) => {
-                    if let Err(rollback_error) = txn.rollback().await {
-                        tracing::error!(
-                            operation_id = %lease.operation_id,
-                            %error,
-                            %rollback_error,
-                            "Failed to rollback Comments transaction after domain failure"
-                        );
-                    }
+                    rollback_unconfirmed(txn, lease, &error).await?;
                     persist_idempotency_failure(&self.db, lease, &error).await;
                     Err(error)
                 }
@@ -388,6 +383,11 @@ mod in_process {
                     return Err(port_error);
                 }
             };
+            // Fence a reclaimed lease before any owner-row locks or writes.
+            if let Err(error) = idempotency::lock_current(&txn, lease).await {
+                rollback_unconfirmed(txn, lease, &error).await?;
+                return Err(error);
+            }
             let result = self
                 .service
                 .update_comment_in_tx(&txn, tenant_id, security, comment_id, request)
@@ -397,21 +397,18 @@ mod in_process {
             match result {
                 Ok(record) => {
                     if let Err(error) = idempotency::complete(&txn, lease, &record).await {
-                        if let Err(rollback_error) = txn.rollback().await {
-                            tracing::error!(
-                                operation_id = %lease.operation_id,
-                                %error,
-                                %rollback_error,
-                                "Failed to rollback Comments transaction after receipt completion failure: Failed to complete durable Comments update receipt"
-                            );
-                        }
-                        persist_idempotency_failure(&self.db, lease, &error).await;
+                        rollback_unconfirmed(txn, lease, &error).await?;
+                        let retryable = PortError::unavailable(
+                            "comments.operation_completion_failed",
+                            "Comments receipt completion was not confirmed; retry the same command",
+                        );
+                        persist_idempotency_failure(&self.db, lease, &retryable).await;
                         tracing::error!(
                             operation_id = %lease.operation_id,
                             %error,
                             "Failed to complete durable Comments update receipt"
                         );
-                        return Err(error);
+                        return Err(retryable);
                     }
                     let commit_result = txn.commit().await.map_err(|error| {
                         PortError::unavailable(
@@ -426,14 +423,7 @@ mod in_process {
                     Ok(record)
                 }
                 Err(error) => {
-                    if let Err(rollback_error) = txn.rollback().await {
-                        tracing::error!(
-                            operation_id = %lease.operation_id,
-                            %error,
-                            %rollback_error,
-                            "Failed to rollback Comments transaction after domain failure"
-                        );
-                    }
+                    rollback_unconfirmed(txn, lease, &error).await?;
                     persist_idempotency_failure(&self.db, lease, &error).await;
                     Err(error)
                 }
@@ -492,6 +482,11 @@ mod in_process {
                     return Err(port_error);
                 }
             };
+            // Fence a reclaimed lease before any owner-row locks or writes.
+            if let Err(error) = idempotency::lock_current(&txn, lease).await {
+                rollback_unconfirmed(txn, lease, &error).await?;
+                return Err(error);
+            }
             let result = self
                 .service
                 .delete_comment_record_in_tx(&txn, tenant_id, security, comment_id)
@@ -501,21 +496,18 @@ mod in_process {
             match result {
                 Ok(()) => {
                     if let Err(error) = idempotency::complete(&txn, lease, &()).await {
-                        if let Err(rollback_error) = txn.rollback().await {
-                            tracing::error!(
-                                operation_id = %lease.operation_id,
-                                %error,
-                                %rollback_error,
-                                "Failed to rollback Comments transaction after receipt completion failure: Failed to complete durable Comments delete receipt"
-                            );
-                        }
-                        persist_idempotency_failure(&self.db, lease, &error).await;
+                        rollback_unconfirmed(txn, lease, &error).await?;
+                        let retryable = PortError::unavailable(
+                            "comments.operation_completion_failed",
+                            "Comments receipt completion was not confirmed; retry the same command",
+                        );
+                        persist_idempotency_failure(&self.db, lease, &retryable).await;
                         tracing::error!(
                             operation_id = %lease.operation_id,
                             %error,
                             "Failed to complete durable Comments delete receipt"
                         );
-                        return Err(error);
+                        return Err(retryable);
                     }
                     let commit_result = txn.commit().await.map_err(|error| {
                         PortError::unavailable(
@@ -530,14 +522,7 @@ mod in_process {
                     Ok(())
                 }
                 Err(error) => {
-                    if let Err(rollback_error) = txn.rollback().await {
-                        tracing::error!(
-                            operation_id = %lease.operation_id,
-                            %error,
-                            %rollback_error,
-                            "Failed to rollback Comments transaction after domain failure"
-                        );
-                    }
+                    rollback_unconfirmed(txn, lease, &error).await?;
                     persist_idempotency_failure(&self.db, lease, &error).await;
                     Err(error)
                 }
@@ -559,6 +544,8 @@ mod in_process {
             }
             let tenant_id = parse_tenant_id(&context)?;
             let security = SecurityContext::try_from_port_context(&context)?;
+            self.service.enforce_moderation_scope(&security)
+                .map_err(comments_error_to_port_error)?;
             let idempotency_key = required_idempotency_key(&context)?;
             let target_request = (comment_id, &request, &context.locale);
             let receipt_request = bind_idempotency_actor(&context, &target_request);
@@ -597,6 +584,11 @@ mod in_process {
                     return Err(port_error);
                 }
             };
+            // Fence a reclaimed lease before any owner-row locks or writes.
+            if let Err(error) = idempotency::lock_current(&txn, lease).await {
+                rollback_unconfirmed(txn, lease, &error).await?;
+                return Err(error);
+            }
             let result = self
                 .service
                 .set_comment_status_in_tx(
@@ -614,21 +606,18 @@ mod in_process {
             match result {
                 Ok(record) => {
                     if let Err(error) = idempotency::complete(&txn, lease, &record).await {
-                        if let Err(rollback_error) = txn.rollback().await {
-                            tracing::error!(
-                                operation_id = %lease.operation_id,
-                                %error,
-                                %rollback_error,
-                                "Failed to rollback Comments transaction after receipt completion failure: Failed to complete durable Comments status receipt"
-                            );
-                        }
-                        persist_idempotency_failure(&self.db, lease, &error).await;
+                        rollback_unconfirmed(txn, lease, &error).await?;
+                        let retryable = PortError::unavailable(
+                            "comments.operation_completion_failed",
+                            "Comments receipt completion was not confirmed; retry the same command",
+                        );
+                        persist_idempotency_failure(&self.db, lease, &retryable).await;
                         tracing::error!(
                             operation_id = %lease.operation_id,
                             %error,
                             "Failed to complete durable Comments status receipt"
                         );
-                        return Err(error);
+                        return Err(retryable);
                     }
                     let commit_result = txn.commit().await.map_err(|error| {
                         PortError::unavailable(
@@ -643,14 +632,7 @@ mod in_process {
                     Ok(record)
                 }
                 Err(error) => {
-                    if let Err(rollback_error) = txn.rollback().await {
-                        tracing::error!(
-                            operation_id = %lease.operation_id,
-                            %error,
-                            %rollback_error,
-                            "Failed to rollback Comments transaction after domain failure"
-                        );
-                    }
+                    rollback_unconfirmed(txn, lease, &error).await?;
                     persist_idempotency_failure(&self.db, lease, &error).await;
                     Err(error)
                 }
@@ -663,6 +645,27 @@ mod in_process {
             PortError::validation(
                 "port.idempotency_key_required",
                 "write port calls require a non-empty idempotency key",
+            )
+        })
+    }
+
+    /// Never release or finalize a processing receipt while the outcome of
+    /// rollback is unknown. Its fenced lease remains recoverable by admission.
+    async fn rollback_unconfirmed(
+        txn: sea_orm::DatabaseTransaction,
+        lease: idempotency::Lease,
+        error: &PortError,
+    ) -> Result<(), PortError> {
+        txn.rollback().await.map_err(|rollback_error| {
+            tracing::error!(
+                operation_id = %lease.operation_id,
+                %error,
+                %rollback_error,
+                "Comments rollback unconfirmed; leaving the receipt fenced"
+            );
+            PortError::unavailable(
+                "comments.operation_rollback_unconfirmed",
+                "Comments operation outcome is unknown; retry the same command",
             )
         })
     }

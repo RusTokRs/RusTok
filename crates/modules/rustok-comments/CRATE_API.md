@@ -49,7 +49,7 @@ Deliberate public modules and exports:
 ### Events / Outbox Side Effects
 - Outbox events: comment created, comment updated, comment deleted, comment status changed. The published payloads remain unchanged and do not yet carry the owner revision. The [revision authority cutover](../../../DECISIONS/2026-12-04-comment-revision-authority.md) is in progress.
 - Inbound event handling: listens for `DomainEvent::TargetDeleted` and cleans up associated comment threads.
-- Durable idempotency receipts for `CommentsThreadPort` write operations.
+- Durable idempotency receipts for `CommentsThreadPort` write operations: fence the current lease before domain writes; do not finalize or release a lease after an unconfirmed rollback. Moderation rechecks authority before replay and locks the thread before the live comment, including no-op requests.
 
 ### Errors / Failure Codes
 - `CommentsError::NotFound`: requested thread or comment not found.

@@ -1057,24 +1057,43 @@ impl CommentsService {
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
 
+        // Follow deletion/reply lock order: thread before live comment.
+        // The no-op SQL update obtains a real write lock on SQLite as well
+        // as PostgreSQL; SELECT FOR UPDATE alone is not a SQLite fence.
+        let candidate = self.find_comment_in_tx(txn, tenant_id, comment_id, false).await?;
+        let fence = comment_thread::Entity::update_many()
+            .col_expr(
+                comment_thread::Column::UpdatedAt,
+                sea_orm::sea_query::Expr::col(comment_thread::Column::UpdatedAt),
+            )
+            .filter(comment_thread::Column::TenantId.eq(tenant_id))
+            .filter(comment_thread::Column::Id.eq(candidate.thread_id))
+            .exec(txn)
+            .await?;
+        if fence.rows_affected != 1 {
+            return Err(CommentsError::CommentNotFound(comment_id));
+        }
+        let thread = comment_thread::Entity::find_by_id(candidate.thread_id)
+            .filter(comment_thread::Column::TenantId.eq(tenant_id))
+            .lock_exclusive()
+            .one(txn)
+            .await?
+            .ok_or(CommentsError::CommentNotFound(comment_id))?;
         let existing = comment::Entity::find_by_id(comment_id)
             .filter(comment::Column::TenantId.eq(tenant_id))
+            .filter(comment::Column::ThreadId.eq(thread.id))
             .filter(comment::Column::DeletedAt.is_null())
             .lock_exclusive()
             .one(txn)
             .await?
             .ok_or(CommentsError::CommentNotFound(comment_id))?;
+        // Even an identical status request must not acknowledge a corrupt revision.
+        if existing.revision <= 0 {
+            return Err(sea_orm::DbErr::Custom("Invalid stored comment revision".into()).into());
+        }
         if existing.status != status {
             let old_status = comment_status_wire(existing.status);
             let new_status = comment_status_wire(status);
-            let thread = comment_thread::Entity::find_by_id(existing.thread_id)
-                .filter(comment_thread::Column::TenantId.eq(tenant_id))
-                .one(txn)
-                .await?
-                .ok_or_else(|| CommentsError::CommentThreadNotFound {
-                    target_type: "unknown".to_string(),
-                    target_id: Uuid::nil(),
-                })?;
 
             let mut active: comment::ActiveModel = existing.clone().into();
             active.revision = Set(next_comment_revision(existing.revision)?);
@@ -1459,7 +1478,7 @@ impl CommentsService {
         }
     }
 
-    fn enforce_moderation_scope(&self, security: &SecurityContext) -> CommentsResult<()> {
+    pub(crate) fn enforce_moderation_scope(&self, security: &SecurityContext) -> CommentsResult<()> {
         if self.can_moderate(security) {
             return Ok(());
         }

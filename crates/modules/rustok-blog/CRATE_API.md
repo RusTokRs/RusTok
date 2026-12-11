@@ -570,3 +570,7 @@ The Comments projection contract is
 to a Blog service or a host-resolved request. The host supplies the same
 provider to GraphQL, HTTP, native storefront and Search. The availability
 decision is tenant-bound and provider failures remain errors.
+
+### Concurrent moderation owner boundary
+
+Blog delegates moderation to Comments. The Comments port fences its active owner-operation lease before writes and checks moderation authority before replay. A failed rollback does not finalize the receipt. Moderation and deletion follow thread-before-comment locking; identical status transitions do not advance the owner revision. Blog's count remains an absolute derived projection, not a counter updated from a moderation response. The PostgreSQL race regression is source-only pending maintainer execution.
