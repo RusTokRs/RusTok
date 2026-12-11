@@ -10,6 +10,7 @@ pub mod entities;
 
 pub mod dto;
 pub mod error;
+pub mod index_projection;
 pub mod integrations;
 pub mod migrations;
 pub mod module;

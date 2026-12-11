@@ -64,6 +64,13 @@ SELECT
 FROM sales_channel_index_rows row
 "#;
 
+/// Active channel selectors for a same-snapshot embedded query.
+pub const POSTGRES_ACTIVE_CHANNEL_SELECTORS: &str = r#"
+SELECT tenant_id, id AS channel_id, slug
+FROM channels
+WHERE is_active
+"#;
+
 pub const SALES_CHANNEL_QUERY_MATERIALIZED_FRESHNESS: &str = r#"
 EXISTS (
     SELECT 1

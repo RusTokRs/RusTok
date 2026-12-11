@@ -357,3 +357,18 @@ opt-in, duplicate lease refusal, expiry, retry without changing the cursor
 when current authority refuses, resumption, and a complete sweep resetting
 the cursor. Production host registration and service-grant provisioning are
 not enabled by this adapter.
+
+### M8 current base-price admission
+
+The opt-in PostgreSQL Price comparison composes the native Product Variant
+identity, Pricing revision and active Channel selector relations in the same
+snapshot as Index page and count. The operation binds one verified Channel
+ID/slug and currency. A newer Pricing revision hides a stale amount before
+filtering, ordering, cursor creation and exact count; reapplying the current
+Price can restore it at its new rank. A renamed or inactive Channel no longer
+admits rows for the old selector, even if the Pricing revision is unchanged.
+
+The PostgreSQL fixture compares two actual Pricing amounts, a write before
+refresh, restoration on the second cursor page, and Channel deactivation
+and rename. This proves scoped Price row admission, not Product visibility,
+catalog completeness, cross-database federation or a storefront cutover.

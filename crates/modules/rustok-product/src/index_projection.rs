@@ -488,6 +488,14 @@ EXISTS (
 )
 "#;
 
+/// Live tenant-owned SKU identities for a same-snapshot embedded query.
+pub const POSTGRES_LIVE_VARIANT_IDENTITIES: &str = r#"
+SELECT variant.tenant_id, variant.id AS variant_id
+FROM product_variants variant
+JOIN products product
+  ON product.tenant_id = variant.tenant_id AND product.id = variant.product_id
+"#;
+
 pub const PRODUCT_VARIANT_QUERY_MATERIALIZED_FRESHNESS: &str = r#"
 EXISTS (
     SELECT 1

@@ -567,8 +567,12 @@ needed for Direct.
       with the canonical ModuleWork scheduler; Pricing retains the cursor,
       leases and retry backoff. Server composition honors an explicit tenant
       allowlist and fresh worker authority; defaults remain off.
-      Current query admission and live deployment evidence remain pending. Contextual
-      price-list, regional, quantity and time-window rules are not admitted.
+      An explicit same-schema PostgreSQL comparison can govern Price rows
+      against a live tenant Variant, the current Pricing revision, and the
+      active Channel's ID and slug. It does not enable a hosted query or prove
+      completeness, Product-level price ordering, or live deployment.
+      Contextual price-list, regional, quantity and time-window rules are not
+      admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.
       Distribution binds owner-published projections and parameter values. Prove a

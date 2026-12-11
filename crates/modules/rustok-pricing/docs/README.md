@@ -121,6 +121,15 @@ not lost. The server only installs this adapter for an explicit tenant
 allowlist on a background-capable profile. It uses the canonical fresh worker
 credentials; no automatic grant or storefront cutover is included.
 
+### Non-serving Index comparison
+
+For native owners sharing the Index PostgreSQL schema, Pricing publishes a
+read-only relation over the tracked SKU revisions. An amount can only be
+admitted at the exact current revision; an untracked SKU cannot contribute
+a materialized amount. Distribution combines this relation with the
+tenant-owned live Variant and active Channel selectors. Scope, visibility,
+completeness and serving-route selection remain separate concerns.
+
 ## Purpose
 
 The Product catalog-card `priceFrom` projection is a bounded base-price

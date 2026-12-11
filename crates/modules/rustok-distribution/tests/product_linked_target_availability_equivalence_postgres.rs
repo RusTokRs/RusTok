@@ -735,6 +735,167 @@ mod m8_base_price {
         cleanup
     }
 
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_index_admission_excludes_stale_amounts_before_order_and_count()
+    -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_price_query_admission(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn exercise_price_query_admission(database: &TestDatabase) -> TestResult<()> {
+        use rustok_distribution::pricing_index::{
+            apply_base_price_index_snapshot, base_price_index_entity_id, base_price_index_schema,
+            register_base_price_query_admission,
+        };
+        use rustok_index::PostgresIndexQueryAdmissionCatalog;
+
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        let writer = &database.writer;
+        let price_a = Uuid::from_u128(719);
+        let price_b = Uuid::from_u128(720);
+        writer
+            .execute_unprepared(&format!(
+                "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+             VALUES ('{price_a}', '{VARIANT_A_ID}', 'USD', 1525, 15.25),
+                    ('{price_b}', '{VARIANT_B_ID}', 'USD', 2075, 20.75)"
+            ))
+            .await?;
+        let pricing = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-base-price-admission"),
+            "en",
+            "m8-base-price-admission",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_channel("alpha")
+        .with_deadline(Duration::from_secs(10));
+        let snapshot = |product_ids| {
+            pricing.read_storefront_variant_base_price_snapshot(
+                context.clone(),
+                product_ids,
+                "USD".to_owned(),
+            )
+        };
+        let seeded = snapshot(vec![PRODUCT_A_ID, PRODUCT_B_ID]).await?;
+        apply_base_price_index_snapshot(&database.mutation, &seeded).await?;
+
+        let mut registry = SchemaRegistry::new();
+        registry.register_batch([base_price_index_schema()?])?;
+        let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+        let schema = register_base_price_query_admission(&mut admissions)?;
+        let port = PostgresIndexQueryPort::with_admissions(
+            database.query.clone(),
+            Arc::new(registry),
+            admissions,
+        );
+        let amount = FieldPath::new(FieldName::new("amount")?);
+        let query = IndexQuery {
+            scope: IndexQueryScope {
+                tenant_id: TENANT_ID,
+                locale: None,
+            },
+            schema,
+            fields: vec![amount.clone()],
+            filter: Some(FilterExpr::And(vec![
+                FilterExpr::Eq(
+                    FieldPath::new(FieldName::new("channel_id")?),
+                    IndexValue::Uuid(CHANNEL_A_ID),
+                ),
+                FilterExpr::Eq(
+                    FieldPath::new(FieldName::new("channel_slug")?),
+                    IndexValue::String("alpha".to_owned()),
+                ),
+                FilterExpr::Eq(
+                    FieldPath::new(FieldName::new("currency_code")?),
+                    IndexValue::String("USD".to_owned()),
+                ),
+            ])),
+            order_by: vec![OrderExpr {
+                field: amount,
+                direction: OrderDirection::Asc,
+            }],
+            pagination: Pagination::Cursor {
+                first: 1,
+                after: None,
+            },
+            include_exact_count: true,
+        };
+        let key = |variant_id| base_price_index_entity_id(variant_id, CHANNEL_A_ID, "alpha", "USD");
+        let a = key(VARIANT_A_ID);
+        let b = key(VARIANT_B_ID);
+        assert_ids_ordered(port.execute_query(query.clone()).await?, &[a], 2);
+
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE prices SET amount = 3025, amount_decimal = 30.25 WHERE id = '{price_a}'"
+            ))
+            .await?;
+        let page = port.execute_query(query.clone()).await?;
+        assert!(!page.has_more);
+        assert!(page.next_cursor.is_none());
+        assert_ids_ordered(page, &[b], 1);
+
+        let updated = snapshot(vec![PRODUCT_A_ID]).await?;
+        apply_base_price_index_snapshot(&database.mutation, &updated).await?;
+        let first = port.execute_query(query.clone()).await?;
+        let token = first
+            .next_cursor
+            .clone()
+            .ok_or("expected the refreshed SKU on page two")?;
+        assert_ids_ordered(first, &[b], 2);
+        let mut continuation = query.clone();
+        continuation.pagination = Pagination::Cursor {
+            first: 1,
+            after: Some(token),
+        };
+        let second = port.execute_query(continuation).await?;
+        let owner_amount = updated.items()[0]
+            .item
+            .price
+            .as_ref()
+            .ok_or("missing owner amount")?
+            .amount;
+        assert_eq!(
+            second.items[0].fields[0].value,
+            IndexValue::Decimal(owner_amount)
+        );
+        assert_ids_ordered(second, &[a], 2);
+
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE channels SET is_active = FALSE WHERE id = '{CHANNEL_A_ID}'"
+            ))
+            .await?;
+        assert_ids_ordered(port.execute_query(query.clone()).await?, &[], 0);
+        writer.execute_unprepared(&format!(
+            "UPDATE channels SET is_active = TRUE, slug = 'alpha-renamed' WHERE id = '{CHANNEL_A_ID}'"
+        )).await?;
+        assert_ids_ordered(port.execute_query(query.clone()).await?, &[], 0);
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE channels SET slug = 'alpha' WHERE id = '{CHANNEL_A_ID}'"
+            ))
+            .await?;
+        assert_ids_ordered(port.execute_query(query).await?, &[b], 2);
+        Ok(())
+    }
+
     async fn exercise_index_price_refresh(database: &TestDatabase) -> TestResult<()> {
         use rustok_distribution::pricing_index::{
             BasePriceIndexRefreshError, BasePriceIndexRefreshReport,

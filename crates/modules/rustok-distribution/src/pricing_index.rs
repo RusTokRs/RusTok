@@ -27,6 +27,9 @@ pub use background::{
     BASE_PRICE_SWEEP_WORKER, BasePriceSweepContexts, register_base_price_sweep_worker,
 };
 
+mod query_admission;
+pub use query_admission::register_base_price_query_admission;
+
 const MAX_REFRESH_SCOPES: usize = 8;
 const SOURCE: &str = "pricing-variant-base-price-postgres";
 const EVENT_DOMAIN: &str = "rustok-pricing.variant-base-price-v1";
