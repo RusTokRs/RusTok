@@ -36,6 +36,32 @@ Do not roll back the counter migration after a consumer publishes
 its versions without fencing and rebuilding that projection. SQLite is
 unchanged; no consumer uses this counter there.
 
+### Pending Index refresh (PostgreSQL only)
+
+`m20261211_000010_track_pending_base_price_refresh` adds one durable handoff
+per tracked SKU. A row is pending when `refreshed_revision < revision`. All
+existing counters and newly tracked SKUs start pending; price writes advance
+the current revision in their own transaction without advancing the refresh
+checkpoint. The last price disappearing, including by Variant cascade, leaves
+the row pending. Regional, price-list and quantity-only updates need no refresh.
+
+This is coalesced work, not an Events/outbox message, global cursor or
+historical stream. After all configured Index projections for that SKU and
+version commit, the Pricing worker can call the internal SQL operation
+`pricing_complete_base_price_refresh(variant_id, expected_revision)`. It returns
+true only when it advances the checkpoint for the exact current revision.
+Stale, future, already completed and unknown requests cannot clear pending work.
+A write racing completion cannot lose its newer revision. Returning false
+does not distinguish duplicate from obsolete; the worker must reread before
+deciding what remains pending.
+
+No worker, subscription, public endpoint or grant is installed. These rows
+confer no tenant or Product authority. Before enabling a worker, resolve
+membership or retained Variant deletion through the Product owner, validate
+Channel/currency scope independently, reconcile the baseline, and durably apply
+all configured projections before recording completion. Do not use this single
+checkpoint to acknowledge fan-out consumers independently.
+
 ## Purpose
 
 The Product catalog-card `priceFrom` projection is a bounded base-price

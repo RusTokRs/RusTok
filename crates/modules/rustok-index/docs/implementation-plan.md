@@ -547,8 +547,11 @@ needed for Direct.
       now keeps a separate Pricing-owned base-price revision, including after
       deletion of the last row. The embedded Pricing read returns an optional
       price and that revision from one PostgreSQL snapshot. The harness tests
-      a Pricing commit between the amount and revision reads. Wiring live
-      refresh and deletion into Index is still pending. Contextual
+      a Pricing commit between the amount and revision reads. Pricing retains
+      one pending refresh per changed SKU and advances its checkpoint only
+      after exact-revision completion; a racing writer or cascade cannot clear
+      newer work. The tenant-scoped worker, versioned delete and live delivery
+      are still pending. Contextual
       price-list, regional, quantity and time-window rules are not admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.

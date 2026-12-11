@@ -44,6 +44,8 @@
   positive Pricing-owned SKU revision from one read-only PostgreSQL snapshot.
   Missing counters default to 1; missing storage fails the read. The ordinary
   card and unversioned Variant APIs do not require this migration.
+  The PostgreSQL-only pending refresh checkpoint is private Pricing storage,
+  not a port or event; it does not expose SKU enumeration or authorize Index reads.
 - `PricingWritePort` operations: `upsert_variant_price`, `set_price_list_scope`,
   `apply_variant_discount`, `set_price_list_percentage_rule`.
 

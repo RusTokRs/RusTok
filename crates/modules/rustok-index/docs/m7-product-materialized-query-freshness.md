@@ -299,3 +299,9 @@ price keeps an advanced revision with no amount. A separate fixture verifies
 revision 1 for an untouched SKU and failure when the revision migration is
 missing. These checks do not assign Price freshness to Product revisions,
 publish a live Price source, or establish cutover or expiry semantics.
+
+The Pricing refresh-checkpoint regression installs the follow-up migration on
+an existing revision, rolls back a completion, then blocks completion behind a
+price writer. The stale completion cannot clear the writer's next revision.
+Completing the latest revision drains the SKU, and a Variant cascade reopens it
+at the next revision. This proves the PostgreSQL handoff, not a live consumer.

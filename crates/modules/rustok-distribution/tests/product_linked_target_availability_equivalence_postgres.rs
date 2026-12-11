@@ -568,6 +568,129 @@ mod m8_base_price {
         Ok(())
     }
 
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_pending_refresh_cannot_acknowledge_a_newer_revision() -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_pending_refresh(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn pending_revision(db: &DatabaseConnection, variant: Uuid) -> TestResult<Option<i64>> {
+        let row = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT revision FROM pricing_base_price_revisions WHERE variant_id = $1 AND refreshed_revision < revision",
+            [variant.into()],
+        )).await?;
+        Ok(row.map(|row| row.try_get("", "revision")).transpose()?)
+    }
+
+    async fn complete_refresh(
+        db: &impl ConnectionTrait,
+        variant: Uuid,
+        revision: i64,
+    ) -> TestResult<bool> {
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT pricing_complete_base_price_refresh($1, $2) AS applied",
+                [variant.into(), revision.into()],
+            ))
+            .await?
+            .ok_or("missing refresh completion result")?;
+        Ok(row.try_get("", "applied")?)
+    }
+
+    async fn exercise_pending_refresh(database: &TestDatabase) -> TestResult<()> {
+        seed_m8_variant_and_translation(database).await?;
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations() {
+            step.up(&manager).await?;
+        }
+        let writer = &database.writer;
+        let reader = &database.source;
+        let price_id = Uuid::from_u128(714);
+        for step in rustok_pricing::migrations::migrations() {
+            if step.name().ends_with("_track_pending_base_price_refresh") {
+                // Simulate a Price change in the already deployed revision storage.
+                writer
+                    .execute_unprepared(&format!(
+                        "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+                     VALUES ('{price_id}', '{EXTRA_VARIANT_ID}', 'USD', 2000, 20.00)"
+                    ))
+                    .await?;
+            }
+            step.up(&manager).await?;
+        }
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, Some(2));
+        assert_eq!(pending_revision(reader, VARIANT_B_ID).await?, None);
+        assert!(!complete_refresh(reader, EXTRA_VARIANT_ID, 3).await?);
+        let rollback = reader.begin().await?;
+        assert!(complete_refresh(&rollback, EXTRA_VARIANT_ID, 2).await?);
+        rollback.rollback().await?;
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, Some(2));
+
+        let reader_pid = reader
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT pg_backend_pid() AS pid",
+            ))
+            .await?
+            .ok_or("missing refresh worker connection ID")?
+            .try_get::<i32>("", "pid")?;
+        let tx = writer.begin().await?;
+        tx.execute_unprepared(&format!(
+            "UPDATE prices SET amount = 2100, amount_decimal = 21.00 WHERE id = '{price_id}'"
+        ))
+        .await?;
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, Some(2));
+        let release = async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                for _ in 0..500 {
+                    let row = tx
+                        .query_one_raw(Statement::from_sql_and_values(
+                            DbBackend::Postgres,
+                            "SELECT pg_backend_pid() = ANY (pg_blocking_pids($1)) AS waiting",
+                            [reader_pid.into()],
+                        ))
+                        .await?
+                        .ok_or("missing refresh lock result")?;
+                    if row.try_get::<bool>("", "waiting")? {
+                        return Ok::<_, Box<dyn Error + Send + Sync>>(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err("refresh completion did not wait on the concurrent write".into())
+            })
+            .await??;
+            tx.commit().await?;
+            Ok::<_, Box<dyn Error + Send + Sync>>(())
+        };
+        let (applied, ()) =
+            tokio::try_join!(complete_refresh(reader, EXTRA_VARIANT_ID, 2), release)?;
+        assert!(!applied);
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, Some(3));
+        assert!(complete_refresh(reader, EXTRA_VARIANT_ID, 3).await?);
+        assert!(!complete_refresh(reader, EXTRA_VARIANT_ID, 3).await?);
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, None);
+
+        // A cascade removes the Price, not the SKU's still-pending handoff.
+        writer
+            .execute_unprepared(&format!(
+                "DELETE FROM product_variants WHERE id = '{EXTRA_VARIANT_ID}'"
+            ))
+            .await?;
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, Some(4));
+        assert!(!complete_refresh(reader, EXTRA_VARIANT_ID, 3).await?);
+        assert!(complete_refresh(reader, EXTRA_VARIANT_ID, 4).await?);
+        assert_eq!(pending_revision(reader, EXTRA_VARIANT_ID).await?, None);
+        Ok(())
+    }
+
     async fn exercise(database: &TestDatabase) -> TestResult<()> {
         seed_m8_variant_and_translation(database).await?;
         let manager = SchemaManager::new(&database.migration);
