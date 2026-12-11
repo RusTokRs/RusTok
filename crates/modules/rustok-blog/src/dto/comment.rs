@@ -80,6 +80,15 @@ pub(crate) fn bounded_comment_page(page: u64, per_page: u64) -> (u64, u64) {
     (page.max(1), per_page.clamp(1, MAX_COMMENTS_PER_PAGE))
 }
 
+/// Public Blog clients share a bounded offset window. Moderation retains its
+/// independent list contract so moderators can reach the entire queue.
+pub(crate) const MAX_PUBLIC_COMMENTS_PAGE: u64 = 10_000;
+
+pub(crate) fn bounded_public_comment_page(page: u64, per_page: u64) -> (u64, u64) {
+    let (page, per_page) = bounded_comment_page(page, per_page);
+    (page.min(MAX_PUBLIC_COMMENTS_PAGE), per_page)
+}
+
 fn default_page() -> u64 {
     1
 }
@@ -180,6 +189,15 @@ mod tests {
             (1, MAX_COMMENTS_PER_PAGE),
             "an unbounded page size is clamped, not honoured"
         );
+    }
+
+    #[test]
+    fn public_comment_offsets_are_bounded_without_truncating_moderation() {
+        use super::{MAX_COMMENTS_PER_PAGE, MAX_PUBLIC_COMMENTS_PAGE, bounded_comment_page, bounded_public_comment_page};
+
+        assert_eq!(bounded_public_comment_page(0, 0), (1, 1));
+        assert_eq!(bounded_public_comment_page(u64::MAX, u64::MAX), (MAX_PUBLIC_COMMENTS_PAGE, MAX_COMMENTS_PER_PAGE));
+        assert_eq!(bounded_comment_page(MAX_PUBLIC_COMMENTS_PAGE + 1, 20), (MAX_PUBLIC_COMMENTS_PAGE + 1, 20));
     }
 
     #[test]

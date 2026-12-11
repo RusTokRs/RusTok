@@ -24,7 +24,7 @@ use crate::domain::comment_policy::{
 };
 use crate::dto::{
     CommentListItem, CommentResponse, CreateCommentInput, ListCommentsFilter, ModerateCommentInput,
-    UpdateCommentInput, bounded_comment_page,
+    UpdateCommentInput, bounded_comment_page, bounded_public_comment_page,
 };
 use crate::entities::{blog_post, blog_post_channel_visibility};
 use crate::error::{BlogError, BlogResult};
@@ -317,7 +317,15 @@ impl CommentService {
             .locale
             .clone()
             .unwrap_or_else(|| PLATFORM_FALLBACK_LOCALE.to_string());
-        let (page, per_page) = bounded_comment_page(filter.page, filter.per_page);
+        let (page, per_page) = if owner_read {
+            let (page, per_page) = bounded_comment_page(filter.page, filter.per_page);
+            if (page - 1).checked_mul(per_page).is_none_or(|offset| offset > i64::MAX as u64) {
+                return Err(BlogError::validation("Comment page offset exceeds the database range"));
+            }
+            (page, per_page)
+        } else {
+            bounded_public_comment_page(filter.page, filter.per_page)
+        };
         let domain_filter = ApiListCommentsFilter {
             locale: locale.clone(),
             page,

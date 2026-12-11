@@ -11,3 +11,5 @@ Next.js storefront package for RusToK Blog articles, rich editorial reading expe
 - **SEO & Social Sharing:** Native JSON-LD article structured data generation (`buildArticleJsonLd`) and share button toolbars (`BlogShareButtons`).
 
 Public comment navigation accepts only positive integer page inputs, caps requests and navigation at 10,000, and lets readers return directly to the last existing page after moderation shrinks the thread. Retired-slug redirects retain the normalized comment page.
+
+Full-text search accepts positive integer offsets up to page 100 in both storefronts; Next.js validates the Blog-owned projection instead of silently dropping malformed metadata.

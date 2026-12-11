@@ -47,6 +47,11 @@ executable wiring defines the currently implemented behavior.
 - canonical Taxonomy ownership for Blog Category localized copy, routes and
   Category projection.
 
+Public comment reads through REST, GraphQL and native storefront normalize the
+requested page to 1–10,000 and page size to 1–100 before the owner port call.
+Snapshot identities use the same normalized values. Moderation retains its
+independent page range and refuses offsets outside the signed database range.
+
 ## Settings status
 
 Blog owns the `use_reactions` static setting as durable tenant intent for its post

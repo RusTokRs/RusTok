@@ -9,8 +9,11 @@ export function parseCommentsPage(raw: string | string[] | undefined): number {
   if (typeof raw !== 'string') return 1;
   const value = raw.trim();
   if (!/^\+?[0-9]+$/.test(value)) return 1;
-  const parsed = BigInt(value);
-  // Rust's u64 parser rejects values beyond this range.
+  const digits = value.replace(/^\+?0*/, '');
+  if (!digits) return 1;
+  // Bound the conversion before BigInt allocation and match Rust's u64 parser.
+  if (digits.length > 20) return 1;
+  const parsed = BigInt(digits);
   if (parsed > 18_446_744_073_709_551_615n) return 1;
   return boundCommentsPage(Number(parsed));
 }
