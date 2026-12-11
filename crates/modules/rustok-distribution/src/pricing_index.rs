@@ -14,13 +14,18 @@ use rustok_index::{
 };
 use rustok_index::{IndexStorageIdentityError, lock_index_storage_identity};
 use rustok_pricing::{
-    DeletedBasePriceProof, PendingBasePriceRefresh, PricingService,
+    BasePriceSweepLease, DeletedBasePriceProof, PendingBasePriceRefresh, PricingService,
     StorefrontVariantBasePriceSnapshot,
 };
 use rustok_product::{ProductVariantReplayPort, ProductVariantReplayScan};
 use sea_orm::{DatabaseConnection, DbBackend, DbErr, TransactionTrait};
 use thiserror::Error;
 use uuid::Uuid;
+
+mod background;
+pub use background::{
+    BASE_PRICE_SWEEP_WORKER, BasePriceSweepContexts, register_base_price_sweep_worker,
+};
 
 const MAX_REFRESH_SCOPES: usize = 8;
 const SOURCE: &str = "pricing-variant-base-price-postgres";
@@ -67,6 +72,8 @@ pub enum BasePriceIndexRefreshError {
     Apply(#[from] BasePriceIndexApplyError),
     #[error("Pricing refresh requires the installed, complete set of price scopes")]
     Configuration(#[source] DbErr),
+    #[error("the Pricing background sweep lease is no longer current")]
+    StaleSweep,
     #[error("Pricing refresh checkpoint failed")]
     Checkpoint(#[from] DbErr),
 }
@@ -103,6 +110,16 @@ pub async fn refresh_discovered_base_price_index_page(
     product: &dyn ProductVariantReplayPort,
     request: BasePriceIndexDiscoveryRequest,
 ) -> Result<BasePriceIndexDiscoveryReport, BasePriceIndexRefreshError> {
+    refresh_base_price_index_page(db, pricing, product, request, None).await
+}
+
+async fn refresh_base_price_index_page(
+    db: &DatabaseConnection,
+    pricing: &PricingService,
+    product: &dyn ProductVariantReplayPort,
+    request: BasePriceIndexDiscoveryRequest,
+    lease: Option<&BasePriceSweepLease>,
+) -> Result<BasePriceIndexDiscoveryReport, BasePriceIndexRefreshError> {
     let budget = refresh_budget(db, &request.scopes)?.min(context_budget(&request.context)?);
     let tenant = Uuid::parse_str(&request.context.tenant_id)
         .ok()
@@ -116,6 +133,13 @@ pub async fn refresh_discovered_base_price_index_page(
         return Err(BasePriceIndexRefreshError::InconsistentScopes);
     }
     tokio::time::timeout(Duration::from_millis(budget), async move {
+        if let Some(lease) = lease
+            && (lease.tenant_id != tenant
+                || lease.after_variant_id != request.scan.after_variant_id
+                || !pricing.base_price_sweep_is_current(lease).await?)
+        {
+            return Err(BasePriceIndexRefreshError::StaleSweep);
+        }
         let page = pricing
             .discover_pending_base_price_refreshes(product, request.context.clone(), request.scan)
             .await?;
@@ -156,6 +180,7 @@ pub async fn refresh_discovered_base_price_index_page(
                 request.scopes,
                 Some(&selected),
                 deletions.as_ref(),
+                lease,
             )
             .await?
         };
@@ -207,7 +232,7 @@ pub async fn refresh_pending_base_price_index_batch(
     let budget = refresh_budget(db, &scopes)?;
     tokio::time::timeout(
         Duration::from_millis(budget),
-        refresh_base_price_index_rows(db, pricing, product_ids, scopes, None, None),
+        refresh_base_price_index_rows(db, pricing, product_ids, scopes, None, None, None),
     )
     .await
     .map_err(|_| BasePriceIndexRefreshError::Deadline)?
@@ -220,6 +245,7 @@ async fn refresh_base_price_index_rows(
     scopes: Vec<(PortContext, String)>,
     selected: Option<&BTreeMap<Uuid, (Uuid, i64)>>,
     deletions: Option<&DeletedBasePriceProof>,
+    lease: Option<&BasePriceSweepLease>,
 ) -> Result<BasePriceIndexRefreshReport, BasePriceIndexRefreshError> {
     let mut snapshots = Vec::<StorefrontVariantBasePriceSnapshot>::with_capacity(scopes.len());
     let mut scope_keys = BTreeSet::new();
@@ -263,6 +289,12 @@ async fn refresh_base_price_index_rows(
         .require_base_price_refresh_configuration(&snapshots)
         .await
         .map_err(BasePriceIndexRefreshError::Configuration)?;
+    if let Some(lease) = lease
+        && (lease.configuration_id != configuration.configuration_id()
+            || !pricing.base_price_sweep_is_current(lease).await?)
+    {
+        return Err(BasePriceIndexRefreshError::StaleSweep);
+    }
     let first = &snapshots[0];
     let mut pending = pricing
         .pending_storefront_base_price_refreshes(first)
@@ -304,7 +336,7 @@ async fn refresh_base_price_index_rows(
         }
     }
     let completed = pricing
-        .complete_storefront_base_price_refreshes(&snapshots, &configuration, &pending)
+        .complete_storefront_base_price_refreshes(&snapshots, &configuration, &pending, lease)
         .await?;
     Ok(BasePriceIndexRefreshReport {
         candidates: pending.len(),

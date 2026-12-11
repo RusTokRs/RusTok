@@ -350,3 +350,10 @@ shadow inbox all prevent application and leave Pricing pending. Correct routing
 commits. Identity verification, schema registration, inbox and record writes
 share the same PostgreSQL transaction. The explicit snapshot-only adapter
 remains a non-acknowledging diagnostic path; this is not a live cutover.
+
+The PostgreSQL background regression drives a real ModuleWork scheduler with
+an explicit test authority, installed destination and tenant config. It checks
+opt-in, duplicate lease refusal, expiry, retry without changing the cursor
+when current authority refuses, resumption, and a complete sweep resetting
+the cursor. Production host registration and service-grant provisioning are
+not enabled by this adapter.

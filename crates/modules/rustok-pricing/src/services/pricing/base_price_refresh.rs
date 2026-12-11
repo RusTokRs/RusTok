@@ -12,7 +12,7 @@ use rustok_product::{
 use sea_orm::{ConnectionTrait, DatabaseBackend, DbErr, Statement, TransactionTrait};
 use uuid::Uuid;
 
-use super::{PricingService, StorefrontVariantBasePriceSnapshot};
+use super::{BasePriceSweepLease, PricingService, StorefrontVariantBasePriceSnapshot};
 
 use crate::ports::{parse_port_tenant_id, pricing_error_to_port_error, read_with_deadline};
 
@@ -42,6 +42,10 @@ pub struct BasePriceRefreshConfiguration {
 }
 
 impl BasePriceRefreshConfiguration {
+    pub fn configuration_id(&self) -> Uuid {
+        self.configuration_id
+    }
+
     pub fn index_storage_id(&self) -> Uuid {
         self.index_storage_id
     }
@@ -344,6 +348,7 @@ impl PricingService {
         snapshots: &[StorefrontVariantBasePriceSnapshot],
         configuration: &BasePriceRefreshConfiguration,
         pending: &BTreeSet<Uuid>,
+        lease: Option<&BasePriceSweepLease>,
     ) -> Result<usize, DbErr> {
         let (tenant_id, scopes) = configuration_scope(snapshots)?;
         let (ids, revisions): (Vec<_>, Vec<_>) = snapshots[0]
@@ -353,14 +358,25 @@ impl PricingService {
         if ids.is_empty() {
             return Ok(0);
         }
+        if lease.is_some_and(|lease| {
+            lease.tenant_id != tenant_id || lease.configuration_id != configuration.configuration_id
+        }) {
+            return Err(DbErr::Custom(
+                "Pricing sweep lease is not bound to this configuration".into(),
+            ));
+        }
+        let lease_id = lease.map(|lease| lease.lease_id);
         let tx = self.db.begin().await?;
         let binding = tx
             .query_one_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "SELECT 1 FROM pricing_base_price_refresh_config
              WHERE tenant_id = $1 AND configuration_id = $2 AND scopes = $3 AND index_storage_id = $4
+               AND ($5::uuid IS NULL OR (
+                   sweep_lease_id = $5 AND sweep_due_at IS NOT NULL AND sweep_lease_until > clock_timestamp()
+               ))
              FOR SHARE",
-                [tenant_id.into(), configuration.configuration_id.into(), scopes.into(), configuration.index_storage_id.into()],
+                [tenant_id.into(), configuration.configuration_id.into(), scopes.into(), configuration.index_storage_id.into(), lease_id.into()],
             ))
             .await?;
         if binding.is_none() {

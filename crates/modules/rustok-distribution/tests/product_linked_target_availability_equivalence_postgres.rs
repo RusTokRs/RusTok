@@ -1675,6 +1675,167 @@ mod m8_base_price {
         Ok(())
     }
 
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_sweep_is_opt_in_and_resumes_a_leased_cursor() -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_price_background_sweep(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn exercise_price_background_sweep(database: &TestDatabase) -> TestResult<()> {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use rustok_distribution::pricing_index::{
+            BasePriceSweepContexts, register_base_price_sweep_worker,
+        };
+        use rustok_product::{PRODUCT_VARIANT_REPLAY_READ_CLAIM, PostgresProductVariantReplay};
+
+        struct FixtureAuthority {
+            admitted: AtomicBool,
+        }
+
+        #[async_trait::async_trait]
+        impl BasePriceSweepContexts for FixtureAuthority {
+            async fn current_contexts(
+                &self,
+                tenant: Uuid,
+                correlation: Uuid,
+                budget: Duration,
+            ) -> Result<(PortContext, Vec<(PortContext, String)>), rustok_api::PortError>
+            {
+                assert_eq!(tenant, TENANT_ID);
+                if !self.admitted.load(Ordering::Relaxed) {
+                    return Err(rustok_api::PortError::forbidden(
+                        "test.no_worker_grant",
+                        "missing worker grant",
+                    ));
+                }
+                let context = PortContext::new(
+                    tenant.to_string(),
+                    PortActor::service("m8-sweep-proof"),
+                    "en",
+                    correlation.to_string(),
+                )
+                .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+                .with_claim(PRODUCT_VARIANT_REPLAY_READ_CLAIM)
+                .with_channel("alpha")
+                .with_deadline(budget);
+                Ok((context.clone(), vec![(context, "USD".to_owned())]))
+            }
+        }
+
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        let writer = &database.writer;
+        provision_price_index_storage(&database.mutation, PRICE_INDEX_STORAGE_ID).await?;
+        writer.execute_unprepared(&format!(r#"
+            UPDATE products SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["alpha"]}}}}'
+                WHERE id = '{PRODUCT_B_ID}';
+            INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+            VALUES ('{}', '{VARIANT_A_ID}', 'USD', 1800, 18.00),
+                   ('{}', '{VARIANT_B_ID}', 'USD', 2100, 21.00);
+        "#, Uuid::from_u128(920), Uuid::from_u128(921))).await?;
+        writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes, index_storage_id)
+             VALUES ($1, $2, $3, $4)",
+            [TENANT_ID.into(), Uuid::from_u128(922).into(),
+            serde_json::json!([[CHANNEL_A_ID.to_string(), "alpha", "USD"]]).into(), PRICE_INDEX_STORAGE_ID.into()],
+        )).await?;
+
+        let pricing = Arc::new(PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        ));
+        let authority = Arc::new(FixtureAuthority {
+            admitted: AtomicBool::new(false),
+        });
+        let scheduler = ModuleWorkScheduler::new();
+        register_base_price_sweep_worker(
+            &scheduler,
+            database.mutation.clone(),
+            pricing.clone(),
+            Arc::new(PostgresProductVariantReplay::new(database.query.clone())),
+            authority.clone(),
+            vec![TENANT_ID],
+        )
+        .await?;
+        assert_eq!(scheduler.run_once().await?, 0);
+        let due_now = || {
+            writer.execute_unprepared(
+                "UPDATE pricing_base_price_refresh_config SET sweep_due_at = clock_timestamp()",
+            )
+        };
+        due_now().await?;
+        let first = pricing
+            .claim_base_price_sweep(&[TENANT_ID])
+            .await?
+            .ok_or("first sweep is missing")?;
+        assert!(
+            pricing
+                .claim_base_price_sweep(&[TENANT_ID])
+                .await?
+                .is_none(),
+            "the active lease cannot be claimed twice"
+        );
+        // Persist a continuation as if the preceding process had walked Variant A.
+        assert!(
+            pricing
+                .finish_base_price_sweep(&first, Some(VARIANT_A_ID), true)
+                .await?
+        );
+        due_now().await?;
+        let abandoned = pricing
+            .claim_base_price_sweep(&[TENANT_ID])
+            .await?
+            .ok_or("continued sweep is missing")?;
+        assert_eq!(abandoned.after_variant_id, Some(VARIANT_A_ID));
+        writer.execute_unprepared(
+            "UPDATE pricing_base_price_refresh_config SET sweep_lease_until = clock_timestamp() - INTERVAL '1 second'"
+        ).await?;
+        assert!(
+            !pricing
+                .finish_base_price_sweep(&abandoned, None, true)
+                .await?
+        );
+        assert_eq!(scheduler.run_once().await?, 1); // rejected by current authority; cursor stays put
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_B_ID).await?,
+            Some(2)
+        );
+        assert_eq!(scheduler.run_once().await?, 0); // failed page backs off
+
+        authority.admitted.store(true, Ordering::Relaxed);
+        due_now().await?;
+        assert_eq!(scheduler.run_once().await?, 1);
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(2)
+        );
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_B_ID).await?,
+            None
+        );
+        assert_eq!(scheduler.run_once().await?, 0); // sweep ended, scheduled for later
+        due_now().await?;
+        assert_eq!(scheduler.run_once().await?, 1);
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            None
+        );
+        Ok(())
+    }
+
     async fn exercise(database: &TestDatabase) -> TestResult<()> {
         seed_m8_variant_and_translation(database).await?;
         let manager = SchemaManager::new(&database.migration);

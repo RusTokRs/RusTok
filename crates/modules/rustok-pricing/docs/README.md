@@ -69,7 +69,7 @@ identity and scope set. An error can leave earlier contexts applied; a retry
 reuses the same immutable Index mutation IDs. Zero candidates is not proof of a
 drained queue: a newer revision may have superseded the snapshot.
 
-No scheduler, subscription, public endpoint or grant is installed. These rows
+No worker, subscription, public endpoint or grant is installed by default. These rows
 confer no tenant or Product authority. The destination must already exist in the target schema in Index's
 `index_storage_identity` singleton; neither migration silently chooses an
 identity. Existing scope configurations stay unbound until provisioned. If an
@@ -99,6 +99,25 @@ read and checks in PostgreSQL that no base-price row remains, at that exact
 pending Pricing revision. Missing identities, live Variants, or delayed
 Pricing deletes remain pending. Proven deletions write only the scoped Price
 tombstones and use the same all-scopes and configuration fence before completion.
+
+### Opt-in background sweeps
+
+The host may explicitly register `pricing_index_sweep` with the canonical
+ModuleWork scheduler, the selected Product and Pricing owners, an Index
+connection, a fresh delegated-context provider and an explicit tenant
+allowlist. The host supplies the complete configured Channel/currency contexts;
+the worker neither creates service grants nor stores credentials in leased work.
+
+The Pricing configuration owns the durable scan cursor and lease. A tenant is
+disabled until trusted setup sets `sweep_due_at` and provisions its Index binding.
+To disable it, clear the due date and both lease fields; in-flight Index writes
+remain safe to replay, but their checkpoint cannot advance.
+A pass claims at most one tenant and processes at most 16 Variants. Advancing or
+resetting the cursor requires the same unexpired lease. Errors keep the page and
+back off; a crashed worker can be replaced after lease expiry. An exact Pricing
+completion checks the active lease as well as the configuration and destination.
+Successful end-of-sweep resets the cursor so changes behind a prior cursor are
+not lost. This adapter is not installed by the default server or storefront.
 
 ## Purpose
 

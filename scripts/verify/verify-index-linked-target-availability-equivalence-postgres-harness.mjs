@@ -35,6 +35,7 @@ const harness = requireMarkers(harnessPath, [
   'pricing_discovers_pending_work_through_the_tenant_product_scan',
   'pricing_processes_exact_discovered_live_and_deleted_revisions',
   'pricing_refresh_refuses_unbound_wrong_and_shadow_index_storage',
+  'pricing_sweep_is_opt_in_and_resumes_a_leased_cursor',
   'refresh_pending_base_price_index_batch(',
   'injected EUR Index failure',
   'replace_price_configuration',
