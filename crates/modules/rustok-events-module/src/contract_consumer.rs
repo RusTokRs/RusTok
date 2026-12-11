@@ -17,8 +17,10 @@ use uuid::Uuid;
 
 use crate::ConsumerRetryPolicy;
 
-use rustok_core::Result;
+use rustok_core::{Error, Result};
 use rustok_events::ContractEventEnvelope;
+use rustok_iggy::postgres_journal::PostgresJournalTransport;
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, TransactionTrait};
 use rustok_iggy::{
     ConsumedContractDecodeFailure, ConsumedContractEvent, ContractDecodeFailureKind, IggyTransport,
     PersistentContractConsumerGroup, PersistentContractDelivery,
@@ -222,6 +224,15 @@ pub struct ContractConsumer {
     group: PersistentContractConsumerGroup,
     transport: Arc<IggyTransport>,
     consumer_group: String,
+    journal: Option<JournalConsumerScope>,
+}
+
+/// Captured at cursor admission; never infer a new generation for an old
+/// cursor. The non-journal (legacy Outbox/Iggy) path has no journal scope.
+struct JournalConsumerScope {
+    db: DatabaseConnection,
+    route: String,
+    generation: i64,
 }
 
 impl ContractConsumer {
@@ -229,12 +240,42 @@ impl ContractConsumer {
         group: PersistentContractConsumerGroup,
         transport: Arc<IggyTransport>,
         consumer_group: String,
+        journal: Option<(DatabaseConnection, i64)>,
     ) -> Self {
-        Self { group, transport, consumer_group }
+        let journal = journal.map(|(db, generation)| JournalConsumerScope {
+            db,
+            route: transport.admitted_route_fingerprint().to_owned(),
+            generation,
+        });
+        Self { group, transport, consumer_group, journal }
+    }
+
+    async fn verify_journal_cursor(&self) -> Result<()> {
+        if let Some(scope) = &self.journal {
+            if PostgresJournalTransport::consumer_generation(&scope.db, &scope.route).await? != scope.generation {
+                return Err(Error::Validation("Iggy contract cursor generation changed".into()));
+            }
+        }
+        Ok(())
+    }
+
+    async fn fence_journal_operation(&self) -> Result<Option<DatabaseTransaction>> {
+        let Some(scope) = &self.journal else { return Ok(None); };
+        let txn = scope.db.begin().await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+        PostgresJournalTransport::fence_consumer_operation_on(
+            &txn, &scope.route, scope.generation,
+        ).await?;
+        Ok(Some(txn))
     }
 
     pub async fn receive_delivery(&self) -> Result<Option<ContractDelivery>> {
-        Ok(self.group.receive_delivery().await?.map(|delivery| match delivery {
+        // Polling may wait indefinitely. Check both sides, but never hold a
+        // maintenance transaction across an idle broker receive or caller work.
+        self.verify_journal_cursor().await?;
+        let delivery = self.group.receive_delivery().await?;
+        self.verify_journal_cursor().await?;
+        Ok(delivery.map(|delivery| match delivery {
             PersistentContractDelivery::Event(event) => {
                 ContractDelivery::Event(ContractEventDelivery(Arc::from(event)))
             }
@@ -245,11 +286,17 @@ impl ContractConsumer {
     }
 
     pub async fn acknowledge(&self, delivery: &ContractEventDelivery) -> Result<()> {
-        self.group.acknowledge(&delivery.0).await
+        let fence = self.fence_journal_operation().await?;
+        self.group.acknowledge(&delivery.0).await?;
+        if let Some(txn) = fence { txn.commit().await?; }
+        Ok(())
     }
 
     pub async fn acknowledge_decode_failure(&self, failure: &ContractDecodeFailure) -> Result<()> {
-        self.group.acknowledge_decode_failure(&failure.0).await
+        let fence = self.fence_journal_operation().await?;
+        self.group.acknowledge_decode_failure(&failure.0).await?;
+        if let Some(txn) = fence { txn.commit().await?; }
+        Ok(())
     }
 
     /// Construct a receipt identity using the admitted cursor's actual group.
@@ -338,7 +385,10 @@ impl ContractConsumer {
     /// One physical send. The caller must establish its durable publishing
     /// claim first and treat an uncertain result as requiring reconciliation.
     pub async fn publish_poison(&self, poison: &ContractPoison) -> Result<()> {
-        self.transport.move_to_dlq(poison.entry(&self.consumer_group)).await
+        let fence = self.fence_journal_operation().await?;
+        self.transport.move_to_dlq(poison.entry(&self.consumer_group)).await?;
+        if let Some(txn) = fence { txn.commit().await?; }
+        Ok(())
     }
 
     pub async fn shutdown(&self) -> Result<()> {

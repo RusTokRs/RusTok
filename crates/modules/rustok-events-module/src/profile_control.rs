@@ -313,7 +313,7 @@ mod tests {
              INSERT INTO event_delivery_settings VALUES (1, 'iggy', NULL, now(), now());
              UPDATE iggy_journal_admission SET drain_lsn = '0/20' WHERE singleton;
              CREATE FUNCTION suppress_profile_write() RETURNS trigger
-             LANGUAGE plpgsql AS $ BEGIN RETURN NULL; END; $;
+             LANGUAGE plpgsql AS $body$ BEGIN RETURN NULL; END; $body$;
              CREATE TRIGGER suppress_profile_write BEFORE UPDATE ON event_delivery_settings
              FOR EACH ROW EXECUTE FUNCTION suppress_profile_write();",
         ).await?;

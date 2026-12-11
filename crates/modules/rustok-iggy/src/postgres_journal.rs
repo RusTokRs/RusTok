@@ -1128,6 +1128,39 @@ impl PostgresJournalTransport {
         Ok(generation)
     }
 
+    /// Hold the journal maintenance fence through one admitted broker-side
+    /// ACK or DLQ send. A closed writer drain still admits existing consumers,
+    /// but an offline settlement, generation change or retirement must not
+    /// race this operation. Do not hold the transaction across idle polling
+    /// or owner-specific preparation on another connection.
+    pub async fn fence_consumer_operation_on(
+        txn: &DatabaseTransaction,
+        route: &str,
+        generation: i64,
+    ) -> Result<()> {
+        if txn.get_database_backend() != DbBackend::Postgres || !matches!(generation, 1 | 2) {
+            return Err(Error::Validation("Invalid Iggy consumer operation scope".into()));
+        }
+        // ROW EXCLUSIVE conflicts with the offline SHARE fence but remains
+        // compatible with ordinary concurrent consumers and journal writers.
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission IN ROW EXCLUSIVE MODE NOWAIT",
+        ).await?;
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_checkpoint, iggy_journal_retirement IN ACCESS SHARE MODE NOWAIT",
+        ).await?;
+        let admitted = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT singleton FROM iggy_journal_admission WHERE singleton
+               AND pg_catalog.current_setting('transaction_isolation') = 'read committed'
+               AND NOT pg_catalog.row_security_active('iggy_journal_admission'::regclass)",
+        )).await?;
+        if admitted.is_none() || Self::consumer_generation(txn, route).await? != generation {
+            return Err(Error::Validation("Iggy consumer operation has no active generation authority".into()));
+        }
+        Ok(())
+    }
+
     /// Fence one host delivery against offline settlement before effects.
     /// Retain this transaction through the durable completion write. The
     /// completion relation write lock excludes global preflight's SHARE lock;
@@ -1140,9 +1173,7 @@ impl PostgresJournalTransport {
         generation: i64,
         envelope: &ContractEventEnvelope,
     ) -> Result<()> {
-        if txn.get_database_backend() != DbBackend::Postgres || generation <= 0 {
-            return Err(Error::Validation("Invalid Iggy consumer journal scope".into()));
-        }
+        Self::fence_consumer_operation_on(txn, route, generation).await?;
         txn.execute_unprepared(
             "LOCK TABLE iggy_module_completions IN ROW EXCLUSIVE MODE NOWAIT",
         ).await?;
@@ -1156,8 +1187,8 @@ impl PostgresJournalTransport {
              AND NOT pg_catalog.row_security_active('iggy_module_completions'::regclass)
              FOR SHARE NOWAIT",
         )).await?;
-        if admission.is_none() || Self::consumer_generation(txn, route).await? != generation {
-            return Err(Error::Validation("Iggy consumer generation changed or admission fence unavailable".into()));
+        if admission.is_none() {
+            return Err(Error::Validation("Iggy consumer completion admission fence unavailable".into()));
         }
         let topic = crate::producer::event_topic(envelope.event_type());
         let digest = publication_hash(envelope)?;

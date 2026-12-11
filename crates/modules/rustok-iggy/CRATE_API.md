@@ -238,3 +238,9 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
   Checkpoint finality freezes the retired checkpoint and rejects identity or WAL
   regression. Startup and per-publication scope checks fail closed on filtered
   retirement evidence. PostgreSQL/runtime verification is pending.
+
+- `fence_consumer_operation_on` holds the journal maintenance relation fence
+  for one admitted consumer-side broker operation. It requires READ COMMITTED,
+  the current route and pinned generation, and an unretired journal; a closed
+  writer drain remains consumable. The caller retains the transaction through
+  the actual ACK or DLQ send, not through idle polling.

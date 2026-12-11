@@ -79,6 +79,79 @@ async fn journal_rejects_historical_outbox_publication_identity() -> TestResult<
 }
 
 #[tokio::test]
+#[ignore = "requires PostgreSQL schema creation privileges and two connections"]
+async fn journal_consumer_operation_excludes_offline_settlement_and_retirement() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let schema = format!("journal_ack_fence_{}", Uuid::new_v4().simple());
+    let fixture = db.begin().await?;
+    fixture.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    let manager = SchemaManager::new(&fixture);
+    EventEvidenceMigration.up(&manager).await?;
+    JournalCheckpointMigration.up(&manager).await?;
+    JournalDrainMigration.up(&manager).await?;
+    JournalRetirementMigration.up(&manager).await?;
+    JournalPublicationGenerationMigration.up(&manager).await?;
+    let route = "a".repeat(64);
+    fixture.execute_unprepared(&format!(
+        "INSERT INTO iggy_journal_checkpoint
+            (slot_name, system_id, database_oid, publication_oid, broker_route, initial_lsn, admitted_lsn)
+         VALUES ('fixture', 'system', 1, 1, '{route}', '0/10', '0/30');
+         UPDATE iggy_journal_admission SET drain_lsn = '0/20' WHERE singleton"
+    )).await?;
+    fixture.commit().await?;
+    let result: TestResult<()> = async {
+        let open = || async {
+            let tx = db.begin().await?;
+            tx.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await?;
+            Ok::<_, sea_orm::DbErr>(tx)
+        };
+        // Closed writer admission is intentional: draining consumers must
+        // still ACK, while the maintenance observer cannot settle in flight.
+        let ack = open().await?;
+        PostgresJournalTransport::fence_consumer_operation_on(&ack, &route, 1).await?;
+        let settlement = open().await?;
+        assert!(settlement.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission IN SHARE MODE NOWAIT"
+        ).await.is_err());
+        settlement.rollback().await?;
+        ack.commit().await?;
+
+        // The opposite direction must also fail before a broker side effect.
+        let settlement = open().await?;
+        settlement.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission IN SHARE MODE NOWAIT"
+        ).await?;
+        let stale = open().await?;
+        assert!(PostgresJournalTransport::fence_consumer_operation_on(&stale, &route, 1).await.is_err());
+        stale.rollback().await?;
+        settlement.rollback().await?;
+
+        let probe = open().await?;
+        assert!(PostgresJournalTransport::fence_consumer_operation_on(&probe, &route, 2).await.is_err());
+        probe.rollback().await?;
+        let retire = open().await?;
+        retire.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN EXCLUSIVE MODE NOWAIT"
+        ).await?;
+        // Storage fixture, not production settlement authority.
+        retire.execute_unprepared(&format!(
+            "INSERT INTO iggy_journal_retirement (drain_lsn, route, actor, consumer_boundaries)
+             VALUES ('0/20', '{route}', '{}', '[]'::jsonb)", Uuid::new_v4(),
+        )).await?;
+        retire.commit().await?;
+        let stale = open().await?;
+        assert!(PostgresJournalTransport::fence_consumer_operation_on(&stale, &route, 1).await.is_err());
+        stale.rollback().await?;
+        Ok(())
+    }.await;
+    let cleanup = db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await;
+    result?;
+    cleanup?;
+    Ok(())
+}
+
+#[tokio::test]
 #[ignore = "requires PostgreSQL schema creation privileges"]
 async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> TestResult<()> {
     let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
@@ -220,6 +293,9 @@ async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> Test
          SET CONSTRAINTS iggy_successor_release_commit_guard IMMEDIATE"
     ).await?;
     assert_eq!(PostgresJournalTransport::consumer_generation(&tx, &target_route).await?, 2);
+    PostgresJournalTransport::fence_consumer_operation_on(&tx, &target_route, 2).await?;
+    assert!(PostgresJournalTransport::fence_consumer_operation_on(&tx, &old_route, 1).await.is_err());
+    assert!(PostgresJournalTransport::fence_consumer_operation_on(&tx, &target_route, 1).await.is_err());
     assert!(PostgresJournalTransport::consumer_generation(&tx, &old_route).await.is_err());
     assert!(PostgresJournalTransport::consumer_group_generation(
         &tx, &target_route, "not-in-inventory", "domain",
@@ -328,6 +404,7 @@ async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> Test
     assert!(JournalCheckpointFinalityMigration.down(&SchemaManager::new(&probe)).await.is_err());
     probe.rollback().await?;
     assert!(PostgresJournalTransport::consumer_generation(&tx, &target_route).await.is_err());
+    assert!(PostgresJournalTransport::fence_consumer_operation_on(&tx, &target_route, 2).await.is_err());
     tx.rollback().await?;
     Ok(())
 }

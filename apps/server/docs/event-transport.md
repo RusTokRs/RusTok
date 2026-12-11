@@ -844,3 +844,27 @@ Then run the live multi-owner transition, restart all writer profiles, verify
 rejection of old IDs and successful delivery of new IDs, repeat compaction
 after interruption, and verify that the retired publisher and consumers
 cannot start again. The storage fixtures do not replace live broker evidence.
+
+### Cursor-side retirement fence
+
+Journal host consumers commit completion before ACK, then reacquire the
+journal maintenance fence for the actual broker acknowledgement. Specialized
+contract cursors retain the route and generation captured at startup, check
+both sides of polling, and hold the same fence across normal ACK, decode
+failure ACK and DLQ publication. Legacy Outbox/Iggy cursors remain unchanged.
+The SQL fence excludes offline SHARE/EXCLUSIVE settlement while a broker
+operation is admitted. It is not held during idle polling or owner preparation;
+owner effects still require their own durable admission and receipts. A failed
+or uncertain broker operation is not proof of completion; external operators
+must still enforce full deployment quiescence. The separate two-connection
+PostgreSQL regression checks both lock directions, closed-drain admission,
+wrong generation and post-retirement refusal.
+
+The isolated CI workflow `event-journal-postgres-evidence.yml` runs the
+focused storage regressions, the two-connection consumer-fence test and the
+existing real PostgreSQL/Iggy journal and module delivery fixtures. The latter
+also checks a cursor admitted before a fixture retirement cannot receive,
+ACK or send to DLQ afterwards and its broker offset is unchanged. It uses
+only disposable runner-local services, pinned images and the exact source SHA.
+This workflow does not yet execute the complete multi-owner successor cutover;
+its run must finish successfully before claiming even the scoped evidence.

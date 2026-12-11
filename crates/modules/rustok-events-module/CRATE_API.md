@@ -283,3 +283,10 @@ External quiescence remains mandatory, and runtime verification is pending.
 persisted Outbox, the profile fence and the exact released transition ID. It
 delegates lossless host evidence transfer to Iggy; no owner or neutral receipt
 retention policy changes. It is not an active-generation cleanup operation.
+
+Journal-backed `ContractConsumer` pins the admitted generation for its cursor.
+Normal ACK, decode failure ACK and DLQ sends reacquire a short SQL maintenance
+fence. Host delivery commits completion before reacquiring it for broker ACK.
+No SQL transaction is held across idle polling or caller-owned effect preparation.
+External broker administration and legacy Outbox/Iggy still require the
+existing deployment quiescence contract.

@@ -137,7 +137,17 @@ impl IggyModuleConsumer {
 
     async fn deliver(&self, event: &ConsumedContractEvent) -> Result<()> {
         self.complete(event).await?;
-        self.group.acknowledge(event).await
+        // Completion must be durable before ACK. Reacquire the maintenance
+        // fence in a new transaction so retirement cannot slip into the
+        // gap between completion commit and the actual broker side effect.
+        let txn = self.db.begin().await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+        PostgresJournalTransport::fence_consumer_operation_on(
+            &txn, &self.route, self.generation,
+        ).await?;
+        self.group.acknowledge(event).await?;
+        txn.commit().await?;
+        Ok(())
     }
 
     pub async fn shutdown(&self) -> Result<()> {
@@ -323,6 +333,7 @@ mod tests {
             broker.publish(root.clone()).await?;
             check_module_consumer(&db, &broker, root).await?;
             check_module_consumer_shutdown(&db, &broker).await?;
+            check_retired_contract_cursor(&db, &broker).await?;
             Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
         }
         .await;
@@ -497,6 +508,54 @@ mod tests {
         );
         dispatcher.request_stop();
         dispatcher.into_join_handle().await?;
+        Ok(())
+    }
+
+    async fn check_retired_contract_cursor(
+        db: &DatabaseConnection,
+        broker: &Arc<IggyTransport>,
+    ) -> TestResult<()> {
+        use crate::{ContractDelivery, IggyConsumerRuntime};
+
+        const GROUP: &str = "journal-stale-contract-cursor";
+        const TOPIC: &str = "domain";
+        let runtime = IggyConsumerRuntime::new_journal(Arc::clone(broker), db.clone());
+        let (_stop, stopped) = watch::channel(false);
+        let cursor = runtime.open_contract_consumer(GROUP, TOPIC, &stopped)
+            .await.map_err(|_| "could not admit fixture contract cursor")?
+            .ok_or("fixture contract cursor did not open")?;
+        let result: TestResult<()> = async {
+            let delivery = tokio::time::timeout(Duration::from_secs(5), cursor.receive_delivery()).await??
+                .ok_or("fixture contract event missing")?;
+            let ContractDelivery::Event(event) = delivery else {
+                return Err("expected decoded fixture event".into());
+            };
+            assert!(broker.committed_group_offsets(GROUP, TOPIC).await?.is_empty());
+            // Deliberately model a stale cursor after a committed retirement.
+            // This storage fixture bypasses the production global broker drain
+            // proof: a real retirement would require this consumer to stop.
+            let retire = db.begin().await?;
+            retire.execute_unprepared(
+                "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN EXCLUSIVE MODE NOWAIT;
+                 UPDATE iggy_journal_admission SET drain_lsn = '0/10' WHERE singleton"
+            ).await?;
+            retire.execute_raw(statement(
+                "INSERT INTO iggy_journal_retirement (drain_lsn, route, actor, consumer_boundaries)
+                 VALUES ('0/10', $1, $2, '[]'::jsonb)",
+                [broker.admitted_route_fingerprint().into(), Uuid::new_v4().into()],
+            )).await?;
+            retire.commit().await?;
+
+            assert!(cursor.receive_delivery().await.is_err());
+            assert!(cursor.acknowledge(&event).await.is_err());
+            let poison = event.semantic_poison("fixture.invalid", 1)?;
+            assert!(cursor.publish_poison(&poison).await.is_err());
+            assert!(broker.committed_group_offsets(GROUP, TOPIC).await?.is_empty());
+            Ok(())
+        }.await;
+        let close = cursor.shutdown().await;
+        result?;
+        close?;
         Ok(())
     }
 

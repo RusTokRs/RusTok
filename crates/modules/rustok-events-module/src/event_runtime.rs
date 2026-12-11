@@ -967,7 +967,10 @@ impl IggyConsumerRuntime {
                 return Err(ConsumerOpenError::Open(error));
             }
         }
-        Ok(Some(ContractConsumer::new(cursor, Arc::clone(&self.transport), group.to_owned())))
+        let journal = self.journal_db.clone().zip(generation);
+        Ok(Some(ContractConsumer::new(
+            cursor, Arc::clone(&self.transport), group.to_owned(), journal,
+        )))
     }
 
     async fn shutdown(&self) -> rustok_core::Result<()> {

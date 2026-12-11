@@ -199,6 +199,12 @@ transaction, and retirement freezes the entire checkpoint. A cross-profile
 collision cannot be treated as an exact write-once replay without equivalent
 semantic evidence. External provisioning/transition quiescence is still
 required; application writes must use the canonical publication boundary.
+Host and specialized journal consumers must also retain the admitted generation
+and hold the maintenance fence during physical ACK or DLQ sends. The host
+completion commit must precede ACK; re-admission closes the intervening
+retirement window. Idle polling and owner-owned preparation do not hold the
+journal fence, and owner effects still use their own admission and receipts.
+This fence does not replace deployment quiescence or an external broker lease.
 
 Independent processes sharing the writer database obtain the publisher from
 Events and follow the admitted journal. Pause these writers before initializing
