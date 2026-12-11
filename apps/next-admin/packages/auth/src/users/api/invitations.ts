@@ -1,9 +1,10 @@
 import type { DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import {
   confirmedInviteToken,
-  INVITE_LIST_LIMIT,
+  INVITE_PAGE_SIZE,
   isConfirmedRevocation,
-  readInvitations,
+  readInviteLedger,
+  type UserInviteStatus,
   type InviteInput,
   type UserInvitation
 } from '../model/user-invitation';
@@ -11,8 +12,11 @@ import { readUserRoleChoices } from '../model/user-role-choice';
 import { requestInUsersScope } from './session-scope';
 
 const INVITATIONS = `
-query UserInvitations($limit: Int) {
-  userInvites(limit: $limit) { id email role expiresAt revokedAt status }
+query UserInviteLedger($limit: Int, $status: UserInviteStatus, $after: UUID) {
+  userInviteLedger(limit: $limit, status: $status, after: $after) {
+    items { id email role expiresAt revokedAt status }
+    nextAfter
+  }
 }`;
 
 const INVITE_ROLES = `
@@ -33,12 +37,16 @@ mutation RevokeInvitation($id: UUID!) {
   revokeUserInvite(id: $id) { id email role expiresAt revokedAt status }
 }`;
 
-export async function loadUserInvitations(scope: DashboardSessionScope) {
-  const { userInvites } = await requestInUsersScope<
-    { limit: number },
-    { userInvites?: unknown }
-  >(scope, INVITATIONS, { limit: INVITE_LIST_LIMIT });
-  return readInvitations(userInvites);
+export async function loadUserInvitations(
+  scope: DashboardSessionScope,
+  status: UserInviteStatus | null,
+  after: string | null
+) {
+  const { userInviteLedger } = await requestInUsersScope<
+    { limit: number; status: UserInviteStatus | null; after: string | null },
+    { userInviteLedger?: unknown }
+  >(scope, INVITATIONS, { limit: INVITE_PAGE_SIZE, status, after });
+  return readInviteLedger(userInviteLedger, after, status);
 }
 
 export async function loadInviteRoles(scope: DashboardSessionScope) {

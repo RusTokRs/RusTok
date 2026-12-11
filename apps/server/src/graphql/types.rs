@@ -189,6 +189,32 @@ impl From<rustok_auth::UserInviteStatus> for GqlUserInviteStatus {
     }
 }
 
+impl From<GqlUserInviteStatus> for rustok_auth::UserInviteStatus {
+    fn from(status: GqlUserInviteStatus) -> Self {
+        match status {
+            GqlUserInviteStatus::Issued => Self::Issued,
+            GqlUserInviteStatus::Used => Self::Used,
+            GqlUserInviteStatus::Expired => Self::Expired,
+            GqlUserInviteStatus::Revoked => Self::Revoked,
+        }
+    }
+}
+
+#[derive(SimpleObject, Debug, Clone)]
+pub struct UserInviteLedgerPage {
+    pub items: Vec<UserInvite>,
+    pub next_after: Option<Uuid>,
+}
+
+impl From<rustok_auth::UserInviteLedgerPage> for UserInviteLedgerPage {
+    fn from(page: rustok_auth::UserInviteLedgerPage) -> Self {
+        Self {
+            items: page.items.into_iter().map(UserInvite::from).collect(),
+            next_after: page.next_after,
+        }
+    }
+}
+
 #[derive(SimpleObject, Debug, Clone)]
 pub struct UserInvite {
     pub status: GqlUserInviteStatus,

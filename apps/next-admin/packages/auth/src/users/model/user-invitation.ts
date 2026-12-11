@@ -5,7 +5,7 @@ import {
   type UserRoleChoice
 } from './user-role-choice';
 
-export const INVITE_LIST_LIMIT = 100;
+export const INVITE_PAGE_SIZE = 20;
 export const DEFAULT_INVITE_ROLE = 'default';
 
 export type InviteInput = { email: string; roleTarget?: RoleTarget };
@@ -83,8 +83,8 @@ function readInvite(value: unknown): UserInvitation | null {
   return { id, email, role, expiresAt, revokedAt, status };
 }
 
-export function readInvitations(value: unknown): UserInvitation[] {
-  if (!Array.isArray(value) || value.length > INVITE_LIST_LIMIT) {
+function readInvitations(value: unknown): UserInvitation[] {
+  if (!Array.isArray(value) || value.length > INVITE_PAGE_SIZE) {
     throw new Error('Invalid invitation ledger response');
   }
   const ids = new Set<string>();
@@ -96,6 +96,33 @@ export function readInvitations(value: unknown): UserInvitation[] {
     ids.add(invite.id);
     return invite;
   });
+}
+
+export type UserInviteLedgerPage = {
+  items: UserInvitation[];
+  nextAfter: string | null;
+};
+
+export function readInviteLedger(
+  value: unknown,
+  after: string | null,
+  status?: UserInviteStatus | null
+): UserInviteLedgerPage {
+  const page = readRecord(value);
+  const items = readInvitations(page?.items);
+  const nextAfter = page?.nextAfter;
+  if (
+    items.some(
+      (item) => item.id === after || (status && item.status !== status)
+    ) ||
+    (nextAfter !== null &&
+      (!isCanonicalSessionId(nextAfter) ||
+        items.length !== INVITE_PAGE_SIZE ||
+        items.at(-1)?.id !== nextAfter))
+  ) {
+    throw new Error('Invalid invitation ledger continuation');
+  }
+  return { items, nextAfter };
 }
 
 /** Return the one-time credential only after verifying its owner receipt. */

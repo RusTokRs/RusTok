@@ -265,6 +265,16 @@ snapshot. No additional credential admission or ledger writes are needed to
 read status. An Issued row does not establish present-day eligibility to
 accept. Deploy the status field on the server before upgrading the editors.
 
+Both admin hosts query `userInviteLedger(limit, status, after)` (or the
+equivalent Leptos server function). This read applies the status filter in
+SQL before looking ahead one row and sorts by creation time and UUID, newest
+first. The returned `nextAfter` is the last shown UUID only when an additional
+row was observed. A continuation must resolve inside the same tenant even if
+the anchor no longer matches the filter; a pruned anchor requires a refresh.
+Each page reobserves current status; traversal is live, not a pinned archive.
+GraphQL `userInvites(limit)` remains the unfiltered first-page projection
+for existing clients.
+
 Administrative invite revocation checks the request permission ceiling and
 re-reads the active revoker and current module-filtered static `users:manage`
 under actor -> invite -> module policy -> ordered actor-role fences. The

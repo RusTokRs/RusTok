@@ -4,11 +4,11 @@ import {
   buildInvitationLink,
   confirmedInviteToken,
   DEFAULT_INVITE_ROLE,
-  INVITE_LIST_LIMIT,
+  INVITE_PAGE_SIZE,
   isConfirmedRevocation,
   isRevocableInvitation,
   prepareInvite,
-  readInvitations
+  readInviteLedger
 } from './user-invitation';
 
 const actorId = '11111111-1111-4111-8111-111111111111';
@@ -23,6 +23,28 @@ const invite = {
 };
 const role = { id: roleId, slug: 'editor', displayName: 'Editor' };
 const token = 'synthetic.payload.signature';
+
+const readInvitations = (items: unknown) =>
+  readInviteLedger({ items, nextAfter: null }, null).items;
+
+test('ledger continuation is the final row of a full server page', () => {
+  const items = Array.from({ length: INVITE_PAGE_SIZE }, (_, index) => ({
+    ...invite,
+    id: `33333333-3333-4333-8333-${String(index).padStart(12, '0')}`
+  }));
+  const nextAfter = items.at(-1)?.id;
+  assert.ok(nextAfter);
+  assert.equal(
+    readInviteLedger({ items, nextAfter }, null).nextAfter,
+    nextAfter
+  );
+  assert.throws(() =>
+    readInviteLedger({ items: [invite], nextAfter: invite.id }, null)
+  );
+  assert.throws(() => readInviteLedger({ items, nextAfter: invite.id }, null));
+  assert.throws(() => readInviteLedger({ items, nextAfter }, nextAfter));
+  assert.throws(() => readInviteLedger({ items, nextAfter }, null, 'USED'));
+});
 
 test('a missing explicit role never becomes a default Customer invitation', () => {
   assert.deepEqual(
@@ -49,7 +71,7 @@ test('ledger rejects duplicate rows and strips unsolicited credentials', () => {
   assert.throws(() => readInvitations([{ ...invite, expiresAt: 'unknown' }]));
   assert.throws(() => readInvitations([{ ...invite, revokedAt: '' }]));
   assert.throws(() =>
-    readInvitations(Array(INVITE_LIST_LIMIT + 1).fill(invite))
+    readInvitations(Array(INVITE_PAGE_SIZE + 1).fill(invite))
   );
 });
 

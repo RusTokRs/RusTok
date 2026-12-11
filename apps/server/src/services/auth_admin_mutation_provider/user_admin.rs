@@ -3,8 +3,9 @@ use chrono::{DateTime, Utc};
 use rustok_api::{AuthPrincipalKind, Permission};
 use rustok_auth::{
     AuthAdminMutationContext, AuthAdminMutationError, CreateUserCommand, IssueUserInviteCommand,
-    IssuedUserInviteResult, UpdateUserCommand, UserAdminMutationPort, UserInviteRecord,
-    UserInviteStatus, UserMutationRecord, UserRoleChoice, lock_active_auth_tenant,
+    IssuedUserInviteResult, UpdateUserCommand, UserAdminMutationPort, UserInviteLedgerPage,
+    UserInviteLedgerQuery, UserInviteRecord, UserInviteStatus, UserMutationRecord, UserRoleChoice,
+    lock_active_auth_tenant,
 };
 use rustok_cache::CacheService;
 use rustok_core::{UserRole, UserStatus};
@@ -160,41 +161,42 @@ struct InviteLedgerRow {
     expires_at: DateTime<chrono::FixedOffset>,
     revoked_at: Option<DateTime<chrono::FixedOffset>>,
     created_at: DateTime<chrono::FixedOffset>,
-    is_consumed: bool,
+    status: String,
 }
 
-impl InviteLedgerRow {
-    fn into_record(self, observed_at: DateTime<Utc>) -> UserInviteRecord {
-        let expires_at = self.expires_at.with_timezone(&Utc);
-        UserInviteRecord {
-            status: UserInviteStatus::from_ledger(
-                self.revoked_at.is_some(),
-                self.is_consumed,
-                expires_at,
-                observed_at,
-            ),
-            id: self.id,
-            email: self.email,
-            role: self.role,
-            issued_by: self.issued_by,
-            expires_at,
-            revoked_at: self.revoked_at.map(|value| value.with_timezone(&Utc)),
-            created_at: self.created_at.with_timezone(&Utc),
-        }
+impl TryFrom<InviteLedgerRow> for UserInviteRecord {
+    type Error = AuthAdminMutationError;
+
+    fn try_from(row: InviteLedgerRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            status: UserInviteStatus::from_ledger_key(&row.status)
+                .ok_or_else(|| super::internal_admin_error("Unknown invitation ledger status"))?,
+            id: row.id,
+            email: row.email,
+            role: row.role,
+            issued_by: row.issued_by,
+            expires_at: row.expires_at.with_timezone(&Utc),
+            revoked_at: row.revoked_at.map(|value| value.with_timezone(&Utc)),
+            created_at: row.created_at.with_timezone(&Utc),
+        })
     }
 }
 
 async fn read_invite_ledger(
     db: &impl ConnectionTrait,
     tenant_id: Uuid,
-    limit: u64,
-) -> Result<Vec<InviteLedgerRow>, sea_orm::DbErr> {
+    query: UserInviteLedgerQuery,
+    observed_at: DateTime<Utc>,
+) -> Result<UserInviteLedgerPage, AuthAdminMutationError> {
     use auth_invite_consumptions::{Column as Receipt, Entity as ReceiptTable};
     use auth_invites::{Column as Invite, Entity as InviteTable};
-    use sea_orm::ExprTrait;
+    use sea_orm::{
+        ExprTrait,
+        sea_query::{Alias, Func},
+    };
 
-    // The ledger row and same-tenant consumption must come from one SQL
-    // snapshot. Do not select the digest, receipt payload or recipient ID.
+    // Read the lifecycle evidence in one snapshot. No recipient or digest
+    // columns are projected. The same expression filters and labels rows.
     let consumed = Query::select()
         .expr(Expr::val(1))
         .from(ReceiptTable)
@@ -205,7 +207,22 @@ async fn read_invite_ledger(
             Expr::col((ReceiptTable, Receipt::TokenHash)).equals((InviteTable, Invite::TokenHash)),
         )
         .to_owned();
-    InviteTable::find()
+    let expires = Expr::col((InviteTable, Invite::ExpiresAt));
+    let expired = if db.get_database_backend() == DbBackend::Sqlite {
+        // Ledger expiry is the JWT's whole-second NumericDate. Normalize
+        // SQLite timestamp text rather than relying on its storage spelling.
+        Expr::from(Func::cust(Alias::new("unixepoch")).arg(expires)).lte(observed_at.timestamp())
+    } else {
+        expires.lte(observed_at.fixed_offset())
+    };
+    let status = Expr::case(
+        Expr::col((InviteTable, Invite::RevokedAt)).is_not_null(),
+        UserInviteStatus::Revoked.ledger_key(),
+    )
+    .case(Expr::exists(consumed), UserInviteStatus::Used.ledger_key())
+    .case(expired, UserInviteStatus::Expired.ledger_key())
+    .finally(UserInviteStatus::Issued.ledger_key());
+    let mut rows = InviteTable::find()
         .select_only()
         .columns([
             Invite::Id,
@@ -216,14 +233,66 @@ async fn read_invite_ledger(
             Invite::RevokedAt,
             Invite::CreatedAt,
         ])
-        .expr_as(Expr::exists(consumed), "is_consumed")
-        .filter(Invite::TenantId.eq(tenant_id))
+        .expr_as(status.clone(), "status")
+        .filter(Invite::TenantId.eq(tenant_id));
+    if let Some(filter) = query.status {
+        rows = rows.filter(Expr::Case(Box::new(status)).eq(filter.ledger_key()));
+    }
+    if let Some(after) = query.after {
+        if after.is_nil() {
+            return Err(AuthAdminMutationError::Validation(
+                "Invalid invitation cursor".into(),
+            ));
+        }
+        let exists = InviteTable::find_by_id(after)
+            .filter(Invite::TenantId.eq(tenant_id))
+            .select_only()
+            .column(Invite::Id)
+            .into_tuple::<Uuid>()
+            .one(db)
+            .await
+            .map_err(super::internal_admin_error)?
+            .is_some();
+        if !exists {
+            return Err(AuthAdminMutationError::Conflict(
+                "Invitation page expired; refresh the ledger".into(),
+            ));
+        }
+        // Compare against the actual stored timestamp, not against a
+        // reserialized SQLite timestamp or a caller-provided timestamp.
+        let anchor = Query::select()
+            .column(Invite::CreatedAt)
+            .from(InviteTable)
+            .and_where(Invite::Id.eq(after))
+            .and_where(Invite::TenantId.eq(tenant_id))
+            .to_owned();
+        let anchor = Expr::SubQuery(None, Box::new(anchor.into()));
+        let created = Expr::col((InviteTable, Invite::CreatedAt));
+        rows = rows.filter(
+            created
+                .clone()
+                .lt(anchor.clone())
+                .or(created.eq(anchor).and(Invite::Id.lt(after))),
+        );
+    }
+
+    let limit = super::clamp_auth_admin_list_limit(query.limit);
+    let rows = rows
         .order_by_desc(Invite::CreatedAt)
         .order_by_desc(Invite::Id)
-        .limit(super::clamp_auth_admin_list_limit(limit))
+        .limit(limit + 1)
         .into_model::<InviteLedgerRow>()
         .all(db)
         .await
+        .map_err(super::internal_admin_error)?;
+    let limit = limit as usize;
+    let next_after = (rows.len() > limit).then(|| rows[limit - 1].id);
+    let items = rows
+        .into_iter()
+        .take(limit)
+        .map(UserInviteRecord::try_from)
+        .collect::<Result<_, _>>()?;
+    Ok(UserInviteLedgerPage { items, next_after })
 }
 
 fn parse_user_status(value: &str) -> Result<UserStatus, AuthAdminMutationError> {
@@ -2540,8 +2609,8 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
     async fn list_user_invites(
         &self,
         context: &AuthAdminMutationContext,
-        limit: u64,
-    ) -> Result<Vec<UserInviteRecord>, AuthAdminMutationError> {
+        query: UserInviteLedgerQuery,
+    ) -> Result<UserInviteLedgerPage, AuthAdminMutationError> {
         self.authorize_user(
             context,
             &[Permission::USERS_LIST, Permission::USERS_MANAGE],
@@ -2559,18 +2628,26 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .map_err(|_| AuthAdminMutationError::Unauthorized)
         };
         revalidate().await?;
-        let invites = read_invite_ledger(&self.db, context.tenant_id, limit)
-            .await
-            .map_err(super::internal_admin_error)?;
-        revalidate().await?;
-        // A display observation needs a trusted server clock but must not
-        // initiate a credential admission write just to read the ledger.
+        // Single clock observation per page. Do not advance the credential
+        // clock's durable admission floor on this display-only request.
         let observed_at =
             rustok_auth::application_clock::local_now().map_err(super::internal_admin_error)?;
-        Ok(invites
-            .into_iter()
-            .map(|row| row.into_record(observed_at))
-            .collect())
+        let tx = match self.db.get_database_backend() {
+            DbBackend::Postgres => {
+                self.db
+                    .begin_with_config(
+                        Some(sea_orm::IsolationLevel::RepeatableRead),
+                        Some(sea_orm::AccessMode::ReadOnly),
+                    )
+                    .await
+            }
+            _ => self.db.begin().await,
+        }
+        .map_err(super::internal_admin_error)?;
+        let page = read_invite_ledger(&tx, context.tenant_id, query, observed_at).await;
+        tx.rollback().await.map_err(super::internal_admin_error)?;
+        revalidate().await?;
+        page
     }
 
     async fn revoke_user_invite(
@@ -4159,7 +4236,9 @@ mod tests {
             issuer_membership_revision: Set(None),
             role_grant_binding: Set(None),
             module_policy_binding: Set(None),
-            expires_at: Set((now + chrono::Duration::hours(1)).into()),
+            expires_at: Set(DateTime::<Utc>::from_timestamp(now.timestamp() + 3_600, 0)
+                .unwrap()
+                .into()),
             revoked_at: Set(None),
             created_at: Set(now.into()),
         }
@@ -4200,11 +4279,17 @@ mod tests {
         other.token_hash = Set("c".repeat(64));
         other.insert(&db).await.unwrap();
         let later = now + chrono::Duration::hours(2);
-        let rows = super::read_invite_ledger(&db, tenant.id, 100)
+        let first = |limit, status| rustok_auth::UserInviteLedgerQuery {
+            limit,
+            status,
+            after: None,
+        };
+        let page = super::read_invite_ledger(&db, tenant.id, first(100, None), later)
             .await
-            .unwrap()
+            .unwrap();
+        let rows = page
+            .items
             .into_iter()
-            .map(|row| row.into_record(later))
             .map(|row| (row.id, row.status))
             .collect::<std::collections::HashMap<_, _>>();
         assert_eq!(rows.len(), 2);
@@ -4213,17 +4298,55 @@ mod tests {
             rustok_auth::UserInviteStatus::Used
         );
         assert_eq!(rows[&invite_id], rustok_auth::UserInviteStatus::Revoked);
-        let other_rows = super::read_invite_ledger(&db, other_tenant.id, 100)
+        let page = super::read_invite_ledger(&db, tenant.id, first(1, None), later)
             .await
             .unwrap();
-        assert_eq!(other_rows.len(), 1);
+        let after = page.next_after.expect("lookahead");
+        assert_eq!(page.items[0].id, after);
+        let remaining = super::read_invite_ledger(
+            &db,
+            tenant.id,
+            rustok_auth::UserInviteLedgerQuery {
+                after: Some(after),
+                ..first(1, None)
+            },
+            later,
+        )
+        .await
+        .unwrap();
+        assert_ne!(remaining.items[0].id, after);
+        assert_eq!(remaining.next_after, None);
+        let used = super::read_invite_ledger(
+            &db,
+            tenant.id,
+            first(1, Some(rustok_auth::UserInviteStatus::Used)),
+            later,
+        )
+        .await
+        .unwrap();
+        assert_eq!(used.items[0].id, consumed_invite.id);
+        let issued = super::read_invite_ledger(
+            &db,
+            other_tenant.id,
+            first(1, Some(rustok_auth::UserInviteStatus::Issued)),
+            consumed_invite.expires_at.with_timezone(&Utc) - chrono::Duration::nanoseconds(1),
+        )
+        .await
+        .unwrap();
         assert_eq!(
-            other_rows
-                .into_iter()
-                .next()
-                .unwrap()
-                .into_record(later)
-                .status,
+            issued.items[0].status,
+            rustok_auth::UserInviteStatus::Issued
+        );
+        let expired = super::read_invite_ledger(
+            &db,
+            other_tenant.id,
+            first(1, Some(rustok_auth::UserInviteStatus::Expired)),
+            consumed_invite.expires_at.with_timezone(&Utc),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            expired.items[0].status,
             rustok_auth::UserInviteStatus::Expired
         );
 

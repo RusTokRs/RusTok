@@ -2,6 +2,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use rustok_auth_ui::model::ClientAuthScope;
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_grid::GridColumnDef;
+use rustok_grid_leptos::{DataGrid, GridCursorPagination};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{
     Badge, BadgeVariant, Button as DesignButton, ButtonVariant, Select, SelectOption, Size,
@@ -13,9 +15,11 @@ use crate::core::{
     invite_issue_matches, invite_link, invite_revoke_matches, prepare_invite_input,
 };
 use crate::i18n::{auth_transport_error_message, t};
-use crate::model::{UserAdminScope, UserInviteStatus, UserRoleChoice};
+use crate::model::{
+    UserAdminScope, UserInvite, UserInviteLedgerPage, UserInviteStatus, UserRoleChoice,
+};
 use crate::transport::{
-    fetch_invite_role_choices, fetch_user_invites, issue_user_invite, revoke_user_invite,
+    fetch_invite_ledger, fetch_invite_role_choices, issue_user_invite, revoke_user_invite,
     user_creation_scope,
 };
 use crate::ui::components::{Button, Input};
@@ -104,6 +108,34 @@ pub fn UserInvites() -> impl IntoView {
     }
 }
 
+#[derive(Default)]
+struct LedgerNavigation {
+    generation: u64,
+    status: Option<UserInviteStatus>,
+    // A previous page is requested using its original start cursor.
+    cursors: Vec<Uuid>,
+}
+
+impl LedgerNavigation {
+    fn refresh(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+    }
+
+    fn restart(&mut self) {
+        self.cursors.clear();
+        self.refresh();
+    }
+}
+
+fn ledger_status_label(status: UserInviteStatus) -> (&'static str, &'static str) {
+    match status {
+        UserInviteStatus::Issued => ("users.invites.issued", "Issued"),
+        UserInviteStatus::Used => ("users.invites.used", "Used"),
+        UserInviteStatus::Expired => ("users.invites.expired", "Expired"),
+        UserInviteStatus::Revoked => ("users.invites.revoked", "Revoked"),
+    }
+}
+
 #[component]
 fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
@@ -113,25 +145,27 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
     let access = scope.access;
     let scope = StoredValue::new(scope);
 
-    let (refresh_counter, set_refresh_counter) = signal(0u64);
+    let navigation = RwSignal::new(LedgerNavigation::default());
     // A create-only operator may issue a Customer link without reading the ledger.
     // Use a server-resolvable Resource inside the Async admin layout.
     let invites_resource = Resource::new(
-        move || refresh_counter.get(),
-        move |generation| {
+        move || navigation.with(|nav| (nav.generation, nav.status, nav.cursors.last().copied())),
+        move |(generation, status, after)| {
             let request = scope
                 .try_get_value()
                 .filter(|_| access.can_list && is_current.try_get_untracked() == Some(true));
             async move {
                 let result = match request {
-                    Some(request) => fetch_user_invites(
+                    Some(request) => fetch_invite_ledger(
                         request.request,
                         Some(request.token),
                         Some(request.tenant),
+                        status,
+                        after,
                     )
                     .await
                     .map_err(|error| error.to_string()),
-                    None => Ok(Vec::new()),
+                    None => Ok(UserInviteLedgerPage::default()),
                 };
                 (generation, result)
             }
@@ -156,8 +190,50 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
             && !show_invite_modal.get_untracked()
         {
             set_revoke_unconfirmed.set(false);
-            set_refresh_counter.update(|value| *value += 1);
+            navigation.update(LedgerNavigation::restart);
         }
+    });
+
+    let change_filter = Callback::new(move |value: String| {
+        if !access.can_list
+            || !is_current.get_untracked()
+            || write_pending.get_untracked()
+            || show_invite_modal.get_untracked()
+        {
+            return;
+        }
+        let filter = match value.as_str() {
+            "all" => None,
+            "issued" => Some(UserInviteStatus::Issued),
+            "used" => Some(UserInviteStatus::Used),
+            "expired" => Some(UserInviteStatus::Expired),
+            "revoked" => Some(UserInviteStatus::Revoked),
+            _ => return,
+        };
+        navigation.update(|nav| {
+            if nav.status != filter {
+                nav.status = filter;
+                nav.restart();
+            }
+        });
+        set_revoke_unconfirmed.set(false);
+    });
+
+    let filter_options = Signal::derive(move || {
+        let mut options = vec![SelectOption::new(
+            "all",
+            t_local("users.invites.allStatuses", "All statuses"),
+        )];
+        for (value, status) in [
+            ("issued", UserInviteStatus::Issued),
+            ("used", UserInviteStatus::Used),
+            ("expired", UserInviteStatus::Expired),
+            ("revoked", UserInviteStatus::Revoked),
+        ] {
+            let (key, fallback) = ledger_status_label(status);
+            options.push(SelectOption::new(value, t_local(key, fallback)));
+        }
+        options
     });
 
     let open_invite_modal = Callback::new(move |_| {
@@ -274,7 +350,7 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
             set_issue_unconfirmed.set(link.is_none());
             set_issued_link.set(link);
             if access.can_list {
-                set_refresh_counter.update(|value| *value += 1);
+                navigation.update(LedgerNavigation::refresh);
             }
             set_write_pending.set(false);
         });
@@ -285,7 +361,7 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
             || !is_current.get_untracked()
             || write_pending.get_untracked()
             || show_invite_modal.get_untracked()
-            || refresh_counter.get_untracked() != row_generation
+            || navigation.with_untracked(|nav| nav.generation != row_generation)
         {
             return;
         }
@@ -307,9 +383,25 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
             }
             set_revoke_unconfirmed
                 .set(!result.is_ok_and(|receipt| invite_revoke_matches(id, &receipt)));
-            set_refresh_counter.update(|value| *value += 1);
+            navigation.update(LedgerNavigation::refresh);
             set_write_pending.set(false);
         });
+    });
+
+    let columns = StoredValue::new({
+        let mut columns = vec![
+            GridColumnDef::new("email", t_local("users.invites.emailLabel", "Email")).width(250),
+            GridColumnDef::new("role", t_local("users.invites.roleColumn", "Role")).width(140),
+            GridColumnDef::new("status", t_local("users.invites.status", "Status")).width(140),
+            GridColumnDef::new("expires", t_local("users.invites.expires", "Expires")).width(220),
+        ];
+        if access.can_manage {
+            columns.push(
+                GridColumnDef::new("actions", t_local("users.invites.actions", "Actions"))
+                    .width(140),
+            );
+        }
+        columns
     });
 
     view! {
@@ -346,90 +438,92 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
             </Show>
 
             <Show when=move || access.can_list && is_current.get()>
-            <Suspense fallback=move || {
-                view! { <div class="h-10 animate-pulse rounded-lg bg-muted"></div> }
-            }>
-                {move || match invites_resource.get()
-                    .filter(|(generation, _)| *generation == refresh_counter.get())
-                    .map(|(_, result)| result) {
-                    None => {
-                        view! { <div class="h-10 animate-pulse rounded-lg bg-muted"></div> }
-                            .into_any()
-                    }
-                    Some(Ok(invites)) if invites.is_empty() => {
-                        view! {
-                            <p class="text-sm text-muted-foreground">
-                                {t_local("users.invites.empty", "No invitations yet")}
+                <div class="mb-3 flex flex-wrap items-center gap-3">
+                    <label for="invite-status-filter" class="text-sm font-medium">
+                        {t_local("users.invites.status", "Status")}
+                    </label>
+                    <Select id="invite-status-filter" options=filter_options
+                        default_value="all" on_change=change_filter
+                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get()) />
+                </div>
+                <Suspense fallback=move || view! { <div class="h-10 animate-pulse rounded-lg bg-muted"></div> }>
+                    {move || match invites_resource.get()
+                        .filter(|(generation, _)| navigation.with(|nav| nav.generation == *generation))
+                    {
+                        None => view! { <div class="h-10 animate-pulse rounded-lg bg-muted"></div> }.into_any(),
+                        Some((generation, Ok(page))) => {
+                            let ready_to_navigate = !write_pending.get() && !show_invite_modal.get();
+                            let still_current = move || is_current.get_untracked()
+                                && !write_pending.get_untracked() && !show_invite_modal.get_untracked();
+                            let has_previous = navigation.with(|nav| !nav.cursors.is_empty());
+                            let pager = GridCursorPagination {
+                                on_previous: (ready_to_navigate && has_previous).then(|| Callback::new(move |_| {
+                                    if still_current() {
+                                        navigation.update(|nav| {
+                                            if nav.generation == generation && nav.cursors.pop().is_some() {
+                                                nav.refresh();
+                                            }
+                                        });
+                                    }
+                                })),
+                                on_next: page.next_after.filter(|after| ready_to_navigate && !navigation.with(|nav| nav.cursors.contains(after))).map(|after| Callback::new(move |_| {
+                                    if still_current() {
+                                        navigation.update(|nav| {
+                                            if nav.generation == generation && !nav.cursors.contains(&after) {
+                                                nav.cursors.push(after);
+                                                nav.refresh();
+                                            }
+                                        });
+                                    }
+                                })),
+                            };
+                            let rows = StoredValue::new(page.items);
+                            let cell = Callback::new(move |(invite, column): (UserInvite, String)| match column.as_str() {
+                                "email" => view! { <span class="break-all">{invite.email}</span> }.into_any(),
+                                "role" => view! { <Badge variant=BadgeVariant::Default>{invite.role}</Badge> }.into_any(),
+                                "status" => {
+                                    let (key, fallback) = ledger_status_label(invite.status);
+                                    let variant = if invite.status == UserInviteStatus::Issued { BadgeVariant::Success } else { BadgeVariant::Default };
+                                    view! { <Badge variant=variant>{t_local(key, fallback)}</Badge> }.into_any()
+                                }
+                                "expires" => {
+                                    let timestamp = invite.expires_at.clone();
+                                    view! { <time datetime=timestamp>{invite.expires_at}</time> }.into_any()
+                                }
+                                "actions" => {
+                                    let revocable = invite_identity(&invite).filter(|_| access.can_manage && invite_is_revocable(&invite));
+                                    revocable.map(|id| view! {
+                                        <DesignButton variant=ButtonVariant::Ghost size=Size::Xs
+                                            class="text-destructive hover:underline"
+                                            disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())
+                                            on_click=Box::new(move || revoke_action.run((id, generation)))>
+                                            {t_local("users.invites.revoke", "Revoke")}
+                                        </DesignButton>
+                                    }).into_any()
+                                }
+                                _ => ().into_any(),
+                            });
+                            view! {
+                                <DataGrid
+                                    columns=columns.get_value()
+                                    data=Signal::derive(move || rows.get_value())
+                                    key_fn=|item: &UserInvite| item.id.clone()
+                                    cell_renderer=cell
+                                    cursor_pagination=pager
+                                    allow_infinite_scroll=false
+                                    empty_message=t_local("users.invites.empty", "No invitations yet")
+                                    aria_label=t_local("users.invites.title", "Invitations")
+                                />
+                            }.into_any()
+                        }
+                        Some((_, Err(err))) => view! {
+                            <p role="alert" class="rounded-xl bg-destructive/10 px-4 py-2 text-sm text-destructive">
+                                {format!("{}: {}", t_local("users.invites.loadError", "Failed to load invitations"),
+                                    locale.with_value(|locale| auth_transport_error_message(locale.as_deref(), &err)))}
                             </p>
-                        }
-                            .into_any()
-                    }
-                    Some(Ok(invites)) => {
-                        let row_generation = refresh_counter.get_untracked();
-                        view! {
-                            <div class="space-y-2">
-                                {invites
-                                    .into_iter()
-                                    .map(|invite| {
-                                        let revocable = invite_identity(&invite)
-                                            .filter(|_| access.can_manage && invite_is_revocable(&invite));
-                                        let (variant, label) = match invite.status {
-                                            UserInviteStatus::Issued => (BadgeVariant::Success, t_local("users.invites.issued", "Issued")),
-                                            UserInviteStatus::Used => (BadgeVariant::Default, t_local("users.invites.used", "Used")),
-                                            UserInviteStatus::Expired => (BadgeVariant::Default, t_local("users.invites.expired", "Expired")),
-                                            UserInviteStatus::Revoked => (BadgeVariant::Default, t_local("users.invites.revoked", "Revoked")),
-                                        };
-                                        view! {
-                                            <div class="flex flex-wrap items-center gap-3 rounded-lg border border-border px-4 py-3">
-                                                <span class="font-medium text-foreground">
-                                                    {invite.email}
-                                                </span>
-                                                <span class="text-xs font-mono uppercase bg-muted text-muted-foreground px-2 py-0.5 rounded">
-                                                    {invite.role}
-                                                </span>
-                                                <Badge variant=variant>{label}</Badge>
-                                                <span class="text-xs text-muted-foreground font-mono">
-                                                    {format!(
-                                                        "{} {}",
-                                                        t_local("users.invites.expires", "Expires"),
-                                                        invite.expires_at,
-                                                    )}
-                                                </span>
-                                                <span class="flex-1"></span>
-                                                {revocable.map(|id| view! {
-                                                    <DesignButton variant=ButtonVariant::Ghost size=Size::Xs
-                                                        class="text-destructive hover:underline"
-                                                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())
-                                                        on_click=Box::new(move || revoke_action.run((id, row_generation)))
-                                                    >
-                                                        {t_local("users.invites.revoke", "Revoke")}
-                                                    </DesignButton>
-                                                })}
-                                            </div>
-                                        }
-                                    })
-                                    .collect_view()}
-                            </div>
-                        }
-                            .into_any()
-                    }
-                    Some(Err(err)) => {
-                        view! {
-                            <div class="rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
-                                {format!(
-                                    "{}: {}",
-                                    t_local(
-                                        "users.invites.loadError",
-                                        "Failed to load invitations",
-                                    ),
-                                    locale.with_value(|locale| auth_transport_error_message(locale.as_deref(), &err)),
-                                )}
-                            </div>
-                        }
-                            .into_any()
-                    }
-                }}
-            </Suspense>
+                        }.into_any(),
+                    }}
+                </Suspense>
             </Show>
 
             <Show when=move || access.can_create && is_current.get() && show_invite_modal.get()>

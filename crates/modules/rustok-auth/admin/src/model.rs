@@ -387,6 +387,73 @@ pub struct UserInvite {
     pub created_at: String,
 }
 
+pub const INVITE_LEDGER_PAGE_SIZE: usize = 20;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserInviteLedgerPage {
+    pub items: Vec<UserInvite>,
+    pub next_after: Option<uuid::Uuid>,
+}
+
+impl UserInviteLedgerPage {
+    pub(crate) fn matches_request(
+        &self,
+        after: Option<uuid::Uuid>,
+        status: Option<UserInviteStatus>,
+    ) -> bool {
+        let mut ids = std::collections::HashSet::new();
+        self.items.len() <= INVITE_LEDGER_PAGE_SIZE
+            && self.items.iter().all(|item| {
+                item.id.parse::<uuid::Uuid>().is_ok_and(|id| {
+                    !id.is_nil()
+                        && Some(id) != after
+                        && ids.insert(id)
+                        && status.is_none_or(|status| item.status == status)
+                })
+            })
+            && self.next_after.is_none_or(|next| {
+                self.items.len() == INVITE_LEDGER_PAGE_SIZE
+                    && self
+                        .items
+                        .last()
+                        .and_then(|row| row.id.parse::<uuid::Uuid>().ok())
+                        == Some(next)
+            })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn invitation_page_rejects_repeated_or_wrong_status_rows() {
+    let id = uuid::Uuid::new_v4();
+    let row = UserInvite {
+        status: UserInviteStatus::Used,
+        id: id.to_string(),
+        email: "recipient@example.test".into(),
+        role: "customer".into(),
+        issued_by: None,
+        expires_at: "2026-12-18T00:00:00Z".into(),
+        revoked_at: None,
+        created_at: "2026-12-11T00:00:00Z".into(),
+    };
+    let mut page = UserInviteLedgerPage {
+        items: vec![row.clone()],
+        next_after: None,
+    };
+    assert!(page.matches_request(None, Some(UserInviteStatus::Used)));
+    assert!(!page.matches_request(Some(id), None));
+    assert!(!page.matches_request(None, Some(UserInviteStatus::Revoked)));
+    page.next_after = Some(id);
+    assert!(
+        !page.matches_request(None, None),
+        "continuation requires a full page"
+    );
+    page.next_after = None;
+    page.items.push(row);
+    assert!(!page.matches_request(None, None));
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub struct IssuedUserInvite {
     pub invite: UserInvite,

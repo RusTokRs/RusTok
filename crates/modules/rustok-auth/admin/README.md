@@ -126,8 +126,10 @@ PEM, deployment paths or host credentials.
   drafts, old rows and one-time links. An unconfirmed write never exposes a
   link or retries automatically. Both admin hosts offer the same list,
   issuance and revocation controls. The server reports Used, Expired, Issued
-  and Revoked; only an Issued row offers revocation. Refresh observes current
-  state without polling. Issued is not a guarantee of acceptance.
+  and Revoked; only an Issued row offers revocation. The shared Rust DataGrid
+  displays one cursor page at a time. Status filtering happens before pagination
+  on the server and is independent of the Users grid. Refresh returns to the
+  first page of the selected filter without polling. Issued is not a guarantee of acceptance.
 - The Leptos creation dialog reads server-eligible explicit roles through
   `userRoleChoices` without a target UUID (GraphQL) or the same Auth owner
   port (native). The advisory read requires `users:manage` and checks the

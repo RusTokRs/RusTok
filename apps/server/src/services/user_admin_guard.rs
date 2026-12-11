@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use rustok_api::{Permission, has_effective_permission};
 use rustok_auth::{
     AuthAdminMutationContext, AuthAdminMutationError, CreateUserCommand, IssueUserInviteCommand,
-    IssuedUserInviteResult, UpdateUserCommand, UserAdminMutationPort, UserInviteRecord,
-    UserMutationRecord, UserRoleChoice,
+    IssuedUserInviteResult, UpdateUserCommand, UserAdminMutationPort, UserInviteLedgerPage,
+    UserInviteLedgerQuery, UserInviteRecord, UserMutationRecord, UserRoleChoice,
 };
 use rustok_core::UserRole;
 use uuid::Uuid;
@@ -269,15 +269,15 @@ impl UserAdminMutationPort for GuardedUserAdminMutationProvider {
     async fn list_user_invites(
         &self,
         context: &AuthAdminMutationContext,
-        limit: u64,
-    ) -> Result<Vec<UserInviteRecord>, AuthAdminMutationError> {
+        query: UserInviteLedgerQuery,
+    ) -> Result<UserInviteLedgerPage, AuthAdminMutationError> {
         Self::require_any(
             context,
             &[Permission::USERS_LIST, Permission::USERS_MANAGE],
             "users:list or users:manage required",
         )?;
 
-        self.inner.list_user_invites(context, limit).await
+        self.inner.list_user_invites(context, query).await
     }
 
     async fn revoke_user_invite(

@@ -1160,11 +1160,48 @@ impl RootQuery {
             .port()
             .list_user_invites(
                 &crate::graphql::mutations::user_mutation_context(ctx, auth, tenant, locale)?,
-                limit.clamp(1, 100) as u64,
+                rustok_auth::UserInviteLedgerQuery {
+                    limit: limit.clamp(1, 100) as u64,
+                    status: None,
+                    after: None,
+                },
             )
             .await
-            .map(|records| records.into_iter().map(UserInvite::from).collect())
+            .map(|page| page.items.into_iter().map(UserInvite::from).collect())
             .map_err(crate::graphql::mutations::map_user_mutation_error)
+    }
+
+    /// Status-filtered invitation ledger. Continue with the previous page's nextAfter.
+    async fn user_invite_ledger(
+        &self,
+        ctx: &Context<'_>,
+        #[graphql(default = 20)] limit: i32,
+        status: Option<super::types::GqlUserInviteStatus>,
+        after: Option<uuid::Uuid>,
+    ) -> Result<super::types::UserInviteLedgerPage> {
+        use super::mutations::{
+            effective_request_locale, map_user_mutation_error, user_mutation_context,
+            user_mutation_runtime,
+        };
+        let auth = ctx
+            .data::<AuthContext>()
+            .map_err(|_| <FieldError as GraphQLError>::unauthenticated())?;
+        let tenant = ctx.data::<TenantContext>()?;
+        let context =
+            user_mutation_context(ctx, auth, tenant, effective_request_locale(ctx, tenant))?;
+        user_mutation_runtime(ctx)?
+            .port()
+            .list_user_invites(
+                &context,
+                rustok_auth::UserInviteLedgerQuery {
+                    limit: limit.clamp(1, 100) as u64,
+                    status: status.map(Into::into),
+                    after,
+                },
+            )
+            .await
+            .map(Into::into)
+            .map_err(map_user_mutation_error)
     }
 
     async fn users(

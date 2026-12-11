@@ -354,6 +354,10 @@ signing-activated = The server confirmed activation. Refresh to see the new acti
 signing-notStarted = Activation did not start. Refresh and check the key again.
 signing-unknown = Activation was not confirmed. Refresh status before trying again.
 
+users-invites-allStatuses = All statuses
+users-invites-status = Status
+users-invites-roleColumn = Role
+users-invites-actions = Actions
 users-invites-title = Invitations
 users-invites-issueButton = Invite user
 users-invites-subtitle = Invite links are single-use. Anyone with the link can create the invited account, so share it through a trusted channel.

@@ -331,46 +331,33 @@ pub enum UserInviteStatus {
 }
 
 impl UserInviteStatus {
-    pub fn from_ledger(
-        revoked: bool,
-        consumed: bool,
-        expires_at: DateTime<Utc>,
-        observed_at: DateTime<Utc>,
-    ) -> Self {
-        if revoked {
-            Self::Revoked
-        } else if consumed {
-            Self::Used
-        } else if expires_at <= observed_at {
-            Self::Expired
-        } else {
-            Self::Issued
+    pub const fn ledger_key(self) -> &'static str {
+        match self {
+            Self::Issued => "issued",
+            Self::Used => "used",
+            Self::Expired => "expired",
+            Self::Revoked => "revoked",
         }
+    }
+
+    pub fn from_ledger_key(key: &str) -> Option<Self> {
+        [Self::Issued, Self::Used, Self::Expired, Self::Revoked]
+            .into_iter()
+            .find(|status| status.ledger_key() == key)
     }
 }
 
-#[cfg(test)]
-#[test]
-fn invitation_status_preserves_terminal_evidence_and_expires_at_the_boundary() {
-    let expiry = DateTime::<Utc>::from_timestamp(1_800_000_000, 0).unwrap();
-    let earlier = expiry - chrono::Duration::nanoseconds(1);
-    let later = expiry + chrono::Duration::seconds(1);
-    assert_eq!(
-        UserInviteStatus::from_ledger(false, false, expiry, earlier),
-        UserInviteStatus::Issued
-    );
-    assert_eq!(
-        UserInviteStatus::from_ledger(false, false, expiry, expiry),
-        UserInviteStatus::Expired
-    );
-    assert_eq!(
-        UserInviteStatus::from_ledger(false, true, expiry, later),
-        UserInviteStatus::Used
-    );
-    assert_eq!(
-        UserInviteStatus::from_ledger(true, false, expiry, later),
-        UserInviteStatus::Revoked
-    );
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UserInviteLedgerQuery {
+    pub limit: u64,
+    pub status: Option<UserInviteStatus>,
+    pub after: Option<Uuid>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct UserInviteLedgerPage {
+    pub items: Vec<UserInviteRecord>,
+    pub next_after: Option<Uuid>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -491,8 +478,8 @@ pub trait UserAdminMutationPort: Send + Sync {
     async fn list_user_invites(
         &self,
         context: &AuthAdminMutationContext,
-        limit: u64,
-    ) -> Result<Vec<UserInviteRecord>, AuthAdminMutationError>;
+        query: UserInviteLedgerQuery,
+    ) -> Result<UserInviteLedgerPage, AuthAdminMutationError>;
 
     async fn revoke_user_invite(
         &self,

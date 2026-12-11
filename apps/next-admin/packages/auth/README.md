@@ -35,9 +35,12 @@ and the client verifies the receipt's user ID, email, role and status.
 A missing or mismatched receipt never triggers a retry. The operator checks
 the directory before trying again, or asks someone with list access to check.
 
-On **Users → Invitations**, `users:list` can read the latest 100 ledger rows,
+On **Users → Invitations**, `users:list` can read the paginated tenant ledger,
 `users:create` can issue a default Customer link without reading the ledger,
-and `users:manage` can also request explicit roles and revoke. Only managers
+and `users:manage` can also request explicit roles and revoke. The shared
+`DataTableShell` uses the owner-supplied cursor; navigating this grid does
+not change the users table's URL or pagination. A status filter restarts
+the journal from its first server page. Only managers
 opening the issue form read the Auth owner's `inviteRoleChoices`. An explicit
 choice sends the exact UUID and slug to `issueUserInvite`; an unavailable
 explicit choice never falls back to Customer. The owner applies live policy

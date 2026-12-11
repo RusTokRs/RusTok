@@ -808,26 +808,43 @@ pub async fn revoke_user_invite_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "admin/list-user-invites")]
-pub async fn list_user_invites_native(
+#[server(prefix = "/api/fn", endpoint = "admin/user-invite-ledger")]
+pub async fn user_invite_ledger_native(
     scope: UserAdminScope,
-    limit: i64,
-) -> Result<Vec<crate::model::UserInvite>, ServerFnError> {
+    status: Option<crate::model::UserInviteStatus>,
+    after: Option<uuid::Uuid>,
+) -> Result<crate::model::UserInviteLedgerPage, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
+        use crate::model::UserInviteStatus;
         let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
-            .list_user_invites(&context, limit.clamp(1, 100) as u64)
+            .list_user_invites(
+                &context,
+                rustok_auth::UserInviteLedgerQuery {
+                    limit: crate::model::INVITE_LEDGER_PAGE_SIZE as u64,
+                    status: status.map(|status| match status {
+                        UserInviteStatus::Issued => rustok_auth::UserInviteStatus::Issued,
+                        UserInviteStatus::Used => rustok_auth::UserInviteStatus::Used,
+                        UserInviteStatus::Expired => rustok_auth::UserInviteStatus::Expired,
+                        UserInviteStatus::Revoked => rustok_auth::UserInviteStatus::Revoked,
+                    }),
+                    after,
+                },
+            )
             .await
-            .map(|records| records.into_iter().map(invite_from_record).collect())
+            .map(|page| crate::model::UserInviteLedgerPage {
+                items: page.items.into_iter().map(invite_from_record).collect(),
+                next_after: page.next_after,
+            })
             .map_err(|error| server_error(error.to_string()))
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (scope, limit);
+        let _ = (scope, status, after);
         Err(ServerFnError::new(
-            "admin/list-user-invites requires the `ssr` feature",
+            "admin/user-invite-ledger requires the `ssr` feature",
         ))
     }
 }

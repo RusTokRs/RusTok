@@ -354,6 +354,10 @@ signing-activated = Сервер подтвердил активацию. Обн
 signing-notStarted = Активация не началась. Обновите статус и проверьте ключ снова.
 signing-unknown = Активация не подтверждена. Проверьте текущий статус, прежде чем повторять.
 
+users-invites-allStatuses = Все статусы
+users-invites-status = Статус
+users-invites-roleColumn = Роль
+users-invites-actions = Действия
 users-invites-title = Приглашения
 users-invites-issueButton = Пригласить пользователя
 users-invites-subtitle = Ссылка одноразовая. Создать аккаунт по ней может любой, у кого она есть. Передавайте её только по доверенному каналу.

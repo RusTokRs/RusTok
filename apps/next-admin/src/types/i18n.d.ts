@@ -3166,6 +3166,10 @@ export type AppMessageKey =
   | 'users.graphql.total'
   | 'users-graphql-unauthorized'
   | 'users.graphql.unauthorized'
+  | 'users-invites-actions'
+  | 'users.invites.actions'
+  | 'users-invites-allStatuses'
+  | 'users.invites.allStatuses'
   | 'users-invites-cancel'
   | 'users.invites.cancel'
   | 'users-invites-defaultRole'
@@ -3198,8 +3202,6 @@ export type AppMessageKey =
   | 'users.invites.loadError'
   | 'users-invites-loading'
   | 'users.invites.loading'
-  | 'users-invites-recent'
-  | 'users.invites.recent'
   | 'users-invites-revoke'
   | 'users.invites.revoke'
   | 'users-invites-revoked'
@@ -3212,6 +3214,8 @@ export type AppMessageKey =
   | 'users.invites.revokeUnconfirmed'
   | 'users-invites-revoking'
   | 'users.invites.revoking'
+  | 'users-invites-roleColumn'
+  | 'users.invites.roleColumn'
   | 'users-invites-roleLabel'
   | 'users.invites.roleLabel'
   | 'users-invites-rolesLoading'
@@ -3220,6 +3224,8 @@ export type AppMessageKey =
   | 'users.invites.rolesUnavailable'
   | 'users-invites-selectRole'
   | 'users.invites.selectRole'
+  | 'users-invites-status'
+  | 'users.invites.status'
   | 'users-invites-subtitle'
   | 'users.invites.subtitle'
   | 'users-invites-title'
@@ -6450,6 +6456,10 @@ export interface AppMessageArgs {
   'users.graphql.total'?: Record<string, never>;
   'users-graphql-unauthorized'?: Record<string, never>;
   'users.graphql.unauthorized'?: Record<string, never>;
+  'users-invites-actions'?: Record<string, never>;
+  'users.invites.actions'?: Record<string, never>;
+  'users-invites-allStatuses'?: Record<string, never>;
+  'users.invites.allStatuses'?: Record<string, never>;
   'users-invites-cancel'?: Record<string, never>;
   'users.invites.cancel'?: Record<string, never>;
   'users-invites-defaultRole'?: Record<string, never>;
@@ -6482,8 +6492,6 @@ export interface AppMessageArgs {
   'users.invites.loadError'?: Record<string, never>;
   'users-invites-loading'?: Record<string, never>;
   'users.invites.loading'?: Record<string, never>;
-  'users-invites-recent': { 'limit': string | number | Date };
-  'users.invites.recent': { 'limit': string | number | Date };
   'users-invites-revoke'?: Record<string, never>;
   'users.invites.revoke'?: Record<string, never>;
   'users-invites-revoked'?: Record<string, never>;
@@ -6496,6 +6504,8 @@ export interface AppMessageArgs {
   'users.invites.revokeUnconfirmed'?: Record<string, never>;
   'users-invites-revoking'?: Record<string, never>;
   'users.invites.revoking'?: Record<string, never>;
+  'users-invites-roleColumn'?: Record<string, never>;
+  'users.invites.roleColumn'?: Record<string, never>;
   'users-invites-roleLabel'?: Record<string, never>;
   'users.invites.roleLabel'?: Record<string, never>;
   'users-invites-rolesLoading'?: Record<string, never>;
@@ -6504,6 +6514,8 @@ export interface AppMessageArgs {
   'users.invites.rolesUnavailable'?: Record<string, never>;
   'users-invites-selectRole'?: Record<string, never>;
   'users.invites.selectRole'?: Record<string, never>;
+  'users-invites-status'?: Record<string, never>;
+  'users.invites.status'?: Record<string, never>;
   'users-invites-subtitle'?: Record<string, never>;
   'users.invites.subtitle'?: Record<string, never>;
   'users-invites-title'?: Record<string, never>;
@@ -9735,6 +9747,10 @@ export interface AppMessages {
   'users.graphql.total': Record<string, never>;
   'users-graphql-unauthorized': Record<string, never>;
   'users.graphql.unauthorized': Record<string, never>;
+  'users-invites-actions': Record<string, never>;
+  'users.invites.actions': Record<string, never>;
+  'users-invites-allStatuses': Record<string, never>;
+  'users.invites.allStatuses': Record<string, never>;
   'users-invites-cancel': Record<string, never>;
   'users.invites.cancel': Record<string, never>;
   'users-invites-defaultRole': Record<string, never>;
@@ -9767,8 +9783,6 @@ export interface AppMessages {
   'users.invites.loadError': Record<string, never>;
   'users-invites-loading': Record<string, never>;
   'users.invites.loading': Record<string, never>;
-  'users-invites-recent': { 'limit': string | number | Date };
-  'users.invites.recent': { 'limit': string | number | Date };
   'users-invites-revoke': Record<string, never>;
   'users.invites.revoke': Record<string, never>;
   'users-invites-revoked': Record<string, never>;
@@ -9781,6 +9795,8 @@ export interface AppMessages {
   'users.invites.revokeUnconfirmed': Record<string, never>;
   'users-invites-revoking': Record<string, never>;
   'users.invites.revoking': Record<string, never>;
+  'users-invites-roleColumn': Record<string, never>;
+  'users.invites.roleColumn': Record<string, never>;
   'users-invites-roleLabel': Record<string, never>;
   'users.invites.roleLabel': Record<string, never>;
   'users-invites-rolesLoading': Record<string, never>;
@@ -9789,6 +9805,8 @@ export interface AppMessages {
   'users.invites.rolesUnavailable': Record<string, never>;
   'users-invites-selectRole': Record<string, never>;
   'users.invites.selectRole': Record<string, never>;
+  'users-invites-status': Record<string, never>;
+  'users.invites.status': Record<string, never>;
   'users-invites-subtitle': Record<string, never>;
   'users.invites.subtitle': Record<string, never>;
   'users-invites-title': Record<string, never>;

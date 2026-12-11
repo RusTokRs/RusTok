@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useState, type FormEvent } from 'react';
+import { useCallback, useMemo, useState, type FormEvent } from 'react';
+import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
 import { useTranslations } from '@rustok/next-fluent/client';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
@@ -31,6 +32,8 @@ import {
   DialogTitle
 } from '@/shared/ui/shadcn/dialog';
 import { Input } from '@/shared/ui/shadcn/input';
+import { DataTableShell } from '@/widgets/data-table/data-table-shell';
+import { DataTableCursorPagination } from '@/widgets/data-table/data-table-pagination';
 import { Label } from '@/shared/ui/shadcn/label';
 import {
   Select,
@@ -48,10 +51,10 @@ import {
 import {
   buildInvitationLink,
   DEFAULT_INVITE_ROLE,
-  INVITE_LIST_LIMIT,
   isRevocableInvitation,
   prepareInvite,
-  type UserInvitation
+  type UserInvitation,
+  type UserInviteStatus
 } from '../model/user-invitation';
 
 const INVITE_STATUS_LABELS = {
@@ -76,26 +79,112 @@ export function UserInvitations({
 }) {
   const t = useTranslations('users');
   const [action, setAction] = useState<Action | null>(null);
+  const [status, setStatus] = useState<UserInviteStatus | null>(null);
+  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const after = cursors.at(-1) ?? null;
   const [revocation, setRevocation] = useState<'confirmed' | 'unknown' | null>(
     null
   );
   const load = useCallback(
-    () => (canList ? loadUserInvitations(scope) : Promise.resolve([])),
-    [canList, scope]
+    () =>
+      canList
+        ? loadUserInvitations(scope, status, after)
+        : Promise.resolve(null),
+    [canList, scope, status, after]
   );
   const { result, reload } = useAdminQuery(load, {
     retainResultOnReload: false
   });
+  const page = result.status === 'ready' ? result.data : null;
+  const nextAfter = page?.nextAfter;
   const close = () => setAction(null);
   const target =
-    canManage &&
-    canList &&
-    result.status === 'ready' &&
-    action?.kind === 'revoke'
-      ? result.data.find(
+    canManage && canList && page && action?.kind === 'revoke'
+      ? page?.items.find(
           (invite) => invite.id === action.id && isRevocableInvitation(invite)
         )
       : undefined;
+
+  const columns = useMemo<
+    ColumnDef<StockFeatures, UserInvitation, unknown>[]
+  >(() => {
+    const fields: ColumnDef<StockFeatures, UserInvitation, unknown>[] = [
+      { id: 'email', header: t('invites.emailLabel'), accessorKey: 'email' },
+      {
+        id: 'role',
+        header: t('invites.roleColumn'),
+        cell: ({ row }) => <Badge variant='outline'>{row.original.role}</Badge>
+      },
+      {
+        id: 'status',
+        header: t('invites.status'),
+        cell: ({ row }) => (
+          <Badge variant='secondary'>
+            {t(INVITE_STATUS_LABELS[row.original.status])}
+          </Badge>
+        )
+      },
+      {
+        id: 'expires',
+        header: t('invites.expires'),
+        cell: ({ row }) => (
+          <time dateTime={row.original.expiresAt}>
+            {row.original.expiresAt}
+          </time>
+        )
+      }
+    ];
+    if (canManage) {
+      fields.push({
+        id: 'actions',
+        header: t('invites.actions'),
+        cell: ({ row }) =>
+          isRevocableInvitation(row.original) && (
+            <Button
+              type='button'
+              size='sm'
+              variant='outline'
+              disabled={action !== null}
+              onClick={() => {
+                setRevocation(null);
+                setAction({ kind: 'revoke', id: row.original.id });
+              }}
+            >
+              {t('invites.revoke')}
+            </Button>
+          )
+      });
+    }
+    return fields;
+  }, [t, canManage, action]);
+
+  function selectStatus(value: string) {
+    if (
+      action ||
+      (value !== 'all' && !Object.hasOwn(INVITE_STATUS_LABELS, value))
+    )
+      return;
+    setStatus(value === 'all' ? null : (value as UserInviteStatus));
+    setCursors([null]);
+  }
+
+  function nextPage(next: string) {
+    if (action) return;
+    setCursors((current) =>
+      current.at(-1) === after && !current.includes(next)
+        ? [...current, next]
+        : current
+    );
+  }
+
+  function previousPage() {
+    if (action) return;
+    setCursors((current) =>
+      current.length > 1 && current.at(-1) === after
+        ? current.slice(0, -1)
+        : current
+    );
+  }
 
   function revoked(confirmed: boolean) {
     setRevocation(confirmed ? 'confirmed' : 'unknown');
@@ -116,6 +205,7 @@ export function UserInvitations({
               disabled={action !== null || result.status === 'loading'}
               onClick={() => {
                 setRevocation(null);
+                setCursors([null]);
                 reload();
               }}
             >
@@ -136,9 +226,26 @@ export function UserInvitations({
       </CardHeader>
       {canList && (
         <CardContent className='space-y-3'>
-          <p className='text-muted-foreground text-sm'>
-            {t('invites.recent', { limit: INVITE_LIST_LIMIT })}
-          </p>
+          <div className='flex flex-wrap items-center gap-2'>
+            <Label htmlFor='invite-status-filter'>{t('invites.status')}</Label>
+            <Select
+              value={status ?? 'all'}
+              onValueChange={selectStatus}
+              disabled={action !== null}
+            >
+              <SelectTrigger id='invite-status-filter' className='w-44'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value='all'>{t('invites.allStatuses')}</SelectItem>
+                {Object.entries(INVITE_STATUS_LABELS).map(([value, label]) => (
+                  <SelectItem key={value} value={value}>
+                    {t(label)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
           {revocation === 'confirmed' && (
             <p role='status'>{t('invites.revoked')}</p>
           )}
@@ -151,54 +258,28 @@ export function UserInvitations({
           {result.status === 'error' && (
             <p role='alert'>{t('invites.loadError')}</p>
           )}
-          {result.status === 'ready' &&
-            (result.data.length === 0 ? (
-              <p className='text-muted-foreground text-sm'>
-                {t('invites.empty')}
-              </p>
-            ) : (
-              <ul
-                className='max-h-96 space-y-2 overflow-y-auto'
-                aria-label={t('invites.title')}
-                tabIndex={0}
-              >
-                {result.data.map((invite) => (
-                  <li
-                    key={invite.id}
-                    className='flex flex-wrap items-center gap-3 rounded-md border p-3'
-                  >
-                    <span className='min-w-0 font-medium break-all'>
-                      {invite.email}
-                    </span>
-                    <Badge variant='outline'>{invite.role}</Badge>
-                    <Badge variant='secondary'>
-                      {t(INVITE_STATUS_LABELS[invite.status])}
-                    </Badge>
-                    <span className='text-muted-foreground text-xs'>
-                      {t('invites.expires')}{' '}
-                      <time dateTime={invite.expiresAt}>
-                        {invite.expiresAt}
-                      </time>
-                    </span>
-                    {canManage && isRevocableInvitation(invite) && (
-                      <Button
-                        type='button'
-                        size='sm'
-                        variant='outline'
-                        className='ml-auto'
-                        disabled={action !== null}
-                        onClick={() => {
-                          setRevocation(null);
-                          setAction({ kind: 'revoke', id: invite.id });
-                        }}
-                      >
-                        {t('invites.revoke')}
-                      </Button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ))}
+          {page && (
+            <DataTableShell
+              ariaLabel={t('invites.title')}
+              emptyMessage={t('invites.empty')}
+              columns={columns}
+              enableSorting={false}
+              data={page.items}
+              getRowId={(row) => row.id}
+              pagination={
+                <DataTableCursorPagination
+                  onPrevious={
+                    cursors.length > 1 && !action ? previousPage : undefined
+                  }
+                  onNext={
+                    nextAfter && !action && !cursors.includes(nextAfter)
+                      ? () => nextPage(nextAfter)
+                      : undefined
+                  }
+                />
+              }
+            />
+          )}
         </CardContent>
       )}
       {canCreate && action?.kind === 'issue' && (
