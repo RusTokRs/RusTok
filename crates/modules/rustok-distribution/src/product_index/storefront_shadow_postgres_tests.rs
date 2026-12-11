@@ -36,6 +36,7 @@ const CHANNEL_ID: Uuid = Uuid::from_u128(0x5200);
 const PRODUCT_A: Uuid = Uuid::from_u128(0x5301);
 const PRODUCT_B: Uuid = Uuid::from_u128(0x5302);
 const PRODUCT_C: Uuid = Uuid::from_u128(0x5303);
+const LOCALIZED_CARD_MEDIA_ID: Uuid = Uuid::from_u128(0x5904);
 const FIXED_TIME: &str = "2026-08-08T06:00:00Z";
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -1896,7 +1897,6 @@ async fn run_storefront_delayed_locale_evidence(database: &TestDatabase) -> Test
 
 async fn seed_localized_storefront_card(database: &TestDatabase) -> TestResult<()> {
     let image_id = Uuid::from_u128(0x5903);
-    let media_id = Uuid::from_u128(0x5904);
     let later_image_id = Uuid::from_u128(0x5905);
     let later_media_id = Uuid::from_u128(0x5906);
     let alt_id = Uuid::from_u128(0x5907);
@@ -1907,7 +1907,7 @@ async fn seed_localized_storefront_card(database: &TestDatabase) -> TestResult<(
             r#"
 INSERT INTO product_images (id, product_id, media_id, position) VALUES
     ('{later_image_id}', '{PRODUCT_A}', '{later_media_id}', 5),
-    ('{image_id}', '{PRODUCT_A}', '{media_id}', 1);
+    ('{image_id}', '{PRODUCT_A}', '{LOCALIZED_CARD_MEDIA_ID}', 1);
 INSERT INTO product_image_translations (id, image_id, locale, alt_text)
 VALUES ('{later_alt_id}', '{image_id}', 'sv', 'Later translation'),
        ('{alt_id}', '{image_id}', 'en', 'Primary image');
@@ -2096,7 +2096,7 @@ async fn run_localized_projection_evidence(database: &TestDatabase) -> TestResul
         .primary_image
         .as_ref()
         .ok_or("missing primary image")?;
-    assert_eq!(image.media_id, media_id);
+    assert_eq!(image.media_id, LOCALIZED_CARD_MEDIA_ID);
     assert_eq!(image.position, 1);
     assert_eq!(image.alt_text.as_deref(), Some("Primary image"));
 

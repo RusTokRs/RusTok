@@ -328,8 +328,8 @@ the existing evidence for the first Direct Query Graph slice.
       [StorefrontProductList](../../rustok-product/ports/src/types.rs) for combined
       category and attribute filters, including locale fallback, handles, tags,
       media, currency and price. The [loopback fixture](m7-product-storefront-parity-gate.md#combined-filter-cards-and-facets)
-      now covers these card fields and the separate facet result in source;
-      execution and selected-profile evidence are still pending.
+      passed on disposable PostgreSQL 16.16 with native Pricing. Selected
+      deployment-profile evidence is still pending.
 - [x] Record the owner consistency contract. The typed Product list now shares one
       PostgreSQL read snapshot for count, fetch and native card details. The retained
       PostgreSQL packet covers concurrent publish, category move and channel revocation.

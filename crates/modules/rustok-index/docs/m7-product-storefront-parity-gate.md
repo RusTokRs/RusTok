@@ -280,7 +280,7 @@ remaining budget, and Distribution rejects an expired call or a response at or
 after the deadline. A predicate timeout stops the comparison before later phases
 and leaves the authoritative Product result intact. This caller guard does not
 replace the owner's SQL cancellation or establish a shared snapshot or serving
-admission. The new caller-budget regressions have not been run.
+admission. Both caller-budget regressions passed in the isolated run below.
 
 ### Combined-filter cards and facets
 
@@ -299,7 +299,14 @@ facet-value table. It requires a typed timeout, no outstanding database lock wai
 while the blocker is still held, an unchanged pooled session timeout, and the
 original facet result after release.
 
-This extension has not been run. Use a disposable PostgreSQL database:
+On 2026-12-11, the combined-filter regression passed on disposable
+PostgreSQL 16.16 (`C.UTF-8`, UTF8), using Rust 1.100.1 and the native Pricing
+adapter. The scoped `product_index::storefront_` suite passed all 49 tests
+with no skips, including the 20-step lifecycle and the embedded latency
+packet. The run used base `485e22a4` plus the localized fixture's shared
+media identity fix. This is isolated evidence, not admission to serve.
+
+To rerun the combined-filter regression on a disposable PostgreSQL database:
 
 ```sh
 : "${RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL:?set the disposable PostgreSQL URL}"
