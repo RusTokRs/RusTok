@@ -35,6 +35,15 @@ impl std::fmt::Debug for CommentsService {
     }
 }
 
+/// Persisted with a successful delete receipt, even after target cleanup.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) struct DeletedCommentReceipt {
+    pub(crate) comment_id: Uuid,
+    pub(crate) target_type: String,
+    pub(crate) target_id: Uuid,
+    pub(crate) author_id: Uuid,
+}
+
 struct CommentEventContext {
     tenant_id: Uuid,
     actor_id: Option<Uuid>,
@@ -469,18 +478,6 @@ impl CommentsService {
     }
 
     #[instrument(skip(self, txn, security), fields(tenant_id = %tenant_id, comment_id = %comment_id))]
-    pub(crate) async fn delete_comment_record_in_tx(
-        &self,
-        txn: &DatabaseTransaction,
-        tenant_id: Uuid,
-        security: SecurityContext,
-        comment_id: Uuid,
-    ) -> CommentsResult<()> {
-        self.delete_comment_in_tx(txn, tenant_id, security, comment_id)
-            .await
-    }
-
-    #[instrument(skip(self, txn, security), fields(tenant_id = %tenant_id, comment_id = %comment_id))]
     pub async fn delete_comment_in_tx(
         &self,
         txn: &DatabaseTransaction,
@@ -488,6 +485,18 @@ impl CommentsService {
         security: SecurityContext,
         comment_id: Uuid,
     ) -> CommentsResult<()> {
+        self.delete_comment_record_in_tx(txn, tenant_id, security, comment_id)
+            .await.map(|_| ())
+    }
+
+    #[instrument(skip(self, txn, security), fields(tenant_id = %tenant_id, comment_id = %comment_id))]
+    pub(crate) async fn delete_comment_record_in_tx(
+        &self,
+        txn: &DatabaseTransaction,
+        tenant_id: Uuid,
+        security: SecurityContext,
+        comment_id: Uuid,
+    ) -> CommentsResult<DeletedCommentReceipt> {
         if tenant_id.is_nil() {
             return Err(CommentsError::Validation(
                 "tenant_id cannot be nil".to_string(),
@@ -539,12 +548,43 @@ impl CommentsService {
                 tenant_id,
                 actor_id: security.user_id,
                 comment_id,
-                target_type: thread.target_type,
+                target_type: thread.target_type.clone(),
                 target_id: thread.target_id,
                 author_id,
             },
         )
-        .await
+        .await?;
+        Ok(DeletedCommentReceipt {
+            comment_id,
+            target_type: thread.target_type,
+            target_id: thread.target_id,
+            author_id,
+        })
+    }
+
+    /// Compatibility proof for a legacy null deletion receipt. Never reads
+    /// comment bodies or returns an identity for a still-live comment.
+    pub(crate) async fn deleted_comment_identity(
+        &self,
+        tenant_id: Uuid,
+        comment_id: Uuid,
+    ) -> CommentsResult<Option<DeletedCommentReceipt>> {
+        let Some((comment, Some(thread))) = comment::Entity::find_by_id(comment_id)
+            .filter(comment::Column::TenantId.eq(tenant_id))
+            .filter(comment::Column::DeletedAt.is_not_null())
+            .find_also_related(comment_thread::Entity)
+            .one(&self.db)
+            .await?
+        else { return Ok(None); };
+        if thread.tenant_id != tenant_id {
+            return Ok(None);
+        }
+        Ok(Some(DeletedCommentReceipt {
+            comment_id,
+            target_type: thread.target_type,
+            target_id: thread.target_id,
+            author_id: comment.author_id,
+        }))
     }
 
     async fn publish_comment_created_in_tx(
@@ -1463,7 +1503,7 @@ impl CommentsService {
         Ok(())
     }
 
-    fn enforce_owned_scope(
+    pub(crate) fn enforce_owned_scope(
         &self,
         security: &SecurityContext,
         action: Action,

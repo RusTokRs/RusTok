@@ -9,7 +9,7 @@ use crate::dto::{
     CommentListItem, CommentRecord, CreateCommentInput, ListCommentsFilter,
     SetCommentStatusRequest, UpdateCommentInput,
 };
-use crate::ports::CommentsThreadPort;
+use crate::ports::{CommentRecoveryCommand, CommentRecoveryOutcome, CommentsThreadPort};
 
 /// Transport-neutral wire request for a remote `CommentsThreadPort` provider.
 ///
@@ -57,6 +57,12 @@ pub enum CommentsThreadRequest {
         context: PortContext,
         comment_id: Uuid,
     },
+    RecoverCommentCommand {
+        context: PortContext,
+        comment_id: Uuid,
+        target_type: String,
+        command: CommentRecoveryCommand,
+    },
 }
 
 impl CommentsThreadRequest {
@@ -69,7 +75,8 @@ impl CommentsThreadRequest {
             | Self::ListPublicCommentsForTarget { context, .. }
             | Self::UpdateComment { context, .. }
             | Self::SetCommentStatus { context, .. }
-            | Self::DeleteComment { context, .. } => context,
+            | Self::DeleteComment { context, .. }
+            | Self::RecoverCommentCommand { context, .. } => context,
         }
     }
 }
@@ -84,6 +91,7 @@ pub enum CommentsThreadResponse {
         total: u64,
     },
     Deleted,
+    Recovered(CommentRecoveryOutcome),
 }
 
 /// Stable provider reply envelope used by concrete remote transports.
@@ -250,6 +258,22 @@ impl CommentsThreadPort for RemoteCommentsThreadPort {
                 })
                 .await?,
         )
+    }
+
+    async fn recover_comment_command(
+        &self,
+        context: PortContext,
+        comment_id: Uuid,
+        target_type: String,
+        command: CommentRecoveryCommand,
+    ) -> Result<CommentRecoveryOutcome, PortError> {
+        context.require_policy(PortCallPolicy::write())?;
+        match self.transport.execute(CommentsThreadRequest::RecoverCommentCommand {
+            context, comment_id, target_type, command,
+        }).await? {
+            CommentsThreadResponse::Recovered(outcome) => Ok(outcome),
+            response => Err(response_mismatch("recover_comment_command", &response)),
+        }
     }
 
     async fn delete_comment(

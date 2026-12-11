@@ -508,9 +508,18 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
         BlogError::CommentNotFound(_) | BlogError::Rich(_)
     ));
 
+    let delete_command = Uuid::new_v4();
     comment_service
-        .delete_comment(tenant_id, child.id, admin.clone(), Uuid::new_v4())
+        .delete_comment(tenant_id, child.id, admin.clone(), delete_command)
         .await?;
+    // The live read now fails, but the owner receipt can acknowledge this
+    // exact deletion without a new mutation or counter change.
+    comment_service
+        .delete_comment(tenant_id, child.id, admin.clone(), delete_command)
+        .await?;
+    assert!(comment_service
+        .delete_comment(tenant_id, child.id, admin.clone(), Uuid::new_v4())
+        .await.is_err());
 
     let not_found_delete = comment_service
         .delete_comment(tenant_id, Uuid::new_v4(), admin, Uuid::new_v4())

@@ -154,9 +154,6 @@ fn hash_scoped_key_component(digest: &mut Sha256, value: &[u8]) {
     digest.update(value);
 }
 
-/// Atomically admits an owner-scoped idempotent operation or returns its
-/// stored terminal result. The same explicit owner scope, owner, and key
-/// cannot be rebound to another operation or request payload.
 /// Observe an exact owner request without inserting a receipt, reclaiming a
 /// lease, advancing a clock, or running the owner mutation. The authenticated
 /// caller identity must be included in the request fingerprint by the owner.
@@ -195,6 +192,9 @@ pub async fn observe_receipt<T: Serialize>(
     }
 }
 
+/// Atomically admits an owner-scoped idempotent operation or returns its
+/// stored terminal result. The same explicit owner scope, owner, and key
+/// cannot be rebound to another operation or request payload.
 pub async fn admit<T: Serialize>(
     database: &DatabaseConnection,
     scope: OwnerOperationScope,

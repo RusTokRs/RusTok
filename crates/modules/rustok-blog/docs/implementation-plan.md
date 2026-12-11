@@ -2329,3 +2329,19 @@ regression covers failed receipt finalization with a stale lease, followed by
 confirmed failure and replay. No checks executed. Target preflight before
 receipt replay, expected revision, old system actor receipts and mounted
 browser acceptance remain open.
+
+### Read-only recovery after target loss (2026-12-11)
+
+Outbox exposes exact fingerprint receipt observation without admission or lease
+reclaim. Blog retains live target and post checks for new comment writes; if
+preflight fails, it asks the Comments owner for read-only recovery of the exact
+update, moderation or deletion command. The remote TCP recovery request uses
+the original write authority class and its complete signed request digest.
+Successful recovery checks the original target type and current effective
+authority. New deletion receipts retain the locked target and author identity
+with the terminal result; legacy null receipts require a surviving tombstone
+when target identity must be established. No new command can run through the
+recovery path. Missing, processing and released receipts do not prove success.
+Custom providers lacking recovery return unavailable; they must implement the
+new contract to recover after target loss. Old system-actor receipts remain
+untransferable, and revision CAS remains pending. No tests were executed.

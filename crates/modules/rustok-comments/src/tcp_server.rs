@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError, PortErrorKind};
 use tokio::{net::TcpStream, time::timeout};
 
-use crate::ports::CommentsThreadPort;
+use crate::ports::{CommentRecoveryCommand, CommentsThreadPort};
 
 use crate::tcp_protocol::{
     DEFAULT_MAX_COMMENTS_FRAME_BYTES, read_frame, validate_frame_limit, write_frame,
@@ -71,6 +71,13 @@ impl CommentsTcpOperation {
             CommentsThreadRequest::UpdateComment { .. } => Self::UpdateComment,
             CommentsThreadRequest::SetCommentStatus { .. } => Self::SetCommentStatus,
             CommentsThreadRequest::DeleteComment { .. } => Self::DeleteComment,
+            // Recovery requires the same authority class as the original write;
+            // the signed complete request also binds the recovery-only shape.
+            CommentsThreadRequest::RecoverCommentCommand { command, .. } => match command {
+                CommentRecoveryCommand::Update(_) => Self::UpdateComment,
+                CommentRecoveryCommand::Moderate(_) => Self::SetCommentStatus,
+                CommentRecoveryCommand::Delete => Self::DeleteComment,
+            },
         }
     }
 }
@@ -359,7 +366,8 @@ fn replace_request_context(request: &mut CommentsThreadRequest, trusted: PortCon
         | CommentsThreadRequest::ListPublicCommentsForTarget { context, .. }
         | CommentsThreadRequest::UpdateComment { context, .. }
         | CommentsThreadRequest::SetCommentStatus { context, .. }
-        | CommentsThreadRequest::DeleteComment { context, .. } => *context = trusted,
+        | CommentsThreadRequest::DeleteComment { context, .. }
+        | CommentsThreadRequest::RecoverCommentCommand { context, .. } => *context = trusted,
     }
 }
 
@@ -429,6 +437,10 @@ async fn dispatch_request(
             .delete_comment(context, comment_id)
             .await
             .map(|()| CommentsThreadResponse::Deleted),
+        CommentsThreadRequest::RecoverCommentCommand { context, comment_id, target_type, command } => provider
+            .recover_comment_command(context, comment_id, target_type, command)
+            .await
+            .map(CommentsThreadResponse::Recovered),
     }
 }
 

@@ -14,6 +14,7 @@ use rustok_comments::{
     SetCommentStatusRequest as ApiSetCommentStatusRequest,
     UpdateCommentInput as ApiUpdateCommentInput,
 };
+use rustok_comments::ports::{CommentRecoveryCommand, CommentRecoveryOutcome};
 use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
 use std::{future::Future, sync::Arc, time::Duration};
 

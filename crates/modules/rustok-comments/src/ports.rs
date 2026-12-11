@@ -11,6 +11,25 @@ use crate::dto::{
 /// This is not an attempt-local permission, validation, or admission error.
 pub const MODERATION_REJECTED: &str = "comments.moderation_rejected";
 
+/// The original command payload, not a new command or a mutable resource read.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "operation", content = "request", rename_all = "snake_case")]
+pub enum CommentRecoveryCommand {
+    Update(UpdateCommentInput),
+    Moderate(SetCommentStatusRequest),
+    Delete,
+}
+
+/// A read-only owner observation. Only a matching terminal receipt can
+/// produce a Comment or Deleted result.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "outcome", content = "receipt", rename_all = "snake_case")]
+pub enum CommentRecoveryOutcome {
+    NotTerminal,
+    Comment(Box<CommentRecord>),
+    Deleted,
+}
+
 /// Transport-neutral owner boundary for generic comment threads.
 ///
 /// The Comments module owns the implementation and persistence. Consumers receive
@@ -70,21 +89,40 @@ pub trait CommentsThreadPort: Send + Sync {
 
     async fn delete_comment(&self, context: PortContext, comment_id: Uuid)
     -> Result<(), PortError>;
+
+    /// Observe an already recorded command after a consumer's target preflight
+    /// fails. The provider must authenticate the original actor and compare the
+    /// exact request fingerprint and expected target type. Never admit work.
+    /// Older/custom providers fail closed instead of emulating recovery with a
+    /// potentially mutating command.
+    async fn recover_comment_command(
+        &self,
+        _context: PortContext,
+        _comment_id: Uuid,
+        _target_type: String,
+        _command: CommentRecoveryCommand,
+    ) -> Result<CommentRecoveryOutcome, PortError> {
+        Err(PortError::unavailable(
+            "comments.recovery_unsupported",
+            "The Comments provider does not support receipt recovery",
+        ))
+    }
 }
 
 #[cfg(feature = "server")]
 mod in_process {
     use super::*;
     use async_trait::async_trait;
-    use rustok_api::{PortActor, PortCallPolicy, PortErrorKind};
-    use rustok_core::SecurityContext;
+    use rustok_api::{Action, PortActor, PortCallPolicy, PortErrorKind, Resource};
+    use rustok_core::{PermissionScope, SecurityContext};
     use rustok_core::events::TransactionalEventBus;
     // Command receipts are distinct from the selected Events delivery profile.
-    use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope};
+    use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope, ReceiptObservation};
     use sea_orm::{DatabaseConnection, TransactionTrait};
     use std::sync::Arc;
 
     use crate::{CommentsError, CommentsService};
+    use crate::services::DeletedCommentReceipt;
 
     struct InProcessCommentsThreadProvider {
         db: DatabaseConnection,
@@ -349,6 +387,7 @@ mod in_process {
             }
             let tenant_id = parse_tenant_id(&context)?;
             let security = SecurityContext::try_from_port_context(&context)?;
+            require_action_scope(&security, Action::Update)?;
             let idempotency_key = required_idempotency_key(&context)?;
             let target_request = (comment_id, &request);
             let receipt_request = bind_idempotency_actor(&context, &target_request);
@@ -371,6 +410,8 @@ mod in_process {
                             error.to_string(),
                         )
                     })?;
+                    self.service.enforce_owned_scope(&security, Action::Update, record.author_id)
+                        .map_err(comments_error_to_port_error)?;
                     return Ok(record);
                 }
                 Admission::ReplayError(error) => return Err(error),
@@ -448,6 +489,7 @@ mod in_process {
             }
             let tenant_id = parse_tenant_id(&context)?;
             let security = SecurityContext::try_from_port_context(&context)?;
+            require_action_scope(&security, Action::Delete)?;
             let idempotency_key = required_idempotency_key(&context)?;
 
             let target_request = (comment_id,);
@@ -464,12 +506,11 @@ mod in_process {
             {
                 Admission::Run(lease) => lease,
                 Admission::Replay(value) => {
-                    serde_json::from_value::<()>(value).map_err(|error| {
-                        PortError::invariant_violation(
-                            "comments.operation_receipt_corrupt",
-                            error.to_string(),
-                        )
-                    })?;
+                    if !value.is_null() || security.get_scope(Resource::Comments, Action::Delete) != PermissionScope::All {
+                        let identity = self.deletion_receipt_identity(tenant_id, comment_id, value).await?;
+                        self.service.enforce_owned_scope(&security, Action::Delete, identity.author_id)
+                            .map_err(comments_error_to_port_error)?;
+                    }
                     return Ok(());
                 }
                 Admission::ReplayError(error) => return Err(error),
@@ -498,8 +539,8 @@ mod in_process {
                 .map_err(comments_error_to_port_error);
 
             match result {
-                Ok(()) => {
-                    if let Err(error) = idempotency::complete(&txn, lease, &()).await {
+                Ok(identity) => {
+                    if let Err(error) = idempotency::complete(&txn, lease, &identity).await {
                         rollback_unconfirmed(txn, lease, &error).await?;
                         let retryable = PortError::unavailable(
                             "comments.operation_completion_failed",
@@ -641,6 +682,115 @@ mod in_process {
                 }
             }
         }
+
+        async fn recover_comment_command(
+            &self,
+            context: PortContext,
+            comment_id: Uuid,
+            target_type: String,
+            command: CommentRecoveryCommand,
+        ) -> Result<CommentRecoveryOutcome, PortError> {
+            context.require_policy(PortCallPolicy::write())?;
+            if comment_id.is_nil() || target_type.trim().is_empty() {
+                return Err(PortError::validation("comments.recovery_target_invalid", "Invalid comment recovery target"));
+            }
+            let tenant_id = parse_tenant_id(&context)?;
+            let security = SecurityContext::try_from_port_context(&context)?;
+            let key = required_idempotency_key(&context)?;
+            let scope = OwnerOperationScope::Tenant(tenant_id);
+            // Match the original write fingerprint exactly. No admission call
+            // is allowed on this recovery path.
+            let observed = match &command {
+                CommentRecoveryCommand::Update(request) => {
+                    require_action_scope(&security, Action::Update)?;
+                    let request = (comment_id, request);
+                    idempotency::observe_receipt(&self.db, scope, "comments", key, "update_comment", &bind_idempotency_actor(&context, &request)).await?
+                }
+                CommentRecoveryCommand::Moderate(request) => {
+                    self.service.enforce_moderation_scope(&security).map_err(comments_error_to_port_error)?;
+                    let request = (comment_id, request, &context.locale);
+                    idempotency::observe_receipt(&self.db, scope, "comments", key, "set_comment_status", &bind_idempotency_actor(&context, &request)).await?
+                }
+                CommentRecoveryCommand::Delete => {
+                    require_action_scope(&security, Action::Delete)?;
+                    let request = (comment_id,);
+                    idempotency::observe_receipt(&self.db, scope, "comments", key, "delete_comment", &bind_idempotency_actor(&context, &request)).await?
+                }
+            };
+            match observed {
+                ReceiptObservation::Missing | ReceiptObservation::Processing | ReceiptObservation::Released =>
+                    Ok(CommentRecoveryOutcome::NotTerminal),
+                ReceiptObservation::Failed(error) => Err(match command {
+                    CommentRecoveryCommand::Moderate(_) => confirmed_moderation_rejection(error),
+                    _ => error,
+                }),
+                ReceiptObservation::Completed(value) => match command {
+                    CommentRecoveryCommand::Delete => {
+                        let identity = self.deletion_receipt_identity(tenant_id, comment_id, value).await?;
+                        require_recovery_target(&identity.target_type, &target_type)?;
+                        self.service.enforce_owned_scope(&security, Action::Delete, identity.author_id)
+                            .map_err(comments_error_to_port_error)?;
+                        Ok(CommentRecoveryOutcome::Deleted)
+                    }
+                    command => {
+                        let record: CommentRecord = serde_json::from_value(value).map_err(receipt_decode_error)?;
+                        if record.id != comment_id {
+                            return Err(PortError::invariant_violation("comments.operation_receipt_corrupt", "Comment receipt identity mismatch"));
+                        }
+                        require_recovery_target(&record.target_type, &target_type)?;
+                        if matches!(command, CommentRecoveryCommand::Update(_)) {
+                            self.service.enforce_owned_scope(&security, Action::Update, record.author_id)
+                                .map_err(comments_error_to_port_error)?;
+                        }
+                        Ok(CommentRecoveryOutcome::Comment(Box::new(record)))
+                    }
+                },
+            }
+        }
+    }
+
+    impl InProcessCommentsThreadProvider {
+        async fn deletion_receipt_identity(
+            &self,
+            tenant_id: Uuid,
+            comment_id: Uuid,
+            value: serde_json::Value,
+        ) -> Result<DeletedCommentReceipt, PortError> {
+            // Legacy successful deletion receipts stored null. A surviving
+            // tenant-scoped tombstone can still prove their target and author.
+            let identity = if value.is_null() {
+                self.service.deleted_comment_identity(tenant_id, comment_id).await
+                    .map_err(comments_error_to_port_error)?
+                    .ok_or_else(|| PortError::unavailable(
+                        "comments.legacy_deletion_identity_unavailable",
+                        "The original deletion target can no longer be established",
+                    ))?
+            } else {
+                serde_json::from_value(value).map_err(receipt_decode_error)?
+            };
+            if identity.comment_id != comment_id || identity.target_id.is_nil() || identity.author_id.is_nil() {
+                return Err(PortError::invariant_violation("comments.operation_receipt_corrupt", "Deletion receipt identity mismatch"));
+            }
+            Ok(identity)
+        }
+    }
+
+    fn receipt_decode_error(error: serde_json::Error) -> PortError {
+        PortError::invariant_violation("comments.operation_receipt_corrupt", error.to_string())
+    }
+
+    fn require_action_scope(security: &SecurityContext, action: Action) -> Result<(), PortError> {
+        if security.get_scope(Resource::Comments, action) == PermissionScope::None {
+            return Err(PortError::forbidden("comments.forbidden", "Permission denied"));
+        }
+        Ok(())
+    }
+
+    fn require_recovery_target(actual: &str, expected: &str) -> Result<(), PortError> {
+        if actual != expected {
+            return Err(PortError::not_found("comments.comment_not_found", "Comment target does not match"));
+        }
+        Ok(())
     }
 
     // Only a confirmed failed receipt is terminal for client recovery.

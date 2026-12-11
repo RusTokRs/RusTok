@@ -74,3 +74,17 @@ failed receipt for the exact authenticated command; it is not a synonym for
 nonretryable errors. A failed receipt write is uncertain, and a later retry
 must retain the same idempotency key. The original domain failure remains
 in the durable receipt; the port preserves its error kind.
+
+### Comment command recovery
+
+The port's read-only recovery operation accepts the exact original command,
+actor context, comment ID and expected target type. It never admits or reclaims
+work. The remote transport authenticates the original write authority class
+and binds the recovery shape in the signed request. Successful update and
+moderation recovery checks target identity; deletion receipts now store target
+and author identity atomically with deletion. Older null receipts can recover
+only with a surviving tombstone proving the identity. Update/delete replay
+checks current permission, and owned-scope replay checks the author. A missing
+or unfinished receipt is not permission to mutate. A provider that lacks the
+recovery implementation returns explicit unavailability rather than dispatching
+a write. Runtime verification is pending.
