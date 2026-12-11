@@ -157,6 +157,9 @@ writers, fence provider requests and credentials, protect backups, verify the
 exact key against Media blob metadata, and establish that no in-flight PUT can
 still complete. The journal is not safe to discard or blindly change to written.
 Historical orphan objects predating the migration are not automatically covered.
+Confirmed-write cleanup assumes no further PUT is dispatched for an intent
+after its successful acknowledgement; provider-side delayed request/retry
+behavior and durable deletion after power loss remain separate evidence gates.
 Deploy the migration before starting new writers and drain old writers before
 claiming complete coverage. Do not downgrade with unresolved intents. Live
 multi-replica, provider quiescence and power-loss verification remain open.

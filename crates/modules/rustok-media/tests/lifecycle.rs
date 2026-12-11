@@ -406,7 +406,12 @@ async fn reconciliation_reclaims_confirmed_unpublished_writes_but_preserves_unkn
     let service = MediaService::new(database.clone(), storage.clone());
     let now = chrono::Utc::now() - chrono::Duration::minutes(30);
     let mut paths = Vec::new();
-    for (tenant, state) in [(tenant_id, "written"), (tenant_id, "writing"), (other_tenant, "written")] {
+    for (tenant, state, updated_at) in [
+        (tenant_id, "written", now),
+        (tenant_id, "writing", now),
+        (other_tenant, "written", now),
+        (tenant_id, "written", chrono::Utc::now()),
+    ] {
         let id = Uuid::new_v4();
         let key = ObjectKey::chronological("media", ObjectZone::Objects,
             ObjectScope::TenantModule { tenant_id: tenant, module: "general".into() },
@@ -417,14 +422,14 @@ async fn reconciliation_reclaims_confirmed_unpublished_writes_but_preserves_unkn
             object_key: Set(key.to_string()),
             state: Set(state.into()),
             created_at: Set(now.fixed_offset()),
-            updated_at: Set(now.fixed_offset()),
+            updated_at: Set(updated_at.fixed_offset()),
         }.insert(&database).await.unwrap();
         storage.objects.put(key.as_path(), Bytes::from_static(b"unpublished").into()).await.unwrap();
         paths.push((id, key.into_path()));
     }
 
     let published = service.upload(png_upload(tenant_id)).await.unwrap();
-    assert_eq!(object_write_intent::Entity::find().count(&database).await.unwrap(), 3);
+    assert_eq!(object_write_intent::Entity::find().count(&database).await.unwrap(), 4);
     let report = service.reconcile_storage(tenant_id, 100).await.unwrap();
     assert_eq!(report.deletions_completed, 1);
     assert!(matches!(storage.objects.head(&paths[0].1).await, Err(object_store::Error::NotFound { .. })));

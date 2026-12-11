@@ -4879,3 +4879,10 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
 - **Observed defect:** Media's delete-first bounded query could indefinitely starve ready checks; failed staging cleanup remained at the head of the expiry queue. Concurrent stale results could overwrite newer reconciliation diagnostics or count a deletion twice, and a DELETE acknowledgement was recorded without checking absence.
 - **Remediation:** Rotate eligible rows by persisted observation time and stable identity; condition result mutations on the observed row identity, lifecycle and progress. Preserve the asset transaction for unavailable-source propagation. Require HEAD NotFound after DELETE before recording absence; a point-in-time observation is not a provider-side durability or late-writer fence. Source regression authored, unrun.
 - **Detect:** `rg -n 'reconciliation_snapshot|delete_and_confirm_absence|reconciliation_rows|reconcile_upload_sessions' crates/modules/rustok-media/src/service.rs`.
+
+### P-STORAGE-WRITE-INTENT-PUBLICATION — persist external object identity before PUT
+
+- **Category:** external side effects, cancellation, and atomic publication.
+- **Observed defect:** Media originals and renditions wrote bytes before the SQL transaction that first recorded their identity. Process death or an unavailable database could leave an unindexed object. Compensation based on an absent blob read could not fence an uncertain commit.
+- **Remediation:** Persist the owner-local identity before conditional create, acknowledge completed writes separately, consume the written intent atomically with publication, and claim the same intent before compensation. Only reclaim confirmed writes; preserve ambiguous PUT evidence and require a canonical exact key, no published blob, and HEAD absence before removing the intent. This is not a global ledger or a provider quiescence certificate. Regression sources unrun.
+- **Detect:** `rg -n 'write_unpublished_object|consume_object_write_intent|reconcile_object_write_intents' crates/modules/rustok-media/src/service.rs`.

@@ -185,6 +185,30 @@ const OBJECT_WRITE_WRITTEN: &str = "written";
 const OBJECT_WRITE_CLEANUP_PENDING: &str = "cleanup_pending";
 const OBJECT_WRITE_PUBLICATION_GRACE_MINUTES: i64 = 15;
 
+// Reconstruct rather than trusting a string prefix. A malformed owner key
+// must never become deletion authority, even if its terminal UUID matches.
+fn canonical_write_intent_path(tenant_id: Uuid, id: Uuid, raw: &str) -> Option<Path> {
+    let segments: Vec<_> = raw.split('/').collect();
+    let ["media", "objects", "tenants", _tenant, "modules", module, year, month, day, _shard, file] =
+        segments.as_slice()
+    else {
+        return None;
+    };
+    let (_, extension) = file.split_once('.')?;
+    let date = chrono::NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)?
+        .and_hms_opt(0, 0, 0)?
+        .and_utc();
+    let canonical = ObjectKey::chronological(
+        "media",
+        ObjectZone::Objects,
+        ObjectScope::TenantModule { tenant_id, module: (*module).to_string() },
+        date,
+        id,
+        extension,
+    ).ok()?.into_path();
+    (canonical.as_ref() == raw).then_some(canonical)
+}
+
 fn record_reconciliation_metrics(report: &MediaReconciliationReport) {
     for (outcome, count) in [
         ("healthy", report.healthy),
@@ -2530,7 +2554,7 @@ impl MediaService {
             let claimed = WriteIntentEntity::update_many()
                 .col_expr(WriteIntentCol::State, sea_orm::sea_query::Expr::value(OBJECT_WRITE_CLEANUP_PENDING))
                 .col_expr(WriteIntentCol::UpdatedAt, sea_orm::sea_query::Expr::value(Utc::now().fixed_offset().max(
-                    intent.updated_at + chrono::Duration::microseconds(1)
+                    intent.updated_at.checked_add_signed(chrono::Duration::microseconds(1)).unwrap_or(intent.updated_at)
                 )))
                 .filter(WriteIntentCol::Id.eq(intent.id))
                 .filter(WriteIntentCol::TenantId.eq(intent.tenant_id))
@@ -2544,23 +2568,17 @@ impl MediaService {
 
             // Defense in depth for old/corrupt metadata: the intent must
             // still describe an owner-generated key and no blob may own it.
-            let path = Path::from(intent.object_key.as_str());
-            let prefix = format!("media/objects/tenants/{}/modules/", intent.tenant_id);
-            let owned_key = intent.object_key.starts_with(&prefix)
-                && intent.object_key.rsplit('/').next().is_some_and(|name| {
-                    name.split_once('.').is_some_and(|(id, _)| id == intent.id.to_string())
-                })
-                && path.as_ref() == intent.object_key;
+            let path = canonical_write_intent_path(intent.tenant_id, intent.id, &intent.object_key);
             let published = BlobEntity::find()
                 .filter(Condition::any().add(BlobCol::Id.eq(intent.id)).add(BlobCol::ObjectKey.eq(&intent.object_key)))
                 .one(&self.db)
                 .await?
                 .is_some();
-            if !owned_key || published {
+            let Some(path) = path.filter(|_| !published) else {
                 tracing::error!(intent_id = %intent.id, "Media write intent conflicts with owner metadata; preserving object");
                 report.retry_later += 1;
                 continue;
-            }
+            };
             match self.delete_and_confirm_absence(&path).await {
                 Ok(()) => {
                     let removed = WriteIntentEntity::delete_many()
@@ -3100,6 +3118,24 @@ mod tests {
             "evil.png"
         );
         assert_eq!(normalize_original_name("...", "jpg"), "upload.jpg");
+    }
+
+    #[test]
+    fn write_intent_cleanup_requires_exact_canonical_key() {
+        use rustok_storage::{ObjectKey, ObjectScope, ObjectZone};
+        let tenant = Uuid::new_v4();
+        let id = Uuid::new_v4();
+        let key = ObjectKey::chronological(
+            "media", ObjectZone::Objects,
+            ObjectScope::TenantModule { tenant_id: tenant, module: "general".to_string() },
+            Utc::now(), id, "png",
+        ).unwrap();
+        let raw = key.to_string();
+        assert_eq!(super::canonical_write_intent_path(tenant, id, &raw), Some(key.into_path()));
+        assert!(super::canonical_write_intent_path(Uuid::new_v4(), id, &raw).is_none());
+        assert!(super::canonical_write_intent_path(tenant, Uuid::new_v4(), &raw).is_none());
+        assert!(super::canonical_write_intent_path(tenant, id, &raw.replace("/general/", "/general/extra/")).is_none());
+        assert!(super::canonical_write_intent_path(tenant, id, &raw.replace("/objects/", "/staging/")).is_none());
     }
 
     #[test]
