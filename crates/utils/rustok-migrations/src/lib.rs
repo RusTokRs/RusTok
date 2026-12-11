@@ -904,6 +904,9 @@ mod composition {
         all.push(Box::new(
             rustok_iggy::migrations::JournalCompletionCompactionMigration,
         ));
+        all.push(Box::new(
+            rustok_iggy::migrations::JournalCheckpointFinalityMigration,
+        ));
         if schema == InstallationSchema::Iggy {
             all.retain(|step| !IGGY_EXCLUDED_OUTBOX_STEPS.contains(&step.name()));
             all.push(Box::new(BindIggyInstallation));

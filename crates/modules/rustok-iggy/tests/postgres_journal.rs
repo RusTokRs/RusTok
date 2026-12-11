@@ -14,6 +14,7 @@ use rustok_iggy::{
         JournalDrainMigration, JournalPublicationGenerationMigration,
         JournalRebindObservationMigration, JournalRetirementMigration,
         JournalSuccessorReleaseMigration, JournalCompletionCompactionMigration,
+        JournalCheckpointFinalityMigration,
     },
     postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
 };
@@ -55,6 +56,30 @@ async fn journal_writer_rejects_sqlite() -> TestResult<()> {
 
 #[tokio::test]
 #[ignore = "requires PostgreSQL schema creation privileges"]
+async fn journal_rejects_historical_outbox_publication_identity() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let tx = db.begin().await?;
+    let schema = format!("journal_old_outbox_{}", Uuid::new_v4().simple());
+    tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    // The permanent Outbox UUID survives source retention. No Outbox relay,
+    // source table, replication slot or broker is required for this refusal.
+    tx.execute_unprepared("CREATE TABLE outbox_event_identities (event_id uuid PRIMARY KEY)").await?;
+    let envelope = product_updated(Uuid::new_v4());
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO outbox_event_identities VALUES ($1)",
+        [envelope.id.into()],
+    )).await?;
+    let error = PostgresEventJournal::new("fixture")?
+        .append_root(&tx, envelope).await.expect_err("historical identity must not be republished");
+    assert!(matches!(error, rustok_core::Error::Validation(message)
+        if message.contains("conflicts with an existing identity")));
+    tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL schema creation privileges"]
 async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> TestResult<()> {
     let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
     let tx = db.begin().await?;
@@ -73,6 +98,7 @@ async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> Test
     )).await?;
     JournalPublicationGenerationMigration.up(&manager).await?;
     JournalClosedRebindMigration.up(&manager).await?;
+    JournalCheckpointFinalityMigration.up(&manager).await?;
 
     let old_route = "a".repeat(64);
     let target_route = "b".repeat(64);
@@ -103,6 +129,15 @@ async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> Test
          VALUES ('fixture', 'system', 1, 1, '{old_route}', '0/10', '0/30');
          UPDATE iggy_journal_admission SET drain_lsn = '0/20' WHERE singleton"
     )).await?;
+    for mutation in [
+        "UPDATE iggy_journal_checkpoint SET admitted_lsn = '0/25' WHERE singleton",
+        "UPDATE iggy_journal_checkpoint SET initial_lsn = '0/15' WHERE singleton",
+        "UPDATE iggy_journal_checkpoint SET slot_name = 'replacement' WHERE singleton",
+    ] {
+        let probe = tx.begin().await?;
+        assert!(probe.execute_unprepared(mutation).await.is_err());
+        probe.rollback().await?;
+    }
     let change = format!(
         "UPDATE iggy_journal_checkpoint SET generation = 2, broker_route = '{target_route}' WHERE singleton"
     );
@@ -242,6 +277,9 @@ async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> Test
         [target_route.clone().into(), release_operator.into(), serde_json::json!(boundaries(&target_route, Some(7))).into()],
     )).await?;
     for mutation in [
+        "UPDATE iggy_journal_checkpoint SET admitted_lsn = '0/50' WHERE singleton".to_owned(),
+        "UPDATE iggy_journal_admission SET drain_lsn = NULL WHERE singleton".to_owned(),
+        "DELETE FROM iggy_journal_retirement".to_owned(),
         format!("DELETE FROM iggy_module_completions WHERE event_id = '{event}'"),
         transfer.replace("completion_offset = 7", "completion_offset = 8"),
         format!("INSERT INTO iggy_module_completions VALUES ('{target_route}', 'rustok-events-journal',
@@ -285,6 +323,9 @@ async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> Test
     probe.rollback().await?;
     let probe = tx.begin().await?;
     assert!(JournalCompletionCompactionMigration.down(&SchemaManager::new(&probe)).await.is_err());
+    probe.rollback().await?;
+    let probe = tx.begin().await?;
+    assert!(JournalCheckpointFinalityMigration.down(&SchemaManager::new(&probe)).await.is_err());
     probe.rollback().await?;
     assert!(PostgresJournalTransport::consumer_generation(&tx, &target_route).await.is_err());
     tx.rollback().await?;

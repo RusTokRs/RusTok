@@ -84,6 +84,9 @@ impl PostgresEventJournal {
             .map_err(|error| Error::Validation(error.to_string()))?;
         let content = serde_json::to_vec(envelope)?;
         let id = envelope.id();
+        if Self::historical_outbox_identity_on(txn, id).await? {
+            return Ok(AppendStatus::Conflict);
+        }
         let hash = publication_hash(envelope)?;
         let topic = crate::producer::event_topic(envelope.event_type());
         let emitted = txn
@@ -158,6 +161,33 @@ impl PostgresEventJournal {
         } else {
             Ok(AppendStatus::Conflict)
         }
+    }
+
+    /// A prior Outbox UUID is permanent even if its source row was pruned.
+    /// Fresh standalone Iggy installations have no Outbox identity relation.
+    async fn historical_outbox_identity_on(txn: &DatabaseTransaction, id: Uuid) -> Result<bool> {
+        let present = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_catalog.to_regclass('outbox_event_identities') IS NOT NULL AS identities,
+                    pg_catalog.to_regclass('sys_events') IS NOT NULL AS queue",
+        )).await?.ok_or_else(|| Error::External("Outbox history visibility unavailable".into()))?;
+        if !present.try_get::<bool>("", "identities")? {
+            if present.try_get::<bool>("", "queue")? {
+                return Err(Error::Validation("Historical Outbox identity authority is missing".into()));
+            }
+            return Ok(false);
+        }
+        txn.execute_unprepared("LOCK TABLE outbox_event_identities IN ACCESS SHARE MODE NOWAIT").await?;
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT NOT pg_catalog.row_security_active('outbox_event_identities'::regclass) AS visible,
+                    EXISTS (SELECT 1 FROM outbox_event_identities WHERE event_id = $1) AS reserved",
+            [id.into()],
+        )).await?.ok_or_else(|| Error::External("Outbox identity visibility unavailable".into()))?;
+        if !row.try_get::<bool>("", "visible")? {
+            return Err(Error::Validation("Iggy publication requires complete historical Outbox identity visibility".into()));
+        }
+        Ok(row.try_get("", "reserved")?)
     }
 
     async fn open_publisher(
@@ -301,6 +331,13 @@ impl PostgresEventJournal {
             return Ok(None);
         }
 
+        let visibility = db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT NOT pg_catalog.row_security_active('iggy_journal_checkpoint'::regclass) AS complete",
+        )).await?.ok_or_else(|| Error::External("Iggy checkpoint visibility unavailable".into()))?;
+        if !visibility.try_get::<bool>("", "complete")? {
+            return Err(Error::Validation("Iggy checkpoint requires complete visibility".into()));
+        }
         let Some(checkpoint) = db
             .query_one_raw(Statement::from_string(
                 DbBackend::Postgres,
@@ -343,13 +380,15 @@ impl PostgresEventJournal {
         {
             return Ok(false);
         }
-        Ok(db
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                "SELECT 1 FROM iggy_journal_retirement WHERE singleton",
-            ))
-            .await?
-            .is_some())
+        let row = db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT NOT pg_catalog.row_security_active('iggy_journal_retirement'::regclass) AS complete,
+                    EXISTS (SELECT 1 FROM iggy_journal_retirement WHERE singleton) AS retired",
+        )).await?.ok_or_else(|| Error::External("Iggy retirement visibility unavailable".into()))?;
+        if !row.try_get::<bool>("", "complete")? {
+            return Err(Error::Validation("Iggy retirement requires complete visibility".into()));
+        }
+        Ok(row.try_get("", "retired")?)
     }
 
     /// Checks the writer-side slot and retained position before selecting the profile.
@@ -1661,7 +1700,7 @@ impl PostgresJournalTransport {
         actor: Uuid,
     ) -> Result<()> {
         txn.execute_unprepared(
-            "LOCK TABLE iggy_journal_admission IN ROW EXCLUSIVE MODE NOWAIT",
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN EXCLUSIVE MODE NOWAIT",
         ).await?;
         let fence = txn
             .query_one_raw(Statement::from_sql_and_values(
@@ -2589,6 +2628,8 @@ impl PostgresJournalPublisher {
                AND s.wal_status IN ('reserved', 'extended')
                AND s.confirmed_flush_lsn BETWEEN c.initial_lsn AND c.admitted_lsn
                AND s.confirmed_flush_lsn >= $8::text::pg_lsn
+               AND NOT EXISTS (SELECT 1 FROM iggy_journal_retirement)
+               AND NOT pg_catalog.row_security_active('iggy_journal_retirement'::regclass)
                AND p.publication_hash = $6
                AND ((p.journal_generation = $3 AND p.journal_route = $4 AND p.journal_topic = $7)
                  OR ($3 = 1 AND p.journal_generation IS NULL AND p.journal_route IS NULL AND p.journal_topic IS NULL))
@@ -2619,6 +2660,8 @@ impl PostgresJournalPublisher {
                    ON checkpoint.slot_name = slot.slot_name AND checkpoint.database_oid = slot.datoid
                  WHERE slot.slot_name::text = $1 AND slot.active_pid = $2
                    AND checkpoint.broker_route = $4 AND checkpoint.generation = $5
+                   AND NOT EXISTS (SELECT 1 FROM iggy_journal_retirement)
+                   AND NOT pg_catalog.row_security_active('iggy_journal_retirement'::regclass)
                    AND slot.confirmed_flush_lsn >= $6::text::pg_lsn
                    AND slot.wal_status IN ('reserved', 'extended')
                    AND slot.confirmed_flush_lsn BETWEEN checkpoint.initial_lsn AND checkpoint.admitted_lsn
@@ -2655,6 +2698,8 @@ impl PostgresJournalPublisher {
                    AND slot.wal_status IN ('reserved', 'extended')
                    AND slot.confirmed_flush_lsn BETWEEN checkpoint.initial_lsn AND checkpoint.admitted_lsn
                    AND checkpoint.broker_route = $4 AND checkpoint.generation = $5
+                   AND NOT EXISTS (SELECT 1 FROM iggy_journal_retirement)
+                   AND NOT pg_catalog.row_security_active('iggy_journal_retirement'::regclass)
                    AND slot.confirmed_flush_lsn >= $6::text::pg_lsn
                    AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
                 [

@@ -190,6 +190,15 @@ The immutable transition, release, retirement and publication identity remain;
 a read-only projection preserves the full evidence shape. This is not
 owner-operation or neutral poison receipt expiry, and active generations
 cannot compact. The database must enforce exact transfer and atomic deletion.
+Permanent event identities are not scoped to a delivery profile. Canonical
+publication must reject a UUID reserved by the other backend's historical
+identity ledger, when that ledger exists. This is a narrow read-only storage
+witness, not a dependency on the other backend's runtime or source rows.
+Outbox rechecks absence or exact retirement of any journal in the owner
+transaction, and retirement freezes the entire checkpoint. A cross-profile
+collision cannot be treated as an exact write-once replay without equivalent
+semantic evidence. External provisioning/transition quiescence is still
+required; application writes must use the canonical publication boundary.
 
 Independent processes sharing the writer database obtain the publisher from
 Events and follow the admitted journal. Pause these writers before initializing

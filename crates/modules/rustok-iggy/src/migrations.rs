@@ -922,3 +922,70 @@ impl MigrationTrait for JournalCompletionCompactionMigration {
         Ok(())
     }
 }
+
+/// Freeze the checkpoint after retirement and preserve its original identity
+/// even on generation 1. Generation transitions remain governed by the
+/// existing transition/release trigger.
+pub struct JournalCheckpointFinalityMigration;
+
+impl MigrationName for JournalCheckpointFinalityMigration {
+    fn name(&self) -> &str {
+        "m20261211_000305_fence_retired_iggy_checkpoint"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for JournalCheckpointFinalityMigration {
+    fn use_transaction(&self) -> Option<bool> { Some(true) }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN ACCESS EXCLUSIVE MODE NOWAIT;
+            CREATE FUNCTION iggy_guard_checkpoint_finality() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog SET row_security = off AS $$
+            DECLARE retired boolean;
+            BEGIN
+                EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.iggy_journal_retirement)', TG_TABLE_SCHEMA)
+                    INTO retired;
+                IF retired IS DISTINCT FROM false THEN
+                    RAISE EXCEPTION 'Iggy retired checkpoint is immutable';
+                END IF;
+                IF TG_OP = 'UPDATE' THEN
+                    IF NEW.slot_name IS DISTINCT FROM OLD.slot_name
+                       OR NEW.system_id IS DISTINCT FROM OLD.system_id
+                       OR NEW.database_oid IS DISTINCT FROM OLD.database_oid
+                       OR NEW.publication_oid IS DISTINCT FROM OLD.publication_oid
+                       OR NEW.initial_lsn IS DISTINCT FROM OLD.initial_lsn
+                       OR NEW.admitted_lsn < OLD.admitted_lsn THEN
+                        RAISE EXCEPTION 'Iggy checkpoint identity and admitted WAL floor are immutable';
+                    END IF;
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE TRIGGER iggy_checkpoint_finality_guard BEFORE INSERT OR UPDATE ON iggy_journal_checkpoint
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_checkpoint_finality();
+            REVOKE ALL ON FUNCTION iggy_guard_checkpoint_finality() FROM PUBLIC;",
+        ).await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN ACCESS EXCLUSIVE MODE NOWAIT;
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM iggy_journal_checkpoint)
+                   OR EXISTS (SELECT 1 FROM iggy_journal_retirement) THEN
+                    RAISE EXCEPTION 'Retain Iggy checkpoint finality for initialized journals';
+                END IF;
+            END;
+            $$;
+            DROP TRIGGER iggy_checkpoint_finality_guard ON iggy_journal_checkpoint;
+            DROP FUNCTION iggy_guard_checkpoint_finality();",
+        ).await?;
+        Ok(())
+    }
+}

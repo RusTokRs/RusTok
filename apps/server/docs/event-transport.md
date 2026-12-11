@@ -807,3 +807,40 @@ the replay floor, checkpoint, transition and retirement. Their lifetimes are
 not implied by host retirement. Physical disk reclamation follows ordinary
 PostgreSQL vacuum policy. PostgreSQL regressions and live end-to-end execution
 remain unverified.
+
+### Final cutover verification: publisher exclusion and checkpoint finality
+
+The canonical Outbox storage writer rechecks journal admission in every
+publication transaction, including cached transports and write-once calls.
+An initialized journal (even before broker binding) fences Outbox until its
+matching permanent retirement. Incomplete history or active row-security
+filtering fails closed. After retirement, Outbox publication checks the
+permanent journal UUID ledger; old Iggy IDs cannot become new Outbox work.
+Iggy likewise checks the optional permanent historical Outbox UUID ledger.
+A cross-profile UUID collision is a conflict, not proof of a successful replay.
+Neither backend requires the other backend to be installed on a fresh schema.
+The retired-journal Outbox path requires READ COMMITTED and permission to
+read and acquire the admission/checkpoint/retirement relation fences. The
+checkpoint-finality migration also forbids identity changes and WAL regression,
+and freezes the entire checkpoint after retirement.
+
+These are additional SQL/runtime safeguards, not distributed admission for
+external broker operators. Initial schema/slot provisioning and every route
+transition still require stopped external participants. Existing raw SQL
+writers are outside the supported publication API and must not bypass it.
+No migration, compile or runtime test result is asserted for this change.
+For release acceptance, execute the focused PostgreSQL regression sources
+against an isolated database with schema creation privileges (set
+`RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL`):
+
+```sh
+cargo test -p rustok-outbox-storage --lib outbox_writer_respects_journal_retirement_and_permanent_identity -- --ignored
+cargo test -p rustok-iggy --test postgres_journal journal_rejects_historical_outbox_publication_identity -- --ignored
+cargo test -p rustok-iggy --test postgres_journal closed_journal_rebind_retains_checkpoint_and_admission_fences -- --ignored
+cargo test -p rustok-events-module --features profile-control --lib retirement_and_profile_write_rollback_together -- --ignored
+```
+
+Then run the live multi-owner transition, restart all writer profiles, verify
+rejection of old IDs and successful delivery of new IDs, repeat compaction
+after interruption, and verify that the retired publisher and consumers
+cannot start again. The storage fixtures do not replace live broker evidence.

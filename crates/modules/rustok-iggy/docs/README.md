@@ -416,3 +416,13 @@ transferred records. No publication identity, owner/neutral receipt or replay
 floor is removed. See the
 [server operator procedure](../../../../apps/server/docs/event-transport.md#safe-host-completion-compaction).
 Storage regression and live runtime verification remain pending.
+
+### Finality and cross-profile identities
+
+The checkpoint-finality migration freezes the retired checkpoint and prevents
+regression of its admitted WAL floor or replacement of its physical identity.
+Canonical journal publication rejects UUIDs reserved by historical Outbox
+identity storage when present; new standalone installations need no Outbox
+schema. Conversely, Outbox consults permanent Iggy UUIDs before publishing
+new work after retirement. These checks do not authorize live profile changes
+or replace external quiescence. Runtime verification remains pending.

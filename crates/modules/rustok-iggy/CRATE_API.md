@@ -232,3 +232,9 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
   full completion shape. Events must hold its profile fence and require persisted
   Outbox; publication UUIDs, hashes, replay floor and all other owner/neutral
   receipts remain permanent. Runtime verification is pending.
+
+- Journal publication rejects UUIDs reserved by optional historical Outbox identity
+  storage, including after source-row pruning; it does not require an Outbox runtime.
+  Checkpoint finality freezes the retired checkpoint and rejects identity or WAL
+  regression. Startup and per-publication scope checks fail closed on filtered
+  retirement evidence. PostgreSQL/runtime verification is pending.
