@@ -266,15 +266,21 @@ still prevent equivalence; this is not serving admission.
 
 ## Separate Product attribute filter resolution
 
-The isolated Distribution comparison can use the typed Product gRPC resolver for
-an attribute-only request. The Product owner resolves terms and option identities
-using the current tenant, requested/default locale and one read-only owner
-snapshot. Product returns a bounded typed expression, not a SQL fragment or
-an Index query. The comparison rejects an unsupported or failed remote call;
-it does not read Product storage from the Index process. This does not qualify
-remote category or combined filters: standalone Taxonomy exposes term names,
-not the category ancestry needed by Product. Mounted behavior and serving
-admission are unchanged.
+The isolated Distribution comparison resolves category subtrees and attribute
+terms through the selected typed Product owner, including over gRPC. Standalone
+Product uses Taxonomy for category ancestry. Missing filters do not require an
+owner capability; missing or failed capabilities for supplied filters stop the
+comparison. Product returns bounded identities or typed expressions, not SQL.
+The combined-filter PostgreSQL fixture checks subtree moves, missing categories,
+attribute intersection, lock timeouts and recovery.
+
+Category resolution, attribute resolution and the subsequent Index query
+share one absolute comparison deadline. Each Product call receives only the
+remaining budget, and Distribution rejects an expired call or a response at or
+after the deadline. A predicate timeout stops the comparison before later phases
+and leaves the authoritative Product result intact. This caller guard does not
+replace the owner's SQL cancellation or establish a shared snapshot or serving
+admission. The new caller-budget regressions have not been run.
 
 ## Facet evidence and ownership
 

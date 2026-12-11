@@ -1,6 +1,10 @@
-use std::time::{Duration, Instant};
+use std::{
+    future::Future,
+    time::{Duration, Instant},
+};
 
 use thiserror::Error;
+use tokio::time::timeout_at;
 use uuid::Uuid;
 
 use rustok_api::{PortContext, PortError};
@@ -372,19 +376,6 @@ impl ProductStorefrontIndexShadowExecutor {
             Instant::now().checked_add(Duration::from_millis(budget.min(30_000)))
         });
         let predicate_deadline = deadline.into_iter().chain(context_deadline).min();
-        let owner_context = || {
-            let mut context = context.clone();
-            if let Some(deadline) = predicate_deadline {
-                context.deadline_ms = Some(
-                    deadline
-                        .saturating_duration_since(Instant::now())
-                        .as_millis()
-                        .try_into()
-                        .unwrap_or(u64::MAX),
-                );
-            }
-            context
-        };
         // Require only the capabilities needed for the selected filters. Neither
         // missing owners nor an RPC error may become an unrestricted Index query.
         let category_subtree = if let Some(root) = query.category_id {
@@ -392,14 +383,12 @@ impl ProductStorefrontIndexShadowExecutor {
                 .product
                 .storefront_category_read_port()
                 .ok_or(ProductStorefrontIndexShadowProjectionError::CategoryReadPortUnavailable)?;
-            let scoped = owner_context();
-            scoped
-                .require_read_semantics()
-                .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?;
             Some(
-                port.resolve_storefront_category_subtree(scoped, root)
-                    .await
-                    .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?,
+                resolve_owner_predicate(context.clone(), predicate_deadline, |scoped| async move {
+                    port.resolve_storefront_category_subtree(scoped, root).await
+                })
+                .await
+                .map_err(ProductStorefrontIndexShadowProjectionError::CategoryResolution)?,
             )
         } else {
             None
@@ -407,11 +396,10 @@ impl ProductStorefrontIndexShadowExecutor {
         let resolved = if query.attribute_filters.is_empty() {
             Vec::new()
         } else {
-            let mut scoped = owner_context();
-            scoped.channel = public_channel_slug.clone();
-            scoped
-                .require_read_semantics()
-                .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?;
+            let scoped = PortContext {
+                channel: public_channel_slug,
+                ..context.clone()
+            };
             let request = ProductStorefrontAttributeFilterResolutionRequest {
                 fallback_locale: fallback_locale.clone(),
                 filters: query.attribute_filters.clone(),
@@ -419,9 +407,12 @@ impl ProductStorefrontIndexShadowExecutor {
             let port = self.product.storefront_attribute_filter_read_port().ok_or(
                 ProductStorefrontIndexShadowProjectionError::AttributeFilterReadPortUnavailable,
             )?;
-            port.resolve_storefront_attribute_filters(scoped, request)
-                .await
-                .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?
+            resolve_owner_predicate(scoped, predicate_deadline, |scoped| async move {
+                port.resolve_storefront_attribute_filters(scoped, request)
+                    .await
+            })
+            .await
+            .map_err(ProductStorefrontIndexShadowProjectionError::AttributeFilterResolution)?
         };
         let index_query = build_product_storefront_index_shadow_query(
             tenant_id,
@@ -449,6 +440,37 @@ impl ProductStorefrontIndexShadowExecutor {
     }
 }
 
+// Forward only the remaining budget and enforce it locally even if the selected
+// provider does not honor the duration carried in its PortContext.
+async fn resolve_owner_predicate<T, Fut>(
+    context: PortContext,
+    deadline: Option<Instant>,
+    resolve: impl FnOnce(PortContext) -> Fut,
+) -> Result<T, PortError>
+where
+    Fut: Future<Output = Result<T, PortError>>,
+{
+    let now = Instant::now();
+    let deadline = deadline.unwrap_or(now);
+    let context = context.with_deadline(deadline.saturating_duration_since(now));
+    context.require_read_semantics()?;
+
+    let timed_out = || {
+        PortError::timeout(
+            "product.storefront_index_predicate_timeout",
+            "Product predicate resolution exceeded the Index comparison budget",
+        )
+    };
+    let result = timeout_at(deadline.into(), resolve(context))
+        .await
+        .map_err(|_| timed_out())?;
+    // A provider can become ready in the same poll as the timer.
+    if Instant::now() >= deadline {
+        return Err(timed_out());
+    }
+    result
+}
+
 pub(crate) fn compare_owner_and_index(
     authoritative: &StorefrontProductList,
     projected: &IndexQueryPage,
@@ -473,6 +495,43 @@ pub(crate) fn compare_owner_and_index(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn predicate_context() -> PortContext {
+        PortContext::new(
+            Uuid::new_v4().to_string(),
+            rustok_api::PortActor::service("storefront-shadow-test"),
+            "en",
+            "predicate-budget",
+        )
+        .with_deadline(Duration::from_secs(30))
+    }
+
+    #[tokio::test]
+    async fn expired_predicate_budget_never_dispatches() {
+        let result = resolve_owner_predicate(
+            predicate_context(),
+            Some(Instant::now()),
+            |_| -> std::future::Ready<Result<(), PortError>> {
+                panic!("an expired budget must not invoke the owner")
+            },
+        )
+        .await;
+        assert_eq!(result.unwrap_err().kind, rustok_api::PortErrorKind::Timeout);
+    }
+
+    #[tokio::test]
+    async fn predicate_budget_bounds_a_provider_that_never_completes() {
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let result = resolve_owner_predicate(predicate_context(), Some(deadline), |scoped| {
+            assert!(matches!(scoped.deadline_ms, Some(1..=100)));
+            std::future::pending::<Result<(), PortError>>()
+        })
+        .await;
+        assert_eq!(
+            result.unwrap_err().code,
+            "product.storefront_index_predicate_timeout"
+        );
+    }
 
     #[test]
     fn comparison_requires_identity_order_count_and_page_boundary() {
