@@ -92,28 +92,123 @@ def removal_snapshot(baseline, manifest, removed):
     return snapshot
 
 
+def parse_cargo_graph(output):
+    packages = {}
+    for line in output.splitlines():
+        package, separator, features = line.partition("\t")
+        match = re.match(r"^([\w-]+) v\d", package)
+        if not match:
+            continue
+        if not separator:
+            raise ValueError(f"missing Cargo feature column: {package}")
+        # Deduplicated entries carry Cargo's trailing (*) marker. A crate may
+        # appear under multiple resolver contexts; union them conservatively.
+        features = features.removesuffix("(*)").strip()
+        packages.setdefault(match[1], set()).update(filter(None, features.split(",")))
+    if not packages:
+        raise ValueError("Cargo returned an empty package graph")
+    return {package: frozenset(features) for package, features in packages.items()}
+
+
+def merge_graphs(left, right):
+    return {
+        package: left.get(package, frozenset()) | right.get(package, frozenset())
+        for package in left.keys() | right.keys()
+    }
+
+
 @lru_cache(maxsize=None)
 def cargo_graph(package, features, target=None):
     command = ["cargo", "tree", "--locked", "-p", package, "--no-default-features",
-               "--features", features, "--edges", "normal,build", "--prefix", "none"]
+               "--features", features, "--edges", "normal,build", "--prefix", "none",
+               "--format", "{p}\t{f}"]
     if target:
         command.extend(["--target", target])
-    return frozenset(re.findall(r"^([\w-]+) v\d", run(*command), re.MULTILINE))
+    return parse_cargo_graph(run(*command))
+
+
+class SelectionRejected(Exception):
+    """The reviewed removal snapshot does not have an exact native feature plan."""
+
+
+def server_features(selector, path):
+    result = subprocess.run(
+        [selector, "server", str(path), "apps/server/Cargo.toml"],
+        cwd=ROOT, text=True, capture_output=True, check=False,
+    )
+    if result.returncode:
+        # Report only the selector's explicit composition mismatch as a
+        # catalog result; Cargo failures and other exceptions stay actionable.
+        error = result.stderr.strip()
+        prefix = 'Error: "Native release features include modules absent from composition: '
+        if error.startswith(prefix) and error.endswith('"'):
+            raise SelectionRejected(error[len(prefix):-1])
+        if error:
+            print(error, file=sys.stderr)
+        result.check_returncode()
+    return result.stdout.strip()
 
 
 def selection_graph(selector, path):
-    server = run(selector, "server", str(path), "apps/server/Cargo.toml").strip()
+    server = server_features(selector, path)
     browser = run(selector, "admin", str(path)).strip()
     embedded = cargo_graph("rustok-server", f"{server},pages-inline-edit-assets")
     return {
         "server": embedded,
-        "admin": embedded | cargo_graph("rustok-admin", f"{browser},pages-inline-edit-launch",
-                                       "wasm32-unknown-unknown"),
+        "admin": merge_graphs(
+            embedded, cargo_graph("rustok-admin", f"{browser},pages-inline-edit-launch",
+                                  "wasm32-unknown-unknown")
+        ),
         "storefront": embedded,
     }
 
 
-def matrix():
+# The owner-local migration split intentionally keeps the historical Cargo
+# crate. Do not infer absence for any other active server feature, for a
+# featureless crate, or for an admin/storefront package.
+def package_selection(graphs, scope, package):
+    features = graphs[scope].get(package)
+    if features is None:
+        return "absent"
+    if scope == "server" and features == {"migrations"}:
+        return "schema-only"
+    return "linked"
+
+
+def compare_packages(full, after, expected):
+    expected = sorted(set(expected))
+    selected = [entry for entry in expected if package_selection(full, *entry) == "linked"]
+    retained = [entry for entry in selected if package_selection(after, *entry) == "linked"]
+    missing = [entry for entry in expected if entry not in selected]
+    schema_only = [entry for entry in expected if package_selection(after, *entry) == "schema-only"]
+
+    # Looking only at packages present in the baseline would miss a runtime
+    # package unexpectedly activated by the removal profile itself.
+    newly_linked = [entry for entry in missing if package_selection(after, *entry) == "linked"]
+    if newly_linked:
+        result = "unexpectedly-linked"
+    elif not selected:
+        result = "not-linked-in-baseline"
+    elif not retained and not missing:
+        result = "fully-sliced"
+    elif len(retained) == len(selected):
+        result = "unchanged"
+    else:
+        result = "partially-sliced"
+
+    def names(entries):
+        return ",".join(f"{scope}:{package}" for scope, package in entries)
+
+    return {
+        "result": result,
+        "retained_packages": names(retained),
+        "missing_in_baseline": names(missing),
+        "schema_only_packages": names(schema_only),
+        "unexpectedly_linked_packages": names(newly_linked),
+    }
+
+
+def matrix(selected_modules=()):
     baseline = MANIFEST.read_text()
     manifest = tomllib.loads(baseline)
     dependencies, packages = catalog_contract(manifest)
@@ -121,7 +216,7 @@ def matrix():
     selector = selector_binary()
     full = selection_graph(selector, MANIFEST)
     with tempfile.TemporaryDirectory(prefix="rustok-removal-matrix-") as directory:
-        for slug in sorted(manifest["modules"]):
+        for slug in sorted(set(selected_modules) or manifest["modules"].keys()):
             removed = removal_closure(slug, dependencies)
             row = {
                 "module": slug,
@@ -130,35 +225,30 @@ def matrix():
                 "retained_packages": "",
                 "missing_in_baseline": "",
                 "protected_members": ",".join(sorted(removed & required)),
+                "schema_only_packages": "",
+                "unexpectedly_linked_packages": "",
+                "selection_blocker": "",
             }
-            if removed & required:
-                yield row
-                continue
-            path = Path(directory) / "modules.toml"
-            path.write_text(removal_snapshot(baseline, manifest, removed))
-            after = selection_graph(selector, path)
-            expected = packages[slug]
-            selected = [(scope, package) for scope, package in expected if package in full[scope]]
-            retained = [(scope, package) for scope, package in selected if package in after[scope]]
-            missing = [(scope, package) for scope, package in expected if package not in full[scope]]
-            if not selected:
-                row["result"] = "not-linked-in-baseline"
-            elif not retained and not missing:
-                row["result"] = "fully-sliced"
-            elif len(retained) == len(selected):
-                row["result"] = "unchanged"
-            else:
-                row["result"] = "partially-sliced"
-            row["retained_packages"] = ",".join(f"{scope}:{package}" for scope, package in retained)
-            row["missing_in_baseline"] = ",".join(f"{scope}:{package}" for scope, package in missing)
+            if not removed & required:
+                path = Path(directory) / "modules.toml"
+                path.write_text(removal_snapshot(baseline, manifest, removed))
+                try:
+                    after = selection_graph(selector, path)
+                except SelectionRejected as error:
+                    row.update(result="selection-rejected", selection_blocker=str(error))
+                else:
+                    expected = [entry for member in removed for entry in packages[member]]
+                    row.update(compare_packages(full, after, expected))
             yield row
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--strict", action="store_true", help="fail if any removable module is not fully sliced")
+    parser.add_argument("--strict", action="store_true", help="fail if any removable module has retained runtime or UI packages or lacks evidence")
+    parser.add_argument("--module", action="append", choices=sorted(tomllib.loads(MANIFEST.read_text())["modules"]),
+                        help="check one module and its dependent fixture closure; repeat to select more")
     args = parser.parse_args()
-    rows = list(matrix())
+    rows = list(matrix(args.module or ()))
     table = csv.DictWriter(sys.stdout, fieldnames=list(rows[0]), delimiter="\t")
     table.writeheader()
     table.writerows(rows)

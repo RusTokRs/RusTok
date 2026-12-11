@@ -262,10 +262,14 @@ For catalog-wide diagnosis, run
 `python scripts/verify/verify-native-module-removal-matrix.py` with the
 repository-pinned Cargo. It compares normal and build-time Cargo edges in the
 native server and Leptos release profiles against temporary removal snapshots.
-The TSV distinguishes protected modules, fully or partially sliced packages,
-unchanged selections, and packages missing from the baseline. Removal fixtures
-include downstream modules when necessary; no uninstall cascade is executed.
-Use `--strict` to require full package slicing for every removable module.
+The TSV distinguishes protected modules, rejected release selections,
+fully or partially sliced runtime/UI packages, and missing baseline evidence.
+Historical owner crates with only the `migrations` feature are listed
+separately; additional features and shared UI packages are not ignored.
+Every row also checks the dependent modules and connectors omitted from its
+fixture. This does not execute or authorize a cascading uninstall.
+Repeat `--module` for a focused check (for example, `--module media --module profiles`).
+Use `--strict` to require full runtime/UI package slicing for the selected cases.
 This is package-graph evidence, not a lifecycle, browser, or rollout test.
 
 ## Minimum Verification Path for Platform Modules

@@ -328,8 +328,13 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   admin capability contract; the embedded host supplies the
   owner when selected. Native Media admin requests require effective tenant
   availability; the picker cannot access an unselected or disabled owner.
-  This is build selection, not live membership admission. Media and Profiles
-  remain outside live native membership candidate admission.
+  The removal matrix distinguishes retained migration-only owner crates from
+  runtime and UI packages, and checks the whole dependent fixture. The shared
+  Media picker remains a UI package dependency of Pages and Brand, not a
+  Media runtime or a mounted library route. Removing Profiles alone still
+  leaves its runtime reachable through Forum's profile presentation and
+  mention resolution. This is build selection, not live membership admission. Media and Profiles still require lifecycle, staged
+  rollout and rollback evidence before live membership can be admitted.
 - AI ↔ Order uses the same automatic membership rule. It replaces the host's
   direct AI-to-checkout wiring with a factory for a read-only status reader.
   Shipped profiles default to enabling the connector with Order; the reader still
