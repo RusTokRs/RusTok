@@ -42,7 +42,7 @@ domain contract and must not dissolve into middleware or host-specific logic.
   the owner filters active tenants in the database, selects only IDs, and returns
   at most 100 strictly ascending UUIDs after an exclusive cursor. It is a live
   projection, not a snapshot or authorization decision. Activation behind the
-  cursor is observed on the next sweep; administrative offset pagination is unchanged.
+  cursor is observed on the next sweep; administrative offset pagination uses a stable timestamp/UUID ordering and returns an empty page for out-of-range offsets.
 - tenant context is resolved by `uuid`, `slug` or `host` before entering business logic; the module-owned `TenantReadPort` covers read projection lookup by id/slug/domain for host resolver/provisioning consumers; `apps/server` resolver uses this port on the cache-miss path instead of raw entity lookup, and installer provisioning/verification uses slug projection before create-candidate decisions and verify step;
 - Events owns delivery selection. The host supplies its transactional publisher to Tenant for lifecycle and locale-policy writes. The installer resolves the database publisher through Events before seeding the tenant;
 - `TenantService::new` supports readers. `TenantService::with_event_bus` admits event-producing writes. A missing or failing publisher rolls back the mutation and any locale receipt;
@@ -52,9 +52,16 @@ domain contract and must not dissolve into middleware or host-specific logic.
 - Redis/in-memory cache semantics and cross-instance invalidation belong to the host cache layer, but must remain synchronized with the module contract;
 - host provisioning/deprovisioning flows must call tenant cache invalidation hooks (`invalidate_tenant_cache_by_uuid/slug/host`) after create/update/deactivate/domain-change; without this, stale positive cache may live up to `TENANT_CACHE_TTL=300s`, and negative cache miss up to `TENANT_NEGATIVE_CACHE_TTL=60s`;
 - runtime enable/disable of modules must go through `ModuleLifecycleService` / `ModuleControlPlane`, which perform policy/dependency checks, lifecycle hooks and journaling; `TenantService` has no public low-level module-state writer;
-- locale-policy writes use revision CAS plus durable idempotency receipts; the public owner port performs one bounded retry after a revision conflict so a concurrent identical request can replay the committed receipt instead of surfacing a stale-revision error;
+- locale-policy writes lock the tenant before looking up the durable receipt or
+  comparing revisions. PostgreSQL/MySQL lock the parent row; SQLite reserves
+  its writer slot before any reads. Identical concurrent commands replay the
+  winner in one transaction; new stale commands still conflict;
+- locale-policy reads obtain the tenant default and locale rows in one
+  statement, reject mixed or negative persisted revisions, and return entries
+  with the default first, then in canonical tag order, matching new command
+  responses without changing existing receipt payloads or request hashes;
 - the retained PostgreSQL locale race uses two independent owner connections and an explicit tenant-row lock barrier, then proves one revision, one receipt and one locale event set survive the identical-key race while different payload reuse remains a typed conflict;
-- the retained PostgreSQL ensure race uses an advisory-lock insert trigger so both owner connections pass the absence read before one unique winner commits; both calls return the same tenant while only one locale seed and one `tenant.created` event persist;
+- the retained PostgreSQL ensure race uses an advisory-lock insert trigger so both owner connections pass the absence read before one unique winner commits; both calls return the same tenant while only one EN/RU locale seed set and one `tenant.created` event persist;
 - resolver invariants in the host middleware integration path are captured by tests in `apps/server/tests/tenant_resolver_invariants_test.rs` (header/host/subdomain + disabled/not-found semantics);
 - observability for tenant runtime is published by the host layer via `/metrics`, including cache hit/miss, coalesced requests and active/inactive tenant signals;
 - any tenant-scoped runtime guarantees require synchronization of module docs and server docs.

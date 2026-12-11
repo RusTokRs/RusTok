@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
     DbBackend, DbErr, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait,
+    Statement, TransactionTrait,
 };
 use sha2::{Digest, Sha256};
 use tracing::instrument;
@@ -81,22 +81,10 @@ impl TenantService {
 
         tracing::debug!(slug = %slug, name = %name, ?domain, "creating tenant");
 
+        // Let the unique keys arbitrate creation. Starting with the INSERT
+        // avoids upgrading a stale SQLite read snapshot and keeps slug/domain
+        // conflict classification on the same committed-state path.
         let txn = self.db.begin().await?;
-        if let Some(_existing) = tenant::Entity::find()
-            .filter(tenant::Column::Slug.eq(&slug))
-            .one(&txn)
-            .await?
-        {
-            return Err(TenantError::SlugAlreadyExists(slug));
-        }
-        // `tenants.domain` carries a unique key, and host-based resolution depends
-        // on it being unambiguous. Probing here keeps a collision a named conflict
-        // rather than a raw constraint violation, and keeps the error independent
-        // of whichever backend produced it.
-        if let Some(domain) = domain.as_deref() {
-            ensure_domain_available(&txn, domain, None).await?;
-        }
-
         let now: sea_orm::prelude::DateTimeWithTimeZone = chrono::Utc::now().into();
         let id = generate_id();
         let active_model = TenantActiveModel {
@@ -119,11 +107,9 @@ impl TenantService {
                 if !is_unique_violation(&error) && !matches!(&error, DbErr::RecordNotInserted) {
                     return Err(error.into());
                 }
-                // The probes above run in this transaction, so a concurrent
-                // creator can still win the unique index between probe and
-                // insert. Re-read outside the failed insert transaction and
-                // return the canonical conflict rather than a generic DB error.
-                drop(txn);
+                // Roll back before classifying the conflict against committed
+                // state. A matching slug takes precedence over its domain.
+                txn.rollback().await?;
                 if tenant::Entity::find()
                     .filter(tenant::Column::Slug.eq(&slug))
                     .one(&self.db)
@@ -208,10 +194,14 @@ impl TenantService {
             .await
         {
             Ok(tenant) => Ok((tenant, true)),
-            Err(error) => match self.get_tenant_by_slug(&slug).await {
-                Ok(existing) => Ok((existing, false)),
-                Err(_) => Err(error),
-            },
+            Err(error @ TenantError::SlugAlreadyExists(_)) => {
+                match self.get_tenant_by_slug(&slug).await {
+                    Ok(existing) => Ok((existing, false)),
+                    Err(TenantError::NotFound) => Err(error),
+                    Err(read_error) => Err(read_error),
+                }
+            }
+            Err(error) => Err(error),
         }
     }
 
@@ -273,6 +263,7 @@ impl TenantService {
         tenant::Entity::find()
             .filter(tenant::Column::IsActive.eq(true))
             .order_by_asc(tenant::Column::CreatedAt)
+            .order_by_asc(tenant::Column::Id)
             .one(&self.db)
             .await?
             .map(to_tenant_response)
@@ -293,10 +284,7 @@ impl TenantService {
         tracing::debug!(tenant_id = %tenant_id, "updating tenant");
         let txn = self.db.begin().await?;
 
-        let existing = tenant::Entity::find_by_id(tenant_id)
-            .one(&txn)
-            .await?
-            .ok_or(TenantError::NotFound)?;
+        let existing = lock_tenant_for_owner_write(&txn, tenant_id).await?;
 
         let now = chrono::Utc::now().into();
         let mut active: tenant::ActiveModel = existing.into();
@@ -353,7 +341,7 @@ impl TenantService {
                 // domain between the probe above and this update. Name the
                 // conflict via a fresh probe instead of leaking the raw
                 // constraint violation.
-                drop(txn);
+                txn.rollback().await?;
                 if let Some(domain) = requested_domain.as_deref() {
                     ensure_domain_available(&self.db, domain, Some(tenant_id)).await?;
                 }
@@ -389,7 +377,13 @@ impl TenantService {
             .order_by_asc(tenant::Column::Id)
             .paginate(&self.db, per_page);
         let total = paginator.num_items().await?;
-        let models = paginator.fetch_page(page.saturating_sub(1)).await?;
+        let page_index = page - 1;
+        // SeaORM multiplies the page index by the page size for OFFSET.
+        // An out-of-range page needs no query and must not overflow or wrap.
+        if page_index >= total.div_ceil(per_page) {
+            return Ok((Vec::new(), total));
+        }
+        let models = paginator.fetch_page(page_index).await?;
         let items = models.into_iter().map(to_tenant_response).collect();
         Ok((items, total))
     }
@@ -560,16 +554,15 @@ impl TenantService {
             ));
         }
         tracing::debug!(tenant_id = %tenant_id, "reading tenant locale policy");
-        let tenant = tenant::Entity::find_by_id(tenant_id)
-            .one(&self.db)
-            .await?
-            .ok_or(TenantError::NotFound)?;
-        let locales = tenant_locale::Entity::find()
-            .filter(tenant_locale::Column::TenantId.eq(tenant_id))
-            .order_by_desc(tenant_locale::Column::IsDefault)
-            .order_by_asc(tenant_locale::Column::Locale)
+        // One statement: a concurrent replacement must not pair the old
+        // tenant default with the new locale rows (or the reverse).
+        let (tenant, locales) = tenant::Entity::find_by_id(tenant_id)
+            .find_with_related(tenant_locale::Entity)
             .all(&self.db)
-            .await?;
+            .await?
+            .into_iter()
+            .next()
+            .ok_or(TenantError::NotFound)?;
 
         locale_policy_projection(&tenant, locales)
     }
@@ -602,6 +595,9 @@ impl TenantService {
         let request = canonicalize_locale_policy_request(request)?;
         let request_hash = locale_policy_request_hash(&request)?;
         let txn = self.db.begin().await?;
+        // Serialize before checking the receipt or revision. Identical
+        // concurrent calls see the winner's receipt in this transaction.
+        let tenant = lock_tenant_for_owner_write(&txn, tenant_id).await?;
 
         if let Some(receipt) = tenant_locale_policy_receipt::Entity::find_by_id((
             tenant_id,
@@ -620,21 +616,12 @@ impl TenantService {
             });
         }
 
-        let tenant = tenant::Entity::find_by_id(tenant_id)
-            .lock_exclusive()
-            .one(&txn)
-            .await?
-            .ok_or(TenantError::NotFound)?;
         let existing = tenant_locale::Entity::find()
             .filter(tenant_locale::Column::TenantId.eq(tenant_id))
             .order_by_asc(tenant_locale::Column::Locale)
             .all(&txn)
             .await?;
-        let actual_revision = existing
-            .iter()
-            .map(|locale| locale.policy_revision)
-            .max()
-            .unwrap_or(0);
+        let actual_revision = locale_policy_revision(&existing)?;
         if actual_revision != request.expected_revision {
             return Err(TenantError::LocalePolicyConflict {
                 expected: request.expected_revision,
@@ -705,11 +692,13 @@ impl TenantService {
         active_tenant.updated_at = Set(now);
         active_tenant.update(&txn).await?;
 
+        let mut locales = request.locales;
+        order_locale_policy_entries(&mut locales);
         let projection = TenantLocalePolicyProjection {
             tenant_id,
             revision: next_revision,
             default_locale,
-            locales: request.locales.clone(),
+            locales,
         };
         TenantLocalePolicyReceiptActiveModel {
             tenant_id: Set(tenant_id),
@@ -768,6 +757,34 @@ impl TenantService {
             .await
             .map_err(|error| TenantError::EventPublish(error.to_string()))
     }
+}
+
+/// Serialize Tenant owner writes on the canonical parent before reading state.
+async fn lock_tenant_for_owner_write(
+    txn: &DatabaseTransaction,
+    tenant_id: Uuid,
+) -> TenantResult<tenant::Model> {
+    let query = tenant::Entity::find_by_id(tenant_id);
+    let tenant = match txn.get_database_backend() {
+        DbBackend::Sqlite => {
+            // SQLite ignores SELECT FOR UPDATE. Acquire its writer slot before
+            // any read so this cannot upgrade a stale snapshot later.
+            txn.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "UPDATE tenants SET updated_at = updated_at WHERE id = ?",
+                [tenant_id.into()],
+            ))
+            .await?;
+            query.one(txn).await?
+        }
+        DbBackend::Postgres | DbBackend::MySql => query.lock_exclusive().one(txn).await?,
+        backend => {
+            return Err(
+                DbErr::Custom(format!("unsupported tenant write fence: {backend:?}")).into(),
+            );
+        }
+    };
+    tenant.ok_or(TenantError::NotFound)
 }
 
 /// Backend-portable unique-constraint detection using SeaORM's SQLSTATE discriminator.
@@ -888,10 +905,14 @@ fn validate_locale_policy_entries(entries: &[TenantLocalePolicyEntry]) -> Tenant
         }
     }
 
+    let mut verified = BTreeSet::new();
     for entry in entries {
         let mut visited = BTreeSet::new();
         let mut cursor = Some(entry.locale.as_str());
         while let Some(locale) = cursor {
+            if verified.contains(locale) {
+                break;
+            }
             if !visited.insert(locale) {
                 return Err(TenantError::InvalidLocalePolicy(format!(
                     "fallback cycle detected at locale {locale}"
@@ -902,6 +923,7 @@ fn validate_locale_policy_entries(entries: &[TenantLocalePolicyEntry]) -> Tenant
                 .and_then(|candidate| candidate.fallback_locale.as_ref())
                 .map(|fallback| fallback.as_str());
         }
+        verified.extend(visited);
     }
 
     Ok(())
@@ -914,6 +936,29 @@ fn locale_policy_request_hash(request: &ReplaceTenantLocalePolicyRequest) -> Ten
     Ok(hex::encode(Sha256::digest(encoded)))
 }
 
+fn locale_policy_revision(locales: &[tenant_locale::Model]) -> TenantResult<i64> {
+    let revision = locales.first().map_or(0, |locale| locale.policy_revision);
+    if revision < 0
+        || locales
+            .iter()
+            .any(|locale| locale.policy_revision != revision)
+    {
+        return Err(TenantError::LocalePolicyInvariant(
+            "stored tenant locales must share a single nonnegative revision".to_string(),
+        ));
+    }
+    Ok(revision)
+}
+
+fn order_locale_policy_entries(entries: &mut [TenantLocalePolicyEntry]) {
+    entries.sort_by(|left, right| {
+        right
+            .is_default
+            .cmp(&left.is_default)
+            .then_with(|| left.locale.cmp(&right.locale))
+    });
+}
+
 fn locale_policy_projection(
     tenant: &tenant::Model,
     locales: Vec<tenant_locale::Model>,
@@ -922,12 +967,8 @@ fn locale_policy_projection(
         rustok_api::TenantLocale::new(&tenant.default_locale).map_err(|error| {
             TenantError::LocalePolicyInvariant(format!("tenant default locale is invalid: {error}"))
         })?;
-    let revision = locales
-        .iter()
-        .map(|locale| locale.policy_revision)
-        .max()
-        .unwrap_or(0);
-    let entries = locales
+    let revision = locale_policy_revision(&locales)?;
+    let mut entries = locales
         .into_iter()
         .map(|locale| {
             Ok(TenantLocalePolicyEntry {
@@ -972,6 +1013,7 @@ fn locale_policy_projection(
         }
     }
 
+    order_locale_policy_entries(&mut entries);
     Ok(TenantLocalePolicyProjection {
         tenant_id: tenant.id,
         revision,

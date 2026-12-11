@@ -54,16 +54,21 @@ for (const marker of ['trait TenantReadPort', 'impl TenantReadPort for crate::Te
 }
 if (ports.includes('require_write_semantics()?')) fail('tenant read port must not require write idempotency');
 if (!ports.includes('Serialize, Deserialize')) fail('tenant FBA DTOs must be serializable');
-for (const marker of [
-  'let first_result = self',
-  '.replace_locale_policy_owned(tenant_id, request.clone(), &idempotency_key)',
-  'Err(crate::TenantError::LocalePolicyConflict { .. }) =>',
-  '.replace_locale_policy_owned(tenant_id, request, &idempotency_key)',
-  'durable receipt, rather than a stale',
-]) {
-  if (!ports.includes(marker)) fail(`tenant locale idempotency race guard missing ${marker}`);
+if (!ports.includes('.replace_locale_policy_owned(tenant_id, request, &idempotency_key)')) {
+  fail('tenant locale writes must delegate to the owner transaction');
 }
-if ((ports.match(/Err\(crate::TenantError::LocalePolicyConflict \{ \.\. \}\) =>/g) ?? []).length !== 1) fail('tenant locale idempotency recovery must perform exactly one bounded CAS retry');
+const localeOwnerRead = (tenantService.split('async fn read_locale_policy_owned(')[1] ?? '')
+  .split('async fn replace_locale_policy_owned(')[0];
+if (!containsMarker(localeOwnerRead, 'tenant::Entity::find_by_id(tenant_id).find_with_related(tenant_locale::Entity).all(&self.db)')) {
+  fail('tenant locale reads must obtain the tenant default and child rows in one statement');
+}
+const localeOwnerWrite = tenantService.split('async fn replace_locale_policy_owned(')[1] ?? '';
+const writeFence = localeOwnerWrite.indexOf('lock_tenant_for_owner_write(&txn, tenant_id)');
+const receiptRead = localeOwnerWrite.indexOf('tenant_locale_policy_receipt::Entity::find_by_id');
+const revisionRead = localeOwnerWrite.indexOf('locale_policy_revision(&existing)');
+if (writeFence === -1 || receiptRead <= writeFence || revisionRead <= receiptRead) {
+  fail('tenant locale writes must acquire the owner fence before reading the receipt and revision');
+}
 
 for (const marker of [
   'pub struct TenantService {',
@@ -75,7 +80,7 @@ for (const marker of [
   if (!tenantService.includes(marker)) fail(`tenant lifecycle owner source missing ${marker}`);
 }
 // The invariant is the replay sequence, not one spelling of it: `ensure_tenant` normalizes the slug,
-// tries the owner command, and on failure re-reads by slug so a concurrent creator wins cleanly.
+// tries the owner command, and on a slug conflict re-reads the concurrent winner.
 // Matching is layout-tolerant (see lib/source-text.mjs) because the call and the arguments were
 // reformatted when the input gained validation.
 for (const marker of [
@@ -83,7 +88,8 @@ for (const marker of [
   'match self.create_tenant(CreateTenantInput {',
   'self.get_tenant_by_slug(&slug).await',
   'Ok(existing) => Ok((existing, false))',
-  'Err(_) => Err(error)',
+  'Err(error @ TenantError::SlugAlreadyExists(_))',
+  'Err(TenantError::NotFound) => Err(error)',
 ]) {
   if (!containsMarker(tenantService, marker)) fail(`tenant ensure concurrency replay missing ${marker}`);
 }
@@ -117,7 +123,7 @@ for (const marker of [
   'assert_eq!(first.0.id, second.0.id);',
   'assert_ne!(first.1, second.1);',
   'assert_eq!(tenant_count, 1);',
-  'assert_eq!(locale_count, 1);',
+  'assert_eq!(locale_count, 2);',
   'event.event_type == "tenant.created"',
   '.or_else(|_| std::env::var("DATABASE_URL"))',
 ]) {

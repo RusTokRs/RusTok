@@ -17,9 +17,11 @@ The current source contract includes:
 - compare-and-set locale-policy replacement with a required idempotency key,
   canonical non-`und` locales, exactly one enabled default, enabled fallback
   targets and an acyclic fallback graph;
-- one bounded owner-port retry after a concurrent revision conflict so an
-  identical cross-replica request can replay its durable receipt without
-  weakening stale-revision or key-reuse conflicts;
+- owner transaction admission before receipt and revision reads, so an identical
+  concurrent request can replay its durable receipt without weakening stale-
+  revision or key-reuse conflicts; SQLite acquires its writer slot before reading;
+- single-statement locale snapshots with canonical tag ordering and validation
+  of the shared persisted revision;
 - deterministic PostgreSQL races for locale-policy replay and concurrent
   `ensure_tenant`, each using an explicit lock barrier rather than timing;
 - incremental backfill for legacy tenants with no locale rows and equivalent
@@ -78,10 +80,10 @@ that still used tenant `SETTINGS_READ`/`SETTINGS_MANAGE`. The merged PR #2735
 moves that path to host `Read`/`Manage`; its mutation uses the host operator for
 audit and separately requires authenticated tenant equality with the routed
 tenant before accessing tenant-owned connector secrets. Superseded PR #2726 is
-historical staging only. Issue #2680 remains open until same-SHA
-compile/unit/source evidence and retained live ordinary-tenant denial, host
-admission, rotation/revocation and multi-replica parity exist. These cross-owner
-findings do not change the Tenant-owner count.
+historical staging only. Issue #2680 is closed; keep same-SHA compile/unit/source
+and live ordinary-tenant denial, host admission, rotation/revocation and
+multi-replica parity as release verification gates. These cross-owner findings
+do not change the Tenant-owner count.
 
 ## FFA/FBA boundary
 
@@ -102,7 +104,7 @@ findings do not change the Tenant-owner count.
    `tenant_ensure_concurrency_postgres` with two independent owner connections
    crossing the absence read before the advisory-lock insert barrier releases.
    **Done when:** one result is `created=true`, one is `created=false`, both
-   return the same tenant, and one locale seed plus one `tenant.created` event
+   return the same tenant, and one EN/RU locale seed set plus one `tenant.created` event
    are durable on the same SHA.
 
 2. **Execute concurrent locale-policy replay evidence.** Run
@@ -136,8 +138,7 @@ findings do not change the Tenant-owner count.
    GraphQL plus Events and Iggy native transports.
    **Done when:** no-header/wrong-token denial, read/manage hierarchy, audit
    identity, Iggy authenticated/resolved tenant secret ownership, overlap
-   rotation, revocation and multi-replica parity pass on one reconciled SHA and
-   issue #2680 can close.
+   rotation, revocation and multi-replica parity pass on one reconciled SHA.
 
 8. **Keep ownership closed.** New runtime, admin, Translation, commerce or
    installer consumers must use the typed owner ports; direct `tenant_locales`
@@ -197,8 +198,8 @@ is still required; source inspection is not a substitute.
 - [Host cache contract inventory](../../rustok-cache/docs/host-cache-inventory.md)
 - [Events runtime adapter plan](../../rustok-events-module/docs/implementation-plan.md)
 - [Host-global operator runbook](../../../../apps/server/docs/host-authority.md)
-- GitHub issue #2680 for retained host-operator authority evidence
-- GitHub issue #2740 for the deterministic Rust-host PostgreSQL role fixture blocker
+- [Closed #2680: host-global authority](https://github.com/RusTokRs/RusTok/issues/2680)
+- [Closed #2740: Rust-host PostgreSQL role fixture](https://github.com/RusTokRs/RusTok/issues/2740)
 
 ## Change rules
 
@@ -219,7 +220,12 @@ is still required; source inspection is not a substitute.
 
 - Contract tests cover every public use case.
 
-## Periodic release verification handoff
+## Historical release verification handoff
+
+The following is the July 31 snapshot, not the current tracker state.
+The browser smoke workflow now creates its role over TCP against the same
+PostgreSQL service used for migrations. Issue closure and the workflow source
+do not establish execution evidence for the current SHA.
 
 - Cycle: `cycle-001`
 - Status: `blocked`
@@ -240,6 +246,7 @@ cascades. UUID updates and witness deletion/replacement are forbidden;
 conflict-do-nothing and rolled-back births consume nothing. SQLite normalizes
 UUID text/blob forms and PostgreSQL uses a nonwaiting per-UUID advisory
 fence. Slug/domain changes and reuse with a fresh UUID retain their current
-contract; natural-key REPLACE with a fresh UUID is not guarded here.
+contract. On SQLite the natural-key insert guard ignores a duplicate slug or
+non-null domain before INSERT OR REPLACE can delete the tenant that owns it.
 Pre-cutover deleted IDs and privileged DDL/restore are outside this guarantee.
 Regression sources authored; migration execution remains pending.

@@ -754,13 +754,10 @@ async fn tenant_locale_policy_adds_french_and_switches_default_without_losing_la
         )
         .await
         .expect("change default and retire English in one revision");
-    let mut reread = service
+    let reread = service
         .read_locale_policy(locale_port_context(tenant.id, None))
         .await
         .expect("a consumer reads the updated site policy");
-    reread
-        .locales
-        .sort_by(|left, right| left.locale.cmp(&right.locale));
     assert_eq!(reread, changed);
     assert_eq!(reread.default_locale.as_str(), "fr");
     assert_eq!(
@@ -769,7 +766,7 @@ async fn tenant_locale_policy_adds_french_and_switches_default_without_losing_la
             .iter()
             .map(|locale| (locale.locale.as_str(), locale.is_enabled))
             .collect::<Vec<_>>(),
-        vec![("en", false), ("fr", true), ("ru", true)]
+        vec![("fr", true), ("en", false), ("ru", true)]
     );
     let events = SysEvents::find()
         .all(&db)
@@ -787,6 +784,108 @@ async fn tenant_locale_policy_adds_french_and_switches_default_without_losing_la
             serde_json::json!(tenant.id)
         );
     }
+}
+
+#[tokio::test]
+async fn sqlite_concurrent_locale_policy_calls_replay_one_committed_revision() {
+    let path = std::env::temp_dir().join(format!("tenant-locale-{}.sqlite", uuid::Uuid::new_v4()));
+    let url = format!("sqlite://{}?mode=rwc", path.display());
+    let db = Database::connect(&url).await.unwrap();
+    create_sqlite_test_tables(&db).await;
+    SysEventsMigration
+        .up(&SchemaManager::new(&db))
+        .await
+        .unwrap();
+    let other_db = Database::connect(&url).await.unwrap();
+    let first = outbox_service(db.clone());
+    let second = outbox_service(other_db.clone());
+    let tenant = first
+        .create_tenant(CreateTenantInput {
+            name: "SQLite replay".into(),
+            slug: "sqlite-replay".into(),
+            domain: None,
+        })
+        .await
+        .unwrap();
+    let request = ReplaceTenantLocalePolicyRequest {
+        expected_revision: 1,
+        locales: vec![
+            locale_entry("fr", true, true, None),
+            locale_entry("en", false, true, Some("fr")),
+            locale_entry("ru", false, true, None),
+        ],
+    };
+    let (applied, replayed) = tokio::join!(
+        first.replace_locale_policy(
+            locale_port_context(tenant.id, Some("sqlite-replay")),
+            request.clone(),
+        ),
+        second.replace_locale_policy(
+            locale_port_context(tenant.id, Some("sqlite-replay")),
+            request,
+        ),
+    );
+    let applied = applied.expect("one command writes the policy");
+    assert_eq!(
+        replayed.expect("the other call returns the receipt"),
+        applied
+    );
+    assert_eq!(applied.revision, 2);
+    assert_eq!(
+        first
+            .read_locale_policy(locale_port_context(tenant.id, None))
+            .await
+            .unwrap(),
+        applied,
+    );
+    let events = SysEvents::find().all(&db).await.unwrap();
+    assert_eq!(events.len(), 3, "create, update and enable fr exactly once");
+
+    drop(first);
+    drop(second);
+    other_db.close().await.unwrap();
+    db.close().await.unwrap();
+    std::fs::remove_file(path).unwrap();
+}
+
+#[tokio::test]
+async fn tenant_locale_policy_rejects_inconsistent_stored_revisions() {
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    let tenant = service
+        .create_tenant(CreateTenantInput {
+            name: "Revision test".to_string(),
+            slug: "revision-test".to_string(),
+            domain: None,
+        })
+        .await
+        .expect("create tenant");
+    let policy = service
+        .read_locale_policy(locale_port_context(tenant.id, None))
+        .await
+        .expect("read valid policy");
+
+    db.execute_unprepared("UPDATE tenant_locales SET policy_revision = 2 WHERE locale = 'ru'")
+        .await
+        .expect("seed inconsistent storage");
+    let read_error = service
+        .read_locale_policy(locale_port_context(tenant.id, None))
+        .await
+        .expect_err("mixed revisions must not be exposed as one policy");
+    assert_eq!(read_error.code, "tenant.locale_policy_invariant");
+
+    let write_error = service
+        .replace_locale_policy(
+            locale_port_context(tenant.id, Some("mixed-revision")),
+            ReplaceTenantLocalePolicyRequest {
+                expected_revision: 2,
+                locales: policy.locales,
+            },
+        )
+        .await
+        .expect_err("a command cannot adopt the highest corrupt revision");
+    assert_eq!(write_error.code, "tenant.locale_policy_invariant");
+    assert_eq!(SysEvents::find().all(&db).await.unwrap().len(), 1);
 }
 
 async fn edit_language_policy(
@@ -1240,6 +1339,25 @@ async fn tenant_service_input_trimming_and_validation() {
         .expect("zero pagination should clamp safely");
     assert_eq!(total, 1);
     assert_eq!(items.len(), 1);
+}
+
+#[tokio::test]
+async fn tenant_list_returns_empty_for_offsets_beyond_the_last_page() {
+    let service = outbox_service(setup_db().await);
+    service
+        .create_tenant(CreateTenantInput {
+            name: "Offset test".into(),
+            slug: "offset-test".into(),
+            domain: None,
+        })
+        .await
+        .expect("create tenant");
+
+    for page in [2, u64::MAX] {
+        let (tenants, total) = service.list_tenants(page, 100).await.unwrap();
+        assert!(tenants.is_empty());
+        assert_eq!(total, 1);
+    }
 }
 
 fn outbox_service(db: DatabaseConnection) -> TenantService {
