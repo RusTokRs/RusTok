@@ -13,13 +13,16 @@
 ## Integration
 
 - Transactional event publication through the host-selected Events writer;
-- The optional Index worker receives an Events `ContractConsumer` opened by
-  the host only after owner-specific retention preparation. Social Graph owns
-  projection and terminal receipts; Events retains opaque broker ACK authority
-  and exact-byte poison descriptors. Standalone Iggy uses owner receipts and
+- The optional Index worker opens its Events `ContractConsumer` through
+  `EventRuntime` only after owner-specific retention preparation; the handle
+  remains in the server worker and is never attached to the domain processor.
+  Social Graph owns projection, idempotency, semantic DLQ receipts and terminal
+  decisions. Events owns the connection, cursor and physical send/ACK. The
+  processor invokes Events-supplied publication and acknowledgement callbacks
+  only after durable result checks. Standalone Iggy uses owner receipts and
   broker offsets. The transitional `outbox_iggy` route also records the
   source-row acknowledgement for Outbox retention. The neutral poison receipt
-  must still be claimed before publication and marked published before source
+  is still claimed before publication and marked published before source
   acknowledgement; ambiguous sends require reconciliation rather than
   automatic replay;
 - Neutral read/write ports consumed by GraphQL, Profiles, and Notifications.

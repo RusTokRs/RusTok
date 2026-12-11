@@ -9,13 +9,17 @@ creating a dependency cycle between `rustok-core` and `rustok-events`.
 
 The adapter owns the `events` module identity, manifest metadata, core-module
 registration, dependency declaration, profile selection, transactional publisher
-resolution and module-owned admin package
-placement. It does not own event schemas, outbox persistence, Iggy transport,
-or host runtime readiness. The optional `outbox-publisher` and
-`iggy-publisher` Cargo features compile each backend separately. Either
-feature provides the resolver for CLI and independent writers; the server
-still builds both transports and assembles their workers. Events is the single
-required delivery capability, with Outbox and Iggy as alternative backends.
+resolution, module-owned admin package placement, and the opaque Iggy consumer
+runtime capability exposed through `EventRuntime`. It does not own event
+schemas, Outbox persistence, the connector implementation, or host readiness.
+The optional `outbox-publisher` and `iggy-publisher` Cargo features compile
+each backend separately. Either feature provides the resolver for CLI and
+independent writers; the server composes the configured connector and worker
+tasks. Events is the single required delivery capability, with Outbox and Iggy
+as alternative backends. For specialized contract consumers, Events owns the
+persistent cursor, receive, exact ACK, physical poison send and cursor close;
+the host keeps only the opaque `ContractConsumer` worker handle and does not
+publish raw `Arc<IggyTransport>` through `ServerRuntimeContext`.
 Domain modules do not select a backend. The `outbox-publisher` feature exposes
 `OutboxIntakeSource`, implementing the shared `SqlEventIntakeSource` port.
 Notifications supplies its terminal-ID exclusions and owns settlement; Events
@@ -27,8 +31,10 @@ registry; the target fails closed until the registry is active. Relay startup
 verification and metrics are exposed by `RelayRuntimeConfig`. Events also owns the optional physical DLQ
 observer, enabled only for the historical `outbox_iggy` route; standalone
 Iggy is intentionally inactive and Outbox is not applicable. The host supplies
-the admitted connector lazily, registers the handle and joins it on shutdown. Full single-backend host/installer
-composition remains open. Future brokers must integrate behind Events;
+the admitted connector lazily to this observer, registers its lifecycle handle
+and joins it on shutdown. Specialized consumer connector shutdown is performed
+through `EventRuntime` after consumer workers drain. Full single-backend
+host/installer composition remains open. Future brokers must integrate behind Events;
 RabbitMQ is not currently implemented.
 
 ## Integration
