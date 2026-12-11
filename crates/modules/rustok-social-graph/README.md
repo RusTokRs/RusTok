@@ -140,6 +140,14 @@ UI remain deferred until matching owner contracts are implemented.
   Stop older workers before deployment. Retain physical completions without a
   time-to-live. Neither an ACK nor an Outbox receipt proves non-replayability:
   cursor resets, broker restore and source recreation must also be excluded.
+  Canonical server startup durably pins the consumer group's physical
+  receipt namespace to the verified Events route before retention preparation
+  and cursor open. A different route or pre-existing unbound owner/neutral
+  physical history blocks startup; no automatic adoption or route rewrite is
+  permitted. Existing installations with physical history need a reviewed
+  adoption/reconciliation workflow before enabling this worker on the new
+  version. Old workers must be stopped before the first binding. This is
+  group-wide startup admission, not per-row broker fencing.
   No automatic compaction is admitted until a durable source-incarnation-bound
   replay floor and coordinated maintenance protocol exist. Tenant cascade
   deletion is not a compaction mechanism. Runtime recovery evidence is pending.

@@ -459,6 +459,18 @@ impl SocialGraphIndexConsumerPreparation {
 }
 
 impl SocialGraphIndexConsumer {
+    /// Admit the shared physical receipt namespace before retention preparation
+    /// or opening the Events cursor. The host supplies its verified route.
+    pub async fn bind_physical_source_route(
+        db: DatabaseConnection,
+        route: &str,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        SocialGraphIndexDlqReceiptStore::new(db)
+            .bind_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, route)
+            .await?;
+        Ok(())
+    }
+
     /// Prepare the legacy Outbox-to-Iggy route before the host opens its cursor.
     pub async fn prepare(
         db: DatabaseConnection,

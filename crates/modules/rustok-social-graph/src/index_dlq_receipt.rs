@@ -3,7 +3,7 @@ use std::time::Duration;
 use rustok_events::ContractEventEnvelope;
 use rustok_events_module::{
     ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonReceiptError,
-    fence_owner_poison_claim,
+    ConsumerPoisonReceiptStore, fence_owner_poison_claim,
 };
 use rustok_outbox::OutboxConsumer;
 use sea_orm::{
@@ -141,6 +141,10 @@ pub enum SocialGraphIndexDlqReceiptError {
     },
     #[error("Social Graph Index DLQ identity was reused for different source bytes or metadata")]
     IdentityConflict,
+    #[error("Social Graph Index physical receipt history has no verified route binding")]
+    UnboundPhysicalHistory,
+    #[error("Social Graph Index physical receipt route differs from the durable binding")]
+    RouteConflict,
     #[error("stored Social Graph Index DLQ receipt state is invalid: {0}")]
     InvalidStoredState(String),
     #[error("Social Graph Index DLQ publish claim was lost")]
@@ -154,6 +158,8 @@ impl SocialGraphIndexDlqReceiptError {
         match self {
             Self::InvalidIdentity { .. } => "social_graph.index.dlq_receipt_invalid",
             Self::IdentityConflict => "social_graph.index.dlq_receipt_identity_conflict",
+            Self::UnboundPhysicalHistory => "social_graph.index.unbound_physical_history",
+            Self::RouteConflict => "social_graph.index.physical_route_conflict",
             Self::InvalidStoredState(_) => "social_graph.index.dlq_receipt_state_invalid",
             Self::ClaimLost => "social_graph.index.dlq_receipt_claim_lost",
             Self::Storage(_) => "social_graph.index.dlq_receipt_storage_failed",
@@ -173,6 +179,71 @@ pub struct SocialGraphIndexDlqReceiptStore {
 impl SocialGraphIndexDlqReceiptStore {
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db }
+    }
+
+    /// Pin a fresh physical receipt namespace to the Events-observed route.
+    /// Canonical workers must admit the same route before intake.
+    /// Existing unbound history needs reconciliation, never automatic adoption.
+    pub async fn bind_physical_route(
+        &self,
+        group: &str,
+        route: &str,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        validate_identity_part("consumer_group", group)?;
+        if route.len() != 64 || !route.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            return Err(SocialGraphIndexDlqReceiptError::InvalidIdentity {
+                field: "route_fingerprint",
+                reason: "must be a lowercase SHA-256 fingerprint",
+            });
+        }
+        let backend = self.db.get_database_backend();
+        ensure_supported_backend(backend)?;
+        let prefix = placeholder_prefix(backend);
+        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let result = async {
+            if backend == DbBackend::Postgres {
+                transaction.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                    .await.map_err(storage_error)?;
+            }
+            // The unique group row serializes startup attempts across replicas.
+            // The binding is not rewritten even when no receipts remain.
+            let inserted = transaction.execute_raw(Statement::from_sql_and_values(
+                backend,
+                format!("INSERT INTO social_graph_index_source_routes (consumer_group, route_fingerprint) VALUES ({prefix}1, {prefix}2) ON CONFLICT (consumer_group) DO NOTHING"),
+                vec![group.to_owned().into(), route.to_owned().into()],
+            )).await.map_err(storage_error)?.rows_affected();
+            if inserted == 1 {
+                let owner_history = transaction.query_one_raw(Statement::from_sql_and_values(
+                    backend,
+                    format!("SELECT 1 FROM social_graph_index_dlq_receipts WHERE consumer_group = {prefix}1 UNION ALL SELECT 1 FROM social_graph_index_source_completions WHERE consumer_group = {prefix}1 LIMIT 1"),
+                    vec![group.to_owned().into()],
+                )).await.map_err(storage_error)?.is_some();
+                if owner_history || ConsumerPoisonReceiptStore::has_receipts_for_group_on(
+                    &transaction, group,
+                ).await.map_err(storage_error)? {
+                    return Err(SocialGraphIndexDlqReceiptError::UnboundPhysicalHistory);
+                }
+            }
+            let row = transaction.query_one_raw(Statement::from_sql_and_values(
+                backend,
+                format!("SELECT route_fingerprint FROM social_graph_index_source_routes WHERE consumer_group = {prefix}1"),
+                vec![group.to_owned().into()],
+            )).await.map_err(storage_error)?.ok_or_else(|| {
+                SocialGraphIndexDlqReceiptError::Storage("physical route binding missing".into())
+            })?;
+            let stored: String = row.try_get("", "route_fingerprint").map_err(storage_error)?;
+            if stored != route {
+                return Err(SocialGraphIndexDlqReceiptError::RouteConflict);
+            }
+            Ok(())
+        }.await;
+        match result {
+            Ok(()) => transaction.commit().await.map_err(storage_error),
+            Err(error) => {
+                transaction.rollback().await.map_err(storage_error)?;
+                Err(error)
+            }
+        }
     }
 
     pub async fn find(

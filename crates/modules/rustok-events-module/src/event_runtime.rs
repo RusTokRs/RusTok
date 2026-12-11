@@ -80,6 +80,17 @@ pub struct EventRuntime {
 }
 
 impl EventRuntime {
+    /// Observe the route of the transport used to open contract cursors.
+    /// This is not a broker-issued incarnation lease or replay floor.
+    #[cfg(feature = "iggy-worker")]
+    pub async fn verified_contract_consumer_route(&self) -> rustok_core::Result<String> {
+        let runtime = self.iggy_consumer_runtime.as_ref().ok_or_else(|| {
+            rustok_core::Error::External("Events Iggy consumer runtime is unavailable".into())
+        })?;
+        runtime.transport.verify_admitted_route().await?;
+        Ok(runtime.transport.admitted_route_fingerprint().to_owned())
+    }
+
     #[cfg(feature = "iggy-worker")]
     pub async fn open_contract_consumer(
         &self,

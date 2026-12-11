@@ -75,6 +75,10 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             .find(|migration| migration.name() == "m20261211_000050_record_index_source_completions")
             .ok_or("missing Social Graph physical completion migration")?;
         migration.up(&manager).await?;
+        let migration = SocialGraphModule::new().migrations().into_iter()
+            .find(|migration| migration.name() == "m20261211_000051_bind_index_source_routes")
+            .ok_or("missing Social Graph physical route migration")?;
+        migration.up(&manager).await?;
         let tenant = Uuid::new_v4();
         owner_db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres, "INSERT INTO tenants (id) VALUES ($1)", vec![tenant.into()],
@@ -82,6 +86,21 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
         let owner = SocialGraphIndexDlqReceiptStore::new(owner_db.clone());
         let neutral = ConsumerPoisonReceiptStore::new(neutral_db)
             .with_claim_guard(Arc::new(owner.clone()));
+
+        let route = "a".repeat(64);
+        let other_route = "b".repeat(64);
+        let fresh_group = "fixture-fresh-physical-route";
+        let second_owner = SocialGraphIndexDlqReceiptStore::new(projection_db.clone());
+        let (first, second) = tokio::join!(
+            owner.bind_physical_route(fresh_group, &route),
+            second_owner.bind_physical_route(fresh_group, &other_route),
+        );
+        assert!(matches!((&first, &second),
+            (Ok(()), Err(SocialGraphIndexDlqReceiptError::RouteConflict))
+            | (Err(SocialGraphIndexDlqReceiptError::RouteConflict), Ok(()))
+        ));
+        let winner = if first.is_ok() { &route } else { &other_route };
+        owner.bind_physical_route(fresh_group, winner).await?;
 
         let (owner_id, neutral_id) = identities(tenant, 10)?;
         assert_eq!(owner.reserve_and_claim(&owner_id, "fixture.owner", 1, Uuid::new_v4(), LEASE).await?,
@@ -143,6 +162,10 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             Err(SocialGraphIndexDlqReceiptError::IdentityConflict)));
         assert!(owner.find(&owner_id).await?.is_none());
         assert!(neutral.find(&neutral_id).await?.is_none());
+        assert!(matches!(owner.bind_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &route).await,
+            Err(SocialGraphIndexDlqReceiptError::UnboundPhysicalHistory)));
+        assert!(matches!(owner.bind_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &other_route).await,
+            Err(SocialGraphIndexDlqReceiptError::UnboundPhysicalHistory)));
         Ok(())
     }.await;
     control.execute_unprepared(&format!(r#"DROP SCHEMA "{schema}" CASCADE"#)).await?;

@@ -177,6 +177,23 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         return Ok(());
     }
     let config = SocialGraphIndexWorkerConfig::from_context(ctx)?;
+    // Every replica admits the same Events route before owner retention
+    // preparation and cursor opening.
+    let route = event_runtime.verified_contract_consumer_route().await
+        .map_err(|error| Error::Message(format!("Social Graph Index route observation failed: {error}")))?;
+    if stop.is_stopping() {
+        return Err(Error::Message("Social Graph Index route admission interrupted by shutdown".into()));
+    }
+    if let Err(error) = SocialGraphIndexConsumer::bind_physical_source_route(ctx.db_clone(), &route).await {
+        runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_STARTUP, error.stable_code());
+        return Err(Error::Message(format!(
+            "Social Graph Index physical route admission failed [{}]; reconcile receipt history before starting",
+            error.stable_code(),
+        )));
+    }
+    if stop.is_stopping() {
+        return Err(Error::Message("Social Graph Index startup interrupted by shutdown".into()));
+    }
     let preparation = if profile == EventDeliveryProfile::Iggy {
         SocialGraphIndexConsumer::prepare_standalone(ctx.db_clone()).await
     } else {

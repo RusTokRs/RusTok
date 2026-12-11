@@ -256,6 +256,22 @@ impl ConsumerPoisonReceiptStore {
         Self { db, claim_guard: None }
     }
 
+    /// Read whether this group has physical history on the caller's transaction.
+    pub async fn has_receipts_for_group_on(
+        transaction: &DatabaseTransaction,
+        group: &str,
+    ) -> Result<bool, ConsumerPoisonReceiptError> {
+        validate_identity_part("consumer_group", group)?;
+        let backend = transaction.get_database_backend();
+        ensure_supported_backend(backend)?;
+        let prefix = placeholder_prefix(backend);
+        Ok(transaction.query_one_raw(Statement::from_sql_and_values(
+            backend,
+            format!("SELECT 1 FROM iggy_consumer_poison_receipts WHERE consumer_group = {prefix}1 LIMIT 1"),
+            vec![group.to_owned().into()],
+        )).await.map_err(storage_error)?.is_some())
+    }
+
     /// Install the owner-side read port at runtime composition, not at send time.
     pub fn with_claim_guard(mut self, guard: Arc<dyn ConsumerPoisonClaimGuard>) -> Self {
         self.claim_guard = Some(guard);
