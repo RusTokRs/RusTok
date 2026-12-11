@@ -44,7 +44,11 @@ evolves in its owning crates.
   idle and receive failure results and never cancels admitted owner work.
   Forum Search and Social Graph delegate the neutral receipt lookup, claim,
   one physical publication and confirmed-send settlement to Events. The host
-  supplies the connector-owned store and policy; the domain processor retains
+  supplies the connector-owned store and policy. Events derives neutral identity
+  from the actual admitted consumer group and verifies a published receipt before
+  ACK, shares the bounded acknowledgement-only retry loop, and settles post-ACK
+  bookkeeping best-effort. Social Graph supplies its owner preparation callback.
+  The domain processor retains
   semantic DLQ receipts, owner-specific ACK preparation and terminal
   decisions. Forum Search checks the exact physical poison receipt before
   re-entering typed owner ingress. Published/acknowledged receipts recover by

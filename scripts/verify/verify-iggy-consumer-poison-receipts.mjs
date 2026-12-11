@@ -182,11 +182,10 @@ for (const marker of [
   "ContractDelivery::DecodeFailure(failure)",
   "rustok_events_module::receive_delivery_until_stop(",
   "ConsumerPoisonReceiptStore::new(ctx.db_clone())",
-  "ConsumerPoisonIdentity::new(",
+  "group.neutral_poison_identity(&poison)",
   "establish_neutral_poison_result(",
   "acknowledge_raw_poison_result(",
-  "poison_receipts.mark_acknowledged(identity).await",
-  "retrying acknowledgement only",
+  "group.acknowledge_neutral_decode_failure(",
   "undecodable broker offset uncommitted",
 ]) {
   requireText("Social Graph raw poison worker", files.worker, marker);
@@ -199,7 +198,7 @@ for (const marker of [
   requireText("Forum Search neutral poison worker", files.forumWorker, marker);
 }
 for (const worker of [files.worker, files.forumWorker]) {
-  for (const forbidden of [".reserve_and_claim(", ".release_claim(", ".mark_published(identity,"]) {
+  for (const forbidden of [".reserve_and_claim(", ".release_claim(", ".mark_published(identity,", ".mark_acknowledged(identity)", "ConsumerPoisonIdentity::new("]) {
     forbidText("host must delegate neutral poison persistence protocol", worker, forbidden);
   }
 }
@@ -308,16 +307,36 @@ const rawAckBody =
   ackStart >= 0 && decodedAckStart > ackStart
     ? files.worker.slice(ackStart, decodedAckStart)
     : "";
-const ownerPreparation = rawAckBody.indexOf(".prepare_decode_failure_acknowledgement(failure)");
-const sourceAck = rawAckBody.indexOf(".acknowledge_decode_failure(failure)", ownerPreparation);
-const receiptAck = rawAckBody.indexOf(
-  "poison_receipts.mark_acknowledged(identity).await",
-);
-if (ownerPreparation < 0 || sourceAck <= ownerPreparation || receiptAck <= sourceAck) {
-  failures.push(
-    "raw poison source acknowledgement must precede best-effort acknowledged bookkeeping",
-  );
+requireText("Social Graph owner preparation callback", rawAckBody, ".prepare_decode_failure_acknowledgement(failure)");
+requireText("Social Graph owner error classification", rawAckBody, "error.is_retryable()");
+requireText("Social Graph delegates ACK recovery", rawAckBody, ".acknowledge_neutral_decode_failure(");
+const ackProtocolStart = files.events.indexOf("async fn acknowledge_neutral_result(");
+const retryStart = files.events.indexOf("async fn retry_neutral_acknowledgement", ackProtocolStart);
+const ackProtocol = ackProtocolStart >= 0 && retryStart > ackProtocolStart
+  ? files.events.slice(ackProtocolStart, retryStart) : "";
+const ackLookup = ackProtocol.indexOf("lookup_neutral_poison_receipt(");
+const publishedGate = ackProtocol.indexOf("ConsumerPoisonReceiptState::Published | ConsumerPoisonReceiptState::Acknowledged");
+const sourceAck = ackProtocol.indexOf("retry_neutral_acknowledgement(");
+const receiptAck = ackProtocol.indexOf("store.mark_acknowledged(identity).await");
+if (ackLookup < 0 || publishedGate <= ackLookup || sourceAck <= publishedGate || receiptAck <= sourceAck) {
+  failures.push("Events must verify durable terminal receipt before source ACK, then mark acknowledged best-effort");
 }
+const decodeAckStart = files.events.indexOf("pub async fn acknowledge_neutral_decode_failure");
+const decodeAckEnd = files.events.indexOf("pub async fn publish_poison", decodeAckStart);
+const decodeAck = decodeAckStart >= 0 && decodeAckEnd > decodeAckStart
+  ? files.events.slice(decodeAckStart, decodeAckEnd) : "";
+const prep = decodeAck.indexOf("preparation.await?");
+const physicalAck = decodeAck.indexOf("self.acknowledge_decode_failure(failure)");
+if (prep < 0 || physicalAck <= prep) {
+  failures.push("Events must complete owner preparation before raw poison broker ACK");
+}
+requireText("Events derives identity from actual admitted group", decodeAck,
+  "neutral_identity_from_source(&self.consumer_group, &failure.0)");
+requireText("Events acknowledges only", files.events, "retrying acknowledgement only");
+for (const forbidden of ["publish_poison(", "reserve_and_claim(", "mark_published("]) {
+  forbidText("neutral ACK recovery cannot publish or claim", ackProtocol, forbidden);
+}
+
 for (const forbidden of [
   "move_to_dlq(",
   "reserve_and_claim",

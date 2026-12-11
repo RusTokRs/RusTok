@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use rustok_iggy_connector::migrations::{
-    ConsumerPoisonIdentity, ConsumerPoisonReceiptStore,
+    ConsumerPoisonReceiptStore,
 };
 use rustok_index::MutationApplyOutcome;
 use rustok_social_graph::index_consumer::{
@@ -703,16 +703,9 @@ async fn process_decode_failure(
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     failure: &ContractDecodeFailure,
 ) -> std::result::Result<RawPoisonCompletion, String> {
-    let identity = ConsumerPoisonIdentity::new(
-        failure.delivery_id(),
-        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-        failure.stream(),
-        failure.topic(),
-        failure.partition(),
-        failure.offset(),
-        failure.raw_payload().to_vec(),
-    )
-    .map_err(|error| format!("neutral poison identity rejected [{}]", error.stable_code()))?;
+    let poison = failure.poison();
+    let identity = group.neutral_poison_identity(&poison)
+        .map_err(|error| format!("neutral poison identity rejected [{error:?}]"))?;
 
     let policy = NeutralPoisonPolicy {
         retry: config.retry,
@@ -720,7 +713,7 @@ async fn process_decode_failure(
         metrics_consumer: Some(METRICS_CONSUMER),
     };
     let recovered = match establish_neutral_poison_result(
-        group, poison_receipts, poison_publisher_id, policy, stop_rx, &identity, &failure.poison(),
+        group, poison_receipts, poison_publisher_id, policy, stop_rx, &identity, &poison,
     ).await {
         Ok(recovered) => recovered,
         Err(NeutralPoisonError::Stopped) => return Ok(RawPoisonCompletion::Stopped),
@@ -743,8 +736,7 @@ async fn process_decode_failure(
         consumer,
         group,
         poison_receipts,
-        &identity,
-        config,
+        policy,
         stop_rx,
         failure,
         recovered,
@@ -756,71 +748,22 @@ async fn acknowledge_raw_poison_result(
     consumer: &SocialGraphIndexConsumer,
     group: &Arc<ContractConsumer>,
     poison_receipts: &ConsumerPoisonReceiptStore,
-    identity: &ConsumerPoisonIdentity,
-    config: &SocialGraphIndexWorkerConfig,
+    policy: NeutralPoisonPolicy,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     failure: &ContractDecodeFailure,
     recovered: bool,
 ) -> std::result::Result<RawPoisonCompletion, String> {
-    let mut attempt = 1;
-    loop {
-        let acknowledgement = match consumer
-            .prepare_decode_failure_acknowledgement(failure)
-            .await
-        {
-            Ok(()) => group
-                .acknowledge_decode_failure(failure)
-                .await
-                .map_err(|_| ("social_graph.index.transport_unavailable", true)),
-            Err(error) => Err((error.stable_code(), error.is_retryable())),
-        };
-        match acknowledgement {
-            Ok(()) => {
-                if let Err(error) = poison_receipts.mark_acknowledged(identity).await {
-                    runtime_consumer_metrics::record_failure(
-                        METRICS_CONSUMER,
-                        STAGE_POISON_RECEIPT,
-                        error.stable_code(),
-                    );
-                    tracing::warn!(
-                        worker = METRICS_CONSUMER,
-                        error_code = error.stable_code(),
-                        "Raw poison source offset committed but receipt acknowledgement bookkeeping failed"
-                    );
-                }
-                return Ok(RawPoisonCompletion::Completed { recovered });
-            }
-            Err((error_code, retryable)) if retryable && config.retry.can_retry(attempt) => {
-                let delay_ms = config.retry.retry_delay_ms(attempt);
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_ACKNOWLEDGEMENT,
-                    error_code,
-                );
-                runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_ACKNOWLEDGEMENT);
-                tracing::warn!(
-                    worker = METRICS_CONSUMER,
-                    error_code,
-                    attempt,
-                    retry_delay_ms = delay_ms,
-                    "Durable neutral poison result exists but owner ACK preparation or broker acknowledgement failed; retrying acknowledgement only"
-                );
-                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
-                    return Ok(RawPoisonCompletion::Stopped);
-                }
-                attempt += 1;
-            }
-            Err((error_code, _)) => {
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_ACKNOWLEDGEMENT,
-                    error_code,
-                );
-                return Err(format!(
-                    "raw poison broker acknowledgement failed after {attempt} attempt(s) [{error_code}]; durable neutral receipt remains published and redelivery retries acknowledgement only"
-                ));
-            }
-        }
+    match group.acknowledge_neutral_decode_failure(
+        poison_receipts, policy, stop_rx, failure,
+        "social_graph.index.transport_unavailable",
+        || async {
+            consumer.prepare_decode_failure_acknowledgement(failure).await
+                .map_err(|error| (error.stable_code(), error.is_retryable()))
+        },
+    ).await {
+        Ok(()) => Ok(RawPoisonCompletion::Completed { recovered }),
+        Err(NeutralPoisonError::Stopped) => Ok(RawPoisonCompletion::Stopped),
+        Err(error) => Err(format!("neutral poison acknowledgement failed [{error:?}]; source offset remains uncommitted")),
     }
 }
 

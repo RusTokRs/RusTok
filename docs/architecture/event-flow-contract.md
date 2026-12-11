@@ -310,6 +310,8 @@ decoded path verifies the terminal Index/DLQ receipt and any Outbox retention
 obligation before broker ACK; raw poison requires a durable neutral exact-byte
 receipt before physical DLQ send and source ACK. Events owns the shared neutral
 receipt lookup/claim/send/settlement protocol; the connector owns receipt storage.
+Events derives the receipt identity from the admitted cursor group and exact
+source delivery, and requires published/acknowledged state before neutral ACK.
 The host/domain still selects poison and satisfies owner-specific ACK obligations.
 Post-ACK receipt bookkeeping
 remains best-effort and cannot reverse a committed broker ACK.

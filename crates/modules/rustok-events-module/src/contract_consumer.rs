@@ -2,12 +2,13 @@
 //! The broker cursor, exact acknowledgement token and DLQ packet stay here.
 //! The caller still chooses terminal results and settles durable receipts.
 
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 
 use rustok_iggy_connector::migrations::{
     ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceipt,
-    ConsumerPoisonReceiptStore,
+    ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore,
 };
 use rustok_runtime::wait_for_worker_retry_or_stop;
 use rustok_telemetry::runtime_consumer_metrics;
@@ -251,6 +252,63 @@ impl ContractConsumer {
         self.group.acknowledge_decode_failure(&failure.0).await
     }
 
+    /// Construct a receipt identity using the admitted cursor's actual group.
+    pub fn neutral_event_identity(
+        &self,
+        delivery: &ContractEventDelivery,
+    ) -> std::result::Result<ConsumerPoisonIdentity, NeutralPoisonError> {
+        let source = delivery.poison_source().map_err(|_| NeutralPoisonError::Identity)?;
+        neutral_identity_from_source(&self.consumer_group, &source)
+    }
+
+    pub fn neutral_poison_identity(
+        &self,
+        poison: &ContractPoison,
+    ) -> std::result::Result<ConsumerPoisonIdentity, NeutralPoisonError> {
+        neutral_identity_from_source(&self.consumer_group, &poison.source)
+    }
+
+    /// Recover a neutral terminal result, never a new owner effect.
+    pub async fn acknowledge_neutral_event(
+        &self,
+        store: &ConsumerPoisonReceiptStore,
+        policy: NeutralPoisonPolicy,
+        stop: &mut watch::Receiver<bool>,
+        delivery: &ContractEventDelivery,
+    ) -> std::result::Result<(), NeutralPoisonError> {
+        let identity = self.neutral_event_identity(delivery)?;
+        acknowledge_neutral_result(store, &identity, policy, stop, || async {
+            self.acknowledge(delivery).await
+                .map_err(|_| ("iggy.connector.poison_ack_failed", true))
+        }).await
+    }
+
+    /// The owner preparation must succeed before the physical ACK. A retry
+    /// repeats only preparation and ACK, not projection or DLQ publication.
+    pub async fn acknowledge_neutral_decode_failure<Prepare, Fut>(
+        &self,
+        store: &ConsumerPoisonReceiptStore,
+        policy: NeutralPoisonPolicy,
+        stop: &mut watch::Receiver<bool>,
+        failure: &ContractDecodeFailure,
+        transport_error_code: &'static str,
+        mut prepare: Prepare,
+    ) -> std::result::Result<(), NeutralPoisonError>
+    where
+        Prepare: FnMut() -> Fut,
+        Fut: Future<Output = std::result::Result<(), (&'static str, bool)>>,
+    {
+        let identity = neutral_identity_from_source(&self.consumer_group, &failure.0)?;
+        acknowledge_neutral_result(store, &identity, policy, stop, || {
+            let preparation = prepare();
+            async move {
+                preparation.await?;
+                self.acknowledge_decode_failure(failure).await
+                    .map_err(|_| (transport_error_code, true))
+            }
+        }).await
+    }
+
     /// One physical send. The caller must establish its durable publishing
     /// claim first and treat an uncertain result as requiring reconciliation.
     pub async fn publish_poison(&self, poison: &ContractPoison) -> Result<()> {
@@ -282,6 +340,8 @@ pub enum NeutralPoisonError {
     ReconciliationRequired,
     PublicationAmbiguous,
     Settlement,
+    MissingTerminalReceipt,
+    Acknowledgement { code: &'static str, attempts: u32 },
 }
 
 impl NeutralPoisonPolicy {
@@ -335,6 +395,80 @@ pub async fn lookup_neutral_poison_receipt(
                     return Err(NeutralPoisonError::Lookup);
                 }
                 policy.retry_receipt(error.stable_code(), attempt, stop).await?;
+                attempt += 1;
+            }
+        }
+    }
+}
+
+fn neutral_identity_from_source(
+    consumer_group: &str,
+    source: &ConsumedContractDecodeFailure,
+) -> std::result::Result<ConsumerPoisonIdentity, NeutralPoisonError> {
+    ConsumerPoisonIdentity::new(
+        source.delivery_id(), consumer_group, source.stream(), source.topic(),
+        source.partition(), source.offset(), source.raw_payload().to_vec(),
+    ).map_err(|_| NeutralPoisonError::Identity)
+}
+
+async fn acknowledge_neutral_result<Ack, Fut>(
+    store: &ConsumerPoisonReceiptStore,
+    identity: &ConsumerPoisonIdentity,
+    policy: NeutralPoisonPolicy,
+    stop: &mut watch::Receiver<bool>,
+    acknowledge: Ack,
+) -> std::result::Result<(), NeutralPoisonError>
+where
+    Ack: FnMut() -> Fut,
+    Fut: Future<Output = std::result::Result<(), (&'static str, bool)>>,
+{
+    let existing = lookup_neutral_poison_receipt(store, identity, policy, stop).await?;
+    if !matches!(
+        existing.map(|receipt| receipt.state),
+        Some(ConsumerPoisonReceiptState::Published | ConsumerPoisonReceiptState::Acknowledged)
+    ) {
+        policy.failure("poison_receipt", "iggy.connector.poison_terminal_receipt_missing");
+        return Err(NeutralPoisonError::MissingTerminalReceipt);
+    }
+    retry_neutral_acknowledgement(policy, stop, acknowledge).await?;
+    // A committed broker offset cannot be undone by a bookkeeping failure.
+    if let Err(error) = store.mark_acknowledged(identity).await {
+        policy.failure("poison_receipt", error.stable_code());
+        tracing::warn!(error_code = error.stable_code(),
+            "Neutral poison offset committed but receipt acknowledgement bookkeeping failed");
+    }
+    Ok(())
+}
+
+async fn retry_neutral_acknowledgement<Ack, Fut>(
+    policy: NeutralPoisonPolicy,
+    stop: &mut watch::Receiver<bool>,
+    mut acknowledge: Ack,
+) -> std::result::Result<(), NeutralPoisonError>
+where
+    Ack: FnMut() -> Fut,
+    Fut: Future<Output = std::result::Result<(), (&'static str, bool)>>,
+{
+    let mut attempt = 1;
+    loop {
+        match acknowledge().await {
+            Ok(()) => return Ok(()),
+            Err((code, retryable)) => {
+                policy.failure("acknowledgement", code);
+                if !retryable || !policy.retry.can_retry(attempt) {
+                    tracing::error!(error_code = code, attempt,
+                        "Neutral poison acknowledgement failed; durable receipt retained");
+                    return Err(NeutralPoisonError::Acknowledgement { code, attempts: attempt });
+                }
+                let delay_ms = policy.retry.retry_delay_ms(attempt);
+                if let Some(consumer) = policy.metrics_consumer {
+                    runtime_consumer_metrics::record_retry(consumer, "acknowledgement");
+                }
+                tracing::warn!(error_code = code, attempt, retry_delay_ms = delay_ms,
+                    "Neutral poison result is durable; retrying acknowledgement only");
+                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop).await {
+                    return Err(NeutralPoisonError::Stopped);
+                }
                 attempt += 1;
             }
         }
@@ -522,6 +656,36 @@ mod tests {
             connector_metadata,
             raw_payload: vec![0xff, 0x00, 0x7f],
         }
+    }
+
+    #[tokio::test]
+    async fn neutral_ack_retry_respects_permanent_failure_and_cooperative_stop() {
+        let policy = NeutralPoisonPolicy {
+            retry: ConsumerRetryPolicy::new(&crate::RelayRetryPolicy {
+                max_attempts: 3, base_backoff_ms: 1, max_backoff_ms: 1,
+            }, None).unwrap(),
+            dlq_enabled: true,
+            metrics_consumer: None,
+        };
+        let (_tx, mut stop) = watch::channel(false);
+        let calls = std::cell::Cell::new(0);
+        let result = retry_neutral_acknowledgement(policy, &mut stop, || {
+            calls.set(calls.get() + 1);
+            std::future::ready(Err(("fixture.permanent", false)))
+        }).await;
+        assert_eq!(result, Err(NeutralPoisonError::Acknowledgement {
+            code: "fixture.permanent", attempts: 1,
+        }));
+        assert_eq!(calls.get(), 1);
+
+        let (_tx, mut stop) = watch::channel(true);
+        calls.set(0);
+        let result = retry_neutral_acknowledgement(policy, &mut stop, || {
+            calls.set(calls.get() + 1);
+            std::future::ready(Err(("fixture.retryable", true)))
+        }).await;
+        assert_eq!(result, Err(NeutralPoisonError::Stopped));
+        assert_eq!(calls.get(), 1);
     }
 
     #[test]
