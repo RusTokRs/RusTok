@@ -47,6 +47,30 @@ const createApiModule = (mockGraphqlRequest) => {
   return exports;
 };
 
+// The presenter accepts the shared client's typed errors, not arbitrary Error objects.
+const mutationErrorSource = readFileSync(
+  new URL('./api/mutation-error.ts', import.meta.url),
+  'utf8'
+);
+const { roleMutationFailureDetail, GraphqlError, AdminGraphqlGatewayError } =
+  (() => {
+    class GraphqlError extends Error {}
+    class AdminGraphqlGatewayError extends GraphqlError {}
+    const exports = {};
+    compileFunction(
+      stripTypeScriptTypes(
+        mutationErrorSource
+          .replace(
+            "import { AdminGraphqlGatewayError, GraphqlError } from '@/lib/graphql';",
+            ''
+          )
+          .replace('export function', 'function')
+      ) + '\nexports.roleMutationFailureDetail = roleMutationFailureDetail;',
+      ['AdminGraphqlGatewayError', 'GraphqlError', 'exports']
+    )(AdminGraphqlGatewayError, GraphqlError, exports);
+    return { ...exports, GraphqlError, AdminGraphqlGatewayError };
+  })();
+
 // Load nav.ts by stripping type import
 const navSource = readFileSync(new URL('./nav.ts', import.meta.url), 'utf8');
 const cleanNavSource = stripTypeScriptTypes(
@@ -59,6 +83,36 @@ compileFunction(`${cleanNavSource}\nnavModule.rbacNavItems = rbacNavItems;`, [
   'navModule'
 ])(navModule);
 const { rbacNavItems } = navModule;
+
+test('role dialogs show owner refusals but not private or unconfirmed errors', () => {
+  const marker = 'internal service detail';
+  const ownerError = (code, detail = marker, outcome) =>
+    Object.assign(new GraphqlError(detail), { code, outcome });
+  for (const code of [
+    'BAD_USER_INPUT',
+    'CONFLICT',
+    'NOT_FOUND',
+    'PERMISSION_DENIED'
+  ]) {
+    assert.equal(
+      roleMutationFailureDetail(ownerError(code, 'Reload the role')),
+      'Reload the role'
+    );
+  }
+  for (const hidden of [
+    new Error(marker),
+    ownerError('INTERNAL_ERROR'),
+    ownerError(undefined),
+    ownerError('CONFLICT', marker, 'unknown'),
+    ownerError('BAD_USER_INPUT', '  '),
+    Object.assign(new AdminGraphqlGatewayError(marker), {
+      code: 'BAD_USER_INPUT'
+    }),
+    { code: 'PERMISSION_DENIED', message: marker }
+  ]) {
+    assert.equal(roleMutationFailureDetail(hidden), null);
+  }
+});
 
 test('rbacNavItems specifies correct dashboard route, shortcut, and owner read capability', () => {
   assert.equal(rbacNavItems.length, 1);

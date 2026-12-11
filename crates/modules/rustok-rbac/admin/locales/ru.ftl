@@ -81,3 +81,6 @@ rbac-history-invalidActor = Укажите корректный UUID автор�
 rbac-history-invalidDates = Укажите корректные даты. Начальная дата не должна быть позже конечной.
 rbac-history-invalidUser = Укажите корректный UUID пользователя. Текущие фильтры не изменены.
 rbac-history-open = Открыть историю
+rbac-mutation-unconfirmed = Не удалось подтвердить изменение. Проверьте текущую роль, прежде чем повторить попытку.
+rbac-error-unavailable = Не удалось загрузить данные RBAC
+rbac-error-signInRequired = Войдите в систему, чтобы продолжить

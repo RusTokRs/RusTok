@@ -2114,6 +2114,8 @@ export type AppMessageKey =
   | 'rbac.module.disabled.badge'
   | 'rbac-module-enabled'
   | 'rbac.module.enabled'
+  | 'rbac-mutation-unconfirmed'
+  | 'rbac.mutation.unconfirmed'
   | 'rbac-perms-clear-filter'
   | 'rbac.perms.clear.filter'
   | 'rbac-perms-col-module'
@@ -5464,6 +5466,8 @@ export interface AppMessageArgs {
   'rbac.module.disabled.badge'?: Record<string, never>;
   'rbac-module-enabled'?: Record<string, never>;
   'rbac.module.enabled'?: Record<string, never>;
+  'rbac-mutation-unconfirmed'?: Record<string, never>;
+  'rbac.mutation.unconfirmed'?: Record<string, never>;
   'rbac-perms-clear-filter'?: Record<string, never>;
   'rbac.perms.clear.filter'?: Record<string, never>;
   'rbac-perms-col-module'?: Record<string, never>;
@@ -8815,6 +8819,8 @@ export interface AppMessages {
   'rbac.module.disabled.badge': Record<string, never>;
   'rbac-module-enabled': Record<string, never>;
   'rbac.module.enabled': Record<string, never>;
+  'rbac-mutation-unconfirmed': Record<string, never>;
+  'rbac.mutation.unconfirmed': Record<string, never>;
   'rbac-perms-clear-filter': Record<string, never>;
   'rbac.perms.clear.filter': Record<string, never>;
   'rbac-perms-col-module': Record<string, never>;

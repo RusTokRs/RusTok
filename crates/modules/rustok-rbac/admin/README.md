@@ -46,6 +46,9 @@ own admission. No date range or cursor is carried by the link.
 - Mounted by the Leptos admin host under `/modules/rbac`; role catalog ownership remains in this package.
 - Shows the admitted permission snapshot, canonical owner permission catalog and persisted role grants, including explicitly marked inactive grants.
 - Role mutations are authorized, validated, persisted, and invalidated only by the RBAC owner. Native server functions call the same owner resolvers as GraphQL; mutation failures never trigger cross-transport retries. Both transports require a matching creation receipt with a persisted identity and edit snapshots before the UI adds the created role.
+- Both Leptos transports show known owner refusals. Internal or unclassified
+  write failures do not confirm the outcome; check the current role before
+  another attempt. Host diagnostics stay server-side.
 - Read admission matches GraphQL (`settings:read` or `users:read`); an unavailable composed policy reader fails closed.
 
 - All role mutations require the tenant and session scope from the overview

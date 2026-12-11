@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use rustok_auth_ui::model::AuthUser;
-use rustok_graphql::{GraphqlRequest, default_graphql_url, execute};
+use rustok_graphql::{
+    GraphqlHttpError, GraphqlRequest, default_graphql_url, execute_with_metadata,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -98,15 +100,38 @@ where
         return Err("Authentication is required to manage RBAC".to_string());
     };
     let request = GraphqlRequest::new(query, variables);
-    execute(
+    let is_mutation = request.is_mutation();
+    execute_with_metadata(
         &default_graphql_url(),
         request,
         Some(token),
         tenant_slug,
-        locale,
+        locale.clone(),
     )
     .await
-    .map_err(|error| error.to_string())
+    .map_err(|error| {
+        let (message, code) = match &error.error {
+            GraphqlHttpError::Graphql(message) => (
+                message.as_str(),
+                error
+                    .extensions
+                    .as_ref()
+                    .and_then(|ext| ext.code.as_deref()),
+            ),
+            GraphqlHttpError::Unauthorized => ("", Some("UNAUTHENTICATED")),
+            _ => ("", None),
+        };
+        super::public_owner_error(
+            message,
+            code,
+            error
+                .extensions
+                .as_ref()
+                .and_then(|ext| ext.outcome.as_deref()),
+            is_mutation,
+            locale.as_deref(),
+        )
+    })
 }
 
 pub async fn fetch_bootstrap(

@@ -48,8 +48,15 @@ pub(super) fn map_role_write_error(error: RbacGraphqlRoleWriteError) -> FieldErr
         RbacGraphqlRoleWriteError::Conflict(message) => {
             <FieldError as GraphQLError>::bad_user_input(&message)
         }
-        RbacGraphqlRoleWriteError::Internal(message) => {
-            <FieldError as GraphQLError>::internal_error(&message)
+        RbacGraphqlRoleWriteError::Internal(diagnostic) => {
+            tracing::error!(
+                %diagnostic,
+                code = "rbac.owner_operation_failed",
+                "RBAC host operation failed"
+            );
+            <FieldError as GraphQLError>::internal_error(
+                "RBAC operation is temporarily unavailable",
+            )
         }
     }
 }
@@ -1550,7 +1557,46 @@ impl RbacMutation {
 #[cfg(test)]
 mod tests {
     use super::parse_and_authorize_role_permissions;
-    use rustok_api::Permission;
+    use rustok_api::{Permission, graphql::ErrorCode};
+
+    #[test]
+    fn owner_errors_keep_public_codes_and_redact_internal_diagnostics() {
+        use super::RbacGraphqlRoleWriteError as Error;
+        let marker = "private host diagnostic";
+        let cases = [
+            (
+                Error::Internal(marker.into()),
+                ErrorCode::InternalError,
+                "RBAC operation is temporarily unavailable",
+            ),
+            (
+                Error::Forbidden("Current role management permission required".into()),
+                ErrorCode::PermissionDenied,
+                "Current role management permission required",
+            ),
+            (
+                Error::NotFound("Selected role no longer exists".into()),
+                ErrorCode::NotFound,
+                "Selected role no longer exists",
+            ),
+            (
+                Error::Conflict("Reload the role before saving again".into()),
+                ErrorCode::BadUserInput,
+                "Reload the role before saving again",
+            ),
+        ];
+        for (error, code, message) in cases {
+            let public = super::map_role_write_error(error);
+            assert_eq!(public.message, message);
+            assert_eq!(
+                public
+                    .extensions
+                    .as_ref()
+                    .and_then(|values| values.get("code")),
+                Some(&async_graphql::Value::from(code.as_str()))
+            );
+        }
+    }
 
     #[test]
     fn role_unique_conflict_does_not_classify_formatted_diagnostics() {

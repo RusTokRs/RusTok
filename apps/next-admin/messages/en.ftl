@@ -1051,6 +1051,7 @@ rbac-assign-toast-error = Assignment error: { $error }
 rbac-toast-create-success = Role created successfully
 rbac-toast-update-success = Role updated successfully
 rbac-toast-delete-success = Role deleted successfully
+rbac-mutation-unconfirmed = Could not confirm the role change. Check the current role before trying again.
 rbac-toast-error = Operation failed
 rbac-load-error-title = Failed to load RBAC configuration
 rbac-load-error-desc = Unable to retrieve tenant roles from the server. Check your permissions or try again.

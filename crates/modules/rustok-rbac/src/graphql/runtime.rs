@@ -12,6 +12,7 @@ pub enum RbacGraphqlRoleWriteError {
     #[error("role assignment conflict: {0}")]
     Conflict(String),
     #[error("role assignment failed: {0}")]
+    /// Server-side diagnostic. The public GraphQL adapter must redact it.
     Internal(String),
 }
 

@@ -52,6 +52,10 @@ initial filter and opens the history tab if the owner admits that session.
 It carries no permission, date range, or page cursor. No current name or
 role lookup is used to reinterpret records.
 
+Role dialogs display details only for recognized GraphQL owner refusals.
+Internal, gateway and uncertain failures prompt the operator to check current
+role state instead of implying that the write was rolled back.
+
 ## Filtering
 
 `useFilteredNavItems()` applies two synchronous UX filters:

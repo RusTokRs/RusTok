@@ -1043,6 +1043,7 @@ rbac-assign-toast-error = Ошибка назначения роли: { $error }
 rbac-toast-create-success = Роль успешно создана
 rbac-toast-update-success = Роль успешно обновлена
 rbac-toast-delete-success = Роль успешно удалена
+rbac-mutation-unconfirmed = Не удалось подтвердить изменение. Проверьте текущую роль, прежде чем повторить попытку.
 rbac-toast-error = Произошла ошибка
 rbac-load-error-title = Не удалось загрузить конфигурацию RBAC
 rbac-load-error-desc = Не удалось получить роли тенанта с сервера. Проверьте права доступа или повторите попытку.

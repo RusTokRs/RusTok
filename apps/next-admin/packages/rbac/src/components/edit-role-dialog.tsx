@@ -14,6 +14,7 @@ import { Input } from '@/shared/ui/shadcn/input';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { toast } from 'sonner';
+import { roleMutationFailureDetail } from '../api/mutation-error';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import {
   updateRole,
@@ -125,8 +126,9 @@ export function EditRoleDialog({
         }
       } catch (err: unknown) {
         if (!mounted.current) return;
-        const message = err instanceof Error ? err.message : t('toast-error');
-        toast.error(message);
+        toast.error(
+          roleMutationFailureDetail(err) ?? t('mutation-unconfirmed')
+        );
       }
     });
   };

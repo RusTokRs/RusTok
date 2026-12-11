@@ -266,6 +266,10 @@ async fn execute_scoped_owner_request(
         return Err(ServerFnError::new(MUTATION_SCOPE_CHANGED));
     }
     let request_context = leptos_axum::extract::<RequestContext>().await.ok();
+    let locale = request_context
+        .as_ref()
+        .map(|context| context.locale.clone());
+    let is_mutation = rustok_graphql::GraphqlRequest::<()>::new(query, None).is_mutation();
 
     let runtime = use_context::<HostRuntimeContext>()
         .ok_or_else(|| ServerFnError::new("RBAC host context is temporarily unavailable"))?;
@@ -297,13 +301,24 @@ async fn execute_scoped_owner_request(
         .execute(Request::new(query).variables(Variables::from_json(variables)))
         .await;
     if let Some(error) = response.errors.first() {
+        let extension = |key| match error.extensions.as_ref().and_then(|values| values.get(key)) {
+            Some(async_graphql::Value::String(value)) => Some(value.as_str()),
+            _ => None,
+        };
+        let code = extension("code");
         tracing::warn!(
-            message = %error.message,
-            code = "rbac.admin_owner_request_rejected",
+            owner_code = ?code,
+            code = "rbac.admin_owner_request_failed",
             boundary = RBAC_ADMIN_BOUNDARY,
-            "RBAC admin request was rejected by the owner"
+            "RBAC admin request did not return a confirmed result"
         );
-        return Err(ServerFnError::new(error.message.clone()));
+        return Err(ServerFnError::new(super::public_owner_error(
+            &error.message,
+            code,
+            extension("outcome"),
+            is_mutation,
+            locale.as_deref(),
+        )));
     }
 
     serde_json::to_value(response.data).map_err(|error| {

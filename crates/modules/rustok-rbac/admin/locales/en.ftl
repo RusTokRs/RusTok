@@ -79,3 +79,6 @@ rbac-history-invalidActor = Enter a valid actor UUID. The current filters have n
 rbac-history-invalidDates = Enter valid dates with the start on or before the end.
 rbac-history-invalidUser = Enter a valid user UUID. The current filters have not changed.
 rbac-history-open = View history
+rbac-mutation-unconfirmed = Could not confirm the role change. Check the current role before trying again.
+rbac-error-unavailable = RBAC data could not be loaded
+rbac-error-signInRequired = Sign in to continue

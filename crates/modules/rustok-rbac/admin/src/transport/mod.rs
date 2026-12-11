@@ -12,6 +12,64 @@ use crate::model::{
     RbacRoleInfo, RbacRoleUpdate,
 };
 
+/// Metadata classifies the error, never message text. An uncertain write is
+/// not evidence that the owner rejected or rolled back the operation.
+fn public_owner_error(
+    message: &str,
+    code: Option<&str>,
+    outcome: Option<&str>,
+    is_mutation: bool,
+    locale: Option<&str>,
+) -> String {
+    use crate::i18n::t;
+    let message = message.trim();
+    if matches!(outcome, None | Some("rejected")) {
+        match code {
+            Some("BAD_USER_INPUT" | "CONFLICT" | "NOT_FOUND" | "PERMISSION_DENIED")
+                if !message.is_empty() =>
+            {
+                return message.to_owned();
+            }
+            Some("UNAUTHENTICATED") => {
+                return t(locale, "rbac.error.signInRequired", "Sign in to continue");
+            }
+            _ => {}
+        }
+    }
+    if is_mutation {
+        t(
+            locale,
+            "rbac.mutation.unconfirmed",
+            "Could not confirm the role change. Check the current role before trying again.",
+        )
+    } else {
+        t(
+            locale,
+            "rbac.error.unavailable",
+            "RBAC data could not be loaded",
+        )
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn owner_error_projection_preserves_refusals_but_not_uncertain_or_internal_details() {
+    let marker = "non-public transport details";
+    for (code, outcome) in [
+        (Some("INTERNAL_ERROR"), None),
+        (None, None),
+        (Some("CONFLICT"), Some("unknown")),
+    ] {
+        let message = public_owner_error(marker, code, outcome, true, Some("en"));
+        assert!(message.starts_with("Could not confirm"));
+        assert!(!message.contains(marker));
+    }
+    assert_eq!(
+        public_owner_error("Reload the role", Some("CONFLICT"), None, true, Some("en")),
+        "Reload the role"
+    );
+}
+
 pub use native_server_adapter::{
     assign_user_role_native, create_role_native, delete_role_native, fetch_bootstrap_native,
     update_role_native,

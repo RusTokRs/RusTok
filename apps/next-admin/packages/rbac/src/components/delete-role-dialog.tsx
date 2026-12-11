@@ -12,6 +12,7 @@ import {
 import { Button } from '@/shared/ui/shadcn/button';
 import { IconAlertTriangle, IconLock } from '@tabler/icons-react';
 import { toast } from 'sonner';
+import { roleMutationFailureDetail } from '../api/mutation-error';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { deleteRole, type RoleInfo } from '../api/roles';
 
@@ -70,8 +71,9 @@ export function DeleteRoleDialog({
         onOpenChange(false);
       } catch (err: unknown) {
         if (!mounted.current) return;
-        const message = err instanceof Error ? err.message : t('toast-error');
-        toast.error(message);
+        toast.error(
+          roleMutationFailureDetail(err) ?? t('mutation-unconfirmed')
+        );
       }
     });
   };

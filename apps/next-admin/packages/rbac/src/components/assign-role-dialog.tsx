@@ -21,6 +21,7 @@ import {
   SelectValue
 } from '@/shared/ui/shadcn/select';
 import { toast } from 'sonner';
+import { roleMutationFailureDetail } from '../api/mutation-error';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { assignUserRole, listAssignableUserRoles, type AssignUserRolePayload } from '../api/roles';
@@ -110,11 +111,12 @@ function AssignRoleForm({
         // Require a fresh catalog and explicit selection after an unconfirmed write.
         setRoleId('');
         reload();
-        if (err instanceof Error) {
-          toast.error(t('assign.toast.error', { error: err.message }));
-        } else {
-          toast.error(t('assign.toast.fail'));
-        }
+        const detail = roleMutationFailureDetail(err);
+        toast.error(
+          detail
+            ? t('assign.toast.error', { error: detail })
+            : t('mutation-unconfirmed')
+        );
       }
     });
   };
