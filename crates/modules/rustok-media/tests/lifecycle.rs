@@ -459,6 +459,46 @@ async fn rendition_is_content_addressed_by_source_and_recipe_and_reuses_ready_re
 }
 
 #[tokio::test]
+async fn rendition_requires_ready_source_and_rejects_same_size_corruption() {
+    let (database, storage, directory) = test_runtime().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage);
+    let upload = png_upload(tenant_id);
+    let source = upload.data.clone();
+    let item = service.upload(upload).await.unwrap();
+    let create = || CreateRenditionInput {
+        tenant_id,
+        asset_id: item.id,
+        purpose: "thumbnail".to_string(),
+        recipe: webp_recipe(),
+    };
+    blob::Entity::update_many()
+        .col_expr(blob::Column::State, sea_orm::sea_query::Expr::value(BlobState::Failed.as_str()))
+        .filter(blob::Column::AssetId.eq(item.id))
+        .exec(&database).await.unwrap();
+    assert!(matches!(service.create_rendition(create()).await, Err(MediaError::NotFound(id)) if id == item.id));
+    assert_eq!(rendition::Entity::find().count(&database).await.unwrap(), 0);
+    blob::Entity::update_many()
+        .col_expr(blob::Column::State, sea_orm::sea_query::Expr::value(BlobState::Ready.as_str()))
+        .filter(blob::Column::AssetId.eq(item.id))
+        .exec(&database).await.unwrap();
+
+    let path = directory.path().join(&item.storage_path);
+    let mut corrupt = source.to_vec();
+    corrupt[0] ^= 1;
+    std::fs::write(&path, corrupt).unwrap();
+    assert!(matches!(service.create_rendition(create()).await, Err(MediaError::InvalidMediaContent { .. })));
+    let failed = rendition::Entity::find().one(&database).await.unwrap().unwrap();
+    assert_eq!(failed.state, RenditionState::Failed.as_str());
+    assert!(failed.result_blob_id.is_none());
+    std::fs::write(&path, source).unwrap();
+    let recovered = service.create_rendition(create()).await.unwrap();
+    assert_eq!(recovered.id, failed.id);
+    assert_eq!(blob::Entity::find().filter(blob::Column::AssetId.eq(item.id)).count(&database).await.unwrap(), 2);
+}
+
+#[tokio::test]
 async fn presigned_session_finalization_is_idempotent_and_cleans_staging() {
     let (database, storage, _directory) = test_runtime().await;
     let storage = storage.with_signer(Arc::new(TestSigner));

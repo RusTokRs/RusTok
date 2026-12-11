@@ -933,7 +933,7 @@ impl MediaService {
             .one(&self.db)
             .await?
         {
-                    rustok_telemetry::metrics::record_media_upload_session("reused");
+            rustok_telemetry::metrics::record_media_upload_session("reused");
             return self.get(tenant_id, asset.id).await;
         }
         let now = Utc::now().fixed_offset();
@@ -1073,7 +1073,7 @@ impl MediaService {
                 return Err(error);
             }
         };
-            rustok_telemetry::metrics::record_media_upload_session("completed");
+        rustok_telemetry::metrics::record_media_upload_session("completed");
         Ok(item)
     }
 
@@ -1121,28 +1121,35 @@ impl MediaService {
             .recipe
             .validate(crate::image::ImageProcessingLimits::default())?;
         let recipe_hash = input.recipe.digest()?;
-        let (asset, source_blob) = AssetEntity::find_by_id(input.asset_id)
-            .filter(AssetCol::TenantId.eq(input.tenant_id))
-            .filter(AssetCol::LifecycleState.eq(AssetState::Active.as_str()))
-            .find_also_related(BlobEntity)
-            .one(&self.db)
+        let transaction = self.db.begin().await?;
+        let asset = self
+            .lock_asset_for_write(&transaction, input.tenant_id, input.asset_id)
             .await?
+            .filter(|asset| asset.lifecycle_state == AssetState::Active.as_str())
             .ok_or(MediaError::NotFound(input.asset_id))?;
-        let source_blob = source_blob.ok_or(MediaError::NotFound(input.asset_id))?;
+        let source_blob_id = asset.active_blob_id.ok_or(MediaError::NotFound(asset.id))?;
+        let source_blob = BlobEntity::find_by_id(source_blob_id)
+            .filter(BlobCol::TenantId.eq(input.tenant_id))
+            .filter(BlobCol::AssetId.eq(asset.id))
+            .filter(BlobCol::State.eq(BlobState::Ready.as_str()))
+            .one(&transaction)
+            .await?
+            .ok_or(MediaError::NotFound(asset.id))?;
         if !source_blob.mime_type.starts_with("image/") {
             return Err(MediaError::UnsupportedMimeType(source_blob.mime_type));
         }
 
         let now = Utc::now().fixed_offset();
         let existing = RenditionEntity::find()
+            .filter(RenditionCol::TenantId.eq(input.tenant_id))
+            .filter(RenditionCol::AssetId.eq(asset.id))
             .filter(RenditionCol::SourceBlobId.eq(source_blob.id))
             .filter(RenditionCol::RecipeHash.eq(&recipe_hash))
-            .one(&self.db)
+            .one(&transaction)
             .await?;
-        let (rendition_id, expected_state, expected_updated_at) = if let Some(existing) = existing {
-            if existing.state == RenditionState::Ready.as_str()
-                && let Some(item) = self.ready_rendition_item(&existing).await?
-            {
+        let claimed = if let Some(existing) = existing {
+            if let Some(item) = self.ready_rendition_item_on(&transaction, &existing).await? {
+                transaction.commit().await?;
                 return Ok(item);
             }
             let stale_before = now - chrono::Duration::minutes(5);
@@ -1154,10 +1161,22 @@ impl MediaService {
             {
                 return Err(MediaError::RenditionInProgress(existing.id));
             }
-            (existing.id, existing.state, existing.updated_at)
+            let claimed = RenditionEntity::update_many()
+                .col_expr(RenditionCol::State, sea_orm::sea_query::Expr::value(RenditionState::Processing.as_str()))
+                .col_expr(RenditionCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+                .col_expr(RenditionCol::LastError, sea_orm::sea_query::Expr::value(Option::<String>::None))
+                .filter(RenditionCol::Id.eq(existing.id))
+                .filter(RenditionCol::State.eq(existing.state))
+                .filter(RenditionCol::UpdatedAt.eq(existing.updated_at))
+                .exec(&transaction)
+                .await?;
+            if claimed.rows_affected != 1 {
+                return Err(MediaError::RenditionInProgress(existing.id));
+            }
+            existing.id
         } else {
             let rendition_id = generate_id();
-            let insert = RenditionActiveModel {
+            RenditionActiveModel {
                 id: Set(rendition_id),
                 tenant_id: Set(input.tenant_id),
                 asset_id: Set(asset.id),
@@ -1165,53 +1184,25 @@ impl MediaService {
                 result_blob_id: Set(None),
                 recipe_hash: Set(recipe_hash.clone()),
                 recipe: Set(serde_json::to_value(&input.recipe)?),
-                purpose: Set(purpose.clone()),
-                state: Set(RenditionState::Pending.as_str().to_string()),
+                purpose: Set(purpose),
+                state: Set(RenditionState::Processing.as_str().to_string()),
                 created_at: Set(now),
                 updated_at: Set(now),
                 last_error: Set(None),
             }
-            .insert(&self.db)
-            .await;
-            if let Err(error) = insert {
-                if let Some(concurrent) = RenditionEntity::find()
-                    .filter(RenditionCol::SourceBlobId.eq(source_blob.id))
-                    .filter(RenditionCol::RecipeHash.eq(&recipe_hash))
-                    .one(&self.db)
-                    .await?
-                {
-                    return Err(MediaError::RenditionInProgress(concurrent.id));
-                }
-                return Err(error.into());
-            }
-            (
-                rendition_id,
-                RenditionState::Pending.as_str().to_string(),
-                now,
-            )
-        };
-
-        let claim = RenditionEntity::update_many()
-            .col_expr(
-                RenditionCol::State,
-                sea_orm::sea_query::Expr::value(RenditionState::Processing.as_str()),
-            )
-            .col_expr(
-                RenditionCol::UpdatedAt,
-                sea_orm::sea_query::Expr::value(now),
-            )
-            .col_expr(
-                RenditionCol::LastError,
-                sea_orm::sea_query::Expr::value(Option::<String>::None),
-            )
-            .filter(RenditionCol::Id.eq(rendition_id))
-            .filter(RenditionCol::State.eq(expected_state))
-            .filter(RenditionCol::UpdatedAt.eq(expected_updated_at))
-            .exec(&self.db)
+            .insert(&transaction)
             .await?;
-        if claim.rows_affected != 1 {
-            return Err(MediaError::RenditionInProgress(rendition_id));
-        }
+            rendition_id
+        };
+        // Read the database's timestamp representation, not an application
+        // timestamp that may have different precision on PostgreSQL.
+        let claim = RenditionEntity::find_by_id(claimed)
+            .one(&transaction)
+            .await?
+            .ok_or(MediaError::NotFound(claimed))?;
+        transaction.commit().await?;
+        let rendition_id = claim.id;
+        let claimed_at = claim.updated_at;
 
         let source = match self
             .storage
@@ -1222,17 +1213,27 @@ impl MediaService {
             Ok(result) => match result.bytes().await {
                 Ok(bytes) => bytes,
                 Err(error) => {
-                    self.mark_rendition_failed(rendition_id, &error.to_string())
+                    self.mark_rendition_failed(rendition_id, claimed_at, &error.to_string())
                         .await;
                     return Err(error.into());
                 }
             },
             Err(error) => {
-                self.mark_rendition_failed(rendition_id, &error.to_string())
+                self.mark_rendition_failed(rendition_id, claimed_at, &error.to_string())
                     .await;
                 return Err(error.into());
             }
         };
+        if i64::try_from(source.len()).ok() != Some(source_blob.size)
+            || !hex::encode(Sha256::digest(&source)).eq_ignore_ascii_case(&source_blob.checksum_sha256)
+        {
+            let error = MediaError::InvalidMediaContent {
+                declared: source_blob.mime_type.clone(),
+                reason: "rendition source does not match immutable blob metadata".to_string(),
+            };
+            self.mark_rendition_failed(rendition_id, claimed_at, &error.to_string()).await;
+            return Err(error);
+        }
         let output_format = input.recipe.output.extension();
         let processing_started = std::time::Instant::now();
         let output = match self
@@ -1247,7 +1248,7 @@ impl MediaService {
                     "failed",
                     processing_started.elapsed().as_secs_f64(),
                 );
-                self.mark_rendition_failed(rendition_id, &error.to_string())
+                self.mark_rendition_failed(rendition_id, claimed_at, &error.to_string())
                     .await;
                 return Err(error.into());
             }
@@ -1284,7 +1285,7 @@ impl MediaService {
                 "failed",
                 processing_started.elapsed().as_secs_f64(),
             );
-            self.mark_rendition_failed(rendition_id, &error.to_string())
+            self.mark_rendition_failed(rendition_id, claimed_at, &error.to_string())
                 .await;
             return Err(error.into());
         }
@@ -1292,6 +1293,24 @@ impl MediaService {
         let timestamp = created_at.fixed_offset();
         let persistence = async {
             let transaction = self.db.begin().await?;
+            // Deletion, missing-source reconciliation and result publication
+            // all serialize on the owner asset before changing its blobs.
+            let current = self
+                .lock_asset_for_write(&transaction, input.tenant_id, asset.id)
+                .await?
+                .filter(|current| current.lifecycle_state == AssetState::Active.as_str()
+                    && current.active_blob_id == Some(source_blob.id))
+                .ok_or(MediaError::NotFound(asset.id))?;
+            let source_ready = BlobEntity::find_by_id(source_blob.id)
+                .filter(BlobCol::TenantId.eq(input.tenant_id))
+                .filter(BlobCol::AssetId.eq(current.id))
+                .filter(BlobCol::State.eq(BlobState::Ready.as_str()))
+                .one(&transaction)
+                .await?
+                .is_some();
+            if !source_ready {
+                return Err(MediaError::NotFound(asset.id));
+            }
             BlobActiveModel {
                 id: Set(result_blob_id),
                 tenant_id: Set(input.tenant_id),
@@ -1313,7 +1332,7 @@ impl MediaService {
             }
             .insert(&transaction)
             .await?;
-            RenditionEntity::update_many()
+            let published = RenditionEntity::update_many()
                 .col_expr(
                     RenditionCol::ResultBlobId,
                     sea_orm::sea_query::Expr::value(result_blob_id),
@@ -1327,36 +1346,40 @@ impl MediaService {
                     sea_orm::sea_query::Expr::value(timestamp),
                 )
                 .filter(RenditionCol::Id.eq(rendition_id))
+                .filter(RenditionCol::State.eq(RenditionState::Processing.as_str()))
+                .filter(RenditionCol::UpdatedAt.eq(claimed_at))
                 .exec(&transaction)
                 .await?;
-            transaction.commit().await
+            if published.rows_affected != 1 {
+                return Err(MediaError::RenditionInProgress(rendition_id));
+            }
+            transaction.commit().await?;
+            Ok::<_, MediaError>(())
         }
         .await;
 
         if let Err(error) = persistence {
-            match RenditionEntity::find_by_id(rendition_id)
+            // A different worker's ready result does not prove that this
+            // attempt's object was committed. Verify the exact result blob.
+            match BlobEntity::find_by_id(result_blob_id)
+                .filter(BlobCol::TenantId.eq(input.tenant_id))
+                .filter(BlobCol::AssetId.eq(asset.id))
+                .filter(BlobCol::ObjectKey.eq(&object_key))
                 .one(&self.db)
                 .await
             {
-                Ok(Some(rendition)) => match self.ready_rendition_item(&rendition).await {
-                    Ok(Some(item)) => {
-                        rustok_telemetry::metrics::record_media_rendition(
-                            output_format,
-                            "ready",
-                            processing_started.elapsed().as_secs_f64(),
-                        );
+                Ok(Some(_)) => {
+                    let rendition = RenditionEntity::find_by_id(rendition_id)
+                        .one(&self.db)
+                        .await?
+                        .ok_or(MediaError::NotFound(rendition_id))?;
+                    if rendition.result_blob_id == Some(result_blob_id)
+                        && let Some(item) = self.ready_rendition_item_on(&self.db, &rendition).await?
+                    {
                         return Ok(item);
                     }
-                    Ok(None) => {}
-                    Err(verification_error) => {
-                        tracing::error!(
-                            path = %object_key,
-                            error = %verification_error,
-                            "Rendition commit outcome is unknown; preserving object"
-                        );
-                        return Err(error.into());
-                    }
-                },
+                    return Err(error);
+                }
                 Ok(None) => {}
                 Err(verification_error) => {
                     tracing::error!(
@@ -1364,7 +1387,7 @@ impl MediaService {
                         error = %verification_error,
                         "Rendition commit outcome is unknown; preserving object"
                     );
-                    return Err(error.into());
+                    return Err(error);
                 }
             }
             if let Err(cleanup_error) = self.storage.objects.delete(key.as_path()).await {
@@ -1374,7 +1397,7 @@ impl MediaService {
                     "Failed to compensate uncommitted rendition object"
                 );
             }
-            self.mark_rendition_failed(rendition_id, &error.to_string())
+            self.mark_rendition_failed(rendition_id, claimed_at, &error.to_string())
                 .await;
             rustok_telemetry::metrics::record_media_rendition(
                 output_format,
@@ -1395,7 +1418,7 @@ impl MediaService {
             asset_id: asset.id,
             source_blob_id: source_blob.id,
             result_blob_id,
-            purpose,
+            purpose: claim.purpose,
             recipe_hash,
             mime_type: output.mime_type.to_string(),
             size,
@@ -1406,16 +1429,22 @@ impl MediaService {
         })
     }
 
-    async fn ready_rendition_item(
+    async fn ready_rendition_item_on(
         &self,
+        connection: &impl ConnectionTrait,
         rendition: &crate::entities::rendition::Model,
     ) -> Result<Option<MediaRenditionItem>> {
+        if rendition.state != RenditionState::Ready.as_str() {
+            return Ok(None);
+        }
         let Some(result_blob_id) = rendition.result_blob_id else {
             return Ok(None);
         };
         let Some(blob) = BlobEntity::find_by_id(result_blob_id)
+            .filter(BlobCol::TenantId.eq(rendition.tenant_id))
+            .filter(BlobCol::AssetId.eq(rendition.asset_id))
             .filter(BlobCol::State.eq(BlobState::Ready.as_str()))
-            .one(&self.db)
+            .one(connection)
             .await?
         else {
             return Ok(None);
@@ -1437,7 +1466,12 @@ impl MediaService {
         }))
     }
 
-    async fn mark_rendition_failed(&self, rendition_id: Uuid, error: &str) {
+    async fn mark_rendition_failed(
+        &self,
+        rendition_id: Uuid,
+        claimed_at: chrono::DateTime<chrono::FixedOffset>,
+        error: &str,
+    ) {
         let result = RenditionEntity::update_many()
             .col_expr(
                 RenditionCol::State,
@@ -1452,6 +1486,8 @@ impl MediaService {
                 sea_orm::sea_query::Expr::value(error.chars().take(4_096).collect::<String>()),
             )
             .filter(RenditionCol::Id.eq(rendition_id))
+            .filter(RenditionCol::State.eq(RenditionState::Processing.as_str()))
+            .filter(RenditionCol::UpdatedAt.eq(claimed_at))
             .exec(&self.db)
             .await;
         if let Err(database_error) = result {
