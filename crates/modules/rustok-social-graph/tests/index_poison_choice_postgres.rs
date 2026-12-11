@@ -133,6 +133,14 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
         assert_eq!(status.generation, 2);
         assert!(status.is_open());
         assert!(admission_migration.down(&manager).await.is_err());
+        assert!(matches!(owner.verify_paused_receipt_drain(fresh_group, winner, 1, false).await,
+            Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)));
+        assert_eq!(owner.change_physical_route_admission(fresh_group, winner, 2, false, "fixture").await?, 3);
+        owner.verify_paused_receipt_drain(fresh_group, winner, 3, false).await?;
+        assert!(matches!(owner.verify_paused_receipt_drain(fresh_group, winner, 1, false).await,
+            Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)));
+        assert!(matches!(owner.verify_paused_receipt_drain(fresh_group, winner, 3, true).await,
+            Err(SocialGraphIndexDlqReceiptError::OutboxDrainIncomplete))); // fixture has no Outbox schema
 
         let (owner_id, neutral_id) = identities(tenant, 10)?;
         assert_eq!(owner.reserve_and_claim(&owner_id, "fixture.owner", 1, Uuid::new_v4(), LEASE).await?,
@@ -223,6 +231,14 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
         assert!(matches!(owner.adopt_legacy_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &other_route, "fixture", &evidence).await,
             Err(SocialGraphIndexDlqReceiptError::RouteConflict)));
         assert!(matches!(migration.down(&manager).await, Err(_)));
+        assert_eq!(owner.change_physical_route_admission(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &route, 0, false, "fixture").await?, 1);
+        assert!(matches!(owner.verify_paused_receipt_drain(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &route, 1, false).await,
+            Err(SocialGraphIndexDlqReceiptError::OwnerDrainIncomplete)));
+        // Exercise both independently. These test-only settlements are not
+        // maintenance operations and do not authorize real broker ACKs.
+        owner_db.execute_unprepared("UPDATE social_graph_index_dlq_receipts SET state = 'acknowledged', published_at = CURRENT_TIMESTAMP, acknowledged_at = CURRENT_TIMESTAMP, publisher_id = NULL, lease_expires_at = NULL").await?;
+        assert!(matches!(owner.verify_paused_receipt_drain(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &route, 1, false).await,
+            Err(SocialGraphIndexDlqReceiptError::NeutralDrainIncomplete)));
         Ok(())
     }.await;
     control.execute_unprepared(&format!(r#"DROP SCHEMA "{schema}" CASCADE"#)).await?;

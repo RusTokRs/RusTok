@@ -259,3 +259,27 @@ may settle, and a blocked poll may need explicit host shutdown. Stop all old
 binaries before deploying; stop/wait for all active hosts and verify broker
 membership separately before any maintenance. Pause neither proves a drained
 route nor permits switching fingerprints, resetting offsets or compaction.
+
+### Old-route drain preflight (SQL component)
+
+After stopping publication, pausing intake at the drained tail and stopping
+all old workers, use the existing CLI with the exact paused generation:
+
+```sh
+cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- check-receipts <bound-route-fingerprint> <paused-generation> <outbox|iggy>
+```
+
+Choose the historical source profile, not the desired future profile.
+The command checks the route/generation and requires every owner and neutral
+poison receipt to have durable acknowledged state. Even published receipts
+without post-ACK bookkeeping fail closed. For Outbox it also runs the canonical
+deployment-wide Outbox drain check, including pending/failed events, open
+dispatches, stored consumer positions and outstanding retention obligations.
+For standalone Iggy it does **not** check journal/WAL settlement; use the
+journal owner's existing verification for that component. No rows are updated.
+The SQL preflight holds non-waiting receipt and admission write-exclusion
+locks and releases them on exit; it is not global quiescence proof. The Events
+facade separately exposes strict paused broker drain (complete retained
+history, no group members, exact tail ACKs). Persisting coordinated evidence
+and performing a route transition remain separate work. Do not alter receipt
+states or offsets to pass this preflight.

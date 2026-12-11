@@ -351,6 +351,12 @@ admission generation supports audited CAS pause and same-route resume.
 Canonical workers must match the open generation around cursor open/poll;
 already admitted work may settle. Operators must separately stop all hosts
 and prove old-route drain; neither pause nor resume changes the fingerprint.
+The Events facade exposes strict paused broker drain observation (no group
+members, persisted policy, complete retained history, exact committed tails,
+repeated identity checks). The Social Graph owner provides a separate SQL
+preflight bound to the paused generation, rejecting unresolved owner/neutral
+receipts and optionally checking the canonical global Outbox drain. Standalone
+journal settlement and coordinated durable cutover proof remain separate.
 These guards are not an atomic broker fence or proof that earlier offsets cannot replay;
 metadata-preserving restore remains outside the observed identity.
 Stop old workers before

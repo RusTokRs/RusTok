@@ -151,6 +151,12 @@ pub enum SocialGraphIndexDlqReceiptError {
     RouteAdmissionClosed,
     #[error("Social Graph Index physical route admission change conflicts with the current generation or state")]
     RouteAdmissionConflict,
+    #[error("Social Graph Index owner poison history contains unacknowledged receipts")]
+    OwnerDrainIncomplete,
+    #[error("Social Graph Index neutral poison history contains unacknowledged receipts")]
+    NeutralDrainIncomplete,
+    #[error("Social Graph Index Outbox drain verification failed")]
+    OutboxDrainIncomplete,
     #[error("stored Social Graph Index DLQ receipt state is invalid: {0}")]
     InvalidStoredState(String),
     #[error("Social Graph Index DLQ publish claim was lost")]
@@ -169,6 +175,9 @@ impl SocialGraphIndexDlqReceiptError {
             Self::RouteAdoptionConflict => "social_graph.index.physical_route_adoption_conflict",
             Self::RouteAdmissionClosed => "social_graph.index.physical_route_admission_closed",
             Self::RouteAdmissionConflict => "social_graph.index.physical_route_admission_conflict",
+            Self::OwnerDrainIncomplete => "social_graph.index.owner_drain_incomplete",
+            Self::NeutralDrainIncomplete => "social_graph.index.neutral_drain_incomplete",
+            Self::OutboxDrainIncomplete => "social_graph.index.outbox_drain_incomplete",
             Self::InvalidStoredState(_) => "social_graph.index.dlq_receipt_state_invalid",
             Self::ClaimLost => "social_graph.index.dlq_receipt_claim_lost",
             Self::Storage(_) => "social_graph.index.dlq_receipt_storage_failed",
@@ -359,6 +368,98 @@ impl SocialGraphIndexDlqReceiptStore {
                 transaction.commit().await.map_err(storage_error)?;
                 Ok(generation)
             }
+            Err(error) => {
+                transaction.rollback().await.map_err(storage_error)?;
+                Err(error)
+            }
+        }
+    }
+
+    /// SQL component of offline old-route drain. A successful result says
+    /// only that the exact generation is paused and the requested SQL
+    /// obligations are settled at this transaction boundary.
+    ///
+    /// The caller must stop all old workers and publishers, prevent broker
+    /// administration, verify the strict broker drain separately, and keep
+    /// those constraints in place. No broker I/O or network callbacks here.
+    pub async fn verify_paused_receipt_drain_on(
+        transaction: &DatabaseTransaction,
+        group: &str,
+        route: &str,
+        generation: i64,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        validate_identity_part("consumer_group", group)?;
+        validate_fingerprint("route_fingerprint", route)?;
+        if generation <= 0 || generation % 2 == 0 {
+            return Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict);
+        }
+        let backend = transaction.get_database_backend();
+        if backend != DbBackend::Postgres {
+            return Err(SocialGraphIndexDlqReceiptError::Storage(
+                "offline receipt drain requires PostgreSQL".into(),
+            ));
+        }
+        // Non-waiting write exclusion avoids deadlock with an in-flight
+        // owner/neutral transaction. Match offline adoption lock order.
+        transaction.execute_unprepared(
+            "LOCK TABLE social_graph_index_source_routes, social_graph_index_dlq_receipts, social_graph_index_source_completions IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+        ).await.map_err(storage_error)?;
+        transaction.execute_unprepared(
+            "LOCK TABLE social_graph_index_source_admission_changes IN SHARE MODE NOWAIT",
+        ).await.map_err(storage_error)?;
+        ConsumerPoisonReceiptStore::lock_receipts_for_offline_reconciliation_on(transaction)
+            .await.map_err(storage_error)?;
+        let admission = Self::physical_route_admission_on(transaction, group).await?
+            .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
+        if admission.route_fingerprint != route {
+            return Err(SocialGraphIndexDlqReceiptError::RouteConflict);
+        }
+        if admission.is_open() || admission.generation != generation {
+            return Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict);
+        }
+        if transaction.query_one_raw(Statement::from_sql_and_values(
+            backend,
+            "SELECT 1 FROM social_graph_index_dlq_receipts WHERE consumer_group = $1 AND state <> 'acknowledged' LIMIT 1",
+            vec![group.to_owned().into()],
+        )).await.map_err(storage_error)?.is_some() {
+            return Err(SocialGraphIndexDlqReceiptError::OwnerDrainIncomplete);
+        }
+        if ConsumerPoisonReceiptStore::has_unacknowledged_receipts_for_group_on(transaction, group)
+            .await.map_err(storage_error)? {
+            return Err(SocialGraphIndexDlqReceiptError::NeutralDrainIncomplete);
+        }
+        Ok(())
+    }
+
+    /// Read-only SQL preflight for operators. For Outbox-backed routes, also
+    /// run the canonical, deployment-wide Outbox drain in the same transaction.
+    /// That conservative check must not be replaced with consumer retirement
+    /// or a custom query that would overlook outstanding obligations.
+    pub async fn verify_paused_receipt_drain(
+        &self,
+        group: &str,
+        route: &str,
+        generation: i64,
+        include_outbox: bool,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let result = async {
+            if transaction.get_database_backend() == DbBackend::Postgres {
+                transaction.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                    .await.map_err(storage_error)?;
+            }
+            Self::verify_paused_receipt_drain_on(&transaction, group, route, generation).await?;
+            if include_outbox {
+                rustok_outbox::verify_standalone_drain_in_tx(&transaction)
+                    .await.map_err(|error| {
+                        tracing::warn!(%error, "Outbox drain preflight refused Social Graph route drain");
+                        SocialGraphIndexDlqReceiptError::OutboxDrainIncomplete
+                    })?;
+            }
+            Ok(())
+        }.await;
+        match result {
+            Ok(()) => transaction.commit().await.map_err(storage_error),
             Err(error) => {
                 transaction.rollback().await.map_err(storage_error)?;
                 Err(error)

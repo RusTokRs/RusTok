@@ -288,6 +288,24 @@ impl ConsumerPoisonReceiptStore {
         )).await.map_err(storage_error)?.is_some())
     }
 
+    /// Offline drain component. The caller holds the neutral receipt write
+    /// exclusion lock and must independently prove broker and host quiescence.
+    /// Published without durable ACK bookkeeping is conservatively unsettled.
+    pub async fn has_unacknowledged_receipts_for_group_on(
+        transaction: &DatabaseTransaction,
+        group: &str,
+    ) -> Result<bool, ConsumerPoisonReceiptError> {
+        validate_identity_part("consumer_group", group)?;
+        let backend = transaction.get_database_backend();
+        ensure_supported_backend(backend)?;
+        let prefix = placeholder_prefix(backend);
+        Ok(transaction.query_one_raw(Statement::from_sql_and_values(
+            backend,
+            format!("SELECT 1 FROM iggy_consumer_poison_receipts WHERE consumer_group = {prefix}1 AND state <> 'acknowledged' LIMIT 1"),
+            vec![group.to_owned().into()],
+        )).await.map_err(storage_error)?.is_some())
+    }
+
     /// Install the owner-side read port at runtime composition, not at send time.
     pub fn with_claim_guard(mut self, guard: Arc<dyn ConsumerPoisonClaimGuard>) -> Self {
         self.claim_guard = Some(guard);

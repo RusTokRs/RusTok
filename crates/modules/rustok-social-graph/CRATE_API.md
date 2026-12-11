@@ -211,6 +211,11 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
   resume does not authorize an earlier worker. Admission is checked before
   and after opening and polling the cursor. Already admitted work may settle;
   pause does not establish broker drain or global quiescence.
+- `verify_paused_receipt_drain_on` checks the exact paused generation and
+  owner/neutral receipt settlement under transaction-local write exclusion.
+  `verify_paused_receipt_drain` optionally includes the canonical global
+  Outbox drain in that transaction. Neither operation changes receipts or
+  proves standalone journal/broker drain; the caller owns quiescence.
 - `adopt_legacy_physical_route` is the offline owner maintenance operation,
   exposed by the `rustok-social-graph-source-route` binary. It records the
   independently attested historical route, operator label and evidence SHA-256

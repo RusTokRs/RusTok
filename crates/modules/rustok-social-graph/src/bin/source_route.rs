@@ -11,6 +11,7 @@ const DATABASE_URL_ENV: &str = "RUSTOK_SOCIAL_GRAPH_ROUTE_DATABASE_URL";
 const USAGE: &str = "Usage: rustok-social-graph-source-route adopt <historical-route-fingerprint> <evidence-file> <operator-id> --attest-offline-history\n\
     Or: rustok-social-graph-source-route status\n\
     Or: rustok-social-graph-source-route <pause|resume> <bound-route-fingerprint> <expected-generation> <operator-id>\n\
+    Or: rustok-social-graph-source-route check-receipts <bound-route-fingerprint> <paused-generation> <outbox|iggy>\n\
     Adoption requires independent history evidence and stopped writers. Pause is not drain proof.\n\
     Set RUSTOK_SOCIAL_GRAPH_ROUTE_DATABASE_URL to the writer PostgreSQL URL.";
 
@@ -40,12 +41,18 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
     enum Command<'a> {
         Adopt { route: &'a str, operator: &'a str, digest: String },
         Status,
+        CheckReceipts { route: &'a str, generation: i64, include_outbox: bool },
         Change { route: &'a str, operator: &'a str, generation: i64, open: bool },
     }
     let command = match args.as_slice() {
         ["adopt", route, evidence_file, operator, "--attest-offline-history"] =>
             Command::Adopt { route, operator, digest: evidence_digest(evidence_file)? },
         ["status"] => Command::Status,
+        ["check-receipts", route, generation, profile @ ("outbox" | "iggy")] => {
+            let generation = generation.parse::<i64>().ok().filter(|n| *n > 0 && *n % 2 == 1)
+                .ok_or("Paused generation must be a positive odd integer.")?;
+            Command::CheckReceipts { route, generation, include_outbox: *profile == "outbox" }
+        }
         [action @ ("pause" | "resume"), route, generation, operator] => {
             let generation = generation.parse::<i64>().ok().filter(|n| *n >= 0)
                 .ok_or("Expected generation must be a nonnegative integer.")?;
@@ -76,6 +83,13 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
             Some(status) => format!("Route {}, generation {}, admission {}.",
                 status.route_fingerprint, status.generation, if status.is_open() { "open" } else { "paused" }),
         }),
+        Command::CheckReceipts { route, generation, include_outbox } => store
+            .verify_paused_receipt_drain(group, route, generation, include_outbox).await
+            .map(|()| if include_outbox {
+                "SQL poison receipts and deployment-wide Outbox drain checked. Broker drain and quiescence are NOT established.".into()
+            } else {
+                "SQL poison receipts checked only. Journal, broker drain and quiescence are NOT established.".into()
+            }),
         Command::Change { route, operator, generation, open } => store
             .change_physical_route_admission(group, route, generation, open, operator).await
             .map(|next| format!("Admission {} at generation {next}. This does not prove drain.",
