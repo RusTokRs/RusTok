@@ -269,6 +269,7 @@ if (decodedStart < 0 || decodedLookup <= decodedStart || decodedRecovery <= deco
 }
 const decodedRecoveryFlow = files.worker.slice(decodedLookup, decodedProject);
 for (const marker of [
+  "ensure_no_owner_dlq_for_neutral_event(consumed)",
   "ConsumerPoisonReceiptState::Reserved | ConsumerPoisonReceiptState::Publishing",
   "establish_neutral_poison_result(",
   "&receipt.stable_error_code, receipt.first_delivery_attempt_count",

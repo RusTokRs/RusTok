@@ -530,6 +530,12 @@ async fn process_delivery(
         Err(error) => return Err(format!("neutral poison recovery lookup failed [{error:?}]")),
     };
     if let Some(receipt) = existing {
+        if let Err(error) = consumer.ensure_no_owner_dlq_for_neutral_event(consumed).await {
+            runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_POISON_RECEIPT, error.stable_code());
+            tracing::error!(error_code = error.stable_code(),
+                "Cannot establish exclusive neutral poison recovery authority");
+            return Err(format!("neutral poison owner conflict check failed [{}]", error.stable_code()));
+        }
         if matches!(receipt.state, ConsumerPoisonReceiptState::Reserved | ConsumerPoisonReceiptState::Publishing) {
             let poison = consumed.semantic_poison(
                 &receipt.stable_error_code, receipt.first_delivery_attempt_count,

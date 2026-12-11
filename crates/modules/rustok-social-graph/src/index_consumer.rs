@@ -694,6 +694,30 @@ impl SocialGraphIndexConsumer {
         Ok(())
     }
 
+    /// A neutral receipt and an owner DLQ receipt cannot both authorize the
+    /// same physical delivery. Check the indexed source, not the logical event
+    /// key alone, before recovering a neutral choice from a decoded envelope.
+    pub async fn ensure_no_owner_dlq_for_neutral_event(
+        &self,
+        consumed: &ContractEventDelivery,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        consumed.validate_connector_metadata()
+            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?;
+        let offset = consumed.offset().ok_or(
+            SocialGraphIndexDlqReceiptError::InvalidIdentity {
+                field: "source_offset",
+                reason: "connector metadata did not provide an offset",
+            },
+        )?;
+        if self.dlq_receipts.find_by_physical_source(
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, consumed.stream(), consumed.topic(),
+            consumed.partition(), offset, consumed.raw_payload(),
+        ).await?.is_some() {
+            return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
+        }
+        Ok(())
+    }
+
     /// Called only after Events verifies a durable neutral terminal receipt.
     /// A previously undecodable delivery may now be a valid envelope; its
     /// Outbox obligation must be backfilled without applying an Index mutation.
