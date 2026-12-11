@@ -168,7 +168,12 @@ the exact total is one, and there is no continuation. A root-only query still
 sees both Products. After applying only the current target mutation, both
 Products appear on consecutive pages, each reporting the exact total of two.
 The Variant case runs the linked cursor check through a freshly composed
-query runtime. Aggregate ordering still uses bounded offsets, not cursors.
+query runtime. A second check keeps both linked filters and projections and
+orders by descending `MAX(sales_channels.name)` on one-item offset pages in
+that query-only runtime. Lag in either target leaves one Product and no next
+page. With both targets current, this order reverses the root title and ID
+order. The exact total stays the same on every page, including the empty
+page past the end. Aggregate ordering still uses bounded offsets, not cursors.
 
 The expanded fixture passed on disposable PostgreSQL 16.16 (`C.UTF-8`, UTF8):
 one test, no database skip, on base `2a283acb` plus these assertions and an

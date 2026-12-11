@@ -268,6 +268,7 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
     let restarted_query = database.fresh_query_runtime().await?;
     let combined = combined_link_query()?;
     assert_link_filter_cursor(&restarted_query, combined.clone(), &[PRODUCT_B_ID]).await?;
+    assert_combined_link_offsets(&restarted_query, combined.clone(), &[PRODUCT_B_ID]).await?;
     assert_ids_unordered(
         restarted_query
             .execute_query(variant_stale_match_query()?)
@@ -374,6 +375,7 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
     .await?;
 
     assert_link_filter_cursor(&restarted_query, combined.clone(), &[PRODUCT_B_ID]).await?;
+    assert_combined_link_offsets(&restarted_query, combined.clone(), &[PRODUCT_B_ID]).await?;
     let applied_channel =
         materialize_current(&runtime, SALES_CHANNEL_SOURCE, channel_key(CHANNEL_A_ID)?).await?;
     assert_eq!(applied_channel, channel_a_current);
@@ -400,6 +402,12 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
         &restarted_query,
         combined.clone(),
         &[PRODUCT_A_ID, PRODUCT_B_ID],
+    )
+    .await?;
+    assert_combined_link_offsets(
+        &restarted_query,
+        combined.clone(),
+        &[PRODUCT_B_ID, PRODUCT_A_ID],
     )
     .await?;
     let page = restarted_query.execute_query(combined.clone()).await?;
@@ -711,6 +719,32 @@ async fn assert_link_filter_cursor(
         assert_eq!(page.next_cursor.is_some(), has_more);
         after = page.next_cursor.clone();
         assert_ids_ordered(page, &[id], expected.len() as u64);
+    }
+    Ok(())
+}
+
+async fn assert_combined_link_offsets(
+    runtime: &SharedIndexQueryRuntime,
+    mut query: IndexQuery,
+    expected: &[Uuid],
+) -> TestResult<()> {
+    // Descending Channel names put B before A, reversing both the root title
+    // and the entity ID order. Keep both linked filters and projected fields.
+    query.order_by = vec![OrderExpr {
+        field: sales_channels_name_path()?,
+        direction: OrderDirection::MaxDesc,
+    }];
+    for offset in 0..=expected.len() {
+        query.pagination = Pagination::Offset {
+            limit: 1,
+            offset: offset as u64,
+        };
+        let page = runtime.execute_query(query.clone()).await?;
+        assert_eq!(page.has_more, offset + 1 < expected.len());
+        assert!(page.next_cursor.is_none());
+        // Even the empty page after the last row still reports the full count.
+        let expected_page = expected.get(offset..=offset).unwrap_or(&[]);
+        assert_ids_ordered(page, expected_page, expected.len() as u64);
     }
     Ok(())
 }
