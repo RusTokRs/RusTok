@@ -191,6 +191,7 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
                             </p>
                         }.into_any())
                     } else if pending_request.get().is_some() {
+                        let retry_label = t(locale.as_deref(), "blog.moderation.retry", "Retry moderation");
                         Some(view! {
                             <div role="status" class="mt-4 space-y-2">
                                 <p class="text-sm">
@@ -200,7 +201,7 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
                                     disabled=busy_request.get().is_some() || journal_scope.get().is_none()
                                     on_click=Box::new(move || submit.run(None))
                                 >
-                                    {t(locale.as_deref(), "blog.moderation.retry", "Retry moderation")}
+                                    {retry_label}
                                 </Button>
                             </div>
                         }.into_any())
