@@ -57,3 +57,17 @@ fn moderation_journal_retains_decision_and_rejects_scope_substitution() {
     assert_eq!(decode_moderation(scope, &Uuid::new_v4().to_string(), &raw), Err(JournalError::Changed));
     assert_eq!(decode_moderation(scope, &post, "{}"), Err(JournalError::Invalid));
 }
+
+#[test]
+fn queue_provenance_rejects_other_principals_posts_pages_and_generations() {
+    use crate::core::{EditorPrincipal, ModerationQueueKey};
+    let owner = EditorPrincipal { actor_id: Some(Uuid::new_v4().to_string()), tenant: Some("tenant-a".into()) };
+    let post = Some(Uuid::new_v4().to_string());
+    let key = ModerationQueueKey::new(post.clone(), owner.clone(), 3, 4);
+    assert_eq!(key.corrected_page(20, 21), 2);
+    assert_eq!(key.corrected_page(20, 0), 1);
+    assert_ne!(key, ModerationQueueKey::new(post.clone(), owner.clone(), 2, 4));
+    assert_ne!(key, ModerationQueueKey::new(post.clone(), owner.clone(), 3, 5));
+    assert_ne!(key, ModerationQueueKey::new(Some(Uuid::new_v4().to_string()), owner.clone(), 3, 4));
+    assert_ne!(key, ModerationQueueKey::new(post, EditorPrincipal { tenant: Some("tenant-b".into()), ..owner }, 3, 4));
+}

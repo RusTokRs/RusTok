@@ -75,6 +75,7 @@ export function BlogModerationPanel({
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setData(null);
     setLoadError(null);
     listBlogModerationComments(postId, locale, page, PER_PAGE, {
       expectedSessionId,
@@ -108,6 +109,7 @@ export function BlogModerationPanel({
     const retained = journal.request;
     // A different decision must never replace an unresolved command.
     if ((retained && input) || (!retained && !input)) return;
+    if (input && (loading || loadError || !data?.items.some((comment) => comment.id === input.id))) return;
     let request: ModerationInput;
     try {
       const candidate = retained ?? input;
@@ -234,7 +236,11 @@ export function BlogModerationPanel({
               size='sm'
               variant='outline'
               disabled={page <= 1 || actionsDisabled}
-              onClick={() => setPage((value) => Math.max(1, value - 1))}
+              onClick={() => {
+                setLoading(true);
+                setData(null);
+                setPage((value) => Math.max(1, value - 1));
+              }}
             >
               {t('pagination.previous')}
             </Button>
@@ -243,9 +249,11 @@ export function BlogModerationPanel({
               size='sm'
               variant='outline'
               disabled={page >= totalPages || actionsDisabled}
-              onClick={() =>
-                setPage((value) => Math.min(totalPages, value + 1))
-              }
+              onClick={() => {
+                setLoading(true);
+                setData(null);
+                setPage((value) => Math.min(totalPages, value + 1));
+              }}
             >
               {t('pagination.next')}
             </Button>

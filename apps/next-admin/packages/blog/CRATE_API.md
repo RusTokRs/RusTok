@@ -85,6 +85,6 @@ session storage before dispatch. An ambiguous error or reload exposes an explici
 retry of that frozen command; no new decision can replace it. Only a positive
 owner acknowledgement clears the exact record. Storage errors block dispatch.
 The boolean mutation does not currently distinguish durable rejection from
-uncertain failure; recovery may require operator investigation. Browser execution,
+uncertain failure; recovery may require operator investigation. Browser execution
 and stale moderation revision checks remain open. Leptos now also retains the
 same logical command across its native and GraphQL paths.

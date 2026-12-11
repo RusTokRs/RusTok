@@ -2290,3 +2290,12 @@ verifies the expected principal on native and explicit-bearer GraphQL dispatch.
 Both clients expose explicit same-command retry. Rust regression source covers
 scope, target and serialization. Typed terminal rejection, moderation revision
 preconditions, TCP user attribution and browser verification remain open.
+
+Queue provenance is now checked against post, actor, tenant, page and refresh
+generation before Leptos renders or starts a new moderation decision. A page
+that became empty after concurrent removal is reloaded at the actual bounded
+page. Next clears old queue data during navigation/loading and rejects new
+commands outside the displayed page. The retained-command retry remains
+independent of queue membership. This is UI snapshot fencing, not owner-level
+optimistic concurrency; that precondition is still pending. The regression
+source is unrun.

@@ -93,3 +93,23 @@ pub(crate) fn decode_moderation(scope: CreationScope, post_id: &str, raw: &str) 
     encode_moderation(scope, &record.request)?;
     Ok(record.request)
 }
+
+/// Provenance of a rendered queue. No credentials are serialized with the page.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) struct ModerationQueueKey {
+    pub post_id: Option<String>,
+    pub actor_id: Option<String>,
+    pub tenant: Option<String>,
+    pub page: u64,
+    pub generation: u64,
+}
+
+impl ModerationQueueKey {
+    pub(crate) fn new(post_id: Option<String>, principal: super::EditorPrincipal, page: u64, generation: u64) -> Self {
+        Self { post_id: moderation_post_id(post_id), actor_id: principal.actor_id, tenant: principal.tenant, page: page.max(1), generation }
+    }
+
+    pub(crate) fn corrected_page(&self, per_page: u64, total: u64) -> u64 {
+        super::moderation_page_view(self.page, per_page, total).current_page
+    }
+}

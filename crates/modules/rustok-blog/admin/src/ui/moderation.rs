@@ -70,37 +70,37 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
 
     // Resolved by the request: the page mounts inside the `Async` admin layout, so a
     // `LocalResource` here leaves the reader with the `Suspense` fallback.
+    let queue_key = Memo::new(move |_| core::ModerationQueueKey::new(
+        selected_post_query.get(), principal.get(), page.get(), refresh_nonce.get(),
+    ));
     let comments_resource = Resource::new(
-        move || {
-            (
-                selected_post_query.get(),
-                token.get(),
-                tenant.get(),
-                resource_locale.clone(),
-                page.get().max(1),
-                refresh_nonce.get(),
-            )
-        },
-        move |(post_id, token, tenant, locale, page, _generation)| async move {
-            let Some(post_id) = post_id
-                .map(|value| value.trim().to_string())
-                .filter(|value| !value.is_empty())
-            else {
-                return Ok::<Option<BlogModerationCommentList>, transport::ApiError>(None);
+        move || (queue_key.get(), token.get(), resource_locale.clone()),
+        move |(key, token, locale)| async move {
+            let Some(post_id) = key.post_id.clone() else {
+                return Ok::<Option<(core::ModerationQueueKey, BlogModerationCommentList)>, transport::ApiError>(None);
             };
-
             transport::fetch_moderation_comments(
                 token,
-                tenant,
+                key.tenant.clone(),
                 post_id,
                 locale,
-                page,
+                key.page,
                 MODERATION_PAGE_SIZE,
             )
             .await
-            .map(Some)
+            .map(|comments| Some((key, comments)))
         },
     );
+    Effect::new(move |_| {
+        if let Some(Ok(Some((key, comments)))) = comments_resource.get() {
+            if key == queue_key.get() {
+                let corrected = key.corrected_page(MODERATION_PAGE_SIZE, comments.total);
+                if corrected != key.page {
+                    set_page.set(corrected);
+                }
+            }
+        }
+    });
 
     let submit = Callback::new(move |decision: Option<(String, BlogModerationStatus)>| {
         if journal_failed.get_untracked() || !core::ModerationRequest::can_start(busy_request.get_untracked().as_ref()) { return; }
@@ -112,7 +112,16 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
         let retry = pending.is_some();
         let request = match (pending, decision) {
             (Some(request), None) => request,
-            (None, Some((comment_id, status))) => core::ModerationRequest::new(Some(post_id), comment_id, status, action_locale.clone()),
+            (None, Some((comment_id, status))) => {
+                // Never start a new command from a queue belonging to an old
+                // post/principal/page or to the pre-acknowledgement generation.
+                let Some(Ok(Some((key, comments)))) = untrack(|| comments_resource.get()) else { return; };
+                if key != queue_key.get_untracked()
+                    || key.corrected_page(MODERATION_PAGE_SIZE, comments.total) != key.page
+                    || !comments.items.iter().any(|comment| comment.id == comment_id)
+                { return; }
+                core::ModerationRequest::new(Some(post_id), comment_id, status, action_locale.clone())
+            },
             _ => return,
         };
         if transport::creation_journal::retain_moderation(scope, &request, retry).is_err() {
@@ -214,7 +223,8 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
                                         )
                                     />
                                 }.into_any(),
-                                Ok(Some(comments)) => view! {
+                                Ok(Some((key, comments))) if key == queue_key.get()
+                                    && key.corrected_page(MODERATION_PAGE_SIZE, comments.total) == key.page => view! {
                                     <ModerationQueue
                                         comments
                                         page=page.get()
@@ -225,6 +235,9 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
                                         on_previous=previous_page
                                         on_next=next_page
                                     />
+                                }.into_any(),
+                                Ok(Some(_)) => view! {
+                                    <p role="status" class="text-sm text-muted-foreground">{t(panel_locale.as_deref(), "blog.moderation.loading", "Loading moderation queue...")}</p>
                                 }.into_any(),
                                 Err(error) if transport::is_moderation_contract_unavailable(&error) => view! {
                                     <ModerationEmptyState

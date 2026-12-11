@@ -537,6 +537,14 @@ policy is substituted.
 
 ## Known Limitations / Pending Implementation
 
+Both admin clients retain moderation commands across ambiguous responses and tab
+reloads. The current boolean mutation does not identify a durable rejection;
+recovery can remain blocked pending operator investigation. The owner port still
+lacks a required comment revision for stale-decision admission and the TCP
+moderation path still uses system attribution instead of a verified human actor.
+Mounted browser and owner/transport acceptance remain unverified. See the
+[moderation recovery plan](docs/implementation-plan.md#moderation-command-recovery-2026-12-11).
+
 Complete reference certification remains pending. Blog's shared test schema now
 applies actual identity creation, OAuth prerequisites, Outbox, Content, Taxonomy,
 all Channel migrations and Blog migrations on SQLite and PostgreSQL. The same
