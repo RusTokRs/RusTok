@@ -554,7 +554,11 @@ without a mutation; exact receipt replay does not re-run CAS. Existing REST
 comment update/delete commands now require the reviewed owner revision too;
 read detail provides it as a decimal string. The system-only create compensation
 retains its revision-independent semantics. The standalone
-Comments admin direct service path uses the same required CAS. Blog now forwards
+Comments admin now uses the selected durable Comments port for comment moderation
+with the same required CAS. Thread open/close remains a separate Comments-owned
+operation without durable receipts or reviewed revision admission; its owner
+writer fence is in place, and the remaining cutover is tracked in the
+[Comments implementation plan](../rustok-comments/docs/implementation-plan.md#standalone-admin-durable-moderation-2026-12-11). Blog now forwards
 the authenticated moderator and permission ceiling; signed TCP delegation covers
 user moderation, while the explicit system path retains the service bearer.
 Receipts recorded under the previous system actor cannot be safely adopted by a

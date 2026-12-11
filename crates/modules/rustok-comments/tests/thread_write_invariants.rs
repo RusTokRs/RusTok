@@ -209,6 +209,79 @@ async fn status_only_thread_update_preserves_comment_count() {
 }
 
 #[tokio::test]
+async fn thread_status_commands_preserve_noop_timestamp_and_tenant_scope() {
+    use rustok_comments::{CommentsError, CommentsService};
+    use rustok_core::{SecurityContext, UserRole};
+
+    let db = setup_sqlite_database().await;
+    let service = CommentsService::new(db.clone());
+    let tenant_id = Uuid::new_v4();
+    let foreign_tenant_id = Uuid::new_v4();
+    let thread_id = Uuid::new_v4();
+    let target_id = Uuid::new_v4();
+    let actor = || SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+
+    new_thread(tenant_id, thread_id, target_id)
+        .insert(&db)
+        .await
+        .expect("thread should insert");
+    insert_comment_and_refresh_count(&db, tenant_id, thread_id, 1)
+        .await
+        .expect("comment should insert");
+
+    let closed = service
+        .set_thread_status(tenant_id, actor(), thread_id, CommentThreadStatus::Closed)
+        .await
+        .expect("close should succeed");
+    assert_eq!(closed.status, CommentThreadStatus::Closed);
+    assert_eq!(closed.comment_count, 1);
+
+    service
+        .set_thread_status_for_target(
+            tenant_id, actor(), "blog_post", target_id, CommentThreadStatus::Closed,
+        )
+        .await
+        .expect("repeated close should succeed");
+    let same = service
+        .set_thread_status(tenant_id, actor(), thread_id, CommentThreadStatus::Closed)
+        .await
+        .expect("repeated close by ID should succeed");
+    assert_eq!(same.updated_at, closed.updated_at);
+    assert_eq!(same.comment_count, 1);
+
+    let foreign = service
+        .set_thread_status(foreign_tenant_id, actor(), thread_id, CommentThreadStatus::Open)
+        .await;
+    assert!(matches!(foreign, Err(CommentsError::CommentThreadNotFound { .. })));
+    let foreign_target = service
+        .set_thread_status_for_target(
+            foreign_tenant_id, actor(), "blog_post", target_id, CommentThreadStatus::Open,
+        )
+        .await;
+    assert!(matches!(foreign_target, Err(CommentsError::CommentThreadNotFound { .. })));
+
+    let persisted = comment_thread::Entity::find_by_id(thread_id)
+        .one(&db)
+        .await
+        .expect("lookup should succeed")
+        .expect("thread should exist");
+    assert_eq!(persisted.status, CommentThreadStatus::Closed);
+
+    service
+        .set_thread_status_for_target(
+            tenant_id, actor(), "blog_post", target_id, CommentThreadStatus::Open,
+        )
+        .await
+        .expect("reopen should succeed");
+    let opened = service
+        .set_thread_status(tenant_id, actor(), thread_id, CommentThreadStatus::Open)
+        .await
+        .expect("repeated open should succeed");
+    assert_eq!(opened.status, CommentThreadStatus::Open);
+    assert_eq!(opened.comment_count, 1);
+}
+
+#[tokio::test]
 async fn unique_position_index_rejects_active_model_bypass() {
     let db = setup_sqlite_database().await;
     let tenant_id = Uuid::new_v4();

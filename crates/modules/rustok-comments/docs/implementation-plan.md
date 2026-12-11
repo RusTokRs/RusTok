@@ -429,6 +429,15 @@ rejections prompt a distinct new review; raw conflicts remain uncertain.
 Principal/credential epochs
 and detail generation keys guard late acknowledgements and stale rows.
 Thread-status changes remain scope-checked service operations, not durable
-commands; tab closure may lose the local recovery journal. Regression sources
+commands. The owner now takes a real writer fence before reading thread status
+for both ID and target selectors, commits no-op transactions, and shares one
+transition that preserves the counter and timestamp on identical status.
+SQLite regression source exercises both selectors, no-op timestamps and
+foreign-tenant rejection; concurrent PostgreSQL and SQLite evidence is pending.
+The remaining cutover must add a reviewed thread revision, exact actor-bound
+command identity, atomic owner receipt completion, selected-provider transport
+and retained UI retry. A delayed retry after an intervening opposite transition
+must replay the old receipt rather than overwrite the newer decision. Tab closure
+may still lose the local recovery journal. Regression sources
 cover retained payload identity and stale detail admission. Build, tests and
 mounted transport/storage acceptance not executed.

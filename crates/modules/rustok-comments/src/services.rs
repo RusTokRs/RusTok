@@ -851,6 +851,25 @@ impl CommentsService {
             }
             self.enforce_moderation_scope(&security)?;
             let txn = self.db.begin().await?;
+            // Acquire the writer fence before reading status, including a no-op.
+            // SELECT FOR UPDATE alone does not serialize writers on SQLite.
+            let fence = comment_thread::Entity::update_many()
+                .col_expr(
+                    comment_thread::Column::UpdatedAt,
+                    sea_orm::sea_query::Expr::col(comment_thread::Column::UpdatedAt),
+                )
+                .filter(comment_thread::Column::TenantId.eq(tenant_id))
+                .filter(comment_thread::Column::TargetType.eq(target_type))
+                .filter(comment_thread::Column::TargetId.eq(target_id))
+                .exec(&txn)
+                .await?;
+            let missing = || CommentsError::CommentThreadNotFound {
+                target_type: target_type.to_string(),
+                target_id,
+            };
+            if fence.rows_affected != 1 {
+                return Err(missing());
+            }
             let thread = comment_thread::Entity::find()
                 .filter(comment_thread::Column::TenantId.eq(tenant_id))
                 .filter(comment_thread::Column::TargetType.eq(target_type))
@@ -858,19 +877,8 @@ impl CommentsService {
                 .lock_exclusive()
                 .one(&txn)
                 .await?
-                .ok_or_else(|| CommentsError::CommentThreadNotFound {
-                    target_type: target_type.to_string(),
-                    target_id,
-                })?;
-
-            if thread.status == status {
-                return Ok(());
-            }
-
-            let mut active: comment_thread::ActiveModel = thread.into();
-            active.status = Set(status);
-            active.updated_at = Set(Utc::now().into());
-            active.update(&txn).await?;
+                .ok_or_else(missing)?;
+            Self::apply_locked_thread_status(&txn, thread, status).await?;
             txn.commit().await?;
             Ok(())
         }
@@ -1156,31 +1164,51 @@ impl CommentsService {
             }
             self.enforce_moderation_scope(&security)?;
             let txn = self.db.begin().await?;
+            let fence = comment_thread::Entity::update_many()
+                .col_expr(
+                    comment_thread::Column::UpdatedAt,
+                    sea_orm::sea_query::Expr::col(comment_thread::Column::UpdatedAt),
+                )
+                .filter(comment_thread::Column::TenantId.eq(tenant_id))
+                .filter(comment_thread::Column::Id.eq(thread_id))
+                .exec(&txn)
+                .await?;
+            let missing = || CommentsError::CommentThreadNotFound {
+                target_type: "unknown".to_string(),
+                target_id: Uuid::nil(),
+            };
+            if fence.rows_affected != 1 {
+                return Err(missing());
+            }
             let thread = comment_thread::Entity::find_by_id(thread_id)
                 .filter(comment_thread::Column::TenantId.eq(tenant_id))
                 .lock_exclusive()
                 .one(&txn)
                 .await?
-                .ok_or_else(|| CommentsError::CommentThreadNotFound {
-                    target_type: "unknown".to_string(),
-                    target_id: Uuid::nil(),
-                })?;
-
-            if thread.status == status {
-                txn.commit().await?;
-                return Ok(Self::map_thread_summary(thread));
-            }
-
-            let mut active: comment_thread::ActiveModel = thread.clone().into();
-            active.status = Set(status);
-            active.updated_at = Set(Utc::now().into());
-            let thread = active.update(&txn).await?;
+                .ok_or_else(missing)?;
+            let thread = Self::apply_locked_thread_status(&txn, thread, status).await?;
             txn.commit().await?;
             Ok(Self::map_thread_summary(thread))
         }
         .await;
         record_operation_result("comments.set_thread_status", started, &result);
         result
+    }
+
+    /// Caller must hold the tenant-qualified thread writer fence in this transaction.
+    async fn apply_locked_thread_status(
+        txn: &DatabaseTransaction,
+        thread: comment_thread::Model,
+        status: crate::dto::CommentThreadStatus,
+    ) -> CommentsResult<comment_thread::Model> {
+        if thread.status == status {
+            return Ok(thread);
+        }
+
+        let mut active: comment_thread::ActiveModel = thread.into();
+        active.status = Set(status);
+        active.updated_at = Set(Utc::now().into());
+        Ok(active.update(txn).await?)
     }
 
     async fn find_or_create_thread_in_tx(

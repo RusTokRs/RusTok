@@ -79,8 +79,13 @@ Single-comment detail reads now also use one snapshot. Only trusted system
 compensation may omit the delete revision; its existing receipt fingerprint is
 preserved. Receipt replay bypasses fresh CAS;
 revision conflicts do not publish lifecycle events. The standalone Comments
-admin direct-service path checks the same required revision; legacy successful
-receipts may omit the revision, never fabricate one. The four existing lifecycle events are
+admin uses the selected durable owner port for comment status changes; legacy
+successful receipts may omit the revision, never fabricate one. Thread open/close
+is still a scope-checked service operation without a durable command receipt or
+a reviewed thread revision. Both thread selectors now acquire a tenant-qualified
+SQL writer fence before reading status and share the same no-op-preserving
+transition. This is preparation for the durable thread command, not a substitute
+for replay or stale-decision protection. The four existing lifecycle events are
 invalidation signals only. Blog re-reads the authoritative approved,
 non-deleted count through `CommentsThreadPort` and uses its own per-post
 projection revision to fence concurrent reads. No second state event or
