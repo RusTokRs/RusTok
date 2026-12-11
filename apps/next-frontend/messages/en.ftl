@@ -26,6 +26,7 @@ Blog-latest-title = Latest from the Blog
 Blog-latest-subtitle = Recent posts and updates
 Blog-comments-title = Comments & Discussion
 Blog-comments-empty = No comments yet. Be the first to share your thoughts!
+Blog-comments-emptyPage = There are no comments on this page. Go back to an earlier page to continue reading.
 Blog-comments-unavailable = Comments are temporarily unavailable. The article is still readable.
 Blog-comments-timeout = Comments request timed out. The article is still available.
 Blog-comments-unavailableCached = Comments are temporarily unavailable. A saved snapshot exists, but it is hidden until its freshness can be verified. The article is still readable.

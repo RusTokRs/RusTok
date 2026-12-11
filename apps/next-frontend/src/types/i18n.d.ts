@@ -49,7 +49,9 @@ export type AppMessageKey =
   | 'Blog-author-profile'
   | 'Blog.author.profile'
   | 'Blog-comments-empty'
+  | 'Blog-comments-emptyPage'
   | 'Blog.comments.empty'
+  | 'Blog.comments.emptyPage'
   | 'Blog-comments-readOnly'
   | 'Blog.comments.readOnly'
   | 'Blog-comments-reply'
@@ -955,7 +957,9 @@ export interface AppMessageArgs {
   'Blog-author-profile'?: Record<string, never>;
   'Blog.author.profile'?: Record<string, never>;
   'Blog-comments-empty'?: Record<string, never>;
+  'Blog-comments-emptyPage'?: Record<string, never>;
   'Blog.comments.empty'?: Record<string, never>;
+  'Blog.comments.emptyPage'?: Record<string, never>;
   'Blog-comments-readOnly'?: Record<string, never>;
   'Blog.comments.readOnly'?: Record<string, never>;
   'Blog-comments-reply'?: Record<string, never>;
@@ -1862,7 +1866,9 @@ export interface AppMessages {
   'Blog-author-profile': Record<string, never>;
   'Blog.author.profile': Record<string, never>;
   'Blog-comments-empty': Record<string, never>;
+  'Blog-comments-emptyPage': Record<string, never>;
   'Blog.comments.empty': Record<string, never>;
+  'Blog.comments.emptyPage': Record<string, never>;
   'Blog-comments-readOnly': Record<string, never>;
   'Blog.comments.readOnly': Record<string, never>;
   'Blog-comments-reply': Record<string, never>;
