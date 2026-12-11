@@ -95,6 +95,10 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             .find(|migration| migration.name() == "m20261211_000055_record_index_source_successors")
             .ok_or("missing Social Graph successor selection migration")?;
         successor_migration.up(&manager).await?;
+        let target_migration = SocialGraphModule::new().migrations().into_iter()
+            .find(|migration| migration.name() == "m20261211_000056_record_index_source_target_admissions")
+            .ok_or("missing Social Graph target admission migration")?;
+        target_migration.up(&manager).await?;
         let tenant = Uuid::new_v4();
         owner_db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres, "INSERT INTO tenants (id) VALUES ($1)", vec![tenant.into()],
@@ -160,6 +164,7 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
         let reserved = "rustok-social-graph-index-g-0123456789abcdef0123456789abcdef";
         let target = if winner == &route { &other_route } else { &route };
         assert!(owner.current_successor_selection(fresh_group).await?.is_none());
+        assert!(owner.current_successor_target_admission(fresh_group).await?.is_none());
         assert!(owner_db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "INSERT INTO social_graph_index_source_successors (predecessor_group, predecessor_generation, successor_group, target_route, operator_id) VALUES ($1, 1, $2, $3, 'fixture')",
@@ -178,13 +183,31 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             Err(SocialGraphIndexDlqReceiptError::SuccessorNotActivated)));
         assert!(matches!(owner.adopt_legacy_physical_route(reserved, target, "fixture", &"a".repeat(64)).await,
             Err(SocialGraphIndexDlqReceiptError::SuccessorNotActivated)));
+        assert!(owner.current_successor_target_admission(fresh_group).await?.is_none());
+        // Synthetic fixture for relational constraints and invalidation only.
+        assert!(owner_db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_target_admissions (successor_group, operator_id, boundary) VALUES ($1, 'fixture', '{}'::jsonb)",
+            vec!["unreserved".into()],
+        )).await.is_err());
+        owner_db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_target_admissions (successor_group, operator_id, boundary) VALUES ($1, 'fixture', '{}'::jsonb)",
+            vec![reserved.into()],
+        )).await?;
+        assert!(owner.current_successor_target_admission(fresh_group).await?.is_some());
+        assert!(matches!(owner.bind_physical_route(reserved, target).await,
+            Err(SocialGraphIndexDlqReceiptError::SuccessorNotActivated)));
+        assert!(target_migration.down(&manager).await.is_err());
         assert!(successor_migration.down(&manager).await.is_err());
         assert_eq!(owner.change_physical_route_admission(fresh_group, winner, 3, true, "fixture").await?, 4);
         assert!(owner.current_successor_selection(fresh_group).await?.is_none());
+        assert!(owner.current_successor_target_admission(fresh_group).await?.is_none());
         assert!(owner.current_drain_observation(fresh_group).await?.is_none());
         assert_eq!(owner.change_physical_route_admission(fresh_group, winner, 4, false, "fixture").await?, 5);
         assert!(owner.current_drain_observation(fresh_group).await?.is_none());
         assert!(owner.current_successor_selection(fresh_group).await?.is_none());
+        assert!(owner.current_successor_target_admission(fresh_group).await?.is_none());
         let stale_snapshot = projection_db.begin().await?;
         stale_snapshot.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
         assert!(matches!(SocialGraphIndexDlqReceiptStore::verify_paused_receipt_drain_on(

@@ -167,6 +167,8 @@ pub enum SocialGraphIndexDlqReceiptError {
     SuccessorSelectionConflict,
     #[error("Social Graph Index successor namespace has not been activated")]
     SuccessorNotActivated,
+    #[error("Social Graph Index successor target is not pristine or conflicts with recorded admission")]
+    TargetAdmissionConflict,
     #[error("stored Social Graph Index DLQ receipt state is invalid: {0}")]
     InvalidStoredState(String),
     #[error("Social Graph Index DLQ publish claim was lost")]
@@ -193,6 +195,7 @@ impl SocialGraphIndexDlqReceiptError {
             Self::DrainBoundaryConflict => "social_graph.index.drain_boundary_conflict",
             Self::SuccessorSelectionConflict => "social_graph.index.successor_selection_conflict",
             Self::SuccessorNotActivated => "social_graph.index.successor_not_activated",
+            Self::TargetAdmissionConflict => "social_graph.index.target_admission_conflict",
             Self::InvalidStoredState(_) => "social_graph.index.dlq_receipt_state_invalid",
             Self::ClaimLost => "social_graph.index.dlq_receipt_claim_lost",
             Self::Storage(_) => "social_graph.index.dlq_receipt_storage_failed",
@@ -235,6 +238,7 @@ enum DrainOperation<'a> {
     Record(&'a str),
     Revalidate,
     SelectSuccessor { target_route: &'a str, operator: &'a str },
+    AdmitTarget { selection: PhysicalSuccessorSelection, boundary: serde_json::Value, operator: &'a str },
 }
 
 #[derive(Clone)]
@@ -566,6 +570,48 @@ impl SocialGraphIndexDlqReceiptStore {
         ).await?.ok_or(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict)
     }
 
+    /// Observe the reserved target independently, then revalidate the old
+    /// route and persist the exact target boundary under the old SQL locks.
+    /// Both routes must remain quiescent; this is not an activation operation.
+    pub async fn admit_successor_target(
+        &self,
+        predecessor: &rustok_events_module::OfflineContractDrainObserver,
+        target: &rustok_events_module::OfflineContractDrainObserver,
+        route: &str,
+        generation: i64,
+        operator: &str,
+    ) -> Result<PhysicalSuccessorSelection, SocialGraphIndexDlqReceiptError> {
+        use crate::index_consumer::{SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC};
+        validate_identity_part("operator", operator)?;
+        validate_fingerprint("route_fingerprint", route)?;
+        let group = SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
+        let admission = self.physical_route_admission(group).await?
+            .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
+        if admission.route_fingerprint != route || admission.is_open() || admission.generation != generation {
+            return Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict);
+        }
+        let selection = self.current_successor_selection(group).await?
+            .ok_or(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict)?;
+        if selection.predecessor_generation != generation || selection.target_route == route {
+            return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
+        }
+        let boundary = target.verify_pristine_contract_group(&selection.successor_group, SOCIAL_GRAPH_INDEX_TOPIC)
+            .await.map_err(|error| {
+                tracing::warn!(%error, "Successor pristine target observation failed");
+                SocialGraphIndexDlqReceiptError::TargetAdmissionConflict
+            })?;
+        if boundary.route_fingerprint() != selection.target_route
+            || boundary.group_name() != selection.successor_group
+            || boundary.topic() != SOCIAL_GRAPH_INDEX_TOPIC
+        {
+            return Err(SocialGraphIndexDlqReceiptError::TargetAdmissionConflict);
+        }
+        let boundary = serde_json::to_value(&boundary).map_err(storage_error)?;
+        self.observe_coordinated_drain(
+            predecessor, route, generation, DrainOperation::AdmitTarget { selection, boundary, operator },
+        ).await?.ok_or(SocialGraphIndexDlqReceiptError::TargetAdmissionConflict)
+    }
+
     async fn observe_coordinated_drain(
         &self,
         runtime: &rustok_events_module::OfflineContractDrainObserver,
@@ -637,6 +683,11 @@ impl SocialGraphIndexDlqReceiptStore {
                     Self::require_drain_observation_on(&txn, group, generation, evidence).await?;
                     Self::select_successor_on(&txn, group, generation, target_route, operator).await.map(Some)
                 }
+                DrainOperation::AdmitTarget { selection, boundary, operator } => {
+                    Self::require_drain_observation_on(&txn, group, generation, evidence).await?;
+                    Self::admit_successor_target_on(&txn, group, generation, &selection, boundary, operator).await?;
+                    Ok(Some(selection))
+                }
             }
         }.await;
         match result {
@@ -705,6 +756,65 @@ impl SocialGraphIndexDlqReceiptStore {
             return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
         }
         Ok(selection)
+    }
+
+    // No public method accepts serialized target evidence. The caller has
+    // verified the live boundary and locked the old receipt/admission tables.
+    async fn admit_successor_target_on(
+        txn: &DatabaseTransaction,
+        group: &str,
+        generation: i64,
+        selection: &PhysicalSuccessorSelection,
+        boundary: serde_json::Value,
+        operator: &str,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        txn.execute_unprepared(
+            "LOCK TABLE social_graph_index_source_successors IN SHARE MODE NOWAIT",
+        ).await.map_err(storage_error)?;
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT predecessor_group, predecessor_generation, successor_group, target_route, operator_id FROM social_graph_index_source_successors WHERE predecessor_group = $1 AND predecessor_generation = $2",
+            vec![group.to_owned().into(), generation.into()],
+        )).await.map_err(storage_error)?
+            .ok_or(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict)?;
+        if &Self::decode_successor(&row)? != selection
+            || Self::physical_route_admission_on(txn, &selection.successor_group).await?.is_some()
+            || Self::has_physical_history_on(txn, &selection.successor_group).await?
+        {
+            return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
+        }
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_target_admissions (successor_group, operator_id, boundary) VALUES ($1, $2, $3::jsonb) ON CONFLICT (successor_group) DO NOTHING",
+            vec![selection.successor_group.clone().into(), operator.to_owned().into(), boundary.clone().into()],
+        )).await.map_err(storage_error)?;
+        let matched = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT 1 FROM social_graph_index_source_target_admissions WHERE successor_group = $1 AND operator_id = $2 AND boundary = $3::jsonb",
+            vec![selection.successor_group.clone().into(), operator.to_owned().into(), boundary.into()],
+        )).await.map_err(storage_error)?.is_some();
+        if !matched {
+            return Err(SocialGraphIndexDlqReceiptError::TargetAdmissionConflict);
+        }
+        Ok(())
+    }
+
+    /// Historical target evidence is eligible for inspection only while the
+    /// predecessor generation remains current. It is not activation authority.
+    pub async fn current_successor_target_admission(
+        &self,
+        group: &str,
+    ) -> Result<Option<serde_json::Value>, SocialGraphIndexDlqReceiptError> {
+        validate_identity_part("consumer_group", group)?;
+        if self.db.get_database_backend() != DbBackend::Postgres {
+            return Err(SocialGraphIndexDlqReceiptError::Storage("target admission requires PostgreSQL".into()));
+        }
+        let row = self.db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT a.boundary FROM social_graph_index_source_target_admissions a JOIN social_graph_index_source_successors s ON s.successor_group = a.successor_group WHERE s.predecessor_group = $1 AND s.predecessor_generation = (SELECT MAX(c.generation) FROM social_graph_index_source_admission_changes c WHERE c.consumer_group = s.predecessor_group)",
+            vec![group.to_owned().into()],
+        )).await.map_err(storage_error)?;
+        row.map(|row| row.try_get("", "boundary").map_err(storage_error)).transpose()
     }
 
     fn decode_successor(row: &QueryResult) -> Result<PhysicalSuccessorSelection, SocialGraphIndexDlqReceiptError> {

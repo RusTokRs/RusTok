@@ -357,3 +357,25 @@ the intended distinct target fingerprint as the selection. Do not configure
 a server to use the reserved group manually. The selection is not an observed
 target boundary or a broker-side reservation. A resume abandons the current
 selection permanently; the recorded name remains reserved and cannot be reused.
+
+### Pristine target admission
+
+The first supported successor policy is deliberately narrow: the target
+`domain` topic must be empty, with an existing reserved group, zero group
+members and no committed offsets on any partition. The target observer
+validates the exact intended route, persisted durability, complete retained
+history and unchanged topic/partition/group observations. It does not create
+topology, join the group, initialize offsets or skip target messages. A
+nonempty target requires a separate explicit migration protocol; never delete
+messages or reset offsets to make this check pass.
+
+The owner `admit_successor_target` operation observes the target, then repeats
+old-route drain checks and requires exact stored evidence under the same SQL
+locks as the target admission write. It rechecks the reservation and absence
+of successor physical history and stores the full observed target boundary
+once, accepting only exact retries. Resuming the old generation invalidates
+both selection and target eligibility. The target must be independently
+provisioned, its provenance established, and both brokers and publishers kept
+quiescent throughout maintenance. Observational emptiness is not proof against
+metadata-preserving restore. Target admission does not activate the successor,
+change the Events source profile or establish a replay floor.

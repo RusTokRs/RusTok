@@ -80,6 +80,14 @@ impl OfflineContractDrainObserver {
         self.broker.verify_paused_group_drain(group, topic).await
     }
 
+    /// Target-side observation only. Source SQL/WAL settlement is checked
+    /// separately against the predecessor's observer.
+    pub async fn verify_pristine_contract_group(
+        &self, group: &str, topic: &str,
+    ) -> rustok_core::Result<rustok_iggy::IggyCutoverBoundary> {
+        self.broker.verify_pristine_group(group, topic).await
+    }
+
     pub async fn verify_offline_contract_source_drain_on(
         &self, txn: &sea_orm::DatabaseTransaction, route: &str,
     ) -> rustok_core::Result<serde_json::Value> {

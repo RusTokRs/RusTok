@@ -112,10 +112,36 @@ impl IggyDrainObserver {
         verify_paused_drain(&self.config, &self.connector, &self.route, group, topic).await
     }
 
+    /// First-cutover target policy: an existing empty topic and idle group
+    /// with no committed positions. Never seed offsets to skip target data.
+    pub async fn verify_pristine_group(&self, group: &str, topic: &str) -> Result<IggyCutoverBoundary> {
+        let boundary = self.verify_paused_group_drain(group, topic).await?;
+        require_pristine_offsets(boundary.offsets())?;
+        Ok(boundary)
+    }
+
     pub async fn shutdown(&self) -> Result<()> {
         self.connector.shutdown().await
             .map_err(|error| rustok_core::Error::External(error.to_string()))
     }
+}
+
+fn require_pristine_offsets(offsets: &BTreeMap<u32, Option<u64>>) -> Result<()> {
+    if offsets.is_empty() || offsets.values().any(Option::is_some) {
+        return Err(rustok_core::Error::Validation(
+            "Iggy successor requires an empty retained topic with no committed positions".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn pristine_target_rejects_nonempty_or_unknown_partition_inventory() {
+    assert!(require_pristine_offsets(&BTreeMap::from([(1, None), (2, None)])).is_ok());
+    assert!(require_pristine_offsets(&BTreeMap::new()).is_err());
+    assert!(require_pristine_offsets(&BTreeMap::from([(1, None), (2, Some(0))])).is_err());
+    assert!(require_pristine_offsets(&BTreeMap::from([(1, Some(5))])).is_err());
 }
 
 async fn verify_paused_drain(
