@@ -571,8 +571,10 @@ needed for Direct.
       against a live tenant Variant, the current Pricing revision, and the
       active Channel's ID and slug. A disposable Product -> Variant -> Price
       graph compares scoped minimum-price ordering and cursor values with
-      Pricing before and after a price write. The comparison does not publish
-      those links through the live owners or prove catalog completeness.
+      Pricing before and after price writes. Stale links are not confirmed
+      absence; zero remains a price and proven absence sorts last when
+      included. The comparison does not publish those links through the
+      live owners or prove catalog completeness.
       Contextual price-list, regional, quantity and time-window rules are not
       admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel

@@ -384,6 +384,14 @@ not the scoped order. After an owner write, the Product with a stale referenced
 price is absent rather than ranked by its old price or by a sibling. Refreshing
 only Price restores it in its new position without rewriting the links.
 
+The same comparison deletes the eligible prices while leaving a different
+currency and a different Channel in Pricing. Unrefreshed prices and dangling
+links do not turn a Product into a valid unpriced result. Once the owner
+snapshot proves absence and the fixture removes those links, a query that
+allows unpriced Products keeps them after priced ones; a price-scoped query
+still excludes them. A real zero remains a matching Decimal cursor value,
+not missing data.
+
 This is evidence for query mechanics and freshness in the common PostgreSQL
 schema. The fixture supplies Product membership and graph edges; no live
 Product-to-Price relation, catalog completeness, storefront pricing or

@@ -293,7 +293,100 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
             (Decimal::new(1525, 2), PRODUCT_B_ID)
         ]
     );
-    assert_pages(&port, query, &expected).await
+    assert_pages(&port, query.clone(), &expected).await?;
+
+    // The fixture links only the alpha/USD scope. An unfiltered aggregate also
+    // keeps Products with no eligible price, sorting them after priced Products.
+    let mut include_unpriced = query.clone();
+    include_unpriced.filter = None;
+    database
+        .writer
+        .execute_unprepared(&format!(
+            "DELETE FROM prices WHERE variant_id IN ('{VARIANT_A_ID}', '{EXTRA_VARIANT_ID}')
+         AND currency_code = 'USD' AND (channel_slug = 'alpha' OR channel_slug IS NULL)"
+        ))
+        .await?;
+    let absent = snapshot().await?;
+    assert_eq!(
+        owner_order(&absent, &all_variants),
+        [(Decimal::new(1525, 2), PRODUCT_B_ID)]
+    );
+    assert_ids_ordered(
+        port.execute_query(include_unpriced.clone()).await?,
+        &[PRODUCT_B_ID],
+        1,
+    );
+
+    // A deleted Price record is not in itself proof that the comparison graph
+    // is current. Until its old edges are removed, A still cannot join the page.
+    apply_base_price_index_snapshot(&database.mutation, &absent).await?;
+    assert_ids_ordered(
+        port.execute_query(include_unpriced.clone()).await?,
+        &[PRODUCT_B_ID],
+        1,
+    );
+    for row in absent
+        .items()
+        .iter()
+        .filter(|row| row.item.product_id == PRODUCT_A_ID)
+    {
+        assert!(row.item.price.is_none());
+        let mut variant = record(
+            &variant_schema,
+            row.item.variant_id,
+            prices.clone(),
+            &price_schema.reference,
+            vec![],
+        );
+        variant.source_version = 2;
+        mutation_store
+            .apply(
+                &registry,
+                &MutationDelivery::from_event(
+                    "m8-current-price-order",
+                    IndexMutation::Upsert {
+                        event_id: Uuid::new_v4(),
+                        record: variant,
+                    },
+                )?,
+            )
+            .await?;
+    }
+    assert_page_pair(
+        &port,
+        include_unpriced.clone(),
+        (Decimal::new(1525, 2), PRODUCT_B_ID),
+        PRODUCT_A_ID,
+    )
+    .await?;
+    assert_ids_ordered(port.execute_query(query.clone()).await?, &[PRODUCT_B_ID], 1);
+
+    // An actual zero is a priced match, not an absent amount.
+    database
+        .writer
+        .execute_unprepared(&format!(
+            "UPDATE prices SET amount = 0, amount_decimal = 0 WHERE variant_id = '{VARIANT_B_ID}'"
+        ))
+        .await?;
+    let free = snapshot().await?;
+    assert_eq!(
+        owner_order(&free, &all_variants),
+        [(Decimal::ZERO, PRODUCT_B_ID)]
+    );
+    assert_ids_ordered(
+        port.execute_query(include_unpriced.clone()).await?,
+        &[PRODUCT_A_ID],
+        1,
+    );
+    apply_base_price_index_snapshot(&database.mutation, &free).await?;
+    assert_ids_ordered(port.execute_query(query).await?, &[PRODUCT_B_ID], 1);
+    assert_page_pair(
+        &port,
+        include_unpriced,
+        (Decimal::ZERO, PRODUCT_B_ID),
+        PRODUCT_A_ID,
+    )
+    .await
 }
 
 fn comparison_schema(entity: &str) -> TestResult<SchemaRef> {
@@ -331,21 +424,30 @@ fn owner_order(
 
 async fn assert_pages(
     port: &PostgresIndexQueryPort,
-    mut query: IndexQuery,
+    query: IndexQuery,
     expected: &[(Decimal, Uuid)],
 ) -> TestResult<()> {
-    let [(first_price, first_product), (_, second_product)] = expected else {
+    let [first, (_, second_product)] = expected else {
         return Err("expected two owner prices".into());
     };
+    assert_page_pair(port, query, *first, *second_product).await
+}
+
+async fn assert_page_pair(
+    port: &PostgresIndexQueryPort,
+    mut query: IndexQuery,
+    (first_price, first_product): (Decimal, Uuid),
+    second_product: Uuid,
+) -> TestResult<()> {
     let first = port.execute_query(query.clone()).await?;
     let token = first
         .next_cursor
         .clone()
         .ok_or("expected a second product page")?;
-    assert_ids_ordered(first, &[*first_product], 2);
+    assert_ids_ordered(first, &[first_product], 2);
     assert_eq!(
         CursorCodec::decode_scoped_for_query(&token, &query, port.registry())?.order_values,
-        [IndexValue::Decimal(*first_price)],
+        [IndexValue::Decimal(first_price)],
     );
     query.pagination = Pagination::Cursor {
         first: 1,
@@ -353,6 +455,6 @@ async fn assert_pages(
     };
     let second = port.execute_query(query).await?;
     assert!(second.next_cursor.is_none());
-    assert_ids_ordered(second, &[*second_product], 2);
+    assert_ids_ordered(second, &[second_product], 2);
     Ok(())
 }
