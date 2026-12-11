@@ -37,7 +37,7 @@ To eliminate ambient credentials and secret sprawl in worker processes:
 
 `publish_signed_oci_artifact(...)`:
 - Verifies target parameters and readiness of credentials and signer before initiating network operations.
-- Enforces a global execution deadline (`Instant::now() + execution_timeout`); remaining duration is partitioned across credential acquisition, artifact publication, Cosign signing, SLSA attestation, and CycloneDX attestation.
+- Uses one absolute monotonic deadline for preparation, credential acquisition, OCI publication, Cosign signing and attestation, and signature lookup. Preparation consumes the same budget, and Cosign is not launched if preparation used it up. Synchronous validation and staging calls are not preempted.
 - Returns `SignedOciArtifactPublicationReceipt` with pinned digests for both the package artifact and the Cosign signature manifest.
 - Translates underlying transport and CLI errors into bounded error variants (`Rejected`, `TimedOut`, `Unavailable`) without leaking credential material or subprocess output.
 
