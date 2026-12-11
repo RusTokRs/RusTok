@@ -1073,17 +1073,7 @@ impl PostgresJournalTransport {
         )).await?.ok_or_else(|| Error::Validation("Iggy successor inventory unavailable".into()))?;
         let boundaries: Vec<IggyCutoverBoundary> =
             serde_json::from_value(row.try_get::<serde_json::Value>("", "groups")?)?;
-        let mut matching = boundaries.into_iter().filter(|b|
-            b.route_fingerprint() == route && b.topic() == topic && b.group_name() == group);
-        let boundary = matching.next().ok_or_else(|| Error::Validation(
-            "Iggy consumer is outside the released group inventory".into(),
-        ))?;
-        if matching.next().is_some() || boundary.offsets().is_empty()
-            || boundary.offsets().values().any(Option::is_some)
-        {
-            return Err(Error::Validation("Iggy released consumer boundary is ambiguous or not pristine".into()));
-        }
-        Ok(boundary)
+        select_released_consumer_boundary(boundaries, route, group, topic)
     }
 
     /// Runtime startup must verify the actual broker incarnation, not only
@@ -1707,6 +1697,57 @@ async fn first_rebind_requires_exact_single_generation_host_history() -> Result<
         PostgresJournalTransport::verify_first_rebind_host_history_on(&txn, &route).await?;
     }
     txn.rollback().await?;
+    Ok(())
+}
+
+fn select_released_consumer_boundary(
+    boundaries: Vec<IggyCutoverBoundary>,
+    route: &str,
+    group: &str,
+    topic: &str,
+) -> Result<IggyCutoverBoundary> {
+    let mut matching = boundaries.into_iter().filter(|b|
+        b.route_fingerprint() == route && b.topic() == topic && b.group_name() == group);
+    let boundary = matching.next().ok_or_else(|| Error::Validation(
+        "Iggy consumer is outside the released group inventory".into(),
+    ))?;
+    if matching.next().is_some() || boundary.offsets().is_empty()
+        || boundary.offsets().values().any(Option::is_some)
+    {
+        return Err(Error::Validation("Iggy released consumer boundary is ambiguous or not pristine".into()));
+    }
+    Ok(boundary)
+}
+
+#[cfg(test)]
+#[test]
+fn released_consumer_inventory_requires_exact_pristine_boundary() -> Result<()> {
+    let route = "a".repeat(64);
+    let fixture = |group_id: u32, offsets: serde_json::Value| -> Result<IggyCutoverBoundary> {
+        Ok(serde_json::from_value(serde_json::json!({
+            "route": route,
+            "group": {
+                "stream": "rustok", "topic": "domain", "group": JOURNAL_MODULE_GROUP,
+                "group_id": group_id,
+                "incarnation": {"id": 1, "created_at": 1, "partitions": [[1, 1]], "policy_fingerprint": "fixture"},
+                "offsets": offsets, "partition_incarnations": {"1": 1}
+            }
+        }))?)
+    };
+    let valid = fixture(7, serde_json::json!({"1": null}))?;
+    let selected = select_released_consumer_boundary(vec![valid.clone()], &route, JOURNAL_MODULE_GROUP, "domain")?;
+    assert_eq!(selected.group_id(), 7);
+    assert!(select_released_consumer_boundary(vec![valid.clone()], &route, "other-group", "domain").is_err());
+    assert!(select_released_consumer_boundary(vec![valid.clone()], &route, JOURNAL_MODULE_GROUP, "system").is_err());
+    assert!(select_released_consumer_boundary(vec![valid.clone()], &"b".repeat(64), JOURNAL_MODULE_GROUP, "domain").is_err());
+    assert!(select_released_consumer_boundary(
+        vec![valid, fixture(8, serde_json::json!({"1": null}))?], &route, JOURNAL_MODULE_GROUP, "domain",
+    ).is_err());
+    for offsets in [serde_json::json!({}), serde_json::json!({"1": 0})] {
+        assert!(select_released_consumer_boundary(
+            vec![fixture(7, offsets)?], &route, JOURNAL_MODULE_GROUP, "domain",
+        ).is_err());
+    }
     Ok(())
 }
 
