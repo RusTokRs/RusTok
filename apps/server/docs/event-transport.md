@@ -227,7 +227,7 @@ the host-selected writer in their owner transactions.
   handler failure leaves the broker delivery pending for retry.
 
 The optional Forum Search, Product Index refresh, and Social Graph Index
-workers open their own persistent Iggy groups when enabled. They accept the
+workers obtain opaque persistent consumer handles from Events when enabled. They accept the
 `iggy` and transitional `outbox_iggy` profiles and settle results through owner
 persistence and broker offsets. Social Graph also settles its exact Outbox
 retention obligations when consuming the transitional route.
@@ -268,10 +268,16 @@ regression tests for cursor opening and finalization are authored, not run.
 The three specialized workers share the Events-owned validated attempt
 budget, exponential backoff and idle-poll bounds. Product Index still uses the
 relay limit only; Forum Search and Social Graph use the DLQ limit when enabled.
-Existing stage-specific retryability, attempt counters, ACK ordering, poison
-recovery and interruptible waits remain unchanged. The host retains its
-existing environment names and parsing rules. Retry policy regressions are
-authored, not run.
+Product Index retries owner refresh persistence until it succeeds, then retries
+only acknowledgement of the original Events delivery. An ACK failure never
+reloads the source or reapplies a successful projection within that delivery
+attempt sequence. The ACK stage inherits the remaining relay attempt budget;
+exhaustion leaves the cursor pending for broker redelivery and reports the ACK
+failure separately from processing failure. Forum Search and Social Graph
+retain their stage-specific retryability, poison recovery and ACK ordering.
+The host retains its existing environment names, parsing rules and interruptible
+retry waits. Retry policy and remaining ACK-budget regressions are authored,
+not run.
 
 Forum Search, Product Index, and Social Graph receive opaque contract
 deliveries from Events. The host opens the Social Graph group through
