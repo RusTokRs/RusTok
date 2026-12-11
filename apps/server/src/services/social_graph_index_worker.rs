@@ -606,11 +606,11 @@ async fn publish_dead_lettered_result(
     projection_attempt_count: u32,
 ) -> std::result::Result<DlqPublishCompletion, String> {
     let mut attempt = 1;
-    let mut publication_confirmed = false;
+    let mut publication_confirmation = None;
     loop {
-        let result = if publication_confirmed {
+        let result = if let Some(confirmation) = publication_confirmation.as_ref() {
             consumer
-                .mark_consumed_dlq_published(consumed)
+                .mark_consumed_dlq_published(confirmation)
                 .await
                 .map(|()| SocialGraphIndexDlqPublishOutcome::Published)
         } else {
@@ -638,14 +638,19 @@ async fn publish_dead_lettered_result(
                 return Ok(DlqPublishCompletion::Published(outcome));
             }
             Err(error) => {
-                if matches!(
-                    &error,
-                    SocialGraphIndexConsumerError::DlqPublicationConfirmed(_)
-                ) {
-                    // The broker send succeeded. Every subsequent attempt must
-                    // settle the owner receipt/Outbox ACK only; never send again.
-                    publication_confirmed = true;
-                }
+                let error = match error {
+                    SocialGraphIndexConsumerError::DlqPublicationConfirmed {
+                        error,
+                        confirmation,
+                    } => {
+                        // The broker send succeeded. Retain its in-memory proof;
+                        // every subsequent attempt settles the owner receipt /
+                        // Outbox ACK only and cannot invoke the physical send.
+                        publication_confirmation = Some(confirmation);
+                        SocialGraphIndexConsumerError::DlqReceipt(error)
+                    }
+                    error => error,
+                };
 
                 if error.is_retryable() && config.retry.can_retry(attempt) {
                     let delay_ms = config.retry.retry_delay_ms(attempt);
@@ -661,7 +666,7 @@ async fn publish_dead_lettered_result(
                         error_code = error.stable_code(),
                         attempt,
                         retry_delay_ms = delay_ms,
-                        settlement_only = publication_confirmed,
+                        settlement_only = publication_confirmation.is_some(),
                         "Social Graph DLQ settlement is retryable; retaining the source delivery"
                     );
                     if wait_for_worker_retry_or_stop(
