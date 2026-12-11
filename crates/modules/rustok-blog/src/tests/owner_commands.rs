@@ -235,7 +235,10 @@ async fn assert_status(
 #[tokio::test]
 async fn scheduled_publish_reports_scan_failure_without_claiming_completion() {
     let (_, events) = setup_hardening_schema().await;
-    let service = post_service(&DatabaseConnection::default(), &events);
+    // Use a connected SQLite database with no Blog schema: the query must
+    // return a database error, not panic while resolving a disconnected backend.
+    let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
+    let service = post_service(&db, &events);
     let report = service
         .publish_scheduled_posts(Uuid::new_v4(), 10)
         .await
@@ -265,7 +268,10 @@ async fn scheduled_publish_outbox_failure_preserves_draft_and_retries() {
     assert_eq!(report.unconfirmed_attempts, 1);
     assert!(report.interruption.is_none());
     assert!(report.needs_retry());
-    assert_eq!(post_row(&db, post_id).await.status, status_to_storage(BlogPostStatus::Draft));
+    assert_eq!(
+        post_row(&db, post_id).await.status,
+        status_to_storage(BlogPostStatus::Draft)
+    );
     assert!(post_row(&db, post_id).await.scheduled_at.is_some());
     assert_eq!(outbox_event_count(&db, "blog.post.published").await, 0);
 

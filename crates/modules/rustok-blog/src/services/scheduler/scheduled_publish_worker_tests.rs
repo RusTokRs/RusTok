@@ -186,14 +186,31 @@ async fn scheduled_worker_reports_unconfirmed_attempts_as_retryable() {
         .unwrap();
 
     let adapter = adapter(&db, &events);
-    let item = adapter.claim(BLOG_SCHEDULED_PUBLISH_WORKER).await.unwrap().unwrap();
+    let item = adapter
+        .claim(BLOG_SCHEDULED_PUBLISH_WORKER)
+        .await
+        .unwrap()
+        .unwrap();
     let outcome = adapter.execute(item).await.unwrap();
     assert!(matches!(outcome, ModuleWorkOutcome::Retryable { .. }));
-    assert_eq!(post_status(&db, healthy).await, status_to_storage(BlogPostStatus::Published));
-    assert_eq!(post_status(&db, invalid).await, status_to_storage(BlogPostStatus::Draft));
+    assert_eq!(
+        post_status(&db, healthy).await,
+        status_to_storage(BlogPostStatus::Published)
+    );
+    assert_eq!(
+        post_status(&db, invalid).await,
+        status_to_storage(BlogPostStatus::Draft)
+    );
 
-    let item = adapter.claim(BLOG_SCHEDULED_PUBLISH_WORKER).await.unwrap().unwrap();
-    assert!(matches!(adapter.execute(item).await.unwrap(), ModuleWorkOutcome::Retryable { .. }));
+    let item = adapter
+        .claim(BLOG_SCHEDULED_PUBLISH_WORKER)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(
+        adapter.execute(item).await.unwrap(),
+        ModuleWorkOutcome::Retryable { .. }
+    ));
 }
 
 #[test]

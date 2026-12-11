@@ -169,15 +169,19 @@ fn publication_outcome(
     } else {
         1
     };
-    CommandOutcome::new(exit_code, message, serde_json::json!({
-        "dry_run": false,
-        "unconfirmed_attempts": unconfirmed_attempts,
-        "processed_tenants": processed_tenants,
-        "interruption": interruption,
-        "published_count": published_ids.len(),
-        "published_post_ids": published_ids,
-        "tenant_id": tenant_id,
-    }))
+    CommandOutcome::new(
+        exit_code,
+        message,
+        serde_json::json!({
+            "dry_run": false,
+            "unconfirmed_attempts": unconfirmed_attempts,
+            "processed_tenants": processed_tenants,
+            "interruption": interruption,
+            "published_count": published_ids.len(),
+            "published_post_ids": published_ids,
+            "tenant_id": tenant_id,
+        }),
+    )
 }
 
 #[cfg(test)]
@@ -187,7 +191,8 @@ mod tests {
     #[test]
     fn partial_publication_preserves_committed_ids_and_reports_failure() {
         let id = Uuid::new_v4();
-        let outcome = publication_outcome(None, vec![id], 1, 2, Some("database unavailable".into()));
+        let outcome =
+            publication_outcome(None, vec![id], 1, 2, Some("database unavailable".into()));
         assert!(!outcome.is_success());
         assert_eq!(outcome.data["published_count"], 1);
         assert_eq!(outcome.data["published_post_ids"], serde_json::json!([id]));
