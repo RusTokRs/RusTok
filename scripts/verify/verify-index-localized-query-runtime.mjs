@@ -56,8 +56,10 @@ const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/
   '.compile_postgres_localized_page_query(&query)?;',
   'let page_query = self.admitted_localized_page_query(&query, page_query)?;',
   'begin localized query snapshot',
-  'tokio::time::timeout_at(deadline.into(), self.db.begin())',
-  'Self::finish_transaction(transaction, result).await',
+  'execute_storage_before(deadline.into(), stage, self.db.begin())',
+  'execute_storage_before(deadline.into(), STAGE, transaction.commit())',
+  'tokio::time::timeout_at(deadline, operation)',
+  'Self::finish_transaction(transaction, result, deadline).await',
 ]);
 for (const [cap, phase] of [['PAGE', 'page'], ['COUNT', 'exact count']]) {
   const deadlineCall = new RegExp(`set_remaining_statement_timeout\\(\\s*transaction,\\s*deadline,\\s*${cap}_STATEMENT_TIMEOUT_MS,\\s*"${phase}",?\\s*\\)`);

@@ -112,6 +112,11 @@ The same deadline also covers opening the database snapshot: if the pool has
 no free connection before expiry, the request returns a typed budget error
 without running the page. A single-connection PostgreSQL regression holds the
 only checkout, verifies the timeout, then releases it and verifies recovery.
+The deadline also bounds snapshot configuration and the read-only commit.
+An expired page is discarded; a commit that completes at or after the deadline
+cannot make that page available. SQL phases retain their server-side timeouts.
+If no time remains for synchronous rollback, dropping the unfinished read-only
+transaction leaves rollback to the driver without replacing the original error.
 This is not new Storefront serving admission.
 
 ## Storefront adapter blockers discovered during recheck
