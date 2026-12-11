@@ -76,6 +76,20 @@ async fn saved_private_tenant_denies_all_public_owner_shapes_before_loading_cand
             .expect("closed topic")
             .is_none()
     );
+    // A different tenant is open. Its lookup reaches the intentionally
+    // missing Forum storage instead of reusing the first tenant's denial.
+    assert!(matches!(
+        topics
+            .get_public_storefront_visible_with_locale_fallback(
+                Uuid::new_v4(),
+                id,
+                "en",
+                None,
+                None,
+            )
+            .await,
+        Err(ForumError::Database(_))
+    ));
     let list = ForumTopicAudienceListService::new(db.clone(), event_bus.clone())
         .with_settings_providers(settings.clone())
         .list_public_storefront_visible_with_locale_fallback(
@@ -171,4 +185,27 @@ async fn saved_private_tenant_denies_all_public_owner_shapes_before_loading_cand
             .expect("closed entity")
             .is_empty()
     );
+}
+
+#[tokio::test]
+async fn exact_public_topic_requires_settings_capability_before_owner_storage() {
+    let db = Database::connect("sqlite::memory:").await.expect("sqlite");
+    let event_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone())));
+    let topics = ForumTopicAudienceReadService::new(db, event_bus);
+    let result = topics
+        .get_public_storefront_visible_with_locale_fallback(
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            "en",
+            None,
+            None,
+        )
+        .await;
+    assert!(matches!(
+        result,
+        Err(ForumError::CapabilityUnavailable {
+            capability: "static_module_settings",
+            code: "FORUM_PUBLIC_SETTINGS_UNAVAILABLE",
+        })
+    ));
 }

@@ -349,6 +349,17 @@ remains mandatory in the canonical plan.
 - Invalid or unavailable relation identity returns `FORUM_RELATION_REVISION_UNAVAILABLE` without disclosing cross-tenant existence.
 - No REST or GraphQL relation endpoint is added in FORUM-12C.
 - Run `node scripts/verify/verify-forum-mention-events.mjs` after changing this boundary.
+
+### Exact storefront topic audience reads
+
+For an anonymous storefront request, the owner checks the tenant's anonymous
+reading setting before loading the topic or its deletion state. Denial returns
+absence and settings failures stay typed. The same setting is checked again
+after hydration, including for the canonical target of a redirect. A positive
+setting is only a prerequisite: status, category, channel and richer audience
+checks still apply. Authenticated storefront and owner reads retain their
+existing admission rules.
+
 ### Historical quote content read
 - `ForumQuoteContentReadService` is the single Forum owner for exact historical quote-body resolution. It accepts a target kind/ID, relation revision ID and exact locale; transports never read snapshot tables directly.
 - `resolve_public_storefront_visible` enforces anonymous-read settings, open-topic status, route-channel visibility, inherited category/topic audience and publication proof.
