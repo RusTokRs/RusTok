@@ -11,7 +11,7 @@ use rustok_tenant::{
 };
 use sea_orm::{
     ConnectionTrait, Database, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, QueryOrder, Statement,
+    EntityTrait, QueryOrder, Statement, TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 
@@ -588,6 +588,59 @@ async fn tenant_read_port_preserves_projection_and_inactive_degraded_mode() {
 
     assert_eq!(inactive_projection.id, tenant.id);
     assert!(!inactive_projection.is_active);
+}
+
+#[tokio::test]
+async fn tenant_projection_reads_the_callers_transaction_and_preserves_read_rules() {
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    let tenant = service
+        .create_tenant(CreateTenantInput {
+            name: "Snapshot Tenant".into(),
+            slug: "snapshot-tenant".into(),
+            domain: None,
+        })
+        .await
+        .unwrap();
+    let tx = db.begin().await.unwrap();
+    tx.execute_raw(Statement::from_string(
+        DatabaseBackend::Sqlite,
+        "UPDATE tenants SET is_active = FALSE WHERE slug = 'snapshot-tenant'",
+    ))
+    .await
+    .unwrap();
+
+    let context = PortContext::new(
+        tenant.id.to_string(),
+        PortActor::service("snapshot-test"),
+        "en",
+        "snapshot-test",
+    )
+    .with_deadline(Duration::from_secs(5));
+    let mut request = TenantReadRequest {
+        selector: TenantReadSelector::Slug(" SNAPSHOT-TENANT ".into()),
+        include_inactive: false,
+    };
+    let error = TenantService::read_tenant_on(&tx, context.clone(), request.clone())
+        .await
+        .unwrap_err();
+    assert_eq!(error.code, "tenant.inactive");
+
+    request.include_inactive = true;
+    let observed = TenantService::read_tenant_on(&tx, context.clone(), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(observed.id, tenant.id);
+    assert!(!observed.is_active);
+
+    tx.rollback().await.unwrap();
+    assert!(
+        service
+            .read_tenant(context, request)
+            .await
+            .unwrap()
+            .is_active
+    );
 }
 
 #[tokio::test]

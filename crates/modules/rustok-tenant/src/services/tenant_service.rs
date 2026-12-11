@@ -35,6 +35,10 @@ pub struct TenantService {
 }
 
 impl TenantService {
+    pub(crate) fn read_connection(&self) -> &DatabaseConnection {
+        &self.db
+    }
+
     /// For readers that do not need to publish tenant events.
     pub fn new(db: DatabaseConnection) -> Self {
         Self { db, events: None }
@@ -205,6 +209,13 @@ impl TenantService {
 
     #[instrument(skip(self), fields(tenant_id = %tenant_id))]
     pub async fn get_tenant(&self, tenant_id: Uuid) -> TenantResult<TenantResponse> {
+        Self::get_tenant_on(&self.db, tenant_id).await
+    }
+
+    pub(crate) async fn get_tenant_on(
+        db: &impl ConnectionTrait,
+        tenant_id: Uuid,
+    ) -> TenantResult<TenantResponse> {
         if tenant_id.is_nil() {
             return Err(TenantError::Validation(
                 "tenant id cannot be nil UUID".to_string(),
@@ -212,7 +223,7 @@ impl TenantService {
         }
         tracing::debug!(tenant_id = %tenant_id, "getting tenant by id");
         let model = tenant::Entity::find_by_id(tenant_id)
-            .one(&self.db)
+            .one(db)
             .await?
             .ok_or(TenantError::NotFound)?;
         Ok(to_tenant_response(model))
@@ -220,6 +231,13 @@ impl TenantService {
 
     #[instrument(skip(self), fields(slug = %slug))]
     pub async fn get_tenant_by_slug(&self, slug: &str) -> TenantResult<TenantResponse> {
+        Self::get_tenant_by_slug_on(&self.db, slug).await
+    }
+
+    pub(crate) async fn get_tenant_by_slug_on(
+        db: &impl ConnectionTrait,
+        slug: &str,
+    ) -> TenantResult<TenantResponse> {
         // Slugs are stored canonicalized (trimmed, lowercased) by the write
         // boundary, so the read boundary canonicalizes identically; otherwise
         // a caller passing raw route input would miss an existing tenant.
@@ -230,7 +248,7 @@ impl TenantService {
         tracing::debug!(slug = %slug, "getting tenant by slug");
         let model = tenant::Entity::find()
             .filter(tenant::Column::Slug.eq(slug))
-            .one(&self.db)
+            .one(db)
             .await?
             .ok_or(TenantError::NotFound)?;
         Ok(to_tenant_response(model))
@@ -238,11 +256,18 @@ impl TenantService {
 
     #[instrument(skip(self), fields(domain = %domain))]
     pub async fn get_tenant_by_domain(&self, domain: &str) -> TenantResult<TenantResponse> {
+        Self::get_tenant_by_domain_on(&self.db, domain).await
+    }
+
+    pub(crate) async fn get_tenant_by_domain_on(
+        db: &impl ConnectionTrait,
+        domain: &str,
+    ) -> TenantResult<TenantResponse> {
         let domain = optional_domain(domain)?.ok_or(TenantError::NotFound)?;
         tracing::debug!(domain = %domain, "getting tenant by domain");
         let model = tenant::Entity::find()
             .filter(tenant::Column::Domain.eq(domain))
-            .one(&self.db)
+            .one(db)
             .await?
             .ok_or(TenantError::NotFound)?;
         Ok(to_tenant_response(model))

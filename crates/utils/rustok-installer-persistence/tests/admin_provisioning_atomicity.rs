@@ -207,7 +207,7 @@ async fn successful_provisioning_commits_identity_and_role_together() {
 
 #[tokio::test]
 async fn installation_verifies_the_persisted_admin_role_not_just_the_email() {
-    use rustok_installer_persistence::verify_installer_admin;
+    use rustok_installer_persistence::verify_installer_identity;
 
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let tenant_id = Uuid::new_v4();
@@ -228,7 +228,7 @@ async fn installation_verifies_the_persisted_admin_role_not_just_the_email() {
         .await
         .unwrap();
 
-    let error = verify_installer_admin(&db, tenant_id, email)
+    let error = verify_installer_identity(&db, &test_plan(email), tenant_id)
         .await
         .unwrap_err();
     assert!(
@@ -246,7 +246,7 @@ async fn installation_verifies_the_persisted_admin_role_not_just_the_email() {
         .await
         .unwrap();
         if status == "inactive" {
-            let error = verify_installer_admin(&db, tenant_id, email)
+            let error = verify_installer_identity(&db, &test_plan(email), tenant_id)
                 .await
                 .unwrap_err();
             assert!(error.to_string().contains("missing or inactive"));
@@ -308,6 +308,10 @@ async fn installation_verifies_the_persisted_admin_role_not_just_the_email() {
         .await
         .unwrap();
     assert!(admin.created);
+    let error = verify_installer_identity(&db, &plan, Uuid::new_v4())
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("resolved to unexpected tenant"));
     let retry = ports
         .provision_admin(&plan, tenant_id, "unused replacement password")
         .await
@@ -315,9 +319,10 @@ async fn installation_verifies_the_persisted_admin_role_not_just_the_email() {
     assert!(!retry.created);
     assert_eq!(retry.user_id, admin.user_id);
     assert_eq!(
-        verify_installer_admin(&db, tenant_id, fresh_email)
+        verify_installer_identity(&db, &plan, tenant_id)
             .await
-            .unwrap(),
+            .unwrap()
+            .1,
         admin.user_id
     );
 }

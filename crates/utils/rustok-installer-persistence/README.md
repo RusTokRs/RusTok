@@ -91,9 +91,11 @@ or seed changes. Final verification requires an active tenant; the shared
 executor also checks the verified tenant/admin IDs against the identities
 returned by seed and admin provisioning before writing a successful receipt.
 
-Both installer transports verify the administrator's active Auth identity,
-system SuperAdmin membership, and required persisted grants from a
-single read snapshot. Verification reports drift without repairing it.
+Both installer transports check the slug and active tenant together with its
+administrator's active Auth identity, system SuperAdmin membership, and
+required persisted grants on one database read snapshot. This reports drift
+without repairing it or preventing later state changes. Effective module
+policy is read separately.
 
 Installer bootstrap assigns SuperAdmin only to an account created during the
 same transaction. An existing active SuperAdmin can be reused after

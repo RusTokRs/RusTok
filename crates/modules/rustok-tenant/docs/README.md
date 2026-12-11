@@ -45,7 +45,9 @@ domain contract and must not dissolve into middleware or host-specific logic.
   at most 100 strictly ascending UUIDs after an exclusive cursor. It is a live
   projection, not a snapshot or authorization decision. Activation behind the
   cursor is observed on the next sweep; administrative offset pagination uses a stable timestamp/UUID ordering and returns an empty page for out-of-range offsets.
-- tenant context is resolved by `uuid`, `slug` or `host` before entering business logic; the module-owned `TenantReadPort` covers read projection lookup by id/slug/domain for host resolver/provisioning consumers; `apps/server` resolver uses this port on the cache-miss path instead of raw entity lookup, and installer provisioning/verification uses slug projection before create-candidate decisions and verify step;
+- tenant context is resolved by `uuid`, `slug` or `host` before entering business logic; the module-owned `TenantReadPort` covers read projection lookup by id/slug/domain for host resolver/provisioning consumers; `apps/server` resolver uses this port on the cache-miss path instead of raw entity lookup, installer seeding uses the owner provisioning command; final verification
+  uses the same slug projection against the caller-owned transaction so the
+  tenant and its Auth/RBAC checks observe a common database snapshot;
 - Tenant create/update and domain lookup share the host resolver's ASCII hostname
   validator. Case and one final DNS root dot do not create a distinct domain
   claim. Blank create input stores no domain; on update an omitted field

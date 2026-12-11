@@ -16,7 +16,7 @@ use rustok_modules::{
 };
 use rustok_rbac::RbacRoleAssignmentDbWriter;
 use rustok_tenant::{
-    CreateTenantInput, PortActor, PortContext, TenantReadPort, TenantReadRequest,
+    CreateTenantInput, PortActor, PortContext, TenantReadProjection, TenantReadRequest,
     TenantReadSelector, TenantService,
 };
 use sea_orm::{
@@ -636,13 +636,13 @@ fn execution_error(error: impl std::fmt::Debug) -> InstallExecutionError {
     InstallExecutionError::new(format!("{error:?}"))
 }
 
-/// Verify the installer administrator through the Auth and RBAC owners on
-/// one database snapshot. This is verification, not a privilege repair.
-pub async fn verify_installer_admin(
+/// Verify the active Tenant, Auth identity and RBAC grants on one database
+/// snapshot. This is an observation, not a repair or an activation fence.
+pub async fn verify_installer_identity(
     db: &DatabaseConnection,
+    plan: &InstallPlan,
     tenant_id: Uuid,
-    email: &str,
-) -> Result<Uuid, InstallExecutionError> {
+) -> Result<(TenantReadProjection, Uuid), InstallExecutionError> {
     let snapshot = match db.get_database_backend() {
         DbBackend::Postgres => {
             db.begin_with_config(
@@ -654,15 +654,45 @@ pub async fn verify_installer_admin(
         DbBackend::Sqlite => db.begin().await,
         backend => {
             return Err(InstallExecutionError::new(format!(
-                "installer administrator verification does not support {backend:?}"
+                "installer identity verification does not support {backend:?}"
             )));
         }
     }
     .map_err(execution_error)?;
 
-    let user_id = verify_installer_admin_on(&snapshot, tenant_id, email).await?;
+    let tenant = TenantService::read_tenant_on(
+        &snapshot,
+        PortContext::new(
+            plan.tenant.slug.clone(),
+            PortActor::service("rustok-installer.verify"),
+            "und",
+            format!("installer:verify:{}", plan.tenant.slug),
+        )
+        .with_deadline(Duration::from_secs(15)),
+        TenantReadRequest {
+            selector: TenantReadSelector::Slug(plan.tenant.slug.clone()),
+            include_inactive: true,
+        },
+    )
+    .await
+    .map_err(execution_error)?;
+    if tenant.id != tenant_id {
+        return Err(InstallExecutionError::new(format!(
+            "installer tenant slug `{}` resolved to unexpected tenant {}",
+            plan.tenant.slug, tenant.id
+        )));
+    }
+
+    if !tenant.is_active {
+        return Err(InstallExecutionError::new(format!(
+            "installer tenant `{}` is inactive",
+            tenant.slug
+        )));
+    }
+
+    let admin_user_id = verify_installer_admin_on(&snapshot, tenant.id, &plan.admin.email).await?;
     snapshot.commit().await.map_err(execution_error)?;
-    Ok(user_id)
+    Ok((tenant, admin_user_id))
 }
 
 async fn verify_installer_admin_on(
@@ -707,38 +737,7 @@ async fn verify_standalone_installation(
     tenant_id: Uuid,
     registry: &rustok_core::ModuleRegistry,
 ) -> Result<InstallVerificationOutcome, InstallExecutionError> {
-    let tenant_service = TenantService::new(db.clone());
-    let tenant = tenant_service
-        .read_tenant(
-            PortContext::new(
-                plan.tenant.slug.clone(),
-                PortActor::service("rustok-installer.cli"),
-                "und",
-                format!("installer:verify:{}", plan.tenant.slug),
-            )
-            .with_deadline(Duration::from_secs(15)),
-            TenantReadRequest {
-                selector: TenantReadSelector::Slug(plan.tenant.slug.clone()),
-                include_inactive: true,
-            },
-        )
-        .await
-        .map_err(execution_error)?;
-    if tenant.id != tenant_id {
-        return Err(InstallExecutionError::new(format!(
-            "installer tenant slug `{}` resolved to unexpected tenant {}",
-            plan.tenant.slug, tenant.id
-        )));
-    }
-
-    if !tenant.is_active {
-        return Err(InstallExecutionError::new(format!(
-            "installer tenant `{}` is inactive",
-            tenant.slug
-        )));
-    }
-
-    let admin_user_id = verify_installer_admin(db, tenant.id, &plan.admin.email).await?;
+    let (tenant, admin_user_id) = verify_installer_identity(db, plan, tenant_id).await?;
     let mut enabled_modules = ModuleControlPlane::new(db.clone())
         .effective_policy(registry, plan.seed_profile.default_enabled_modules())
         .resolve_enabled(tenant.id)

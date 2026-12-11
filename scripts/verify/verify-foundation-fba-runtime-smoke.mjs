@@ -48,15 +48,18 @@ export const foundationFbaRuntimeSmokeModules = [
         'tenant_read_context(identifier)',
         '.read_tenant(tenant_port_context, tenant_request)',
         'include_inactive: true',
-        'set_negative(negative_key_clone.clone(), CachedTenantMiss::Disabled)',
+        'CachedTenantMiss::Disabled',
+        'set_negative(negative_key.clone(), reason)',
         'get_or_load_with_coalescing'
       ]],
       ['apps/server/src/installer_execution.rs', [
-        'TenantReadPort',
-        'read_installer_tenant_by_slug(db, &plan.tenant.slug)',
-        'TenantReadSelector::Slug(slug.to_string())',
-        '.with_deadline(INSTALLER_TENANT_READ_DEADLINE)',
-        'treat missing tenant as create candidate'
+        'verify_installer_identity(runtime, plan, tenant_id).await?'
+      ]],
+      ['crates/utils/rustok-installer-persistence/src/seaorm_ports.rs', [
+        'TenantService::read_tenant_on(',
+        'TenantReadSelector::Slug(plan.tenant.slug.clone())',
+        '.with_deadline(Duration::from_secs(15))',
+        'verify_installer_admin_on(&snapshot, tenant.id, &plan.admin.email).await?'
       ]]
     ]
   },

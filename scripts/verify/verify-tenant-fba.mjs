@@ -234,8 +234,20 @@ if (evidence.installer_integration?.status !== 'runtime_verified' || evidence.in
 for (const marker of ['TenantReadPort', 'TenantService::new(ctx.db_clone())', 'tenant_read_request(identifier)', 'tenant_read_context(identifier)', '.read_tenant(tenant_port_context, tenant_request)', 'TenantReadSelector::Id', 'TenantReadSelector::Slug', 'TenantReadSelector::Domain', 'include_inactive: true', 'tenant_context_from_projection', 'CachedTenantMiss::Disabled', 'CachedTenantMiss::NotFound', 'set_negative(negative_key.clone(), reason)', 'get_or_load_with_coalescing']) {
   if (!serverTenantMiddleware.includes(marker)) fail(`server tenant middleware missing ${marker}`);
 }
-for (const marker of ['TenantReadPort', 'TenantService::new(db.clone())', 'read_installer_tenant_by_slug(db, &plan.tenant.slug)', 'if !tenant.is_active', 'TenantReadSelector::Slug(slug.to_string())', 'include_inactive: true', '.with_deadline(INSTALLER_TENANT_READ_DEADLINE)', 'PortActor::service("rustok-installer.execution")', 'PortErrorKind::NotFound', 'treat missing tenant as create candidate']) {
-  if (!serverInstallerCli.includes(marker)) fail(`server installer CLI missing ${marker}`);
+if (!containsMarker(serverInstallerCli, 'verify_installer_identity(runtime, plan, tenant_id).await?')) {
+  fail('HTTP installer must delegate tenant and administrator checks to shared verification');
+}
+for (const marker of [
+  'verify_installer_identity(db, plan, tenant_id).await?',
+  /TenantService::read_tenant_on\(\s*&snapshot,\s*PortContext::new\(/,
+  'Some(IsolationLevel::RepeatableRead)',
+  'Some(AccessMode::ReadOnly)',
+  'TenantReadSelector::Slug(plan.tenant.slug.clone())',
+  'include_inactive: true',
+  'if !tenant.is_active',
+  'verify_installer_admin_on(&snapshot, tenant.id, &plan.admin.email).await?',
+]) {
+  if (!containsMarker(installerPersistence, marker)) fail(`shared installer snapshot missing ${marker}`);
 }
 for (const marker of ['tenant_read_port_requires_deadline_and_valid_slug', 'tenant_read_port_preserves_projection_and_inactive_degraded_mode', 'tenant_read_port_resolves_canonical_domain_and_rejects_malformed_selectors', 'tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently', 'tenant_mutations_always_publish_outbox_events', 'PortErrorKind::Timeout', 'PortErrorKind::Validation', 'PortErrorKind::NotFound', 'include_inactive: true', 'TenantReadSelector::Domain', 'tenant.domain_empty']) {
   if (!integrationTests.includes(marker)) fail(`integration tests missing ${marker}`);
