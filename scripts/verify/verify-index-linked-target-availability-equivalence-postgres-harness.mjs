@@ -29,6 +29,7 @@ const harness = requireMarkers(harnessPath, [
   'linked_target_availability_preserves_filter_order_count_and_runtime_restart_parity',
   'localized_m8_scope_uses_current_owner_links_in_a_query_only_runtime',
   'pricing_base_prices_sort_only_matching_variants_in_a_frozen_index',
+  'pricing_base_revision_survives_concurrent_writes_rollback_and_price_deletion',
   'read_storefront_variant_base_prices(',
   'CursorCodec::decode_scoped_for_query(&token, &query, &registry)',
   'LocalizedEntityQuery::new(',

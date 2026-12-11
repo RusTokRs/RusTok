@@ -425,6 +425,7 @@ mod m8_base_price {
         PostgresIndexQueryPort, SchemaRegistry,
     };
     use rustok_pricing::{PricingService, STOREFRONT_CARD_PRICE_READ_CLAIM};
+    use sea_orm::TransactionTrait;
 
     use super::*;
 
@@ -438,6 +439,97 @@ mod m8_base_price {
         let cleanup = database.cleanup().await;
         result?;
         cleanup
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_base_revision_survives_concurrent_writes_rollback_and_price_deletion()
+    -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_base_revision(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn base_revision(db: &DatabaseConnection, variant_id: Uuid) -> TestResult<Option<i64>> {
+        let row = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT revision FROM pricing_base_price_revisions WHERE variant_id = $1",
+                [variant_id.into()],
+            ))
+            .await?;
+        Ok(row.map(|row| row.try_get("", "revision")).transpose()?)
+    }
+
+    async fn exercise_base_revision(database: &TestDatabase) -> TestResult<()> {
+        const BASE: Uuid = Uuid::from_u128(711);
+        const BULK: Uuid = Uuid::from_u128(712);
+        const SCOPED: Uuid = Uuid::from_u128(713);
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations() {
+            step.up(&manager).await?;
+        }
+        let mut revision_migration = None;
+        for step in rustok_pricing::migrations::migrations() {
+            if step.name().ends_with("_track_base_price_revisions") {
+                revision_migration = Some(step);
+                break;
+            }
+            step.up(&manager).await?;
+        }
+        let writer = &database.writer;
+        let insert_base = format!(
+            "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal) VALUES ('{BASE}', '{VARIANT_A_ID}', 'USD', 2000, 20.00)"
+        );
+        writer.execute_unprepared(&insert_base).await?;
+        writer.execute_unprepared(&format!(
+            "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal, min_quantity) VALUES ('{BULK}', '{VARIANT_B_ID}', 'USD', 3000, 30.00, 2)"
+        )).await?;
+        revision_migration
+            .ok_or("base revision migration missing")?
+            .up(&manager)
+            .await?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(1));
+        assert_eq!(base_revision(writer, VARIANT_B_ID).await?, None);
+
+        writer.execute_unprepared(&format!(
+            "UPDATE prices SET updated_at = clock_timestamp() WHERE id = '{BASE}'; UPDATE prices SET amount = 2900, amount_decimal = 29.00 WHERE id = '{BULK}'"
+        )).await?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(1));
+        assert_eq!(base_revision(writer, VARIANT_B_ID).await?, None);
+
+        let base_update =
+            format!("UPDATE prices SET amount = 2100, amount_decimal = 21.00 WHERE id = '{BASE}'");
+        let tx = writer.begin().await?;
+        tx.execute_unprepared(&base_update).await?;
+        tx.rollback().await?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(1));
+
+        writer.execute_unprepared(&format!(
+            "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal, channel_id, channel_slug) VALUES ('{SCOPED}', '{VARIANT_A_ID}', 'USD', 2500, 25.00, '{CHANNEL_A_ID}', 'alpha')"
+        )).await?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(2));
+
+        let channel_update = format!(
+            "UPDATE prices SET amount = 2600, amount_decimal = 26.00 WHERE id = '{SCOPED}'"
+        );
+        tokio::try_join!(
+            writer.execute_unprepared(&base_update),
+            database.source.execute_unprepared(&channel_update)
+        )?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(4));
+
+        writer.execute_unprepared(&format!(
+            "UPDATE prices SET min_quantity = 2 WHERE id = '{SCOPED}'; DELETE FROM prices WHERE id = '{BASE}'"
+        )).await?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(6));
+        writer.execute_unprepared(&insert_base).await?;
+        assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(7));
+        Ok(())
     }
 
     async fn exercise(database: &TestDatabase) -> TestResult<()> {
@@ -565,25 +657,27 @@ mod m8_base_price {
                 ]),
                 links: vec![],
             })
-            .chain([PRODUCT_A_ID, PRODUCT_B_ID].into_iter().map(|product_id| {
-                IndexRecord {
-                    key: key(&product_schema, product_id),
-                    source_version: 1,
-                    fields: BTreeMap::from([(id.clone(), IndexValue::Uuid(product_id))]),
-                    links: vec![IndexLinkValue {
-                        name: variants.clone(),
-                        targets: prices
-                            .iter()
-                            .filter(|row| row.product_id == product_id)
-                            .map(|row| LinkedEntityKey {
-                                schema: variant_schema.clone(),
-                                entity_id: row.variant_id,
-                                locale: None,
-                            })
-                            .collect(),
-                    }],
-                }
-            }));
+            .chain(
+                [PRODUCT_A_ID, PRODUCT_B_ID]
+                    .into_iter()
+                    .map(|product_id| IndexRecord {
+                        key: key(&product_schema, product_id),
+                        source_version: 1,
+                        fields: BTreeMap::from([(id.clone(), IndexValue::Uuid(product_id))]),
+                        links: vec![IndexLinkValue {
+                            name: variants.clone(),
+                            targets: prices
+                                .iter()
+                                .filter(|row| row.product_id == product_id)
+                                .map(|row| LinkedEntityKey {
+                                    schema: variant_schema.clone(),
+                                    entity_id: row.variant_id,
+                                    locale: None,
+                                })
+                                .collect(),
+                        }],
+                    }),
+            );
         for record in rows {
             mutation_store
                 .apply(

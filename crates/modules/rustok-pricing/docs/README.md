@@ -14,6 +14,26 @@ reader. The PostgreSQL migration locks and backfills the journal; allow for
 blocked writes during that step. Drain old inventory workers before the new
 reader persists a checkpoint.
 
+## Base-price revision for Index M8
+
+The PostgreSQL migration `m20261211_000009_track_base_price_revisions` installs
+a Pricing-owned counter per globally unique Variant ID. It locks price writes
+while backfilling and installing the trigger; allow for blocking during rollout. It does not replace
+the Product revision or define which Products/SKUs a tenant may read.
+An absent counter means revision 1; existing base prices also start at 1.
+Adding, changing or removing a base-price row advances the counter in the
+price transaction, including channel-scoped rows. Price lists, regional and
+quantity-specific rows do not contribute; moving a row into or out of base
+scope does. An update to timestamps alone does not advance the counter.
+
+The counter survives losing every price row, including Product Variant
+deletion. It is not an event or an Index record. A live adapter must read the
+amounts and counter in one snapshot, independently verify the selected Channel
+and Product identities, and reconcile versioned deletions before admitting a
+candidate. Do not roll back the counter migration after a consumer publishes
+its versions without fencing and rebuilding that projection. SQLite is
+unchanged; no consumer uses this counter there.
+
 ## Purpose
 
 The Product catalog-card `priceFrom` projection is a bounded base-price

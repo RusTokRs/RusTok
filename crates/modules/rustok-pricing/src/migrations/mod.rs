@@ -8,6 +8,7 @@ mod m20260411_000005_add_price_list_translations;
 mod m20260713_000006_enforce_pricing_money_integrity;
 mod m20260912_000007_add_price_list_translation_change_journal;
 mod m20261209_000008_order_price_list_translation_change_commits;
+mod m20261211_000009_track_base_price_revisions;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -22,11 +23,16 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260713_000006_enforce_pricing_money_integrity::Migration),
         Box::new(m20260912_000007_add_price_list_translation_change_journal::Migration),
         Box::new(m20261209_000008_order_price_list_translation_change_commits::Migration),
+        Box::new(m20261211_000009_track_base_price_revisions::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261211_000009_track_base_price_revisions",
+            vec!["m20260713_000006_enforce_pricing_money_integrity"],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261209_000008_order_price_list_translation_change_commits",
             vec!["m20260912_000007_add_price_list_translation_change_journal"],

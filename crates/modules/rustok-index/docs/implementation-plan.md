@@ -543,8 +543,11 @@ needed for Direct.
       price or its absence before Product-level reduction. The
       [frozen-price PostgreSQL harness](m7-product-materialized-query-freshness.md#m8-frozen-base-price-comparison)
       verifies ordering and continuation with these actual Pricing amounts.
-      Its isolated schema is not a production Price projection and does not
-      admit contextual price-list, regional, quantity or time-window rules.
+      Its isolated schema is not a production Price projection. PostgreSQL
+      now keeps a separate Pricing-owned base-price revision, including after
+      deletion of the last row. Reading prices and revision in one snapshot
+      and wiring refresh/delete into Index are still pending. Contextual
+      price-list, regional, quantity and time-window rules are not admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.
       Distribution binds owner-published projections and parameter values. Prove a
