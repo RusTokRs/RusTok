@@ -591,11 +591,44 @@ fn scoped_filter_rejects_unsupported_paths_and_order() {
         Err(QueryValidationError::ScopedFilterPath { .. })
     ));
 
-    candidate.filter = Some(scoped("variants", score.clone()));
-    let localized = crate::LocalizedEntityQuery::new(candidate.clone(), None, None);
+    let mut folded = crate::LocalizedEntityQuery::new(candidate.clone(), None, None);
     assert!(matches!(
-        fixture.registry.validate_localized_entity_query(&localized),
+        fixture.registry.validate_localized_entity_query(&folded),
+        Err(crate::LocalizedEntityQueryValidationError::Query(
+            QueryValidationError::ScopedFilterPath { .. }
+        ))
+    ));
+    folded.query.filter = Some(scoped(
+        "variants",
+        scoped(
+            "channels",
+            FilterExpr::Eq(
+                linked_path(&["variants", "channels"], "name"),
+                IndexValue::String("retail".to_owned()),
+            ),
+        ),
+    ));
+    assert!(matches!(
+        fixture.registry.validate_localized_entity_query(&folded),
         Err(crate::LocalizedEntityQueryValidationError::LinkedPathPending(_))
+    ));
+    folded.query.filter = Some(score.clone());
+    assert!(matches!(
+        fixture.registry.validate_localized_entity_query(&folded),
+        Err(crate::LocalizedEntityQueryValidationError::LinkedPathPending(_))
+    ));
+    candidate.filter = Some(scoped("variants", score.clone()));
+    folded.query.filter = candidate.filter.clone();
+    assert!(
+        fixture
+            .registry
+            .validate_localized_entity_query(&folded)
+            .is_ok()
+    );
+    folded.any_locale_filter = candidate.filter.clone();
+    assert!(matches!(
+        fixture.registry.validate_localized_entity_query(&folded),
+        Err(crate::LocalizedEntityQueryValidationError::AnyLocaleLinkedPath(_))
     ));
     candidate.order_by.push(OrderExpr {
         field: linked_path(&["variants"], "score"),

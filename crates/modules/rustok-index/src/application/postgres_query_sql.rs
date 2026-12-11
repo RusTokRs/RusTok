@@ -281,7 +281,7 @@ fn compile_many_projection(
     ))
 }
 
-fn compile_filter(
+pub(super) fn compile_filter(
     plan: &ExecutableQueryPlan,
     filter: &FilterExpr,
     bindings: &mut Bindings,

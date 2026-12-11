@@ -13,7 +13,7 @@ use super::{
     LocalizedCursorCodec, LocalizedCursorValidationError, LocalizedEntityQueryValidationError,
     LocalizedIndexCursor, PlannedField, PostgresBindValue, PostgresQueryCompileError,
     QueryPlanError, QueryPlanFingerprint, QueryValidationError, SchemaRegistry,
-    postgres_compiler::quote_identifier,
+    postgres_compiler::quote_identifier, postgres_query_sql::compile_filter,
 };
 
 use super::postgres_value_sql::{
@@ -196,12 +196,7 @@ fn compile_localized_page(
 
     let mut predicates = base.predicates;
     if let Some(filter) = &plan.filter {
-        predicates.push(compile_filter_for_alias(
-            plan,
-            filter,
-            ROOT_ALIAS,
-            &mut bindings,
-        )?);
+        predicates.push(compile_filter(plan, filter, &mut bindings)?);
     }
     if let (Some(filter), Some(any_plan)) = (&query.any_locale_filter, any_locale_plan) {
         predicates.push(compile_any_locale_exists(
@@ -599,12 +594,7 @@ fn compile_exact_count(
     let base = compile_base(query, plan, &mut bindings, None)?;
     let mut predicates = base.predicates;
     if let Some(filter) = &plan.filter {
-        predicates.push(compile_filter_for_alias(
-            plan,
-            filter,
-            ROOT_ALIAS,
-            &mut bindings,
-        )?);
+        predicates.push(compile_filter(plan, filter, &mut bindings)?);
     }
     if let (Some(filter), Some(any_plan)) = (&query.any_locale_filter, any_locale_plan) {
         predicates.push(compile_any_locale_exists(

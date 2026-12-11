@@ -71,9 +71,15 @@ If the scope for that link appears under `Or` or `Not`, appears more than
 once, or the order traverses deeper than that link, aggregate ordering fails
 closed instead of selecting a scope implicitly. The matching predicate may
 contain nested scopes, but the value being aggregated is still on the root
-link's child. Localized folding and owner-admitted multi-hop queries remain
-unsupported. Changing any scoped predicate invalidates the query continuation
-fingerprint.
+link's child. Owner-admitted multi-hop queries remain unsupported. Changing any
+scoped predicate invalidates the query continuation fingerprint.
+
+The ordinary filter of a `LocalizedEntityQuery` supports one-hop `AnyLinked` on
+the deterministic admitted identity anchor. Its linked children are independent
+of the requested/fallback display rows and the root-only `any_locale_filter`.
+Page and exact count resolve the same scope and apply the same owner/link
+admission. Nested linked scopes, unscoped linked predicates, and linked
+projections or ordering are not accepted in the localized fold.
 
 ### Application
 

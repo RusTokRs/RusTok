@@ -21,9 +21,9 @@ pub enum LocalizedProjectionFallback {
 ///
 /// `query.scope.locale` remains the requested locale. `fallback_locale` is a secondary projection
 /// locale only; when it equals the requested locale it is canonically treated as absent. The ordinary
-/// query filter keeps its exact planned semantics, while `any_locale_filter` is reserved for the
-/// identity-level existential predicate evaluated across admitted physical locale rows by the folded
-/// PostgreSQL compiler.
+/// query filter is evaluated on the deterministic admitted identity anchor, including any explicit
+/// one-hop `AnyLinked` scope. `any_locale_filter` is a separate root-only existential predicate
+/// evaluated across admitted physical locale rows, independent of projection locale and linked scope.
 ///
 /// `localized_projection_fields` is explicit because generic Index schema fields intentionally do not
 /// encode owner-specific localization semantics. A listed root field is projected only from the

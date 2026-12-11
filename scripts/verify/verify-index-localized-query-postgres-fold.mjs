@@ -49,6 +49,7 @@ requireMarkers(compilerPath, [
   'anchor_only_page_omits_projection_locale_joins',
   'b"rustok-index-localized-plan-v1"',
   'compile_pagination_with_lookahead',
+  'compile_filter(plan, filter, &mut bindings)?',
   'COUNT(*)::bigint AS',
   '__exact_count',
   'compiled_mut(&mut self) -> &mut CompiledPostgresQuery',
@@ -78,6 +79,10 @@ requireMarkers('crates/modules/rustok-index/src/application/mod.rs', [
   'CompiledPostgresLocalizedPageQuery, LocalizedQueryPlanFingerprint,',
   'PostgresLocalizedQueryBuildError,',
   'pub use postgres_localized_query_result::PostgresLocalizedQueryDecodeError;',
+]);
+
+requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/postgres_reference_equivalence_tests/hardening.rs', [
+  'postgres_localized_scope_matches_only_on_the_admitted_anchor',
 ]);
 
 const ordinaryCompiler = read('crates/modules/rustok-index/src/application/postgres_query_sql.rs');

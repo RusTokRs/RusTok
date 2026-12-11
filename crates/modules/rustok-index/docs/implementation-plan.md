@@ -499,8 +499,8 @@ needed for Direct.
       link uses the children from one mandatory positive scope, including any
       nested conditions; an ambiguous scope is rejected. The PostgreSQL
       fixture covers split matches at both levels, nested negation, cursor/count,
-      matching aggregate order, and a tombstoned grandchild. Localized folding,
-      owner-admitted multi-hop reads, and aggregate ordering by a scoped
+      matching aggregate order, and a tombstoned grandchild. Nested localized
+      scopes, owner-admitted multi-hop reads, and aggregate ordering by a scoped
       grandchild's value remain pending. Storefront stays Direct; this work
       does not close the independent live M7 Events gate.
 - [ ] **Integrate locale and pagination.** Prove one identity per product across
@@ -510,7 +510,12 @@ needed for Direct.
       and the independent reference agree through exact Decimal keys, nulls,
       stable ties, and a scoped aggregate that excludes non-matching children.
       Raw tokens, a changed aggregate, and a changed scope cannot continue a page.
-      Combining linked scopes with localized identity folding remains open.
+      The localized fold accepts a one-hop scope on the admitted identity
+      anchor, independently of display locale and root-only any-locale match.
+      PostgreSQL covers a French row that cannot supply links to the English
+      anchor, requested versus fallback display, stale target recovery, and
+      cursor/count parity. Linked ordering/projection and any-locale linked
+      predicates remain rejected.
 - [ ] **Publish commerce inputs selectively.** Start from Product, Variant and
       Channel. Add effective display prices, sellable availability, category membership,
       brand or selected Flex attributes only as the operation needs them. Owners

@@ -369,6 +369,157 @@ async fn postgres_localized_cursor_excludes_stale_rows_before_fold_and_count() -
 
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
+async fn postgres_localized_scope_matches_only_on_the_admitted_anchor() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let fixture = Fixture::new();
+    let row = |id| {
+        fixture
+            .records
+            .iter()
+            .find(|record| record.key.entity_id == Uuid::from_u128(id))
+            .unwrap()
+            .clone()
+    };
+    let localized_row = |id, locale: &str, title: &str| {
+        let mut record = row(id);
+        record.key.locale = Some(LocaleKey::new(locale).unwrap());
+        record
+            .fields
+            .insert(field_name("title"), IndexValue::String(title.to_owned()));
+        record.links.clear();
+        record
+    };
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    let stale = row(12);
+    for mut record in fixture.records.iter().cloned() {
+        match record.key.entity_id.as_u128() {
+            11 | 13 => record.source_version = 2,
+            14 => {
+                record.source_version = 2;
+                record.fields.insert(
+                    field_name("tags"),
+                    IndexValue::List(vec![IndexValue::String("clearance".to_owned())]),
+                );
+            }
+            102 => {
+                // Its live matching Variant is not sufficient while a sibling is stale.
+                record
+                    .links
+                    .iter_mut()
+                    .find(|value| value.name == link("variants"))
+                    .unwrap()
+                    .targets
+                    .push(LinkedEntityKey {
+                        schema: stale.key.schema.clone(),
+                        entity_id: stale.key.entity_id,
+                        locale: stale.key.locale.clone(),
+                    });
+            }
+            _ => {}
+        }
+        save(&test.db, &fixture.registry, record).await?;
+    }
+    let mut french_variant = localized_row(13, "fr", "French variant");
+    french_variant.source_version = 2;
+    let mut split = localized_row(101, "fr", "needle in requested locale");
+    // The French row is a full match on its own. The English anchor must not
+    // borrow this link to turn its two split Variant matches into one.
+    split.links.push(IndexLinkValue {
+        name: link("variants"),
+        targets: vec![LinkedEntityKey {
+            schema: french_variant.key.schema.clone(),
+            entity_id: french_variant.key.entity_id,
+            locale: french_variant.key.locale.clone(),
+        }],
+    });
+    for record in [
+        french_variant,
+        split,
+        localized_row(102, "fr", "needle in French"),
+        localized_row(103, "es", "Spanish description"),
+        localized_row(103, "it", "needle in a third locale"),
+        localized_row(104, "fr", "needle but no variants"),
+    ] {
+        save(&test.db, &fixture.registry, record).await?;
+    }
+
+    let title = root_path("title");
+    let scope = FilterExpr::AnyLinked {
+        link: link("variants"),
+        predicate: Box::new(FilterExpr::And(vec![
+            FilterExpr::Gte(linked_path(&["variants"], "score"), IndexValue::Integer(7)),
+            FilterExpr::Contains(
+                linked_path(&["variants"], "tags"),
+                IndexValue::String("clearance".to_owned()),
+            ),
+        ])),
+    };
+    let mut request = query(vec![title.clone()], Some(scope), vec![]);
+    request.scope.locale = Some(LocaleKey::new("fr")?);
+    request.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let request = LocalizedEntityQuery::new(
+        request,
+        Some(LocaleKey::new("es")?),
+        Some(FilterExpr::TextLike(title.clone(), "%needle%".to_owned())),
+    )
+    .with_localized_projection_fields([title]);
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    admissions.register(
+        "catalog",
+        schema_ref("variant"),
+        PostgresQueryEntityAdmission::new("{{entity}}.source_version >= 2")?,
+    )?;
+    admissions.require_current_link_targets("catalog", schema_ref("product"))?;
+    let port = PostgresIndexQueryPort::with_admissions(
+        test.db.clone(),
+        Arc::clone(&fixture.registry),
+        admissions,
+    );
+
+    let assert_page = |page: &IndexQueryPage, count, id, title: &str| {
+        assert_eq!(page.exact_count, Some(count));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+        assert_eq!(
+            page.items[0].fields[0].value,
+            IndexValue::String(title.to_owned())
+        );
+    };
+    let before = port.execute_localized_query(request.clone()).await?;
+    assert_page(&before, 1, 103, "Spanish description");
+    assert!(!before.has_more);
+
+    let mut refreshed = stale;
+    refreshed.source_version = 2;
+    save(&test.db, &fixture.registry, refreshed).await?;
+    let first = port.execute_localized_query(request.clone()).await?;
+    assert_page(&first, 2, 102, "needle in French");
+    let token = first.next_cursor.expect("second folded page");
+
+    let mut next = request;
+    next.query.pagination = Pagination::Cursor {
+        first: 1,
+        after: Some(token.clone()),
+    };
+    let last = port.execute_localized_query(next.clone()).await?;
+    assert_page(&last, 2, 103, "Spanish description");
+    assert!(!last.has_more);
+    next.query.filter = Some(FilterExpr::Not(Box::new(next.query.filter.take().unwrap())));
+    assert!(matches!(
+        crate::LocalizedCursorCodec::decode_scoped_for_query(&token, &next, &fixture.registry),
+        Err(crate::LocalizedCursorValidationError::QueryFingerprintMismatch)
+    ));
+    test.cleanup().await
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_decimal_aggregate_cursors_keep_exact_keys_nulls_and_ties() -> TestResult<()> {
     use crate::{CursorCodec, CursorCodecError, CursorValidationError};
 
