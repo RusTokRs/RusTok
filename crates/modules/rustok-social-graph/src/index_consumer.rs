@@ -1,9 +1,8 @@
+use std::future::Future;
 use std::time::Duration;
 
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventContractEnvelopeError};
-use rustok_events_module::{
-    ContractConsumer, ContractDecodeFailure, ContractDelivery, ContractEventDelivery,
-};
+use rustok_events_module::{ContractDecodeFailure, ContractEventDelivery, ContractPoison};
 use rustok_index::{
     IndexSchema, MutationApplyOutcome, MutationDelivery, MutationStorageError,
     PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRegistrationError,
@@ -394,7 +393,6 @@ async fn backfill_terminal_dlq_outbox_acknowledgements(
 }
 
 pub struct SocialGraphIndexConsumer {
-    group: ContractConsumer,
     projector: SocialGraphIndexProjector,
     dlq_receipts: SocialGraphIndexDlqReceiptStore,
     dlq_publisher_id: Uuid,
@@ -409,9 +407,8 @@ pub struct SocialGraphIndexConsumerPreparation {
 }
 
 impl SocialGraphIndexConsumerPreparation {
-    pub fn attach_cursor(self, group: ContractConsumer) -> SocialGraphIndexConsumer {
+    pub fn into_consumer(self) -> SocialGraphIndexConsumer {
         SocialGraphIndexConsumer {
-            group,
             projector: self.projector,
             dlq_receipts: self.dlq_receipts,
             dlq_publisher_id: self.dlq_publisher_id,
@@ -469,42 +466,7 @@ impl SocialGraphIndexConsumer {
         &self.projector
     }
 
-    /// Leaves the broker group without acknowledging the outstanding delivery.
-    pub async fn shutdown(&self) -> Result<(), SocialGraphIndexConsumerError> {
-        self.group
-            .shutdown()
-            .await
-            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))
-    }
-
-    /// Receives either a validated contract event or an exact-byte decode failure.
-    /// Neither variant is acknowledged by this operation.
-    pub async fn receive_delivery(
-        &self,
-    ) -> Result<Option<ContractDelivery>, SocialGraphIndexConsumerError> {
-        self.group
-            .receive_delivery()
-            .await
-            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))
-    }
-
-    /// Compatibility path retained for callers that only accept validated events.
-    pub async fn receive_next(
-        &self,
-    ) -> Result<Option<ContractEventDelivery>, SocialGraphIndexConsumerError> {
-        match self.receive_delivery().await? {
-            Some(ContractDelivery::Event(consumed)) => Ok(Some(consumed)),
-            Some(ContractDelivery::DecodeFailure(failure)) => {
-                Err(SocialGraphIndexConsumerError::Transport(format!(
-                    "contract delivery requires raw poison handling [{}]",
-                    failure.stable_error_code()
-                )))
-            }
-            None => Ok(None),
-        }
-    }
-
-    /// Persists or recognizes the terminal owner result without acknowledging.
+    /// Persists or recognizes the terminal owner result without acknowledging.    /// Persists or recognizes the terminal owner result without acknowledging.
     ///
     /// Any existing DLQ receipt wins before projection. `published` and `acknowledged`
     /// are terminal; `reserved` and `publishing` remain retryable DLQ work and must not
@@ -532,13 +494,18 @@ impl SocialGraphIndexConsumer {
 
     /// Commits the exact broker offset after a durable decoded-event result exists.
     ///
-    /// Receipt acknowledgement is best-effort bookkeeping after the broker commit.
-    /// Failure to update it cannot turn a committed source offset back into a failure.
-    pub async fn acknowledge_consumed(
+    /// The owner verifies its terminal receipt and commits any source-retention
+    /// obligation before invoking the Events-owned acknowledgement capability.
+    /// Post-ACK receipt bookkeeping is best-effort and cannot reverse a broker commit.
+    pub async fn acknowledge_consumed<F, Fut>(
         &self,
         consumed: &ContractEventDelivery,
-    ) -> Result<(), SocialGraphIndexConsumerError> {
-        // The exact durable Index or DLQ receipt is required in either route.
+        acknowledge: F,
+    ) -> Result<(), SocialGraphIndexConsumerError>
+    where
+        F: FnOnce(ContractEventDelivery) -> Fut,
+        Fut: Future<Output = rustok_core::Result<()>>,
+    {
         let dlq_identity = if consumed.envelope().event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE {
             Some(self.dlq_identity(consumed)?)
         } else {
@@ -580,8 +547,7 @@ impl SocialGraphIndexConsumer {
                 .acknowledge_outbox_event(consumed.envelope())
                 .await?;
         }
-        self.group
-            .acknowledge(consumed)
+        acknowledge(consumed.clone())
             .await
             .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?;
         if dlq_terminal
@@ -597,29 +563,13 @@ impl SocialGraphIndexConsumer {
         Ok(())
     }
 
-    /// Publishes the exact undecodable broker bytes through the admitted Events
-    /// cursor. The caller must durably claim the neutral poison
-    /// receipt first and persist publication before acknowledging the source.
-    /// This operation never acknowledges or releases the source cursor.
-    pub async fn publish_decode_failure_to_dlq(
-        &self,
-        failure: &ContractDecodeFailure,
-    ) -> Result<(), SocialGraphIndexConsumerError> {
-        let poison = failure.poison();
-        self.group
-            .publish_poison(&poison)
-            .await
-            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))
-    }
-
-    /// Commits the exact broker offset for an undecodable delivery only after the
-    /// worker has durably established its neutral poison result.
-    pub async fn acknowledge_decode_failure(
+    /// Commits the Outbox retention obligation for an undecodable delivery after
+    /// the neutral poison receipt has been durably published. The Events-owned
+    /// cursor is acknowledged separately by the server worker.
+    pub async fn prepare_decode_failure_acknowledgement(
         &self,
         consumed: &ContractDecodeFailure,
     ) -> Result<(), SocialGraphIndexConsumerError> {
-        // Only schema-validation failures retain a candidate envelope. Its
-        // exact payload is checked against sys_events before releasing retention.
         if self.projector.source_retention == SourceRetention::Outbox
             && let Some((event_id, tenant_id, event_type, payload)) =
                 consumed.candidate_envelope_identity()
@@ -628,10 +578,7 @@ impl SocialGraphIndexConsumer {
                 .acknowledge_outbox_payload(event_id, tenant_id, event_type, payload)
                 .await?;
         }
-        self.group
-            .acknowledge_decode_failure(consumed)
-            .await
-            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))
+        Ok(())
     }
 
     pub async fn consumed_dlq_receipt(
@@ -642,19 +589,37 @@ impl SocialGraphIndexConsumer {
         self.dlq_receipts.find(&identity).await.map_err(Into::into)
     }
 
-    /// Publishes exact broker bytes only after durably reserving the source identity.
+    /// Selects a terminal DLQ outcome when policy enables new poison work or
+    /// an owner receipt already records work that must be completed.
+    pub async fn should_terminalize_to_dlq(
+        &self,
+        consumed: &ContractEventDelivery,
+        dlq_enabled: bool,
+    ) -> Result<bool, SocialGraphIndexConsumerError> {
+        if self.consumed_dlq_receipt(consumed).await?.is_some() {
+            return Ok(true);
+        }
+        Ok(dlq_enabled)
+    }
+
+    /// Persists the owner receipt around an Events-owned physical publication.
     ///
-    /// `Ok` is returned only after the receipt reached `published`, so a later source-ack
+    /// Ok is returned only after the receipt reached published, so a later source-ack
     /// failure or process restart recognizes the terminal DLQ result and skips publication.
-    /// A crash after broker success but before `published` may retry the same deterministic
+    /// A crash after broker success but before published may retry the same deterministic
     /// broker message ID after the lease expires. Physical duplicate suppression additionally
     /// requires an enabled Iggy deduplication window that still contains that ID.
-    pub async fn publish_consumed_to_dlq(
+    pub async fn publish_consumed_to_dlq<F, Fut>(
         &self,
         consumed: &ContractEventDelivery,
         stable_error_code: &str,
         retry_count: u32,
-    ) -> Result<SocialGraphIndexDlqPublishOutcome, SocialGraphIndexConsumerError> {
+        publish: F,
+    ) -> Result<SocialGraphIndexDlqPublishOutcome, SocialGraphIndexConsumerError>
+    where
+        F: FnOnce(ContractPoison) -> Fut,
+        Fut: Future<Output = rustok_core::Result<()>>,
+    {
         let identity = self.dlq_identity(consumed)?;
         let existing = self.dlq_receipts.find(&identity).await?;
         let effective_error_code = existing.as_ref().map_or(stable_error_code, |receipt| {
@@ -691,7 +656,7 @@ impl SocialGraphIndexConsumer {
             .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?
             .with_event_id(consumed.envelope().id())
             .with_broker_message_id(broker_message_id);
-        if let Err(error) = self.group.publish_poison(&poison).await {
+        if let Err(error) = publish(poison).await {
             if let Err(release_err) = self
                 .dlq_receipts
                 .release_claim(&identity, self.dlq_publisher_id)
@@ -734,28 +699,6 @@ impl SocialGraphIndexConsumer {
             .mark_acknowledged(&identity)
             .await
             .map_err(Into::into)
-    }
-
-    pub async fn move_to_dlq_and_acknowledge(
-        &self,
-        consumed: &ContractEventDelivery,
-        stable_error_code: &str,
-        retry_count: u32,
-    ) -> Result<(), SocialGraphIndexConsumerError> {
-        self.publish_consumed_to_dlq(consumed, stable_error_code, retry_count)
-            .await?;
-        self.acknowledge_consumed(consumed).await
-    }
-
-    pub async fn process_next(
-        &self,
-    ) -> Result<Option<SocialGraphIndexProcessOutcome>, SocialGraphIndexConsumerError> {
-        let Some(consumed) = self.receive_next().await? else {
-            return Ok(None);
-        };
-        let outcome = self.project_consumed(&consumed).await?;
-        self.acknowledge_consumed(&consumed).await?;
-        Ok(Some(outcome))
     }
 
     fn dlq_identity(

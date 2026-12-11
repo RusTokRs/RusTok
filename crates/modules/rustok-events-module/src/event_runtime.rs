@@ -62,6 +62,7 @@ pub struct EventRuntime {
     #[cfg(feature = "iggy-worker")]
     pub iggy_mode: Option<rustok_iggy::config::IggyMode>,
     /// Opaque Events-owned broker authority for persistent contract cursors.
+    #[cfg(feature = "iggy-worker")]
     pub iggy_consumer_runtime: Option<IggyConsumerRuntime>,
     pub transport: Arc<dyn EventTransport>,
     /// Events accepted by the configured transport are delivered to module listeners on this bus.
@@ -238,20 +239,6 @@ where
         return Ok(None);
     }
     Ok(Some(consumer))
-}
-
-/// Open a sealed-contract cursor on the admitted broker, retaining the same
-/// group, topic and cursor identity for subsequent receive and ACK.
-#[cfg(feature = "iggy-worker")]
-pub async fn open_contract_consumer(
-    transport: &Arc<IggyTransport>,
-    group: &str,
-    topic: &str,
-    stop: &tokio::sync::watch::Receiver<bool>,
-) -> std::result::Result<Option<ContractConsumer>, ConsumerOpenError<rustok_core::Error>> {
-    IggyConsumerRuntime::new(Arc::clone(transport))
-        .open_contract_consumer(group, topic, stop)
-        .await
 }
 
 /// Open one admitted connector for the delivery graph. A stop before

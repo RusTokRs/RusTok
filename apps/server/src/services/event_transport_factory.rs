@@ -404,7 +404,6 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
         ctx,
         &stop,
         &runtime,
-        iggy_transport_handle.as_ref(),
         iggy_module_delivery,
         journal_publisher,
     ) {
@@ -418,7 +417,6 @@ fn publish_event_runtime(
     ctx: &ServerRuntimeContext,
     stop: &StopHandle,
     runtime: &EventRuntime,
-    transport: Option<&Arc<IggyTransport>>,
     module_delivery: Option<IggyModuleDeliveryConfig>,
     journal_publisher: Option<IggyJournalPublisherConfig>,
 ) -> bool {
@@ -432,9 +430,6 @@ fn publish_event_runtime(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if stop.is_stopping() {
         return false;
-    }
-    if let Some(transport) = transport {
-        ctx.shared_insert(Arc::clone(transport));
     }
     if let Some(config) = module_delivery {
         ctx.shared_insert(config);
@@ -775,7 +770,7 @@ mod tests {
         stop.stop().await;
 
         assert!(!publish_event_runtime(
-            &ctx, &stop, &runtime, None, None, None
+            &ctx, &stop, &runtime, None, None
         ));
         assert!(!ctx.shared_contains::<Arc<EventRuntime>>());
     }
