@@ -215,6 +215,18 @@ pub struct OfflineContractDrainObserver {
 }
 
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+enum SuccessorSettlementAction {
+    Verify { neutral: bool },
+    #[cfg(feature = "profile-control")]
+    Retire {
+        old_route: String,
+        observation_id: uuid::Uuid,
+        operator_id: uuid::Uuid,
+        relay_config: rustok_outbox::RelayConfig,
+    },
+}
+
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
 impl OfflineContractDrainObserver {
     pub async fn connect(
         db: &sea_orm::DatabaseConnection,
@@ -279,7 +291,7 @@ impl OfflineContractDrainObserver {
         db: &sea_orm::DatabaseConnection,
         required_groups: &std::collections::BTreeMap<String, Vec<String>>,
     ) -> rustok_core::Result<serde_json::Value> {
-        self.inspect_successor_settlement(db, required_groups, None, false).await
+        self.inspect_successor_settlement(db, required_groups, None, SuccessorSettlementAction::Verify { neutral: false }).await
     }
 
     /// Owner and host settlement under one maintenance transaction. Neutral
@@ -290,7 +302,7 @@ impl OfflineContractDrainObserver {
         required_groups: &std::collections::BTreeMap<String, Vec<String>>,
         owners: &[&dyn OfflineOwnerRouteSettlement],
     ) -> rustok_core::Result<serde_json::Value> {
-        self.inspect_successor_settlement(db, required_groups, Some(owners), false).await
+        self.inspect_successor_settlement(db, required_groups, Some(owners), SuccessorSettlementAction::Verify { neutral: false }).await
     }
 
     /// Full read-only successor settlement, including the complete neutral
@@ -301,7 +313,34 @@ impl OfflineContractDrainObserver {
         required_groups: &std::collections::BTreeMap<String, Vec<String>>,
         owners: &[&dyn OfflineOwnerRouteSettlement],
     ) -> rustok_core::Result<serde_json::Value> {
-        self.inspect_successor_settlement(db, required_groups, Some(owners), true).await
+        self.inspect_successor_settlement(db, required_groups, Some(owners), SuccessorSettlementAction::Verify { neutral: true }).await
+    }
+
+    /// One-shot offline transition. The caller attests that all publishers,
+    /// consumers, application writers and broker administrators remain stopped.
+    /// No diagnostic report is accepted as retirement authority.
+    #[cfg(feature = "profile-control")]
+    pub async fn retire_successor_to_outbox(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+        old_route: &str,
+        observation_id: uuid::Uuid,
+        operator_id: uuid::Uuid,
+        relay_config: rustok_outbox::RelayConfig,
+    ) -> rustok_core::Result<serde_json::Value> {
+        if old_route.is_empty() || old_route == self.broker.route_fingerprint()
+            || observation_id.is_nil() || operator_id.is_nil()
+        {
+            return Err(rustok_core::Error::Validation("Invalid successor retirement identity".into()));
+        }
+        self.inspect_successor_settlement(
+            db, required_groups, Some(owners),
+            SuccessorSettlementAction::Retire {
+                old_route: old_route.to_owned(), observation_id, operator_id, relay_config,
+            },
+        ).await
     }
 
     async fn inspect_successor_settlement(
@@ -309,7 +348,7 @@ impl OfflineContractDrainObserver {
         db: &sea_orm::DatabaseConnection,
         required_groups: &std::collections::BTreeMap<String, Vec<String>>,
         owners: Option<&[&dyn OfflineOwnerRouteSettlement]>,
-        verify_neutral: bool,
+        action: SuccessorSettlementAction,
     ) -> rustok_core::Result<serde_json::Value> {
         use rustok_core::Error;
         use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
@@ -326,7 +365,21 @@ impl OfflineContractDrainObserver {
         let route = self.broker.route_fingerprint();
         let txn = db.begin().await?;
         let result = async {
-            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            let verify_neutral = match &action {
+                SuccessorSettlementAction::Verify { neutral } => {
+                    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+                    *neutral
+                }
+                #[cfg(feature = "profile-control")]
+                SuccessorSettlementAction::Retire { relay_config, .. } => {
+                    // SET LOCAL does not establish a query snapshot. Bound the
+                    // relay-policy lock wait before its READ COMMITTED admission.
+                    txn.execute_unprepared("SET LOCAL lock_timeout = '5s'").await?;
+                    txn.execute_unprepared("SET LOCAL row_security = off").await?;
+                    relay_config.verify_execution_admission_in_tx(&txn).await?;
+                    true
+                }
+            };
             txn.execute_unprepared("SET LOCAL row_security = off").await?;
             let mut owner_evidence = None;
             if verify_neutral && owners.is_none() {
@@ -407,10 +460,23 @@ impl OfflineContractDrainObserver {
                 }
                 owner_evidence = Some((observation_id, pairs));
             }
+            #[cfg(feature = "profile-control")]
+            if matches!(&action, SuccessorSettlementAction::Retire { .. }) {
+                crate::profile_control::lock_offline_profile_on(&txn).await?;
+            }
             let source = self.verify_offline_contract_source_drain_on(&txn, route).await?;
             let settlement = PostgresJournalTransport::verify_released_successor_host_settlement_on(
                 &txn, route, &current,
             ).await?;
+            #[cfg(feature = "profile-control")]
+            if let SuccessorSettlementAction::Retire { old_route, observation_id, .. } = &action {
+                if settlement.get("old_route").and_then(serde_json::Value::as_str) != Some(old_route.as_str())
+                    || settlement.get("observation_id") != Some(&serde_json::json!(observation_id))
+                {
+                    return Err(Error::Validation("Successor retirement references another transition".into()));
+                }
+                crate::profile_control::verify_outbox_resume_on(&txn).await?;
+            }
             if source.get("wal") != settlement.get("wal") || observe().await? != current
                 || PostgresJournalTransport::verify_offline_wal_drain_on(&txn, route).await? != settlement["wal"]
             {
@@ -421,13 +487,26 @@ impl OfflineContractDrainObserver {
                     return Err(Error::Validation("Host and owner transition identities differ".into()));
                 }
             }
+            let retired = match &action {
+                SuccessorSettlementAction::Verify { .. } => false,
+                #[cfg(feature = "profile-control")]
+                SuccessorSettlementAction::Retire { operator_id, .. } => {
+                    PostgresJournalTransport::retire_released_successor_on(
+                        &txn, route, &current, &settlement, *operator_id,
+                    ).await?;
+                    crate::profile_control::persist_profile_on(&txn, EventDeliveryProfile::Outbox, *operator_id)
+                        .await.map_err(|error| Error::Validation(error.to_string()))?;
+                    true
+                }
+            };
             Ok(serde_json::json!({
                 "host_settlement": settlement,
                 "current_groups": current,
                 "owner_settlement_verified": owner_evidence.is_some(),
                 "owner_pairs": owner_evidence.map(|(_, pairs)| pairs),
                 "neutral_receipt_settlement_verified": verify_neutral,
-                "retirement_authorized": false,
+                "retirement_authorized": retired,
+                "outbox_profile_committed": retired,
             }))
         }.await;
         match result {

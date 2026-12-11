@@ -271,3 +271,10 @@ transaction. Reused group names are exclusively current-generation receipt
 scope, relying on the no-history target-group rule verified at release.
 Old-only group coordinates are checked against sealed predecessor tails.
 The result is read-only and explicitly does not authorize retirement.
+
+`OfflineContractDrainObserver::retire_successor_to_outbox` reruns the same
+global settlement under one PostgreSQL transaction, with explicit transition
+and operator IDs and the configured Outbox relay policy. The immutable
+retirement receipt and owner profile write/readback commit together. The
+ordinary single-generation profile-save path cannot retire generation 2.
+External quiescence remains mandatory, and runtime verification is pending.

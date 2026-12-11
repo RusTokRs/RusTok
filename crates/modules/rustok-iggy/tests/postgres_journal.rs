@@ -180,6 +180,20 @@ async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> Test
     let probe = tx.begin().await?;
     assert!(JournalSuccessorReleaseMigration.down(&SchemaManager::new(&probe)).await.is_err());
     probe.rollback().await?;
+
+    // A committed successor release is not a retirement proof. The journal
+    // owner must refuse an invented host report without a real stopped WAL
+    // slot and complete generation-aware boundaries.
+    tx.execute_unprepared("UPDATE iggy_journal_admission SET drain_lsn = '0/40' WHERE singleton").await?;
+    let probe = tx.begin().await?;
+    assert!(PostgresJournalTransport::retire_released_successor_on(
+        &probe, &target_route, &[], &serde_json::json!({
+            "observation_id": observation_id,
+            "host_settled": true,
+        }), Uuid::new_v4(),
+    ).await.is_err());
+    probe.rollback().await?;
+    assert!(!PostgresEventJournal::is_retired(&tx).await?);
     tx.rollback().await?;
     Ok(())
 }

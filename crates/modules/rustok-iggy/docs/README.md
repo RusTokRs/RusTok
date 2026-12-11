@@ -374,8 +374,9 @@ release exists, and a deferred constraint requires both in one transaction.
 The historical floor remains fixed; generation 2 checkpoint updates are
 monotonic and cannot change route or slot identity. Publisher and consumers
 require the release, and the consumer group inventory is checked at startup.
-Further route transitions and generation 2 retirement/resume require their
-own settlement protocol. External deployment quiescence is still required.
+Further route transitions remain unsupported. Generation 2 retirement requires
+the Events-owned offline global settlement and Outbox transition. External
+deployment quiescence is still required.
 
 Generation 2 consumer startup reuses the existing initialized-boundary
 verification against its immutable pristine target boundary, before and
@@ -391,8 +392,8 @@ new drain with cancel-drain. Both operations lock live admission before
 validating the checkpoint generation, bound slot and immutable release floor.
 The new boundary must be strictly above the historical replay floor. These
 operations do not change the broker route, owner admission epoch or replay
-floor. Generation 2 retirement and further rebind remain explicitly refused;
-the single-generation retirement proof is not reusable across routes.
+floor. Further rebind and the ordinary single-generation retirement proof
+remain refused for generation 2; that proof is not reusable across routes.
 
 Two-generation host settlement is now available as a read-only maintenance
 check. Each publication must have one canonical host completion on its
@@ -401,5 +402,7 @@ Historical tails come from the retained closed transition and current tails
 from the stopped successor, whose group and partition incarnations must
 match the released inventory. Unknown, duplicate, missing or mismatched
 evidence is refused. Exact confirmed/admitted WAL equality is required above
-the original release floor. This is not yet authority for generation 2
-retirement or completion deletion.
+the original release floor. This diagnostic is not authority for generation 2
+retirement or completion deletion. Events uses its full global settlement
+transaction to call the Iggy-owned retirement primitive and persist Outbox;
+see the [server operator procedure](../../../../apps/server/docs/event-transport.md#atomic-retirement-of-the-released-successor-to-outbox). Runtime verification remains pending.

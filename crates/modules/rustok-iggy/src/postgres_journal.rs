@@ -1671,7 +1671,44 @@ impl PostgresJournalTransport {
                 "Iggy drain changed before retirement".into(),
             ));
         }
-        let boundaries = serde_json::to_value(proof.boundaries)?;
+        Self::record_retirement_on(txn, &proof.through.to_string(), &proof.route, actor, &proof.boundaries).await
+    }
+
+    /// Trusted Events composition only: all generation-aware owner and neutral
+    /// receipt fences, the profile fence and Outbox admission must already be
+    /// held. This does not authorize retirement from a standalone host report.
+    /// Revalidate the exact host settlement under write-exclusion locks before
+    /// recording irreversible retirement in the caller's transaction.
+    pub async fn retire_released_successor_on(
+        txn: &DatabaseTransaction,
+        route: &str,
+        current: &[IggyCutoverBoundary],
+        expected_settlement: &serde_json::Value,
+        actor: Uuid,
+    ) -> Result<()> {
+        if actor.is_nil() {
+            return Err(Error::Validation("Invalid Iggy retirement operator".into()));
+        }
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN EXCLUSIVE MODE NOWAIT",
+        ).await?;
+        let exact = Self::verify_released_successor_host_settlement_on(txn, route, current).await?;
+        if &exact != expected_settlement {
+            return Err(Error::Validation("Iggy successor settlement changed before retirement".into()));
+        }
+        let through = exact.pointer("/wal/drain_lsn").and_then(serde_json::Value::as_str)
+            .ok_or_else(|| Error::Validation("Iggy successor drain missing".into()))?;
+        Self::record_retirement_on(txn, through, route, actor, current).await
+    }
+
+    async fn record_retirement_on(
+        txn: &DatabaseTransaction,
+        through: &str,
+        route: &str,
+        actor: Uuid,
+        boundaries: &[IggyCutoverBoundary],
+    ) -> Result<()> {
+        let boundaries = serde_json::to_value(boundaries)?;
         let inserted = txn
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -1680,8 +1717,8 @@ impl PostgresJournalTransport {
              RETURNING singleton AND drain_lsn = $1::text::pg_lsn AND route = $2
                  AND actor = $3 AND consumer_boundaries = $4::jsonb AS exact",
                 [
-                    proof.through.to_string().into(),
-                    proof.route.into(),
+                    through.into(),
+                    route.into(),
                     actor.into(),
                     boundaries.into(),
                 ],

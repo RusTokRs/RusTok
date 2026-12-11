@@ -165,7 +165,14 @@ Keep the Iggy journal, broker completion evidence, owner receipts and receipt
 policy through provisioning and retries. Complete provisioning before the
 profile save can retire the journal.
 
-Host authority finishes the return through the existing Events profile save.
+Host authority finishes the original single-generation return through the
+existing Events profile save. A released successor instead requires the
+explicit offline Events operation, which reruns generation-aware owner, host
+and neutral receipt settlement under the same transaction as the relay policy,
+immutable retirement and profile write. It binds the exact committed transition
+and both route identities, retains predecessor evidence, and cannot use an
+earlier diagnostic report as authority. External participants remain stopped
+through commit; this is not a distributed broker lease.
 It verifies the mandatory host group, enabled owner groups, deployment-declared
 external groups and any other registered groups on each journal topic. Group
 offsets are read without changing membership or positions. A retention gap

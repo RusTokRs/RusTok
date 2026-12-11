@@ -202,6 +202,19 @@ async fn observe_manifest(
     observe_loaded_manifest(manifest, db, record, inspect_closed, release).await
 }
 
+fn require_settlement_routes(
+    evidence: &serde_json::Value,
+    old_route: &str,
+    target_route: &str,
+) -> eyre::Result<()> {
+    if evidence.pointer("/host_settlement/old_route").and_then(serde_json::Value::as_str) != Some(old_route)
+        || evidence.pointer("/host_settlement/target_route").and_then(serde_json::Value::as_str) != Some(target_route)
+    {
+        return Err(eyre::eyre!("Successor settlement does not match the manifest routes"));
+    }
+    Ok(())
+}
+
 /// Host-only diagnostic, using the target broker and retained predecessor
 /// evidence. The old broker may already have been decommissioned.
 pub async fn verify_successor_host_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
@@ -211,21 +224,34 @@ pub async fn verify_successor_host_manifest(path: &Path) -> eyre::Result<serde_j
     let shutdown = target.shutdown().await;
     let evidence = result?;
     shutdown?;
+    require_settlement_routes(&evidence, &manifest.old_route, &manifest.target_route)?;
     Ok(evidence)
 }
 
 /// Verify all supported owners and host history in one offline transaction.
 pub async fn verify_successor_owner_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
-    verify_successor_settlement_manifest(path, false).await
+    verify_successor_settlement_manifest(path, false, None).await
 }
 
 pub async fn verify_successor_global_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
-    verify_successor_settlement_manifest(path, true).await
+    verify_successor_settlement_manifest(path, true, None).await
+}
+
+pub async fn retire_successor_manifest(
+    path: &Path,
+    observation_id: uuid::Uuid,
+    operator_id: uuid::Uuid,
+) -> eyre::Result<serde_json::Value> {
+    if observation_id.is_nil() || operator_id.is_nil() {
+        return Err(eyre::eyre!("Invalid successor retirement identity"));
+    }
+    verify_successor_settlement_manifest(path, true, Some((observation_id, operator_id))).await
 }
 
 async fn verify_successor_settlement_manifest(
     path: &Path,
     verify_neutral: bool,
+    retirement: Option<(uuid::Uuid, uuid::Uuid)>,
 ) -> eyre::Result<serde_json::Value> {
     let (manifest, db) = load_manifest(path).await?;
     let social = SocialGraphIndexDlqReceiptStore::new(db.clone())
@@ -240,15 +266,35 @@ async fn verify_successor_settlement_manifest(
     let owners: [&dyn OfflineOwnerRouteSettlement; 3] = [&social, &forum, &build];
     require_manifest_inventory(&manifest.old_required_groups, &owners, false)?;
     require_manifest_inventory(&manifest.target_required_groups, &owners, true)?;
+    let retirement = match retirement {
+        Some((observation_id, operator_id)) => Some((
+            observation_id,
+            operator_id,
+            crate::host::load_offline_outbox_relay_config().await
+                .map_err(|error| eyre::eyre!("Cannot load deployment relay policy: {error}"))?,
+        )),
+        None => None,
+    };
+    let committing = retirement.is_some();
     let target = OfflineContractDrainObserver::connect(&db, manifest.target_config, &manifest.target_route).await?;
-    let result = if verify_neutral {
+    let result = if let Some((observation_id, operator_id, relay_config)) = retirement {
+        target.retire_successor_to_outbox(
+            &db, &manifest.target_required_groups, &owners, &manifest.old_route,
+            observation_id, operator_id, relay_config,
+        ).await
+    } else if verify_neutral {
         target.verify_successor_global_settlement(&db, &manifest.target_required_groups, &owners).await
     } else {
         target.verify_successor_owner_settlement(&db, &manifest.target_required_groups, &owners).await
     };
     let shutdown = target.shutdown().await;
     let evidence = result?;
-    shutdown?;
+    if committing {
+        shutdown.map_err(|error| eyre::eyre!("Retirement committed; observer shutdown failed: {error}. Inspect the persisted Outbox profile."))?;
+    } else {
+        shutdown?;
+        require_settlement_routes(&evidence, &manifest.old_route, &manifest.target_route)?;
+    }
     Ok(evidence)
 }
 
@@ -349,6 +395,17 @@ async fn observe_loaded_manifest(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn successor_diagnostic_rejects_unrelated_manifest_routes() {
+        let evidence = serde_json::json!({
+            "host_settlement": {"old_route": "old", "target_route": "new"},
+        });
+        assert!(require_settlement_routes(&evidence, "old", "new").is_ok());
+        assert!(require_settlement_routes(&evidence, "wrong", "new").is_err());
+        assert!(require_settlement_routes(&evidence, "old", "wrong").is_err());
+        assert!(require_settlement_routes(&serde_json::json!({}), "old", "new").is_err());
+    }
 
     #[test]
     fn manifest_inventory_rejects_omitted_duplicate_and_unknown_owner_groups() {

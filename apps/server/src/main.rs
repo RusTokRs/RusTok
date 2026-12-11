@@ -65,7 +65,8 @@ fn main() -> eyre::Result<()> {
     if let [command, manifest, observation, operator, attestation] = args.as_slice() {
         if (command == OsStr::new("record-journal-rebind")
             || command == OsStr::new("commit-closed-journal-rebind")
-            || command == OsStr::new("release-closed-journal-successor"))
+            || command == OsStr::new("release-closed-journal-successor")
+            || command == OsStr::new("retire-journal-successor-to-outbox"))
             && attestation == OsStr::new("--attest-offline")
         {
             let parse_id = |value: &OsStr| -> eyre::Result<uuid::Uuid> {
@@ -80,7 +81,11 @@ fn main() -> eyre::Result<()> {
                 .build()?;
             let evidence = runtime.block_on(async {
                 use rustok_server::services::journal_rebind_preflight;
-                if command == OsStr::new("release-closed-journal-successor") {
+                if command == OsStr::new("retire-journal-successor-to-outbox") {
+                    journal_rebind_preflight::retire_successor_manifest(
+                        std::path::Path::new(manifest), observation_id, operator_id,
+                    ).await
+                } else if command == OsStr::new("release-closed-journal-successor") {
                     journal_rebind_preflight::release_closed_manifest(
                         std::path::Path::new(manifest), observation_id, operator_id,
                     ).await

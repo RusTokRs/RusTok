@@ -217,3 +217,11 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
   owner groups. `verify_offline_route_rebind_readiness_on` checks the stopped
   WAL boundary and host completion coverage under SQL write exclusion. These
   are read-only preflight components, not checkpoint rebinding authority.
+
+
+- `retire_released_successor_on` is the trusted Events composition primitive
+  for generation 2 retirement. It rechecks the exact host settlement under
+  journal write-exclusion fences and appends the immutable retirement receipt
+  in the caller transaction. The Events owner must already hold global owner,
+  neutral receipt, profile and Outbox admission fences and persist Outbox in
+  that transaction; standalone host diagnostics are not operator authority.

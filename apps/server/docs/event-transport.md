@@ -670,9 +670,9 @@ in one transaction. The historical transition retains its exact replay floor.
 The release is one-shot; a failed response after commit requires inspecting
 the durable release, not repeating the mutation. Runtime admission is restricted
 to the released route and topic/group inventory. No old group fallback.
-This is a maintenance cutover, not a live switch. Generation 2 reverse cutover,
-further route changes and completion compaction are not supported yet. Do not perform production release until the migration and
-multi-owner runtime integration tests have passed.
+This is a maintenance cutover, not a live switch. Further route changes and
+completion compaction are not supported yet. Do not perform production release
+until the migration and multi-owner runtime integration tests have passed.
 
 Successor cursor admission verifies the saved physical broker group ID,
 topic/partition incarnations and partition inventory, not just group name.
@@ -691,8 +691,9 @@ immutable transition replay floor, and any live successor drain must be
 strictly newer than that floor. Cancellation requires the exact current drain
 LSN and synchronous commit; it never releases an unreleased successor or a
 retired journal. Drain status remains a WAL observation, not owner settlement.
-Retirement into Outbox and another route rebind are explicitly refused for
-generation 2 pending generation-aware global owner settlement.
+The ordinary profile save and another route rebind remain refused for
+generation 2. Use the separate offline retirement command below only after
+generation-aware global settlement.
 
 ### Two-generation host retirement diagnostic
 
@@ -739,3 +740,39 @@ history at handover. There is no fallback to a historical tail, no timestamp
 inference, and no deletion of evidence. Broker identity and WAL are
 re-observed before returning. This remains diagnostic: it does not fence
 external broker administrators or authorize retirement/profile changes.
+
+### Atomic retirement of the released successor to Outbox
+
+Provision the Outbox schema, use the serving deployment's normal
+`RUSTOK_ENV` / `RUSTOK_CONFIG_DIR` configuration and the writer database URL
+in `RUSTOK_JOURNAL_PREFLIGHT_DATABASE_URL`. Close and drain the released
+successor and stop every external writer, relay, consumer, publisher and
+broker administrator. Run:
+
+```sh
+rustok-server retire-journal-successor-to-outbox manifest.json <transition-observation-uuid> <retirement-operator-uuid> --attest-offline
+```
+
+The operator command reruns the complete global settlement; it never consumes
+a saved diagnostic report as authority. The relay execution policy is bound
+or verified first, followed by owner and neutral receipt fences, the Events
+profile fence, journal and Outbox settlement. It requires the exact historical
+transition identity and both route fingerprints, the current stopped broker
+inventory, the exact WAL floor and local Outbox resume admission. It repeats
+the broker and WAL observations before recording immutable journal retirement
+and persisting the Outbox profile with the operator in one SQL transaction.
+Failure before commit rolls back both changes and any newly bound relay policy.
+
+The retirement receipt retains current successor boundaries; predecessor
+boundaries and owner pairs remain in the immutable transition observation.
+Do not delete receipts, change broker positions or drop the journal as part of
+this operation. If the command response is lost, inspect the durable profile
+and retirement receipt before any retry. Restart all writers with the Outbox
+profile and disable Iggy-only worker flags before reopening ingress. External
+quiescence is still mandatory: SQL locks are not a distributed broker lease.
+The focused PostgreSQL regression source exercises rollback of the retirement
+row when the profile write is suppressed, then checks the successful storage
+pair in a rollback-only fixture. A separate journal fixture rejects a forged
+host report. Neither fixture proves full multi-owner broker settlement.
+Full multi-owner PostgreSQL/broker execution and final runtime verification
+remain pending; completion compaction is a separate phase.
