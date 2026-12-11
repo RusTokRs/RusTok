@@ -97,9 +97,13 @@ The delivery attempt authorizes work independently of inbox counters or search.
 ## Failure semantics
 
 Cancellation or changed eligibility before dispatch settles without sending.
-A proven pre-dispatch failure may retry with a bounded policy. A timeout or
+A proven pre-dispatch failure or explicit temporary SMTP refusal may retry with
+a bounded policy: five admitted attempts, 30/60/120/240-second backoff, one
+stable delivery identity, a distinct fence per claim, and a persisted original
+enrollment generation. Permanent SMTP refusals are terminal. A timeout or
 transport error with unknown SMTP acceptance requires reconciliation and a
-sanitized reason. Disabled email leaves existing in-app behavior available.
+sanitized reason. Historical attempts without generation evidence are not
+automatically replayable. Disabled email leaves existing in-app behavior available.
 
 ## Migration and cutover
 

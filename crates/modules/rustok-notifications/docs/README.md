@@ -55,7 +55,7 @@ resolution, or candidate processing.
 
 ## Persistence
 
-Ten ordered module-local PostgreSQL/SQLite migrations own notification/read
+Eleven ordered module-local PostgreSQL/SQLite migrations own notification/read
 lifecycle, delivery attempts, fanout jobs/items and leases, durable source inbox
 state, outbox intake receipts/quarantine, preferences, digests, encrypted push
 subscriptions, group-key population, the group-summary access path and email enrollment:
@@ -69,7 +69,8 @@ subscriptions, group-key population, the group-summary access path and email enr
 7. `m20260726_000016_add_notification_group_summary_index`;
 8. `m20261204_000017_fix_notification_tenant_guard`;
 9. `m20261206_000018_create_mention_email_enrollment`;
-10. `m20261211_000019_create_fanout_cursor_history`.
+10. `m20261211_000019_create_fanout_cursor_history`;
+11. `m20261211_000020_bind_mention_email_enrollment`.
 
 Accepted and rejected intake outcomes are keyed by the delivered event ID and mutually
 exclusive. Source inbox and accepted receipt commit in one transaction. Permanent
@@ -375,6 +376,16 @@ exact revision observed by the caller. The foreign key couples tenant and user,
 and the enrollment is separate from channel wildcard preferences. The browser
 controls and sending worker remain open in the
 [first external delivery plan](implementation-plan.md#first-external-delivery-channel).
+
+The explicit dispatch owner binds an admitted attempt to the enrollment revision
+in its delivery row. A retry requires a known safe nonacceptance, due timestamp,
+remaining budget, and the same enrollment generation; current target, recipient
+policy and verified mailbox are rechecked. Revoked or changed eligibility cancels
+a safe retry without contacting SMTP. Five attempts use 30/60/120/240-second
+backoff, one stable delivery ID and distinct per-attempt fences. A lost response
+or expired admitted lease remains reconciliation-required. Historical attempts
+lack a proven enrollment revision and cannot be automatically retried. Production
+worker composition, operator reconciliation and fresh PostgreSQL evidence are open.
 
 - serialize active-manifest, artifact-security, maintenance, and node-readiness
   policy changes with final candidate commits;

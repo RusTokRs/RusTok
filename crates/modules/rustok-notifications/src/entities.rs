@@ -57,6 +57,7 @@ pub mod delivery_attempt {
         pub channel: NotificationChannel,
         pub status: DeliveryStatus,
         pub provider_key: Option<String>,
+        pub mention_email_enrollment_revision: Option<i64>,
         pub idempotency_key: String,
         pub attempt_count: i32,
         pub next_attempt_at: Option<DateTimeWithTimeZone>,

@@ -92,10 +92,16 @@ tracked in the [implementation plan](docs/implementation-plan.md#first-external-
 
 `MentionEmailDelivery::dispatch` is the explicit owner command for one committed
 Forum mention inbox item. It checks the Forum source and current consent before
-admitting a single email attempt. The host supplies `MentionEmailChannel` for
+admitting a fenced email attempt. The host supplies `MentionEmailChannel` for
 tenant admission, verified mailbox, locale and storefront resolution, and the
-Email transport. An expired admitted attempt enters reconciliation. Calls for
-an existing attempt read or settle its outcome without transmitting again.
+Email transport. Only a channel-confirmed safe nonacceptance may schedule a retry:
+at most five attempts, with 30/60/120/240-second delays, a stable delivery ID and
+a new fence for each claim. Every retry rechecks the exact stored enrollment
+revision, source visibility, current recipient policy and verified mailbox.
+An expired admitted attempt or unknown SMTP outcome enters reconciliation and
+never automatically replays. Calls before the retry deadline or after a terminal
+outcome only return the recorded state. The owner command does not itself
+schedule a host worker or expose operator reconciliation.
 
 ## Intake contract
 

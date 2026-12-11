@@ -89,7 +89,7 @@ bounded exact-group state commands. Channel delivery remains a later workflow.
 
 ## Persistence
 
-The owner exposes ten ordered PostgreSQL/SQLite migrations:
+The owner exposes eleven ordered PostgreSQL/SQLite migrations:
 
 1. `m20260721_000010_create_notification_persistence`;
 2. `m20260722_000011_create_notification_source_inbox`;
@@ -100,7 +100,8 @@ The owner exposes ten ordered PostgreSQL/SQLite migrations:
 7. `m20260726_000016_add_notification_group_summary_index`;
 8. `m20261204_000017_fix_notification_tenant_guard`;
 9. `m20261206_000018_create_mention_email_enrollment`;
-10. `m20261211_000019_create_fanout_cursor_history`.
+10. `m20261211_000019_create_fanout_cursor_history`;
+11. `m20261211_000020_bind_mention_email_enrollment`.
 
 Accepted envelopes receive a durable receipt linked to the semantic source
 inbox row. Permanently invalid envelopes receive an owner-local quarantine row;
@@ -504,7 +505,10 @@ continue to succeed when the module is absent or disabled.
 - external channel delivery with delivery-time authorization. The storefront
   owner port can record and revoke consent for the
   [first email scenario](docs/implementation-plan.md#first-external-delivery-channel).
-  Client controls and the sending worker are pending;
+  The explicit owner dispatch command supports bounded safe retries under the
+  original enrollment generation; unknown outcomes never retry automatically.
+  Client controls, production worker composition and authenticated operator
+  reconciliation remain pending;
 - PostgreSQL cursor/lease contention evidence and worker health/lag metrics;
 - retention, quarantine replay/purge, and administrative repair.
 

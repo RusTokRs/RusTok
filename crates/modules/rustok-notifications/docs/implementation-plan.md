@@ -60,9 +60,10 @@ Not executed in this session.
 ## Current state
 
 Forum publishes live neutral providers for `forum.topic.created` and
-`forum.mention.user_added`. Notifications owns ten ordered PostgreSQL/SQLite migrations covering persistence,
+`forum.mention.user_added`. Notifications owns eleven ordered PostgreSQL/SQLite migrations covering persistence,
 durable source intake, candidate processing, intake receipts/quarantine, group
-keys/indexing, tenant guards, mention email enrollment and fan-out cursor history.
+keys/indexing, tenant guards, mention email enrollment, fan-out cursor history,
+and delivery enrollment-generation binding.
 
 The runtime pipeline has three independent, default-off stages:
 
@@ -691,10 +692,14 @@ authorization prerequisites. The composed PostgreSQL delivery gate is open.
   tenant and module authority. Compose the verified-mailbox reader, Profiles
   locale with the tenant fallback, and Channel storefront routing. Exercise
   mounted consent controls before enabling the capability.
-- [ ] Add bounded retries for failures where Email can establish that SMTP
-  did not accept the message. The current pilot treats refusal as terminal.
-  Retain reconciliation for ambiguous outcomes and recheck consent,
-  visibility, and the current verified mailbox before each admitted retry.
+- [ ] Verify bounded safe retries in the explicit owner command. Source now
+  supports five fenced attempts (30/60/120/240-second backoff) only after
+  affirmative nonacceptance, with stable delivery identity and persisted
+  enrollment-generation binding. Retry admission rechecks consent, visibility,
+  recipient policy and current verified mailbox; changed eligibility cancels.
+  PostgreSQL regression sources cover due-time, concurrent retry, budget
+  exhaustion and revoke/re-enroll; execution and production scheduling remain
+  open. Ambiguous outcomes still require authenticated operator reconciliation.
 - [ ] Verify the whole path on PostgreSQL with the selected delivery worker and
   a controllable mail endpoint. Cover revoked visibility or preferences before
   send, locale, replay, restart, bounded retries, and an ambiguous provider
