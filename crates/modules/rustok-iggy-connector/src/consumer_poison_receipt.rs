@@ -419,7 +419,7 @@ impl ConsumerPoisonReceiptStore {
             .map_err(storage_error)?;
         if updated.rows_affected() == 0 {
             // Preserve idempotent release, but never hide an identity conflict.
-            self.find(identity).await?;
+            self.find(identity).await.map(|_| ())?;
         }
         Ok(())
     }
