@@ -40,37 +40,51 @@ pub fn parse_publish_scheduled_options(
         SCHEDULED_PUBLISH_MAX_LIMIT,
     )?;
 
-    let cursor = options.get("cursor").map(parse_cursor).transpose()?;
+    let scoped_cursor = options.get("cursor").map(parse_cursor).transpose()?;
+    let cursor = scoped_cursor.map(|(_, cursor)| cursor);
     if request.dry_run && cursor.is_some() {
         return Err(CliCoreError::InvalidInput {
             message: "--cursor is not supported with --dry-run; dry-run counts all due posts".into(),
         });
     }
-    if let (Some(tenant), Some((resume_tenant, _))) = (tenant_id, cursor)
-        && tenant != resume_tenant
+    if scoped_cursor.is_some_and(|(scope, _)| scope != tenant_id)
     {
         return Err(CliCoreError::InvalidInput {
-            message: "--cursor does not belong to --tenant-id".into(),
+            message: "--cursor requires the same tenant scope as the original invocation".into(),
         });
     }
-    Ok(PublishScheduledOptions { tenant_id, limit, cursor })
+    Ok(PublishScheduledOptions {
+        tenant_id,
+        limit,
+        cursor,
+    })
 }
 
-fn parse_cursor(value: &serde_json::Value) -> CliCoreResult<PublishScheduledContinuation> {
+// Bind the original scope to the position: accidentally omitting --tenant-id
+// when resuming a tenant-only sweep must not turn it into an all-tenant write.
+type ScopedContinuation = (Option<Uuid>, PublishScheduledContinuation);
+
+fn parse_cursor(value: &serde_json::Value) -> CliCoreResult<ScopedContinuation> {
     let invalid = || CliCoreError::InvalidInput {
         message: "--cursor must be a valid next_cursor token returned by blog publish-scheduled".into(),
     };
-    let token = value.as_str().filter(|s| s.len() <= 512).ok_or_else(invalid)?;
-    let cursor: PublishScheduledContinuation = serde_json::from_str(token).map_err(|_| invalid())?;
-    if cursor.0.is_nil() || cursor.1.is_some_and(|(_, id)| id.is_nil()) {
+    let token = value
+        .as_str()
+        .filter(|s| s.len() <= 512)
+        .ok_or_else(invalid)?;
+    let (scope, (tenant, after)): ScopedContinuation =
+        serde_json::from_str(token).map_err(|_| invalid())?;
+    if tenant.is_nil()
+        || scope.is_some_and(|id| id != tenant)
+        || after.is_some_and(|(_, id)| id.is_nil())
+    {
         return Err(invalid());
     }
-    Ok(cursor)
+    Ok((scope, (tenant, after)))
 }
 
-fn continuation_token(cursor: PublishScheduledContinuation) -> String {
-    // UUIDs and RFC3339 timestamps are representable JSON strings.
-    serde_json::json!(cursor).to_string()
+fn continuation_token(scope: Option<Uuid>, cursor: PublishScheduledContinuation) -> String {
+    serde_json::json!((scope, cursor)).to_string()
 }
 
 pub(crate) async fn execute(
@@ -231,7 +245,7 @@ fn publication_outcome(
             "unconfirmed_attempts": unconfirmed_attempts,
             "processed_tenants": processed_tenants,
             "interruption": interruption,
-            "next_cursor": next_cursor.map(continuation_token),
+            "next_cursor": next_cursor.map(|cursor| continuation_token(tenant_id, cursor)),
             "published_count": published_ids.len(),
             "published_post_ids": published_ids,
             "tenant_id": tenant_id,
@@ -254,7 +268,7 @@ mod tests {
         assert_eq!(outcome.data["processed_tenants"], 2);
         assert_eq!(outcome.data["unconfirmed_attempts"], 1);
         assert_eq!(outcome.data["interruption"], "database unavailable");
-        assert_eq!(parse_cursor(&outcome.data["next_cursor"]).unwrap(), (id, None));
+        assert_eq!(parse_cursor(&outcome.data["next_cursor"]).unwrap(), (None, (id, None)));
         assert!(outcome.message.contains("interrupted"));
     }
 
@@ -278,7 +292,7 @@ mod continuation_tests {
     fn continuation_round_trips_and_rejects_other_tenant_or_dry_run() {
         let tenant = Uuid::new_v4();
         let post = Uuid::new_v4();
-        let token = serde_json::json!([tenant, ["2026-12-01T12:00:00+00:00", post]]).to_string();
+        let token = serde_json::json!([tenant, [tenant, ["2026-12-01T12:00:00+00:00", post]]]).to_string();
         let mut request = CommandRequest {
             namespace: "blog".into(),
             name: "publish-scheduled".into(),
@@ -288,19 +302,25 @@ mod continuation_tests {
         let cursor = parse_publish_scheduled_options(&request).unwrap().cursor.unwrap();
         assert_eq!(cursor.0, tenant);
         assert_eq!(cursor.1.unwrap().1, post);
-        let encoded = serde_json::json!(continuation_token(cursor));
-        assert_eq!(parse_cursor(&encoded).unwrap(), cursor);
+        let encoded = serde_json::json!(continuation_token(Some(tenant), cursor));
+        assert_eq!(parse_cursor(&encoded).unwrap(), (Some(tenant), cursor));
         request.dry_run = true;
         assert!(parse_publish_scheduled_options(&request).is_err());
         request.dry_run = false;
         request.args["options"]["tenant_id"] = serde_json::json!(Uuid::new_v4());
         assert!(parse_publish_scheduled_options(&request).is_err());
+        request.args["options"].as_object_mut().unwrap().remove("tenant_id");
+        assert!(parse_publish_scheduled_options(&request).is_err());
+        request.args["options"]["cursor"] = serde_json::json!(continuation_token(None, cursor));
+        assert!(parse_publish_scheduled_options(&request).is_ok());
+        request.args["options"]["tenant_id"] = serde_json::json!(tenant);
+        assert!(parse_publish_scheduled_options(&request).is_err());
         let invalid_tokens = [
             serde_json::json!(true),
             serde_json::json!("invalid"),
             serde_json::json!("x".repeat(513)),
-            serde_json::json!(serde_json::json!([Uuid::nil(), null]).to_string()),
-            serde_json::json!(serde_json::json!([tenant, ["2026-12-01T12:00:00+00:00", Uuid::nil()]]).to_string()),
+            serde_json::json!(serde_json::json!([null, [Uuid::nil(), null]]).to_string()),
+            serde_json::json!(serde_json::json!([tenant, [tenant, ["2026-12-01T12:00:00+00:00", Uuid::nil()]]]).to_string()),
         ];
         for invalid in invalid_tokens {
             assert!(parse_cursor(&invalid).is_err());

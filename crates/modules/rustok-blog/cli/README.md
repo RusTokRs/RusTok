@@ -31,8 +31,9 @@ code 1, and pass it back unchanged as `--cursor '<token>'` on the next invocatio
 It resumes at the indicated tenant and after the last attempted scheduled post.
 A null cursor ends the sweep; begin a new sweep without a cursor to retry
 failed or newly due posts. The cursor is a caller-retained fairness hint, not
-an acknowledgement or lease. A tenant-specific cursor must match `--tenant-id`;
-`--dry-run` does not accept cursors. Without retaining the cursor, standalone
+an acknowledgement or lease. Every continuation must retain the original scope: keep the same `--tenant-id`
+for a tenant sweep, or omit it again for an all-tenant sweep. `--dry-run` does
+not accept cursors. Without retaining the cursor, standalone
 invocations still start discovery from the beginning.
 
 ## Reconcile persisted comment counts
