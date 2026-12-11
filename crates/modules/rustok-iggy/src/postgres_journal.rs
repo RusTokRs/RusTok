@@ -24,7 +24,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 use uuid::Uuid;
 
-use crate::{IggyCutoverBoundary, IggyTransport};
+use crate::{IggyCutoverBoundary, IggyDrainObserver, IggyTransport};
 
 const EVENT_PREFIX: &str = "rustok.events";
 const HEARTBEAT_PREFIX: &str = "rustok.events.heartbeat";
@@ -702,6 +702,79 @@ impl PostgresJournalTransport {
         }))
     }
 
+    /// Collect all journal-topic group observations for an offline route
+    /// rebind preflight. The deployment must supply its complete required
+    /// owner inventory, including groups not yet visible on the broker.
+    /// Unlike profile retirement, every group must be stopped.
+    pub async fn observe_offline_journal_groups(
+        broker: &IggyDrainObserver,
+        required_groups: &BTreeMap<String, Vec<String>>,
+        pristine: bool,
+    ) -> Result<Vec<IggyCutoverBoundary>> {
+        let topics: BTreeSet<_> = rustok_events::event_schemas()
+            .map(|schema| crate::producer::event_topic(schema.event_type))
+            .collect();
+        if required_groups.keys().any(|topic| !topics.contains(topic.as_str())) {
+            return Err(Error::Validation("Iggy offline journal inventory names an unknown topic".into()));
+        }
+        let mut boundaries = Vec::new();
+        for topic in topics {
+            let groups: Vec<_> = std::iter::once(JOURNAL_MODULE_GROUP)
+                .chain(required_groups.get(topic).into_iter().flatten().map(String::as_str))
+                .collect();
+            boundaries.extend(broker.verify_offline_topic_groups(topic, &groups, pristine).await?);
+        }
+        Ok(boundaries)
+    }
+
+    /// Read-only global WAL and host completion preflight. The supplied
+    /// boundaries must be observed by the Events maintenance composition;
+    /// they are not a capability to mutate the checkpoint.
+    pub async fn verify_offline_route_rebind_readiness_on(
+        txn: &DatabaseTransaction,
+        route: &str,
+        boundaries: &[IggyCutoverBoundary],
+        required_groups: &BTreeMap<String, Vec<String>>,
+    ) -> Result<serde_json::Value> {
+        if txn.get_database_backend() != DbBackend::Postgres {
+            return Err(Error::Validation("Iggy route rebind preflight requires PostgreSQL".into()));
+        }
+        let isolation = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_setting('transaction_isolation') AS isolation".to_owned(),
+        )).await?.ok_or_else(|| Error::Validation("Iggy transaction isolation unavailable".into()))?;
+        if isolation.try_get::<String>("", "isolation")? != "read committed" {
+            return Err(Error::Validation("Iggy route rebind preflight requires READ COMMITTED".into()));
+        }
+        let wal = Self::verify_offline_wal_drain_on(txn, route).await?;
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_event_publications, iggy_module_completions IN SHARE MODE NOWAIT",
+        ).await?;
+        let topics: BTreeSet<_> = rustok_events::event_schemas()
+            .map(|schema| crate::producer::event_topic(schema.event_type))
+            .collect();
+        if required_groups.keys().any(|topic| !topics.contains(topic.as_str()))
+            || boundaries.iter().any(|b| b.route_fingerprint() != route || !topics.contains(b.topic()))
+        {
+            return Err(Error::Validation("Iggy offline journal boundary scope mismatch".into()));
+        }
+        for topic in topics {
+            for group in std::iter::once(JOURNAL_MODULE_GROUP)
+                .chain(required_groups.get(topic).into_iter().flatten().map(String::as_str))
+            {
+                if boundaries.iter().filter(|b| b.topic() == topic && b.group_name() == group).count() != 1 {
+                    return Err(Error::Validation(format!("Iggy offline journal boundary missing or duplicated for {topic}")));
+                }
+            }
+        }
+        Self::verify_owner_completions(
+            txn, route, boundaries,
+            required_groups.get(crate::MODULE_BUILD_TOPIC)
+                .is_some_and(|groups| groups.iter().any(|group| group != JOURNAL_MODULE_GROUP)),
+        ).await?;
+        Ok(wal)
+    }
+
     /// Proves one group reached the unchanged retained tail of its topic.
     pub async fn verify_drained_group(
         &self,
@@ -814,7 +887,7 @@ impl PostgresJournalTransport {
             );
         }
         let route = broker.admitted_route_fingerprint();
-        self.verify_owner_completions(
+        Self::verify_owner_completions(
             &self.db,
             route,
             &boundaries,
@@ -835,7 +908,6 @@ impl PostgresJournalTransport {
     }
 
     async fn verify_owner_completions(
-        &self,
         db: &impl ConnectionTrait,
         route: &str,
         boundaries: &[IggyCutoverBoundary],

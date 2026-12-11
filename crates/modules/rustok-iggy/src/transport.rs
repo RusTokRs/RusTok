@@ -120,10 +120,60 @@ impl IggyDrainObserver {
         Ok(boundary)
     }
 
+    /// Read all existing groups for a topic, require the deployment's
+    /// declared groups, and verify every group against a stable inventory.
+    /// This never joins a group or advances a position.
+    pub async fn verify_offline_topic_groups(
+        &self,
+        topic: &str,
+        required_groups: &[&str],
+        pristine: bool,
+    ) -> Result<Vec<IggyCutoverBoundary>> {
+        verify_route_identity(&self.config, &self.connector, &self.route).await?;
+        let inventory = self.connector.list_groups(&self.config.topology.stream_name, topic)
+            .await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
+        require_group_inventory(&inventory, required_groups)?;
+        let mut boundaries = Vec::with_capacity(inventory.len());
+        for (group, &id) in &inventory {
+            let boundary = if pristine {
+                self.verify_pristine_group(group, topic).await?
+            } else {
+                self.verify_paused_group_drain(group, topic).await?
+            };
+            if boundary.group_id() != id {
+                return Err(rustok_core::Error::Validation("Iggy offline group identity changed".into()));
+            }
+            boundaries.push(boundary);
+        }
+        let after = self.connector.list_groups(&self.config.topology.stream_name, topic)
+            .await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
+        if inventory != after {
+            return Err(rustok_core::Error::Validation("Iggy offline group inventory changed".into()));
+        }
+        verify_route_identity(&self.config, &self.connector, &self.route).await?;
+        Ok(boundaries)
+    }
+
     pub async fn shutdown(&self) -> Result<()> {
         self.connector.shutdown().await
             .map_err(|error| rustok_core::Error::External(error.to_string()))
     }
+}
+
+fn require_group_inventory(inventory: &BTreeMap<String, u32>, required: &[&str]) -> Result<()> {
+    if required.is_empty() || required.iter().any(|group| !inventory.contains_key(*group)) {
+        return Err(rustok_core::Error::Validation("Iggy offline drain lacks required consumer groups".into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn offline_inventory_requires_all_declared_groups() {
+    let groups = BTreeMap::from([("host".to_owned(), 1), ("owner".to_owned(), 2)]);
+    assert!(require_group_inventory(&groups, &["host", "owner"]).is_ok());
+    assert!(require_group_inventory(&groups, &["host", "missing"]).is_err());
+    assert!(require_group_inventory(&groups, &[]).is_err());
 }
 
 fn require_pristine_offsets(offsets: &BTreeMap<u32, Option<u64>>) -> Result<()> {

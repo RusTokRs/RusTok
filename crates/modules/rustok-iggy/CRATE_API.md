@@ -208,3 +208,12 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
   drain plus the empty-topic/absent-offset policy for a fresh successor.
   It refuses even offset zero on a nonempty partition, never joins a group
   or initializes offsets, and returns the observed identities and boundary.
+
+- `IggyDrainObserver::verify_offline_topic_groups` enumerates every existing
+  group, requires the declared group inventory, verifies strict paused drain
+  (or pristine target), and checks inventory and route identity again.
+- `PostgresJournalTransport::observe_offline_journal_groups` covers every
+  canonical journal event topic and the mandatory host group, plus declared
+  owner groups. `verify_offline_route_rebind_readiness_on` checks the stopped
+  WAL boundary and host completion coverage under SQL write exclusion. These
+  are read-only preflight components, not checkpoint rebinding authority.

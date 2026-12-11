@@ -349,3 +349,11 @@ evidence are retained.
   evidence and source settlement are required under locks. The predecessor
   is retired and the successor starts closed. No operator commit command
   or production activation is available before source-release integration.
+
+- A shared publisher route cannot be rebound using Social Graph evidence alone.
+  Events now exposes a standalone journal-wide read-only rebind preflight:
+  every canonical event topic, mandatory host group, declared owner groups,
+  stable broker inventories, pristine target positions, closed WAL and host
+  completion coverage. It does not check every owner's semantic settlement,
+  change checkpoint authority, or release publication. A deployment inventory
+  and coordinated owner handovers are required before any global route change.

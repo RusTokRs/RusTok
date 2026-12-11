@@ -106,6 +106,64 @@ impl OfflineContractDrainObserver {
         verify_offline_source_settlement_on(txn, route, profile).await
     }
 
+    /// Global standalone journal preflight, not source release. A single
+    /// owner group drain cannot authorize rebinding the shared checkpoint.
+    /// The deployment must keep every publisher, worker and administrator
+    /// quiescent and supply the complete old/new required group inventories.
+    pub async fn verify_journal_source_rebind_readiness(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+    ) -> rustok_core::Result<serde_json::Value> {
+        use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
+        use rustok_iggy::postgres_journal::PostgresJournalTransport;
+        if db.get_database_backend() != DatabaseBackend::Postgres
+            || self.profile != EventDeliveryProfile::Iggy
+            || target.profile != self.profile
+            || self.broker.route_fingerprint() == target.broker.route_fingerprint()
+        {
+            return Err(rustok_core::Error::Validation("Standalone journal rebind preflight requires distinct routes and the Iggy profile".into()));
+        }
+        let old = PostgresJournalTransport::observe_offline_journal_groups(
+            &self.broker, old_required_groups, false,
+        ).await?;
+        let new = PostgresJournalTransport::observe_offline_journal_groups(
+            &target.broker, target_required_groups, true,
+        ).await?;
+        let txn = db.begin().await?;
+        let result = async {
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            let source = self.verify_offline_contract_source_drain_on(
+                &txn, self.broker.route_fingerprint(),
+            ).await?;
+            let wal = PostgresJournalTransport::verify_offline_route_rebind_readiness_on(
+                &txn, self.broker.route_fingerprint(), &old, old_required_groups,
+            ).await?;
+            if source.get("wal") != Some(&wal) {
+                return Err(rustok_core::Error::Validation("Journal WAL boundary changed during global preflight".into()));
+            }
+            Ok(serde_json::json!({
+                "source": source,
+                "old_route": self.broker.route_fingerprint(),
+                "target_route": target.broker.route_fingerprint(),
+                "old_groups": old,
+                "target_groups": new,
+            }))
+        }.await;
+        match result {
+            Ok(evidence) => {
+                txn.commit().await?;
+                Ok(evidence)
+            }
+            Err(error) => {
+                txn.rollback().await?;
+                Err(error)
+            }
+        }
+    }
+
     pub async fn shutdown(&self) -> rustok_core::Result<()> {
         self.broker.shutdown().await
     }
