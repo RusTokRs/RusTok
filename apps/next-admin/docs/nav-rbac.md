@@ -18,6 +18,10 @@ GraphQL, and server actions must perform their own access checks.
 
 ## Data Sources
 
+- Users requires an affirmative `auth.users.directory` decision from one
+  scoped Auth observation. A list or creation grant allows the page; only a
+  list grant loads the directory. The sidebar, command palette, quick action,
+  and direct page entry use the same observation, not a role label.
 - Legacy role-filtered routes use `session.user.role`. RBAC inspection instead uses the owner-issued `rbacReadAllowed` decision via the browser GraphQL BFF, keyed to the current session/tenant and route observation.
 - The same dashboard observation carries the owner’s separate `assignUserRoles` hint for the Users table and profile. A read hint, a role name, or an absent assignment hint cannot enable role assignment. The owner still authorizes each mutation.
 - The shared assignment dialog reads the owner’s role choices for the exact
@@ -79,25 +83,8 @@ A host-owned platform screen is added to `coreNavItems` only when it is genuinel
 a host shell responsibility. A module-owned screen must register from the package/module
 entrypoint via `registerAdminModule()`.
 
-Example host-owned item:
-
-```ts
-{
-  title: 'Access',
-  url: '#',
-  i18nKey: 'access',
-  group: 'management',
-  icon: 'users',
-  items: [
-    {
-      title: 'Users',
-      url: '/dashboard/users',
-      i18nKey: 'users',
-      access: { role: 'manager' }
-    }
-  ]
-}
-```
+The Auth package registers Users with `access.capability: 'auth.users.directory'`.
+The host does not register a second Users link.
 
 Example module-owned item should live in the module package:
 

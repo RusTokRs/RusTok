@@ -21,16 +21,21 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-export function readCreationAccess(me: unknown, actorId: string) {
+export function readUserDirectoryAccess(me: unknown, actorId: string) {
   const row = asRecord(me);
   if (
     row?.id !== actorId ||
+    typeof row.list !== 'boolean' ||
     typeof row.create !== 'boolean' ||
     typeof row.manage !== 'boolean'
   ) {
-    throw new Error('Invalid user creation access response');
+    throw new Error('Invalid user directory access response');
   }
-  return { canCreate: row.create || row.manage, canManage: row.manage };
+  return {
+    canList: row.list,
+    canCreate: row.create || row.manage,
+    canManage: row.manage
+  };
 }
 
 export function readCreationRoles(value: unknown): CreationRole[] {

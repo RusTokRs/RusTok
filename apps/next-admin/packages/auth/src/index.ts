@@ -7,3 +7,5 @@ export { default as SignUpViewPage } from './auth/components/sign-up-view';
 export { default as UserDetailView } from './users/components/user-detail-view';
 export { default as UsersView } from './users/components/users-view';
 export { default as VerifyEmailView } from './auth/components/verify-email-view';
+export { UsersAccessProvider } from './users/access';
+export { usersDirectoryCapability } from './nav';

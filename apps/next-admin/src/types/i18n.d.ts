@@ -3004,16 +3004,22 @@ export type AppMessageKey =
   | 'translation.workflow.review'
   | 'translation-workflow-reviewDescription'
   | 'translation.workflow.reviewDescription'
+  | 'users-access-denied'
+  | 'users.access.denied'
   | 'users-access-hint'
   | 'users.access.hint'
   | 'users-access-limit'
   | 'users.access.limit'
+  | 'users-access-listDenied'
+  | 'users.access.listDenied'
   | 'users-access-tenant'
   | 'users.access.tenant'
   | 'users-access-title'
   | 'users.access.title'
   | 'users-access-token'
   | 'users.access.token'
+  | 'users-access-unavailable'
+  | 'users.access.unavailable'
   | 'users-action-change-role'
   | 'users.action.change.role'
   | 'users-action-copy-id'
@@ -3026,12 +3032,12 @@ export type AppMessageKey =
   | 'users.action.title'
   | 'users-action-view-profile'
   | 'users.action.view.profile'
-  | 'users-create-accessUnavailable'
-  | 'users.create.accessUnavailable'
   | 'users-create-button'
   | 'users.create.button'
   | 'users-create-cancel'
   | 'users.create.cancel'
+  | 'users-create-close'
+  | 'users.create.close'
   | 'users-create-closeAndRefresh'
   | 'users.create.closeAndRefresh'
   | 'users-create-confirmed'
@@ -3070,6 +3076,8 @@ export type AppMessageKey =
   | 'users.create.title'
   | 'users-create-unconfirmed'
   | 'users.create.unconfirmed'
+  | 'users-create-unconfirmedNoList'
+  | 'users.create.unconfirmedNoList'
   | 'users-detail-back'
   | 'users.detail.back'
   | 'users-detail-cancel'
@@ -6220,16 +6228,22 @@ export interface AppMessageArgs {
   'translation.workflow.review'?: Record<string, never>;
   'translation-workflow-reviewDescription'?: Record<string, never>;
   'translation.workflow.reviewDescription'?: Record<string, never>;
+  'users-access-denied'?: Record<string, never>;
+  'users.access.denied'?: Record<string, never>;
   'users-access-hint'?: Record<string, never>;
   'users.access.hint'?: Record<string, never>;
   'users-access-limit'?: Record<string, never>;
   'users.access.limit'?: Record<string, never>;
+  'users-access-listDenied'?: Record<string, never>;
+  'users.access.listDenied'?: Record<string, never>;
   'users-access-tenant'?: Record<string, never>;
   'users.access.tenant'?: Record<string, never>;
   'users-access-title'?: Record<string, never>;
   'users.access.title'?: Record<string, never>;
   'users-access-token'?: Record<string, never>;
   'users.access.token'?: Record<string, never>;
+  'users-access-unavailable'?: Record<string, never>;
+  'users.access.unavailable'?: Record<string, never>;
   'users-action-change-role'?: Record<string, never>;
   'users.action.change.role'?: Record<string, never>;
   'users-action-copy-id'?: Record<string, never>;
@@ -6242,12 +6256,12 @@ export interface AppMessageArgs {
   'users.action.title'?: Record<string, never>;
   'users-action-view-profile'?: Record<string, never>;
   'users.action.view.profile'?: Record<string, never>;
-  'users-create-accessUnavailable'?: Record<string, never>;
-  'users.create.accessUnavailable'?: Record<string, never>;
   'users-create-button'?: Record<string, never>;
   'users.create.button'?: Record<string, never>;
   'users-create-cancel'?: Record<string, never>;
   'users.create.cancel'?: Record<string, never>;
+  'users-create-close'?: Record<string, never>;
+  'users.create.close'?: Record<string, never>;
   'users-create-closeAndRefresh'?: Record<string, never>;
   'users.create.closeAndRefresh'?: Record<string, never>;
   'users-create-confirmed'?: Record<string, never>;
@@ -6286,6 +6300,8 @@ export interface AppMessageArgs {
   'users.create.title'?: Record<string, never>;
   'users-create-unconfirmed'?: Record<string, never>;
   'users.create.unconfirmed'?: Record<string, never>;
+  'users-create-unconfirmedNoList'?: Record<string, never>;
+  'users.create.unconfirmedNoList'?: Record<string, never>;
   'users-detail-back'?: Record<string, never>;
   'users.detail.back'?: Record<string, never>;
   'users-detail-cancel'?: Record<string, never>;
@@ -9437,16 +9453,22 @@ export interface AppMessages {
   'translation.workflow.review': Record<string, never>;
   'translation-workflow-reviewDescription': Record<string, never>;
   'translation.workflow.reviewDescription': Record<string, never>;
+  'users-access-denied': Record<string, never>;
+  'users.access.denied': Record<string, never>;
   'users-access-hint': Record<string, never>;
   'users.access.hint': Record<string, never>;
   'users-access-limit': Record<string, never>;
   'users.access.limit': Record<string, never>;
+  'users-access-listDenied': Record<string, never>;
+  'users.access.listDenied': Record<string, never>;
   'users-access-tenant': Record<string, never>;
   'users.access.tenant': Record<string, never>;
   'users-access-title': Record<string, never>;
   'users.access.title': Record<string, never>;
   'users-access-token': Record<string, never>;
   'users.access.token': Record<string, never>;
+  'users-access-unavailable': Record<string, never>;
+  'users.access.unavailable': Record<string, never>;
   'users-action-change-role': Record<string, never>;
   'users.action.change.role': Record<string, never>;
   'users-action-copy-id': Record<string, never>;
@@ -9459,12 +9481,12 @@ export interface AppMessages {
   'users.action.title': Record<string, never>;
   'users-action-view-profile': Record<string, never>;
   'users.action.view.profile': Record<string, never>;
-  'users-create-accessUnavailable': Record<string, never>;
-  'users.create.accessUnavailable': Record<string, never>;
   'users-create-button': Record<string, never>;
   'users.create.button': Record<string, never>;
   'users-create-cancel': Record<string, never>;
   'users.create.cancel': Record<string, never>;
+  'users-create-close': Record<string, never>;
+  'users.create.close': Record<string, never>;
   'users-create-closeAndRefresh': Record<string, never>;
   'users.create.closeAndRefresh': Record<string, never>;
   'users-create-confirmed': Record<string, never>;
@@ -9503,6 +9525,8 @@ export interface AppMessages {
   'users.create.title': Record<string, never>;
   'users-create-unconfirmed': Record<string, never>;
   'users.create.unconfirmed': Record<string, never>;
+  'users-create-unconfirmedNoList': Record<string, never>;
+  'users.create.unconfirmedNoList': Record<string, never>;
   'users-detail-back': Record<string, never>;
   'users.detail.back': Record<string, never>;
   'users-detail-cancel': Record<string, never>;

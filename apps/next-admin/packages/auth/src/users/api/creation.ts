@@ -3,14 +3,15 @@ import type { DashboardSessionScope } from '@/shared/hooks/use-dashboard-session
 import {
   type CreateUserInput,
   isConfirmedCreation,
-  readCreationAccess,
+  readUserDirectoryAccess,
   readCreationRoles
 } from '../model/user-creation';
 
-const CREATION_ACCESS = `
-query UserCreationAccess {
+const USER_DIRECTORY_ACCESS = `
+query UserDirectoryAccess {
   me {
     id
+    list: can(action: "users:list")
     create: can(action: "users:create")
     manage: can(action: "users:manage")
   }
@@ -40,12 +41,12 @@ function scopedRequest<V, T>(
   );
 }
 
-export async function loadUserCreationAccess(scope: DashboardSessionScope) {
+export async function loadUserDirectoryAccess(scope: DashboardSessionScope) {
   const { me } = await scopedRequest<undefined, { me?: unknown }>(
     scope,
-    CREATION_ACCESS
+    USER_DIRECTORY_ACCESS
   );
-  return readCreationAccess(me, scope.actorId);
+  return readUserDirectoryAccess(me, scope.actorId);
 }
 
 export async function loadUserCreationRoles(scope: DashboardSessionScope) {

@@ -22,6 +22,8 @@ import {
 import { PageContainer } from '@/widgets/app-shell';
 import { StatCard } from '@/widgets/stats-card';
 import { getAdminComponentsForSlot, type AdminRenderContext } from '@/modules';
+import { usersDirectoryCapability } from '@rustok/auth-admin';
+import { useAdminCapabilityDecisions } from '@/shared/lib/admin-capability-access';
 import { IconArrowUpRight, IconPackage, IconUsers } from '@tabler/icons-react';
 
 type DashboardStats = {
@@ -102,6 +104,7 @@ function formatTimeAgo(value: string): string {
 }
 
 export default function DashboardPage() {
+  const canOpenUsers = useAdminCapabilityDecisions().get(usersDirectoryCapability)?.status === 'allowed';
   const { scope, loading } = useDashboardSessionScope();
   const { data: session } = useSession();
   const { enabledModules } = useEnabledModulesContext();
@@ -270,9 +273,11 @@ export default function DashboardPage() {
                 </CardDescription>
               </CardHeader>
               <CardContent className='grid gap-2'>
-                <Button asChild variant='secondary'>
-                  <Link href='/dashboard/users'>Manage users</Link>
-                </Button>
+                {canOpenUsers && enabledModules.includes('auth') && (
+                  <Button asChild variant='secondary'>
+                    <Link href='/dashboard/users'>Manage users</Link>
+                  </Button>
+                )}
                 <Button asChild variant='secondary'>
                   <Link href='/dashboard/apps'>App connections</Link>
                 </Button>

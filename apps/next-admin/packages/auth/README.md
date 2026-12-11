@@ -20,17 +20,19 @@ link or unknown outcome closes the form and removes the matching token from the
 browser URL where possible. An input or rate-limit refusal can be corrected
 manually. Invitation acceptance does not sign in or change the current session.
 
-On the Users page, the Create user action independently asks the server for
-the current actor's `users:create` and `users:manage` decisions. The existing
-directory route and list admission remain separate. The default command
-creates an active Customer without an explicit role or status; the
-`users:manage` path can choose a status and roles from `userRoleChoices`
+The Users entry point, dashboard link and page share a tenant/session-bound
+directory decision from `me.can`. The Auth module must be enabled, and the
+operator must be able to list or create users. The page never loads the
+directory for a create-only operator; it shows only the creation action.
+Pending, unavailable and denied observations do not mount either operation.
+The default command creates an active Customer without an explicit role or
+status. An operator with `users:manage` can choose a status and roles from `userRoleChoices`
 without a target user. The form sends the chosen UUID and slug together to
 `createUser`. It binds every call to the original dashboard tenant/session
 and clears the password on submission. The owner checks live write authority
 and the client verifies the receipt's user ID, email, role and status.
-A missing or mismatched receipt never triggers a retry; the operator closes
-the dialog and checks the refreshed directory before deciding to try again.
+A missing or mismatched receipt never triggers a retry. The operator checks
+the directory before trying again, or asks someone with list access to check.
 
 The Users table and profile use the same RBAC role-assignment dialog.
 The dashboard's tenant/session-bound owner hint controls whether either
