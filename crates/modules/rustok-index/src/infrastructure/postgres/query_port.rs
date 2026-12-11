@@ -167,6 +167,13 @@ impl PostgresIndexQueryPort {
         deadline: Option<Instant>,
     ) -> Result<IndexQueryPage, IndexQueryExecutionError> {
         if let Some(deadline) = deadline {
+            // Acquisition can become ready in the same poll as the deadline.
+            // Return through the normal rollback path before issuing any read SQL.
+            remaining_statement_ms(
+                deadline,
+                PAGE_STATEMENT_TIMEOUT_MS,
+                "configure read-only snapshot",
+            )?;
             transaction
                 .execute_unprepared(READ_ONLY_SNAPSHOT_SQL)
                 .await
@@ -306,16 +313,16 @@ impl PostgresIndexQueryPort {
         // Trusted owner/link admission is applied to every physical fold alias before the read-only
         // transaction begins. A malformed admission contract therefore cannot execute page/count SQL.
         let page_query = self.admitted_localized_page_query(&query, page_query)?;
-        if let Some(deadline) = deadline {
-            remaining_statement_ms(
-                deadline,
-                PAGE_STATEMENT_TIMEOUT_MS,
-                "begin localized query snapshot",
-            )?;
+        let stage = "begin localized query snapshot";
+        let transaction = if let Some(deadline) = deadline {
+            remaining_statement_ms(deadline, PAGE_STATEMENT_TIMEOUT_MS, stage)?;
+            tokio::time::timeout_at(deadline.into(), self.db.begin())
+                .await
+                .map_err(|_| IndexQueryExecutionError::BudgetExceeded { stage })?
+        } else {
+            self.db.begin().await
         }
-        let transaction = self.db.begin().await.map_err(|error| {
-            IndexQueryExecutionError::storage("begin localized query snapshot", error)
-        })?;
+        .map_err(|error| query_error(stage, error))?;
         let result = self
             .execute_localized_in_transaction(
                 &transaction,

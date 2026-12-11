@@ -56,6 +56,7 @@ const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/
   '.compile_postgres_localized_page_query(&query)?;',
   'let page_query = self.admitted_localized_page_query(&query, page_query)?;',
   'begin localized query snapshot',
+  'tokio::time::timeout_at(deadline.into(), self.db.begin())',
   'Self::finish_transaction(transaction, result).await',
 ]);
 for (const [cap, phase] of [['PAGE', 'page'], ['COUNT', 'exact count']]) {

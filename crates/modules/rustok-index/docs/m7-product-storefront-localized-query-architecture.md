@@ -108,6 +108,10 @@ connection. PostgreSQL's zero setting means unlimited; it does not disable the
 Index cap. Changes are transaction-local. The PostgreSQL regression holds real
 locks on schema readiness and page storage, expects typed cancellation under a
 stricter session setting, and verifies both query paths recover after release.
+The same deadline also covers opening the database snapshot: if the pool has
+no free connection before expiry, the request returns a typed budget error
+without running the page. A single-connection PostgreSQL regression holds the
+only checkout, verifies the timeout, then releases it and verifies recovery.
 This is not new Storefront serving admission.
 
 ## Storefront adapter blockers discovered during recheck

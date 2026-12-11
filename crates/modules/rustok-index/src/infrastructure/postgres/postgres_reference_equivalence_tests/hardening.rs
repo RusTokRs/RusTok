@@ -120,6 +120,60 @@ async fn postgres_query_timeouts_preserve_a_stricter_session_limit() -> TestResu
 
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
+async fn postgres_localized_query_deadline_includes_pool_acquisition() -> TestResult<()> {
+    let test_db = PostgresTestDb::setup().await?;
+    let outcome = async {
+        let fixture = Fixture::new();
+        let localized =
+            LocalizedEntityQuery::new(query(vec![root_path("id")], None, Vec::new()), None, None);
+        let mut options = ConnectOptions::new(postgres::database_url()?);
+        options
+            .max_connections(1)
+            .min_connections(1)
+            .sqlx_logging(false)
+            .set_schema_search_path(test_db.schema_name.clone());
+        let reader = Database::connect(options).await?;
+        let schema = &fixture
+            .registry
+            .get(&localized.query.schema)
+            .unwrap()
+            .schema;
+        PostgresSchemaRegistrationStore::new(reader.clone())
+            .register(TENANT, schema)
+            .await?;
+        let port = PostgresIndexQueryPort::new(reader.clone(), fixture.registry);
+        let held = reader.begin().await?;
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            port.execute_localized_query_before(
+                localized.clone(),
+                Instant::now() + Duration::from_millis(250),
+            ),
+        )
+        .await;
+        held.rollback().await?;
+        assert!(matches!(
+            result?,
+            Err(IndexQueryExecutionError::BudgetExceeded {
+                stage: "begin localized query snapshot"
+            })
+        ));
+
+        let page = port
+            .execute_localized_query_before(localized, Instant::now() + Duration::from_secs(2))
+            .await?;
+        assert_eq!(page.exact_count, Some(0));
+        reader.close().await?;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    }
+    .await;
+    let cleanup = test_db.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_timestamp_and_decimal_keys_match_reference_through_null_pages() -> TestResult<()>
 {
     let test = PostgresTestDb::setup().await?;
