@@ -1094,7 +1094,8 @@ registry's storage after the run.
 
 ```sh
 RUSTOK_TEST_OCI_LOOPBACK=127.0.0.1:5543 SSL_CERT_FILE=/path/to/disposable-ca.pem \
-  cargo test --locked -p rustok-modules --lib disposable_registry_round_trips_published_rhai_workspace_by_digest -- --ignored
+  cargo test --locked -p rustok-modules --test oci_admission_tests \
+    disposable_registry_round_trips_published_rhai_workspace_by_digest -- --ignored
 ```
 
 The test checks manifest identity, canonical descriptor, media type, and exact

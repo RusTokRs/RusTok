@@ -206,6 +206,83 @@ fn build_test_descriptor(
     (descriptor, input_schema, output_schema)
 }
 
+#[tokio::test]
+#[ignore = "requires a disposable loopback HTTPS OCI registry"]
+async fn disposable_registry_round_trips_published_rhai_workspace_by_digest() {
+    use oci_distribution::secrets::RegistryAuth;
+    use rustok_modules::{
+        OciArtifactPublicationBundle, OciArtifactPublicationTarget, OciArtifactPublisher,
+        OciDistributionArtifactPublisher, OciDistributionArtifactRegistry,
+        OciRhaiWorkspacePublicationProvenance, canonical_artifact_descriptor_digest,
+    };
+
+    let registry: std::net::SocketAddr = std::env::var("RUSTOK_TEST_OCI_LOOPBACK")
+        .expect("set RUSTOK_TEST_OCI_LOOPBACK to a disposable HTTPS registry socket")
+        .parse()
+        .expect("expected a loopback IP address and port");
+    assert!(
+        registry.ip().is_loopback(),
+        "test requires an isolated loopback registry"
+    );
+    let target = OciArtifactPublicationTarget {
+        registry: registry.to_string(),
+        repository: format!("rustok-smoke/workspace-{}", Uuid::new_v4()),
+    };
+    let limits = ArtifactAdmissionLimits::default();
+    let workspace = rustok_sandbox::RhaiWorkspace::single_source("40 + 2");
+    let payload = workspace.canonical_bytes().expect("canonical payload");
+    let (descriptor, _, _) = build_test_descriptor("sample_module", "1.0.0", &payload);
+    let provenance = OciRhaiWorkspacePublicationProvenance {
+        request_id: Uuid::new_v4().to_string(),
+        alloy_tenant_id: Uuid::new_v4(),
+        alloy_script_id: Uuid::new_v4(),
+        source_revision: 1,
+        source_digest: descriptor.artifact_digest.clone(),
+        review_digest: sha256_digest(b"disposable OCI registry fixture"),
+        descriptor_digest: canonical_artifact_descriptor_digest(&descriptor),
+    };
+    let bundle = OciArtifactPublicationBundle::from_verified_rhai_workspace(
+        descriptor.clone(),
+        payload.clone(),
+        "MIT",
+        provenance,
+        limits,
+    )
+    .expect("canonical publication bundle");
+    let publisher = OciDistributionArtifactPublisher::strict(RegistryAuth::Anonymous)
+        .expect("construct strict OCI publisher");
+    let reference = tokio::time::timeout(
+        std::time::Duration::from_secs(15),
+        publisher.publish(target.clone(), bundle, limits),
+    )
+    .await
+    .expect("publication must not stall on the shared request permit")
+    .expect("publish and verify the OCI manifest by digest");
+    assert_eq!(reference.registry, target.registry);
+    assert_eq!(reference.repository, target.repository);
+    assert_ne!(reference.digest, descriptor.artifact_digest);
+
+    let package = OciDistributionArtifactRegistry::strict_anonymous()
+        .expect("construct independent strict OCI reader")
+        .fetch(&reference, limits)
+        .await
+        .expect("download and verify the same manifest and the executable layer");
+    let ArtifactPayloadSource::TemporaryFile(path) = package.payload else {
+        panic!("expected the bounded streaming staging file");
+    };
+    let downloaded = tokio::fs::read(&path).await;
+    tokio::fs::remove_file(path)
+        .await
+        .expect("remove staged smoke-test payload");
+    assert_eq!(downloaded.expect("read verified payload"), payload);
+    assert_eq!(package.reference, reference);
+    assert_eq!(package.descriptor, descriptor);
+    assert_eq!(
+        package.media_type,
+        rustok_sandbox::RHAI_WORKSPACE_MEDIA_TYPE
+    );
+}
+
 async fn setup_test_db() -> sea_orm::DatabaseConnection {
     let database = Database::connect("sqlite::memory:")
         .await
