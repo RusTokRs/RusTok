@@ -321,6 +321,7 @@ async fn initialized_journal_refuses_writes_before_first_broker_admission() -> T
         .await?;
     restricted.rollback().await?;
     JournalPublicationGenerationMigration.up(&manager).await?;
+    JournalRetirementMigration.up(&manager).await?;
 
     const SLOT: &str = "unbound_journal";
     db.execute_unprepared("CREATE PUBLICATION unbound_journal")
@@ -484,6 +485,7 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         EventEvidenceMigration.up(&SchemaManager::new(&db)).await?;
         JournalCheckpointMigration.up(&SchemaManager::new(&db)).await?;
         JournalDrainMigration.up(&SchemaManager::new(&db)).await?;
+        JournalRetirementMigration.up(&SchemaManager::new(&db)).await?;
         JournalPublicationGenerationMigration.up(&SchemaManager::new(&db)).await?;
         let missing_slot = db.begin().await?;
         let no_retention = journal

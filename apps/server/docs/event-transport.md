@@ -671,8 +671,7 @@ The release is one-shot; a failed response after commit requires inspecting
 the durable release, not repeating the mutation. Runtime admission is restricted
 to the released route and topic/group inventory. No old group fallback.
 This is a maintenance cutover, not a live switch. Generation 2 reverse cutover,
-further route changes, ordinary cancel-drain and completion compaction are not
-supported yet. Do not perform production release until the migration and
+further route changes and completion compaction are not supported yet. Do not perform production release until the migration and
 multi-owner runtime integration tests have passed.
 
 Successor cursor admission verifies the saved physical broker group ID,
@@ -682,3 +681,15 @@ dispatcher check before joining and again before exposing the opened cursor;
 failed checks close the cursor without polling or committing offsets. The
 running-group observation does not reset positions and permits replicas.
 It is not a broker-issued lease against later administrative mutations.
+
+### Released successor same-route lifecycle
+
+The journal CLI supports begin-drain and cancel-drain for a released generation
+2 on its existing route. The admission row and maintenance relation fences are
+acquired before the generation is checked. The slot must be at or above the
+immutable transition replay floor, and any live successor drain must be
+strictly newer than that floor. Cancellation requires the exact current drain
+LSN and synchronous commit; it never releases an unreleased successor or a
+retired journal. Drain status remains a WAL observation, not owner settlement.
+Retirement into Outbox and another route rebind are explicitly refused for
+generation 2 pending generation-aware global owner settlement.

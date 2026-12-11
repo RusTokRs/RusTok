@@ -383,3 +383,13 @@ after joining. Matching names alone do not establish group identity.
 No offset seeding or cursor rewind is performed; already advanced running
 groups may restart on the same admitted incarnation. Later destructive
 broker administration is outside this startup observation.
+
+### Same-route drain lifecycle after successor release
+
+A released successor can pause writes with begin-drain and reopen the exact
+new drain with cancel-drain. Both operations lock live admission before
+validating the checkpoint generation, bound slot and immutable release floor.
+The new boundary must be strictly above the historical replay floor. These
+operations do not change the broker route, owner admission epoch or replay
+floor. Generation 2 retirement and further rebind remain explicitly refused;
+the single-generation retirement proof is not reusable across routes.

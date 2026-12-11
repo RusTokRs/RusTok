@@ -653,22 +653,9 @@ impl PostgresJournalTransport {
     /// Fences publication reservations before marking the last WAL boundary.
     /// The existing publisher and consumers continue to drain.
     pub async fn begin_drain(&self, publication: &str) -> Result<Lsn> {
-        if PostgresEventJournal::is_retired(&self.db).await? {
-            return Err(Error::Validation(
-                "The Iggy journal has been retired".into(),
-            ));
-        }
         let txn = self.db.begin().await?;
-        let admission = txn
-            .query_one_raw(Statement::from_string(
-                DbBackend::Postgres,
-                "SELECT drain_lsn::text AS position FROM iggy_journal_admission
-                 WHERE singleton FOR UPDATE NOWAIT",
-            ))
-            .await?
-            .ok_or_else(missing_journal_admission)?;
-        self.bound_drain_slot(&txn, publication).await?;
-        let position = match admission.try_get::<Option<String>>("", "position")? {
+        let (admission, successor_floor) = self.lock_drain_lifecycle(&txn, publication).await?;
+        let position = match admission {
             Some(position) => position,
             None => txn
                 .query_one_raw(Statement::from_sql_and_values(
@@ -686,6 +673,7 @@ impl PostgresJournalTransport {
                 .try_get("", "position")?,
         };
         let through = parse_journal_position(&position)?;
+        require_lifecycle_drain_after_floor(through, successor_floor)?;
         txn.commit().await?;
         Ok(through)
     }
@@ -827,7 +815,7 @@ impl PostgresJournalTransport {
         let checkpoint = txn.query_one_raw(Statement::from_string(
             DbBackend::Postgres,
             "SELECT initial_lsn::text AS initial, admitted_lsn::text AS admitted
-             FROM iggy_journal_checkpoint WHERE singleton",
+             FROM iggy_journal_checkpoint WHERE singleton AND generation = 1",
         )).await?.ok_or_else(|| Error::Validation("Iggy journal checkpoint unavailable".into()))?;
         let confirmed = wal.get("confirmed_lsn").and_then(serde_json::Value::as_str)
             .ok_or_else(|| Error::Validation("Iggy confirmed WAL position unavailable".into()))?;
@@ -856,9 +844,8 @@ impl PostgresJournalTransport {
                 }
             }
         }
-        // The existing publication ledger has no route/generation column.
-        // Until a durable generation floor exists, only a proven single
-        // generation can be admitted to global rebind preflight.
+        // Only the first route transition is supported. Legacy publication
+        // rows remain unscoped, so require the original exact host history.
         Self::verify_first_rebind_host_history_on(txn, route).await?;
         Self::verify_first_rebind_publication_scope_on(txn, route).await?;
         Self::verify_completion_boundaries(
@@ -946,6 +933,12 @@ impl PostgresJournalTransport {
         broker: &IggyTransport,
         required_groups: &BTreeMap<String, Vec<String>>,
     ) -> Result<JournalRetirement> {
+        // Retirement currently proves the original single-route history.
+        // A released successor needs a generation-aware owner settlement,
+        // even when there are no publications in either generation.
+        require_first_generation_retirement(
+            Self::consumer_generation(&self.db, broker.admitted_route_fingerprint()).await?,
+        )?;
         let status = self
             .drain_status(publication)
             .await?
@@ -1515,6 +1508,9 @@ impl PostgresJournalTransport {
         proof: JournalRetirement,
         actor: Uuid,
     ) -> Result<()> {
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission IN ROW EXCLUSIVE MODE NOWAIT",
+        ).await?;
         let fence = txn
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
@@ -1525,6 +1521,9 @@ impl PostgresJournalTransport {
                 [proof.through.to_string().into()],
             ))
             .await?;
+        require_first_generation_retirement(
+            Self::consumer_generation(txn, &proof.route).await?,
+        )?;
         let slot = self.bound_drain_slot(txn, &proof.publication).await?;
         let route = self.journal.checkpoint_broker_route(txn, &slot).await?;
         if fence.is_none()
@@ -1576,13 +1575,17 @@ impl PostgresJournalTransport {
     /// Reopens only the observed drain so handlers can finish follow-up publications.
     pub async fn cancel_drain(&self, publication: &str, through: Lsn) -> Result<()> {
         let txn = self.db.begin().await?;
-        self.bound_drain_slot(&txn, publication).await?;
+        let (admission, successor_floor) = self.lock_drain_lifecycle(&txn, publication).await?;
+        require_lifecycle_drain_after_floor(through, successor_floor)?;
+        let current = admission.as_deref().map(parse_journal_position).transpose()?;
+        if current != Some(through) {
+            return Err(Error::Validation("Iggy journal drain changed before cancellation".into()));
+        }
         let updated = txn
             .execute_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 "UPDATE iggy_journal_admission SET drain_lsn = NULL
              WHERE singleton AND drain_lsn = $1::text::pg_lsn
-               AND EXISTS (SELECT 1 FROM iggy_journal_checkpoint WHERE singleton AND generation = 1)
                AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
                 [through.to_string().into()],
             ))
@@ -1594,6 +1597,51 @@ impl PostgresJournalTransport {
         }
         txn.commit().await?;
         Ok(())
+    }
+
+    /// Serialize mutable same-route drain operations with writers,
+    /// retirement and offline rebind/release. Inspect the generation after
+    /// acquiring the admission fence, never infer release from a route alone.
+    async fn lock_drain_lifecycle(
+        &self,
+        txn: &DatabaseTransaction,
+        publication: &str,
+    ) -> Result<(Option<String>, Option<Lsn>)> {
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission IN ROW EXCLUSIVE MODE NOWAIT",
+        ).await?;
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_checkpoint, iggy_journal_retirement IN ROW SHARE MODE NOWAIT",
+        ).await?;
+        let admission = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT drain_lsn::text AS position FROM iggy_journal_admission
+             WHERE singleton
+               AND pg_catalog.current_setting('synchronous_commit') <> 'off'
+               AND NOT pg_catalog.row_security_active('iggy_journal_admission'::regclass)
+             FOR UPDATE NOWAIT",
+        )).await?.ok_or_else(missing_journal_admission)?;
+        let slot = self.bound_drain_slot(txn, publication).await?;
+        let route = self.journal.checkpoint_broker_route(txn, &slot).await?
+            .ok_or_else(|| Error::Validation("Iggy journal lifecycle requires a bound route".into()))?;
+        let generation = Self::consumer_generation(txn, &route).await?;
+        let floor = match generation {
+            1 => None,
+            2 => {
+                let floor = Self::released_successor_floor(txn, &route).await?;
+                if parse_journal_position(&slot.confirmed_lsn)? < floor {
+                    return Err(Error::Validation("Iggy successor slot is behind its released floor".into()));
+                }
+                Some(floor)
+            }
+            _ => return Err(Error::Validation("Unsupported Iggy journal lifecycle generation".into())),
+        };
+        let position: Option<String> = admission.try_get("", "position")?;
+        if let Some(position) = &position {
+            require_lifecycle_drain_after_floor(parse_journal_position(position)?, floor)?;
+        }
+        Ok((position, floor))
     }
 
     async fn bound_drain_slot(
@@ -1615,6 +1663,33 @@ impl PostgresJournalTransport {
         }
         Ok(slot)
     }
+}
+
+fn require_lifecycle_drain_after_floor(through: Lsn, floor: Option<Lsn>) -> Result<()> {
+    if floor.is_some_and(|floor| through <= floor) {
+        return Err(Error::Validation("Iggy successor drain must be newer than its immutable replay floor".into()));
+    }
+    Ok(())
+}
+
+fn require_first_generation_retirement(generation: i64) -> Result<()> {
+    if generation != 1 {
+        return Err(Error::Validation("Iggy successor retirement requires generation-aware owner settlement".into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn successor_lifecycle_refuses_historical_drain_and_single_generation_retirement() -> Result<()> {
+    let floor = parse_journal_position("0/30")?;
+    assert!(require_lifecycle_drain_after_floor(parse_journal_position("0/20")?, Some(floor)).is_err());
+    assert!(require_lifecycle_drain_after_floor(floor, Some(floor)).is_err());
+    assert!(require_lifecycle_drain_after_floor(parse_journal_position("0/31")?, Some(floor)).is_ok());
+    assert!(require_lifecycle_drain_after_floor(floor, None).is_ok());
+    assert!(require_first_generation_retirement(1).is_ok());
+    assert!(require_first_generation_retirement(2).is_err());
+    Ok(())
 }
 
 fn missing_journal_admission() -> Error {
