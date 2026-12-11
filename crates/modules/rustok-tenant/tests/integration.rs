@@ -487,6 +487,119 @@ async fn sqlite_locale_policy_follows_the_exact_text_backed_tenant_identity() {
 }
 
 #[tokio::test]
+async fn sqlite_tenant_and_locale_writes_preserve_text_keys_and_receipts() {
+    use uuid::Uuid;
+
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    let without_publisher = TenantService::new(db.clone());
+    let text_key = "00000000-0000-0000-0000-00000000000A";
+    let tenant_id = Uuid::from_u128(10);
+    db.execute_unprepared(
+        "INSERT INTO tenants (id, name, slug, default_locale) VALUES
+         ('00000000-0000-0000-0000-00000000000A', 'Legacy', 'legacy', 'en');
+         INSERT INTO tenant_locales
+           (id, tenant_id, locale, name, native_name, is_default, is_enabled, policy_revision)
+         VALUES ('legacy-en', '00000000-0000-0000-0000-00000000000A', 'en', 'English', 'English', 1, 1, 4)",
+    )
+    .await
+    .unwrap();
+
+    let patch = UpdateTenantInput {
+        name: Some("Renamed".into()),
+        domain: Some("Legacy.Example.".into()),
+        is_active: None,
+        settings: None,
+    };
+    assert!(matches!(
+        without_publisher
+            .update_tenant(tenant_id, patch.clone())
+            .await,
+        Err(TenantError::EventPublish(_))
+    ));
+    assert_eq!(service.get_tenant(tenant_id).await.unwrap().name, "Legacy");
+    let changed = service
+        .update_tenant(tenant_id, patch.clone())
+        .await
+        .unwrap();
+    assert_eq!(changed.name, "Renamed");
+    assert_eq!(changed.domain.as_deref(), Some("legacy.example"));
+    let no_op = without_publisher
+        .update_tenant(tenant_id, patch)
+        .await
+        .unwrap();
+    assert_eq!(no_op.updated_at, changed.updated_at);
+
+    let request = ReplaceTenantLocalePolicyRequest {
+        expected_revision: 4,
+        locales: vec![
+            locale_entry("fr", true, true, None),
+            locale_entry("en", false, true, Some("fr")),
+        ],
+    };
+    let context = locale_port_context(tenant_id, Some("text-policy-change"));
+    assert!(
+        without_publisher
+            .replace_locale_policy(context.clone(), request.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        service
+            .read_locale_policy(locale_port_context(tenant_id, None))
+            .await
+            .unwrap()
+            .revision,
+        4
+    );
+
+    let applied = service
+        .replace_locale_policy(context.clone(), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(applied.revision, 5);
+    assert_eq!(applied.default_locale.as_str(), "fr");
+    let replay = without_publisher
+        .replace_locale_policy(context, request.clone())
+        .await
+        .unwrap();
+    assert_eq!(replay, applied);
+    let stale = service
+        .replace_locale_policy(
+            locale_port_context(tenant_id, Some("stale-policy")),
+            request,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(stale.kind, PortErrorKind::Conflict);
+
+    for (sql, expected) in [
+        ("SELECT id AS key FROM tenants WHERE slug = 'legacy'", 1),
+        ("SELECT tenant_id AS key FROM tenant_locales", 2),
+        (
+            "SELECT tenant_id AS key FROM tenant_locale_policy_receipts",
+            1,
+        ),
+    ] {
+        let rows = db
+            .query_all_raw(Statement::from_string(DatabaseBackend::Sqlite, sql))
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), expected);
+        for row in rows {
+            assert_eq!(row.try_get::<String>("", "key").unwrap(), text_key);
+        }
+    }
+    assert_eq!(
+        service
+            .read_locale_policy(locale_port_context(tenant_id, None))
+            .await
+            .unwrap(),
+        applied
+    );
+}
+
+#[tokio::test]
 async fn sqlite_active_tenant_cursor_orders_text_and_blob_uuid_keys_together() {
     use rustok_core::MigrationSource;
     use rustok_tenant::TenantModule;

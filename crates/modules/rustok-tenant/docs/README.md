@@ -57,8 +57,9 @@ domain contract and must not dissolve into middleware or host-specific logic.
   hyphenated TEXT and compact TEXT UUIDs as typed values. UUID lookup uses the
   case-insensitive identity index and rejects duplicate encodings of the same
   UUID rather than picking a row. Normalization belongs to the SELECT list:
-  it does not rewrite keys, change foreign-key comparisons or extend SQLite
-  mutation support for text-backed foreign keys.
+  it does not rewrite keys or change foreign-key comparisons. SQLite Tenant
+  metadata updates and locale-policy replacement bind the exact stored parent
+  key for each write, including locale rows and idempotency receipts.
 - Tenant create/update and domain lookup share the host resolver's ASCII hostname
   validator. Case and one final DNS root dot do not create a distinct domain
   claim. Blank create input stores no domain; on update an omitted field
@@ -88,7 +89,8 @@ domain contract and must not dissolve into middleware or host-specific logic.
   retain their existing early write reservation;
 - locale-policy writes lock the tenant before looking up the durable receipt or
   comparing revisions. PostgreSQL/MySQL lock the parent row; SQLite reserves
-  its writer slot before any reads. Identical concurrent commands replay the
+  its writer slot with a zero-row statement before resolving the exact parent
+  key, so the fence itself cannot fire row-update triggers. Identical concurrent commands replay the
   winner in one transaction; new stale commands still conflict;
 - locale-policy reads obtain the tenant default and locale rows in one
   statement. SQLite resolves the parent through the same indexed UUID
@@ -127,6 +129,7 @@ domain contract and must not dissolve into middleware or host-specific logic.
 - `cargo test -p rustok-tenant --test integration sqlite_active_tenant_cursor_orders_text_and_blob_uuid_keys_together` covers mixed SQLite UUID storage and resuming after cursor deletion.
 - `cargo test -p rustok-tenant --test integration sqlite_tenant_metadata_reads_legacy_text_ids_without_rewriting_keys` covers routing and provisioning reads of legacy SQLite UUIDs.
 - `cargo test -p rustok-tenant --test integration sqlite_locale_policy_follows_the_exact_text_backed_tenant_identity` covers localized text-backed tenants, exact child matching, empty policies, and ambiguous parents.
+- `cargo test -p rustok-tenant --test integration sqlite_tenant_and_locale_writes_preserve_text_keys_and_receipts` covers legacy text-key writes, rollback, CAS and replay without changing foreign-key representation.
 - targeted tests for tenant CRUD, resolver invariants and cache-aware integration path
 
 ## Related documents

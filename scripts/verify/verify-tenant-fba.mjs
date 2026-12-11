@@ -76,7 +76,7 @@ for (const marker of [
 }
 const localeOwnerWrite = tenantService.split('async fn replace_locale_policy_owned(')[1] ?? '';
 const writeFence = localeOwnerWrite.indexOf('lock_tenant_for_owner_write(&txn, tenant_id)');
-const receiptRead = localeOwnerWrite.indexOf('tenant_locale_policy_receipt::Entity::find_by_id');
+const receiptRead = localeOwnerWrite.indexOf('tenant_locale_policy_receipt::Entity::find()');
 const revisionRead = localeOwnerWrite.indexOf('locale_policy_revision(existing.iter().map(|row| row.policy_revision))');
 if (writeFence === -1 || receiptRead <= writeFence || revisionRead <= receiptRead) {
   fail('tenant locale writes must acquire the owner fence before reading the receipt and revision');
