@@ -12,10 +12,10 @@ use sea_orm::{
 };
 use uuid::Uuid;
 
-use crate::{EventDeliveryProfile, IggyJournalSettings};
 use crate::event_delivery_settings::{self, Entity};
+use crate::{EventDeliveryProfile, IggyJournalSettings};
 
-use crate::profile_read::{SINGLETON_ID, EventDeliverySettingsError, desired_profile};
+use crate::profile_read::{EventDeliverySettingsError, SINGLETON_ID, desired_profile};
 use crate::verify_outbox_drain_for_iggy;
 
 /// Host-provided values for one requested profile change.
@@ -56,7 +56,9 @@ pub async fn save_profile(
         && iggy_journal_is_bound(db).await.map_err(reverse_error)?
     {
         // A fresh Iggy installation must provision Outbox before attempting a return.
-        IggyCutover::verify_standalone_drain(db).await.map_err(reverse_error)?;
+        IggyCutover::verify_standalone_drain(db)
+            .await
+            .map_err(reverse_error)?;
         Some(prepare_retirement.await?)
     } else {
         None
@@ -94,9 +96,16 @@ async fn commit_profile_change(
     relay_config: &RelayConfig,
     retirement: Option<(PostgresJournalTransport, JournalRetirement)>,
 ) -> Result<(), EventDeliverySettingsError> {
-    let ProfileChange { default_profile, active_profile, profile, actor_id } = change;
+    let ProfileChange {
+        default_profile,
+        active_profile,
+        profile,
+        actor_id,
+    } = change;
     if profile == EventDeliveryProfile::OutboxIggy {
-        return Err(EventDeliverySettingsError::InvalidProfile(profile.as_str().to_owned()));
+        return Err(EventDeliverySettingsError::InvalidProfile(
+            profile.as_str().to_owned(),
+        ));
     }
     if retirement.is_some() && profile != EventDeliveryProfile::Outbox {
         return Err(EventDeliverySettingsError::ReverseCutoverRequired);
@@ -167,8 +176,7 @@ async fn commit_profile_change(
     .exec_without_returning(&txn)
     .await?;
     let saved = Entity::find_by_id(SINGLETON_ID).one(&txn).await?;
-    if !saved
-        .is_some_and(|row| row.profile == profile.as_str() && row.updated_by == Some(actor_id))
+    if !saved.is_some_and(|row| row.profile == profile.as_str() && row.updated_by == Some(actor_id))
     {
         return Err(sea_orm::DbErr::Custom(
             "Events delivery profile write did not persist the requested state".into(),
@@ -229,7 +237,11 @@ mod tests {
             &RelayConfig::default(),
             async { Err(EventDeliverySettingsError::JournalUnavailable) },
             async { Err(EventDeliverySettingsError::ReverseCutoverRequired) },
-        ).await;
-        assert!(matches!(result, Err(EventDeliverySettingsError::InvalidProfile(_))));
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(EventDeliverySettingsError::InvalidProfile(_))
+        ));
     }
 }

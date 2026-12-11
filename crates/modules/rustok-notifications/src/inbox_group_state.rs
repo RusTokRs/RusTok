@@ -1,5 +1,6 @@
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect, Select,
+    ColumnTrait, Condition, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
+    Select,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -7,8 +8,8 @@ use uuid::Uuid;
 use crate::entities::notification;
 use crate::error::{NotificationError, NotificationResult};
 use crate::inbox::{
-    DEFAULT_NOTIFICATION_INBOX_PAGE_SIZE, MAX_NOTIFICATION_INBOX_PAGE_SIZE, decode_inbox_cursor,
-    encode_inbox_cursor, NotificationInboxOpenService,
+    DEFAULT_NOTIFICATION_INBOX_PAGE_SIZE, MAX_NOTIFICATION_INBOX_PAGE_SIZE,
+    NotificationInboxOpenService, decode_inbox_cursor, encode_inbox_cursor,
 };
 use crate::inbox_group::validate_inbox_group_key;
 use crate::inbox_state::{

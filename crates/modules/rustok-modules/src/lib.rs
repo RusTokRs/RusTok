@@ -64,15 +64,15 @@ mod migration_preflight;
 pub mod migrations;
 mod native_candidate_admission;
 mod native_candidate_lease;
-pub use native_candidate_lease::{
-    NativeCandidateLease, NativeCandidateLeaseAuthorizer, NativeCandidateLeaseError,
-    NativeCandidateLeaseRequest, NativeCandidateLeaseService, NativeCandidateWork,
-};
 pub use native_candidate_admission::{
     NativeCandidateBuildAdmission, NativeCandidateBuildAdmissionAuthorizer,
     NativeCandidateBuildAdmissionCommand, NativeCandidateBuildAdmissionError,
     NativeCandidateSource, NativeCandidateSourceAuthorizer, NativeCandidateSourceReader,
     SeaOrmNativeCandidateBuildAdmissionService,
+};
+pub use native_candidate_lease::{
+    NativeCandidateLease, NativeCandidateLeaseAuthorizer, NativeCandidateLeaseError,
+    NativeCandidateLeaseRequest, NativeCandidateLeaseService, NativeCandidateWork,
 };
 #[cfg(feature = "oci-distribution")]
 mod oci;
@@ -105,10 +105,10 @@ mod operational_maintenance;
 pub mod operations_tool;
 pub mod operator;
 mod policy;
-mod presets;
 mod policy_cache;
 mod policy_revision_consumer;
 mod policy_transition_event;
+mod presets;
 mod promotion;
 mod publication_evidence;
 mod publish_validation;
@@ -132,11 +132,11 @@ mod settings_guard;
 mod settings_transition_fence;
 pub mod source_object;
 mod static_package;
-mod storage_cutover;
 mod static_settings_localization;
 mod static_settings_reader;
 mod static_settings_source_locale;
 pub mod static_settings_translation_read;
+mod storage_cutover;
 pub mod translation;
 pub use static_settings_reader::{DatabaseStaticModuleSettingsReader, postgres_discovery_tenants};
 mod transition_coordinator;
@@ -281,18 +281,6 @@ pub use artifact_capability_router::{
     lock_granted_artifact_capability_on, resolve_granted_artifact_capability,
 };
 pub use artifact_cas::StorageArtifactBlobStore;
-pub use storage_cutover::{ArtifactStorageCutoverPhase, ArtifactStorageCutoverService, ArtifactStorageCutoverStatus,
-    LegacyCasEffectIdentity, LegacyCasEffectKind, LegacyCasReconciliation, LegacyCasReconciliationDisposition,
-    LegacyCasReconciliationReceipt, LegacyWorkerShutdownReceipt, LegacyWorkerShutdownAttestation, LegacyWorkerShutdownSource, UnacknowledgedLegacyWorker,
-    LegacyCredentialFencePlan, LegacyCredentialFencePlanReceipt, LegacyCredentialFenceAttestation,
-    LegacyCredentialFenceReceipt, StoragePrincipalPurpose, StoragePrincipalRegistration,
-    StoragePrincipalRegistrationReceipt, StoragePrincipalRetirement, StoragePrincipalRetirementReceipt,
-    StoragePrincipalRecord, StorageCredentialIssuance, StorageCredentialIssuanceReceipt,
-    StorageCredentialSettlement, StorageCredentialSettlementReceipt, StorageCredentialIssuanceRecord,
-    StorageCredentialProvider, StorageCredentialProviderError,
-    StorageCredentialDispatchRecord, StorageCredentialDispatchOutcome,
-    AwsStsGenerationPlan, AwsStsCli, AwsStsBootstrapCredentials, AwsStsGenerationCredential};
-pub use installation::LegacyBlobCopyReceipt;
 pub use artifact_node_reconciliation::{
     ArtifactServingClosure, MODULE_ARTIFACT_NODE_ASSIGNMENT_LEASE_SECONDS,
     ModuleArtifactNodeAgentPort, ModuleArtifactNodeAssignment,
@@ -548,6 +536,7 @@ pub use governance::{
 pub use infrastructure::{ControlPlaneClock, ControlPlaneIdGenerator, ControlPlaneInfrastructure};
 #[cfg(any(test, feature = "test-support"))]
 pub use installation::InMemoryArtifactBlobStore;
+pub use installation::LegacyBlobCopyReceipt;
 pub use installation::{
     ARTIFACT_BLOB_GC_CLAIM_LEASE_SECONDS, ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS,
     ARTIFACT_BLOB_PUBLICATION_RESERVATION_LEASE_SECONDS, ArtifactActivationRequest,
@@ -647,6 +636,11 @@ pub use policy_transition_event::{
     ModuleEffectivePolicyTransitionCoordinator, ModuleEffectivePolicyTransitionCoordinatorError,
     ModuleEffectivePolicyTransitionPublisher, ModuleEffectivePolicyTransitionPublisherError,
 };
+pub use presets::{
+    ModulePreset, ModulePresetCatalog, ModulePresetCatalogError, ModulePresetId,
+    ModulePresetOption, ModulePresetReason, ModulePresetSelection, ModulePresetSelectionError,
+    module_preset_catalog,
+};
 pub use promotion::{
     ModuleStaticPromotion, ModuleStaticPromotionApprovalCommand,
     ModuleStaticPromotionApprovalEvidence, ModuleStaticPromotionAuthorizer,
@@ -724,10 +718,6 @@ pub use settings::{
     ModuleSettingSpec, ModuleSettingsValidationError, normalize_module_settings,
     validate_module_settings_schema,
 };
-pub use presets::{
-    ModulePreset, ModulePresetCatalog, ModulePresetCatalogError, ModulePresetId, ModulePresetOption,
-    ModulePresetReason, ModulePresetSelection, ModulePresetSelectionError, module_preset_catalog,
-};
 pub use static_package::{
     StaticModuleCatalogContract, StaticModuleCatalogValidationError,
     StaticModuleEntrypointContract, StaticModuleEntrypointValidationError, StaticModuleEntrypoints,
@@ -751,6 +741,20 @@ pub use static_settings_source_locale::{
     StaticSettingsAuthoritativeSourceSnapshot, StaticSettingsSourceLocaleAssignCommand,
     StaticSettingsSourceLocaleError, StaticSettingsSourceLocaleRecord,
     StaticSettingsSourceLocaleService,
+};
+pub use storage_cutover::{
+    ArtifactStorageCutoverPhase, ArtifactStorageCutoverService, ArtifactStorageCutoverStatus,
+    AwsStsBootstrapCredentials, AwsStsCli, AwsStsGenerationCredential, AwsStsGenerationPlan,
+    LegacyCasEffectIdentity, LegacyCasEffectKind, LegacyCasReconciliation,
+    LegacyCasReconciliationDisposition, LegacyCasReconciliationReceipt,
+    LegacyCredentialFenceAttestation, LegacyCredentialFencePlan, LegacyCredentialFencePlanReceipt,
+    LegacyCredentialFenceReceipt, LegacyWorkerShutdownAttestation, LegacyWorkerShutdownReceipt,
+    LegacyWorkerShutdownSource, StorageCredentialDispatchOutcome, StorageCredentialDispatchRecord,
+    StorageCredentialIssuance, StorageCredentialIssuanceReceipt, StorageCredentialIssuanceRecord,
+    StorageCredentialProvider, StorageCredentialProviderError, StorageCredentialSettlement,
+    StorageCredentialSettlementReceipt, StoragePrincipalPurpose, StoragePrincipalRecord,
+    StoragePrincipalRegistration, StoragePrincipalRegistrationReceipt, StoragePrincipalRetirement,
+    StoragePrincipalRetirementReceipt, UnacknowledgedLegacyWorker,
 };
 pub use trust::{
     ALLOY_WORKSPACE_PUBLICATION_BUILD_TYPE, ALLOY_WORKSPACE_PUBLICATION_BUILDER_ID,

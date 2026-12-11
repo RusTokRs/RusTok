@@ -127,7 +127,9 @@ pub(crate) fn catalog_sql_deadline(
     budget_ms.map(|budget| {
         let reserve = (budget / 4).clamp(1, 25);
         started
-            .checked_add(std::time::Duration::from_millis(budget.saturating_sub(reserve)))
+            .checked_add(std::time::Duration::from_millis(
+                budget.saturating_sub(reserve),
+            ))
             .unwrap_or(started)
     })
 }

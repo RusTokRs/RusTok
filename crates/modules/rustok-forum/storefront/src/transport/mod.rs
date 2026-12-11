@@ -38,12 +38,18 @@ pub async fn fetch_storefront_quote_content(
 ) -> Result<Option<StorefrontForumQuoteContent>, TransportError> {
     if use_native_transport() {
         native_server_adapter::fetch_storefront_quote_content_server(
-            target_kind, target_id, revision_id, locale,
+            target_kind,
+            target_id,
+            revision_id,
+            locale,
         )
         .await
     } else {
         graphql_adapter::fetch_storefront_quote_content_graphql(
-            target_kind, target_id, revision_id, locale,
+            target_kind,
+            target_id,
+            revision_id,
+            locale,
         )
         .await
     }
@@ -58,12 +64,18 @@ pub async fn fetch_storefront_quote_content_owner(
 ) -> Result<Option<StorefrontForumQuoteContent>, TransportError> {
     if use_native_transport() {
         native_server_adapter::fetch_storefront_quote_content_owner_server(
-            target_kind, target_id, revision_id, locale,
+            target_kind,
+            target_id,
+            revision_id,
+            locale,
         )
         .await
     } else {
         graphql_adapter::fetch_storefront_quote_content_owner_graphql(
-            target_kind, target_id, revision_id, locale,
+            target_kind,
+            target_id,
+            revision_id,
+            locale,
         )
         .await
     }

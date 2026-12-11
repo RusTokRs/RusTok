@@ -260,18 +260,32 @@ async fn live_route_cannot_shadow_foreign_historical_identity() -> TestResult<()
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
     let category_id = create_category(&db, tenant_id, admin.clone()).await?;
     let historical = create_topic(
-        &db, &event_bus, tenant_id, category_id, admin.clone(), "historical-topic",
-    ).await?;
+        &db,
+        &event_bus,
+        tenant_id,
+        category_id,
+        admin.clone(),
+        "historical-topic",
+    )
+    .await?;
     let current = create_topic(
-        &db, &event_bus, tenant_id, category_id, admin.clone(), "current-topic",
-    ).await?;
+        &db,
+        &event_bus,
+        tenant_id,
+        category_id,
+        admin.clone(),
+        "current-topic",
+    )
+    .await?;
     TopicService::new(db.clone(), event_bus)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers())
         .delete(tenant_id, historical, admin)
         .await?;
 
     let service = ForumTopicRouteService::new(db.clone());
-    let route = service.canonical_descriptor(tenant_id, current, "en").await?;
+    let route = service
+        .canonical_descriptor(tenant_id, current, "en")
+        .await?;
     // The historical table constrains short-id shape, but does not bind it
     // to the UUID. Inject an inconsistent historical claim to exercise the
     // same foreign-owner conflict as a real prefix collision.
@@ -283,7 +297,9 @@ async fn live_route_cannot_shadow_foreign_historical_identity() -> TestResult<()
 
     for slug in ["previous-slug", "current-topic", "unrecognized-slug"] {
         assert!(matches!(
-            service.resolve(tenant_id, "en", &route.short_id, slug).await,
+            service
+                .resolve(tenant_id, "en", &route.short_id, slug)
+                .await,
             Err(ForumError::TopicRouteResolutionConflict)
         ));
     }
@@ -292,9 +308,14 @@ async fn live_route_cannot_shadow_foreign_historical_identity() -> TestResult<()
         Err(ForumError::TopicRouteResolutionConflict)
     ));
     // A genuine historical route remains independently resolvable.
-    let gone = service.resolve(
-        tenant_id, "en", &ForumTopicRouteService::short_identity(historical), "historical-topic",
-    ).await?;
+    let gone = service
+        .resolve(
+            tenant_id,
+            "en",
+            &ForumTopicRouteService::short_identity(historical),
+            "historical-topic",
+        )
+        .await?;
     assert_eq!(gone.disposition, ForumTopicRouteDisposition::Gone);
     assert_eq!(gone.requested_topic_id, Some(historical));
     Ok(())

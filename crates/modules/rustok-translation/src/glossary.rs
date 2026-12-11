@@ -794,7 +794,12 @@ pub(crate) fn canonical_term(value: &str, case_sensitive: bool) -> String {
     if case_sensitive {
         value.nfc().collect()
     } else {
-        value.nfc().collect::<String>().to_lowercase().nfc().collect()
+        value
+            .nfc()
+            .collect::<String>()
+            .to_lowercase()
+            .nfc()
+            .collect()
     }
 }
 

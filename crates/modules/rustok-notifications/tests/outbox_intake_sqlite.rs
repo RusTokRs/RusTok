@@ -503,8 +503,7 @@ async fn accepted_and_permanent_invalid_envelopes_leave_no_head_of_line_blocker(
         valid.push((outbox_event_id, source_event_id, sequence));
     }
 
-    let worker = intake_worker(db.clone(), 32)
-        .expect("bounded intake worker should compose");
+    let worker = intake_worker(db.clone(), 32).expect("bounded intake worker should compose");
     let first = worker
         .process_next_batch()
         .await
@@ -609,7 +608,7 @@ async fn accepted_and_permanent_invalid_envelopes_leave_no_head_of_line_blocker(
     );
 
     let oversized = intake_worker(db, MAX_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE + 1)
-    .expect_err("intake batches above the hard maximum must fail");
+        .expect_err("intake batches above the hard maximum must fail");
     assert_eq!(oversized.stable_code(), "NOTIFICATION_VALIDATION_ERROR");
 }
 
@@ -642,8 +641,7 @@ async fn retryable_prefix_does_not_starve_later_pages_and_is_revisited() {
         )
         .await;
     }
-    let worker =
-        intake_worker(db.clone(), 2).expect("worker");
+    let worker = intake_worker(db.clone(), 2).expect("worker");
     let page = worker
         .pending_outbox_page_after(None)
         .await
@@ -727,7 +725,12 @@ async fn events_source_filters_claims_and_checks_page_bounds() {
     assert!(end.next_cursor.is_none());
 
     for limit in [0, MAX_NOTIFICATION_OUTBOX_INTAKE_BATCH_SIZE + 1] {
-        assert!(source.pending_page(Vec::new(), Vec::new(), None, limit).await.is_err());
+        assert!(
+            source
+                .pending_page(Vec::new(), Vec::new(), None, limit)
+                .await
+                .is_err()
+        );
     }
 }
 

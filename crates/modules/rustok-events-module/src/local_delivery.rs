@@ -14,7 +14,6 @@ pub struct EventLocalDeliveryMetricsSnapshot {
     pub failure_total: u64,
 }
 
-
 pub fn event_local_delivery_metrics_snapshot() -> EventLocalDeliveryMetricsSnapshot {
     EventLocalDeliveryMetricsSnapshot {
         failure_total: EVENT_LOCAL_DELIVERY_FAILURE_TOTAL.load(Ordering::Relaxed),

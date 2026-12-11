@@ -572,8 +572,8 @@ fn public_error(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::DbErr;
     use crate::{NotificationError, inbox_storefront_port::notification_error_to_port_error};
+    use sea_orm::DbErr;
 
     fn extension_json(error: &async_graphql::Error, key: &str) -> Option<serde_json::Value> {
         error

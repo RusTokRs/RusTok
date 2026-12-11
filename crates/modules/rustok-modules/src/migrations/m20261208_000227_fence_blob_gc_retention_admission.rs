@@ -141,12 +141,14 @@ impl MigrationTrait for Migration {
                 }
             }
         }
-        let conflict = db.query_one_raw(Statement::from_string(
-            manager.get_database_backend(),
-            "SELECT 1 AS present FROM module_artifact_blob_gc_candidates candidate
+        let conflict = db
+            .query_one_raw(Statement::from_string(
+                manager.get_database_backend(),
+                "SELECT 1 AS present FROM module_artifact_blob_gc_candidates candidate
              JOIN module_retention_cas_digest_refs refs ON refs.digest = candidate.digest
              WHERE candidate.state = 'deleting' LIMIT 1",
-        )).await?;
+            ))
+            .await?;
         if conflict.is_some() {
             return Err(DbErr::Migration(
                 "conflicting CAS retention hold and delete claim; offline storage reconciliation required".into(),

@@ -4,8 +4,8 @@ use std::collections::BTreeSet;
 
 use rustok_api::{PortContext, PortError, PortErrorKind};
 use rustok_translation_targets::{
-    MAX_TRANSLATION_RESOURCE_PAGE_SIZE, OpaqueCursor, TranslationTargetCapability,
-    TranslationPatchRequest, TranslationTargetChange, TranslationTargetChangesRequest,
+    MAX_TRANSLATION_RESOURCE_PAGE_SIZE, OpaqueCursor, TranslationPatchRequest,
+    TranslationTargetCapability, TranslationTargetChange, TranslationTargetChangesRequest,
     TranslationTargetProvider,
 };
 
@@ -21,7 +21,11 @@ pub async fn assert_change_cursor_replay(
     context: PortContext,
 ) -> Result<(), PortError> {
     let descriptor = provider.descriptor();
-    let scope = format!("{}/{}", descriptor.owner_slug.as_str(), descriptor.resource_kind.as_str());
+    let scope = format!(
+        "{}/{}",
+        descriptor.owner_slug.as_str(),
+        descriptor.resource_kind.as_str()
+    );
 
     assert!(
         descriptor
@@ -139,7 +143,10 @@ pub async fn assert_trimmed_patch_text_bounds(
     if required {
         assert!(blank.issues.iter().any(|issue| {
             issue.code == "required_target_value_missing"
-                && issue.field.as_ref().is_some_and(|key| key.as_str() == field_key)
+                && issue
+                    .field
+                    .as_ref()
+                    .is_some_and(|key| key.as_str() == field_key)
         }));
     }
 
@@ -153,7 +160,10 @@ pub async fn assert_trimmed_patch_text_bounds(
     );
     assert!(too_long.issues.iter().any(|issue| {
         issue.code == "target_value_too_long"
-            && issue.field.as_ref().is_some_and(|key| key.as_str() == field_key)
+            && issue
+                .field
+                .as_ref()
+                .is_some_and(|key| key.as_str() == field_key)
     }));
     let error = provider
         .apply_patch(context, patch)

@@ -206,7 +206,8 @@ impl TranslationMemoryService {
         input: MemoryLookupInput,
     ) -> TranslationResult<Vec<MemorySuggestion>> {
         let tenant_id = authorize(&context, &[Action::Read], PortCallPolicy::read())?;
-        self.lookup_for_authorized_tenant(tenant_id, input, false).await
+        self.lookup_for_authorized_tenant(tenant_id, input, false)
+            .await
     }
 
     pub(crate) async fn lookup_for_machine(
@@ -214,7 +215,8 @@ impl TranslationMemoryService {
         tenant_id: Uuid,
         input: MemoryLookupInput,
     ) -> TranslationResult<Vec<MemorySuggestion>> {
-        self.lookup_for_authorized_tenant(tenant_id, input, true).await
+        self.lookup_for_authorized_tenant(tenant_id, input, true)
+            .await
     }
 
     async fn lookup_for_authorized_tenant(
@@ -266,8 +268,7 @@ impl TranslationMemoryService {
                     .await?,
             );
         }
-        if models.len() < usize::from(input.limit)
-            && input.minimum_similarity_basis_points < 10_000
+        if models.len() < usize::from(input.limit) && input.minimum_similarity_basis_points < 10_000
         {
             models.extend(
                 query

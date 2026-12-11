@@ -1,9 +1,9 @@
 use chrono::Utc;
 use object_store::{ObjectStoreExt, path::Path};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
-    EntityTrait, ExprTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Set,
-    TransactionTrait,
+    ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, DbBackend, EntityTrait, ExprTrait, PaginatorTrait, QueryFilter,
+    QueryOrder, QuerySelect, Set, TransactionTrait,
 };
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -644,8 +644,13 @@ impl MediaService {
                 .await?;
             let localized = match translation {
                 Some((translation, _)) => Some(
-                    self.upsert_translation_on(&transaction, input.tenant_id, asset_id, translation)
-                        .await?,
+                    self.upsert_translation_on(
+                        &transaction,
+                        input.tenant_id,
+                        asset_id,
+                        translation,
+                    )
+                    .await?,
                 ),
                 None => None,
             };

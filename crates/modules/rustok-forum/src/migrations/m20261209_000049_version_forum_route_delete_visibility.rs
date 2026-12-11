@@ -14,9 +14,11 @@ impl MigrationTrait for Migration {
         let sql = match manager.get_database_backend() {
             DatabaseBackend::Postgres => POSTGRES_UP,
             DatabaseBackend::Sqlite => SQLITE_UP,
-            backend => return Err(DbErr::Custom(format!(
-                "Forum route deletion generations do not support {backend:?}"
-            ))),
+            backend => {
+                return Err(DbErr::Custom(format!(
+                    "Forum route deletion generations do not support {backend:?}"
+                )));
+            }
         };
         manager.get_connection().execute_unprepared(sql).await?;
         Ok(())
@@ -27,9 +29,11 @@ impl MigrationTrait for Migration {
         let sql = match backend {
             DatabaseBackend::Postgres => POSTGRES_DOWN,
             DatabaseBackend::Sqlite => SQLITE_DOWN,
-            _ => return Err(DbErr::Custom(format!(
-                "Forum route deletion generations do not support {backend:?}"
-            ))),
+            _ => {
+                return Err(DbErr::Custom(format!(
+                    "Forum route deletion generations do not support {backend:?}"
+                )));
+            }
         };
         let db = manager.get_connection();
         // A downgrade cannot represent more than one historical generation.

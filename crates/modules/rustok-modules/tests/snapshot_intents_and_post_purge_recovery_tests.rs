@@ -131,17 +131,17 @@ async fn scalar(db: &DatabaseConnection, sql: &str) -> i64 {
         .expect("scalar value")
 }
 
-async fn scalar_with(
-    db: &DatabaseConnection,
-    sql: &str,
-    values: Vec<sea_orm::Value>,
-) -> i64 {
-    db.query_one_raw(Statement::from_sql_and_values(DbBackend::Sqlite, sql, values))
-        .await
-        .expect("parameterized scalar SQL")
-        .expect("parameterized scalar row")
-        .try_get("", "value")
-        .expect("parameterized scalar value")
+async fn scalar_with(db: &DatabaseConnection, sql: &str, values: Vec<sea_orm::Value>) -> i64 {
+    db.query_one_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        sql,
+        values,
+    ))
+    .await
+    .expect("parameterized scalar SQL")
+    .expect("parameterized scalar row")
+    .try_get("", "value")
+    .expect("parameterized scalar value")
 }
 
 #[tokio::test]
@@ -313,7 +313,10 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         .await
         .expect("copy and finalize actual snapshot");
     assert_eq!(
-        service.create(create.clone()).await.expect("exact snapshot replay"),
+        service
+            .create(create.clone())
+            .await
+            .expect("exact snapshot replay"),
         snapshot
     );
     assert_eq!(
@@ -359,7 +362,13 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         service.create(create.clone()).await,
         Err(ArtifactDataError::SnapshotIntegrity)
     ));
-    assert!(storage.objects.head(&Path::from(snapshot_key.as_str())).await.is_err());
+    assert!(
+        storage
+            .objects
+            .head(&Path::from(snapshot_key.as_str()))
+            .await
+            .is_err()
+    );
     storage
         .objects
         .put(&Path::from(snapshot_key.as_str()), bytes.clone().into())
@@ -386,7 +395,10 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
     // A committed snapshot replay reads its immutable snapshot target only;
     // it must not require or recreate its now-retired source object.
     assert_eq!(
-        service.create(create.clone()).await.expect("replay committed snapshot"),
+        service
+            .create(create.clone())
+            .await
+            .expect("replay committed snapshot"),
         snapshot
     );
     execute(
@@ -699,8 +711,20 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         .expect("resume retired snapshot collection");
     assert_eq!(resumed.collected, 1);
     assert_eq!(resumed.resumed, 1);
-    assert!(storage.objects.head(&Path::from(snapshot_key.as_str())).await.is_err());
-    assert!(storage.objects.head(&Path::from(reserved.as_str())).await.is_ok());
+    assert!(
+        storage
+            .objects
+            .head(&Path::from(snapshot_key.as_str()))
+            .await
+            .is_err()
+    );
+    assert!(
+        storage
+            .objects
+            .head(&Path::from(reserved.as_str()))
+            .await
+            .is_ok()
+    );
     assert_eq!(
         scalar_with(
             &db,
@@ -711,66 +735,102 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         .await,
         1
     );
-    assert!(db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "UPDATE module_artifact_data_physical_keys SET retired_at=NULL WHERE storage_key=?1",
-        vec![snapshot_key.clone().into()],
-    )).await.is_err());
-    assert!(db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "UPDATE module_artifact_data_physical_keys SET state='reserved' WHERE storage_key=?1",
-        vec![snapshot_key.clone().into()],
-    )).await.is_err());
-    assert!(db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "DELETE FROM module_artifact_data_physical_keys WHERE storage_key=?1",
-        vec![snapshot_key.clone().into()],
-    )).await.is_err());
-    assert!(db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "UPDATE module_artifact_data_snapshot_copy_intents
+    assert!(
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_physical_keys SET retired_at=NULL WHERE storage_key=?1",
+            vec![snapshot_key.clone().into()],
+        ))
+        .await
+        .is_err()
+    );
+    assert!(
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_physical_keys SET state='reserved' WHERE storage_key=?1",
+            vec![snapshot_key.clone().into()],
+        ))
+        .await
+        .is_err()
+    );
+    assert!(
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "DELETE FROM module_artifact_data_physical_keys WHERE storage_key=?1",
+            vec![snapshot_key.clone().into()],
+        ))
+        .await
+        .is_err()
+    );
+    assert!(
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_snapshot_copy_intents
          SET source_namespace_instance_id=?1 WHERE operation_kind='snapshot'",
-        vec![Uuid::new_v4().to_string().into()],
-    )).await.is_err());
-    assert!(db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "UPDATE module_artifact_data_snapshot_copy_intents
+            vec![Uuid::new_v4().to_string().into()],
+        ))
+        .await
+        .is_err()
+    );
+    assert!(
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_snapshot_copy_intents
          SET target_storage_key=?1 WHERE operation_kind='snapshot'",
-        vec![Uuid::new_v4().to_string().into()],
-    )).await.is_err());
-    assert!(db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "UPDATE module_artifact_data_snapshot_copy_intents
+            vec![Uuid::new_v4().to_string().into()],
+        ))
+        .await
+        .is_err()
+    );
+    assert!(
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_snapshot_copy_intents
          SET source_storage_key=?1 WHERE operation_kind='snapshot'",
-        vec![Uuid::new_v4().to_string().into()],
-    )).await.is_err());
-    assert!(db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "UPDATE module_artifact_data_snapshot_copy_intents
+            vec![Uuid::new_v4().to_string().into()],
+        ))
+        .await
+        .is_err()
+    );
+    assert!(
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_snapshot_copy_intents
          SET status='intent' WHERE operation_kind='snapshot' AND status='committed'",
-        vec![],
-    )).await.is_err());
-    assert!(db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "UPDATE module_artifact_data_snapshot_copy_intents
+            vec![],
+        ))
+        .await
+        .is_err()
+    );
+    assert!(
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_artifact_data_snapshot_copy_intents
          SET committed_at=NULL WHERE operation_kind='snapshot' AND status='committed'",
-        vec![],
-    )).await.is_err());
+            vec![],
+        ))
+        .await
+        .is_err()
+    );
     assert!(db.execute_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
         "DELETE FROM module_artifact_data_snapshot_copy_intents WHERE operation_kind='snapshot'",
         vec![],
     )).await.is_err());
-    assert!(db.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Sqlite,
-        "INSERT INTO module_artifact_data_physical_keys
+    assert!(
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO module_artifact_data_physical_keys
          (storage_key,tenant_id,data_owner_id,namespace_instance_id,state)
          VALUES (?1,?2,?3,?4,'reserved')",
-        vec![
-            snapshot_key.into(),
-            tenant_id.to_string().into(),
-            owner_id.to_string().into(),
-            source.namespace_instance_id.to_string().into(),
-        ],
-    )).await.is_err());
+            vec![
+                snapshot_key.into(),
+                tenant_id.to_string().into(),
+                owner_id.to_string().into(),
+                source.namespace_instance_id.to_string().into(),
+            ],
+        ))
+        .await
+        .is_err()
+    );
 }

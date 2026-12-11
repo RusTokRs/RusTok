@@ -35,7 +35,9 @@ mod tests {
     async fn generation(db: &DatabaseConnection) -> i64 {
         db.query_one_raw(Statement::from_string(
             db.get_database_backend(),
-            format!("SELECT generation FROM {FIELD_DEFINITION_CACHE_GENERATION_TABLE} WHERE id = 1"),
+            format!(
+                "SELECT generation FROM {FIELD_DEFINITION_CACHE_GENERATION_TABLE} WHERE id = 1"
+            ),
         ))
         .await
         .expect("generation query")

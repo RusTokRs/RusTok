@@ -1,7 +1,7 @@
 //! Permanent storage principal registrations and irreversible local retirement.
+use crate::backend::SupportedBackend;
 use sea_orm::ConnectionTrait;
 use sea_orm_migration::prelude::*;
-use crate::backend::SupportedBackend;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -106,32 +106,43 @@ BEGIN SELECT RAISE(ABORT,'storage principal history is permanent'); END;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         match SupportedBackend::new(manager.get_database_backend())? {
             SupportedBackend::Postgres => {
-                db.execute_unprepared("LOCK TABLE module_artifact_storage_cutover IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+                db.execute_unprepared(
+                    "LOCK TABLE module_artifact_storage_cutover IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
                 db.execute_unprepared(POSTGRES).await?;
             }
-            SupportedBackend::Sqlite => { db.execute_unprepared(SQLITE).await?; }
+            SupportedBackend::Sqlite => {
+                db.execute_unprepared(SQLITE).await?;
+            }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("storage principal history cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "storage principal history cannot be removed safely".into(),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        LegacyCredentialFencePlan, ModuleControlPlane, StoragePrincipalPurpose,
+        StoragePrincipalRegistration, StoragePrincipalRetirement,
+    };
     use sea_orm::Database;
     use uuid::Uuid;
-    use crate::{ModuleControlPlane, LegacyCredentialFencePlan, StoragePrincipalRegistration,
-        StoragePrincipalPurpose, StoragePrincipalRetirement};
 
     #[tokio::test]
     async fn registration_and_retirement_are_permanent_and_exact() {
@@ -144,29 +155,71 @@ mod tests {
                  assignment_id TEXT PRIMARY KEY,active_claim_id TEXT NULL)",
         ).await.unwrap();
         let manager = SchemaManager::new(&db);
-        super::super::m20261208_000237_artifact_storage_cutover_drain::Migration.up(&manager).await.unwrap();
-        super::super::m20261208_000238_legacy_cas_effect_journal::Migration.up(&manager).await.unwrap();
-        super::super::m20261208_000239_legacy_cas_worker_identity::Migration.up(&manager).await.unwrap();
-        super::super::m20261208_000240_legacy_cas_reconciliation::Migration.up(&manager).await.unwrap();
-        super::super::m20261208_000241_legacy_cas_worker_shutdown::Migration.up(&manager).await.unwrap();
-        super::super::m20261208_000242_legacy_cas_credential_fence::Migration.up(&manager).await.unwrap();
+        super::super::m20261208_000237_artifact_storage_cutover_drain::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261208_000238_legacy_cas_effect_journal::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261208_000239_legacy_cas_worker_identity::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261208_000240_legacy_cas_reconciliation::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261208_000241_legacy_cas_worker_shutdown::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261208_000242_legacy_cas_credential_fence::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         Migration.up(&manager).await.unwrap();
         let owner = ModuleControlPlane::new(db.clone()).artifact_storage_cutover();
         let plan = LegacyCredentialFencePlan {
-            drain_id: Uuid::new_v4(), plan_id: Uuid::new_v4(),
-            manifest_digest: format!("sha256:{}", "a".repeat(64)), planner_id: Uuid::new_v4(),
+            drain_id: Uuid::new_v4(),
+            plan_id: Uuid::new_v4(),
+            manifest_digest: format!("sha256:{}", "a".repeat(64)),
+            planner_id: Uuid::new_v4(),
         };
         let principal = StoragePrincipalRegistration {
-            principal_id: Uuid::new_v4(), drain_id: plan.drain_id, plan_id: plan.plan_id,
+            principal_id: Uuid::new_v4(),
+            drain_id: plan.drain_id,
+            plan_id: plan.plan_id,
             identity_digest: format!("sha256:{}", "b".repeat(64)),
-            purpose: StoragePrincipalPurpose::Generation, registrar_id: Uuid::new_v4(),
+            purpose: StoragePrincipalPurpose::Generation,
+            registrar_id: Uuid::new_v4(),
         };
-        assert!(owner.register_storage_principal(principal.clone()).await.is_err());
+        assert!(
+            owner
+                .register_storage_principal(principal.clone())
+                .await
+                .is_err()
+        );
         owner.begin_drain(plan.drain_id).await.unwrap();
-        assert!(owner.register_storage_principal(principal.clone()).await.is_err());
+        assert!(
+            owner
+                .register_storage_principal(principal.clone())
+                .await
+                .is_err()
+        );
         owner.declare_legacy_credential_fence(plan).await.unwrap();
-        let registered = owner.register_storage_principal(principal.clone()).await.unwrap();
-        assert_eq!(owner.register_storage_principal(principal.clone()).await.unwrap(), registered);
+        let registered = owner
+            .register_storage_principal(principal.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            owner
+                .register_storage_principal(principal.clone())
+                .await
+                .unwrap(),
+            registered
+        );
         let mut alias = principal.clone();
         alias.principal_id = Uuid::new_v4();
         assert!(owner.register_storage_principal(alias).await.is_err());
@@ -174,16 +227,38 @@ mod tests {
         changed.purpose = StoragePrincipalPurpose::Legacy;
         assert!(owner.register_storage_principal(changed).await.is_err());
         let retirement = StoragePrincipalRetirement {
-            principal_id: principal.principal_id, drain_id: principal.drain_id, plan_id: principal.plan_id,
-            operation_id: Uuid::new_v4(), actor_id: Uuid::new_v4(),
+            principal_id: principal.principal_id,
+            drain_id: principal.drain_id,
+            plan_id: principal.plan_id,
+            operation_id: Uuid::new_v4(),
+            actor_id: Uuid::new_v4(),
         };
-        let receipt = owner.retire_storage_principal(retirement.clone()).await.unwrap();
-        assert_eq!(owner.retire_storage_principal(retirement.clone()).await.unwrap(), receipt);
+        let receipt = owner
+            .retire_storage_principal(retirement.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            owner
+                .retire_storage_principal(retirement.clone())
+                .await
+                .unwrap(),
+            receipt
+        );
         let mut changed = retirement;
         changed.operation_id = Uuid::new_v4();
         assert!(owner.retire_storage_principal(changed).await.is_err());
-        assert_eq!(owner.register_storage_principal(principal.clone()).await.unwrap(), registered);
-        let current = owner.storage_principal(principal.principal_id).await.unwrap().unwrap();
+        assert_eq!(
+            owner
+                .register_storage_principal(principal.clone())
+                .await
+                .unwrap(),
+            registered
+        );
+        let current = owner
+            .storage_principal(principal.principal_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(current.registration, registered);
         assert_eq!(current.retirement, Some(receipt));
         for sql in [
@@ -194,7 +269,10 @@ mod tests {
             "UPDATE module_artifact_storage_principal_retirements SET recorded_at=recorded_at",
             "INSERT OR REPLACE INTO module_artifact_storage_principal_retirements SELECT * FROM module_artifact_storage_principal_retirements",
         ] {
-            assert!(db.execute_unprepared(sql).await.is_err(), "must reject {sql}");
+            assert!(
+                db.execute_unprepared(sql).await.is_err(),
+                "must reject {sql}"
+            );
         }
         assert!(!owner.status().await.unwrap().credential_fence_attested);
     }

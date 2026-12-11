@@ -137,7 +137,8 @@ impl ForumStorefrontReadStateService {
         }
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context.clone())?;
         let scope = ForumTopicVisibilityScope::storefront_for_viewer(
-            context.channel.as_deref(), viewer.is_authenticated(),
+            context.channel.as_deref(),
+            viewer.is_authenticated(),
         )?;
         let AdmittedTopicAudiencePage { page, admissions } = service
             .list_authenticated_storefront_admitted(
@@ -148,9 +149,12 @@ impl ForumStorefrontReadStateService {
                 fallback_locale,
             )
             .await?;
-        let enriched = self.enrich_topics_with_unread(tenant_id, security, page.items, page.next_cursor)
+        let enriched = self
+            .enrich_topics_with_unread(tenant_id, security, page.items, page.next_cursor)
             .await?;
-        service.recheck_admissions(tenant_id, &viewer, Some(&scope), &admissions).await?;
+        service
+            .recheck_admissions(tenant_id, &viewer, Some(&scope), &admissions)
+            .await?;
         Ok(enriched)
     }
 
@@ -168,7 +172,8 @@ impl ForumStorefrontReadStateService {
         let mut selected_admissions = Vec::with_capacity(requested + 1);
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context.clone())?;
         let scope = ForumTopicVisibilityScope::storefront_for_viewer(
-            context.channel.as_deref(), viewer.is_authenticated(),
+            context.channel.as_deref(),
+            viewer.is_authenticated(),
         )?;
         // Start with just enough visible candidates for a dense unread page;
         // widen subsequent batches for sparse unread streams. An audience page
@@ -196,7 +201,10 @@ impl ForumStorefrontReadStateService {
                 if !item.is_unread {
                     continue;
                 }
-                if items.iter().any(|selected: &ForumStorefrontUnreadTopic| selected.topic.id == item.topic.id) {
+                if items
+                    .iter()
+                    .any(|selected: &ForumStorefrontUnreadTopic| selected.topic.id == item.topic.id)
+                {
                     return Err(topic_list_changed());
                 }
                 selected_admissions.push(admission);
@@ -214,9 +222,9 @@ impl ForumStorefrontReadStateService {
                                     .to_string(),
                             )
                         })?;
-                    service.recheck_admissions(
-                        tenant_id, &viewer, Some(&scope), &selected_admissions,
-                    ).await?;
+                    service
+                        .recheck_admissions(tenant_id, &viewer, Some(&scope), &selected_admissions)
+                        .await?;
                     return Ok(ForumStorefrontUnreadTopicPage {
                         items,
                         next_cursor: Some(next_cursor),
@@ -230,9 +238,9 @@ impl ForumStorefrontReadStateService {
                     filter.per_page = MAX_FORUM_READ_LIMIT;
                 }
                 None => {
-                    service.recheck_admissions(
-                        tenant_id, &viewer, Some(&scope), &selected_admissions,
-                    ).await?;
+                    service
+                        .recheck_admissions(tenant_id, &viewer, Some(&scope), &selected_admissions)
+                        .await?;
                     return Ok(ForumStorefrontUnreadTopicPage {
                         items,
                         next_cursor: None,
@@ -259,7 +267,10 @@ impl ForumStorefrontReadStateService {
             )));
         }
         let viewer = ForumTopicAudienceViewer::for_owner_command(security.clone(), None)?;
-        let scope = ForumTopicVisibilityScope::storefront_for_viewer(channel_slug, viewer.is_authenticated())?;
+        let scope = ForumTopicVisibilityScope::storefront_for_viewer(
+            channel_slug,
+            viewer.is_authenticated(),
+        )?;
         let service = ForumTopicAudienceListService::new(self.db.clone(), self.event_bus.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
             .with_settings_providers(self.settings.clone());
@@ -272,9 +283,12 @@ impl ForumStorefrontReadStateService {
                 channel_slug,
             )
             .await?;
-        let enriched = self.enrich_topics_with_unread(tenant_id, security, page.items, page.next_cursor)
+        let enriched = self
+            .enrich_topics_with_unread(tenant_id, security, page.items, page.next_cursor)
             .await?;
-        service.recheck_admissions(tenant_id, &viewer, Some(&scope), &admissions).await?;
+        service
+            .recheck_admissions(tenant_id, &viewer, Some(&scope), &admissions)
+            .await?;
         Ok(enriched)
     }
 
@@ -331,21 +345,13 @@ impl ForumStorefrontReadStateService {
     ) -> ForumResult<ForumTopicReadState> {
         let service = match self.audience_facts.clone() {
             Some(facts) => {
-                ForumVisibilityScopedReadStateService::with_audience_facts(
-                    self.db.clone(),
-                    facts,
-                )
+                ForumVisibilityScopedReadStateService::with_audience_facts(self.db.clone(), facts)
             }
             None => ForumVisibilityScopedReadStateService::new(self.db.clone()),
         }
         .with_taxonomy_port(self.taxonomy_port.clone());
         service
-            .mark_topic_read_current_with_audience_context(
-                tenant_id,
-                topic_id,
-                security,
-                context,
-            )
+            .mark_topic_read_current_with_audience_context(tenant_id, topic_id, security, context)
             .await
     }
 
@@ -362,12 +368,7 @@ impl ForumStorefrontReadStateService {
         channel_slug: Option<&str>,
     ) -> ForumResult<ForumTopicReadState> {
         ForumTopicReadStateService::new(self.db.clone())
-            .mark_topic_read_current_storefront_visible(
-                tenant_id,
-                topic_id,
-                security,
-                channel_slug,
-            )
+            .mark_topic_read_current_storefront_visible(tenant_id, topic_id, security, channel_slug)
             .await
     }
 }

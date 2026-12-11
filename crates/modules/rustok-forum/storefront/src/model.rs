@@ -34,7 +34,6 @@ pub enum ForumTopicFeedOrder {
     Top,
 }
 
-
 /// Exact historical quote target kind accepted by the Forum owner.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]

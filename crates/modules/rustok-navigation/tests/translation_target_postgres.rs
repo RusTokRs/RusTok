@@ -123,18 +123,24 @@ async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
     let slow_connection = database.connection().await?;
     let fast_connection = database.connection().await?;
     let observer = database.connection().await?;
-    let provider = NavigationMenuTranslationTargetProvider::new(Arc::new(MenuService::new(observer.clone())));
+    let provider =
+        NavigationMenuTranslationTargetProvider::new(Arc::new(MenuService::new(observer.clone())));
     let slow = slow_connection.begin().await?;
-    slow.execute_raw(insert(Uuid::from_u128(1), late_resource)).await?;
+    slow.execute_raw(insert(Uuid::from_u128(1), late_resource))
+        .await?;
     let fast = fast_connection.begin().await?;
     let old_checkpoint = Uuid::from_u128(u128::MAX - 1);
-    fast.execute_raw(insert(old_checkpoint, early_resource)).await?;
+    fast.execute_raw(insert(old_checkpoint, early_resource))
+        .await?;
     tokio::time::timeout(Duration::from_secs(5), fast.commit()).await??;
 
     let first = provider
         .read_changes(
             read_context(tenant_id, "commit-order-first"),
-            TranslationTargetChangesRequest { after: None, limit: 1 },
+            TranslationTargetChangesRequest {
+                after: None,
+                limit: 1,
+            },
         )
         .await?;
     assert_eq!(first.changes.len(), 1);
@@ -147,7 +153,10 @@ async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
     let second = provider
         .read_changes(
             read_context(tenant_id, "commit-order-second"),
-            TranslationTargetChangesRequest { after: first.next_cursor, limit: 1 },
+            TranslationTargetChangesRequest {
+                after: first.next_cursor,
+                limit: 1,
+            },
         )
         .await?;
     assert_eq!(second.changes.len(), 1);

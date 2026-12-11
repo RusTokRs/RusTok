@@ -103,26 +103,37 @@ BEGIN SELECT RAISE(ABORT,'legacy CAS effect worker identity is immutable'); END;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         match SupportedBackend::new(manager.get_database_backend())? {
             SupportedBackend::Postgres => {
-                db.execute_unprepared("LOCK TABLE module_artifact_storage_cutover IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
-                db.execute_unprepared("LOCK TABLE module_artifact_legacy_cas_effects IN ACCESS EXCLUSIVE MODE NOWAIT").await?;
+                db.execute_unprepared(
+                    "LOCK TABLE module_artifact_storage_cutover IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
+                db.execute_unprepared(
+                    "LOCK TABLE module_artifact_legacy_cas_effects IN ACCESS EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
                 db.execute_unprepared(POSTGRES).await?;
             }
-            SupportedBackend::Sqlite => { db.execute_unprepared(SQLITE).await?; }
+            SupportedBackend::Sqlite => {
+                db.execute_unprepared(SQLITE).await?;
+            }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("legacy CAS worker attribution cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "legacy CAS worker attribution cannot be removed safely".into(),
+        ))
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -131,7 +142,10 @@ mod tests {
     use uuid::Uuid;
 
     use super::Migration;
-    use crate::{ModuleControlPlane, storage_cutover::{LegacyCasEffectKind, LegacyCasEffectOutcome}};
+    use crate::{
+        ModuleControlPlane,
+        storage_cutover::{LegacyCasEffectKind, LegacyCasEffectOutcome},
+    };
 
     #[tokio::test]
     async fn sqlite_worker_registration_preserves_historical_effects_and_fences_old_permits() {
@@ -145,38 +159,76 @@ mod tests {
         ).await.unwrap();
         let manager = SchemaManager::new(&db);
         crate::migrations::m20261208_000237_artifact_storage_cutover_drain::Migration
-            .up(&manager).await.unwrap();
+            .up(&manager)
+            .await
+            .unwrap();
         crate::migrations::m20261208_000238_legacy_cas_effect_journal::Migration
-            .up(&manager).await.unwrap();
+            .up(&manager)
+            .await
+            .unwrap();
 
         let historical = Uuid::new_v4();
         let digest = format!("sha256:{}", "a".repeat(64));
-        let key = format!("module-artifact/objects/platform/sha256/aa/aa/{}", &digest[7..]);
+        let key = format!(
+            "module-artifact/objects/platform/sha256/aa/aa/{}",
+            &digest[7..]
+        );
         db.execute_unprepared(&format!(
             "INSERT INTO module_artifact_legacy_cas_effects
              (effect_id,kind,digest,storage_key,admission_revision,started_at)
              VALUES ('{historical}','put','{digest}','{key}',0,'2026-12-08T00:00:00.000+00:00')",
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         Migration.up(&manager).await.unwrap();
         crate::migrations::m20261208_000240_legacy_cas_reconciliation::Migration
-            .up(&manager).await.unwrap();
+            .up(&manager)
+            .await
+            .unwrap();
         crate::migrations::m20261208_000241_legacy_cas_worker_shutdown::Migration
-            .up(&manager).await.unwrap();
+            .up(&manager)
+            .await
+            .unwrap();
         crate::migrations::m20261208_000242_legacy_cas_credential_fence::Migration
-            .up(&manager).await.unwrap();
+            .up(&manager)
+            .await
+            .unwrap();
 
-        let row = db.query_one_raw(Statement::from_string(db.get_database_backend(),
-            "SELECT worker_instance_id,returned_at FROM module_artifact_legacy_cas_effects"))
-            .await.unwrap().unwrap();
-        assert_eq!(row.try_get::<Option<String>>("", "worker_instance_id").unwrap(), None);
-        assert_eq!(row.try_get::<Option<String>>("", "returned_at").unwrap(), None);
+        let row = db
+            .query_one_raw(Statement::from_string(
+                db.get_database_backend(),
+                "SELECT worker_instance_id,returned_at FROM module_artifact_legacy_cas_effects",
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            row.try_get::<Option<String>>("", "worker_instance_id")
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            row.try_get::<Option<String>>("", "returned_at").unwrap(),
+            None
+        );
 
         let owner = ModuleControlPlane::new(db.clone());
         let writer = owner.artifact_storage_cutover();
-        let effect = writer.admit_legacy_effect(LegacyCasEffectKind::Put, &digest, &key).await.unwrap();
-        let foreign = writer.admit_legacy_effect(LegacyCasEffectKind::Delete, &digest, &key).await.unwrap();
+        let effect = writer
+            .admit_legacy_effect(LegacyCasEffectKind::Put, &digest, &key)
+            .await
+            .unwrap();
+        let foreign = writer
+            .admit_legacy_effect(LegacyCasEffectKind::Delete, &digest, &key)
+            .await
+            .unwrap();
         let other = ModuleControlPlane::new(db.clone()).artifact_storage_cutover();
-        assert!(other.record_legacy_effect_returned(foreign, LegacyCasEffectOutcome::Success).await.is_err());
+        assert!(
+            other
+                .record_legacy_effect_returned(foreign, LegacyCasEffectOutcome::Success)
+                .await
+                .is_err()
+        );
         assert_eq!(writer.status().await.unwrap().unresolved_legacy_effects, 3);
 
         assert!(db.execute_unprepared(
@@ -187,10 +239,24 @@ mod tests {
 
         let drain_id = Uuid::new_v4();
         writer.begin_drain(drain_id).await.unwrap();
-        assert!(writer.admit_legacy_effect(LegacyCasEffectKind::Delete, &digest, &key).await.is_err());
-        assert!(other.admit_legacy_effect(LegacyCasEffectKind::Put, &digest, &key).await.is_err());
-        owner.clone().artifact_storage_cutover()
-            .record_legacy_effect_returned(effect, LegacyCasEffectOutcome::Success).await.unwrap();
+        assert!(
+            writer
+                .admit_legacy_effect(LegacyCasEffectKind::Delete, &digest, &key)
+                .await
+                .is_err()
+        );
+        assert!(
+            other
+                .admit_legacy_effect(LegacyCasEffectKind::Put, &digest, &key)
+                .await
+                .is_err()
+        );
+        owner
+            .clone()
+            .artifact_storage_cutover()
+            .record_legacy_effect_returned(effect, LegacyCasEffectOutcome::Success)
+            .await
+            .unwrap();
         assert_eq!(writer.status().await.unwrap().unresolved_legacy_effects, 2);
         assert!(writer.confirm_database_drained(drain_id).await.is_err());
     }

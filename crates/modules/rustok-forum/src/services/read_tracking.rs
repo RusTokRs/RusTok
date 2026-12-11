@@ -25,7 +25,7 @@ use super::topic_read_state_lock::{
     lock_active_topic_read_state_write_in_tx, lock_active_topic_read_state_writes_in_tx,
     lock_topic_read_state_scopes_in_tx, lock_topic_rows_for_read_state_in_tx,
 };
-use super::topic_visibility::{apply_storefront_visibility, ForumTopicVisibilityScope};
+use super::topic_visibility::{ForumTopicVisibilityScope, apply_storefront_visibility};
 
 const BULK_READ_CURSOR_VERSION: &str = "br1";
 const DEFAULT_BULK_READ_LIMIT: u64 = 50;
@@ -144,8 +144,7 @@ impl ForumTopicReadStateService {
         let topic = lock_active_topic_read_state_write_in_tx(&txn, tenant_id, topic_id).await?;
         lock_topic_read_state_scopes_in_tx(&txn, tenant_id, &[topic_id]).await?;
 
-        let state =
-            mark_topic_read_in_tx(&txn, tenant_id, topic.id, user_id, Some(&input)).await?;
+        let state = mark_topic_read_in_tx(&txn, tenant_id, topic.id, user_id, Some(&input)).await?;
         txn.commit().await?;
 
         Ok(explicit_state(state))
@@ -885,10 +884,8 @@ impl ForumVisibilityScopedReadStateService {
         security: SecurityContext,
         context: rustok_api::PortContext,
     ) -> ForumResult<ForumTopicReadState> {
-        let route_scope = ForumTopicVisibilityScope::storefront_for_viewer(
-            context.channel.as_deref(),
-            true,
-        )?;
+        let route_scope =
+            ForumTopicVisibilityScope::storefront_for_viewer(context.channel.as_deref(), true)?;
         self.mark_topic_read_with_audience_context_inner(
             tenant_id,
             topic_id,
@@ -918,11 +915,9 @@ impl ForumVisibilityScopedReadStateService {
         if let Some(input) = input.as_ref() {
             validate_nonnegative(input)?;
         }
-        let viewer =
-            super::topic_audience_visibility::ForumTopicAudienceViewer::authenticated(
-                security,
-                context,
-            )?;
+        let viewer = super::topic_audience_visibility::ForumTopicAudienceViewer::authenticated(
+            security, context,
+        )?;
 
         let txn = self.db.begin().await?;
         // Category and topic audience policy writers acquire this same tree
@@ -945,8 +940,7 @@ impl ForumVisibilityScopedReadStateService {
                 lock_topic_rows_for_read_state_in_tx(&txn, tenant_id, &ids).await?;
             (canonical_topic_id, ids)
         } else {
-            let topic =
-                lock_active_topic_read_state_write_in_tx(&txn, tenant_id, topic_id).await?;
+            let topic = lock_active_topic_read_state_write_in_tx(&txn, tenant_id, topic_id).await?;
             (topic.id, vec![topic.id])
         };
 
@@ -1064,8 +1058,7 @@ impl ForumVisibilityScopedReadStateService {
             )?;
         let category_viewer =
             super::category_audience_visibility::ForumCategoryAudienceViewer::authenticated(
-                security,
-                context,
+                security, context,
             )?;
 
         // Candidate selection, policy evaluation and writes share one serialized

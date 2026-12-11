@@ -699,8 +699,14 @@ async fn vote_summary_preserves_missing_settings_capability_error() {
     let service = VoteService::new(db).with_settings_providers(providers);
     let tenant = Uuid::new_v4();
     let target = Uuid::new_v4();
-    let topic_error = service.topic_vote_summary(tenant, target, None).await.unwrap_err();
-    let reply_error = service.reply_vote_summary(tenant, target, None).await.unwrap_err();
+    let topic_error = service
+        .topic_vote_summary(tenant, target, None)
+        .await
+        .unwrap_err();
+    let reply_error = service
+        .reply_vote_summary(tenant, target, None)
+        .await
+        .unwrap_err();
     for error in [topic_error, reply_error] {
         assert_eq!(error.stable_code(), "FORUM_STATIC_SETTINGS_UNAVAILABLE");
     }
@@ -1353,18 +1359,36 @@ async fn repeated_identical_votes_preserve_owner_rows() {
     let old_timestamp = (chrono::Utc::now() - chrono::Duration::days(1)).fixed_offset();
     for value in [1, -1] {
         vote_service
-            .set_topic_vote(tenant_id, topic_id, voter.clone(), write_context(tenant_id, &voter), value)
+            .set_topic_vote(
+                tenant_id,
+                topic_id,
+                voter.clone(),
+                write_context(tenant_id, &voter),
+                value,
+            )
             .await
             .expect("setting a topic vote should succeed");
         vote_service
-            .set_reply_vote(tenant_id, reply_id, voter.clone(), write_context(tenant_id, &voter), value)
+            .set_reply_vote(
+                tenant_id,
+                reply_id,
+                voter.clone(),
+                write_context(tenant_id, &voter),
+                value,
+            )
             .await
             .expect("setting a reply vote should succeed");
 
         let topic = forum_topic_vote::Entity::find_by_id(topic_key)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let reply = forum_reply_vote::Entity::find_by_id(reply_key)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(topic.value, value);
         assert_eq!(reply.value, value);
 
@@ -1376,32 +1400,98 @@ async fn repeated_identical_votes_preserve_owner_rows() {
         let reply_before = reply_active.update(&db).await.unwrap();
 
         vote_service
-            .set_topic_vote(tenant_id, topic_id, voter.clone(), write_context(tenant_id, &voter), value)
-            .await.unwrap();
+            .set_topic_vote(
+                tenant_id,
+                topic_id,
+                voter.clone(),
+                write_context(tenant_id, &voter),
+                value,
+            )
+            .await
+            .unwrap();
         vote_service
-            .set_reply_vote(tenant_id, reply_id, voter.clone(), write_context(tenant_id, &voter), value)
-            .await.unwrap();
+            .set_reply_vote(
+                tenant_id,
+                reply_id,
+                voter.clone(),
+                write_context(tenant_id, &voter),
+                value,
+            )
+            .await
+            .unwrap();
         assert_eq!(
-            forum_topic_vote::Entity::find_by_id(topic_key).one(&db).await.unwrap(),
+            forum_topic_vote::Entity::find_by_id(topic_key)
+                .one(&db)
+                .await
+                .unwrap(),
             Some(topic_before)
         );
         assert_eq!(
-            forum_reply_vote::Entity::find_by_id(reply_key).one(&db).await.unwrap(),
+            forum_reply_vote::Entity::find_by_id(reply_key)
+                .one(&db)
+                .await
+                .unwrap(),
             Some(reply_before)
         );
     }
-    vote_service.clear_topic_vote(tenant_id, topic_id, voter.clone()).await.unwrap();
-    vote_service.clear_reply_vote(tenant_id, reply_id, voter.clone()).await.unwrap();
-    assert!(forum_topic_vote::Entity::find_by_id(topic_key).one(&db).await.unwrap().is_none());
-    assert!(forum_reply_vote::Entity::find_by_id(reply_key).one(&db).await.unwrap().is_none());
     vote_service
-        .set_topic_vote(tenant_id, topic_id, voter.clone(), write_context(tenant_id, &voter), 1)
-        .await.unwrap();
+        .clear_topic_vote(tenant_id, topic_id, voter.clone())
+        .await
+        .unwrap();
     vote_service
-        .set_reply_vote(tenant_id, reply_id, voter.clone(), write_context(tenant_id, &voter), 1)
-        .await.unwrap();
-    assert_eq!(vote_service.topic_vote_summary(tenant_id, topic_id, Some(user_id)).await.unwrap().score, 1);
-    assert_eq!(vote_service.reply_vote_summary(tenant_id, reply_id, Some(user_id)).await.unwrap().score, 1);
+        .clear_reply_vote(tenant_id, reply_id, voter.clone())
+        .await
+        .unwrap();
+    assert!(
+        forum_topic_vote::Entity::find_by_id(topic_key)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        forum_reply_vote::Entity::find_by_id(reply_key)
+            .one(&db)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    vote_service
+        .set_topic_vote(
+            tenant_id,
+            topic_id,
+            voter.clone(),
+            write_context(tenant_id, &voter),
+            1,
+        )
+        .await
+        .unwrap();
+    vote_service
+        .set_reply_vote(
+            tenant_id,
+            reply_id,
+            voter.clone(),
+            write_context(tenant_id, &voter),
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        vote_service
+            .topic_vote_summary(tenant_id, topic_id, Some(user_id))
+            .await
+            .unwrap()
+            .score,
+        1
+    );
+    assert_eq!(
+        vote_service
+            .reply_vote_summary(tenant_id, reply_id, Some(user_id))
+            .await
+            .unwrap()
+            .score,
+        1
+    );
 }
 
 #[tokio::test]
@@ -1419,13 +1509,21 @@ async fn vote_summaries_keep_mixed_scores_and_viewer_identity_separate() {
     for (voter, value) in [(&upvoter, 1), (&downvoter, -1)] {
         votes
             .set_topic_vote(
-                tenant_id, topic_id, voter.clone(), write_context(tenant_id, voter), value,
+                tenant_id,
+                topic_id,
+                voter.clone(),
+                write_context(tenant_id, voter),
+                value,
             )
             .await
             .unwrap();
         votes
             .set_reply_vote(
-                tenant_id, reply_id, voter.clone(), write_context(tenant_id, voter), value,
+                tenant_id,
+                reply_id,
+                voter.clone(),
+                write_context(tenant_id, voter),
+                value,
             )
             .await
             .unwrap();
@@ -1436,14 +1534,26 @@ async fn vote_summaries_keep_mixed_scores_and_viewer_identity_separate() {
         (Some(Uuid::new_v4()), None),
         (None, None),
     ] {
-        let topic = votes.topic_vote_summary(tenant_id, topic_id, viewer).await.unwrap();
-        let reply = votes.reply_vote_summary(tenant_id, reply_id, viewer).await.unwrap();
+        let topic = votes
+            .topic_vote_summary(tenant_id, topic_id, viewer)
+            .await
+            .unwrap();
+        let reply = votes
+            .reply_vote_summary(tenant_id, reply_id, viewer)
+            .await
+            .unwrap();
         assert_eq!((topic.score, topic.current_user_vote), (0, expected));
         assert_eq!((reply.score, reply.current_user_vote), (0, expected));
     }
     let foreign_tenant = Uuid::new_v4();
-    let topic = votes.topic_vote_summary(foreign_tenant, topic_id, upvoter.user_id).await.unwrap();
-    let reply = votes.reply_vote_summary(foreign_tenant, reply_id, downvoter.user_id).await.unwrap();
+    let topic = votes
+        .topic_vote_summary(foreign_tenant, topic_id, upvoter.user_id)
+        .await
+        .unwrap();
+    let reply = votes
+        .reply_vote_summary(foreign_tenant, reply_id, downvoter.user_id)
+        .await
+        .unwrap();
     assert_eq!((topic.score, topic.current_user_vote), (0, None));
     assert_eq!((reply.score, reply.current_user_vote), (0, None));
 }

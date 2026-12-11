@@ -64,8 +64,12 @@ pub async fn cancel_machine_operation(
             .ok_or(TranslationError::WorkflowRevisionConflict)?;
         validate_machine_cancellation_replay(&existing, &context, &request_hash)?;
         return refresh_machine_cancellation_provider_evidence(
-            database, machine_port, &context, existing,
-        ).await;
+            database,
+            machine_port,
+            &context,
+            existing,
+        )
+        .await;
     }
     if operation.status != "registered" {
         return Err(TranslationError::MachineOperationTerminal(operation.status));
@@ -114,15 +118,23 @@ pub async fn cancel_machine_operation(
             .ok_or(TranslationError::WorkflowRevisionConflict)?;
         validate_machine_cancellation_replay(&existing, &context, &request_hash)?;
         return refresh_machine_cancellation_provider_evidence(
-            database, machine_port, &context, existing,
-        ).await;
+            database,
+            machine_port,
+            &context,
+            existing,
+        )
+        .await;
     };
     validate_machine_cancellation_replay(&persisted, &context, &request_hash)?;
     if persisted.id != cancellation_id {
         transaction.rollback().await?;
         return refresh_machine_cancellation_provider_evidence(
-            database, machine_port, &context, persisted,
-        ).await;
+            database,
+            machine_port,
+            &context,
+            persisted,
+        )
+        .await;
     }
     let update = machine_operation::Entity::update_many()
         .col_expr(machine_operation::Column::Status, Expr::value("cancelled"))
@@ -439,7 +451,9 @@ pub(crate) async fn refresh_machine_cancellation_provider_evidence(
         // Never regress terminal evidence when concurrent remote calls return
         // in a different order. Ignore older nonterminal observations as well.
         .filter(machine_cancellation::Column::ProviderStatus.is_not_in([
-            "completed", "failed", "cancelled",
+            "completed",
+            "failed",
+            "cancelled",
         ]))
         .filter(machine_cancellation::Column::ProviderObservedAt.lte(evidence.observed_at))
         .exec(database)

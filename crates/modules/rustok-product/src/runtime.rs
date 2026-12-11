@@ -553,7 +553,9 @@ impl ProductCatalogCommandRuntime {
             ProductCatalogCommandProfile::External => self.attached_values_write_port.clone(),
             ProductCatalogCommandProfile::EmbeddedNative => {
                 let catalog = self.embedded_catalog.as_ref()?.clone();
-                Some(Arc::new(catalog.with_attached_values_write_admission(admission?)))
+                Some(Arc::new(
+                    catalog.with_attached_values_write_admission(admission?),
+                ))
             }
         }
     }

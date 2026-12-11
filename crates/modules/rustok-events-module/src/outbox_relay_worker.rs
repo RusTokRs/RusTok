@@ -6,10 +6,10 @@ use std::time::Duration;
 use futures_util::FutureExt;
 use rustok_api::{PortActor, PortContext};
 use rustok_core::events::EventTransport;
-use sea_orm::DatabaseConnection;
 use rustok_outbox::{OutboxRelay, OutboxRelayPort, OutboxRelayRunOnceRequest};
 pub use rustok_outbox::{RelayConfig, RelayMetricsSnapshot};
 use rustok_runtime::{may_admit_next_worker_operation, wait_for_worker_retry_or_stop};
+use sea_orm::DatabaseConnection;
 use tokio::task::JoinHandle;
 
 static OUTBOX_RELAY_SUPERVISOR_RESTART_TOTAL: AtomicU64 = AtomicU64::new(0);
@@ -57,10 +57,7 @@ pub async fn verify_local_outbox_resume(
 }
 
 /// Preserve the established local delivery identity across restarts.
-pub fn local_outbox_relay(
-    db: &DatabaseConnection,
-    target: Arc<dyn EventTransport>,
-) -> OutboxRelay {
+pub fn local_outbox_relay(db: &DatabaseConnection, target: Arc<dyn EventTransport>) -> OutboxRelay {
     OutboxRelay::new(db.clone(), target).with_delivery_route("server-local")
 }
 
@@ -161,10 +158,10 @@ mod outbox_relay_shutdown_tests {
     use super::*;
     use rustok_core::events::{EventEnvelope, EventTransport, ReliabilityLevel};
     use rustok_outbox::RelayConfig;
-    use std::{any::Any, sync::Arc};
     use sea_orm::{Database, EntityTrait, Set};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
     use std::sync::Mutex;
+    use std::{any::Any, sync::Arc};
     use tokio::sync::oneshot;
     use uuid::Uuid;
 

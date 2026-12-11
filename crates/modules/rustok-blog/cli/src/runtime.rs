@@ -1,7 +1,7 @@
 use rustok_cli_core::{CliCoreError, CliCoreResult};
+use rustok_comments::CommentsThreadPort;
 use rustok_core::events::TransactionalEventBus;
 use rustok_events_module::runtime_publisher;
-use rustok_comments::CommentsThreadPort;
 use rustok_runtime::{RuntimeComposition, db_clone};
 use sea_orm::DatabaseConnection;
 use std::sync::Arc;

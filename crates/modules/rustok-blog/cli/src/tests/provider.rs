@@ -28,7 +28,11 @@ async fn provider_dispatches_commands_and_preserves_typed_failures() {
     let runtime = RuntimeComposition::without_database(serde_json::Value::Null);
     let provider = command_provider(&runtime);
 
-    for name in ["publish-scheduled", "cleanup-tokens", "reconcile-comment-counts"] {
+    for name in [
+        "publish-scheduled",
+        "cleanup-tokens",
+        "reconcile-comment-counts",
+    ] {
         let request = CommandRequest {
             namespace: "blog".to_string(),
             name: name.to_string(),

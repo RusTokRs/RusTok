@@ -271,9 +271,10 @@ pub(super) async fn begin_flex_write_tenant(
     // A waiter must see a committed disable after acquiring the lifecycle
     // cursor. SQLite reserves the writer through the tenant owner helper.
     let txn = match db.get_database_backend() {
-        DbBackend::Postgres => db
-            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
-            .await,
+        DbBackend::Postgres => {
+            db.begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                .await
+        }
         DbBackend::Sqlite => db.begin().await,
         _ => return Err(FlexError::Database("Unsupported Flex write backend".into())),
     }
@@ -295,8 +296,12 @@ pub(super) async fn begin_flex_write_tenant(
             .map_err(|error| FlexError::Database(error.to_string()))?
     };
     if !active {
-        txn.rollback().await.map_err(|error| FlexError::Database(error.to_string()))?;
-        return Err(FlexError::Database("Flex write tenant is unavailable".into()));
+        txn.rollback()
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        return Err(FlexError::Database(
+            "Flex write tenant is unavailable".into(),
+        ));
     }
     Ok(txn)
 }
@@ -321,7 +326,9 @@ pub(super) async fn admit_flex_write_in_transaction(
     if !policy.decision("flex").enabled
         || donor_module.is_some_and(|slug| !policy.decision(slug).enabled)
     {
-        return Err(FlexError::Database("Flex write denied by current module policy".into()));
+        return Err(FlexError::Database(
+            "Flex write denied by current module policy".into(),
+        ));
     }
     Ok(())
 }
@@ -344,7 +351,9 @@ pub(super) async fn begin_governed_flex_write(
         Ok(()) => Ok(txn),
         Err(error) => {
             txn.rollback().await.map_err(|rollback| {
-                FlexError::Database(format!("{error}; Flex admission rollback failed: {rollback}"))
+                FlexError::Database(format!(
+                    "{error}; Flex admission rollback failed: {rollback}"
+                ))
             })?;
             Err(error)
         }

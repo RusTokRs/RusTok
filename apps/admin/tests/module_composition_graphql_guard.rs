@@ -1605,9 +1605,9 @@ fn native_membership_previews_render_automatic_additions_separately() {
         admin.join("src/features/modules/components/composition_dependency_dialog.rs"),
     )
     .unwrap();
-    let next = fs::read_to_string(workspace.join(
-        "apps/next-admin/src/features/modules/components/modules-list.tsx",
-    ))
+    let next = fs::read_to_string(
+        workspace.join("apps/next-admin/src/features/modules/components/modules-list.tsx"),
+    )
     .unwrap();
     assert!(server.contains("added_connectors: preview.impact.added_connectors"));
     assert!(transport.contains("retainedDependencies addedConnectors removedConnectors"));
@@ -1620,10 +1620,9 @@ fn native_membership_previews_render_automatic_additions_separately() {
 #[test]
 fn tenant_settings_projection_uses_serving_membership_for_both_admin_transports() {
     let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let policy = fs::read_to_string(
-        workspace.join("apps/server/src/services/effective_module_policy.rs"),
-    )
-    .unwrap();
+    let policy =
+        fs::read_to_string(workspace.join("apps/server/src/services/effective_module_policy.rs"))
+            .unwrap();
     let settings = fs::read_to_string(
         workspace.join("apps/server/src/services/static_module_settings_admin.rs"),
     )
@@ -1635,10 +1634,18 @@ fn tenant_settings_projection_uses_serving_membership_for_both_admin_transports(
     .unwrap();
     assert!(gql.contains("EffectiveModulePolicyService::static_tenant_module_views("));
     assert!(native.contains(".static_tenant_module_views(tenant_id, limit)"));
-    assert!(policy.contains("let installed_module_slugs = manifest.modules.into_keys().collect();"));
-    assert!(policy.contains(".static_tenant_module_views(tenant_id, limit, &installed_module_slugs)"));
     assert!(
-        settings.find("!manifest.modules.contains_key(module_slug)").unwrap()
-            < settings.find(".static_tenant_module_view(tenant.id, module_slug)").unwrap()
+        policy.contains("let installed_module_slugs = manifest.modules.into_keys().collect();")
+    );
+    assert!(
+        policy.contains(".static_tenant_module_views(tenant_id, limit, &installed_module_slugs)")
+    );
+    assert!(
+        settings
+            .find("!manifest.modules.contains_key(module_slug)")
+            .unwrap()
+            < settings
+                .find(".static_tenant_module_view(tenant.id, module_slug)")
+                .unwrap()
     );
 }

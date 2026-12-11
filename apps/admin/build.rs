@@ -202,7 +202,8 @@ fn generate_admin_module_codegen() -> Result<(), Box<dyn Error>> {
     println!("cargo::rerun-if-changed={}", manifest_path.display());
 
     let modules: ModulesManifest = toml::from_str(&fs::read_to_string(&manifest_path)?)?;
-    let host_cargo: toml::Value = toml::from_str(&fs::read_to_string(root.join("apps/admin/Cargo.toml"))?)?;
+    let host_cargo: toml::Value =
+        toml::from_str(&fs::read_to_string(root.join("apps/admin/Cargo.toml"))?)?;
     let mut entries = Vec::new();
     let mut core_modules = Vec::new();
 

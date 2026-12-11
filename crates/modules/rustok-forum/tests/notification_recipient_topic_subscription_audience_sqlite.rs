@@ -20,8 +20,8 @@ use rustok_forum::{
 use rustok_notifications::NotificationsModule;
 use rustok_notifications::{
     AuthorizeNotificationCandidateRequest, DescribeNotificationRequest, NotificationAudienceCursor,
-    NotificationSourceEventRef,
-    ResolveNotificationAudienceRequest, materialize_notification_source_registry,
+    NotificationSourceEventRef, ResolveNotificationAudienceRequest,
+    materialize_notification_source_registry,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -74,12 +74,14 @@ impl ForumNotificationRecipientContextPort for RecordingRecipientContextPort {
         if clear {
             SubscriptionService::new(self.db.clone())
                 .clear_category_subscription(
-                    request.tenant_id, self.category_id,
+                    request.tenant_id,
+                    self.category_id,
                     SecurityContext::new(UserRole::Customer, Some(request.recipient_id)),
                     PortContext::new(
                         request.tenant_id.to_string(),
                         PortActor::user(request.recipient_id.to_string()),
-                        "en", "test-concurrent-clear",
+                        "en",
+                        "test-concurrent-clear",
                     ),
                 )
                 .await
@@ -346,20 +348,35 @@ async fn topic_subscription_audience_filters_exact_recipients_before_cursor_prog
         source_revision: event_ref.source_revision(),
         descriptor: descriptor.clone(),
     };
-    assert!(provider.authorize_candidate(candidate.clone()).await.expect("current subscription"));
+    assert!(
+        provider
+            .authorize_candidate(candidate.clone())
+            .await
+            .expect("current subscription")
+    );
 
     *clear_on_resolve.lock().expect("clear schedule") = Some(allowed_third);
-    let changed_page = provider.resolve_audience(ResolveNotificationAudienceRequest {
-        event: event_ref,
-        descriptor,
-        cursor: first_page.next_cursor().cloned(),
-        limit: 2,
-    }).await.expect("page must recheck the committed clear");
+    let changed_page = provider
+        .resolve_audience(ResolveNotificationAudienceRequest {
+            event: event_ref,
+            descriptor,
+            cursor: first_page.next_cursor().cloned(),
+            limit: 2,
+        })
+        .await
+        .expect("page must recheck the committed clear");
     assert!(changed_page.recipients().is_empty());
-    assert!(!provider.authorize_candidate(candidate).await.expect("cleared subscription"));
+    assert!(
+        !provider
+            .authorize_candidate(candidate)
+            .await
+            .expect("cleared subscription")
+    );
     assert!(!changed_page.is_complete());
     assert_eq!(
-        changed_page.next_cursor().map(NotificationAudienceCursor::as_str),
+        changed_page
+            .next_cursor()
+            .map(NotificationAudienceCursor::as_str),
         Some(denied_cursor.as_str()),
     );
 }

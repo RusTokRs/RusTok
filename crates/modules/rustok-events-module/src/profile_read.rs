@@ -80,12 +80,29 @@ mod tests {
         db.execute_unprepared(
             "CREATE TABLE event_delivery_settings (id INTEGER PRIMARY KEY, profile TEXT NOT NULL, updated_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)"
         ).await.unwrap();
-        assert_eq!(desired_profile(&db, EventDeliveryProfile::Outbox).await.unwrap(), EventDeliveryProfile::Outbox);
+        assert_eq!(
+            desired_profile(&db, EventDeliveryProfile::Outbox)
+                .await
+                .unwrap(),
+            EventDeliveryProfile::Outbox
+        );
         db.execute_unprepared(
             "INSERT INTO event_delivery_settings (id, profile, created_at, updated_at) VALUES (1, 'iggy', '2026-01-01T00:00:00+00:00', '2026-01-01T00:00:00+00:00')"
         ).await.unwrap();
-        assert_eq!(desired_profile(&db, EventDeliveryProfile::Outbox).await.unwrap(), EventDeliveryProfile::Iggy);
-        db.execute_unprepared("UPDATE event_delivery_settings SET profile = 'unsupported' WHERE id = 1").await.unwrap();
-        assert!(matches!(desired_profile(&db, EventDeliveryProfile::Outbox).await, Err(EventDeliverySettingsError::InvalidProfile(_))));
+        assert_eq!(
+            desired_profile(&db, EventDeliveryProfile::Outbox)
+                .await
+                .unwrap(),
+            EventDeliveryProfile::Iggy
+        );
+        db.execute_unprepared(
+            "UPDATE event_delivery_settings SET profile = 'unsupported' WHERE id = 1",
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            desired_profile(&db, EventDeliveryProfile::Outbox).await,
+            Err(EventDeliverySettingsError::InvalidProfile(_))
+        ));
     }
 }

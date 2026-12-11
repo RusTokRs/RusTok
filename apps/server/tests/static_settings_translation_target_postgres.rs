@@ -4,9 +4,9 @@ use std::{
     time::Duration,
 };
 
+use rustok_api::TenantLocale;
 #[cfg(feature = "mod-translation")]
 use rustok_api::{PortActor, PortContext};
-use rustok_api::TenantLocale;
 use rustok_migrations::Migrator;
 use rustok_modules::translation::{
     StaticSettingsTranslationIdentity, StaticSettingsTranslationPrepareResult,

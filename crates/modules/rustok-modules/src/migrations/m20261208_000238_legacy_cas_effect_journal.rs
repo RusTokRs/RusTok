@@ -1,7 +1,7 @@
 //! Register each owner-composed legacy published-key external effect before dispatch.
+use crate::backend::SupportedBackend;
 use sea_orm::ConnectionTrait;
 use sea_orm_migration::prelude::*;
-use crate::backend::SupportedBackend;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -100,45 +100,60 @@ BEGIN SELECT RAISE(ABORT,'legacy CAS has unresolved external effects'); END;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         match SupportedBackend::new(manager.get_database_backend())? {
             SupportedBackend::Postgres => {
-                db.execute_unprepared("LOCK TABLE module_artifact_storage_cutover IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+                db.execute_unprepared(
+                    "LOCK TABLE module_artifact_storage_cutover IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
                 db.execute_unprepared(POSTGRES).await?;
             }
-            SupportedBackend::Sqlite => { db.execute_unprepared(SQLITE).await?; }
+            SupportedBackend::Sqlite => {
+                db.execute_unprepared(SQLITE).await?;
+            }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("legacy CAS effect evidence cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "legacy CAS effect evidence cannot be removed safely".into(),
+        ))
     }
 }
 
-
 #[cfg(test)]
 mod tests {
+    use super::Migration;
     use sea_orm::{ConnectionTrait, Database, DbBackend, TransactionTrait};
     use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
     use uuid::Uuid;
-    use super::Migration;
 
     #[tokio::test]
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
-    async fn postgres_legacy_effect_admission_fences_drain_and_unknown_effect_blocks_confirmation() {
+    async fn postgres_legacy_effect_admission_fences_drain_and_unknown_effect_blocks_confirmation()
+    {
         use std::time::Duration;
 
         let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("legacy_cas_effect_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        setup.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        setup
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         setup.execute_unprepared(
             "CREATE TABLE module_artifact_blob_publication_reservations(stage_id UUID PRIMARY KEY);
              CREATE TABLE module_artifact_blob_gc_candidates(digest TEXT PRIMARY KEY,state TEXT NOT NULL);
@@ -148,16 +163,23 @@ mod tests {
         ).await.unwrap();
         let manager = SchemaManager::new(&setup);
         crate::migrations::m20261208_000237_artifact_storage_cutover_drain::Migration
-            .up(&manager).await.unwrap();
+            .up(&manager)
+            .await
+            .unwrap();
         Migration.up(&manager).await.unwrap();
         crate::migrations::m20261208_000239_legacy_cas_worker_identity::Migration
-            .up(&manager).await.unwrap();
+            .up(&manager)
+            .await
+            .unwrap();
         setup.commit().await.unwrap();
 
         let effect_id = Uuid::new_v4();
         let worker_id = Uuid::new_v4();
         let digest = format!("sha256:{}", "a".repeat(64));
-        let key = format!("module-artifact/objects/platform/sha256/aa/aa/{}", &digest[7..]);
+        let key = format!(
+            "module-artifact/objects/platform/sha256/aa/aa/{}",
+            &digest[7..]
+        );
         // Reject unbound, unknown and mismatched-epoch inserts even while legacy is open.
         for sql in [
             format!("INSERT INTO module_artifact_legacy_cas_workers (worker_instance_id,admission_revision,registered_at)
@@ -175,7 +197,10 @@ mod tests {
             tx.rollback().await.unwrap();
         }
         let admission = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        admission.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        admission
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         admission.execute_unprepared(&format!(
             "INSERT INTO module_artifact_legacy_cas_workers (worker_instance_id,admission_revision,registered_at)
              VALUES ('{worker_id}',0,clock_timestamp());
@@ -189,17 +214,27 @@ mod tests {
         let drain_id = Uuid::new_v4();
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let mut drain = tokio::spawn(async move {
-            let tx = crate::backend::begin_fenced_transaction(&worker_db).await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {worker_schema}")).await.unwrap();
+            let tx = crate::backend::begin_fenced_transaction(&worker_db)
+                .await
+                .unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {worker_schema}"))
+                .await
+                .unwrap();
             ready_tx.send(()).unwrap();
             tx.execute_unprepared(&format!(
                 "UPDATE module_artifact_storage_cutover SET phase='draining',revision=1,
                  drain_id='{drain_id}',drain_started_at=clock_timestamp() WHERE state_id='current'",
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
             tx.commit().await.unwrap();
         });
         ready_rx.await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(150), &mut drain).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut drain)
+                .await
+                .is_err()
+        );
         admission.commit().await.unwrap();
         drain.await.unwrap();
 
@@ -226,13 +261,18 @@ mod tests {
         // A terminal response to the original dispatch may still settle
         // during drain. It is not a new effect or lease replacement.
         let settled = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        settled.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        settled
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         settled.execute_unprepared(&format!(
             "UPDATE module_artifact_legacy_cas_effects
              SET returned_at=clock_timestamp(),outcome='success' WHERE effect_id='{effect_id}';
              UPDATE module_artifact_storage_cutover SET phase='database_drained',revision=2,database_drained_at=clock_timestamp()",
         )).await.unwrap();
         settled.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

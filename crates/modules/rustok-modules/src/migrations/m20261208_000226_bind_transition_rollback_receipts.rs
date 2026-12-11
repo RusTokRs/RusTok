@@ -17,8 +17,12 @@ impl MigrationTrait for Migration {
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let sql = match SupportedBackend::new(manager.get_database_backend())? {
-            SupportedBackend::Postgres => "ALTER TABLE module_artifact_rollback_operations ADD COLUMN requested_activation_operation_id UUID REFERENCES module_artifact_activation_operations(operation_id)",
-            SupportedBackend::Sqlite => "ALTER TABLE module_artifact_rollback_operations ADD COLUMN requested_activation_operation_id TEXT REFERENCES module_artifact_activation_operations(operation_id)",
+            SupportedBackend::Postgres => {
+                "ALTER TABLE module_artifact_rollback_operations ADD COLUMN requested_activation_operation_id UUID REFERENCES module_artifact_activation_operations(operation_id)"
+            }
+            SupportedBackend::Sqlite => {
+                "ALTER TABLE module_artifact_rollback_operations ADD COLUMN requested_activation_operation_id TEXT REFERENCES module_artifact_activation_operations(operation_id)"
+            }
         };
         manager.get_connection().execute_unprepared(sql).await?;
         Ok(())

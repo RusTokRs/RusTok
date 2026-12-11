@@ -60,7 +60,13 @@ pub const fn module_preset_catalog() -> ModulePresetCatalog {
                 id: ModulePresetId::Website,
                 label: "Website and CMS",
                 roots: &[
-                    "pages", "page_builder", "media", "navigation", "seo", "forms", "taxonomy",
+                    "pages",
+                    "page_builder",
+                    "media",
+                    "navigation",
+                    "seo",
+                    "forms",
+                    "taxonomy",
                 ],
                 default_selected: true,
             },
@@ -73,15 +79,25 @@ pub const fn module_preset_catalog() -> ModulePresetCatalog {
             ModulePreset {
                 id: ModulePresetId::Commerce,
                 label: "Online store",
-                roots: &["commerce", "brand", "product_relations", "product_bundles", "media"],
+                roots: &[
+                    "commerce",
+                    "brand",
+                    "product_relations",
+                    "product_bundles",
+                    "media",
+                ],
                 default_selected: false,
             },
             ModulePreset {
                 id: ModulePresetId::Marketplace,
                 label: "Marketplace",
                 roots: &[
-                    "commerce", "brand", "product_relations", "product_bundles",
-                    "media", "marketplace",
+                    "commerce",
+                    "brand",
+                    "product_relations",
+                    "product_bundles",
+                    "media",
+                    "marketplace",
                 ],
                 default_selected: false,
             },
@@ -89,8 +105,14 @@ pub const fn module_preset_catalog() -> ModulePresetCatalog {
                 id: ModulePresetId::Community,
                 label: "Forum and community",
                 roots: &[
-                    "forum", "profiles", "groups", "reactions", "notifications", "comments",
-                    "moderation", "media",
+                    "forum",
+                    "profiles",
+                    "groups",
+                    "reactions",
+                    "notifications",
+                    "comments",
+                    "moderation",
+                    "media",
                 ],
                 default_selected: false,
             },
@@ -154,11 +176,17 @@ pub enum ModulePresetCatalogError {
     #[error("preset '{0:?}' has no roots")]
     EmptyPreset(ModulePresetId),
     #[error("preset '{preset:?}' repeats root '{slug}'")]
-    DuplicateRoot { preset: ModulePresetId, slug: String },
+    DuplicateRoot {
+        preset: ModulePresetId,
+        slug: String,
+    },
     #[error("optional choice '{0}' is declared more than once")]
     DuplicateOption(String),
     #[error("preset '{preset:?}' must not select independent option '{slug}'")]
-    IndependentOptionInPreset { preset: ModulePresetId, slug: String },
+    IndependentOptionInPreset {
+        preset: ModulePresetId,
+        slug: String,
+    },
     #[error("preset catalog references unknown module '{0}'")]
     UnknownModule(String),
     #[error("preset catalog must not select mandatory module '{0}'")]
@@ -217,8 +245,14 @@ pub enum ModulePresetSelectionError {
     UnselectedVersionPin(String),
     #[error("invalid exact version pin '{version}' for module '{slug}'")]
     InvalidVersionPin { slug: String, version: String },
-    #[error("module '{slug}' is pinned to '{requested}', but the available version is '{available}'")]
-    VersionPinMismatch { slug: String, requested: String, available: String },
+    #[error(
+        "module '{slug}' is pinned to '{requested}', but the available version is '{available}'"
+    )]
+    VersionPinMismatch {
+        slug: String,
+        requested: String,
+        available: String,
+    },
 }
 
 impl ModulePresetCatalog {
@@ -226,11 +260,15 @@ impl ModulePresetCatalog {
     /// root resolution does not silently select it again.
     pub fn initial_selection(&self) -> ModulePresetSelection {
         ModulePresetSelection {
-            presets: self.presets.iter()
+            presets: self
+                .presets
+                .iter()
                 .filter(|preset| preset.default_selected)
                 .map(|preset| preset.id)
                 .collect(),
-            include: self.options.iter()
+            include: self
+                .options
+                .iter()
                 .filter(|option| option.default_selected)
                 .map(|option| option.slug.to_owned())
                 .collect(),
@@ -251,7 +289,11 @@ impl ModulePresetCatalog {
         self.validate_against(facts.iter().copied())?;
         let known: BTreeMap<_, _> = facts.into_iter().collect();
 
-        for slug in selection.include.union(&selection.exclude).chain(selection.version_pins.keys()) {
+        for slug in selection
+            .include
+            .union(&selection.exclude)
+            .chain(selection.version_pins.keys())
+        {
             if !known.contains_key(slug.as_str()) {
                 return Err(ModulePresetSelectionError::UnknownModule(slug.clone()));
             }
@@ -261,28 +303,41 @@ impl ModulePresetCatalog {
                 return Err(ModulePresetSelectionError::RequiredExcluded(slug.clone()));
             }
             if selection.include.contains(slug) {
-                return Err(ModulePresetSelectionError::ContradictorySelection(slug.clone()));
+                return Err(ModulePresetSelectionError::ContradictorySelection(
+                    slug.clone(),
+                ));
             }
         }
 
         let mut roots = BTreeMap::<String, BTreeSet<ModulePresetReason>>::new();
         for (slug, required) in known {
             if required {
-                roots.entry(slug.to_owned()).or_default().insert(ModulePresetReason::Required);
+                roots
+                    .entry(slug.to_owned())
+                    .or_default()
+                    .insert(ModulePresetReason::Required);
             }
         }
         for id in &selection.presets {
-            let preset = self.presets.iter().find(|preset| preset.id == *id)
+            let preset = self
+                .presets
+                .iter()
+                .find(|preset| preset.id == *id)
                 .ok_or(ModulePresetSelectionError::UnknownPreset(*id))?;
             for &slug in preset.roots {
                 if !selection.exclude.contains(slug) {
-                    roots.entry(slug.to_owned()).or_default()
+                    roots
+                        .entry(slug.to_owned())
+                        .or_default()
                         .insert(ModulePresetReason::Preset(*id));
                 }
             }
         }
         for slug in &selection.include {
-            roots.entry(slug.clone()).or_default().insert(ModulePresetReason::Explicit);
+            roots
+                .entry(slug.clone())
+                .or_default()
+                .insert(ModulePresetReason::Explicit);
         }
         Ok(roots)
     }
@@ -297,12 +352,19 @@ impl ModulePresetCatalog {
     ) -> Result<(), ModulePresetSelectionError> {
         for slug in resolved {
             if selection.exclude.contains(slug) {
-                return Err(ModulePresetSelectionError::ExcludedDependency(slug.to_owned()));
+                return Err(ModulePresetSelectionError::ExcludedDependency(
+                    slug.to_owned(),
+                ));
             }
-            if self.options.iter().any(|option| option.slug == slug && option.advanced)
+            if self
+                .options
+                .iter()
+                .any(|option| option.slug == slug && option.advanced)
                 && !selection.include.contains(slug)
             {
-                return Err(ModulePresetSelectionError::AdvancedOptInRequired(slug.to_owned()));
+                return Err(ModulePresetSelectionError::AdvancedOptInRequired(
+                    slug.to_owned(),
+                ));
             }
         }
         Ok(())
@@ -336,9 +398,9 @@ impl ModulePresetCatalog {
                     version: raw.clone(),
                 }
             })?;
-            let available = versions.get(slug).ok_or_else(|| {
-                ModulePresetSelectionError::UnselectedVersionPin(slug.clone())
-            })?;
+            let available = versions
+                .get(slug)
+                .ok_or_else(|| ModulePresetSelectionError::UnselectedVersionPin(slug.clone()))?;
             if &requested != available {
                 return Err(ModulePresetSelectionError::VersionPinMismatch {
                     slug: slug.clone(),
@@ -420,11 +482,18 @@ mod tests {
 
     fn manifest_modules(content: &str) -> toml::Table {
         let mut manifest: toml::Table = toml::from_str(content).unwrap();
-        manifest.remove("modules").unwrap().as_table().unwrap().clone()
+        manifest
+            .remove("modules")
+            .unwrap()
+            .as_table()
+            .unwrap()
+            .clone()
     }
 
     fn required(spec: &Value) -> bool {
-        spec.get("required").and_then(Value::as_bool).unwrap_or(false)
+        spec.get("required")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
     }
 
     #[test]
@@ -432,7 +501,11 @@ mod tests {
         let modules = manifest_modules(include_str!("../../../../modules.toml"));
         let catalog = module_preset_catalog();
         catalog
-            .validate_against(modules.iter().map(|(slug, spec)| (slug.as_str(), required(spec))))
+            .validate_against(
+                modules
+                    .iter()
+                    .map(|(slug, spec)| (slug.as_str(), required(spec))),
+            )
             .unwrap();
 
         let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
@@ -445,8 +518,8 @@ mod tests {
         for slug in roots {
             let path = modules[slug].get("path").unwrap().as_str().unwrap();
             let package_path = workspace.join(path).join("rustok-module.toml");
-            let package: Value = toml::from_str(&std::fs::read_to_string(package_path).unwrap())
-                .unwrap();
+            let package: Value =
+                toml::from_str(&std::fs::read_to_string(package_path).unwrap()).unwrap();
             assert_eq!(package["module"]["slug"].as_str(), Some(slug));
         }
     }
@@ -457,10 +530,16 @@ mod tests {
         for preset in catalog.presets {
             assert!(preset.roots.contains(&"media"), "{:?}", preset.id);
         }
-        let store = catalog.presets.iter()
-            .find(|preset| preset.id == ModulePresetId::Commerce).unwrap();
-        let marketplace = catalog.presets.iter()
-            .find(|preset| preset.id == ModulePresetId::Marketplace).unwrap();
+        let store = catalog
+            .presets
+            .iter()
+            .find(|preset| preset.id == ModulePresetId::Commerce)
+            .unwrap();
+        let marketplace = catalog
+            .presets
+            .iter()
+            .find(|preset| preset.id == ModulePresetId::Marketplace)
+            .unwrap();
         for &root in store.roots {
             assert!(marketplace.roots.contains(&root), "{root}");
         }
@@ -472,17 +551,29 @@ mod tests {
         let canonical = manifest_modules(include_str!("../../../../modules.toml"));
         for (profile, content) in [
             ("example", include_str!("../../../../modules.toml.example")),
-            ("runtime-local", include_str!("../../../../modules.runtime-local.toml")),
-            ("browser-smoke", include_str!("../../../../modules.browser-smoke.toml")),
+            (
+                "runtime-local",
+                include_str!("../../../../modules.runtime-local.toml"),
+            ),
+            (
+                "browser-smoke",
+                include_str!("../../../../modules.browser-smoke.toml"),
+            ),
         ] {
             for (slug, spec) in manifest_modules(content) {
-                let owner = canonical.get(&slug)
+                let owner = canonical
+                    .get(&slug)
                     .unwrap_or_else(|| panic!("{profile}: unknown shipped module {slug}"));
                 assert_eq!(
-                    spec.get("depends_on"), owner.get("depends_on"),
+                    spec.get("depends_on"),
+                    owner.get("depends_on"),
                     "{profile}: {slug} dependency drift"
                 );
-                assert_eq!(required(&spec), required(owner), "{profile}: {slug} required drift");
+                assert_eq!(
+                    required(&spec),
+                    required(owner),
+                    "{profile}: {slug} required drift"
+                );
             }
         }
     }
@@ -492,8 +583,18 @@ mod tests {
         // Regression fixture for the accepted twelve-module kernel. Production
         // membership remains sourced from the authoritative manifest/catalog.
         let expected = BTreeSet::from([
-            "modules", "auth", "rbac", "tenant", "cache", "channel", "email",
-            "index", "search", "outbox", "events", "translation",
+            "modules",
+            "auth",
+            "rbac",
+            "tenant",
+            "cache",
+            "channel",
+            "email",
+            "index",
+            "search",
+            "outbox",
+            "events",
+            "translation",
         ]);
         for content in [
             include_str!("../../../../modules.toml"),
@@ -516,21 +617,39 @@ mod tests {
         let catalog = module_preset_catalog();
         assert_eq!(catalog.presets.len(), 10);
         assert_eq!(
-            catalog.presets.iter().filter(|preset| preset.default_selected)
-                .map(|preset| preset.id).collect::<Vec<_>>(),
+            catalog
+                .presets
+                .iter()
+                .filter(|preset| preset.default_selected)
+                .map(|preset| preset.id)
+                .collect::<Vec<_>>(),
             vec![ModulePresetId::Website]
         );
         assert_eq!(
-            catalog.options.iter().map(|option| (option.slug, option.default_selected, option.advanced))
+            catalog
+                .options
+                .iter()
+                .map(|option| (option.slug, option.default_selected, option.advanced))
                 .collect::<Vec<_>>(),
-            vec![("ai", true, false), ("iggy_connector", false, true), ("alloy", false, true)]
+            vec![
+                ("ai", true, false),
+                ("iggy_connector", false, true),
+                ("alloy", false, true)
+            ]
         );
         assert_eq!(serde_json::to_value(ModulePresetId::Crm).unwrap(), "crm");
-        assert_eq!(serde_json::from_str::<ModulePresetId>(r#""crm""#).unwrap(), ModulePresetId::Crm);
+        assert_eq!(
+            serde_json::from_str::<ModulePresetId>(r#""crm""#).unwrap(),
+            ModulePresetId::Crm
+        );
         assert!(serde_json::from_str::<ModulePresetId>(r#""unknown""#).is_err());
         assert_eq!(
-            catalog.presets.iter().find(|preset| preset.id == ModulePresetId::Automation)
-                .unwrap().roots,
+            catalog
+                .presets
+                .iter()
+                .find(|preset| preset.id == ModulePresetId::Automation)
+                .unwrap()
+                .roots,
             &["workflow", "flex", "media"]
         );
     }
@@ -538,12 +657,18 @@ mod tests {
     #[test]
     fn explicit_selection_preserves_all_root_reasons_and_core() {
         let modules = manifest_modules(include_str!("../../../../modules.toml"));
-        let facts = || modules.iter().map(|(slug, spec)| (slug.as_str(), required(spec)));
+        let facts = || {
+            modules
+                .iter()
+                .map(|(slug, spec)| (slug.as_str(), required(spec)))
+        };
         let catalog = module_preset_catalog();
         let mut selection = catalog.initial_selection();
         assert_eq!(selection.presets, BTreeSet::from([ModulePresetId::Website]));
         assert_eq!(selection.include, BTreeSet::from(["ai".to_owned()]));
-        selection.presets.extend([ModulePresetId::Blog, ModulePresetId::Community]);
+        selection
+            .presets
+            .extend([ModulePresetId::Blog, ModulePresetId::Community]);
         selection.include.insert("media".to_owned());
         selection.exclude.insert("seo".to_owned());
 
@@ -557,7 +682,10 @@ mod tests {
                 ModulePresetReason::Explicit,
             ])
         );
-        assert_eq!(roots["auth"], BTreeSet::from([ModulePresetReason::Required]));
+        assert_eq!(
+            roots["auth"],
+            BTreeSet::from([ModulePresetReason::Required])
+        );
         assert!(!roots.contains_key("seo"));
         assert!(!roots.contains_key("alloy"));
         assert!(!roots.contains_key("iggy_connector"));
@@ -572,7 +700,11 @@ mod tests {
     #[test]
     fn selection_policy_rejects_exclusions_and_implicit_advanced_infrastructure() {
         let modules = manifest_modules(include_str!("../../../../modules.toml"));
-        let facts = || modules.iter().map(|(slug, spec)| (slug.as_str(), required(spec)));
+        let facts = || {
+            modules
+                .iter()
+                .map(|(slug, spec)| (slug.as_str(), required(spec)))
+        };
         let catalog = module_preset_catalog();
         let mut selection = catalog.initial_selection();
         selection.exclude.insert("auth".to_owned());
@@ -590,7 +722,9 @@ mod tests {
         selection.exclude.insert("ai".to_owned());
         assert_eq!(
             catalog.select_roots(&selection, facts()),
-            Err(ModulePresetSelectionError::ContradictorySelection("ai".into()))
+            Err(ModulePresetSelectionError::ContradictorySelection(
+                "ai".into()
+            ))
         );
         selection.include.clear();
         assert_eq!(
@@ -600,10 +734,15 @@ mod tests {
         for slug in ["alloy", "iggy_connector"] {
             assert_eq!(
                 catalog.validate_resolved_selection(&selection, [slug]),
-                Err(ModulePresetSelectionError::AdvancedOptInRequired(slug.into()))
+                Err(ModulePresetSelectionError::AdvancedOptInRequired(
+                    slug.into()
+                ))
             );
             selection.include.insert(slug.to_owned());
-            assert_eq!(catalog.validate_resolved_selection(&selection, [slug]), Ok(()));
+            assert_eq!(
+                catalog.validate_resolved_selection(&selection, [slug]),
+                Ok(())
+            );
         }
     }
 
@@ -613,10 +752,15 @@ mod tests {
         let mut selection = catalog.initial_selection();
         selection.include.clear();
         let retained = BTreeSet::from(["alloy".to_owned(), "media".to_owned()]);
-        assert_eq!(catalog.validate_additive_selection(&selection, &retained, ["blog"]), Ok(()));
+        assert_eq!(
+            catalog.validate_additive_selection(&selection, &retained, ["blog"]),
+            Ok(())
+        );
         assert_eq!(
             catalog.validate_additive_selection(&selection, &retained, ["iggy_connector"]),
-            Err(ModulePresetSelectionError::AdvancedOptInRequired("iggy_connector".into()))
+            Err(ModulePresetSelectionError::AdvancedOptInRequired(
+                "iggy_connector".into()
+            ))
         );
         selection.exclude.insert("media".to_owned());
         assert_eq!(
@@ -630,25 +774,37 @@ mod tests {
         let catalog = module_preset_catalog();
         let mut selection = catalog.initial_selection();
         let versions = BTreeMap::from([("ai".to_owned(), semver::Version::new(0, 1, 0))]);
-        selection.version_pins.insert("ai".to_owned(), "0.1.0".to_owned());
+        selection
+            .version_pins
+            .insert("ai".to_owned(), "0.1.0".to_owned());
         assert_eq!(catalog.validate_version_pins(&selection, &versions), Ok(()));
-        selection.version_pins.insert("ai".to_owned(), "^0.1".to_owned());
+        selection
+            .version_pins
+            .insert("ai".to_owned(), "^0.1".to_owned());
         assert!(matches!(
             catalog.validate_version_pins(&selection, &versions),
             Err(ModulePresetSelectionError::InvalidVersionPin { .. })
         ));
-        selection.version_pins.insert("ai".to_owned(), "0.2.0".to_owned());
+        selection
+            .version_pins
+            .insert("ai".to_owned(), "0.2.0".to_owned());
         assert_eq!(
             catalog.validate_version_pins(&selection, &versions),
             Err(ModulePresetSelectionError::VersionPinMismatch {
-                slug: "ai".into(), requested: "0.2.0".into(), available: "0.1.0".into(),
+                slug: "ai".into(),
+                requested: "0.2.0".into(),
+                available: "0.1.0".into(),
             })
         );
         selection.version_pins.clear();
-        selection.version_pins.insert("alloy".to_owned(), "0.1.0".to_owned());
+        selection
+            .version_pins
+            .insert("alloy".to_owned(), "0.1.0".to_owned());
         assert_eq!(
             catalog.validate_version_pins(&selection, &versions),
-            Err(ModulePresetSelectionError::UnselectedVersionPin("alloy".into()))
+            Err(ModulePresetSelectionError::UnselectedVersionPin(
+                "alloy".into()
+            ))
         );
     }
 
@@ -721,7 +877,9 @@ mod tests {
         };
         assert_eq!(
             DUPLICATE_ID.validate_against(known),
-            Err(ModulePresetCatalogError::DuplicatePreset(ModulePresetId::Blog))
+            Err(ModulePresetCatalogError::DuplicatePreset(
+                ModulePresetId::Blog
+            ))
         );
     }
 
@@ -730,7 +888,10 @@ mod tests {
         const CATALOG: ModulePresetCatalog = ModulePresetCatalog {
             presets: &[
                 fixture(&["blog"]),
-                ModulePreset { id: ModulePresetId::Community, ..fixture(&["blog"]) },
+                ModulePreset {
+                    id: ModulePresetId::Community,
+                    ..fixture(&["blog"])
+                },
             ],
             options: &[],
         };
@@ -744,15 +905,23 @@ mod tests {
     #[test]
     fn duplicate_or_missing_independent_option_is_rejected() {
         // Use the canonical options for missing-module validation.
-        let catalog = ModulePresetCatalog { presets: &[], options: module_preset_catalog().options };
+        let catalog = ModulePresetCatalog {
+            presets: &[],
+            options: module_preset_catalog().options,
+        };
         assert_eq!(
             catalog.validate_against([("iggy_connector", false), ("alloy", false)]),
             Err(ModulePresetCatalogError::UnknownModule("ai".into()))
         );
         const AI: ModulePresetOption = ModulePresetOption {
-            slug: "ai", default_selected: true, advanced: false,
+            slug: "ai",
+            default_selected: true,
+            advanced: false,
         };
-        let duplicate = ModulePresetCatalog { presets: &[], options: &[AI, AI] };
+        let duplicate = ModulePresetCatalog {
+            presets: &[],
+            options: &[AI, AI],
+        };
         assert_eq!(
             duplicate.validate_against([("ai", false)]),
             Err(ModulePresetCatalogError::DuplicateOption("ai".into()))

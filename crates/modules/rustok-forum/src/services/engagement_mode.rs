@@ -82,7 +82,10 @@ impl ForumSettingsProviders {
                 "FORUM_PUBLIC_SETTINGS_UNAVAILABLE",
             ));
         }
-        Ok(self.module_settings_in_tx(txn, tenant_id).await?.allow_anonymous_reading)
+        Ok(self
+            .module_settings_in_tx(txn, tenant_id)
+            .await?
+            .allow_anonymous_reading)
     }
 
     fn static_settings_reader(&self) -> ForumResult<Option<&SharedStaticModuleSettingsReader>> {

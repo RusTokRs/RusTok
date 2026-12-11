@@ -94,7 +94,10 @@ impl ForumQuoteCommandService {
         self
     }
 
-    pub fn with_taxonomy_port(mut self, port: std::sync::Arc<dyn crate::ForumTaxonomyPort>) -> Self {
+    pub fn with_taxonomy_port(
+        mut self,
+        port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
+    ) -> Self {
         self.quote_taxonomy = port;
         self
     }
@@ -157,8 +160,9 @@ impl ForumQuoteCommandService {
 
         // Capture the body and its relation revision from one database snapshot.
         let read_txn = begin_localized_quote_read(&self.db).await?;
-        let (owner_id, created_at, document) =
-            self.load_source(&read_txn, tenant_id, source, &locale).await?;
+        let (owner_id, created_at, document) = self
+            .load_source(&read_txn, tenant_id, source, &locale)
+            .await?;
         enforce_owned_scope(&security, source.resource(), Action::Update, owner_id)?;
         let expected_revision =
             localized_quote_revision_ids_in(&read_txn, tenant_id, target.kind(), &[target.id()])
@@ -188,7 +192,9 @@ impl ForumQuoteCommandService {
             .prepare(tenant_id, target, &locale, &document, &security, quotes)
             .await?
             .with_quote_audience(
-                self.quote_taxonomy.clone(), self.quote_facts.clone(), self.quote_context.clone(),
+                self.quote_taxonomy.clone(),
+                self.quote_facts.clone(),
+                self.quote_context.clone(),
             );
         let txn = self.db.begin().await?;
         crate::services::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;

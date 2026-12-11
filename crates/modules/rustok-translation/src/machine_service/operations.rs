@@ -26,7 +26,9 @@ use crate::{
 };
 
 use super::cancellation::machine_execution_status;
-use super::helpers::{actor_kind, find_item, find_job, find_operation, find_operation_by_idempotency, is_digest};
+use super::helpers::{
+    actor_kind, find_item, find_job, find_operation, find_operation_by_idempotency, is_digest,
+};
 use super::types::{
     GenerateMachineProposalInput, MEMORY_SUGGESTIONS_PER_UNIT, MachineDiagnosticEvidence,
     MachineOperationStatusRecord, MachineProposalOutcome, MachineProposalRecord,
@@ -186,7 +188,10 @@ pub(crate) async fn read_pinned_memory_suggestions(
             if entry.source_locale != snapshot.source_locale.as_str()
                 || entry.target_locale != snapshot.target_locale.as_str()
                 || entry.field_key != *field_key
-                || !matches!(entry.data_classification.as_str(), "public" | "tenant_private")
+                || !matches!(
+                    entry.data_classification.as_str(),
+                    "public" | "tenant_private"
+                )
             {
                 return Err(TranslationError::MachineMemoryProjectionUnavailable);
             }
@@ -324,21 +329,35 @@ pub(crate) async fn register_operation(
         }
     }
     crate::workflow::lock_job_aggregate(
-        &transaction, registration.tenant_id, registration.item.job_id,
-    ).await?;
+        &transaction,
+        registration.tenant_id,
+        registration.item.job_id,
+    )
+    .await?;
     // Replay the original admission, rather than imposing new admission
     // requirements on a previously registered idempotency key.
-    if let Some(existing) = find_operation_by_idempotency(
-        &transaction, registration.tenant_id, &idempotency_key,
-    ).await? {
+    if let Some(existing) =
+        find_operation_by_idempotency(&transaction, registration.tenant_id, &idempotency_key)
+            .await?
+    {
         transaction.rollback().await?;
         return Ok((existing, false));
     }
-    let job = find_job(&transaction, registration.tenant_id, registration.item.job_id).await?;
+    let job = find_job(
+        &transaction,
+        registration.tenant_id,
+        registration.item.job_id,
+    )
+    .await?;
     if !matches!(job.status.as_str(), "open" | "in_progress") {
         return Err(TranslationError::JobNotWritable(job.status));
     }
-    let current = find_item(&transaction, registration.tenant_id, registration.input.item_id).await?;
+    let current = find_item(
+        &transaction,
+        registration.tenant_id,
+        registration.input.item_id,
+    )
+    .await?;
     if current.job_id != registration.item.job_id
         || current.id != registration.item.id
         || current.revision != registration.item.revision
@@ -347,7 +366,10 @@ pub(crate) async fn register_operation(
         return Err(TranslationError::WorkflowRevisionConflict);
     }
     enforce_machine_assignment(&current, registration.context)?;
-    if !matches!(current.status.as_str(), "missing" | "draft" | "stale" | "conflict") {
+    if !matches!(
+        current.status.as_str(),
+        "missing" | "draft" | "stale" | "conflict"
+    ) {
         return Err(TranslationError::ItemNotWritable(current.status));
     }
     machine_operation::Entity::insert(machine_operation::ActiveModel {
@@ -410,7 +432,9 @@ pub(crate) async fn register_operation(
                 .filter(memory_entry::Column::TenantId.eq(registration.tenant_id))
                 .filter(memory_entry::Column::Id.is_in(entry_ids.iter().copied()))
                 .filter(memory_entry::Column::TombstonedAt.is_null())
-                .filter(memory_entry::Column::DataClassification.is_in(["public", "tenant_private"]))
+                .filter(
+                    memory_entry::Column::DataClassification.is_in(["public", "tenant_private"]),
+                )
                 .order_by_asc(memory_entry::Column::Id);
             let query = if transaction.get_database_backend() == DbBackend::Postgres {
                 query.lock_exclusive()

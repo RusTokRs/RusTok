@@ -58,8 +58,7 @@ impl ForumTopicCanonicalResolutionService {
 
         loop {
             let step =
-                load_resolution_step(db, tenant_id, canonical_topic_id, requested_topic_id)
-                    .await?;
+                load_resolution_step(db, tenant_id, canonical_topic_id, requested_topic_id).await?;
 
             match step.edges.as_slice() {
                 [] => {
@@ -119,7 +118,8 @@ pub(super) async fn ensure_merge_redirect_capacity_in<C: ConnectionTrait>(
     // The target-history index starts with (tenant_id, target_topic_id).
     // Traverse only incoming edges of the source, not the entire tenant graph.
     let sql = match db.get_database_backend() {
-        DatabaseBackend::Postgres => r#"
+        DatabaseBackend::Postgres => {
+            r#"
             WITH RECURSIVE predecessors(topic_id, depth) AS (
                 SELECT CAST($2 AS UUID), 0
                 UNION
@@ -132,8 +132,10 @@ pub(super) async fn ensure_merge_redirect_capacity_in<C: ConnectionTrait>(
             SELECT EXISTS (
                 SELECT 1 FROM predecessors WHERE depth >= $3
             ) AS exceeds_limit
-        "#,
-        DatabaseBackend::Sqlite => r#"
+        "#
+        }
+        DatabaseBackend::Sqlite => {
+            r#"
             WITH RECURSIVE predecessors(topic_id, depth) AS (
                 SELECT ?2, 0
                 UNION
@@ -146,16 +148,25 @@ pub(super) async fn ensure_merge_redirect_capacity_in<C: ConnectionTrait>(
             SELECT EXISTS (
                 SELECT 1 FROM predecessors WHERE depth >= ?3
             ) AS exceeds_limit
-        "#,
-        backend => return Err(ForumError::Validation(format!(
-            "Forum topic merge redirect capacity does not support {backend:?}"
-        ))),
+        "#
+        }
+        backend => {
+            return Err(ForumError::Validation(format!(
+                "Forum topic merge redirect capacity does not support {backend:?}"
+            )));
+        }
     };
     let limit = MAX_FORUM_TOPIC_CANONICAL_REDIRECT_HOPS as i32;
-    let row = db.query_one_raw(Statement::from_sql_and_values(
-        db.get_database_backend(), sql,
-        vec![tenant_id.into(), source_topic_id.into(), limit.into()],
-    )).await?.ok_or(ForumError::TopicCanonicalResolutionConflict(source_topic_id))?;
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            sql,
+            vec![tenant_id.into(), source_topic_id.into(), limit.into()],
+        ))
+        .await?
+        .ok_or(ForumError::TopicCanonicalResolutionConflict(
+            source_topic_id,
+        ))?;
     if row.try_get::<bool>("", "exceeds_limit")? {
         return Err(ForumError::Validation(format!(
             "Forum topic merge would exceed the canonical redirect limit of {limit} hops"

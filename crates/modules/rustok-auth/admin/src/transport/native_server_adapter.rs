@@ -326,7 +326,9 @@ fn require_auth_rest_ok(response: reqwest::Response) -> Result<reqwest::Response
     ) {
         return Err(server_error("Unauthorized"));
     }
-    Err(server_error(format!("Auth HTTP request failed with status {status}")))
+    Err(server_error(format!(
+        "Auth HTTP request failed with status {status}"
+    )))
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/user-details")]

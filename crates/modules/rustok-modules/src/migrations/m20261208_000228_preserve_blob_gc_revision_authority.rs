@@ -39,8 +39,9 @@ impl MigrationTrait for Migration {
         // candidate revisions cannot be reconstructed.
         db.execute_unprepared(
             "INSERT INTO module_artifact_blob_gc_revisions (digest, last_revision)
-             SELECT digest, revision FROM module_artifact_blob_gc_candidates"
-        ).await?;
+             SELECT digest, revision FROM module_artifact_blob_gc_candidates",
+        )
+        .await?;
         Ok(())
     }
 

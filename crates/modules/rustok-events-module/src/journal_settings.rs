@@ -48,7 +48,9 @@ pub fn journal_transport(
 /// Admit standalone journal delivery only after any existing SQL queue has
 /// settled. A fresh journal installation need not create that queue at all.
 #[cfg(feature = "iggy-worker")]
-pub async fn verify_outbox_drain_for_iggy(db: &sea_orm::DatabaseConnection) -> rustok_core::Result<()> {
+pub async fn verify_outbox_drain_for_iggy(
+    db: &sea_orm::DatabaseConnection,
+) -> rustok_core::Result<()> {
     if sea_orm_migration::SchemaManager::new(db)
         .has_table("sys_events")
         .await?
@@ -61,9 +63,7 @@ pub async fn verify_outbox_drain_for_iggy(db: &sea_orm::DatabaseConnection) -> r
 /// Resolve the configured PostgreSQL replication connection without exposing
 /// credentials in validation errors.
 #[cfg(feature = "iggy-publisher")]
-pub fn iggy_journal_replication(
-    settings: &IggyJournalSettings,
-) -> Result<ReplicationConfig> {
+pub fn iggy_journal_replication(settings: &IggyJournalSettings) -> Result<ReplicationConfig> {
     if [&settings.host, &settings.user, &settings.database]
         .iter()
         .any(|value| value.trim().is_empty() || value.trim() != *value)
@@ -109,7 +109,9 @@ pub async fn verify_iggy_journal(
     settings: &IggyJournalSettings,
 ) -> Result<()> {
     if db.get_database_backend() != sea_orm::DbBackend::Postgres {
-        return Err(Error::Validation("The Iggy event journal requires PostgreSQL".into()));
+        return Err(Error::Validation(
+            "The Iggy event journal requires PostgreSQL".into(),
+        ));
     }
     iggy_journal_replication(settings)?;
     PostgresEventJournal::new(&settings.slot)?
@@ -233,7 +235,10 @@ mod tests {
 
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         verify_outbox_drain_for_iggy(&db).await.unwrap();
-        SysEventsMigration.up(&SchemaManager::new(&db)).await.unwrap();
+        SysEventsMigration
+            .up(&SchemaManager::new(&db))
+            .await
+            .unwrap();
         verify_outbox_drain_for_iggy(&db).await.unwrap();
 
         let event = rustok_core::events::EventEnvelope::new(
@@ -244,7 +249,10 @@ mod tests {
             },
         );
         let id = event.id;
-        OutboxTransport::new(db.clone()).publish(event).await.unwrap();
+        OutboxTransport::new(db.clone())
+            .publish(event)
+            .await
+            .unwrap();
         let error = verify_outbox_drain_for_iggy(&db).await.unwrap_err();
         assert!(error.to_string().contains(&id.to_string()));
         assert!(error.to_string().contains("pending status"));

@@ -17,7 +17,9 @@ use rustok_server::{
     auth::AuthConfig, common::settings::RustokSettings,
     services::module_event_dispatcher::build_shared_runtime_extensions_with_host_providers,
 };
-use rustok_test_utils::translation::{assert_change_cursor_replay, assert_trimmed_patch_text_bounds};
+use rustok_test_utils::translation::{
+    assert_change_cursor_replay, assert_trimmed_patch_text_bounds,
+};
 use rustok_test_utils::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
@@ -451,7 +453,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         )
         .await?;
     let cleared = provider
-        .read_resource(read_context(tenant_id, "cleared-copy"), read_request.clone())
+        .read_resource(
+            read_context(tenant_id, "cleared-copy"),
+            read_request.clone(),
+        )
         .await?;
     assert_eq!(
         cleared.summary.resource_revision,

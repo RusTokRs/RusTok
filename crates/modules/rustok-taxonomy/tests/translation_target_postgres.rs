@@ -421,11 +421,8 @@ async fn change_cursor_keeps_a_write_that_commits_after_a_later_insert() -> Test
             slow_id.to_string()
         );
         assert_eq!(second.next_cursor.unwrap().as_str(), "position:2");
-        assert_change_cursor_replay(
-            &provider,
-            read_context(tenant_id, "taxonomy-cursor-replay"),
-        )
-        .await?;
+        assert_change_cursor_replay(&provider, read_context(tenant_id, "taxonomy-cursor-replay"))
+            .await?;
         Ok::<_, Box<dyn StdError + Send + Sync>>(())
     })
     .await;

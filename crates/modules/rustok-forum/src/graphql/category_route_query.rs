@@ -1,9 +1,9 @@
+use crate::topic_read_transport::validate_forum_read_context;
 use async_graphql::{Context, Enum, ErrorExtensions, Object, Result, SimpleObject};
 use rustok_api::graphql::require_module_enabled;
 use rustok_api::{AuthContext, RequestContext, TenantContext};
 use rustok_channel::ChannelService;
 use rustok_core::SecurityContext;
-use crate::topic_read_transport::validate_forum_read_context;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 

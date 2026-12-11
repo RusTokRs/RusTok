@@ -344,7 +344,10 @@ async fn merge_subscription_reconciliation_is_atomic_idempotent_and_target_autho
     // The merge owner now composes reconciliation in the original transaction.
     // Read the immutable receipt rather than attempting a second operation.
     assert_eq!(reconciliation_count(&db, tenant_id).await?, 1);
-    assert_eq!(subscription_count(&db, tenant_id, source_topic_id).await?, 0);
+    assert_eq!(
+        subscription_count(&db, tenant_id, source_topic_id).await?,
+        0
+    );
     let receipt = db.query_one_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
         "SELECT operation_id, reason FROM forum_topic_merge_subscription_reconciliations WHERE tenant_id = ? AND merge_operation_id = ?",

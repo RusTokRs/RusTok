@@ -160,11 +160,8 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
     .await?;
     drop(variant_provider);
 
-    let seo_provider = registered_provider_for(
-        seed_connection.clone(),
-        auth_config.clone(),
-        "category_seo",
-    );
+    let seo_provider =
+        registered_provider_for(seed_connection.clone(), auth_config.clone(), "category_seo");
     assert_category_seo_preflight(seo_provider.as_ref(), tenant_id, category.id).await?;
     drop(seo_provider);
 
@@ -525,7 +522,10 @@ async fn assert_attribute_value_preflight(
             patch(snapshot, &"é".repeat(40), "valid-boundary"),
         )
         .await?;
-    assert!(edge.accepted, "{scope}: 40 characters must fit the effective rule");
+    assert!(
+        edge.accepted,
+        "{scope}: 40 characters must fit the effective rule"
+    );
 
     for (value, code) in [
         ("   ".to_string(), "required_target_value_missing"),
@@ -539,7 +539,10 @@ async fn assert_attribute_value_preflight(
         assert!(!validation.accepted, "{scope}: {code} passed preflight");
         assert!(validation.issues.iter().any(|issue| {
             issue.code == code
-                && issue.field.as_ref().is_some_and(|field| field.as_str() == "value")
+                && issue
+                    .field
+                    .as_ref()
+                    .is_some_and(|field| field.as_str() == "value")
         }));
         let key = format!("{scope}-{code}");
         let error = provider
@@ -623,9 +626,15 @@ async fn assert_category_seo_preflight(
     ] {
         let request = make_patch(key, &value);
         let validation = provider
-            .validate_patch(read_context(tenant_id, "category-seo-preflight"), request.clone())
+            .validate_patch(
+                read_context(tenant_id, "category-seo-preflight"),
+                request.clone(),
+            )
             .await?;
-        assert!(!validation.accepted, "invalid Category SEO passed preflight");
+        assert!(
+            !validation.accepted,
+            "invalid Category SEO passed preflight"
+        );
         assert!(validation.issues.iter().any(|issue| {
             issue.code == code && issue.field.as_ref().map(|key| key.as_str()) == issue_field
         }));
@@ -645,7 +654,10 @@ async fn assert_category_seo_preflight(
             make_patch("meta_title", &format!("  {}  ", "é".repeat(255))),
         )
         .await?;
-    assert!(valid.accepted, "one non-empty SEO field at the limit is valid");
+    assert!(
+        valid.accepted,
+        "one non-empty SEO field at the limit is valid"
+    );
     Ok(())
 }
 

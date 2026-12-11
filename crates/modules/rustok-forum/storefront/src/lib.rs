@@ -13,8 +13,8 @@ pub mod ui;
 
 pub use model::{
     ForumTopicFeedOrder, ForumTopicSelection, StorefrontForumCategoryRouteDescriptor,
-    StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind,
     StorefrontForumCategoryRouteDisposition, StorefrontForumCategoryRouteResolution,
+    StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind,
     StorefrontForumTopicRouteDescriptor, StorefrontForumTopicRouteDisposition,
     StorefrontForumTopicRouteResolution,
 };

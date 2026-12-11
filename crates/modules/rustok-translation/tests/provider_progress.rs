@@ -8,8 +8,7 @@ use async_trait::async_trait;
 use chrono::Utc;
 use rustok_api::{PortActor, PortContext, PortError, TenantLocale};
 use rustok_tenant::{
-    TenantLocalePolicyEntry, TenantLocalePolicyPort,
-    TenantLocalePolicyProjection,
+    TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
 };
 use rustok_translation::{
     ProviderProjectionFreshness, ReplaceRequiredTargetLocalesInput, TranslationError,

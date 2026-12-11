@@ -855,12 +855,18 @@ fn map_topic_detail(value: rustok_forum::TopicResponse) -> ForumTopicDetail {
     ForumTopicDetail {
         id: value.id.to_string(),
         quote_revision_id: value.quote_revision_id,
-        saved_quotes: value.saved_quotes.into_iter().map(|reference| crate::model::StorefrontForumSavedQuoteReference {
-            target_kind: reference.target_kind,
-            target_id: reference.target_id.to_string(),
-            revision_id: reference.revision_id,
-            locale: reference.locale,
-        }).collect(),
+        saved_quotes: value
+            .saved_quotes
+            .into_iter()
+            .map(
+                |reference| crate::model::StorefrontForumSavedQuoteReference {
+                    target_kind: reference.target_kind,
+                    target_id: reference.target_id.to_string(),
+                    revision_id: reference.revision_id,
+                    locale: reference.locale,
+                },
+            )
+            .collect(),
         effective_locale: value.effective_locale,
         available_locales: value.available_locales,
         category_id: value.category_id.to_string(),
@@ -884,12 +890,18 @@ pub(super) fn map_reply(value: rustok_forum::ReplyResponse) -> ForumReplyDetail 
     ForumReplyDetail {
         id: value.id.to_string(),
         quote_revision_id: value.quote_revision_id,
-        saved_quotes: value.saved_quotes.into_iter().map(|reference| crate::model::StorefrontForumSavedQuoteReference {
-            target_kind: reference.target_kind,
-            target_id: reference.target_id.to_string(),
-            revision_id: reference.revision_id,
-            locale: reference.locale,
-        }).collect(),
+        saved_quotes: value
+            .saved_quotes
+            .into_iter()
+            .map(
+                |reference| crate::model::StorefrontForumSavedQuoteReference {
+                    target_kind: reference.target_kind,
+                    target_id: reference.target_id.to_string(),
+                    revision_id: reference.revision_id,
+                    locale: reference.locale,
+                },
+            )
+            .collect(),
         effective_locale: value.effective_locale,
         topic_id: value.topic_id.to_string(),
         author_id: value.author_id.map(|id| id.to_string()),
@@ -1779,12 +1791,11 @@ async fn storefront_reply_quote_revision_native(
     #[cfg(feature = "ssr")]
     {
         use rustok_api::{HostRuntimeContext, OptionalAuthContext, RequestContext, TenantContext};
-        use rustok_core::security_context_from_access_token;
         use rustok_core::events::TransactionalEventBus;
+        use rustok_core::security_context_from_access_token;
         use rustok_forum::{
-            ForumReplyAudienceReadService, ForumReplyReadOperation,
-            ForumReplyReadTransport, ReplyStatus, SharedForumAudienceFactsPort,
-            reply_read_audience_port_context,
+            ForumReplyAudienceReadService, ForumReplyReadOperation, ForumReplyReadTransport,
+            ReplyStatus, SharedForumAudienceFactsPort, reply_read_audience_port_context,
         };
 
         let runtime_ctx = expect_context::<HostRuntimeContext>();
@@ -1798,9 +1809,15 @@ async fn storefront_reply_quote_revision_native(
         let request = leptos_axum::extract::<RequestContext>()
             .await
             .map_err(ServerFnError::new)?;
-        match rustok_api::is_tenant_module_enabled(&runtime_ctx.db_clone(), tenant.id, "forum").await {
+        match rustok_api::is_tenant_module_enabled(&runtime_ctx.db_clone(), tenant.id, "forum")
+            .await
+        {
             Ok(true) => {}
-            Ok(false) => return Err(ServerFnError::new("Module 'forum' is not enabled for this tenant")),
+            Ok(false) => {
+                return Err(ServerFnError::new(
+                    "Module 'forum' is not enabled for this tenant",
+                ));
+            }
             Err(error) => return Err(server_error(rustok_forum::ForumError::Database(error))),
         }
         if !forum_channel_enabled(&runtime_ctx, tenant.id, &request).await? {
@@ -1837,7 +1854,11 @@ async fn storefront_reply_quote_revision_native(
         ));
         let approved_statuses = [ReplyStatus::Approved];
         let reply = if let Some(auth) = auth.as_ref() {
-            let security = security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions);
+            let security = security_context_from_access_token(
+                auth.user_id,
+                &auth.grant_type,
+                &auth.permissions,
+            );
             let context = reply_read_audience_port_context(
                 ForumReplyReadTransport::NativeServer,
                 ForumReplyReadOperation::SelectedReply,
@@ -1935,11 +1956,11 @@ async fn resolve_quote_content_native(
         has_any_effective_permission, normalize_locale_tag,
     };
     use rustok_core::security_context_from_access_token;
+    use rustok_forum::topic_read_transport::validate_quote_read_context;
     use rustok_forum::{
         ForumContentTarget, ForumQuoteContentReadService, ForumTopicReadOperation,
         ForumTopicReadTransport, SharedForumAudienceFactsPort, topic_read_audience_port_context,
     };
-    use rustok_forum::topic_read_transport::validate_quote_read_context;
 
     let runtime = expect_context::<HostRuntimeContext>();
     let tenant = leptos_axum::extract::<TenantContext>()
@@ -1950,7 +1971,11 @@ async fn resolve_quote_content_native(
     }
     match rustok_api::is_tenant_module_enabled(&runtime.db_clone(), tenant.id, "forum").await {
         Ok(true) => {}
-        Ok(false) => return Err(ServerFnError::new("Module 'forum' is not enabled for this tenant")),
+        Ok(false) => {
+            return Err(ServerFnError::new(
+                "Module 'forum' is not enabled for this tenant",
+            ));
+        }
         Err(error) => return Err(server_error(rustok_forum::ForumError::Database(error))),
     }
     let auth = leptos_axum::extract::<OptionalAuthContext>()
@@ -1975,15 +2000,13 @@ async fn resolve_quote_content_native(
     let locale = normalize_locale_tag(locale.trim())
         .ok_or_else(|| ServerFnError::new("Quote content locale is invalid"))?;
     let db = runtime.db_clone();
-    let service = ForumQuoteContentReadService::new(
-        db,
-        runtime.shared_get::<SharedForumAudienceFactsPort>(),
-    )
-    .with_settings_providers(rustok_forum::ForumSettingsProviders::from_optional_readers(
-        runtime.shared_get::<rustok_api::SharedStaticModuleSettingsReader>(),
-        runtime.shared_get::<rustok_api::SharedStaticModuleSettingsTransactionReader>(),
-    ))
-    .with_taxonomy_port(forum_taxonomy_port(&runtime));
+    let service =
+        ForumQuoteContentReadService::new(db, runtime.shared_get::<SharedForumAudienceFactsPort>())
+            .with_settings_providers(rustok_forum::ForumSettingsProviders::from_optional_readers(
+                runtime.shared_get::<rustok_api::SharedStaticModuleSettingsReader>(),
+                runtime.shared_get::<rustok_api::SharedStaticModuleSettingsTransactionReader>(),
+            ))
+            .with_taxonomy_port(forum_taxonomy_port(&runtime));
 
     let response = if owner_read {
         let auth = auth.ok_or_else(|| ServerFnError::new("Authentication required"))?;
@@ -1997,9 +2020,10 @@ async fn resolve_quote_content_native(
                 Permission::FORUM_TOPICS_READ,
             ],
         };
-        if !permissions.iter().all(|permission| {
-            has_any_effective_permission(&auth.permissions, &[*permission])
-        }) {
+        if !permissions
+            .iter()
+            .all(|permission| has_any_effective_permission(&auth.permissions, &[*permission]))
+        {
             return Err(ServerFnError::new(
                 "Permission denied: forum target and parent topic read permissions required",
             ));
@@ -2016,7 +2040,11 @@ async fn resolve_quote_content_native(
         service
             .resolve_authenticated_owner_visible(
                 tenant.id,
-                security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions),
+                security_context_from_access_token(
+                    auth.user_id,
+                    &auth.grant_type,
+                    &auth.permissions,
+                ),
                 context,
                 target,
                 revision_id,
@@ -2040,7 +2068,11 @@ async fn resolve_quote_content_native(
         service
             .resolve_authenticated_storefront_visible(
                 tenant.id,
-                security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions),
+                security_context_from_access_token(
+                    auth.user_id,
+                    &auth.grant_type,
+                    &auth.permissions,
+                ),
                 context,
                 target,
                 revision_id,

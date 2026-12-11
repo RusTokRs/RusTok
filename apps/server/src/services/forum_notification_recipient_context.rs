@@ -10,7 +10,9 @@ use rustok_forum::{
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
 
 use crate::models::_entities::users;
-use crate::services::rbac_module_availability::{permission_ownership, resolve_permission_availability};
+use crate::services::rbac_module_availability::{
+    permission_ownership, resolve_permission_availability,
+};
 use crate::services::rbac_service::RbacService;
 use crate::services::server_runtime_context::ServerRuntimeContext;
 

@@ -14,7 +14,9 @@ use crate::topic_read_transport::{
     ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
     validate_quote_read_context,
 };
-use crate::{ForumContentTarget, ForumContentTargetKind, ForumQuoteContentQuery, ForumQuoteContentResponse};
+use crate::{
+    ForumContentTarget, ForumContentTargetKind, ForumQuoteContentQuery, ForumQuoteContentResponse,
+};
 
 fn parse_target(target_kind: &str, target_id: Uuid) -> HttpResult<ForumContentTarget> {
     match target_kind {
@@ -52,9 +54,11 @@ fn ensure_owner_permission(auth: &AuthContext, target: ForumContentTarget) -> Ht
             "Authenticated tenant and user IDs must not be nil",
         ));
     }
-    if owner_permissions(target).iter().copied().all(|permission| {
-        has_any_effective_permission(&auth.permissions, &[permission])
-    }) {
+    if owner_permissions(target)
+        .iter()
+        .copied()
+        .all(|permission| has_any_effective_permission(&auth.permissions, &[permission]))
+    {
         Ok(())
     } else {
         Err(HttpError::forbidden(

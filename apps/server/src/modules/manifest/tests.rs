@@ -93,7 +93,8 @@ fn builtin_catalog_covers_shipped_inventory_and_all_preset_roots() {
         toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
     let catalog = builtin_module_catalog();
     for (slug, spec) in &shipped.modules {
-        let builtin = catalog.get(slug.as_str())
+        let builtin = catalog
+            .get(slug.as_str())
             .unwrap_or_else(|| panic!("missing first-party catalog entry: {slug}"));
         assert_eq!(builtin.crate_name, spec.crate_name, "{slug}");
         assert_eq!(builtin.path, spec.path, "{slug}");
@@ -121,18 +122,37 @@ fn reduced_composition_keeps_optional_modules_discoverable() {
     let installed_before = serde_json::to_value(&manifest).unwrap();
     let catalog = ManifestManager::catalog_modules(&manifest).unwrap();
     rustok_modules::module_preset_catalog()
-        .validate_against(catalog.iter().map(|module| (module.slug.as_str(), module.required)))
+        .validate_against(
+            catalog
+                .iter()
+                .map(|module| (module.slug.as_str(), module.required)),
+        )
         .unwrap();
     for slug in [
-        "ai", "iggy_connector", "alloy", "pages", "page_builder", "navigation",
-        "party", "deal", "marketplace", "workflow", "finance",
+        "ai",
+        "iggy_connector",
+        "alloy",
+        "pages",
+        "page_builder",
+        "navigation",
+        "party",
+        "deal",
+        "marketplace",
+        "workflow",
+        "finance",
     ] {
         let entry = catalog.iter().find(|module| module.slug == slug).unwrap();
         assert!(!entry.required, "{slug}");
         assert!(!manifest.modules.contains_key(slug), "{slug}");
-        assert!(entry.version.is_some(), "missing package version for {slug}");
+        assert!(
+            entry.version.is_some(),
+            "missing package version for {slug}"
+        );
     }
-    let profile = catalog.iter().find(|module| module.slug == "profiles").unwrap();
+    let profile = catalog
+        .iter()
+        .find(|module| module.slug == "profiles")
+        .unwrap();
     assert!(profile.depends_on.iter().any(|slug| slug == "social_graph"));
     assert_eq!(serde_json::to_value(&manifest).unwrap(), installed_before);
 }
@@ -142,8 +162,18 @@ fn required_kernel_cannot_be_removed_from_manifest() {
     let manifest: ModulesManifest =
         toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
     for slug in [
-        "modules", "auth", "cache", "channel", "email", "index", "search",
-        "outbox", "events", "tenant", "rbac", "translation",
+        "modules",
+        "auth",
+        "cache",
+        "channel",
+        "email",
+        "index",
+        "search",
+        "outbox",
+        "events",
+        "tenant",
+        "rbac",
+        "translation",
     ] {
         let mut candidate = manifest.clone();
         assert!(matches!(
@@ -161,12 +191,35 @@ fn deployment_build_omits_ai_and_bridge_without_ai_membership() {
         toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
     let selected = ManifestManager::build_execution_plan(&manifest);
     assert!(selected.cargo_features.iter().any(|f| f == "mod-ai"));
-    assert!(selected.cargo_features.iter().any(|f| f == "ai-translation"));
-    assert!(selected.admin_build.as_ref().unwrap().cargo_features.iter().any(|f| f == "ui-ai"));
+    assert!(
+        selected
+            .cargo_features
+            .iter()
+            .any(|f| f == "ai-translation")
+    );
+    assert!(
+        selected
+            .admin_build
+            .as_ref()
+            .unwrap()
+            .cargo_features
+            .iter()
+            .any(|f| f == "ui-ai")
+    );
     manifest.modules.remove("ai");
     let without_ai = ManifestManager::build_execution_plan(&manifest);
-    assert!(!without_ai.cargo_features.iter().any(|f| f == "mod-ai" || f == "ai-translation"));
-    assert!(without_ai.cargo_features.iter().any(|f| f == "mod-translation"));
+    assert!(
+        !without_ai
+            .cargo_features
+            .iter()
+            .any(|f| f == "mod-ai" || f == "ai-translation")
+    );
+    assert!(
+        without_ai
+            .cargo_features
+            .iter()
+            .any(|f| f == "mod-translation")
+    );
     let admin = without_ai.admin_build.unwrap();
     assert!(!admin.cargo_features.iter().any(|f| f == "ui-ai"));
     assert!(admin.cargo_features.iter().any(|f| f == "ui-blog"));
@@ -181,7 +234,12 @@ fn selected_optional_ai_extension_keeps_runtime_toggle_protection() {
         toml::from_str(include_str!("../../../../../modules.toml")).unwrap();
     let mut ai = manifest.modules.remove("ai").unwrap();
     assert!(!ai.required);
-    ai.path = Some(workspace.join(ai.path.unwrap()).to_string_lossy().into_owned());
+    ai.path = Some(
+        workspace
+            .join(ai.path.unwrap())
+            .to_string_lossy()
+            .into_owned(),
+    );
     manifest.modules = HashMap::from([("ai".to_owned(), ai)]);
     let registry = rustok_core::ModuleRegistry::new().register(rustok_ai::AiModule);
     assert!(registry.is_core("ai"));
@@ -540,8 +598,17 @@ fn native_candidate_detects_tax_pulled_by_cart_even_when_explicit_tax_feature_is
     // Deliberately invalid membership: exercise feature preflight independently.
     manifest.modules.remove("tax").unwrap();
     let plan = ManifestManager::build_execution_plan(&manifest);
-    assert!(!plan.cargo_features.iter().any(|feature| feature == "mod-tax"));
-    assert!(plan.cargo_features.iter().any(|feature| feature == "mod-cart"));
+    assert!(
+        !plan
+            .cargo_features
+            .iter()
+            .any(|feature| feature == "mod-tax")
+    );
+    assert!(
+        plan.cargo_features
+            .iter()
+            .any(|feature| feature == "mod-cart")
+    );
     assert!(matches!(
         ManifestManager::validate_candidate_build_selection(&manifest),
         Err(ManifestError::InvalidBuildSurface(reason))
@@ -560,21 +627,19 @@ fn native_candidate_rejects_unmanaged_retained_features_and_missing_runtime_feat
     // unrelated module must not be silently compiled into this candidate.
     manifest.modules.remove("media").unwrap();
     let error = ManifestManager::validate_candidate_build_selection(&manifest).unwrap_err();
-    assert!(
-        matches!(error, ManifestError::InvalidBuildSurface(reason)
-            if reason.contains("retained without membership: [media]"))
-    );
+    assert!(matches!(error, ManifestError::InvalidBuildSurface(reason)
+            if reason.contains("retained without membership: [media]")));
 
     let mut manifest = ManifestManager::load().unwrap();
     let mut missing = manifest.modules["forum"].clone();
     missing.path = Some("crates/modules/rustok-candidate-test-absent".to_owned());
     missing.entry_type = Some("CandidateTestModule".to_owned());
-    manifest.modules.insert("candidate_test".to_owned(), missing);
+    manifest
+        .modules
+        .insert("candidate_test".to_owned(), missing);
     let error = ManifestManager::validate_candidate_build_selection(&manifest).unwrap_err();
-    assert!(
-        matches!(error, ManifestError::InvalidBuildSurface(reason)
-            if reason.contains("missing runtime features: [candidate_test]"))
-    );
+    assert!(matches!(error, ManifestError::InvalidBuildSurface(reason)
+            if reason.contains("missing runtime features: [candidate_test]")));
 
     let mut manifest = ManifestManager::load().unwrap();
     manifest.app = "different-build-package".to_owned();

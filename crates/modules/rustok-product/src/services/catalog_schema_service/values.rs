@@ -275,7 +275,10 @@ fn rejected_localized_value(
     TranslationPatchValidation {
         accepted: false,
         issues: vec![TranslationPatchIssue {
-            field: snapshot.fields.first().map(|field| field.descriptor.key.clone()),
+            field: snapshot
+                .fields
+                .first()
+                .map(|field| field.descriptor.key.clone()),
             severity: TranslationPatchIssueSeverity::Error,
             code: code.to_string(),
             message: message.to_string(),

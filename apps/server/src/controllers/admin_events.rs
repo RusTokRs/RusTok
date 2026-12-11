@@ -118,7 +118,11 @@ pub async fn list_dlq(
     .await
     .map_err(Error::Database)?;
     let total = page.total;
-    let items = page.items.into_iter().map(DlqEventItem::from).collect::<Vec<_>>();
+    let items = page
+        .items
+        .into_iter()
+        .map(DlqEventItem::from)
+        .collect::<Vec<_>>();
     metrics::record_read_path_query(
         "http",
         "admin.list_dlq",
@@ -135,10 +139,7 @@ pub async fn list_dlq(
         items.len(),
     );
 
-    Ok(Json(DlqListResponse {
-        total,
-        items,
-    }))
+    Ok(Json(DlqListResponse { total, items }))
 }
 
 #[derive(Debug, Deserialize)]
@@ -249,7 +250,8 @@ struct LiveReplayAuthority<'a> {
 #[async_trait::async_trait]
 impl DlqReplayAuthority for LiveReplayAuthority<'_> {
     async fn prepare(&self, command: &DlqReplayRequest) -> std::result::Result<(), PortError> {
-        if command.tenant_id != self.context.tenant_id || command.actor_id != self.context.actor_id {
+        if command.tenant_id != self.context.tenant_id || command.actor_id != self.context.actor_id
+        {
             return Err(operator_error(AuthAdminMutationError::Unauthorized));
         }
         let evidence = credential_for_admin(self.context)
@@ -258,13 +260,21 @@ impl DlqReplayAuthority for LiveReplayAuthority<'_> {
         if evidence.oauth.as_ref().map(|oauth| oauth.client_id) != command.client_id {
             return Err(operator_error(AuthAdminMutationError::Unauthorized));
         }
-        self.provider.prepare_operator_authority().await.map_err(operator_error)
+        self.provider
+            .prepare_operator_authority()
+            .await
+            .map_err(operator_error)
     }
 
-    async fn lock(&self, txn: &DatabaseTransaction) -> std::result::Result<DateTime<Utc>, PortError> {
+    async fn lock(
+        &self,
+        txn: &DatabaseTransaction,
+    ) -> std::result::Result<DateTime<Utc>, PortError> {
         self.provider
             .lock_operator_authority(
-                txn, self.context, &Permission::new(Resource::Logs, Action::Manage),
+                txn,
+                self.context,
+                &Permission::new(Resource::Logs, Action::Manage),
             )
             .await
             .map_err(operator_error)
@@ -277,7 +287,10 @@ impl DlqReplayAuthority for LiveReplayAuthority<'_> {
     ) -> std::result::Result<(), PortError> {
         self.provider
             .ensure_operator_authority(
-                txn, self.context, &Permission::new(Resource::Logs, Action::Manage), deadline,
+                txn,
+                self.context,
+                &Permission::new(Resource::Logs, Action::Manage),
+                deadline,
             )
             .await
             .map_err(operator_error)
@@ -319,7 +332,10 @@ fn forbidden_error(description: impl Into<String>) -> Error {
 mod tests {
     use chrono::Utc;
     use rustok_api::{Action, Permission, Resource};
-    use rustok_outbox::{OutboxRelay, OutboxTransport, entity::{self, SysEventStatus}};
+    use rustok_outbox::{
+        OutboxRelay, OutboxTransport,
+        entity::{self, SysEventStatus},
+    };
     use sea_orm::{ActiveModelTrait, DatabaseConnection, DbBackend, EntityTrait, Set};
     use std::sync::Arc;
     use uuid::Uuid;

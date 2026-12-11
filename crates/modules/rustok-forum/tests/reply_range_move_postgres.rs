@@ -2,7 +2,6 @@
 mod posting_cooldown;
 mod support;
 
-use std::sync::Arc;
 use rustok_core::{SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput,
@@ -10,6 +9,7 @@ use rustok_forum::{
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement};
+use std::sync::Arc;
 use support::{TestResult, postgres::PostgresForumTestDb};
 use uuid::Uuid;
 

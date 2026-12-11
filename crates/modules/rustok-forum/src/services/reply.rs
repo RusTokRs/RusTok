@@ -56,7 +56,10 @@ impl ReplyService {
         self
     }
 
-    pub(crate) fn with_taxonomy_port(mut self, port: std::sync::Arc<dyn crate::ForumTaxonomyPort>) -> Self {
+    pub(crate) fn with_taxonomy_port(
+        mut self,
+        port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
+    ) -> Self {
         self.taxonomy_port = port;
         self
     }
@@ -103,11 +106,19 @@ impl ReplyService {
         let txn = super::revision::begin_localized_quote_read(&self.db).await?;
         let bodies = self.load_bodies(&txn, tenant_id, reply_id).await?;
         let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
-            &txn, tenant_id, crate::mentions::ForumContentTargetKind::Reply, &[reply_id],
-        ).await?;
+            &txn,
+            tenant_id,
+            crate::mentions::ForumContentTargetKind::Reply,
+            &[reply_id],
+        )
+        .await?;
         let saved_quote_references = super::revision::saved_quote_references_in(
-            &txn, tenant_id, crate::mentions::ForumContentTargetKind::Reply, &quote_revision_ids,
-        ).await?;
+            &txn,
+            tenant_id,
+            crate::mentions::ForumContentTargetKind::Reply,
+            &quote_revision_ids,
+        )
+        .await?;
         txn.commit().await?;
         let solution_reply_id = self
             .load_solution_reply_id_for_topic(tenant_id, reply.topic_id)
@@ -233,11 +244,19 @@ impl ReplyService {
         let txn = super::revision::begin_localized_quote_read(&self.db).await?;
         let bodies_map = Self::load_bodies_map_in(&txn, tenant_id, &reply_ids).await?;
         let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
-            &txn, tenant_id, crate::mentions::ForumContentTargetKind::Reply, &reply_ids,
-        ).await?;
+            &txn,
+            tenant_id,
+            crate::mentions::ForumContentTargetKind::Reply,
+            &reply_ids,
+        )
+        .await?;
         let saved_quote_references = super::revision::saved_quote_references_in(
-            &txn, tenant_id, crate::mentions::ForumContentTargetKind::Reply, &quote_revision_ids,
-        ).await?;
+            &txn,
+            tenant_id,
+            crate::mentions::ForumContentTargetKind::Reply,
+            &quote_revision_ids,
+        )
+        .await?;
         txn.commit().await?;
         let vote_summaries = VoteService::new(self.db.clone())
             .with_settings_providers(self.settings.clone())
@@ -657,11 +676,17 @@ impl ReplyService {
         security: SecurityContext,
         input: UpdateReplyCommandInput,
     ) -> ForumResult<ReplyResponse> {
-        let visibility = super::topic_audience_visibility::ForumTopicAudienceVisibilityService::new(
-            self.db.clone(), self.quote_facts.clone(),
-        ).with_taxonomy_port(self.taxonomy_port.clone());
+        let visibility =
+            super::topic_audience_visibility::ForumTopicAudienceVisibilityService::new(
+                self.db.clone(),
+                self.quote_facts.clone(),
+            )
+            .with_taxonomy_port(self.taxonomy_port.clone());
         let author_viewer = visibility.author_edit_viewer(
-            tenant_id, &security, Resource::ForumReplies, self.quote_context.clone(),
+            tenant_id,
+            &security,
+            Resource::ForumReplies,
+            self.quote_context.clone(),
         )?;
         let (input, quote_inputs) = input.into_parts();
         let locale = normalize_locale(&input.locale)?;
@@ -702,8 +727,12 @@ impl ReplyService {
             // An empty update still returns the reply body. It is not a
             // bypass of the selected read boundary for an author.
             let admission = if let Some(viewer) = &author_viewer {
-                Some(visibility.admit_exact_read(tenant_id, existing.topic_id, None, viewer)
-                    .await?.ok_or(ForumError::ReplyNotFound(reply_id))?)
+                Some(
+                    visibility
+                        .admit_exact_read(tenant_id, existing.topic_id, None, viewer)
+                        .await?
+                        .ok_or(ForumError::ReplyNotFound(reply_id))?,
+                )
             } else {
                 None
             };
@@ -714,9 +743,9 @@ impl ReplyService {
                     || response.author_id != existing.author_id
                     || response.status != existing.status.to_string()
                     || response.is_deleted
-                    || !visibility.exact_read_still_current(
-                        tenant_id, admission, None, viewer,
-                    ).await?)
+                    || !visibility
+                        .exact_read_still_current(tenant_id, admission, None, viewer)
+                        .await?)
             {
                 return Err(ForumError::ReplyNotFound(reply_id));
             }
@@ -771,7 +800,9 @@ impl ReplyService {
             )
             .await?
             .with_quote_audience(
-                self.taxonomy_port.clone(), self.quote_facts.clone(), self.quote_context.clone(),
+                self.taxonomy_port.clone(),
+                self.quote_facts.clone(),
+                self.quote_context.clone(),
             );
 
         let initial_topic_id = existing.topic_id;
@@ -831,9 +862,9 @@ impl ReplyService {
             Utc::now(),
         )?;
         if let Some(viewer) = &author_viewer
-            && !visibility.is_topic_owner_visible_in_tx(
-                &txn, tenant_id, existing.topic_id, viewer,
-            ).await?
+            && !visibility
+                .is_topic_owner_visible_in_tx(&txn, tenant_id, existing.topic_id, viewer)
+                .await?
         {
             return Err(ForumError::ReplyNotFound(reply_id));
         }

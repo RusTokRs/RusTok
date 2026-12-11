@@ -63,15 +63,24 @@ async fn ensure_initial_quote_schema_is_empty(manager: &SchemaManager<'_>) -> Re
     Ok(())
 }
 
-pub(super) async fn ensure_no_quote_content_snapshots(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
+pub(super) async fn ensure_no_quote_content_snapshots(
+    manager: &SchemaManager<'_>,
+) -> Result<(), DbErr> {
     let backend = manager.get_database_backend();
-    let row = manager.get_connection().query_one_raw(Statement::from_string(
-        backend,
-        "SELECT COUNT(*) AS snapshot_count FROM forum_quote_content_snapshots",
-    )).await?;
+    let row = manager
+        .get_connection()
+        .query_one_raw(Statement::from_string(
+            backend,
+            "SELECT COUNT(*) AS snapshot_count FROM forum_quote_content_snapshots",
+        ))
+        .await?;
     let count = match row {
         Some(row) => row.try_get::<i64>("", "snapshot_count")?,
-        None => return Err(DbErr::Custom("forum quote snapshot rollback preflight returned no row".into())),
+        None => {
+            return Err(DbErr::Custom(
+                "forum quote snapshot rollback preflight returned no row".into(),
+            ));
+        }
     };
     if count > 0 {
         return Err(DbErr::Custom(
@@ -805,13 +814,19 @@ END"#,
 ];
 
 async fn up_postgres(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
-    manager.get_connection().execute_unprepared(POSTGRES_UP).await?;
+    manager
+        .get_connection()
+        .execute_unprepared(POSTGRES_UP)
+        .await?;
     Ok(())
 }
 
 async fn down_postgres(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
     ensure_no_quote_content_snapshots(manager).await?;
-    manager.get_connection().execute_unprepared(POSTGRES_DOWN).await?;
+    manager
+        .get_connection()
+        .execute_unprepared(POSTGRES_DOWN)
+        .await?;
     Ok(())
 }
 

@@ -346,7 +346,10 @@ fn term_matches(
         GlossaryMatchKind::Substring => value.contains(&term),
         GlossaryMatchKind::WholeWord => value.char_indices().any(|(start, _)| {
             if start != 0
-                && value[..start].chars().next_back().is_some_and(is_word_character)
+                && value[..start]
+                    .chars()
+                    .next_back()
+                    .is_some_and(is_word_character)
             {
                 return false;
             }
@@ -354,7 +357,10 @@ fn term_matches(
                 return false;
             }
             let end = start + term.len();
-            value[end..].chars().next().is_none_or(|character| !is_word_character(character))
+            value[end..]
+                .chars()
+                .next()
+                .is_none_or(|character| !is_word_character(character))
         }),
     }
 }
@@ -409,13 +415,48 @@ mod tests {
 
     #[test]
     fn glossary_matching_respects_canonical_equivalence_and_combining_boundaries() {
-        assert!(term_matches("Cafe\u{301}", "Café", GlossaryMatchKind::Exact, true));
-        assert!(term_matches("Un CAFE\u{301} noir", "café", GlossaryMatchKind::WholeWord, false));
-        assert!(!term_matches("a\u{0338}", "a", GlossaryMatchKind::WholeWord, true));
-        assert!(!term_matches("hero_name", "hero", GlossaryMatchKind::WholeWord, false));
-        assert!(term_matches("x-a-a-a", "a-a", GlossaryMatchKind::WholeWord, true));
-        assert!(!term_matches("Cafe\u{301}", "CAFÉ", GlossaryMatchKind::Exact, true));
-        assert!(!term_matches("text", "", GlossaryMatchKind::Substring, false));
+        assert!(term_matches(
+            "Cafe\u{301}",
+            "Café",
+            GlossaryMatchKind::Exact,
+            true
+        ));
+        assert!(term_matches(
+            "Un CAFE\u{301} noir",
+            "café",
+            GlossaryMatchKind::WholeWord,
+            false
+        ));
+        assert!(!term_matches(
+            "a\u{0338}",
+            "a",
+            GlossaryMatchKind::WholeWord,
+            true
+        ));
+        assert!(!term_matches(
+            "hero_name",
+            "hero",
+            GlossaryMatchKind::WholeWord,
+            false
+        ));
+        assert!(term_matches(
+            "x-a-a-a",
+            "a-a",
+            GlossaryMatchKind::WholeWord,
+            true
+        ));
+        assert!(!term_matches(
+            "Cafe\u{301}",
+            "CAFÉ",
+            GlossaryMatchKind::Exact,
+            true
+        ));
+        assert!(!term_matches(
+            "text",
+            "",
+            GlossaryMatchKind::Substring,
+            false
+        ));
     }
 
     #[test]
@@ -432,7 +473,12 @@ mod tests {
         let validation =
             evaluate_patch_qa(&snapshot, &request, accepted_owner_validation(), None).unwrap();
         assert!(!validation.accepted);
-        assert!(validation.issues.iter().any(|issue| issue.code == "translation.qa.source_hash_mismatch"));
+        assert!(
+            validation
+                .issues
+                .iter()
+                .any(|issue| issue.code == "translation.qa.source_hash_mismatch")
+        );
     }
 
     #[test]

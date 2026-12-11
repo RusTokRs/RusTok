@@ -91,10 +91,12 @@ impl MigrationTrait for Migration {
 
     async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let assignment = match manager.get_database_backend() {
-            DbBackend::Postgres => "
+            DbBackend::Postgres => {
+                "
                 DROP TRIGGER pages_assign_translation_change_position ON pages_translation_changes;
                 DROP FUNCTION pages_assign_translation_change_position();
-            ",
+            "
+            }
             DbBackend::Sqlite => "DROP TRIGGER pages_assign_translation_change_position;",
             backend => {
                 return Err(DbErr::Custom(format!(

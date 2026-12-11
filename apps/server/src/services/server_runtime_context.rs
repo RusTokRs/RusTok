@@ -159,7 +159,9 @@ impl ServerRuntimeContextLink {
     }
 
     pub(crate) fn attached(ctx: &ServerRuntimeContext) -> Self {
-        Self(RuntimeContextOwnership::Attached(Arc::downgrade(&ctx.inner)))
+        Self(RuntimeContextOwnership::Attached(Arc::downgrade(
+            &ctx.inner,
+        )))
     }
 
     pub(crate) fn resolve(&self) -> crate::error::Result<ServerRuntimeContext> {
@@ -403,7 +405,8 @@ impl ServerRuntimeContext {
     where
         T: 'static + Send + Sync,
     {
-        self.inner.shared_values
+        self.inner
+            .shared_values
             .read_lock()
             .get(&TypeId::of::<T>())
             .and_then(|value| value.downcast_ref::<T>())
@@ -411,7 +414,8 @@ impl ServerRuntimeContext {
     }
 
     pub fn effective_policy_cache(&self) -> rustok_modules::ModuleEffectivePolicyCache {
-        self.inner.shared_values
+        self.inner
+            .shared_values
             .get_or_insert_with(rustok_modules::ModuleEffectivePolicyCache::new)
     }
 
@@ -513,10 +517,16 @@ mod tests {
         let operation = link.resolve().unwrap();
         assert!(operation.same_runtime(&ctx));
         drop(ctx);
-        assert!(weak.upgrade().is_some(), "in-flight operation owns the runtime");
+        assert!(
+            weak.upgrade().is_some(),
+            "in-flight operation owns the runtime"
+        );
         drop(operation);
         assert!(weak.upgrade().is_none());
-        assert!(link.resolve().is_err(), "expired parent must not be reconstructed");
+        assert!(
+            link.resolve().is_err(),
+            "expired parent must not be reconstructed"
+        );
     }
 
     #[test]

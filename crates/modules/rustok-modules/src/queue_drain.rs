@@ -176,8 +176,9 @@ impl ArtifactQueueDrainService {
             .map_err(storage_error)?
             .ok_or_else(|| storage_error("remaining delivery count query returned no row"))?;
         let remaining_events: i64 = remaining_row.try_get("", "events").map_err(storage_error)?;
-        let remaining_schedules: i64 =
-            remaining_row.try_get("", "schedules").map_err(storage_error)?;
+        let remaining_schedules: i64 = remaining_row
+            .try_get("", "schedules")
+            .map_err(storage_error)?;
         let remaining_pending = u64::try_from(remaining_events)
             .map_err(storage_error)?
             .checked_add(u64::try_from(remaining_schedules).map_err(storage_error)?)

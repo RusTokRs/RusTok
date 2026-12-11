@@ -1420,7 +1420,8 @@ async fn solution_commands_preserve_replay_provenance_and_author_counts_sqlite()
 }
 
 #[tokio::test]
-async fn solution_commands_preserve_replay_provenance_and_author_counts_postgres() -> support::TestResult<()> {
+async fn solution_commands_preserve_replay_provenance_and_author_counts_postgres()
+-> support::TestResult<()> {
     let Some(context) = support::postgres::PostgresForumTestDb::setup("solution_replay").await?
     else {
         return Ok(());
@@ -1452,31 +1453,46 @@ async fn assert_solution_commands(
     let moderation = ModerationService::new(db.clone(), events);
     let category = make_category(&categories, tenant, &admin, "solution-replay", false).await;
     let topic = make_topic(&topics, tenant, &author, category, "solution-replay").await;
-    let first = replies.create(tenant, author.clone(), topic, reply_input("First", None))
-        .await.unwrap();
-    let second = replies.create(tenant, author, topic, reply_input("Second", None))
-        .await.unwrap();
-    let third = replies.create(tenant, other, topic, reply_input("Third", None))
-        .await.unwrap();
+    let first = replies
+        .create(tenant, author.clone(), topic, reply_input("First", None))
+        .await
+        .unwrap();
+    let second = replies
+        .create(tenant, author, topic, reply_input("Second", None))
+        .await
+        .unwrap();
+    let third = replies
+        .create(tenant, other, topic, reply_input("Third", None))
+        .await
+        .unwrap();
 
     let read_solution = || async {
-        forum_solution::Entity::find_by_id((topic, tenant)).one(&db).await.unwrap()
+        forum_solution::Entity::find_by_id((topic, tenant))
+            .one(&db)
+            .await
+            .unwrap()
     };
     let read_stats = |user_id| {
         let db = &db;
         async move {
             forum_user_stat::Entity::find_by_id((tenant, user_id))
-                .one(db).await.unwrap().unwrap()
+                .one(db)
+                .await
+                .unwrap()
+                .unwrap()
         }
     };
     let journal_count = || async {
         forum_domain_event::Entity::find()
             .filter(forum_domain_event::Column::TenantId.eq(tenant))
             .filter(forum_domain_event::Column::AggregateId.eq(topic))
-            .filter(forum_domain_event::Column::EventType.is_in([
-                "forum.solution.marked", "forum.solution.unmarked",
-            ]))
-            .count(&db).await.unwrap()
+            .filter(
+                forum_domain_event::Column::EventType
+                    .is_in(["forum.solution.marked", "forum.solution.unmarked"]),
+            )
+            .count(&db)
+            .await
+            .unwrap()
     };
     let invalidation_count = || async {
         let row = db.query_one_raw(Statement::from_string(
@@ -1488,11 +1504,17 @@ async fn assert_solution_commands(
 
     let journal_before = journal_count().await;
     let projection_before = invalidation_count().await;
-    moderation.clear_solution(tenant, topic, admin.clone()).await.unwrap();
+    moderation
+        .clear_solution(tenant, topic, admin.clone())
+        .await
+        .unwrap();
     assert_eq!(journal_count().await, journal_before);
     assert_eq!(invalidation_count().await, projection_before);
 
-    moderation.mark_solution(tenant, topic, first.id, admin.clone()).await.unwrap();
+    moderation
+        .mark_solution(tenant, topic, first.id, admin.clone())
+        .await
+        .unwrap();
     let original = read_solution().await.unwrap();
     let journal = journal_count().await;
     let projection = invalidation_count().await;
@@ -1501,28 +1523,43 @@ async fn assert_solution_commands(
 
     // Replayed by another authorized actor: provenance still belongs to
     // the original moderation decision, not to the retry.
-    moderation.mark_solution(tenant, topic, first.id, moderator.clone()).await.unwrap();
+    moderation
+        .mark_solution(tenant, topic, first.id, moderator.clone())
+        .await
+        .unwrap();
     assert_eq!(read_solution().await, Some(original));
     assert_eq!(journal_count().await, journal);
     assert_eq!(invalidation_count().await, projection);
     assert_eq!(read_stats(author_id).await, stats);
 
-    moderation.mark_solution(tenant, topic, second.id, moderator.clone()).await.unwrap();
+    moderation
+        .mark_solution(tenant, topic, second.id, moderator.clone())
+        .await
+        .unwrap();
     assert_eq!(read_solution().await.unwrap().reply_id, second.id);
     assert_eq!(read_stats(author_id).await, stats);
     assert_eq!(journal_count().await, journal + 2);
 
-    moderation.mark_solution(tenant, topic, third.id, moderator.clone()).await.unwrap();
+    moderation
+        .mark_solution(tenant, topic, third.id, moderator.clone())
+        .await
+        .unwrap();
     assert_eq!(read_solution().await.unwrap().reply_id, third.id);
     assert_eq!(read_stats(author_id).await.solution_count, 0);
     assert_eq!(read_stats(other_id).await.solution_count, 1);
-    moderation.clear_solution(tenant, topic, moderator.clone()).await.unwrap();
+    moderation
+        .clear_solution(tenant, topic, moderator.clone())
+        .await
+        .unwrap();
     assert!(read_solution().await.is_none());
     assert_eq!(read_stats(other_id).await.solution_count, 0);
 
     let journal = journal_count().await;
     let projection = invalidation_count().await;
-    moderation.clear_solution(tenant, topic, moderator).await.unwrap();
+    moderation
+        .clear_solution(tenant, topic, moderator)
+        .await
+        .unwrap();
     assert_eq!(journal_count().await, journal);
     assert_eq!(invalidation_count().await, projection);
 }
@@ -1579,14 +1616,16 @@ async fn assert_edit_status_events(
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let author = SecurityContext::new(UserRole::Customer, Some(Uuid::new_v4()));
     let categories = CategoryService::new(db.clone()).with_event_bus(events.clone());
-    let topics = TopicService::new(db.clone(), events.clone())
-        .with_settings_providers(providers.clone());
-    let replies = ReplyService::new(db.clone(), events.clone())
-        .with_settings_providers(providers);
+    let topics =
+        TopicService::new(db.clone(), events.clone()).with_settings_providers(providers.clone());
+    let replies = ReplyService::new(db.clone(), events.clone()).with_settings_providers(providers);
     let moderation = ModerationService::new(db.clone(), events);
     let category = make_category(&categories, tenant, &admin, "edit-status", false).await;
     let topic_id = make_topic(&topics, tenant, &author, category, "edit-status").await;
-    moderation.reopen_topic(tenant, topic_id, admin.clone()).await.unwrap();
+    moderation
+        .reopen_topic(tenant, topic_id, admin.clone())
+        .await
+        .unwrap();
 
     let update_topic = |title: &str| UpdateTopicInput {
         locale: "en".into(),
@@ -1599,35 +1638,90 @@ async fn assert_edit_status_events(
     let topic_events = "forum.topic.status_changed";
     let initial = forum_root_events(&db, tenant, topic_events).await.len();
     assert_eq!(initial, 1);
-    let unchanged = topics.update(tenant, topic_id, author.clone(), update_topic("Topic edit-status"))
-        .await.unwrap();
+    let unchanged = topics
+        .update(
+            tenant,
+            topic_id,
+            author.clone(),
+            update_topic("Topic edit-status"),
+        )
+        .await
+        .unwrap();
     assert_eq!(unchanged.status, "open");
-    assert_eq!(forum_root_events(&db, tenant, topic_events).await.len(), initial);
+    assert_eq!(
+        forum_root_events(&db, tenant, topic_events).await.len(),
+        initial
+    );
 
-    let edited = topics.update(tenant, topic_id, author.clone(), update_topic("Revised topic"))
-        .await.unwrap();
+    let edited = topics
+        .update(
+            tenant,
+            topic_id,
+            author.clone(),
+            update_topic("Revised topic"),
+        )
+        .await
+        .unwrap();
     assert_eq!(edited.status, "pending");
     let status_events = forum_root_events(&db, tenant, topic_events).await;
     assert_eq!(status_events.len(), initial + 1);
-    assert_eq!(status_events.iter().filter(|envelope| {
-        envelope.actor_id == author.user_id
-            && envelope.event == (DomainEvent::ForumTopicStatusChanged {
-                topic_id,
-                old_status: "open".into(),
-                new_status: "pending".into(),
-                moderator_id: None,
+    assert_eq!(
+        status_events
+            .iter()
+            .filter(|envelope| {
+                envelope.actor_id == author.user_id
+                    && envelope.event
+                        == (DomainEvent::ForumTopicStatusChanged {
+                            topic_id,
+                            old_status: "open".into(),
+                            new_status: "pending".into(),
+                            moderator_id: None,
+                        })
             })
-    }).count(), 1);
-    topics.update(tenant, topic_id, author.clone(), update_topic("Still pending"))
-        .await.unwrap();
-    assert_eq!(forum_root_events(&db, tenant, topic_events).await.len(), initial + 1);
-    moderation.reopen_topic(tenant, topic_id, admin.clone()).await.unwrap();
-    assert_eq!(forum_root_events(&db, tenant, topic_events).await.len(), initial + 2);
-    assert_eq!(forum_root_events(&db, tenant, "forum.topic.created").await.len(), 1);
+            .count(),
+        1
+    );
+    topics
+        .update(
+            tenant,
+            topic_id,
+            author.clone(),
+            update_topic("Still pending"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        forum_root_events(&db, tenant, topic_events).await.len(),
+        initial + 1
+    );
+    moderation
+        .reopen_topic(tenant, topic_id, admin.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        forum_root_events(&db, tenant, topic_events).await.len(),
+        initial + 2
+    );
+    assert_eq!(
+        forum_root_events(&db, tenant, "forum.topic.created")
+            .await
+            .len(),
+        1
+    );
 
-    let reply = replies.create(tenant, author.clone(), topic_id, reply_input("Original answer", None))
-        .await.unwrap();
-    moderation.approve_reply(tenant, reply.id, topic_id, admin.clone()).await.unwrap();
+    let reply = replies
+        .create(
+            tenant,
+            author.clone(),
+            topic_id,
+            reply_input("Original answer", None),
+        )
+        .await
+        .unwrap();
+    moderation
+        .approve_reply(tenant, reply.id, topic_id, admin.clone())
+        .await
+        .unwrap();
 
     let update_reply = |body: &str| UpdateReplyInput {
         locale: "en".into(),
@@ -1636,30 +1730,75 @@ async fn assert_edit_status_events(
     let reply_events = "forum.reply.status_changed";
     let initial = forum_root_events(&db, tenant, reply_events).await.len();
     assert_eq!(initial, 1);
-    let unchanged = replies.update(tenant, reply.id, author.clone(), update_reply("Original answer"))
-        .await.unwrap();
+    let unchanged = replies
+        .update(
+            tenant,
+            reply.id,
+            author.clone(),
+            update_reply("Original answer"),
+        )
+        .await
+        .unwrap();
     assert_eq!(unchanged.status, "approved");
-    assert_eq!(forum_root_events(&db, tenant, reply_events).await.len(), initial);
+    assert_eq!(
+        forum_root_events(&db, tenant, reply_events).await.len(),
+        initial
+    );
 
-    let edited = replies.update(tenant, reply.id, author.clone(), update_reply("Revised answer"))
-        .await.unwrap();
+    let edited = replies
+        .update(
+            tenant,
+            reply.id,
+            author.clone(),
+            update_reply("Revised answer"),
+        )
+        .await
+        .unwrap();
     assert_eq!(edited.status, "pending");
     let status_events = forum_root_events(&db, tenant, reply_events).await;
     assert_eq!(status_events.len(), initial + 1);
-    assert_eq!(status_events.iter().filter(|envelope| {
-        envelope.actor_id == author.user_id
-            && envelope.event == (DomainEvent::ForumReplyStatusChanged {
-                reply_id: reply.id,
-                topic_id,
-                old_status: "approved".into(),
-                new_status: "pending".into(),
-                moderator_id: None,
+    assert_eq!(
+        status_events
+            .iter()
+            .filter(|envelope| {
+                envelope.actor_id == author.user_id
+                    && envelope.event
+                        == (DomainEvent::ForumReplyStatusChanged {
+                            reply_id: reply.id,
+                            topic_id,
+                            old_status: "approved".into(),
+                            new_status: "pending".into(),
+                            moderator_id: None,
+                        })
             })
-    }).count(), 1);
-    replies.update(tenant, reply.id, author, update_reply("Still pending answer"))
-        .await.unwrap();
-    assert_eq!(forum_root_events(&db, tenant, reply_events).await.len(), initial + 1);
-    moderation.approve_reply(tenant, reply.id, topic_id, admin).await.unwrap();
-    assert_eq!(forum_root_events(&db, tenant, reply_events).await.len(), initial + 2);
-    assert_eq!(forum_root_events(&db, tenant, "forum.topic.replied").await.len(), 1);
+            .count(),
+        1
+    );
+    replies
+        .update(
+            tenant,
+            reply.id,
+            author,
+            update_reply("Still pending answer"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        forum_root_events(&db, tenant, reply_events).await.len(),
+        initial + 1
+    );
+    moderation
+        .approve_reply(tenant, reply.id, topic_id, admin)
+        .await
+        .unwrap();
+    assert_eq!(
+        forum_root_events(&db, tenant, reply_events).await.len(),
+        initial + 2
+    );
+    assert_eq!(
+        forum_root_events(&db, tenant, "forum.topic.replied")
+            .await
+            .len(),
+        1
+    );
 }

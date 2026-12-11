@@ -8,11 +8,13 @@ use tokio::io::AsyncReadExt;
 use uuid::Uuid;
 
 use crate::{
-    ArtifactBlobStore, ControlPlaneInfrastructure, DurableArtifactBlobStore,
-    ArtifactBlobGcClaimOutcome, ArtifactBlobGcMarkOutcome, ArtifactBlobGcReport,
-    ArtifactBlobRetentionPolicy, ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS,
-    ModuleArtifactNodeAssignmentWorkItem, ModuleInstallationError, SeaOrmArtifactInstallationStore, StagedArtifactBlob,
-    installation::{BlobGeneration, LegacyBlobCopyAdmission, LegacyBlobCopyReceipt, sha256_digest, valid_digest},
+    ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS, ArtifactBlobGcClaimOutcome, ArtifactBlobGcMarkOutcome,
+    ArtifactBlobGcReport, ArtifactBlobRetentionPolicy, ArtifactBlobStore,
+    ControlPlaneInfrastructure, DurableArtifactBlobStore, ModuleArtifactNodeAssignmentWorkItem,
+    ModuleInstallationError, SeaOrmArtifactInstallationStore, StagedArtifactBlob,
+    installation::{
+        BlobGeneration, LegacyBlobCopyAdmission, LegacyBlobCopyReceipt, sha256_digest, valid_digest,
+    },
 };
 
 /// Durable artifact CAS backed by platform-controlled object storage.
@@ -98,7 +100,9 @@ impl StorageArtifactBlobStore {
 
     fn require_writable(&self) -> Result<(), ModuleInstallationError> {
         if self.read_only {
-            return Err(ModuleInstallationError::Blob("read-only artifact CAS cannot mutate storage".into()));
+            return Err(ModuleInstallationError::Blob(
+                "read-only artifact CAS cannot mutate storage".into(),
+            ));
         }
         Ok(())
     }
@@ -119,13 +123,17 @@ impl StorageArtifactBlobStore {
 
     fn generation_runtime(&self) -> Result<&StorageRuntime, ModuleInstallationError> {
         self.generation_storage.as_ref().ok_or_else(|| {
-            ModuleInstallationError::Blob("generation CAS requires an explicit generation storage client".into())
+            ModuleInstallationError::Blob(
+                "generation CAS requires an explicit generation storage client".into(),
+            )
         })
     }
 
     fn generation_path(&self, id: Uuid) -> Result<String, ModuleInstallationError> {
         if id.is_nil() {
-            return Err(ModuleInstallationError::Blob("nil CAS generation identity".into()));
+            return Err(ModuleInstallationError::Blob(
+                "nil CAS generation identity".into(),
+            ));
         }
         Ok(format!("{}/objects/platform/generations/{id}", self.prefix))
     }
@@ -145,7 +153,9 @@ impl StorageArtifactBlobStore {
             || !valid_digest(&assignment.release_digest)
             || !valid_digest(&assignment.payload_digest)
         {
-            return Err(ModuleInstallationError::Blob("invalid CAS assignment locator".into()));
+            return Err(ModuleInstallationError::Blob(
+                "invalid CAS assignment locator".into(),
+            ));
         }
         match work.payload_generation_id {
             Some(id) => {
@@ -158,9 +168,15 @@ impl StorageArtifactBlobStore {
                 Self::read_verified_with(runtime, &assignment.payload_digest, &key).await
             }
             None if self.generation_authority.is_none() => {
-                self.read_verified_path(&assignment.payload_digest, &self.blob_path(&assignment.payload_digest)?).await
+                self.read_verified_path(
+                    &assignment.payload_digest,
+                    &self.blob_path(&assignment.payload_digest)?,
+                )
+                .await
             }
-            None => Err(ModuleInstallationError::Blob("generation CAS requires an owner locator".into())),
+            None => Err(ModuleInstallationError::Blob(
+                "generation CAS requires an owner locator".into(),
+            )),
         }
     }
 
@@ -170,7 +186,9 @@ impl StorageArtifactBlobStore {
         generation: &BlobGeneration,
     ) -> Result<Vec<u8>, ModuleInstallationError> {
         if self.generation_path(generation.id)? != generation.storage_key {
-            return Err(ModuleInstallationError::Blob("noncanonical CAS generation key".into()));
+            return Err(ModuleInstallationError::Blob(
+                "noncanonical CAS generation key".into(),
+            ));
         }
         Self::read_verified_with(self.generation_runtime()?, digest, &generation.storage_key).await
     }
@@ -189,27 +207,41 @@ impl StorageArtifactBlobStore {
             options.mode = PutMode::Create;
             // Do not accept AlreadyExists as ownership of a fresh allocation,
             // and never retry a write to this key after an uncertain result.
-            runtime.objects.put_opts(
-                &Path::from(key.as_str()),
-                bytes::Bytes::copy_from_slice(bytes).into(),
-                options,
-            ).await.map_err(Self::storage_error)?;
+            runtime
+                .objects
+                .put_opts(
+                    &Path::from(key.as_str()),
+                    bytes::Bytes::copy_from_slice(bytes).into(),
+                    options,
+                )
+                .await
+                .map_err(Self::storage_error)?;
         }
-        let verified = self.read_generation(&staged.digest, &reservation.generation).await?;
+        let verified = self
+            .read_generation(&staged.digest, &reservation.generation)
+            .await?;
         if verified.len() as u64 != staged.size_bytes {
-            return Err(ModuleInstallationError::Blob("CAS generation size mismatch".into()));
+            return Err(ModuleInstallationError::Blob(
+                "CAS generation size mismatch".into(),
+            ));
         }
-        let active = authority.publish_blob_generation(staged, &reservation).await?;
+        let active = authority
+            .publish_blob_generation(staged, &reservation)
+            .await?;
         if active != reservation.generation {
             // Another publisher won after this worker reserved its key.
             // Verify the actual winner, never substitute the losing bytes.
             let verified = self.read_generation(&staged.digest, &active).await?;
             if verified.len() as u64 != staged.size_bytes {
-                return Err(ModuleInstallationError::Blob("CAS generation size mismatch".into()));
+                return Err(ModuleInstallationError::Blob(
+                    "CAS generation size mismatch".into(),
+                ));
             }
         }
         if authority.active_blob_generation(&staged.digest).await? != Some(active) {
-            return Err(ModuleInstallationError::Blob("CAS active generation changed".into()));
+            return Err(ModuleInstallationError::Blob(
+                "CAS active generation changed".into(),
+            ));
         }
         Ok(())
     }
@@ -223,41 +255,60 @@ impl StorageArtifactBlobStore {
         digest: &str,
     ) -> Result<LegacyBlobCopyReceipt, ModuleInstallationError> {
         let authority = self.generation_authority.as_ref().ok_or_else(|| {
-            ModuleInstallationError::Blob("legacy CAS copy requires owner generation composition".into())
+            ModuleInstallationError::Blob(
+                "legacy CAS copy requires owner generation composition".into(),
+            )
         })?;
         let runtime = self.generation_runtime()?;
         let source_key = self.blob_path(digest)?;
         let source = self.read_verified_path(digest, &source_key).await?;
-        let size_bytes = u64::try_from(source.len()).map_err(|error| {
-            ModuleInstallationError::Blob(error.to_string())
-        })?;
-        let receipt = match authority.reserve_legacy_blob_copy(digest, size_bytes).await? {
+        let size_bytes = u64::try_from(source.len())
+            .map_err(|error| ModuleInstallationError::Blob(error.to_string()))?;
+        let receipt = match authority
+            .reserve_legacy_blob_copy(digest, size_bytes)
+            .await?
+        {
             LegacyBlobCopyAdmission::Prepared(receipt) => receipt,
             LegacyBlobCopyAdmission::Allocate(generation) => {
                 if self.generation_path(generation.id)? != generation.storage_key {
-                    return Err(ModuleInstallationError::Blob("noncanonical legacy CAS copy destination".into()));
+                    return Err(ModuleInstallationError::Blob(
+                        "noncanonical legacy CAS copy destination".into(),
+                    ));
                 }
                 let mut options = runtime.put_options("application/octet-stream");
                 options.mode = PutMode::Create;
-                runtime.objects.put_opts(
-                    &Path::from(generation.storage_key.as_str()),
-                    bytes::Bytes::from(source).into(),
-                    options,
-                ).await.map_err(Self::storage_error)?;
+                runtime
+                    .objects
+                    .put_opts(
+                        &Path::from(generation.storage_key.as_str()),
+                        bytes::Bytes::from(source).into(),
+                        options,
+                    )
+                    .await
+                    .map_err(Self::storage_error)?;
                 // A failed/ambiguous create is never retried at this key.
                 // Rehash the actual target and recheck the legacy source
                 // before making the durable verification receipt.
-                Self::verify_legacy_copy_size(runtime, digest, &generation.storage_key, size_bytes).await?;
-                Self::verify_legacy_copy_size(&self.storage, digest, &source_key, size_bytes).await?;
-                authority.record_legacy_blob_copy(digest, &generation, size_bytes).await?
+                Self::verify_legacy_copy_size(runtime, digest, &generation.storage_key, size_bytes)
+                    .await?;
+                Self::verify_legacy_copy_size(&self.storage, digest, &source_key, size_bytes)
+                    .await?;
+                authority
+                    .record_legacy_blob_copy(digest, &generation, size_bytes)
+                    .await?
             }
         };
         // A concurrent attempt may have won. Replay proves the selected
         // physical bytes, not merely the existence of a SQL receipt.
         Self::verify_legacy_copy_size(
-            runtime, digest, &self.generation_path(receipt.generation_id)?, receipt.size_bytes,
-        ).await?;
-        Self::verify_legacy_copy_size(&self.storage, digest, &source_key, receipt.size_bytes).await?;
+            runtime,
+            digest,
+            &self.generation_path(receipt.generation_id)?,
+            receipt.size_bytes,
+        )
+        .await?;
+        Self::verify_legacy_copy_size(&self.storage, digest, &source_key, receipt.size_bytes)
+            .await?;
         Ok(receipt)
     }
 
@@ -269,7 +320,9 @@ impl StorageArtifactBlobStore {
     ) -> Result<(), ModuleInstallationError> {
         let bytes = Self::read_verified_with(runtime, digest, key).await?;
         if u64::try_from(bytes.len()).ok() != Some(expected_size) {
-            return Err(ModuleInstallationError::Blob("legacy CAS copy size mismatch".into()));
+            return Err(ModuleInstallationError::Blob(
+                "legacy CAS copy size mismatch".into(),
+            ));
         }
         Ok(())
     }
@@ -281,44 +334,75 @@ impl StorageArtifactBlobStore {
         retention: &dyn ArtifactBlobRetentionPolicy,
     ) -> Result<ArtifactBlobGcReport, ModuleInstallationError> {
         let authority = self.generation_authority.as_ref().ok_or_else(|| {
-            ModuleInstallationError::Blob("generation GC requires owner generation composition".into())
+            ModuleInstallationError::Blob(
+                "generation GC requires owner generation composition".into(),
+            )
         })?;
         let runtime = self.generation_runtime()?;
         let now = self.infrastructure.now();
         let grace_ends = now
-            .checked_add_signed(chrono::Duration::seconds(ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS))
-            .ok_or_else(|| ModuleInstallationError::Store("CAS GC grace timestamp overflow".into()))?;
+            .checked_add_signed(chrono::Duration::seconds(
+                ARTIFACT_BLOB_GC_GRACE_PERIOD_SECONDS,
+            ))
+            .ok_or_else(|| {
+                ModuleInstallationError::Store("CAS GC grace timestamp overflow".into())
+            })?;
         let targets = authority.generation_gc_targets().await?;
         let mut report = ArtifactBlobGcReport {
             scanned: targets.len(),
             ..Default::default()
         };
         for (digest, generation) in targets {
-            if !valid_digest(&digest) || self.generation_path(generation.id)? != generation.storage_key {
-                return Err(ModuleInstallationError::Blob("noncanonical CAS GC generation locator".into()));
+            if !valid_digest(&digest)
+                || self.generation_path(generation.id)? != generation.storage_key
+            {
+                return Err(ModuleInstallationError::Blob(
+                    "noncanonical CAS GC generation locator".into(),
+                ));
             }
             if !retention.may_delete(&digest).await? {
                 ArtifactBlobGcReport::increment(&mut report.retained_by_policy)?;
                 continue;
             }
             let generation_id = Some(generation.id);
-            match authority.claim_blob_gc_for_generation(&digest, generation_id, now).await? {
+            match authority
+                .claim_blob_gc_for_generation(&digest, generation_id, now)
+                .await?
+            {
                 ArtifactBlobGcClaimOutcome::Missing => {
-                    match authority.mark_blob_gc_for_generation(&digest, generation_id, now, grace_ends).await? {
-                        ArtifactBlobGcMarkOutcome::Marked(_) => ArtifactBlobGcReport::increment(&mut report.newly_marked)?,
-                        ArtifactBlobGcMarkOutcome::AlreadyMarked(_) => ArtifactBlobGcReport::increment(&mut report.pending_grace)?,
-                        ArtifactBlobGcMarkOutcome::AlreadyDeleting(_) => ArtifactBlobGcReport::increment(&mut report.claim_in_progress)?,
-                        ArtifactBlobGcMarkOutcome::Referenced => ArtifactBlobGcReport::increment(&mut report.referenced)?,
+                    match authority
+                        .mark_blob_gc_for_generation(&digest, generation_id, now, grace_ends)
+                        .await?
+                    {
+                        ArtifactBlobGcMarkOutcome::Marked(_) => {
+                            ArtifactBlobGcReport::increment(&mut report.newly_marked)?
+                        }
+                        ArtifactBlobGcMarkOutcome::AlreadyMarked(_) => {
+                            ArtifactBlobGcReport::increment(&mut report.pending_grace)?
+                        }
+                        ArtifactBlobGcMarkOutcome::AlreadyDeleting(_) => {
+                            ArtifactBlobGcReport::increment(&mut report.claim_in_progress)?
+                        }
+                        ArtifactBlobGcMarkOutcome::Referenced => {
+                            ArtifactBlobGcReport::increment(&mut report.referenced)?
+                        }
                     }
                 }
                 ArtifactBlobGcClaimOutcome::Claimed(claim) => {
                     // The claim and irreversible retirement committed together.
                     // A delayed worker can only address this never-reused key.
-                    match runtime.objects.delete(&Path::from(generation.storage_key.as_str())).await {
+                    match runtime
+                        .objects
+                        .delete(&Path::from(generation.storage_key.as_str()))
+                        .await
+                    {
                         Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
                         Err(error) => return Err(Self::storage_error(error)),
                     }
-                    if authority.complete_blob_gc_for_generation(&digest, generation_id, claim.revision).await? {
+                    if authority
+                        .complete_blob_gc_for_generation(&digest, generation_id, claim.revision)
+                        .await?
+                    {
                         ArtifactBlobGcReport::increment(&mut report.deleted)?;
                     } else {
                         // Another worker completed the same claim (or a newer
@@ -332,8 +416,12 @@ impl StorageArtifactBlobStore {
                         ArtifactBlobGcReport::increment(&mut report.revoked)?;
                     }
                 }
-                ArtifactBlobGcClaimOutcome::GraceNotElapsed(_) => ArtifactBlobGcReport::increment(&mut report.pending_grace)?,
-                ArtifactBlobGcClaimOutcome::ClaimInProgress(_) => ArtifactBlobGcReport::increment(&mut report.claim_in_progress)?,
+                ArtifactBlobGcClaimOutcome::GraceNotElapsed(_) => {
+                    ArtifactBlobGcReport::increment(&mut report.pending_grace)?
+                }
+                ArtifactBlobGcClaimOutcome::ClaimInProgress(_) => {
+                    ArtifactBlobGcReport::increment(&mut report.claim_in_progress)?
+                }
             }
         }
         Ok(report)
@@ -363,7 +451,8 @@ impl StorageArtifactBlobStore {
         &self,
         staged: &'a StagedArtifactBlob,
     ) -> Result<&'a str, ModuleInstallationError> {
-        let invalid = || ModuleInstallationError::Blob("invalid artifact staging object key".into());
+        let invalid =
+            || ModuleInstallationError::Blob("invalid artifact staging object key".into());
         let path = staged.staging_object_key.as_deref().ok_or_else(invalid)?;
         let prefix = format!("{}/staging/platform/", self.prefix);
         let suffix = path.strip_prefix(prefix.as_str()).ok_or_else(invalid)?;
@@ -475,11 +564,19 @@ impl StorageArtifactBlobStore {
         Ok(stage)
     }
 
-    async fn read_verified_path(&self, digest: &str, path: &str) -> Result<Vec<u8>, ModuleInstallationError> {
+    async fn read_verified_path(
+        &self,
+        digest: &str,
+        path: &str,
+    ) -> Result<Vec<u8>, ModuleInstallationError> {
         Self::read_verified_with(&self.storage, digest, path).await
     }
 
-    async fn read_verified_with(runtime: &StorageRuntime, digest: &str, path: &str) -> Result<Vec<u8>, ModuleInstallationError> {
+    async fn read_verified_with(
+        runtime: &StorageRuntime,
+        digest: &str,
+        path: &str,
+    ) -> Result<Vec<u8>, ModuleInstallationError> {
         let result = runtime
             .objects
             .get(&Path::from(path))
@@ -508,26 +605,40 @@ impl StorageArtifactBlobStore {
         let mut options = self.storage.put_options(media_type);
         options.mode = PutMode::Create;
         let effect = match &self.legacy_effect_authority {
-            Some(authority) => Some(authority.admit_legacy_effect(LegacyCasEffectKind::Put, digest, &path).await?),
+            Some(authority) => Some(
+                authority
+                    .admit_legacy_effect(LegacyCasEffectKind::Put, digest, &path)
+                    .await?,
+            ),
             None => None,
         };
-        let result = self.storage.objects.put_opts(
-            &Path::from(path.as_str()),
-            bytes::Bytes::copy_from_slice(bytes).into(),
-            options,
-        ).await;
+        let result = self
+            .storage
+            .objects
+            .put_opts(
+                &Path::from(path.as_str()),
+                bytes::Bytes::copy_from_slice(bytes).into(),
+                options,
+            )
+            .await;
         // Only observed terminal provider responses settle the attempt.
         // Cancellation/unknown errors leave its durable record unresolved.
         let outcome = match &result {
             Ok(_) => Some(LegacyCasEffectOutcome::Success),
-            Err(object_store::Error::AlreadyExists { .. }) => Some(LegacyCasEffectOutcome::AlreadyExists),
-            Err(object_store::Error::Precondition { .. }) => Some(LegacyCasEffectOutcome::Precondition),
+            Err(object_store::Error::AlreadyExists { .. }) => {
+                Some(LegacyCasEffectOutcome::AlreadyExists)
+            }
+            Err(object_store::Error::Precondition { .. }) => {
+                Some(LegacyCasEffectOutcome::Precondition)
+            }
             Err(_) => None,
         };
         if let (Some(authority), Some(effect), Some(outcome)) =
             (&self.legacy_effect_authority, effect, outcome)
         {
-            authority.record_legacy_effect_returned(effect, outcome).await?;
+            authority
+                .record_legacy_effect_returned(effect, outcome)
+                .await?;
         }
         let created = match result {
             Ok(_) => true,
@@ -562,15 +673,20 @@ impl ArtifactBlobStore for StorageArtifactBlobStore {
 
     async fn get_verified(&self, digest: &str) -> Result<Vec<u8>, ModuleInstallationError> {
         if let Some(authority) = &self.generation_authority {
-            let generation = authority.active_blob_generation(digest).await?
+            let generation = authority
+                .active_blob_generation(digest)
+                .await?
                 .ok_or_else(|| ModuleInstallationError::BlobNotFound(digest.to_owned()))?;
             let bytes = self.read_generation(digest, &generation).await?;
             if authority.active_blob_generation(digest).await? != Some(generation) {
-                return Err(ModuleInstallationError::Blob("CAS active generation changed".into()));
+                return Err(ModuleInstallationError::Blob(
+                    "CAS active generation changed".into(),
+                ));
             }
             return Ok(bytes);
         }
-        self.read_verified_path(digest, &self.blob_path(digest)?).await
+        self.read_verified_path(digest, &self.blob_path(digest)?)
+            .await
     }
 }
 
@@ -644,9 +760,11 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
         }
         Self::verify_bytes(&staged.digest, &bytes)?;
         if let Some(authority) = &self.generation_authority {
-            self.publish_generation_bytes(authority, staged, &bytes).await?;
+            self.publish_generation_bytes(authority, staged, &bytes)
+                .await?;
         } else {
-            self.publish_verified(&staged.digest, &bytes, &staged.media_type).await?;
+            self.publish_verified(&staged.digest, &bytes, &staged.media_type)
+                .await?;
         }
         self.storage
             .objects
@@ -667,7 +785,9 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
 
     async fn published_digests(&self) -> Result<Vec<String>, ModuleInstallationError> {
         if self.generation_authority.is_some() {
-            return Err(ModuleInstallationError::Blob("generation GC inventory is not enabled".into()));
+            return Err(ModuleInstallationError::Blob(
+                "generation GC inventory is not enabled".into(),
+            ));
         }
         let prefix = format!("{}/objects/platform/sha256", self.prefix);
         let objects = self
@@ -701,11 +821,17 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
         use crate::storage_cutover::{LegacyCasEffectKind, LegacyCasEffectOutcome};
         self.require_writable()?;
         if self.generation_authority.is_some() {
-            return Err(ModuleInstallationError::Blob("generation GC requires an exact physical claim".into()));
+            return Err(ModuleInstallationError::Blob(
+                "generation GC requires an exact physical claim".into(),
+            ));
         }
         let path = self.blob_path(digest)?;
         let effect = match &self.legacy_effect_authority {
-            Some(authority) => Some(authority.admit_legacy_effect(LegacyCasEffectKind::Delete, digest, &path).await?),
+            Some(authority) => Some(
+                authority
+                    .admit_legacy_effect(LegacyCasEffectKind::Delete, digest, &path)
+                    .await?,
+            ),
             None => None,
         };
         let result = self.storage.objects.delete(&Path::from(path)).await;
@@ -717,7 +843,9 @@ impl DurableArtifactBlobStore for StorageArtifactBlobStore {
         if let (Some(authority), Some(effect), Some(outcome)) =
             (&self.legacy_effect_authority, effect, outcome)
         {
-            authority.record_legacy_effect_returned(effect, outcome).await?;
+            authority
+                .record_legacy_effect_returned(effect, outcome)
+                .await?;
         }
         result.map_err(Self::storage_error)
     }
@@ -823,9 +951,15 @@ mod tests {
                 .await
                 .is_err()
         );
-        store.publish(&staged).await.expect("original stage remains");
+        store
+            .publish(&staged)
+            .await
+            .expect("original stage remains");
         assert_eq!(
-            store.get_verified(&original_digest).await.expect("original"),
+            store
+                .get_verified(&original_digest)
+                .await
+                .expect("original"),
             original
         );
         tokio::fs::remove_dir_all(directory).await.expect("cleanup");
@@ -844,7 +978,10 @@ mod tests {
             .stage(&digest, "application/octet-stream", payload)
             .await
             .expect("second");
-        store.put_verified(&digest, payload).await.expect("published");
+        store
+            .put_verified(&digest, payload)
+            .await
+            .expect("published");
         let mut forged = first.clone();
         for path in [
             second.staging_object_key.clone().expect("second key"),
@@ -865,7 +1002,10 @@ mod tests {
         let (store, directory) = store();
         let payload = b"orphan";
         let digest = sha256_digest(payload);
-        let path = format!("module-artifact/objects/platform/sha256/zz/zz/{}", &digest[7..]);
+        let path = format!(
+            "module-artifact/objects/platform/sha256/zz/zz/{}",
+            &digest[7..]
+        );
         store
             .storage
             .objects

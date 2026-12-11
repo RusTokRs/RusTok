@@ -250,10 +250,8 @@ mod tests {
     #[test]
     fn reply_cursor_round_trips_and_rejects_oversized_raw_tokens() {
         let cursor = ReplyCursor {
-            created_at: chrono::DateTime::parse_from_rfc3339(
-                "2026-01-01T00:00:00.123456789+00:00",
-            )
-            .unwrap(),
+            created_at: chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00.123456789+00:00")
+                .unwrap(),
             id: Uuid::new_v4(),
         };
         let encoded = cursor.encode();

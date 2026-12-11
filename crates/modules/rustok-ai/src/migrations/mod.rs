@@ -50,7 +50,10 @@ mod tests {
         ];
         let migrations = AiMigrationSource.migrations();
         assert_eq!(
-            migrations.iter().map(|migration| migration.name()).collect::<Vec<_>>(),
+            migrations
+                .iter()
+                .map(|migration| migration.name())
+                .collect::<Vec<_>>(),
             expected,
         );
         assert!(AiMigrationSource.migration_dependencies().is_empty());

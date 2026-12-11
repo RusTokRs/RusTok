@@ -81,9 +81,14 @@ impl ForumCategoryAudienceViewer {
         if security.actor_kind == SecurityActorKind::User
             && security.user_id.is_none_or(|id| id.is_nil())
         {
-            return Err(ForumError::forbidden("Forum category read requires an authenticated user"));
+            return Err(ForumError::forbidden(
+                "Forum category read requires an authenticated user",
+            ));
         }
-        Ok(Self { security, port_context: None })
+        Ok(Self {
+            security,
+            port_context: None,
+        })
     }
 
     pub fn is_authenticated(&self) -> bool {
@@ -171,7 +176,8 @@ impl ForumCategoryAudienceVisibilityService {
                 "Forum category write visibility requires an authenticated viewer".to_string(),
             ));
         }
-        self.policy_allows(txn, tenant_id, category_id, viewer).await
+        self.policy_allows(txn, tenant_id, category_id, viewer)
+            .await
     }
 
     async fn policy_allows<C: ConnectionTrait + AsForumTaxonomyConnection>(
@@ -245,14 +251,22 @@ impl ForumCategoryAudienceVisibilityService {
         }
 
         let Some(context) = viewer.port_context.as_ref() else {
-            let facts = viewer.security.user_id.map(|user_id| ForumAudienceFacts {
-                tenant_id,
-                user_id,
-                ..ForumAudienceFacts::default()
-            }).unwrap_or_default();
+            let facts = viewer
+                .security
+                .user_id
+                .map(|user_id| ForumAudienceFacts {
+                    tenant_id,
+                    user_id,
+                    ..ForumAudienceFacts::default()
+                })
+                .unwrap_or_default();
             return Ok(ForumAudienceEvaluator::decide(
-                tenant_id, constraints, &viewer.security, &facts,
-            )?.allowed);
+                tenant_id,
+                constraints,
+                &viewer.security,
+                &facts,
+            )?
+            .allowed);
         };
         let mut facts = self
             .facts_resolver

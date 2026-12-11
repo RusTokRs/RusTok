@@ -346,7 +346,10 @@ struct UpdateTopicInput {
     locale: String,
     #[serde(rename = "expectedSourceRevisionId")]
     expected_source_revision_id: Option<String>,
-    #[serde(rename = "removeQuoteRevisionIds", skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        rename = "removeQuoteRevisionIds",
+        skip_serializing_if = "Vec::is_empty"
+    )]
     remove_quote_revision_ids: Vec<String>,
     title: Option<String>,
     body: Option<RichTextDocument>,
@@ -586,8 +589,11 @@ pub async fn fetch_historical_quote(
         }),
         token,
         tenant_slug,
-    ).await?;
-    Ok(response.quote.filter(|quote| crate::core::historical_quote_matches(&reference, quote)))
+    )
+    .await?;
+    Ok(response
+        .quote
+        .filter(|quote| crate::core::historical_quote_matches(&reference, quote)))
 }
 
 pub async fn fetch_topic(
@@ -636,7 +642,9 @@ pub async fn update_topic(
     draft: TopicDraft,
 ) -> Result<TopicDetail, ApiError> {
     if draft.expected_source_revision_id.is_none() {
-        return Err("Forum editor source revision is unavailable; reopen the topic before saving".into());
+        return Err(
+            "Forum editor source revision is unavailable; reopen the topic before saving".into(),
+        );
     }
     let current = fetch_topic(
         token.clone(),

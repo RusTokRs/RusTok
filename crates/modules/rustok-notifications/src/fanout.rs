@@ -9,8 +9,8 @@ use crate::{
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use rustok_core::ModuleRuntimeExtensions;
 use sea_orm::{
-    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, EntityTrait,
-    QueryFilter, TransactionTrait, sea_query::OnConflict,
+    ActiveModelTrait, ActiveValue::Set, ColumnTrait, Condition, ConnectionTrait,
+    DatabaseConnection, EntityTrait, QueryFilter, TransactionTrait, sea_query::OnConflict,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -584,11 +584,15 @@ impl NotificationFanoutService {
                     fanout_job::Column::TenantId,
                     fanout_job::Column::SourceSlug,
                     fanout_job::Column::SourceEventId,
-                ]).do_nothing().to_owned(),
+                ])
+                .do_nothing()
+                .to_owned(),
             )
             .exec_without_returning(db)
             .await?;
-        let job = self.find_job(db, event).await?
+        let job = self
+            .find_job(db, event)
+            .await?
             .ok_or(NotificationError::SourceIdentityConflict)?;
         ensure_job_identity(&job, event, notification_type, &descriptor_json)?;
         Ok(job)
@@ -832,7 +836,11 @@ fn validate_source_event(event: &NotificationSourceEventRef) -> NotificationResu
 /// Lease owner is a per-claim fence, not a reusable worker identity. Retain
 /// the worker prefix for diagnostics within the existing column width.
 pub(crate) fn new_lease_owner(worker_id: &str) -> String {
-    format!("{}:{}", truncate(worker_id, MAX_WORKER_ID_BYTES - 37), Uuid::new_v4())
+    format!(
+        "{}:{}",
+        truncate(worker_id, MAX_WORKER_ID_BYTES - 37),
+        Uuid::new_v4()
+    )
 }
 
 fn validate_worker_id(worker_id: &str) -> NotificationResult<()> {

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateTopicInput, ForumError, ForumModule,
-    ForumTopicMergeService, MergeForumTopicInput, TopicService,
-    MAX_FORUM_TOPIC_CANONICAL_REDIRECT_HOPS,
+    ForumTopicMergeService, MAX_FORUM_TOPIC_CANONICAL_REDIRECT_HOPS, MergeForumTopicInput,
+    TopicService,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -302,38 +302,94 @@ async fn merge_rejects_extending_existing_redirects_past_reader_limit() -> TestR
     let limit = MAX_FORUM_TOPIC_CANONICAL_REDIRECT_HOPS;
     let mut ids = Vec::new();
     for index in 0..=limit + 1 {
-        ids.push(create_topic(&db, &bus, tenant, category, admin.clone(), &format!("depth-{index}")).await?);
+        ids.push(
+            create_topic(
+                &db,
+                &bus,
+                tenant,
+                category,
+                admin.clone(),
+                &format!("depth-{index}"),
+            )
+            .await?,
+        );
     }
     let merge = ForumTopicMergeService::new(db.clone(), bus.clone());
     // Each edge is a real merge. All earlier receipts remain immutable.
     for index in 0..limit {
-        merge.merge_topic(tenant, ids[index + 1], admin.clone(), MergeForumTopicInput {
-            operation_id: Uuid::new_v4(), source_topic_id: ids[index],
-            reason: "Build canonical redirect chain".into(),
-        }).await?;
+        merge
+            .merge_topic(
+                tenant,
+                ids[index + 1],
+                admin.clone(),
+                MergeForumTopicInput {
+                    operation_id: Uuid::new_v4(),
+                    source_topic_id: ids[index],
+                    reason: "Build canonical redirect chain".into(),
+                },
+            )
+            .await?;
     }
     let topics = TopicService::new(db.clone(), bus)
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
-    let before = topics.resolve_canonical_topic(tenant, admin.clone(), ids[0]).await?;
+    let before = topics
+        .resolve_canonical_topic(tenant, admin.clone(), ids[0])
+        .await?;
     assert_eq!(before.hop_count, limit as u32);
     assert_eq!(before.canonical_topic_id, ids[limit]);
 
     // Additional inbound fan-in that does not extend an existing long chain
     // remains legal even when its destination already has long predecessors.
-    let extra = create_topic(&db, &TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
-        tenant, category, admin.clone(), "depth-extra").await?;
-    merge.merge_topic(tenant, ids[limit], admin.clone(), MergeForumTopicInput {
-        operation_id: Uuid::new_v4(), source_topic_id: extra,
-        reason: "Merge another independent predecessor".into(),
-    }).await?;
+    let extra = create_topic(
+        &db,
+        &TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+        tenant,
+        category,
+        admin.clone(),
+        "depth-extra",
+    )
+    .await?;
+    merge
+        .merge_topic(
+            tenant,
+            ids[limit],
+            admin.clone(),
+            MergeForumTopicInput {
+                operation_id: Uuid::new_v4(),
+                source_topic_id: extra,
+                reason: "Merge another independent predecessor".into(),
+            },
+        )
+        .await?;
     let rejected_id = Uuid::new_v4();
-    let rejected = merge.merge_topic(tenant, ids[limit + 1], admin.clone(), MergeForumTopicInput {
-        operation_id: rejected_id, source_topic_id: ids[limit],
-        reason: "Would make existing links unresolvable".into(),
-    }).await;
-    assert!(matches!(rejected, Err(ForumError::Validation(message)) if message.contains("canonical redirect limit")));
-    assert_eq!(topics.resolve_canonical_topic(tenant, admin.clone(), ids[0]).await?, before);
-    assert_eq!(topics.resolve_canonical_topic(tenant, admin.clone(), ids[limit + 1]).await?.hop_count, 0);
+    let rejected = merge
+        .merge_topic(
+            tenant,
+            ids[limit + 1],
+            admin.clone(),
+            MergeForumTopicInput {
+                operation_id: rejected_id,
+                source_topic_id: ids[limit],
+                reason: "Would make existing links unresolvable".into(),
+            },
+        )
+        .await;
+    assert!(
+        matches!(rejected, Err(ForumError::Validation(message)) if message.contains("canonical redirect limit"))
+    );
+    assert_eq!(
+        topics
+            .resolve_canonical_topic(tenant, admin.clone(), ids[0])
+            .await?,
+        before
+    );
+    assert_eq!(
+        topics
+            .resolve_canonical_topic(tenant, admin.clone(), ids[limit + 1])
+            .await?
+            .hop_count,
+        0
+    );
     let row = db.query_one_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
         "SELECT COUNT(*) AS value FROM forum_topic_merge_operations WHERE tenant_id = ? AND operation_id = ?",

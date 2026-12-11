@@ -219,15 +219,15 @@ impl SchemaRegistry {
             let link_path = path.links();
             // Field type and cardinality come from the same logical lookup as
             // validation. Only the relation alias belongs to plan construction.
-            let resolved = self
-                .resolve_field(&query.schema, &path)
-                .map_err(|error| match error {
-                    QueryValidationError::Registry(error) => QueryPlanError::Registry(error),
-                    QueryValidationError::UnknownField { schema, field } => {
-                        QueryPlanError::ValidatedFieldMissing { schema, field }
-                    }
-                    error => QueryPlanError::Validation(error),
-                })?;
+            let resolved =
+                self.resolve_field(&query.schema, &path)
+                    .map_err(|error| match error {
+                        QueryValidationError::Registry(error) => QueryPlanError::Registry(error),
+                        QueryValidationError::UnknownField { schema, field } => {
+                            QueryPlanError::ValidatedFieldMissing { schema, field }
+                        }
+                        error => QueryPlanError::Validation(error),
+                    })?;
             let relation_alias = aliases
                 .get(link_path)
                 .cloned()

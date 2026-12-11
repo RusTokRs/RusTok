@@ -78,6 +78,9 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
             "m20260806_000014_add_translation_target_support",
             vec!["m20260803_000001_create_owner_operation_receipts"],
         ),
-        MigrationDependencyDescriptor::new("m20261208_000239_order_pages_translation_changes", vec!["m20260806_000014_add_translation_target_support"]),
+        MigrationDependencyDescriptor::new(
+            "m20261208_000239_order_pages_translation_changes",
+            vec!["m20260806_000014_add_translation_target_support"],
+        ),
     ]
 }

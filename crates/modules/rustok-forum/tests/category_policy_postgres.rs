@@ -47,17 +47,23 @@ async fn postgres_standalone_topic_policy_waits_for_category_tree_writer() -> Te
                     tenant,
                     category,
                     admin,
-                    UpdateCategoryTopicPolicyInput { allows_topics: false },
+                    UpdateCategoryTopicPolicyInput {
+                        allows_topics: false,
+                    },
                 )
                 .await
         });
         let waited = timeout(Duration::from_millis(120), &mut writer).await;
         holder.commit().await?;
-        assert!(waited.is_err(), "standalone policy writer bypassed the category-tree fence");
+        assert!(
+            waited.is_err(),
+            "standalone policy writer bypassed the category-tree fence"
+        );
         let result = timeout(Duration::from_secs(5), writer).await???;
         assert!(!result.allows_topics);
         Ok(())
-    }.await;
+    }
+    .await;
     context.cleanup().await?;
     outcome
 }

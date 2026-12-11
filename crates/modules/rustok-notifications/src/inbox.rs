@@ -130,7 +130,9 @@ impl NotificationInboxOpenService {
             notification::Entity::find()
                 .filter(notification::Column::State.eq(NotificationState::Unread)),
             |_| {
-                count = count.checked_add(1).ok_or(NotificationError::InvalidDescriptor)?;
+                count = count
+                    .checked_add(1)
+                    .ok_or(NotificationError::InvalidDescriptor)?;
                 Ok(true)
             },
         )
@@ -167,7 +169,10 @@ impl NotificationInboxOpenService {
                         .add(notification::Column::CreatedAt.lt(position.created_at.to_owned()))
                         .add(
                             Condition::all()
-                                .add(notification::Column::CreatedAt.eq(position.created_at.to_owned()))
+                                .add(
+                                    notification::Column::CreatedAt
+                                        .eq(position.created_at.to_owned()),
+                                )
                                 .add(notification::Column::Id.lt(position.id)),
                         ),
                 );
@@ -229,7 +234,9 @@ impl NotificationInboxOpenService {
         let has_more = items.len() > limit;
         items.truncate(limit);
         let next_cursor = if has_more {
-            items.last().map(|item| encode_inbox_position_cursor(&item.created_at, item.id))
+            items
+                .last()
+                .map(|item| encode_inbox_position_cursor(&item.created_at, item.id))
         } else {
             None
         };
@@ -365,7 +372,12 @@ impl NotificationInboxListService {
         }
 
         self.open
-            .visible_page(request.tenant_id, request.recipient_id, select, limit as usize)
+            .visible_page(
+                request.tenant_id,
+                request.recipient_id,
+                select,
+                limit as usize,
+            )
             .await
     }
 }

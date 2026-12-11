@@ -7,14 +7,14 @@ use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::topic_read_transport::{
-    ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
-};
 use crate::reply_create_transport::{
     ForumReplyCreateTransport, reply_create_audience_port_context,
 };
 use crate::topic_create_transport::{
     ForumTopicCreateTransport, topic_create_audience_port_context,
+};
+use crate::topic_read_transport::{
+    ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
 };
 use crate::{
     CreateReplyCommandInput, CreateTopicCommandInput, ForumQuoteReferenceInput,
@@ -152,7 +152,9 @@ impl ForumContentCommandMutation {
             tenant_id,
             auth,
             request,
-            request.map(|r| r.locale.as_str()).filter(|l| !l.trim().is_empty())
+            request
+                .map(|r| r.locale.as_str())
+                .filter(|l| !l.trim().is_empty())
                 .unwrap_or(tenant.default_locale.as_str()),
         )?;
         let topic = super::forum_graphql_runtime(ctx)
@@ -252,7 +254,9 @@ impl ForumContentCommandMutation {
             tenant_id,
             auth,
             request,
-            request.map(|r| r.locale.as_str()).filter(|l| !l.trim().is_empty())
+            request
+                .map(|r| r.locale.as_str())
+                .filter(|l| !l.trim().is_empty())
                 .unwrap_or(tenant.default_locale.as_str()),
         )?;
         let reply = super::forum_graphql_runtime(ctx)

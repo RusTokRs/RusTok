@@ -1,11 +1,13 @@
 //! Non-serving owner broker boundary. A durable dispatch is not provider-side revocation.
-use super::{ArtifactStorageCutoverService, StorageCredentialIssuance, conflict,
-    lock_credential_fence_drain, store_error};
+use super::{
+    ArtifactStorageCutoverService, StorageCredentialIssuance, conflict,
+    lock_credential_fence_drain, store_error,
+};
+use crate::{ModuleInstallationError, backend::SupportedBackend};
 use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DatabaseTransaction, Statement};
 use std::time::Duration;
 use uuid::Uuid;
-use crate::{ModuleInstallationError, backend::SupportedBackend};
 
 const PROVIDER_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -17,8 +19,11 @@ const PROVIDER_CALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub trait StorageCredentialProvider: Send + Sync {
     type Credential: Send;
 
-    async fn issue_once(&self, request: &StorageCredentialIssuance, identity_digest: &str)
-        -> Result<Self::Credential, StorageCredentialProviderError>;
+    async fn issue_once(
+        &self,
+        request: &StorageCredentialIssuance,
+        identity_digest: &str,
+    ) -> Result<Self::Credential, StorageCredentialProviderError>;
 }
 
 /// Deliberately redacted: failure may hide a completed provider effect.
@@ -52,7 +57,10 @@ pub struct StorageCredentialDispatchRecord {
     pub returned_at: Option<DateTime<Utc>>,
 }
 
-async fn ensure_visibility(tx: &DatabaseTransaction, backend: SupportedBackend) -> Result<(), ModuleInstallationError> {
+async fn ensure_visibility(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+) -> Result<(), ModuleInstallationError> {
     if backend == SupportedBackend::Postgres {
         let row = tx.query_one_raw(Statement::from_string(backend.db_backend(),
             "SELECT row_security_active('module_artifact_storage_principals'::regclass)
@@ -63,15 +71,19 @@ async fn ensure_visibility(tx: &DatabaseTransaction, backend: SupportedBackend) 
                  OR row_security_active('module_artifact_storage_credential_returns'::regclass) AS incomplete",
         )).await.map_err(store_error)?.ok_or_else(|| store_error("dispatch visibility check returned no row"))?;
         if row.try_get::<bool>("", "incomplete").map_err(store_error)? {
-            return Err(store_error("storage credential dispatch requires complete visibility"));
+            return Err(store_error(
+                "storage credential dispatch requires complete visibility",
+            ));
         }
     }
     Ok(())
 }
 
-async fn load(tx: &DatabaseTransaction, backend: SupportedBackend, issuance_id: Uuid)
-    -> Result<Option<StorageCredentialDispatchRecord>, ModuleInstallationError>
-{
+async fn load(
+    tx: &DatabaseTransaction,
+    backend: SupportedBackend,
+    issuance_id: Uuid,
+) -> Result<Option<StorageCredentialDispatchRecord>, ModuleInstallationError> {
     let row = tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
         format!("SELECT a.recorded_at AS dispatched_at,b.outcome,b.recorded_at AS returned_at
                  FROM module_artifact_storage_credential_dispatches a
@@ -81,8 +93,12 @@ async fn load(tx: &DatabaseTransaction, backend: SupportedBackend, issuance_id: 
         vec![backend.uuid_value(issuance_id)],
     )).await.map_err(store_error)?;
     row.map(|row| {
-        let dispatched_at = backend.datetime_from_row(&row, "dispatched_at").map_err(store_error)?;
-        let returned_at = backend.optional_datetime_from_row(&row, "returned_at").map_err(store_error)?;
+        let dispatched_at = backend
+            .datetime_from_row(&row, "dispatched_at")
+            .map_err(store_error)?;
+        let returned_at = backend
+            .optional_datetime_from_row(&row, "returned_at")
+            .map_err(store_error)?;
         let outcome: Option<String> = row.try_get("", "outcome").map_err(store_error)?;
         let outcome = match (outcome.as_deref(), returned_at) {
             (None, None) => None,
@@ -92,10 +108,20 @@ async fn load(tx: &DatabaseTransaction, backend: SupportedBackend, issuance_id: 
                 "uncertain" => StorageCredentialDispatchOutcome::Uncertain,
                 _ => return Err(store_error("invalid storage credential dispatch outcome")),
             }),
-            _ => return Err(store_error("inconsistent storage credential dispatch return")),
+            _ => {
+                return Err(store_error(
+                    "inconsistent storage credential dispatch return",
+                ));
+            }
         };
-        Ok(StorageCredentialDispatchRecord { issuance_id, dispatched_at, outcome, returned_at })
-    }).transpose()
+        Ok(StorageCredentialDispatchRecord {
+            issuance_id,
+            dispatched_at,
+            outcome,
+            returned_at,
+        })
+    })
+    .transpose()
 }
 
 // Private, non-Clone capability. The only constructor follows a fresh
@@ -106,9 +132,10 @@ struct DispatchPermit {
 }
 
 impl ArtifactStorageCutoverService {
-    async fn admit_credential_dispatch(&self, request: StorageCredentialIssuance)
-        -> Result<DispatchPermit, ModuleInstallationError>
-    {
+    async fn admit_credential_dispatch(
+        &self,
+        request: StorageCredentialIssuance,
+    ) -> Result<DispatchPermit, ModuleInstallationError> {
         let (tx, backend) = self.transaction().await?;
         ensure_visibility(&tx, backend).await?;
         lock_credential_fence_drain(&tx, backend, request.drain_id).await?;
@@ -130,29 +157,47 @@ impl ArtifactStorageCutoverService {
         if !crate::installation::valid_digest(&identity_digest) {
             return Err(store_error("invalid storage principal identity commitment"));
         }
-        let inserted = tx.execute_raw(Statement::from_sql_and_values(backend.db_backend(),
-            format!("INSERT INTO module_artifact_storage_credential_dispatches
+        let inserted = tx
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "INSERT INTO module_artifact_storage_credential_dispatches
                      (issuance_id,principal_id,drain_id,plan_id,recorded_at)
-                     VALUES ({p}1,{p}2,{p}3,{p}4,{p}5)"),
-            vec![backend.uuid_value(request.issuance_id), backend.uuid_value(request.principal_id),
-                backend.uuid_value(request.drain_id), backend.uuid_value(request.plan_id),
-                backend.datetime_value(self.infrastructure.now())],
-        )).await.map_err(store_error)?;
-        if inserted.rows_affected()!=1 {
+                     VALUES ({p}1,{p}2,{p}3,{p}4,{p}5)"
+                ),
+                vec![
+                    backend.uuid_value(request.issuance_id),
+                    backend.uuid_value(request.principal_id),
+                    backend.uuid_value(request.drain_id),
+                    backend.uuid_value(request.plan_id),
+                    backend.datetime_value(self.infrastructure.now()),
+                ],
+            ))
+            .await
+            .map_err(store_error)?;
+        if inserted.rows_affected() != 1 {
             return Err(store_error("storage credential dispatch not recorded"));
         }
-        let observed = load(&tx, backend, request.issuance_id).await?
+        let observed = load(&tx, backend, request.issuance_id)
+            .await?
             .ok_or_else(|| store_error("storage credential dispatch disappeared"))?;
         if observed.outcome.is_some() {
-            return Err(store_error("new storage credential dispatch already returned"));
+            return Err(store_error(
+                "new storage credential dispatch already returned",
+            ));
         }
         tx.commit().await.map_err(store_error)?;
-        Ok(DispatchPermit { request, identity_digest })
+        Ok(DispatchPermit {
+            request,
+            identity_digest,
+        })
     }
 
-    async fn record_credential_dispatch_return(&self, permit: DispatchPermit, has_response: bool)
-        -> Result<StorageCredentialDispatchOutcome, ModuleInstallationError>
-    {
+    async fn record_credential_dispatch_return(
+        &self,
+        permit: DispatchPermit,
+        has_response: bool,
+    ) -> Result<StorageCredentialDispatchOutcome, ModuleInstallationError> {
         let request = permit.request;
         let (tx, backend) = self.transaction().await?;
         ensure_visibility(&tx, backend).await?;
@@ -174,21 +219,37 @@ impl ArtifactStorageCutoverService {
             (true, false) => StorageCredentialDispatchOutcome::ResponseDiscarded,
             (false, _) => StorageCredentialDispatchOutcome::Uncertain,
         };
-        let inserted = tx.execute_raw(Statement::from_sql_and_values(backend.db_backend(),
-            format!("INSERT INTO module_artifact_storage_credential_returns
+        let inserted = tx
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "INSERT INTO module_artifact_storage_credential_returns
                      (issuance_id,principal_id,drain_id,plan_id,outcome,recorded_at)
-                     VALUES ({p}1,{p}2,{p}3,{p}4,{p}5,{p}6)"),
-            vec![backend.uuid_value(request.issuance_id), backend.uuid_value(request.principal_id),
-                backend.uuid_value(request.drain_id), backend.uuid_value(request.plan_id),
-                outcome.as_str().into(), backend.datetime_value(self.infrastructure.now())],
-        )).await.map_err(store_error)?;
-        if inserted.rows_affected()!=1 {
-            return Err(store_error("storage credential dispatch return not recorded"));
+                     VALUES ({p}1,{p}2,{p}3,{p}4,{p}5,{p}6)"
+                ),
+                vec![
+                    backend.uuid_value(request.issuance_id),
+                    backend.uuid_value(request.principal_id),
+                    backend.uuid_value(request.drain_id),
+                    backend.uuid_value(request.plan_id),
+                    outcome.as_str().into(),
+                    backend.datetime_value(self.infrastructure.now()),
+                ],
+            ))
+            .await
+            .map_err(store_error)?;
+        if inserted.rows_affected() != 1 {
+            return Err(store_error(
+                "storage credential dispatch return not recorded",
+            ));
         }
-        let observed = load(&tx, backend, request.issuance_id).await?
+        let observed = load(&tx, backend, request.issuance_id)
+            .await?
             .ok_or_else(|| store_error("storage credential dispatch return disappeared"))?;
         if observed.outcome != Some(outcome) {
-            return Err(store_error("storage credential dispatch return contradicts outcome"));
+            return Err(store_error(
+                "storage credential dispatch return contradicts outcome",
+            ));
         }
         tx.commit().await.map_err(store_error)?;
         Ok(outcome)
@@ -200,29 +261,40 @@ impl ArtifactStorageCutoverService {
     /// One that wins before response admission prevents returning the secret.
     /// Already-admitted external requests still need provider-side fencing.
     pub async fn issue_storage_credential<P: StorageCredentialProvider>(
-        &self, request: StorageCredentialIssuance, provider: &P,
+        &self,
+        request: StorageCredentialIssuance,
+        provider: &P,
     ) -> Result<P::Credential, ModuleInstallationError> {
         let reservation = self.reserve_storage_credential_issuance(request).await?;
         let permit = self.admit_credential_dispatch(reservation.issuance).await?;
-        let response = tokio::time::timeout(PROVIDER_CALL_TIMEOUT,
-            provider.issue_once(&permit.request, &permit.identity_digest)).await;
+        let response = tokio::time::timeout(
+            PROVIDER_CALL_TIMEOUT,
+            provider.issue_once(&permit.request, &permit.identity_digest),
+        )
+        .await;
         let credential = match response {
             Ok(Ok(value)) => Some(value),
             Ok(Err(_)) | Err(_) => None,
         };
-        let outcome = self.record_credential_dispatch_return(permit, credential.is_some()).await?;
+        let outcome = self
+            .record_credential_dispatch_return(permit, credential.is_some())
+            .await?;
         match (outcome, credential) {
             (StorageCredentialDispatchOutcome::ResponseAdmitted, Some(value)) => Ok(value),
-            (StorageCredentialDispatchOutcome::ResponseDiscarded, _) =>
-                Err(conflict("storage credential response discarded; reconcile provider effect")),
-            _ => Err(conflict("storage credential provider outcome uncertain; reconcile instead")),
+            (StorageCredentialDispatchOutcome::ResponseDiscarded, _) => Err(conflict(
+                "storage credential response discarded; reconcile provider effect",
+            )),
+            _ => Err(conflict(
+                "storage credential provider outcome uncertain; reconcile instead",
+            )),
         }
     }
 
     /// Recovery observation, never a re-dispatch permit or settlement.
-    pub async fn storage_credential_dispatch(&self, issuance_id: Uuid)
-        -> Result<Option<StorageCredentialDispatchRecord>, ModuleInstallationError>
-    {
+    pub async fn storage_credential_dispatch(
+        &self,
+        issuance_id: Uuid,
+    ) -> Result<Option<StorageCredentialDispatchRecord>, ModuleInstallationError> {
         let (tx, backend) = self.transaction().await?;
         ensure_visibility(&tx, backend).await?;
         let record = load(&tx, backend, issuance_id).await?;

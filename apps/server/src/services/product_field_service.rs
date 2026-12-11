@@ -77,8 +77,14 @@ impl ProductFieldService {
         input: CreateFieldDefinitionInput,
     ) -> Result<(Model, EventEnvelope), FlexError> {
         Self::create_with_admission(
-            db, events, tenant_id, actor_id, input, &flex::registry::DetachedFieldDefinitionWriteAdmission,
-        ).await
+            db,
+            events,
+            tenant_id,
+            actor_id,
+            input,
+            &flex::registry::DetachedFieldDefinitionWriteAdmission,
+        )
+        .await
     }
 
     pub(crate) async fn create_with_admission(
@@ -187,8 +193,15 @@ impl ProductFieldService {
         input: UpdateFieldDefinitionInput,
     ) -> Result<(Model, EventEnvelope), FlexError> {
         Self::update_with_admission(
-            db, events, tenant_id, actor_id, id, input, &flex::registry::DetachedFieldDefinitionWriteAdmission,
-        ).await
+            db,
+            events,
+            tenant_id,
+            actor_id,
+            id,
+            input,
+            &flex::registry::DetachedFieldDefinitionWriteAdmission,
+        )
+        .await
     }
 
     pub(crate) async fn update_with_admission(
@@ -265,8 +278,14 @@ impl ProductFieldService {
         id: Uuid,
     ) -> Result<EventEnvelope, FlexError> {
         Self::deactivate_with_admission(
-            db, events, tenant_id, actor_id, id, &flex::registry::DetachedFieldDefinitionWriteAdmission,
-        ).await
+            db,
+            events,
+            tenant_id,
+            actor_id,
+            id,
+            &flex::registry::DetachedFieldDefinitionWriteAdmission,
+        )
+        .await
     }
 
     pub(crate) async fn deactivate_with_admission(
@@ -313,8 +332,12 @@ impl ProductFieldService {
         ids: &[Uuid],
     ) -> Result<Vec<Model>, FlexError> {
         Self::reorder_with_admission(
-            db, tenant_id, ids, &flex::registry::DetachedFieldDefinitionWriteAdmission,
-        ).await
+            db,
+            tenant_id,
+            ids,
+            &flex::registry::DetachedFieldDefinitionWriteAdmission,
+        )
+        .await
     }
 
     pub(crate) async fn reorder_with_admission(

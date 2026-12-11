@@ -22,12 +22,12 @@ mod reverification;
 mod rollback;
 mod tenant_lifecycle;
 
+pub use blob_generation::LegacyBlobCopyReceipt;
+pub(crate) use blob_generation::{BlobGeneration, LegacyBlobCopyAdmission};
 #[cfg(test)]
 pub(super) use migration_checkpoint::{
     MAX_ARTIFACT_MIGRATION_CHECKPOINT_BYTES, validate_migration_checkpoint_request,
 };
-pub use blob_generation::LegacyBlobCopyReceipt;
-pub(crate) use blob_generation::{BlobGeneration, LegacyBlobCopyAdmission};
 pub(crate) use queries::{resolve_active_many_in_transaction, resolve_sandbox_policy_on};
 #[cfg(test)]
 pub(super) use reverification::ensure_no_active_transition_for_reverification;

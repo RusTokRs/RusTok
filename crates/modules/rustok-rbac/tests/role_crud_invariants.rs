@@ -431,7 +431,9 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
 
     // Try to delete the super administrator role -> MUST FAIL
     let del_system_mutation_role = listed_role(&schema, "super_admin").await;
-    let res = schema.execute(role_deletion_request(&del_system_mutation_role)).await;
+    let res = schema
+        .execute(role_deletion_request(&del_system_mutation_role))
+        .await;
     assert!(!res.errors.is_empty(), "Deleting super_admin must fail");
     assert!(
         res.errors[0]
@@ -458,7 +460,9 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
     .await
     .expect("insert default manager role");
     let del_default_mutation_role = listed_role(&schema, "manager").await;
-    let res = schema.execute(role_deletion_request(&del_default_mutation_role)).await;
+    let res = schema
+        .execute(role_deletion_request(&del_default_mutation_role))
+        .await;
     assert!(
         res.errors.is_empty(),
         "Deleting an unassigned default role must succeed: {:?}",
@@ -577,7 +581,9 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
     .expect("assign role");
 
     let del_assigned_mutation_role = listed_role(&schema, "content_editor").await;
-    let res = schema.execute(role_deletion_request(&del_assigned_mutation_role)).await;
+    let res = schema
+        .execute(role_deletion_request(&del_assigned_mutation_role))
+        .await;
     assert!(!res.errors.is_empty(), "Deleting assigned role must fail");
     assert!(
         res.errors[0]
@@ -596,7 +602,9 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
     .await
     .expect("unassign role");
 
-    let res = schema.execute(role_deletion_request(&del_assigned_mutation_role)).await;
+    let res = schema
+        .execute(role_deletion_request(&del_assigned_mutation_role))
+        .await;
     assert!(
         res.errors.is_empty(),
         "Deleting unassigned custom role must succeed: {:?}",
@@ -605,7 +613,10 @@ async fn test_custom_role_lifecycle_and_system_role_invariants() {
     let data = res.data.into_json().expect("json data");
     assert_eq!(data["deleteRole"]["success"], true);
     assert_eq!(data["deleteRole"]["slug"], "content_editor");
-    assert_eq!(data["deleteRole"]["roleId"], del_assigned_mutation_role["id"]);
+    assert_eq!(
+        data["deleteRole"]["roleId"],
+        del_assigned_mutation_role["id"]
+    );
 }
 
 #[tokio::test]
@@ -651,9 +662,13 @@ async fn test_role_mutation_conflict_and_not_found_semantics() {
     // phantom success.
     let delete_mutation_role = listed_role(&schema, "editor").await;
     let delete_mutation_id = delete_mutation_role["id"].as_str().unwrap();
-    let res = schema.execute(role_deletion_request(&delete_mutation_role)).await;
+    let res = schema
+        .execute(role_deletion_request(&delete_mutation_role))
+        .await;
     assert!(res.errors.is_empty(), "Errors: {:?}", res.errors);
-    let res = schema.execute(role_deletion_request(&delete_mutation_role)).await;
+    let res = schema
+        .execute(role_deletion_request(&delete_mutation_role))
+        .await;
     assert!(!res.errors.is_empty(), "Second delete must fail");
     assert!(
         res.errors[0].message.contains("not found"),
@@ -667,7 +682,13 @@ async fn test_role_mutation_conflict_and_not_found_semantics() {
             updateRole(input: { expectedMetadataSnapshot: $metadata, roleId: $roleId, slug: "editor", name: "Ghost" }) { success }
         }
     "#;
-    let res = schema.execute(role_metadata_request_for_id(update_mutation, delete_mutation_id, delete_mutation_role["metadataSnapshot"].as_str().unwrap())).await;
+    let res = schema
+        .execute(role_metadata_request_for_id(
+            update_mutation,
+            delete_mutation_id,
+            delete_mutation_role["metadataSnapshot"].as_str().unwrap(),
+        ))
+        .await;
     assert!(!res.errors.is_empty(), "Updating a missing role must fail");
     assert!(
         res.errors[0].message.contains("not found"),
@@ -682,7 +703,6 @@ struct RecordingRoleWriter {
 
 #[async_trait::async_trait]
 impl rustok_rbac::graphql::RbacGraphqlRoleWriter for RecordingRoleWriter {
-
     async fn assign_user_role(
         &self,
         _tenant_id: &Uuid,
@@ -691,10 +711,11 @@ impl rustok_rbac::graphql::RbacGraphqlRoleWriter for RecordingRoleWriter {
         role_id: Uuid,
         role_slug: &str,
     ) -> Result<(), rustok_rbac::graphql::RbacGraphqlRoleWriteError> {
-        self.assignments
-            .lock()
-            .expect("writer lock")
-            .push((*user_id, role_id, role_slug.to_string()));
+        self.assignments.lock().expect("writer lock").push((
+            *user_id,
+            role_id,
+            role_slug.to_string(),
+        ));
         Ok(())
     }
 }
@@ -766,7 +787,6 @@ async fn test_assign_user_role_requires_and_forwards_role_identity() {
         assert_eq!(response.errors.len(), 1);
     }
     assert_eq!(assignments.lock().unwrap().len(), 2);
-
 }
 
 struct UnavailableTenantPolicy {
@@ -923,7 +943,6 @@ struct RecordingGrantNotifier {
 
 #[async_trait::async_trait]
 impl rustok_rbac::graphql::RbacGraphqlRoleWriter for RecordingGrantNotifier {
-
     async fn role_permissions_committed(
         &self,
         _: &Uuid,
@@ -961,7 +980,9 @@ async fn listed_role(
     schema: &Schema<RbacQuery, RbacMutation, EmptySubscription>,
     slug: &str,
 ) -> serde_json::Value {
-    let result = schema.execute("{ roles { slug id grantSnapshot metadataSnapshot } }").await;
+    let result = schema
+        .execute("{ roles { slug id grantSnapshot metadataSnapshot } }")
+        .await;
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     let response = result.data.into_json().expect("role directory data");
     response["roles"]
@@ -985,7 +1006,11 @@ async fn role_grant_update_request(
     ))
 }
 
-fn role_metadata_request_for_id(document: &str, role_id: &str, metadata: &str) -> async_graphql::Request {
+fn role_metadata_request_for_id(
+    document: &str,
+    role_id: &str,
+    metadata: &str,
+) -> async_graphql::Request {
     async_graphql::Request::new(document).variables(async_graphql::Variables::from_json(
         serde_json::json!({ "roleId": role_id, "metadata": metadata }),
     ))
@@ -997,30 +1022,34 @@ async fn role_metadata_request(
     document: &str,
 ) -> async_graphql::Request {
     let role = listed_role(schema, slug).await;
-    role_metadata_request_for_id(document, role["id"].as_str().expect("role UUID"), role["metadataSnapshot"].as_str().expect("metadata snapshot"))
+    role_metadata_request_for_id(
+        document,
+        role["id"].as_str().expect("role UUID"),
+        role["metadataSnapshot"]
+            .as_str()
+            .expect("metadata snapshot"),
+    )
 }
 
 fn role_deletion_request(role: &serde_json::Value) -> async_graphql::Request {
     role_deletion_request_for_id(role, role["id"].as_str().expect("role UUID"))
 }
 
-fn role_deletion_request_for_id(
-    role: &serde_json::Value,
-    role_id: &str,
-) -> async_graphql::Request {
-    async_graphql::Request::new(r#"
+fn role_deletion_request_for_id(role: &serde_json::Value, role_id: &str) -> async_graphql::Request {
+    async_graphql::Request::new(
+        r#"
         mutation DeleteRole($slug: String!, $roleId: UUID!, $grants: String!, $metadata: String!) {
             deleteRole(slug: $slug, roleId: $roleId,
                 expectedGrantSnapshot: $grants, expectedMetadataSnapshot: $metadata) {
                 success slug roleId
             }
         }
-    "#).variables(async_graphql::Variables::from_json(
-        serde_json::json!({
-            "slug": role["slug"], "roleId": role_id,
-            "grants": role["grantSnapshot"], "metadata": role["metadataSnapshot"],
-        }),
-    ))
+    "#,
+    )
+    .variables(async_graphql::Variables::from_json(serde_json::json!({
+        "slug": role["slug"], "roleId": role_id,
+        "grants": role["grantSnapshot"], "metadata": role["metadataSnapshot"],
+    })))
 }
 
 async fn editor_state(db: &DatabaseConnection) -> (String, Vec<String>) {
@@ -1830,7 +1859,9 @@ async fn system_role_copy_patch_preserves_null_and_rejects_bad_revision_effects(
     };
     let rename = r#"mutation($roleId: UUID!, $metadata: String!) { updateRole(input: { expectedMetadataSnapshot: $metadata, roleId: $roleId, slug: "manager", name: "Lead"}) { success } }"#;
     for _ in 0..2 {
-        let response = schema.execute(role_metadata_request(&schema, "manager", rename).await).await;
+        let response = schema
+            .execute(role_metadata_request(&schema, "manager", rename).await)
+            .await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
         let row = read().await.unwrap().unwrap();
         assert_eq!(row.try_get::<String>("", "name").unwrap(), "Lead");
@@ -1844,9 +1875,14 @@ async fn system_role_copy_patch_preserves_null_and_rejects_bad_revision_effects(
     db.execute_unprepared(
         "CREATE TRIGGER suppress_copy BEFORE UPDATE ON rbac_localized_presentations BEGIN SELECT RAISE(IGNORE); END",
     ).await.unwrap();
-    let changed =
-        r#"mutation($roleId: UUID!, $metadata: String!) { updateRole(input: { expectedMetadataSnapshot: $metadata, roleId: $roleId, slug: "manager", name: "Rejected"}) { success } }"#;
-    assert!(!schema.execute(role_metadata_request(&schema, "manager", changed).await).await.errors.is_empty());
+    let changed = r#"mutation($roleId: UUID!, $metadata: String!) { updateRole(input: { expectedMetadataSnapshot: $metadata, roleId: $roleId, slug: "manager", name: "Rejected"}) { success } }"#;
+    assert!(
+        !schema
+            .execute(role_metadata_request(&schema, "manager", changed).await)
+            .await
+            .errors
+            .is_empty()
+    );
     assert_eq!(
         read()
             .await
@@ -1864,8 +1900,20 @@ async fn system_role_copy_patch_preserves_null_and_rejects_bad_revision_effects(
     )
     .await
     .unwrap();
-    assert!(schema.execute(role_metadata_request(&schema, "manager", rename).await).await.errors.is_empty());
-    assert!(!schema.execute(role_metadata_request(&schema, "manager", changed).await).await.errors.is_empty());
+    assert!(
+        schema
+            .execute(role_metadata_request(&schema, "manager", rename).await)
+            .await
+            .errors
+            .is_empty()
+    );
+    assert!(
+        !schema
+            .execute(role_metadata_request(&schema, "manager", changed).await)
+            .await
+            .errors
+            .is_empty()
+    );
     let row = read().await.unwrap().unwrap();
     assert_eq!(row.try_get::<String>("", "role_name").unwrap(), "Lead");
     assert_eq!(row.try_get::<i64>("", "copy_revision").unwrap(), i64::MAX);
@@ -2075,8 +2123,14 @@ async fn role_update_receipts_share_the_directory_locale_and_preserve_unedited_c
     let response = schema.execute(request(grant_only, "pt-BR")).await;
     assert!(response.errors.is_empty(), "{:?}", response.errors);
     let response = response.data.into_json().unwrap();
-    assert_eq!(response["updateRole"]["role"]["displayName"], "Gerente de equipe");
-    assert_eq!(response["updateRole"]["role"]["grants"], serde_json::json!(["users:read"]));
+    assert_eq!(
+        response["updateRole"]["role"]["displayName"],
+        "Gerente de equipe"
+    );
+    assert_eq!(
+        response["updateRole"]["role"]["grants"],
+        serde_json::json!(["users:read"])
+    );
 
     let fallback = schema.execute(request(lookup(), "es-MX")).await;
     assert!(fallback.errors.is_empty(), "{:?}", fallback.errors);
@@ -2096,7 +2150,10 @@ async fn role_update_receipts_share_the_directory_locale_and_preserve_unedited_c
     assert_eq!(response["updateRole"]["role"]["description"], "Operaciones");
     let listed_after = schema.execute(request(lookup(), "es-MX")).await;
     assert!(listed_after.errors.is_empty(), "{:?}", listed_after.errors);
-    assert_eq!(listed_after.data.into_json().unwrap()["roles"][0]["displayName"], "Team Lead");
+    assert_eq!(
+        listed_after.data.into_json().unwrap()["roles"][0]["displayName"],
+        "Team Lead"
+    );
 
     let copies = db.query_all_raw(Statement::from_sql_and_values(
         DbBackend::Sqlite,
@@ -2110,7 +2167,10 @@ async fn role_update_receipts_share_the_directory_locale_and_preserve_unedited_c
         ("es-MX", "Team Lead", 1),
     ] {
         let locale = StoredLocale::new(locale).unwrap();
-        let copy = copies.iter().find(|row| row.try_get::<String>("", "locale").unwrap() == locale.as_str()).unwrap();
+        let copy = copies
+            .iter()
+            .find(|row| row.try_get::<String>("", "locale").unwrap() == locale.as_str())
+            .unwrap();
         assert_eq!(copy.try_get::<String>("", "name").unwrap(), name);
         assert_eq!(copy.try_get::<i64>("", "copy_revision").unwrap(), revision);
     }
@@ -2229,8 +2289,7 @@ async fn role_mutations_require_live_ceiling_and_rollback_on_credential_expiry()
     assert_eq!(editor_state(&db).await, before);
     let role = listed_role(&schema, "editor").await;
     let expired_delete = schema
-        .execute(role_deletion_request(&role)
-            .data(test_authority(permissions, None, true)))
+        .execute(role_deletion_request(&role).data(test_authority(permissions, None, true)))
         .await;
     assert!(!expired_delete.errors.is_empty());
     assert_eq!(editor_state(&db).await, before);
@@ -2659,32 +2718,46 @@ async fn role_grant_snapshot_rejects_stale_editor_and_different_identity() {
         Uuid::new_v4(),
         vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
     );
-    let created = schema.execute(r#"
+    let created = schema
+        .execute(
+            r#"
         mutation {
             createRole(input: {name: "Editor", slug: "editor", permissions: ["posts:read"]}) {
                 role { id grantSnapshot metadataSnapshot }
             }
         }
-    "#).await;
+    "#,
+        )
+        .await;
     assert!(created.errors.is_empty(), "{:?}", created.errors);
     let initial = created.data.into_json().unwrap();
     let role_id = initial["createRole"]["role"]["id"].as_str().unwrap();
-    let snapshot = initial["createRole"]["role"]["grantSnapshot"].as_str().unwrap();
-    let metadata = initial["createRole"]["role"]["metadataSnapshot"].as_str().unwrap();
+    let snapshot = initial["createRole"]["role"]["grantSnapshot"]
+        .as_str()
+        .unwrap();
+    let metadata = initial["createRole"]["role"]["metadataSnapshot"]
+        .as_str()
+        .unwrap();
     let listed = schema.execute("{ roles { slug grantSnapshot } }").await;
     assert!(listed.errors.is_empty(), "{:?}", listed.errors);
     let listed = listed.data.into_json().unwrap();
     assert_eq!(listed["roles"][0]["grantSnapshot"], snapshot);
 
-    let first = schema.execute(format!(r#"
+    let first = schema
+        .execute(format!(
+            r#"
         mutation {{
             updateRole(input: {{slug: "editor", roleId: "{role_id}", permissions: ["posts:update"],
                 expectedGrantSnapshot: "{snapshot}"}}) {{ role {{ grantSnapshot }} }}
         }}
-    "#)).await;
+    "#
+        ))
+        .await;
     assert!(first.errors.is_empty(), "{:?}", first.errors);
     let first = first.data.into_json().unwrap();
-    let current = first["updateRole"]["role"]["grantSnapshot"].as_str().unwrap();
+    let current = first["updateRole"]["role"]["grantSnapshot"]
+        .as_str()
+        .unwrap();
     assert_ne!(snapshot, current);
     let unrelated = format!("{}:{}", Uuid::new_v4(), current.rsplit_once(':').unwrap().1);
     for expected in [snapshot, unrelated.as_str()] {
@@ -2697,7 +2770,10 @@ async fn role_grant_snapshot_rejects_stale_editor_and_different_identity() {
         assert_eq!(stale.errors.len(), 1);
         assert!(stale.errors[0].message.contains("Role permissions changed"));
     }
-    assert_eq!(editor_state(&db).await, ("Editor".to_string(), vec!["posts:update".to_string()]));
+    assert_eq!(
+        editor_state(&db).await,
+        ("Editor".to_string(), vec!["posts:update".to_string()])
+    );
 }
 
 #[tokio::test]
@@ -2796,11 +2872,19 @@ async fn role_delete_preserves_artifact_grants_and_operation_history() {
 
     let blocked = schema.execute(role_deletion_request(&role)).await;
     assert_eq!(blocked.errors.len(), 1);
-    assert!(blocked.errors[0].message.contains("active artifact permissions"));
-    let grant_count = db.query_one_raw(sea_orm::Statement::from_string(
-        sea_orm::DbBackend::Sqlite,
-        "SELECT COUNT(*) AS count FROM rbac_artifact_role_permissions",
-    )).await.unwrap().unwrap();
+    assert!(
+        blocked.errors[0]
+            .message
+            .contains("active artifact permissions")
+    );
+    let grant_count = db
+        .query_one_raw(sea_orm::Statement::from_string(
+            sea_orm::DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM rbac_artifact_role_permissions",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(grant_count.try_get::<i64>("", "count").unwrap(), 1);
 
     // Represent the state after explicit revocation; the original receipt remains.
@@ -2809,15 +2893,30 @@ async fn role_delete_preserves_artifact_grants_and_operation_history() {
         .unwrap();
     let blocked = schema.execute(role_deletion_request(&role)).await;
     assert_eq!(blocked.errors.len(), 1);
-    assert!(blocked.errors[0].message.contains("retained artifact permission operation history"));
+    assert!(
+        blocked.errors[0]
+            .message
+            .contains("retained artifact permission operation history")
+    );
     let receipt = db.query_one_raw(sea_orm::Statement::from_string(
         sea_orm::DbBackend::Sqlite,
         "SELECT id FROM rbac_artifact_role_permission_operations WHERE idempotency_key = 'artifact-grant'",
     )).await.unwrap().unwrap();
-    assert_eq!(receipt.try_get::<String>("", "id").unwrap(), receipt_id.to_string());
+    assert_eq!(
+        receipt.try_get::<String>("", "id").unwrap(),
+        receipt_id.to_string()
+    );
     assert_eq!(listed_role(&schema, "editor").await, role);
-    assert_eq!(editor_state(&db).await, ("Editor".to_string(), vec!["posts:read".to_string()]));
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation);
+    assert_eq!(
+        editor_state(&db).await,
+        ("Editor".to_string(), vec!["posts:read".to_string()])
+    );
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        generation
+    );
 }
 
 #[tokio::test]
@@ -2834,23 +2933,43 @@ async fn stale_delete_confirmation_cannot_touch_a_replacement_role() {
     let original_id = original["id"].as_str().unwrap();
     let deleted = schema.execute(role_deletion_request(&original)).await;
     assert!(deleted.errors.is_empty(), "{:?}", deleted.errors);
-    assert_eq!(deleted.data.into_json().unwrap()["deleteRole"]["roleId"], original_id);
+    assert_eq!(
+        deleted.data.into_json().unwrap()["deleteRole"]["roleId"],
+        original_id
+    );
     create_editor(&schema).await;
     let replacement = listed_role(&schema, "editor").await;
     assert_ne!(replacement["id"], original["id"]);
-    let generation = rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap();
+    let generation = rustok_rbac::read_permission_invalidation_generation(&db)
+        .await
+        .unwrap();
 
     let stale = schema.execute(role_deletion_request(&original)).await;
     assert_eq!(stale.errors.len(), 1);
     assert!(stale.errors[0].message.contains("role identity changed"));
-    let missing = schema.execute(r#"mutation { deleteRole(slug: "editor") { success } }"#).await;
+    let missing = schema
+        .execute(r#"mutation { deleteRole(slug: "editor") { success } }"#)
+        .await;
     assert_eq!(missing.errors.len(), 1);
-    let nil = schema.execute(role_deletion_request_for_id(&replacement, &Uuid::nil().to_string())).await;
+    let nil = schema
+        .execute(role_deletion_request_for_id(
+            &replacement,
+            &Uuid::nil().to_string(),
+        ))
+        .await;
     assert_eq!(nil.errors.len(), 1);
     assert!(nil.errors[0].message.contains("non-nil role ID"));
     assert_eq!(listed_role(&schema, "editor").await, replacement);
-    assert_eq!(editor_state(&db).await, ("Editor".to_string(), vec!["posts:read".to_string()]));
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation);
+    assert_eq!(
+        editor_state(&db).await,
+        ("Editor".to_string(), vec!["posts:read".to_string()])
+    );
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        generation
+    );
 }
 
 #[tokio::test]
@@ -2915,7 +3034,9 @@ async fn stale_delete_confirmation_cannot_remove_a_role_with_changed_metadata_or
 async fn stale_metadata_edit_cannot_touch_a_replacement_role() {
     let db = setup_test_db().await;
     let schema = test_schema(
-        db.clone(), Uuid::new_v4(), Uuid::new_v4(),
+        db.clone(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
         vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
     );
     create_editor(&schema).await;
@@ -2928,35 +3049,69 @@ async fn stale_metadata_edit_cannot_touch_a_replacement_role() {
     let replacement = listed_role(&schema, "editor").await;
     let replacement_id = replacement["id"].as_str().unwrap();
     assert_ne!(original_id, replacement_id);
-    let generation = rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap();
+    let generation = rustok_rbac::read_permission_invalidation_generation(&db)
+        .await
+        .unwrap();
     let document = r#"mutation($roleId: UUID!, $metadata: String!) {
         updateRole(input: { expectedMetadataSnapshot: $metadata, slug: "editor", roleId: $roleId, name: "Updated", description: "New copy"}) {
             success role { id description }
         }
     }"#;
-    let stale = schema.execute(role_metadata_request_for_id(document, original_id, original["metadataSnapshot"].as_str().unwrap())).await;
+    let stale = schema
+        .execute(role_metadata_request_for_id(
+            document,
+            original_id,
+            original["metadataSnapshot"].as_str().unwrap(),
+        ))
+        .await;
     assert_eq!(stale.errors.len(), 1);
     assert!(stale.errors[0].message.contains("role identity changed"));
-    let missing = schema.execute(r#"mutation { updateRole(input: {slug: "editor", name: "Missing ID"}) { success } }"#).await;
+    let missing = schema
+        .execute(
+            r#"mutation { updateRole(input: {slug: "editor", name: "Missing ID"}) { success } }"#,
+        )
+        .await;
     assert_eq!(missing.errors.len(), 1);
-    let nil = schema.execute(role_metadata_request_for_id(document, &Uuid::nil().to_string(), original["metadataSnapshot"].as_str().unwrap())).await;
+    let nil = schema
+        .execute(role_metadata_request_for_id(
+            document,
+            &Uuid::nil().to_string(),
+            original["metadataSnapshot"].as_str().unwrap(),
+        ))
+        .await;
     assert_eq!(nil.errors.len(), 1);
     assert!(nil.errors[0].message.contains("non-nil role ID"));
     assert_eq!(listed_role(&schema, "editor").await, replacement);
-    let exact = schema.execute(role_metadata_request_for_id(document, replacement_id, replacement["metadataSnapshot"].as_str().unwrap())).await;
+    let exact = schema
+        .execute(role_metadata_request_for_id(
+            document,
+            replacement_id,
+            replacement["metadataSnapshot"].as_str().unwrap(),
+        ))
+        .await;
     assert!(exact.errors.is_empty(), "{:?}", exact.errors);
     let exact = exact.data.into_json().unwrap();
     assert_eq!(exact["updateRole"]["role"]["id"], replacement_id);
     assert_eq!(exact["updateRole"]["role"]["description"], "New copy");
-    assert_eq!(editor_state(&db).await, ("Updated".to_string(), vec!["posts:read".to_string()]));
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation);
+    assert_eq!(
+        editor_state(&db).await,
+        ("Updated".to_string(), vec!["posts:read".to_string()])
+    );
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        generation
+    );
 }
 
 #[tokio::test]
 async fn stale_role_metadata_rejects_the_entire_edit_without_changing_grants() {
     let db = setup_test_db().await;
     let schema = test_schema(
-        db.clone(), Uuid::new_v4(), Uuid::new_v4(),
+        db.clone(),
+        Uuid::new_v4(),
+        Uuid::new_v4(),
         vec![Permission::SETTINGS_MANAGE, Permission::POSTS_MANAGE],
     );
     create_editor(&schema).await;
@@ -2964,40 +3119,79 @@ async fn stale_role_metadata_rejects_the_entire_edit_without_changing_grants() {
     let role_id = role["id"].as_str().unwrap();
     let metadata = role["metadataSnapshot"].as_str().unwrap();
     let grant_snapshot = role["grantSnapshot"].as_str().unwrap();
-    let generation = rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap();
+    let generation = rustok_rbac::read_permission_invalidation_generation(&db)
+        .await
+        .unwrap();
 
     let rename = r#"mutation($roleId: UUID!, $metadata: String!) {
         updateRole(input: {slug: "editor", roleId: $roleId, name: "First edit",
             expectedMetadataSnapshot: $metadata}) { role { metadataSnapshot grantSnapshot } }
     }"#;
-    let result = schema.execute(role_metadata_request_for_id(rename, role_id, metadata)).await;
+    let result = schema
+        .execute(role_metadata_request_for_id(rename, role_id, metadata))
+        .await;
     assert!(result.errors.is_empty(), "{:?}", result.errors);
     let result = result.data.into_json().unwrap();
-    let winning_metadata = result["updateRole"]["role"]["metadataSnapshot"].as_str().unwrap();
+    let winning_metadata = result["updateRole"]["role"]["metadataSnapshot"]
+        .as_str()
+        .unwrap();
     assert_ne!(winning_metadata, metadata);
-    assert_eq!(result["updateRole"]["role"]["grantSnapshot"], grant_snapshot);
-    assert_eq!(listed_role(&schema, "editor").await["metadataSnapshot"], winning_metadata);
+    assert_eq!(
+        result["updateRole"]["role"]["grantSnapshot"],
+        grant_snapshot
+    );
+    assert_eq!(
+        listed_role(&schema, "editor").await["metadataSnapshot"],
+        winning_metadata
+    );
 
-    let stale = schema.execute(format!(r#"mutation {{
+    let stale = schema
+        .execute(format!(
+            r#"mutation {{
         updateRole(input: {{slug: "editor", roleId: "{role_id}", name: "Stale edit",
             expectedMetadataSnapshot: "{metadata}", permissions: [],
             expectedGrantSnapshot: "{grant_snapshot}"}}) {{ success }}
-    }}"#)).await;
+    }}"#
+        ))
+        .await;
     assert_eq!(stale.errors.len(), 1);
     assert!(stale.errors[0].message.contains("Role metadata changed"));
-    assert_eq!(editor_state(&db).await, ("First edit".to_string(), vec!["posts:read".to_string()]));
-    assert_eq!(rustok_rbac::read_permission_invalidation_generation(&db).await.unwrap(), generation);
+    assert_eq!(
+        editor_state(&db).await,
+        ("First edit".to_string(), vec!["posts:read".to_string()])
+    );
+    assert_eq!(
+        rustok_rbac::read_permission_invalidation_generation(&db)
+            .await
+            .unwrap(),
+        generation
+    );
 
-    let unbound = schema.execute(format!(r#"mutation {{
+    let unbound = schema
+        .execute(format!(
+            r#"mutation {{
         updateRole(input: {{slug: "editor", roleId: "{role_id}", description: null}}) {{ success }}
-    }}"#)).await;
+    }}"#
+        ))
+        .await;
     assert_eq!(unbound.errors.len(), 1);
-    assert!(unbound.errors[0].message.contains("expectedMetadataSnapshot is required"));
+    assert!(
+        unbound.errors[0]
+            .message
+            .contains("expectedMetadataSnapshot is required")
+    );
 
-    let grant_only = schema.execute(format!(r#"mutation {{
+    let grant_only = schema
+        .execute(format!(
+            r#"mutation {{
         updateRole(input: {{slug: "editor", roleId: "{role_id}", permissions: [],
             expectedGrantSnapshot: "{grant_snapshot}"}}) {{ role {{ metadataSnapshot }} }}
-    }}"#)).await;
+    }}"#
+        ))
+        .await;
     assert!(grant_only.errors.is_empty(), "{:?}", grant_only.errors);
-    assert_eq!(grant_only.data.into_json().unwrap()["updateRole"]["role"]["metadataSnapshot"], winning_metadata);
+    assert_eq!(
+        grant_only.data.into_json().unwrap()["updateRole"]["role"]["metadataSnapshot"],
+        winning_metadata
+    );
 }

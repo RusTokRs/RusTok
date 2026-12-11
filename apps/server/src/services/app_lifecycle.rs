@@ -4430,10 +4430,18 @@ mod installer_job_task_registry_tests {
         }));
 
         let mut first = Box::pin(registry.drain());
-        assert!(tokio::time::timeout(Duration::from_millis(10), first.as_mut()).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), first.as_mut())
+                .await
+                .is_err()
+        );
         assert!(registry.state.lock().unwrap().closed);
-        assert!(tokio::time::timeout(Duration::from_millis(10), registry.drain()).await.is_err(),
-            "a second drain must not report success while accepted work is running");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), registry.drain())
+                .await
+                .is_err(),
+            "a second drain must not report success while accepted work is running"
+        );
 
         release_tx.send(()).unwrap();
         assert!(first.await);
@@ -4446,7 +4454,11 @@ mod installer_job_task_registry_tests {
         let (stop, _receiver) = super::StopHandle::new();
         assert!(registry.spawn(&stop, std::future::pending::<()>()));
         let mut drain = Box::pin(registry.drain());
-        assert!(tokio::time::timeout(Duration::from_millis(10), drain.as_mut()).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(10), drain.as_mut())
+                .await
+                .is_err()
+        );
         assert!(registry.state.lock().unwrap().closed);
 
         drop(drain);

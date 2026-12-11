@@ -73,7 +73,9 @@ impl ForumTopicRouteTombstoneVisibilityService {
         // An existing generation belongs to a completed earlier deletion, not
         // to the current transaction (the active delete snapshot is new).
         let deletion_generation = match load_snapshot(txn, tenant_id, topic.id, false).await? {
-            Some(previous) => previous.deletion_generation.checked_add(1)
+            Some(previous) => previous
+                .deletion_generation
+                .checked_add(1)
                 .ok_or(ForumError::TopicRouteResolutionConflict)?,
             None => 1,
         };
@@ -96,8 +98,14 @@ impl ForumTopicRouteTombstoneVisibilityService {
         };
 
         insert_snapshot_in_tx(txn, tenant_id, topic.id, &snapshot).await?;
-        insert_snapshot_channels_in_tx(txn, tenant_id, topic.id, deletion_generation, &channel_slugs)
-            .await?;
+        insert_snapshot_channels_in_tx(
+            txn,
+            tenant_id,
+            topic.id,
+            deletion_generation,
+            &channel_slugs,
+        )
+        .await?;
 
         let stored = load_snapshot(txn, tenant_id, topic.id, false)
             .await?
@@ -123,8 +131,12 @@ impl ForumTopicRouteTombstoneVisibilityService {
             return Ok(false);
         };
         let channel_slugs = load_snapshot_channel_slugs(
-            &self.db, tenant_id, topic_id, snapshot.deletion_generation,
-        ).await?;
+            &self.db,
+            tenant_id,
+            topic_id,
+            snapshot.deletion_generation,
+        )
+        .await?;
         validate_sealed_channel_scope(&snapshot, &channel_slugs)?;
         if !snapshot.publicly_disclosable {
             return Ok(false);
@@ -209,7 +221,11 @@ where
             WHERE tenant_id = $1 AND topic_id = $2 AND deletion_generation = $3
             ORDER BY channel_slug
             "#,
-            vec![tenant_id.into(), topic_id.into(), deletion_generation.into()],
+            vec![
+                tenant_id.into(),
+                topic_id.into(),
+                deletion_generation.into(),
+            ],
         ),
         DatabaseBackend::Sqlite => Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,
@@ -219,7 +235,11 @@ where
             WHERE tenant_id = ? AND topic_id = ? AND deletion_generation = ?
             ORDER BY channel_slug
             "#,
-            vec![tenant_id.into(), topic_id.into(), deletion_generation.into()],
+            vec![
+                tenant_id.into(),
+                topic_id.into(),
+                deletion_generation.into(),
+            ],
         ),
         backend => return Err(unsupported_backend(backend)),
     };

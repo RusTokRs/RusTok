@@ -1,4 +1,7 @@
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -79,16 +82,31 @@ struct RevocableSource {
 
 #[async_trait]
 impl NotificationSourceProvider for RevocableSource {
-    fn slug(&self) -> NotificationSourceSlug { AllowSource.slug() }
-    fn display_name(&self) -> &'static str { AllowSource.display_name() }
-    fn supported_types(&self) -> Vec<NotificationTypeKey> { AllowSource.supported_types() }
-    async fn describe_event(&self, request: DescribeNotificationRequest) -> NotificationProviderResult<Option<NotificationSemanticDescriptor>> {
+    fn slug(&self) -> NotificationSourceSlug {
+        AllowSource.slug()
+    }
+    fn display_name(&self) -> &'static str {
+        AllowSource.display_name()
+    }
+    fn supported_types(&self) -> Vec<NotificationTypeKey> {
+        AllowSource.supported_types()
+    }
+    async fn describe_event(
+        &self,
+        request: DescribeNotificationRequest,
+    ) -> NotificationProviderResult<Option<NotificationSemanticDescriptor>> {
         AllowSource.describe_event(request).await
     }
-    async fn resolve_audience(&self, request: ResolveNotificationAudienceRequest) -> NotificationProviderResult<NotificationAudiencePage> {
+    async fn resolve_audience(
+        &self,
+        request: ResolveNotificationAudienceRequest,
+    ) -> NotificationProviderResult<NotificationAudiencePage> {
         AllowSource.resolve_audience(request).await
     }
-    async fn authorize_target_open(&self, request: AuthorizeNotificationTargetRequest) -> NotificationProviderResult<NotificationOpenAuthorization> {
+    async fn authorize_target_open(
+        &self,
+        request: AuthorizeNotificationTargetRequest,
+    ) -> NotificationProviderResult<NotificationOpenAuthorization> {
         if self.revoked.load(Ordering::SeqCst) && request.target.id == Uuid::from_u128(902) {
             return Ok(NotificationOpenAuthorization::Unavailable);
         }
@@ -423,10 +441,16 @@ async fn storefront_reads_and_group_state_recheck_every_row_after_access_revocat
     // The count must still reach a later visible unread row.
     for index in 0..64u128 {
         seed_notification(
-            &db, Uuid::from_u128(1000 + index), tenant_id, recipient_id,
-            GROUP_A, Uuid::from_u128(901), NotificationState::Unread,
+            &db,
+            Uuid::from_u128(1000 + index),
+            tenant_id,
+            recipient_id,
+            GROUP_A,
+            Uuid::from_u128(901),
+            NotificationState::Unread,
             fixed_time() + ChronoDuration::seconds(3),
-        ).await;
+        )
+        .await;
     }
     for (id, target, state, seconds) in [
         (1100, 902, NotificationState::Unread, 2),
@@ -434,43 +458,89 @@ async fn storefront_reads_and_group_state_recheck_every_row_after_access_revocat
         (1102, 903, NotificationState::Read, 0),
     ] {
         seed_notification(
-            &db, Uuid::from_u128(id), tenant_id, recipient_id, GROUP_A,
-            Uuid::from_u128(target), state, fixed_time() + ChronoDuration::seconds(seconds),
-        ).await;
+            &db,
+            Uuid::from_u128(id),
+            tenant_id,
+            recipient_id,
+            GROUP_A,
+            Uuid::from_u128(target),
+            state,
+            fixed_time() + ChronoDuration::seconds(seconds),
+        )
+        .await;
     }
 
     let privacy_revoked = Arc::new(AtomicBool::new(false));
     let source_revoked = Arc::new(AtomicBool::new(false));
     let mut registry = NotificationSourceRegistry::default();
-    registry.register(RevocableSource { revoked: source_revoked.clone() }).unwrap();
+    registry
+        .register(RevocableSource {
+            revoked: source_revoked.clone(),
+        })
+        .unwrap();
     let service = NotificationInboxStorefrontService::new(
-        db.clone(), Arc::new(registry),
-        Arc::new(RevocablePolicy { revoked: privacy_revoked.clone() }),
+        db.clone(),
+        Arc::new(registry),
+        Arc::new(RevocablePolicy {
+            revoked: privacy_revoked.clone(),
+        }),
     );
     let context = read_context(tenant_id, recipient_id);
-    assert_eq!(service.unread_count(context.clone()).await.unwrap().unread_count, 66);
+    assert_eq!(
+        service
+            .unread_count(context.clone())
+            .await
+            .unwrap()
+            .unread_count,
+        66
+    );
     privacy_revoked.store(true, Ordering::SeqCst);
-    assert_eq!(service.unread_count(context.clone()).await.unwrap().unread_count, 2);
+    assert_eq!(
+        service
+            .unread_count(context.clone())
+            .await
+            .unwrap()
+            .unread_count,
+        2
+    );
     source_revoked.store(true, Ordering::SeqCst);
     assert_eq!(service.unread_count(context).await.unwrap().unread_count, 1);
     // Current authorization is a read, not reconciliation or delivery.
-    assert_eq!(load_notification(&db, Uuid::from_u128(1000)).await.state, NotificationState::Unread);
-    assert_eq!(load_notification(&db, Uuid::from_u128(1100)).await.state, NotificationState::Unread);
-    let page = service.list_group_items(
-        read_context(tenant_id, recipient_id),
-        NotificationInboxStorefrontGroupItemsRequest {
-            group_key: GROUP_A.to_string(), state: None, cursor: None, limit: 1,
-        },
-    ).await.unwrap();
+    assert_eq!(
+        load_notification(&db, Uuid::from_u128(1000)).await.state,
+        NotificationState::Unread
+    );
+    assert_eq!(
+        load_notification(&db, Uuid::from_u128(1100)).await.state,
+        NotificationState::Unread
+    );
+    let page = service
+        .list_group_items(
+            read_context(tenant_id, recipient_id),
+            NotificationInboxStorefrontGroupItemsRequest {
+                group_key: GROUP_A.to_string(),
+                state: None,
+                cursor: None,
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(page.items.len(), 1);
     assert_eq!(page.items[0].id, Uuid::from_u128(1101));
     assert!(page.has_more);
-    let next = service.list_group_items(
-        read_context(tenant_id, recipient_id),
-        NotificationInboxStorefrontGroupItemsRequest {
-            group_key: GROUP_A.to_string(), state: None, cursor: page.next_cursor, limit: 1,
-        },
-    ).await.unwrap();
+    let next = service
+        .list_group_items(
+            read_context(tenant_id, recipient_id),
+            NotificationInboxStorefrontGroupItemsRequest {
+                group_key: GROUP_A.to_string(),
+                state: None,
+                cursor: page.next_cursor,
+                limit: 1,
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(next.items.len(), 1);
     assert_eq!(next.items[0].id, Uuid::from_u128(1102));
     assert!(!next.has_more);
@@ -482,24 +552,44 @@ async fn storefront_reads_and_group_state_recheck_every_row_after_access_revocat
         cursor: None,
         limit: 1,
     };
-    let result = service.apply_group_state(
-        write_context(tenant_id, recipient_id), request.clone(),
-    ).await.unwrap();
-    assert_eq!((result.scanned, result.changed, result.has_more), (1, 1, false));
+    let result = service
+        .apply_group_state(write_context(tenant_id, recipient_id), request.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        (result.scanned, result.changed, result.has_more),
+        (1, 1, false)
+    );
     assert!(result.next_cursor.is_none());
-    assert_eq!(load_notification(&db, Uuid::from_u128(1101)).await.state, NotificationState::Read);
+    assert_eq!(
+        load_notification(&db, Uuid::from_u128(1101)).await.state,
+        NotificationState::Read
+    );
     for id in (1000..1064).chain(std::iter::once(1100)) {
-        assert_eq!(load_notification(&db, Uuid::from_u128(id)).await.state, NotificationState::Unread);
+        assert_eq!(
+            load_notification(&db, Uuid::from_u128(id)).await.state,
+            NotificationState::Unread
+        );
     }
-    let hidden = service.apply_group_state(
-        write_context(tenant_id, recipient_id), request.clone(),
-    ).await.unwrap();
-    let missing = service.apply_group_state(
-        write_context(tenant_id, recipient_id),
-        NotificationInboxStorefrontGroupStateRequest { group_key: GROUP_B.to_string(), ..request },
-    ).await.unwrap();
+    let hidden = service
+        .apply_group_state(write_context(tenant_id, recipient_id), request.clone())
+        .await
+        .unwrap();
+    let missing = service
+        .apply_group_state(
+            write_context(tenant_id, recipient_id),
+            NotificationInboxStorefrontGroupStateRequest {
+                group_key: GROUP_B.to_string(),
+                ..request
+            },
+        )
+        .await
+        .unwrap();
     assert_eq!(hidden, missing);
-    assert_eq!((hidden.scanned, hidden.changed, hidden.has_more), (0, 0, false));
+    assert_eq!(
+        (hidden.scanned, hidden.changed, hidden.has_more),
+        (0, 0, false)
+    );
     assert!(hidden.next_cursor.is_none());
     assert_eq!(delivery_count(&db, tenant_id).await, 0);
 }

@@ -27,9 +27,7 @@ pub use profile_read::{EventDeliverySettingsError, desired_profile};
 #[cfg(feature = "profile-control")]
 mod profile_control;
 #[cfg(feature = "profile-control")]
-pub use profile_control::{
-    ProfileChange, save_profile, prepare_iggy_retirement,
-};
+pub use profile_control::{ProfileChange, prepare_iggy_retirement, save_profile};
 
 pub use module::EventsModule;
 
@@ -52,20 +50,24 @@ pub use local_delivery::{
 pub mod outbox_relay_worker;
 #[cfg(feature = "outbox-worker")]
 pub use outbox_relay_worker::{local_outbox_relay, verify_local_outbox_resume};
+#[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
+mod event_runtime;
 #[cfg(feature = "receipt-retention")]
 pub mod outbox_retention_worker;
 #[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
-mod event_runtime;
-#[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
 pub use event_runtime::EventRuntime;
-#[cfg(feature = "iggy-worker")]
-pub use event_runtime::{open_iggy_transport, receive_delivery_until_stop, shutdown_unpublished_iggy};
 #[cfg(feature = "profile-control")]
 pub use event_runtime::legacy_iggy_relay;
+#[cfg(feature = "iggy-worker")]
+pub use event_runtime::{
+    open_iggy_transport, receive_delivery_until_stop, shutdown_unpublished_iggy,
+};
 #[cfg(feature = "receipt-retention")]
 mod outbox_settings;
 #[cfg(feature = "receipt-retention")]
-pub use outbox_settings::{DlqSettings, OutboxRetentionSettings, RelayRetryPolicy, resolve_owner_receipt_retention};
+pub use outbox_settings::{
+    DlqSettings, OutboxRetentionSettings, RelayRetryPolicy, resolve_owner_receipt_retention,
+};
 #[cfg(feature = "outbox-worker")]
 pub use outbox_settings::{resolve_outbox_relay_config, resolve_outbox_retention};
 
@@ -79,8 +81,8 @@ pub use outbox_intake::OutboxIntakeSource;
 #[cfg(feature = "outbox-worker")]
 pub mod outbox_dlq {
     pub use rustok_outbox::dlq::{
-        DlqEvent, DlqFilter, DlqPage, DlqReplayAuthority, DlqReplayRequest,
-        list_failed_events, replay_dlq,
+        DlqEvent, DlqFilter, DlqPage, DlqReplayAuthority, DlqReplayRequest, list_failed_events,
+        replay_dlq,
     };
 }
 

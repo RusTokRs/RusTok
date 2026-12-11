@@ -30,24 +30,36 @@ use crate::services::order_field_service::OrderFieldService;
 use crate::services::product_field_service::ProductFieldService;
 use crate::services::topic_field_service::TopicFieldService;
 use crate::services::user_field_service::UserFieldService;
+#[cfg(feature = "mod-accounting")]
+use flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE;
+#[cfg(any(feature = "mod-accounting", feature = "mod-taxonomy"))]
+use flex::GenericAttachedFieldDefinitionService;
+#[cfg(feature = "mod-taxonomy")]
+use flex::TAXONOMY_CATEGORY_ENTITY_TYPE;
 use flex::{
     CreateFieldDefinitionCommand, FieldDefRegistry, FieldDefinitionService, FieldDefinitionView,
     FieldDefinitionViewSource, UpdateFieldDefinitionCommand,
 };
-#[cfg(any(feature = "mod-accounting", feature = "mod-taxonomy"))]
-use flex::GenericAttachedFieldDefinitionService;
-#[cfg(feature = "mod-accounting")]
-use flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE;
-#[cfg(feature = "mod-taxonomy")]
-use flex::TAXONOMY_CATEGORY_ENTITY_TYPE;
 use rustok_core::events::TransactionalEventBus;
 
 use flex::registry::{DetachedFieldDefinitionWriteAdmission, FieldDefinitionWriteAdmission};
 
-struct UserFieldDefinitionService(TransactionalEventBus, Arc<dyn FieldDefinitionWriteAdmission>);
-struct OrderFieldDefinitionService(TransactionalEventBus, Arc<dyn FieldDefinitionWriteAdmission>);
-struct ProductFieldDefinitionService(TransactionalEventBus, Arc<dyn FieldDefinitionWriteAdmission>);
-struct TopicFieldDefinitionService(TransactionalEventBus, Arc<dyn FieldDefinitionWriteAdmission>);
+struct UserFieldDefinitionService(
+    TransactionalEventBus,
+    Arc<dyn FieldDefinitionWriteAdmission>,
+);
+struct OrderFieldDefinitionService(
+    TransactionalEventBus,
+    Arc<dyn FieldDefinitionWriteAdmission>,
+);
+struct ProductFieldDefinitionService(
+    TransactionalEventBus,
+    Arc<dyn FieldDefinitionWriteAdmission>,
+);
+struct TopicFieldDefinitionService(
+    TransactionalEventBus,
+    Arc<dyn FieldDefinitionWriteAdmission>,
+);
 
 struct ServerFieldDefinitionWriteAdmission(Option<rustok_core::ModuleRegistry>);
 
@@ -65,7 +77,11 @@ impl FieldDefinitionWriteAdmission for ServerFieldDefinitionWriteAdmission {
         let owner = flex::entity_type::attached_donor_module_slug(entity_type)
             .ok_or_else(|| FlexError::UnknownEntityType(entity_type.to_string()))?;
         super::effective_module_policy::begin_governed_flex_write(
-            db, registry, tenant_id, Some(owner), true,
+            db,
+            registry,
+            tenant_id,
+            Some(owner),
+            true,
         )
         .await
     }
@@ -167,7 +183,8 @@ macro_rules! impl_field_definition_service_adapter {
                 tenant_id: Uuid,
                 ids: &[Uuid],
             ) -> Result<Vec<FieldDefinitionView>, FlexError> {
-                let rows = <$service>::reorder_with_admission(db, tenant_id, ids, self.1.as_ref()).await?;
+                let rows =
+                    <$service>::reorder_with_admission(db, tenant_id, ids, self.1.as_ref()).await?;
                 Ok(rows
                     .into_iter()
                     .map(field_definition_model_to_view)
@@ -181,8 +198,15 @@ macro_rules! impl_field_definition_service_adapter {
                 actor_id: Option<Uuid>,
                 input: CreateFieldDefinitionCommand,
             ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-                let (row, event) =
-                    <$service>::create_with_admission(db, &self.0, tenant_id, actor_id, input.into(), self.1.as_ref()).await?;
+                let (row, event) = <$service>::create_with_admission(
+                    db,
+                    &self.0,
+                    tenant_id,
+                    actor_id,
+                    input.into(),
+                    self.1.as_ref(),
+                )
+                .await?;
                 Ok((field_definition_model_to_view(row), event))
             }
 
@@ -194,8 +218,16 @@ macro_rules! impl_field_definition_service_adapter {
                 id: Uuid,
                 input: UpdateFieldDefinitionCommand,
             ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-                let (row, event) =
-                    <$service>::update_with_admission(db, &self.0, tenant_id, actor_id, id, input.into(), self.1.as_ref()).await?;
+                let (row, event) = <$service>::update_with_admission(
+                    db,
+                    &self.0,
+                    tenant_id,
+                    actor_id,
+                    id,
+                    input.into(),
+                    self.1.as_ref(),
+                )
+                .await?;
                 Ok((field_definition_model_to_view(row), event))
             }
 
@@ -206,7 +238,15 @@ macro_rules! impl_field_definition_service_adapter {
                 actor_id: Option<Uuid>,
                 id: Uuid,
             ) -> Result<EventEnvelope, FlexError> {
-                <$service>::deactivate_with_admission(db, &self.0, tenant_id, actor_id, id, self.1.as_ref()).await
+                <$service>::deactivate_with_admission(
+                    db,
+                    &self.0,
+                    tenant_id,
+                    actor_id,
+                    id,
+                    self.1.as_ref(),
+                )
+                .await
             }
         }
     };
@@ -230,7 +270,10 @@ pub(crate) fn build_governed_field_def_registry(
     events: &TransactionalEventBus,
     registry: Option<rustok_core::ModuleRegistry>,
 ) -> FieldDefRegistry {
-    build_registry_with_admission(events, Arc::new(ServerFieldDefinitionWriteAdmission(registry)))
+    build_registry_with_admission(
+        events,
+        Arc::new(ServerFieldDefinitionWriteAdmission(registry)),
+    )
 }
 
 fn build_registry_with_admission(
@@ -238,29 +281,47 @@ fn build_registry_with_admission(
     admission: Arc<dyn FieldDefinitionWriteAdmission>,
 ) -> FieldDefRegistry {
     let mut registry = FieldDefRegistry::new();
-    registry.register(Arc::new(UserFieldDefinitionService(events.clone(), admission.clone())));
+    registry.register(Arc::new(UserFieldDefinitionService(
+        events.clone(),
+        admission.clone(),
+    )));
     // Historical definition tables are not proof that their owners are
     // selected in this deployment. Keep Auth as the required donor and
     // expose optional donors only with their native owner feature.
     if cfg!(feature = "mod-order") {
-        registry.register(Arc::new(OrderFieldDefinitionService(events.clone(), admission.clone())));
+        registry.register(Arc::new(OrderFieldDefinitionService(
+            events.clone(),
+            admission.clone(),
+        )));
     }
     if cfg!(feature = "mod-product") {
-        registry.register(Arc::new(ProductFieldDefinitionService(events.clone(), admission.clone())));
+        registry.register(Arc::new(ProductFieldDefinitionService(
+            events.clone(),
+            admission.clone(),
+        )));
     }
     if cfg!(feature = "mod-forum") {
-        registry.register(Arc::new(TopicFieldDefinitionService(events.clone(), admission.clone())));
+        registry.register(Arc::new(TopicFieldDefinitionService(
+            events.clone(),
+            admission.clone(),
+        )));
     }
     #[cfg(feature = "mod-accounting")]
-    registry.register(Arc::new(GenericAttachedFieldDefinitionService::new(
-        ACCOUNTING_DOCUMENT_ENTITY_TYPE,
-        Arc::new(events.clone()),
-    ).with_write_admission(admission.clone())));
+    registry.register(Arc::new(
+        GenericAttachedFieldDefinitionService::new(
+            ACCOUNTING_DOCUMENT_ENTITY_TYPE,
+            Arc::new(events.clone()),
+        )
+        .with_write_admission(admission.clone()),
+    ));
     #[cfg(feature = "mod-taxonomy")]
-    registry.register(Arc::new(GenericAttachedFieldDefinitionService::new(
-        TAXONOMY_CATEGORY_ENTITY_TYPE,
-        Arc::new(events.clone()),
-    ).with_write_admission(admission)));
+    registry.register(Arc::new(
+        GenericAttachedFieldDefinitionService::new(
+            TAXONOMY_CATEGORY_ENTITY_TYPE,
+            Arc::new(events.clone()),
+        )
+        .with_write_admission(admission),
+    ));
     registry
 }
 
@@ -297,33 +358,53 @@ mod tests {
             "taxonomy.category",
             flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE,
         ] {
-            let Ok(service) = registry.get(donor) else { continue };
-            let create = service.create(&db, tenant_id, None, CreateFieldDefinitionCommand {
-                field_key: "test".into(),
-                field_type: FieldType::Text,
-                label: std::collections::HashMap::from([("en".into(), "Test".into())]),
-                description: None,
-                is_localized: false,
-                is_required: false,
-                default_value: None,
-                validation: None,
-                position: None,
-            }).await;
-            let update = service.update(&db, tenant_id, None, id, flex::UpdateFieldDefinitionCommand {
-                label: None,
-                description: None,
-                is_localized: None,
-                is_required: None,
-                default_value: None,
-                validation: None,
-                position: None,
-                is_active: Some(false),
-            }).await;
+            let Ok(service) = registry.get(donor) else {
+                continue;
+            };
+            let create = service
+                .create(
+                    &db,
+                    tenant_id,
+                    None,
+                    CreateFieldDefinitionCommand {
+                        field_key: "test".into(),
+                        field_type: FieldType::Text,
+                        label: std::collections::HashMap::from([("en".into(), "Test".into())]),
+                        description: None,
+                        is_localized: false,
+                        is_required: false,
+                        default_value: None,
+                        validation: None,
+                        position: None,
+                    },
+                )
+                .await;
+            let update = service
+                .update(
+                    &db,
+                    tenant_id,
+                    None,
+                    id,
+                    flex::UpdateFieldDefinitionCommand {
+                        label: None,
+                        description: None,
+                        is_localized: None,
+                        is_required: None,
+                        default_value: None,
+                        validation: None,
+                        position: None,
+                        is_active: Some(false),
+                    },
+                )
+                .await;
             let deactivate = service.deactivate(&db, tenant_id, None, id).await;
             let reorder = service.reorder(&db, tenant_id, &[id]).await;
             for error in [create.err(), update.err(), deactivate.err(), reorder.err()] {
-                assert!(matches!(error, Some(FlexError::Database(message))
-                    if message == "Flex definition write authority is unavailable"), "{donor}");
+                assert!(
+                    matches!(error, Some(FlexError::Database(message))
+                    if message == "Flex definition write authority is unavailable"),
+                    "{donor}"
+                );
             }
         }
     }
@@ -337,7 +418,10 @@ mod tests {
             ("product", cfg!(feature = "mod-product")),
             ("topic", cfg!(feature = "mod-forum")),
             ("taxonomy.category", cfg!(feature = "mod-taxonomy")),
-            (flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE, cfg!(feature = "mod-accounting")),
+            (
+                flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE,
+                cfg!(feature = "mod-accounting"),
+            ),
         ] {
             match registry.get(entity_type) {
                 Ok(service) => {
@@ -346,7 +430,9 @@ mod tests {
                 }
                 Err(error) => {
                     assert!(!selected, "selected donor {entity_type} was omitted");
-                    assert!(matches!(error, FlexError::UnknownEntityType(name) if name == entity_type));
+                    assert!(
+                        matches!(error, FlexError::UnknownEntityType(name) if name == entity_type)
+                    );
                 }
             }
         }

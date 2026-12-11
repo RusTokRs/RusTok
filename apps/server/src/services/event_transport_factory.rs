@@ -14,23 +14,25 @@ use rustok_core::events::{EventTransport, MemoryTransport, TransactionalEventBus
 use rustok_events::ContractEventEnvelope;
 #[cfg(test)]
 use rustok_events::ContractEventPayload;
+use rustok_events_module::outbox_relay_worker::RelayConfig;
+pub use rustok_events_module::outbox_relay_worker::{
+    OutboxRelaySupervisorMetricsSnapshot, RelayRuntimeConfig,
+    outbox_relay_supervisor_metrics_snapshot, spawn_outbox_relay_worker,
+};
+pub use rustok_events_module::{
+    EventLocalDeliveryMetricsSnapshot, event_local_delivery_metrics_snapshot,
+};
+use rustok_events_module::{LocalEventDeliveryTransport, shutdown_unpublished_iggy};
 use rustok_iggy::IggyTransport;
 use rustok_iggy::postgres_journal::ReplicationConfig;
 use rustok_modules::{
     ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ControlPlaneInfrastructure,
     ModuleControlPlane, SeaOrmArtifactEventSubscriptionProjector,
 };
-use rustok_events_module::outbox_relay_worker::RelayConfig;
-use rustok_events_module::{LocalEventDeliveryTransport, shutdown_unpublished_iggy};
-pub use rustok_events_module::{EventLocalDeliveryMetricsSnapshot, event_local_delivery_metrics_snapshot};
 #[cfg(test)]
 use rustok_outbox::OutboxRelay;
 #[cfg(test)]
 use rustok_telemetry::metrics::{OutboxIggyStage, measure_outbox_iggy_stage};
-pub use rustok_events_module::outbox_relay_worker::{
-    OutboxRelaySupervisorMetricsSnapshot, RelayRuntimeConfig,
-    outbox_relay_supervisor_metrics_snapshot, spawn_outbox_relay_worker,
-};
 
 use crate::common::settings::{EventDeliveryProfile, IggyJournalSettings, RustokSettings};
 use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
@@ -159,8 +161,10 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             })?;
             let transport = rustok_events_module::journal_transport(ctx.db(), journal)
                 .map_err(iggy_start_error)?;
-            let owner_receipt_retention =
-                rustok_events_module::resolve_owner_receipt_retention(ctx.db(), &settings.events.outbox_retention)?;
+            let owner_receipt_retention = rustok_events_module::resolve_owner_receipt_retention(
+                ctx.db(),
+                &settings.events.outbox_retention,
+            )?;
             if settings.runtime.runs_background_workers() {
                 rustok_events_module::verify_outbox_drain_for_iggy(ctx.db())
                     .await
@@ -246,8 +250,10 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             // Validate local DB-backed components before connecting/starting the external
             // Iggy transport. A bad retention policy or artifact projector must not leave
             // a broker process or connector alive after bootstrap fails.
-            let outbox_retention =
-                rustok_events_module::resolve_outbox_retention(ctx.db(), &settings.events.outbox_retention)?;
+            let outbox_retention = rustok_events_module::resolve_outbox_retention(
+                ctx.db(),
+                &settings.events.outbox_retention,
+            )?;
             let relay_policy_config = outbox_relay_config(settings);
             relay_policy_config
                 .verify_execution_admission(&ctx.db_clone())
@@ -269,10 +275,13 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             let listener_bus = local.event_bus();
             let (relay, iggy_mode) = if delivery_profile == EventDeliveryProfile::Outbox {
                 if settings.runtime.runs_background_workers() {
-                    await_worker_startup_or_stop(&stop, rustok_events_module::verify_local_outbox_resume(ctx.db()))
-                        .await
-                        .ok_or_else(event_runtime_shutdown_error)?
-                        .map_err(|error| Error::BadRequest(error.to_string()))?;
+                    await_worker_startup_or_stop(
+                        &stop,
+                        rustok_events_module::verify_local_outbox_resume(ctx.db()),
+                    )
+                    .await
+                    .ok_or_else(event_runtime_shutdown_error)?
+                    .map_err(|error| Error::BadRequest(error.to_string()))?;
                 }
                 let target = with_delivery_effects(
                     ServerRuntimeContextLink::attached(ctx),
@@ -869,11 +878,7 @@ mod tests {
         let listener_bus = local.event_bus();
         let target = LocalEventDeliveryTransport::new(listener_bus.clone());
         let tenant_id = Uuid::from_u128(12);
-        let root = EventEnvelope::new(
-            tenant_id,
-            None,
-            DomainEvent::TenantUpdated { tenant_id },
-        );
+        let root = EventEnvelope::new(tenant_id, None, DomainEvent::TenantUpdated { tenant_id });
         let envelope = ContractEventEnvelope::from_root_envelope(root.clone()).unwrap();
 
         // A broadcast subscriber must never substitute for the acknowledged

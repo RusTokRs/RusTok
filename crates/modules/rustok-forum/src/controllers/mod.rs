@@ -507,8 +507,14 @@ mod tests {
         use crate::ForumError;
 
         for (error, code) in [
-            (ForumError::MentionTargetUnavailable, "FORUM_MENTION_TARGET_UNAVAILABLE"),
-            (ForumError::QuoteTargetUnavailable, "FORUM_QUOTE_TARGET_UNAVAILABLE"),
+            (
+                ForumError::MentionTargetUnavailable,
+                "FORUM_MENTION_TARGET_UNAVAILABLE",
+            ),
+            (
+                ForumError::QuoteTargetUnavailable,
+                "FORUM_QUOTE_TARGET_UNAVAILABLE",
+            ),
         ] {
             let http = super::map_forum_error(error);
             assert_eq!(http.status, StatusCode::BAD_REQUEST);

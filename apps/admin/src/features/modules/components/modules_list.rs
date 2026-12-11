@@ -1972,7 +1972,9 @@ pub fn ModulesList(
             .get()
             .into_iter()
             .filter(|module| {
-                installed.iter().find(|item| item.slug == module.module_slug)
+                installed
+                    .iter()
+                    .find(|item| item.slug == module.module_slug)
                     .map_or_else(|| module.is_core(), |item| item.required)
             })
             .collect::<Vec<_>>()
@@ -1982,7 +1984,11 @@ pub fn ModulesList(
         module_list
             .get()
             .into_iter()
-            .filter(|module| installed.iter().any(|item| item.slug == module.module_slug && !item.required))
+            .filter(|module| {
+                installed
+                    .iter()
+                    .any(|item| item.slug == module.module_slug && !item.required)
+            })
             .collect::<Vec<_>>()
     };
     let marketplace_modules = move || {

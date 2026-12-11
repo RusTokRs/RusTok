@@ -12,9 +12,13 @@ use rustok_api::Resource;
 use rustok_core::SecurityContext;
 
 use crate::dto::{ForumSavedQuoteReference, ReplyRevisionResponse, TopicRevisionResponse};
-use crate::entities::{forum_quote, forum_relation_revision, forum_reply_revision, forum_topic_revision};
+use crate::entities::{
+    forum_quote, forum_relation_revision, forum_reply_revision, forum_topic_revision,
+};
 use crate::error::{ForumError, ForumResult};
-use crate::mentions::{FORUM_MAX_QUOTE_REFERENCES_PER_REVISION, ForumContentTarget, ForumContentTargetKind};
+use crate::mentions::{
+    FORUM_MAX_QUOTE_REFERENCES_PER_REVISION, ForumContentTarget, ForumContentTargetKind,
+};
 use crate::services::rbac::enforce_history_scope;
 
 const MAX_REVISION_PAGE_SIZE: u64 = 100;
@@ -28,7 +32,10 @@ pub(super) async fn begin_localized_quote_read(
 ) -> ForumResult<DatabaseTransaction> {
     match db.get_database_backend() {
         DatabaseBackend::Postgres => Ok(db
-            .begin_with_config(Some(IsolationLevel::RepeatableRead), Some(AccessMode::ReadOnly))
+            .begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
             .await?),
         DatabaseBackend::Sqlite => Ok(db.begin().await?),
         backend => Err(ForumError::Validation(format!(
@@ -58,7 +65,10 @@ pub(super) async fn localized_quote_revision_ids_in(
         .select_only()
         .column(forum_relation_revision::Column::TargetId)
         .column(forum_relation_revision::Column::Locale)
-        .column_as(forum_relation_revision::Column::RevisionId.max(), "quote_revision_id")
+        .column_as(
+            forum_relation_revision::Column::RevisionId.max(),
+            "quote_revision_id",
+        )
         .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
         .filter(forum_relation_revision::Column::TargetKind.eq(kind))
         .filter(forum_relation_revision::Column::TargetId.is_in(target_ids.to_vec()))
@@ -67,7 +77,10 @@ pub(super) async fn localized_quote_revision_ids_in(
         .into_tuple::<(Uuid, String, i64)>()
         .all(txn)
         .await?;
-    Ok(rows.into_iter().map(|(id, locale, revision)| ((id, locale), revision)).collect())
+    Ok(rows
+        .into_iter()
+        .map(|(id, locale, revision)| ((id, locale), revision))
+        .collect())
 }
 
 pub(super) type SavedQuoteReferences = HashMap<i64, Vec<ForumSavedQuoteReference>>;
@@ -86,7 +99,8 @@ pub(super) async fn saved_quote_references_in(
         ForumContentTargetKind::Topic => "topic",
         ForumContentTargetKind::Reply => "reply",
     };
-    let scope: HashMap<_, _> = source_revisions.iter()
+    let scope: HashMap<_, _> = source_revisions
+        .iter()
         .map(|((id, locale), revision)| (*revision, (*id, locale.as_str())))
         .collect();
     let mut revision_ids: Vec<_> = scope.keys().copied().collect();
@@ -133,18 +147,25 @@ pub(super) async fn saved_quote_references_in(
                 .into_tuple::<(i64, String, Uuid, String)>()
                 .all(txn)
                 .await?;
-            targets.extend(revisions.into_iter().map(|(revision, kind, id, locale)| {
-                (revision, (kind, id, locale))
-            }));
+            targets.extend(
+                revisions
+                    .into_iter()
+                    .map(|(revision, kind, id, locale)| (revision, (kind, id, locale))),
+            );
         }
-        for (source_revision, source_id, source_locale, target_kind, target_id, target_revision) in rows {
+        for (source_revision, source_id, source_locale, target_kind, target_id, target_revision) in
+            rows
+        {
             if scope.get(&source_revision).copied() != Some((source_id, source_locale.as_str())) {
                 return Err(ForumError::relation_revision_unavailable());
             }
-            let (kind, id, locale) = targets.get(&target_revision)
+            let (kind, id, locale) = targets
+                .get(&target_revision)
                 .ok_or_else(ForumError::relation_revision_unavailable)?;
-            if target_revision <= 0 || !matches!(target_kind.as_str(), "topic" | "reply")
-                || kind != &target_kind || id != &target_id
+            if target_revision <= 0
+                || !matches!(target_kind.as_str(), "topic" | "reply")
+                || kind != &target_kind
+                || id != &target_id
             {
                 return Err(ForumError::relation_revision_unavailable());
             }
@@ -370,7 +391,9 @@ mod tests {
                 revision_id INTEGER PRIMARY KEY, tenant_id TEXT NOT NULL,
                 target_kind TEXT NOT NULL, target_id TEXT NOT NULL, locale TEXT NOT NULL
             )",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let tenant = Uuid::new_v4();
         let other_tenant = Uuid::new_v4();
         let first = Uuid::new_v4();
@@ -388,13 +411,26 @@ mod tests {
             db.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Sqlite,
                 "INSERT INTO forum_relation_revisions VALUES (?, ?, ?, ?, ?)",
-                [id.into(), scope.into(), kind.into(), target.into(), locale.into()],
-            )).await.unwrap();
+                [
+                    id.into(),
+                    scope.into(),
+                    kind.into(),
+                    target.into(),
+                    locale.into(),
+                ],
+            ))
+            .await
+            .unwrap();
         }
         let txn = begin_localized_quote_read(&db).await.unwrap();
         let captured = localized_quote_revision_ids_in(
-            &txn, tenant, ForumContentTargetKind::Reply, &[first, second],
-        ).await.unwrap();
+            &txn,
+            tenant,
+            ForumContentTargetKind::Reply,
+            &[first, second],
+        )
+        .await
+        .unwrap();
         txn.commit().await.unwrap();
         assert_eq!(captured.len(), 3);
         assert_eq!(captured.get(&(first, "en".into())), Some(&3));
@@ -403,12 +439,21 @@ mod tests {
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             "INSERT INTO forum_relation_revisions VALUES (?, ?, ?, ?, ?)",
-            [9_i64.into(), tenant.into(), "reply".into(), first.into(), "en".into()],
-        )).await.unwrap();
+            [
+                9_i64.into(),
+                tenant.into(),
+                "reply".into(),
+                first.into(),
+                "en".into(),
+            ],
+        ))
+        .await
+        .unwrap();
         let txn = begin_localized_quote_read(&db).await.unwrap();
-        let refreshed = localized_quote_revision_ids_in(
-            &txn, tenant, ForumContentTargetKind::Reply, &[first],
-        ).await.unwrap();
+        let refreshed =
+            localized_quote_revision_ids_in(&txn, tenant, ForumContentTargetKind::Reply, &[first])
+                .await
+                .unwrap();
         txn.commit().await.unwrap();
         assert_eq!(refreshed.get(&(first, "en".into())), Some(&9));
         assert_eq!(captured.get(&(first, "en".into())), Some(&3));
@@ -428,7 +473,9 @@ mod tests {
                 source_revision_id INTEGER NOT NULL, quoted_kind TEXT NOT NULL,
                 quoted_id TEXT NOT NULL, quoted_revision_id INTEGER NOT NULL
             );",
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let tenant = Uuid::new_v4();
         let foreign = Uuid::new_v4();
         let source = Uuid::new_v4();
@@ -445,8 +492,16 @@ mod tests {
             db.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Sqlite,
                 "INSERT INTO forum_relation_revisions VALUES (?, ?, ?, ?, ?)",
-                [id.into(), scope.into(), kind.into(), owner.into(), locale.into()],
-            )).await.unwrap();
+                [
+                    id.into(),
+                    scope.into(),
+                    kind.into(),
+                    owner.into(),
+                    locale.into(),
+                ],
+            ))
+            .await
+            .unwrap();
         }
         for (scope, locale, revision, quoted_revision) in [
             (tenant, "en", 1_i64, 5_i64),
@@ -457,15 +512,26 @@ mod tests {
             db.execute_raw(Statement::from_sql_and_values(
                 DbBackend::Sqlite,
                 "INSERT INTO forum_quotes VALUES (?, 'reply', ?, ?, ?, 'topic', ?, ?)",
-                [scope.into(), source.into(), locale.into(), revision.into(), target.into(), quoted_revision.into()],
-            )).await.unwrap();
+                [
+                    scope.into(),
+                    source.into(),
+                    locale.into(),
+                    revision.into(),
+                    target.into(),
+                    quoted_revision.into(),
+                ],
+            ))
+            .await
+            .unwrap();
         }
         let txn = begin_localized_quote_read(&db).await.unwrap();
-        let ids = localized_quote_revision_ids_in(
-            &txn, tenant, ForumContentTargetKind::Reply, &[source],
-        ).await.unwrap();
+        let ids =
+            localized_quote_revision_ids_in(&txn, tenant, ForumContentTargetKind::Reply, &[source])
+                .await
+                .unwrap();
         let refs = saved_quote_references_in(&txn, tenant, ForumContentTargetKind::Reply, &ids)
-            .await.unwrap();
+            .await
+            .unwrap();
         txn.commit().await.unwrap();
         assert_eq!(refs.len(), 2);
         assert!(!refs.contains_key(&1));
@@ -479,10 +545,16 @@ mod tests {
             DbBackend::Sqlite,
             "INSERT INTO forum_quotes VALUES (?, 'reply', ?, 'en', 2, 'topic', ?, 6)",
             [tenant.into(), source.into(), target.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         let txn = begin_localized_quote_read(&db).await.unwrap();
-        assert!(saved_quote_references_in(&txn, tenant, ForumContentTargetKind::Reply, &ids)
-            .await.is_err(), "foreign target revision must fail closed");
+        assert!(
+            saved_quote_references_in(&txn, tenant, ForumContentTargetKind::Reply, &ids)
+                .await
+                .is_err(),
+            "foreign target revision must fail closed"
+        );
         txn.rollback().await.unwrap();
     }
 

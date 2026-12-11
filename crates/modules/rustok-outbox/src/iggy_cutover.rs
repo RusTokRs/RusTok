@@ -5,8 +5,7 @@ use rustok_events::event_schemas;
 use rustok_iggy::{IggyCutoverBoundary, producer::event_topic};
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, ExprTrait, QueryFilter, Set, Statement,
-    TransactionTrait,
+    EntityTrait, ExprTrait, QueryFilter, Set, Statement, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -100,8 +99,11 @@ impl<'a> IggyCutover<'a> {
     /// previous publishers. Subsequent starts verify the initialized group
     /// and use its current offsets while the route remains live.
     pub async fn ensure_initialized(&self) -> Result<()> {
-        rustok_outbox_storage::OutboxConsumer::verify_other_consumer_routes_drained(self.db, Some(self.target.delivery_route()))
-            .await?;
+        rustok_outbox_storage::OutboxConsumer::verify_other_consumer_routes_drained(
+            self.db,
+            Some(self.target.delivery_route()),
+        )
+        .await?;
         let records = record::Entity::find()
             .filter(
                 record::Column::GroupName
@@ -334,8 +336,11 @@ impl<'a> IggyCutover<'a> {
             }
         }
         Self::verify_drained(&txn).await?;
-        rustok_outbox_storage::OutboxConsumer::verify_other_consumer_routes_drained(&txn, Some(self.target.delivery_route()))
-            .await?;
+        rustok_outbox_storage::OutboxConsumer::verify_other_consumer_routes_drained(
+            &txn,
+            Some(self.target.delivery_route()),
+        )
+        .await?;
         Ok(txn)
     }
 

@@ -1,4 +1,7 @@
-use std::{collections::{BTreeMap, BTreeSet}, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use chrono::Utc;
 use rustok_api::{Action, PortContext, Resource, TenantLocale};
@@ -159,7 +162,10 @@ impl TranslationInventoryService {
         // A sparse page may advance an opaque cursor without returning rows.
         // Only a page with no changes and no cursor advancement ends the drain.
         let drained = latest_changes.is_empty()
-            && page.next_cursor.as_ref().is_none_or(|next| Some(next) == after.as_ref());
+            && page
+                .next_cursor
+                .as_ref()
+                .is_none_or(|next| Some(next) == after.as_ref());
         let now = Utc::now().fixed_offset();
         let transaction = self.database.begin().await?;
         if matches!(self.database.get_database_backend(), DbBackend::Sqlite) {
@@ -322,11 +328,14 @@ impl TranslationInventoryService {
         }
         transaction.commit().await?;
 
-        Ok((TranslationInventorySyncResult {
-            observed_resources: latest_changes.len() as u64,
-            checkpoint: cursor,
-            checkpoint_revision,
-        }, drained))
+        Ok((
+            TranslationInventorySyncResult {
+                observed_resources: latest_changes.len() as u64,
+                checkpoint: cursor,
+                checkpoint_revision,
+            },
+            drained,
+        ))
     }
 
     pub async fn rebuild_provider_inventory(
@@ -390,9 +399,13 @@ impl TranslationInventoryService {
             let (result, drained) = observability::observe_provider_operation(
                 ProviderOperation::ChangeSync,
                 self.sync_provider_changes_inner(
-                    context.clone(), owner_slug.clone(), resource_kind.clone(), page_size,
+                    context.clone(),
+                    owner_slug.clone(),
+                    resource_kind.clone(),
+                    page_size,
                 ),
-            ).await?;
+            )
+            .await?;
             if drained {
                 drained_checkpoint = Some(result);
                 break;
@@ -425,9 +438,11 @@ impl TranslationInventoryService {
             if page.changes.len() > usize::from(page_size) {
                 return Err(TranslationError::FullRescanPageOverflow);
             }
-            if page.next_cursor.as_ref().is_some_and(|next| {
-                !seen_cursors.insert(next.as_str().to_string())
-            }) {
+            if page
+                .next_cursor
+                .as_ref()
+                .is_some_and(|next| !seen_cursors.insert(next.as_str().to_string()))
+            {
                 return Err(TranslationError::FullRescanCursorDidNotAdvance);
             }
             for resource in page.changes {
@@ -449,7 +464,8 @@ impl TranslationInventoryService {
                     && previous != resource
                 {
                     return Err(TranslationError::InvalidRequest(
-                        "translation inventory baseline contains conflicting resource observations".to_string(),
+                        "translation inventory baseline contains conflicting resource observations"
+                            .to_string(),
                     ));
                 }
                 if resources.len() > MAX_FULL_RESCAN_RESOURCES {
@@ -484,8 +500,12 @@ impl TranslationInventoryService {
                 .filter(provider_checkpoint::Column::TenantId.eq(tenant_id))
                 .filter(provider_checkpoint::Column::OwnerSlug.eq(owner_slug.as_str()))
                 .filter(provider_checkpoint::Column::ResourceKind.eq(resource_kind.as_str()))
-                .filter(provider_checkpoint::Column::Revision.eq(expected_checkpoint.checkpoint_revision))
-                .exec(&transaction).await?;
+                .filter(
+                    provider_checkpoint::Column::Revision
+                        .eq(expected_checkpoint.checkpoint_revision),
+                )
+                .exec(&transaction)
+                .await?;
             if lock.rows_affected != 1 {
                 return Err(TranslationError::CheckpointConflict);
             }
@@ -514,7 +534,10 @@ impl TranslationInventoryService {
         .ok_or(TranslationError::CheckpointConflict)?;
         if current_checkpoint.revision != expected_checkpoint.checkpoint_revision
             || current_checkpoint.cursor.as_deref()
-                != expected_checkpoint.checkpoint.as_ref().map(OpaqueCursor::as_str)
+                != expected_checkpoint
+                    .checkpoint
+                    .as_ref()
+                    .map(OpaqueCursor::as_str)
         {
             if let Err(rollback_err) = transaction.rollback().await {
                 tracing::warn!(%rollback_err, "failed to rollback inventory baseline checkpoint conflict transaction");

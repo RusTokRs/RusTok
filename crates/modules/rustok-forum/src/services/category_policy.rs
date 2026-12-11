@@ -4,7 +4,8 @@ use tracing::instrument;
 use chrono::Utc;
 use sea_orm::{
     ActiveValue::{NotSet, Set},
-    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, TransactionTrait,
+    ColumnTrait, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
+    TransactionTrait,
     sea_query::OnConflict,
 };
 use uuid::Uuid;
@@ -58,7 +59,9 @@ impl CategoryTopicPolicyService {
         // and the database policy guard's advisory lock.
         super::category_audience::lock_category_tree_in_tx(&txn, tenant_id).await?;
         super::category::CategoryService::find_category_for_update_in_tx(
-            &txn, tenant_id, category_id,
+            &txn,
+            tenant_id,
+            category_id,
         )
         .await?;
         upsert_category_topic_policy_in_tx(&txn, tenant_id, category_id, input.allows_topics)

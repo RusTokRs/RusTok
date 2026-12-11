@@ -6,11 +6,11 @@ use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError};
 use rustok_core::{SecurityContext, UserRole};
 use rustok_forum::{
-    CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput, ForumAudienceConstraints,
-    ForumAudienceFacts, ForumAudienceFactsPort, ForumAudienceFactsRequest,
-    ForumCategoryAudiencePolicyService, ForumError, ForumSubscriptionLevel, ReplyService,
-    SetForumCategoryAudiencePolicyInput, SubscriptionService, TopicService,
-    UpdateForumSubscriptionPolicyInput, VoteService,
+    CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput,
+    ForumAudienceConstraints, ForumAudienceFacts, ForumAudienceFactsPort,
+    ForumAudienceFactsRequest, ForumCategoryAudiencePolicyService, ForumError,
+    ForumSubscriptionLevel, ReplyService, SetForumCategoryAudiencePolicyInput, SubscriptionService,
+    TopicService, UpdateForumSubscriptionPolicyInput, VoteService,
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{
@@ -327,19 +327,41 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
     let mut expected = projection_revision(db, tenant).await?;
     for (value, delta) in [(1, 1), (1, 0), (-1, 1), (-1, 0)] {
         votes
-            .set_topic_vote(tenant, topic.id, voter.clone(), viewer_context(tenant, user_id), value)
+            .set_topic_vote(
+                tenant,
+                topic.id,
+                voter.clone(),
+                viewer_context(tenant, user_id),
+                value,
+            )
             .await?;
         expected += delta;
         assert_eq!(projection_revision(db, tenant).await?, expected);
         votes
-            .set_reply_vote(tenant, reply.id, voter.clone(), viewer_context(tenant, user_id), value)
+            .set_reply_vote(
+                tenant,
+                reply.id,
+                voter.clone(),
+                viewer_context(tenant, user_id),
+                value,
+            )
             .await?;
         expected += delta;
         assert_eq!(projection_revision(db, tenant).await?, expected);
-        let topic_vote = votes.topic_vote_summary(tenant, topic.id, Some(user_id)).await?;
-        let reply_vote = votes.reply_vote_summary(tenant, reply.id, Some(user_id)).await?;
-        assert_eq!((topic_vote.score, topic_vote.current_user_vote), (value, Some(value)));
-        assert_eq!((reply_vote.score, reply_vote.current_user_vote), (value, Some(value)));
+        let topic_vote = votes
+            .topic_vote_summary(tenant, topic.id, Some(user_id))
+            .await?;
+        let reply_vote = votes
+            .reply_vote_summary(tenant, reply.id, Some(user_id))
+            .await?;
+        assert_eq!(
+            (topic_vote.score, topic_vote.current_user_vote),
+            (value, Some(value))
+        );
+        assert_eq!(
+            (reply_vote.score, reply_vote.current_user_vote),
+            (value, Some(value))
+        );
     }
     // A merge/recovery owns the same topic vote scope while selecting rows.
     // A clear must wait rather than remove a row from its reconciliation snapshot.
@@ -356,11 +378,17 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
     let topic_id = topic.id;
     let mut clear = tokio::spawn(async move {
         VoteService::new(peer.clone())
-            .with_event_bus(TransactionalEventBus::new(Arc::new(OutboxTransport::new(peer))))
+            .with_event_bus(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
+                peer,
+            ))))
             .clear_topic_vote(tenant, topic_id, clear_voter)
             .await
     });
-    assert!(timeout(Duration::from_millis(120), &mut clear).await.is_err());
+    assert!(
+        timeout(Duration::from_millis(120), &mut clear)
+            .await
+            .is_err()
+    );
     holder.commit().await?;
     timeout(Duration::from_secs(5), clear).await???;
     expected += 1;
@@ -375,21 +403,35 @@ async fn exercise_vote_noop(database: &PostgresForumTestDb) -> TestResult<()> {
     let reply_id = reply.id;
     let mut clear = tokio::spawn(async move {
         VoteService::new(peer.clone())
-            .with_event_bus(TransactionalEventBus::new(Arc::new(OutboxTransport::new(peer))))
+            .with_event_bus(TransactionalEventBus::new(Arc::new(OutboxTransport::new(
+                peer,
+            ))))
             .clear_reply_vote(tenant, reply_id, clear_voter)
             .await
     });
-    assert!(timeout(Duration::from_millis(120), &mut clear).await.is_err());
+    assert!(
+        timeout(Duration::from_millis(120), &mut clear)
+            .await
+            .is_err()
+    );
     holder.commit().await?;
     timeout(Duration::from_secs(5), clear).await???;
     expected += 1;
     assert_eq!(projection_revision(db, tenant).await?, expected);
 
     // Repeated and missing-target clears are still blind no-ops.
-    votes.clear_topic_vote(tenant, topic.id, voter.clone()).await?;
-    votes.clear_reply_vote(tenant, reply.id, voter.clone()).await?;
-    votes.clear_topic_vote(tenant, Uuid::new_v4(), voter.clone()).await?;
-    votes.clear_reply_vote(tenant, Uuid::new_v4(), voter).await?;
+    votes
+        .clear_topic_vote(tenant, topic.id, voter.clone())
+        .await?;
+    votes
+        .clear_reply_vote(tenant, reply.id, voter.clone())
+        .await?;
+    votes
+        .clear_topic_vote(tenant, Uuid::new_v4(), voter.clone())
+        .await?;
+    votes
+        .clear_reply_vote(tenant, Uuid::new_v4(), voter)
+        .await?;
     assert_eq!(projection_revision(db, tenant).await?, expected);
     Ok(())
 }
@@ -509,7 +551,12 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
     let topic_id = topic.id;
     let subscriptions = SubscriptionService::new(db.clone());
     let initial = subscriptions
-        .get_topic_subscription(tenant, topic_id, viewer.clone(), viewer_context(tenant, user_id))
+        .get_topic_subscription(
+            tenant,
+            topic_id,
+            viewer.clone(),
+            viewer_context(tenant, user_id),
+        )
         .await?;
     assert!(!initial.explicit);
 
@@ -523,7 +570,11 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
             .clear_topic_subscription(tenant, topic_id, security)
             .await
     });
-    assert!(timeout(Duration::from_millis(120), &mut clear).await.is_err());
+    assert!(
+        timeout(Duration::from_millis(120), &mut clear)
+            .await
+            .is_err()
+    );
     holder
         .execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -537,7 +588,12 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
     holder.commit().await?;
     timeout(Duration::from_secs(5), clear).await???;
     let cleared = subscriptions
-        .get_topic_subscription(tenant, topic_id, viewer.clone(), viewer_context(tenant, user_id))
+        .get_topic_subscription(
+            tenant,
+            topic_id,
+            viewer.clone(),
+            viewer_context(tenant, user_id),
+        )
         .await?;
     assert!(cleared.explicit);
     assert_eq!(cleared.level, ForumSubscriptionLevel::Normal);
@@ -560,7 +616,11 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
             .clear_topic_subscription(tenant, topic_id, security)
             .await
     });
-    assert!(timeout(Duration::from_millis(120), &mut clear).await.is_err());
+    assert!(
+        timeout(Duration::from_millis(120), &mut clear)
+            .await
+            .is_err()
+    );
     holder
         .execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -571,10 +631,17 @@ async fn exercise_subscription_clear_race(database: &PostgresForumTestDb) -> Tes
     holder.commit().await?;
     timeout(Duration::from_secs(5), clear).await???;
     let missing = subscriptions
-        .get_topic_subscription(tenant, topic_id, viewer.clone(), viewer_context(tenant, user_id))
+        .get_topic_subscription(
+            tenant,
+            topic_id,
+            viewer.clone(),
+            viewer_context(tenant, user_id),
+        )
         .await?;
     assert!(!missing.explicit);
     assert_eq!(missing.revision, 0);
-    subscriptions.clear_topic_subscription(tenant, Uuid::new_v4(), viewer).await?;
+    subscriptions
+        .clear_topic_subscription(tenant, Uuid::new_v4(), viewer)
+        .await?;
     Ok(())
 }

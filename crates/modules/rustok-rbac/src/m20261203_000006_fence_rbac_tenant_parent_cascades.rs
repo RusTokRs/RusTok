@@ -158,7 +158,9 @@ impl MigrationTrait for Migration {
             DatabaseBackend::Postgres => {
                 manager
                     .get_connection()
-                    .execute_unprepared(&format!("{POSTGRES_CASCADE_FUNCTION}{POSTGRES_TENANT_TRIGGER}"))
+                    .execute_unprepared(&format!(
+                        "{POSTGRES_CASCADE_FUNCTION}{POSTGRES_TENANT_TRIGGER}"
+                    ))
                     .await?;
                 Ok(())
             }
@@ -326,7 +328,10 @@ mod tests {
         // Simulate a database whose journal already contains the original
         // migration and whose installed function still uses the retired columns.
         let legacy = POSTGRES_CASCADE_FUNCTION
-            .replace("ORDER BY artifact_permission_id", "ORDER BY installation_id, permission_key")
+            .replace(
+                "ORDER BY artifact_permission_id",
+                "ORDER BY installation_id, permission_key",
+            )
             .replace(
                 "ORDER BY role_id, artifact_permission_id",
                 "ORDER BY role_id, installation_id, permission_key",
@@ -389,11 +394,19 @@ mod tests {
         let role_delete = format!("DELETE FROM roles WHERE id = '{R}'");
         let writer = tx(&db, &schema).await;
         let error = writer.execute_unprepared(&role_delete).await.unwrap_err();
-        assert!(error.to_string().contains("RBAC role has active artifact grants"));
+        assert!(
+            error
+                .to_string()
+                .contains("RBAC role has active artifact grants")
+        );
         writer.rollback().await.unwrap();
         let writer = tx(&db, &schema).await;
         let error = writer.execute_unprepared(&delete_tenant).await.unwrap_err();
-        assert!(error.to_string().contains("RBAC tenant has active artifact grants"));
+        assert!(
+            error
+                .to_string()
+                .contains("RBAC tenant has active artifact grants")
+        );
         writer.rollback().await.unwrap();
         let superadmin_delete = format!("DELETE FROM tenants WHERE id = '{SUPERADMIN_TENANT}'");
         let writer = tx(&db, &schema).await;
@@ -405,7 +418,11 @@ mod tests {
             .execute_unprepared(&format!("DELETE FROM roles WHERE id = '{OTHER_ROLE}'"))
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("fk_rbac_artifact_operation_role"));
+        assert!(
+            error
+                .to_string()
+                .contains("fk_rbac_artifact_operation_role")
+        );
         writer.rollback().await.unwrap();
 
         // Without live grants or retained receipts on these parents, static

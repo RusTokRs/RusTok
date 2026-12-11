@@ -107,7 +107,10 @@ impl crate::ControlPlaneIdGenerator for CollisionId {
 async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() {
     let database = Database::connect("sqlite::memory:").await.unwrap();
     for migration in ModulesModule.migrations() {
-        migration.up(&sea_orm_migration::SchemaManager::new(&database)).await.unwrap();
+        migration
+            .up(&sea_orm_migration::SchemaManager::new(&database))
+            .await
+            .unwrap();
     }
     let scope = test_scope(Uuid::new_v4(), "sample_module");
     setup_test_serving_namespace(&database, &scope).await;
@@ -115,7 +118,9 @@ async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() 
     let broker = SeaOrmArtifactDataObjectBroker::with_infrastructure(
         database.clone(),
         storage.clone(),
-        ExactArtifactDataAuthorizer { scope: scope.clone() },
+        ExactArtifactDataAuthorizer {
+            scope: scope.clone(),
+        },
         ControlPlaneInfrastructure::new(
             Arc::new(CollisionClock(chrono::Utc::now())),
             Arc::new(CollisionId(Uuid::new_v4())),
@@ -128,59 +133,112 @@ async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() 
         expected_revision: None,
         idempotency_key: Uuid::new_v4(),
     };
-    broker.put_object(&scope, upload("original", b"original")).await.unwrap();
-    assert!(broker.put_object(&scope, upload("collision", b"other")).await.is_err());
-    let original = broker.read_object(&scope, "original").await.unwrap().unwrap();
+    broker
+        .put_object(&scope, upload("original", b"original"))
+        .await
+        .unwrap();
+    assert!(
+        broker
+            .put_object(&scope, upload("collision", b"other"))
+            .await
+            .is_err()
+    );
+    let original = broker
+        .read_object(&scope, "original")
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(original.data, Bytes::from_static(b"original"));
-    assert!(broker.get_object(&scope, "collision").await.unwrap().is_none());
+    assert!(
+        broker
+            .get_object(&scope, "collision")
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     // Inject a premature GC intent while the live object still exists.
     let stored = find_artifact_data_object(&database, &scope, "original")
-        .await.unwrap().unwrap();
+        .await
+        .unwrap()
+        .unwrap();
     queue_artifact_data_object_gc_candidate(
-        &database, &ControlPlaneInfrastructure::default(), &scope, &stored.storage_key,
-    ).await.unwrap();
+        &database,
+        &ControlPlaneInfrastructure::default(),
+        &scope,
+        &stored.storage_key,
+    )
+    .await
+    .unwrap();
     let now = chrono::Utc::now();
     let policy = SnapshotArtifactDataObjectRetentionPolicy::new(
         now,
-        HashMap::from([(stored.storage_key.clone(), ArtifactDataObjectRetentionRule {
-            delete_after: now,
-            legal_hold: false,
-            audit_hold: false,
-            rollback_hold: false,
-        })]),
+        HashMap::from([(
+            stored.storage_key.clone(),
+            ArtifactDataObjectRetentionRule {
+                delete_after: now,
+                legal_hold: false,
+                audit_hold: false,
+                rollback_hold: false,
+            },
+        )]),
     );
     let result = SeaOrmArtifactDataObjectGcService::new(database.clone(), storage.clone())
-        .sweep_tenant(scope.tenant_id, 10, &policy).await.unwrap();
+        .sweep_tenant(scope.tenant_id, 10, &policy)
+        .await
+        .unwrap();
     assert_eq!(result.deleted, 0);
     assert_eq!(result.retained, 1);
     assert_eq!(
-        broker.read_object(&scope, "original").await.unwrap().unwrap().data,
+        broker
+            .read_object(&scope, "original")
+            .await
+            .unwrap()
+            .unwrap()
+            .data,
         Bytes::from_static(b"original"),
     );
 
     broker
-        .delete_object(&scope, ArtifactDataObjectDeleteRequest {
-            name: "original".into(),
-            expected_revision: original.object.revision,
-            idempotency_key: Uuid::new_v4(),
-        })
+        .delete_object(
+            &scope,
+            ArtifactDataObjectDeleteRequest {
+                name: "original".into(),
+                expected_revision: original.object.revision,
+                idempotency_key: Uuid::new_v4(),
+            },
+        )
         .await
         .unwrap();
     // Simulate a crashed worker after its external delete, before completion.
     let backend = SupportedBackend::new(database.get_database_backend()).unwrap();
-    database.execute_raw(Statement::from_sql_and_values(
-        backend.db_backend(),
-        "UPDATE module_artifact_data_object_gc_candidates
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            "UPDATE module_artifact_data_object_gc_candidates
          SET state = 'deleting', revision = 2, delete_started_at = ?",
-        vec![backend.datetime_value(now - chrono::Duration::hours(1))],
-    )).await.unwrap();
-    storage.objects.delete(&Path::from(stored.storage_key.as_str())).await.unwrap();
+            vec![backend.datetime_value(now - chrono::Duration::hours(1))],
+        ))
+        .await
+        .unwrap();
+    storage
+        .objects
+        .delete(&Path::from(stored.storage_key.as_str()))
+        .await
+        .unwrap();
 
     let result = SeaOrmArtifactDataObjectGcService::new(database.clone(), storage.clone())
-        .sweep_tenant(scope.tenant_id, 10, &policy).await.unwrap();
+        .sweep_tenant(scope.tenant_id, 10, &policy)
+        .await
+        .unwrap();
     assert_eq!(result.deleted, 1);
-    assert!(storage.objects.head(&Path::from(stored.storage_key.as_str())).await.is_err());
+    assert!(
+        storage
+            .objects
+            .head(&Path::from(stored.storage_key.as_str()))
+            .await
+            .is_err()
+    );
     let retired_row = database
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
@@ -195,18 +253,39 @@ async fn object_put_key_collision_does_not_overwrite_or_delete_existing_bytes() 
         .unwrap()
         .unwrap();
     let retired: i64 = retired_row.try_get("", "retired").unwrap();
-    assert_eq!(retired, 1, "GC must retire the physical identity before delete");
+    assert_eq!(
+        retired, 1,
+        "GC must retire the physical identity before delete"
+    );
     // The physical key remains allocated after the candidate and bytes disappear.
-    assert!(broker.put_object(&scope, upload("after-gc", b"new")).await.is_err());
-    assert!(database.execute_unprepared("DELETE FROM module_artifact_data_physical_keys").await.is_err());
-    assert!(database.execute_unprepared(
-        "UPDATE module_artifact_data_physical_keys SET state = 'reserved'"
-    ).await.is_err());
-    assert!(database.execute_unprepared(
-        "INSERT OR REPLACE INTO module_artifact_data_physical_keys
+    assert!(
+        broker
+            .put_object(&scope, upload("after-gc", b"new"))
+            .await
+            .is_err()
+    );
+    assert!(
+        database
+            .execute_unprepared("DELETE FROM module_artifact_data_physical_keys")
+            .await
+            .is_err()
+    );
+    assert!(
+        database
+            .execute_unprepared("UPDATE module_artifact_data_physical_keys SET state = 'reserved'")
+            .await
+            .is_err()
+    );
+    assert!(
+        database
+            .execute_unprepared(
+                "INSERT OR REPLACE INTO module_artifact_data_physical_keys
          SELECT storage_key, tenant_id, data_owner_id, namespace_instance_id, 'reserved'
          FROM module_artifact_data_physical_keys"
-    ).await.is_err());
+            )
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

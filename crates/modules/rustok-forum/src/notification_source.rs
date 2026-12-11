@@ -8,13 +8,13 @@ use rustok_api::{
 };
 use rustok_notifications::{
     AuthorizeNotificationCandidateRequest, AuthorizeNotificationTargetRequest,
-    DescribeNotificationRequest, NotificationAudienceCandidate,
-    NotificationAudienceCursor, NotificationAudiencePage, NotificationOpenAuthorization,
-    NotificationPriority, NotificationProviderError, NotificationProviderResult,
-    NotificationSemanticDescriptor, NotificationSourceEventRef, NotificationSourceProvider,
-    NotificationSourceProviderFactory, NotificationSourceSlug, NotificationTargetKind,
-    NotificationTargetRef, NotificationTargetRoute, NotificationTemplateData,
-    NotificationTemplateKey, NotificationTypeKey, ResolveNotificationAudienceRequest,
+    DescribeNotificationRequest, NotificationAudienceCandidate, NotificationAudienceCursor,
+    NotificationAudiencePage, NotificationOpenAuthorization, NotificationPriority,
+    NotificationProviderError, NotificationProviderResult, NotificationSemanticDescriptor,
+    NotificationSourceEventRef, NotificationSourceProvider, NotificationSourceProviderFactory,
+    NotificationSourceSlug, NotificationTargetKind, NotificationTargetRef, NotificationTargetRoute,
+    NotificationTemplateData, NotificationTemplateKey, NotificationTypeKey,
+    ResolveNotificationAudienceRequest,
 };
 use sea_orm::{
     ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection, EntityTrait, QueryFilter,
@@ -421,7 +421,10 @@ impl ForumNotificationSourceProvider {
         payload: &ForumUserMentionPayload,
         actor: &'static str,
     ) -> NotificationProviderResult<ForumTargetAvailability> {
-        if !self.mention_remains_current(event.tenant_id, payload).await? {
+        if !self
+            .mention_remains_current(event.tenant_id, payload)
+            .await?
+        {
             return Ok(ForumTargetAvailability::Unavailable);
         }
         let availability = if self.recipient_context_port.is_none() {
@@ -454,11 +457,15 @@ impl ForumNotificationSourceProvider {
         if let ForumTargetAvailability::Visible(target) = &availability
             && (!self
                 .current_subscription_allows(
-                    event.tenant_id, target, payload.mentioned_user_id,
+                    event.tenant_id,
+                    target,
+                    payload.mentioned_user_id,
                     SubscriptionDelivery::Mention,
                 )
                 .await?
-                || !self.mention_remains_current(event.tenant_id, payload).await?)
+                || !self
+                    .mention_remains_current(event.tenant_id, payload)
+                    .await?)
         {
             return Ok(ForumTargetAvailability::Unavailable);
         }
@@ -557,7 +564,9 @@ impl ForumNotificationSourceProvider {
                 target.source_id.into(),
             ],
         );
-        self.db.query_one_raw(statement).await
+        self.db
+            .query_one_raw(statement)
+            .await
             .map(|row| row.is_some())
             .map_err(retryable_database_error)
     }
@@ -1188,17 +1197,19 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                             subscription.user_id,
                         )
                         .await?
-                        && self.current_subscription_allows(
-                            event.tenant_id,
-                            &ForumTargetContext {
-                                source_kind: "topic".to_string(),
-                                source_id: topic.id,
-                                topic_id: topic.id,
-                                category_id: topic.category_id,
-                            },
-                            subscription.user_id,
-                            SubscriptionDelivery::TopicCreated,
-                        ).await?
+                        && self
+                            .current_subscription_allows(
+                                event.tenant_id,
+                                &ForumTargetContext {
+                                    source_kind: "topic".to_string(),
+                                    source_id: topic.id,
+                                    topic_id: topic.id,
+                                    category_id: topic.category_id,
+                                },
+                                subscription.user_id,
+                                SubscriptionDelivery::TopicCreated,
+                            )
+                            .await?
                     {
                         recipients.push(NotificationAudienceCandidate {
                             recipient_id: subscription.user_id,
@@ -1272,13 +1283,21 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                             // the recipient's context was being resolved.
                             if target.topic_id == topic.id
                                 && target.category_id == topic.category_id
-                                && self.current_subscription_allows(
-                                    event.tenant_id, &target, recipient_id,
-                                    match stage {
-                                        ReplyAudienceStage::Topic => SubscriptionDelivery::ReplyTopic,
-                                        ReplyAudienceStage::Category => SubscriptionDelivery::ReplyCategory,
-                                    },
-                                ).await?
+                                && self
+                                    .current_subscription_allows(
+                                        event.tenant_id,
+                                        &target,
+                                        recipient_id,
+                                        match stage {
+                                            ReplyAudienceStage::Topic => {
+                                                SubscriptionDelivery::ReplyTopic
+                                            }
+                                            ReplyAudienceStage::Category => {
+                                                SubscriptionDelivery::ReplyCategory
+                                            }
+                                        },
+                                    )
+                                    .await?
                             {
                                 recipients.push(NotificationAudienceCandidate { recipient_id });
                             }
@@ -1364,7 +1383,8 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
             forum_source_slug(),
             request.descriptor.notification_type.clone(),
             request.source_revision,
-        ).map_err(|_| NotificationProviderError::InvalidEvent)?;
+        )
+        .map_err(|_| NotificationProviderError::InvalidEvent)?;
         let event = self.load_event(&reference).await?;
         let recipient = request.recipient_id;
 
@@ -1374,26 +1394,39 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                 self.validate_mention_descriptor(&payload, &request.descriptor)?;
                 if payload.mentioned_user_id != recipient
                     || event.actor_id == Some(recipient)
-                    || !self.user_mention_relation_exists(event.tenant_id, &payload).await?
+                    || !self
+                        .user_mention_relation_exists(event.tenant_id, &payload)
+                        .await?
                 {
                     return Ok(false);
                 }
-                match self.load_mention_target_for_recipient(&event, &payload, MENTION_AUDIENCE_ACTOR).await? {
+                match self
+                    .load_mention_target_for_recipient(&event, &payload, MENTION_AUDIENCE_ACTOR)
+                    .await?
+                {
                     ForumTargetAvailability::Visible(_) => Ok(true),
                     ForumTargetAvailability::Unavailable => Ok(false),
-                    ForumTargetAvailability::Deferred => Err(NotificationProviderError::Internal { retryable: true }),
+                    ForumTargetAvailability::Deferred => {
+                        Err(NotificationProviderError::Internal { retryable: true })
+                    }
                 }
             }
             TOPIC_CREATED_TYPE => {
                 self.validate_topic_descriptor(&event, &request.descriptor)?;
                 let topic = if self.recipient_context_port.is_none() {
-                    self.load_public_topic(event.tenant_id, event.aggregate_id).await?
+                    self.load_public_topic(event.tenant_id, event.aggregate_id)
+                        .await?
                 } else {
-                    self.load_topic_for_subscription_audience(event.tenant_id, event.aggregate_id).await?
+                    self.load_topic_for_subscription_audience(event.tenant_id, event.aggregate_id)
+                        .await?
                 };
-                let Some(topic) = topic else { return Ok(false); };
+                let Some(topic) = topic else {
+                    return Ok(false);
+                };
                 if event.actor_id.or(topic.author_id) == Some(recipient)
-                    || !self.topic_subscription_recipient_visible(event.tenant_id, topic.id, recipient).await?
+                    || !self
+                        .topic_subscription_recipient_visible(event.tenant_id, topic.id, recipient)
+                        .await?
                 {
                     return Ok(false);
                 }
@@ -1407,24 +1440,41 @@ impl NotificationSourceProvider for ForumNotificationSourceProvider {
                     },
                     recipient,
                     SubscriptionDelivery::TopicCreated,
-                ).await
+                )
+                .await
             }
             REPLY_CREATED_TYPE => {
                 self.validate_reply_descriptor(&event, &request.descriptor)?;
-                match self.reply_subscription_recipient_availability(event.tenant_id, event.aggregate_id, recipient).await? {
+                match self
+                    .reply_subscription_recipient_availability(
+                        event.tenant_id,
+                        event.aggregate_id,
+                        recipient,
+                    )
+                    .await?
+                {
                     ForumTargetAvailability::Visible(target) => {
-                        let Some(reply) = self.load_approved_reply(event.tenant_id, event.aggregate_id).await? else {
+                        let Some(reply) = self
+                            .load_approved_reply(event.tenant_id, event.aggregate_id)
+                            .await?
+                        else {
                             return Ok(false);
                         };
                         if event.actor_id.or(reply.author_id) == Some(recipient) {
                             return Ok(false);
                         }
                         self.current_subscription_allows(
-                            event.tenant_id, &target, recipient, SubscriptionDelivery::ReplyCurrent,
-                        ).await
+                            event.tenant_id,
+                            &target,
+                            recipient,
+                            SubscriptionDelivery::ReplyCurrent,
+                        )
+                        .await
                     }
                     ForumTargetAvailability::Unavailable => Ok(false),
-                    ForumTargetAvailability::Deferred => Err(NotificationProviderError::Internal { retryable: true }),
+                    ForumTargetAvailability::Deferred => {
+                        Err(NotificationProviderError::Internal { retryable: true })
+                    }
                 }
             }
             _ => Err(NotificationProviderError::InvalidEvent),

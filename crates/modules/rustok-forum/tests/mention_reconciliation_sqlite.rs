@@ -2,7 +2,9 @@ use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{ForumMentionDriftKind, ForumMentionReconciliationService, ForumModule};
 use rustok_outbox::OutboxModule;
 use rustok_taxonomy::TaxonomyModule;
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+};
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -369,9 +371,9 @@ async fn mention_reconciliation_pagination_sqlite() {
     assert_eq!(page2.relation_cursor, Some(3));
 }
 
-
 #[tokio::test]
-async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplicate_events_sqlite() {
+async fn automatic_content_revision_preserves_quotes_and_mentions_without_duplicate_events_sqlite()
+{
     let db = setup_db().await;
     let tenant_id = Uuid::new_v4();
     let author_id = Uuid::new_v4();

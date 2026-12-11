@@ -119,12 +119,14 @@ impl ForumContentMutation {
             tenant_id,
             auth,
             request,
-            request.map(|r| r.locale.as_str()).filter(|locale| !locale.trim().is_empty())
+            request
+                .map(|r| r.locale.as_str())
+                .filter(|locale| !locale.trim().is_empty())
                 .unwrap_or(tenant.default_locale.as_str()),
         )?;
-        let service =
-            super::forum_graphql_runtime(ctx).topic_service(db.clone(), event_bus.clone())
-                .with_quote_audience_context(audience_context);
+        let service = super::forum_graphql_runtime(ctx)
+            .topic_service(db.clone(), event_bus.clone())
+            .with_quote_audience_context(audience_context);
         let topic = service
             .update_command(
                 tenant_id,

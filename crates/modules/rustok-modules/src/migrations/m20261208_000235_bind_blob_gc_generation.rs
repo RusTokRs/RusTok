@@ -123,28 +123,38 @@ impl MigrationTrait for Migration {
         if backend == SupportedBackend::Postgres {
             db.execute_unprepared(
                 "LOCK TABLE module_artifact_blob_gc_candidates, module_artifact_blob_generations
-                 IN SHARE ROW EXCLUSIVE MODE NOWAIT"
-            ).await?;
+                 IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
         }
         // Never infer a generation binding for an old deleting candidate.
-        if db.query_one_raw(Statement::from_string(
-            backend.db_backend(),
-            "SELECT 1 FROM module_artifact_blob_gc_candidates c
+        if db
+            .query_one_raw(Statement::from_string(
+                backend.db_backend(),
+                "SELECT 1 FROM module_artifact_blob_gc_candidates c
              JOIN module_artifact_blob_generations g ON g.digest=c.digest
              WHERE c.state='deleting' AND (g.state='published'
                   OR (g.state='retired' AND g.retired_claim_revision=c.revision))
              LIMIT 1",
-        )).await?.is_some() {
-            return Err(DbErr::Migration("ambiguous legacy CAS generation claim; offline reconciliation required".into()));
+            ))
+            .await?
+            .is_some()
+        {
+            return Err(DbErr::Migration(
+                "ambiguous legacy CAS generation claim; offline reconciliation required".into(),
+            ));
         }
         db.execute_unprepared(match backend {
             SupportedBackend::Postgres => POSTGRES,
             SupportedBackend::Sqlite => SQLITE,
-        }).await?;
+        })
+        .await?;
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("CAS GC generation claim authority cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "CAS GC generation claim authority cannot be removed safely".into(),
+        ))
     }
 }

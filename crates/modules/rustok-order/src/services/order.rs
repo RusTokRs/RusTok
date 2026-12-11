@@ -270,13 +270,21 @@ impl OrderService {
         let mut active: entities::order::ActiveModel = order.into();
         active.metadata = Set(metadata);
         active.updated_at = Set(Utc::now().into());
-        active.update(txn).await.map_err(|error| FlexError::Database(error.to_string()))?;
+        active
+            .update(txn)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
         if let (Some(locale), Some(values)) = (
             prepared.locale.as_deref(),
             prepared.localized_values.as_ref(),
         ) {
             flex::persist_localized_values(
-                txn, tenant_id, flex::ORDER_ENTITY_TYPE, order_id, locale, values,
+                txn,
+                tenant_id,
+                flex::ORDER_ENTITY_TYPE,
+                order_id,
+                locale,
+                values,
             )
             .await?;
         }
@@ -305,8 +313,12 @@ impl OrderService {
         let mut active: entities::order::ActiveModel = order.into();
         active.metadata = Set(Value::Object(reserved));
         active.updated_at = Set(Utc::now().into());
-        active.update(txn).await.map_err(|error| FlexError::Database(error.to_string()))?;
-        flex::delete_attached_localized_values(txn, tenant_id, flex::ORDER_ENTITY_TYPE, order_id).await?;
+        active
+            .update(txn)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        flex::delete_attached_localized_values(txn, tenant_id, flex::ORDER_ENTITY_TYPE, order_id)
+            .await?;
         Ok(())
     }
 

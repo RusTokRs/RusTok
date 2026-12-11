@@ -238,7 +238,9 @@ pub fn build_schema(dependencies: GraphqlSchemaDependencies) -> AppSchema {
             .and_then(|runtime| {
                 let admission = graphql_runtime_inputs
                     .shared_get::<rustok_core::ModuleRegistry>()
-                    .map(crate::services::effective_module_policy::ProductFlexWriteAdmission::shared);
+                    .map(
+                        crate::services::effective_module_policy::ProductFlexWriteAdmission::shared,
+                    );
                 runtime
                     .attached_values_write_port(admission)
                     .map(|port| (runtime.profile(), port))

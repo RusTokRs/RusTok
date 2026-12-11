@@ -97,8 +97,9 @@ pub use model::{
     NotificationTemplateData,
 };
 pub use provider::{
-    AuthorizeNotificationCandidateRequest, AuthorizeNotificationTargetRequest, DescribeNotificationRequest, NotificationProviderError,
-    NotificationProviderResult, NotificationSourceFactoryRegistry, NotificationSourceProvider,
+    AuthorizeNotificationCandidateRequest, AuthorizeNotificationTargetRequest,
+    DescribeNotificationRequest, NotificationProviderError, NotificationProviderResult,
+    NotificationSourceFactoryRegistry, NotificationSourceProvider,
     NotificationSourceProviderFactory, NotificationSourceRegistry, NotificationSourceRegistryEntry,
     NotificationSourceRegistryError, ResolveNotificationAudienceRequest,
     ensure_notification_source_factory_registry, ensure_notification_source_registry,
@@ -127,8 +128,9 @@ pub mod api {
         NotificationTargetRef, NotificationTemplateData,
     };
     pub use crate::provider::{
-        AuthorizeNotificationCandidateRequest, AuthorizeNotificationTargetRequest, DescribeNotificationRequest, NotificationProviderError,
-        NotificationProviderResult, NotificationSourceFactoryRegistry, NotificationSourceProvider,
+        AuthorizeNotificationCandidateRequest, AuthorizeNotificationTargetRequest,
+        DescribeNotificationRequest, NotificationProviderError, NotificationProviderResult,
+        NotificationSourceFactoryRegistry, NotificationSourceProvider,
         NotificationSourceProviderFactory, NotificationSourceRegistry,
         NotificationSourceRegistryEntry, NotificationSourceRegistryError,
         ResolveNotificationAudienceRequest, ensure_notification_source_factory_registry,

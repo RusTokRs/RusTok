@@ -147,7 +147,8 @@ impl ForumTopicAudienceReadService {
             ));
         }
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
-        self.visibility.validate_viewer_context(tenant_id, &viewer)?;
+        self.visibility
+            .validate_viewer_context(tenant_id, &viewer)?;
         let resolution = self
             .topic_service
             .resolve_canonical_topic(tenant_id, security.clone(), topic_id)
@@ -222,7 +223,12 @@ impl ForumTopicAudienceReadService {
         } else {
             let Some(admission) = self
                 .visibility
-                .admit_exact_read(tenant_id, resolution.canonical_topic_id, Some(&scope), viewer)
+                .admit_exact_read(
+                    tenant_id,
+                    resolution.canonical_topic_id,
+                    Some(&scope),
+                    viewer,
+                )
                 .await?
             else {
                 return Ok(None);
@@ -233,7 +239,11 @@ impl ForumTopicAudienceReadService {
         let (hydrated_resolution, topic) = match self
             .topic_service
             .get_with_canonical_resolution_and_locale_fallback(
-                tenant_id, security, topic_id, locale, fallback_locale,
+                tenant_id,
+                security,
+                topic_id,
+                locale,
+                fallback_locale,
             )
             .await
         {

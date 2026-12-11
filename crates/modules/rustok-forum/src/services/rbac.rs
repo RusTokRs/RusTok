@@ -42,7 +42,9 @@ pub(crate) fn enforce_history_scope(
 ) -> ForumResult<()> {
     enforce_scope(security, resource, Action::Read)?;
     if security.get_scope(resource, Action::Manage) != PermissionScope::All {
-        return Err(ForumError::forbidden("Forum history requires resource management scope All"));
+        return Err(ForumError::forbidden(
+            "Forum history requires resource management scope All",
+        ));
     }
     Ok(())
 }

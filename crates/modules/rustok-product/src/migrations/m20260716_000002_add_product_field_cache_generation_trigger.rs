@@ -15,7 +15,10 @@ impl MigrationTrait for Migration {
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         // Global composition explicitly orders the shared generation prerequisite
         // first. Isolated Product migration fixtures do not own that table.
-        if !manager.has_table(FIELD_DEFINITION_CACHE_GENERATION_TABLE).await? {
+        if !manager
+            .has_table(FIELD_DEFINITION_CACHE_GENERATION_TABLE)
+            .await?
+        {
             return Ok(());
         }
         create_field_definition_cache_generation_trigger(manager, TABLE, TRIGGER).await
@@ -39,7 +42,9 @@ mod tests {
     async fn generation(db: &DatabaseConnection) -> i64 {
         db.query_one_raw(Statement::from_string(
             db.get_database_backend(),
-            format!("SELECT generation FROM {FIELD_DEFINITION_CACHE_GENERATION_TABLE} WHERE id = 1"),
+            format!(
+                "SELECT generation FROM {FIELD_DEFINITION_CACHE_GENERATION_TABLE} WHERE id = 1"
+            ),
         ))
         .await
         .expect("generation query")
@@ -60,7 +65,12 @@ mod tests {
         db.execute_unprepared("INSERT INTO product_field_definitions VALUES (1, 0)")
             .await
             .unwrap();
-        assert!(!manager.has_table(FIELD_DEFINITION_CACHE_GENERATION_TABLE).await.unwrap());
+        assert!(
+            !manager
+                .has_table(FIELD_DEFINITION_CACHE_GENERATION_TABLE)
+                .await
+                .unwrap()
+        );
 
         create_field_definition_cache_generation_table(&manager)
             .await
@@ -111,9 +121,11 @@ mod tests {
             .await
             .unwrap();
         Migration.up(&manager).await.unwrap();
-        db.execute_unprepared(&format!("DROP TABLE {FIELD_DEFINITION_CACHE_GENERATION_TABLE}"))
-            .await
-            .unwrap();
+        db.execute_unprepared(&format!(
+            "DROP TABLE {FIELD_DEFINITION_CACHE_GENERATION_TABLE}"
+        ))
+        .await
+        .unwrap();
 
         Migration.down(&manager).await.unwrap();
         Migration.down(&manager).await.unwrap();

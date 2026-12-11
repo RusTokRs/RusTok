@@ -2,9 +2,9 @@
 
 use rustok_core::{Error, Result};
 use sea_orm::{
-    ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction,
-    EntityTrait, ExprTrait, IsolationLevel, QueryFilter, QuerySelect, Statement,
-    TransactionTrait, sea_query::Expr,
+    ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    ExprTrait, IsolationLevel, QueryFilter, QuerySelect, Statement, TransactionTrait,
+    sea_query::Expr,
 };
 use uuid::Uuid;
 
@@ -43,10 +43,8 @@ pub async fn verify_standalone_drain_in_tx(txn: &DatabaseTransaction) -> Result<
                             outbox_consumer_positions IN SHARE MODE NOWAIT",
             )
             .await?;
-            txn.execute_unprepared(
-                "LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT",
-            )
-            .await?;
+            txn.execute_unprepared("LOCK TABLE outbox_temporal_clock IN ACCESS SHARE MODE NOWAIT")
+                .await?;
         }
         DatabaseBackend::Sqlite => {}
         _ => {
@@ -117,8 +115,7 @@ pub fn required_consumers_acknowledged_predicate(
     backend: DatabaseBackend,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Expr {
-    let (time_sql, time_value) =
-        crate::consumers::receipt_time_predicate(backend, now);
+    let (time_sql, time_value) = crate::consumers::receipt_time_predicate(backend, now);
     let route_scope = crate::consumers::subscription_route_predicate(
         "required_consumer.route_key",
         "sys_events.id",

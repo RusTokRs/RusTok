@@ -307,9 +307,10 @@ impl ProductWriteTransaction {
         event_bus: TransactionalEventBus,
     ) -> CommerceResult<Self> {
         let transaction = match db.get_database_backend() {
-            DbBackend::Postgres => db
-                .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
-                .await?,
+            DbBackend::Postgres => {
+                db.begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                    .await?
+            }
             _ => db.begin().await?,
         };
         Ok(Self::from_transaction(transaction, event_bus))

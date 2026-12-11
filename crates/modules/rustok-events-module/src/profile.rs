@@ -61,10 +61,19 @@ mod tests {
 
     #[test]
     fn legacy_route_is_readable_but_not_selectable() {
-        assert_eq!(EventDeliveryProfile::parse(" OUTBOX "), Some(EventDeliveryProfile::Outbox));
-        assert_eq!(EventDeliveryProfile::parse("iggy"), Some(EventDeliveryProfile::Iggy));
+        assert_eq!(
+            EventDeliveryProfile::parse(" OUTBOX "),
+            Some(EventDeliveryProfile::Outbox)
+        );
+        assert_eq!(
+            EventDeliveryProfile::parse("iggy"),
+            Some(EventDeliveryProfile::Iggy)
+        );
         assert_eq!(EventDeliveryProfile::parse("outbox_iggy"), None);
-        assert_eq!(EventDeliveryProfile::parse_persisted("outbox_iggy"), Some(EventDeliveryProfile::OutboxIggy));
+        assert_eq!(
+            EventDeliveryProfile::parse_persisted("outbox_iggy"),
+            Some(EventDeliveryProfile::OutboxIggy)
+        );
         assert_eq!(EventDeliveryProfile::parse_persisted("OUTBOX_IGGY"), None);
         assert_eq!(EventDeliveryProfile::parse_persisted("rabbitmq"), None);
     }

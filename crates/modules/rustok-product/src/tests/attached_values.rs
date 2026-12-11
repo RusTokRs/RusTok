@@ -40,7 +40,10 @@ impl ProductAttachedValuesWriteAdmission for TestWriteAdmission {
         if self.0.load(Ordering::SeqCst) {
             Ok(())
         } else {
-            Err(PortError::forbidden("test.module_disabled", "Module disabled"))
+            Err(PortError::forbidden(
+                "test.module_disabled",
+                "Module disabled",
+            ))
         }
     }
 }
@@ -162,7 +165,11 @@ async fn attached_values_preserve_owner_metadata_and_commit_with_revision_and_ou
             .kind,
         PortErrorKind::Forbidden
     );
-    let unchanged = product::Entity::find_by_id(id).one(&db).await.unwrap().unwrap();
+    let unchanged = product::Entity::find_by_id(id)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(unchanged.revision, 1);
     assert_eq!(SysEvents::find().count(&db).await.unwrap(), 0);
     admission.0.store(true, Ordering::SeqCst);

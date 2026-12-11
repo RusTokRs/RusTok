@@ -7,6 +7,7 @@ use rustok_events::{
     ContractEventEnvelope, ContractEventPayload, DomainEvent, EventEnvelope, ForumMentionEvent,
     messenger_message_source_id,
 };
+use rustok_events_module::OutboxIntakeSource;
 use rustok_notifications::api::{
     NotificationSourceEventRef, NotificationSourceSlug, NotificationTypeKey,
 };
@@ -16,7 +17,6 @@ use rustok_notifications::{
     NotificationOutboxIntakeOutcome, NotificationOutboxIntakeReceiptPort,
     NotificationOutboxIntakeWorker, NotificationResult,
 };
-use rustok_events_module::OutboxIntakeSource;
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 

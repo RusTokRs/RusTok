@@ -9,7 +9,9 @@ use rustok_core::events::{EventBus, EventTransport};
 use rustok_events::event_schemas;
 use rustok_iggy::IggyTransport;
 use rustok_iggy::module_consumer::IggyModuleConsumer;
-use rustok_iggy::postgres_journal::{JOURNAL_MODULE_GROUP, PostgresJournalTransport, ReplicationConfig};
+use rustok_iggy::postgres_journal::{
+    JOURNAL_MODULE_GROUP, PostgresJournalTransport, ReplicationConfig,
+};
 use rustok_iggy::producer::event_topic;
 #[cfg(feature = "profile-control")]
 use rustok_outbox::{IggyBrokerDelivery, IggyCutover, IggyModuleDelivery};
@@ -18,9 +20,7 @@ use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 
 use rustok_core::{Error, Result};
-use rustok_runtime::{
-    may_admit_next_worker_operation, wait_for_worker_retry_or_stop,
-};
+use rustok_runtime::{may_admit_next_worker_operation, wait_for_worker_retry_or_stop};
 
 #[cfg(feature = "profile-control")]
 const POLL_TIMEOUT: Duration = Duration::from_secs(1);
@@ -203,10 +203,7 @@ pub struct IggyJournalPublisherConfig {
 }
 
 impl IggyJournalPublisherConfig {
-    pub async fn start(
-        &self,
-        stop: watch::Receiver<bool>,
-    ) -> Result<IggyJournalPublisherHandle> {
+    pub async fn start(&self, stop: watch::Receiver<bool>) -> Result<IggyJournalPublisherHandle> {
         start_iggy_journal_publisher(
             self.transport.clone(),
             self.replication.clone(),
@@ -233,7 +230,10 @@ impl IggyModuleDeliveryConfig {
     async fn initialize_route(&self, group: &str) -> rustok_core::Result<()> {
         match &self.route {
             #[cfg(feature = "profile-control")]
-            IggyModuleDeliveryRoute::Outbox { target, legacy_route } => {
+            IggyModuleDeliveryRoute::Outbox {
+                target,
+                legacy_route,
+            } => {
                 IggyCutover::new(&self.db, legacy_route, target, group)?
                     .ensure_initialized()
                     .await?;

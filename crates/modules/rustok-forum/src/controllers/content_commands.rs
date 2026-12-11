@@ -9,14 +9,14 @@ use rustok_api::{
 use rustok_web::{HttpError, HttpResult};
 use uuid::Uuid;
 
-use crate::topic_read_transport::{
-    ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
-};
 use crate::reply_create_transport::{
     ForumReplyCreateTransport, reply_create_audience_port_context,
 };
 use crate::topic_create_transport::{
     ForumTopicCreateTransport, topic_create_audience_port_context,
+};
+use crate::topic_read_transport::{
+    ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
 };
 use crate::{
     CreateReplyCommandInput, CreateTopicCommandInput, ReplyResponse, TopicResponse,

@@ -210,7 +210,9 @@ impl CatalogService {
         let snapshot = async {
             let mut query = entities::product::Entity::find()
                 .filter(entities::product::Column::TenantId.eq(tenant_id))
-                .filter(entities::product::Column::Status.eq(entities::product::ProductStatus::Active))
+                .filter(
+                    entities::product::Column::Status.eq(entities::product::ProductStatus::Active),
+                )
                 .filter(entities::product::Column::PublishedAt.is_not_null())
                 .filter(product_channel_visibility_condition(
                     tx.get_database_backend(),
@@ -249,7 +251,9 @@ impl CatalogService {
                     query.filter(entities::product::Column::PrimaryCategoryId.is_in(subtree))
                 };
             }
-            if let Some(search) = types::effective_product_title_search(list_query.search.as_deref()) {
+            if let Some(search) =
+                types::effective_product_title_search(list_query.search.as_deref())
+            {
                 query = query.filter(product_title_search_condition(
                     tx.get_database_backend(),
                     tenant_id,
@@ -273,14 +277,18 @@ impl CatalogService {
             configure_catalog_read_sql(&tx, sql_deadline).await?;
             let total = query.clone().count(&tx).await?;
             let query = match (list_query.sort_by, list_query.sort_direction) {
-                (StorefrontProductSortBy::PublishedAt, StorefrontProductSortDirection::Asc) => query
-                    .order_by_asc(entities::product::Column::PublishedAt)
-                    .order_by_asc(entities::product::Column::CreatedAt)
-                    .order_by_asc(entities::product::Column::Id),
-                (StorefrontProductSortBy::PublishedAt, StorefrontProductSortDirection::Desc) => query
-                    .order_by_desc(entities::product::Column::PublishedAt)
-                    .order_by_desc(entities::product::Column::CreatedAt)
-                    .order_by_desc(entities::product::Column::Id),
+                (StorefrontProductSortBy::PublishedAt, StorefrontProductSortDirection::Asc) => {
+                    query
+                        .order_by_asc(entities::product::Column::PublishedAt)
+                        .order_by_asc(entities::product::Column::CreatedAt)
+                        .order_by_asc(entities::product::Column::Id)
+                }
+                (StorefrontProductSortBy::PublishedAt, StorefrontProductSortDirection::Desc) => {
+                    query
+                        .order_by_desc(entities::product::Column::PublishedAt)
+                        .order_by_desc(entities::product::Column::CreatedAt)
+                        .order_by_desc(entities::product::Column::Id)
+                }
                 (StorefrontProductSortBy::CreatedAt, StorefrontProductSortDirection::Asc) => query
                     .order_by_asc(entities::product::Column::CreatedAt)
                     .order_by_asc(entities::product::Column::PublishedAt)
@@ -303,12 +311,16 @@ impl CatalogService {
                 configure_catalog_read_sql(&tx, sql_deadline).await?;
                 entities::product_translation::Entity::find()
                     .filter(entities::product_translation::Column::TenantId.eq(tenant_id))
-                    .filter(entities::product_translation::Column::ProductId.is_in(product_ids.clone()))
+                    .filter(
+                        entities::product_translation::Column::ProductId.is_in(product_ids.clone()),
+                    )
                     .all(&tx)
                     .await?
             };
-            let mut translations_by_product: HashMap<Uuid, Vec<entities::product_translation::Model>> =
-                HashMap::new();
+            let mut translations_by_product: HashMap<
+                Uuid,
+                Vec<entities::product_translation::Model>,
+            > = HashMap::new();
             for translation in translations {
                 translations_by_product
                     .entry(translation.product_id)

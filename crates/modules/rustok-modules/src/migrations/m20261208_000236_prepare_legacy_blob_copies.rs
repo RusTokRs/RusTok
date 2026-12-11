@@ -147,17 +147,21 @@ impl MigrationTrait for Migration {
             db.execute_unprepared(
                 "LOCK TABLE module_artifact_blob_generations,
                             module_artifact_blob_gc_candidates
-                 IN SHARE ROW EXCLUSIVE MODE NOWAIT"
-            ).await?;
+                 IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
         }
         db.execute_unprepared(match backend {
             SupportedBackend::Postgres => POSTGRES,
             SupportedBackend::Sqlite => SQLITE,
-        }).await?;
+        })
+        .await?;
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("legacy CAS copy authority cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "legacy CAS copy authority cannot be removed safely".into(),
+        ))
     }
 }

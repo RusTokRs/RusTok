@@ -1,7 +1,7 @@
 //! One-shot provider dispatch and local return observations; never credential material.
+use crate::backend::SupportedBackend;
 use sea_orm::ConnectionTrait;
 use sea_orm_migration::prelude::*;
-use crate::backend::SupportedBackend;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -138,35 +138,46 @@ BEGIN SELECT RAISE(ABORT,'storage credential dispatch history is permanent'); EN
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         match SupportedBackend::new(manager.get_database_backend())? {
             SupportedBackend::Postgres => {
-                db.execute_unprepared("LOCK TABLE module_artifact_storage_cutover IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+                db.execute_unprepared(
+                    "LOCK TABLE module_artifact_storage_cutover IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
                 db.execute_unprepared(POSTGRES).await?;
             }
-            SupportedBackend::Sqlite => { db.execute_unprepared(SQLITE).await?; }
+            SupportedBackend::Sqlite => {
+                db.execute_unprepared(SQLITE).await?;
+            }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("storage credential dispatch history cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "storage credential dispatch history cannot be removed safely".into(),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        ArtifactStorageCutoverService, LegacyCredentialFenceAttestation, LegacyCredentialFencePlan,
+        ModuleControlPlane, StorageCredentialDispatchOutcome, StorageCredentialIssuance,
+        StorageCredentialProvider, StorageCredentialProviderError, StorageCredentialSettlement,
+        StoragePrincipalPurpose, StoragePrincipalRegistration, StoragePrincipalRetirement,
+    };
     use sea_orm::{Database, DatabaseConnection};
-    use uuid::Uuid;
-    use crate::{ArtifactStorageCutoverService, ModuleControlPlane, LegacyCredentialFencePlan,
-        LegacyCredentialFenceAttestation, StoragePrincipalRegistration, StoragePrincipalPurpose,
-        StoragePrincipalRetirement, StorageCredentialIssuance, StorageCredentialSettlement,
-        StorageCredentialProvider, StorageCredentialProviderError, StorageCredentialDispatchOutcome};
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use uuid::Uuid;
 
     struct Provider {
         owner: ArtifactStorageCutoverService,
@@ -179,25 +190,46 @@ mod tests {
     impl StorageCredentialProvider for Provider {
         type Credential = String;
 
-        async fn issue_once(&self, request: &StorageCredentialIssuance, identity_digest: &str)
-            -> Result<Self::Credential, StorageCredentialProviderError>
-        {
+        async fn issue_once(
+            &self,
+            request: &StorageCredentialIssuance,
+            identity_digest: &str,
+        ) -> Result<Self::Credential, StorageCredentialProviderError> {
             assert_eq!(identity_digest, format!("sha256:{}", "b".repeat(64)));
             self.calls.fetch_add(1, Ordering::SeqCst);
             // The marker must already be committed and no DB lock may be held.
-            let record = self.owner.storage_credential_dispatch(request.issuance_id).await.unwrap().unwrap();
+            let record = self
+                .owner
+                .storage_credential_dispatch(request.issuance_id)
+                .await
+                .unwrap()
+                .unwrap();
             assert!(record.outcome.is_none());
             if self.retire_during_call {
-                self.owner.retire_storage_principal(StoragePrincipalRetirement {
-                    principal_id: request.principal_id, drain_id: request.drain_id,
-                    plan_id: request.plan_id, operation_id: Uuid::new_v4(), actor_id: Uuid::new_v4(),
-                }).await.unwrap();
+                self.owner
+                    .retire_storage_principal(StoragePrincipalRetirement {
+                        principal_id: request.principal_id,
+                        drain_id: request.drain_id,
+                        plan_id: request.plan_id,
+                        operation_id: Uuid::new_v4(),
+                        actor_id: Uuid::new_v4(),
+                    })
+                    .await
+                    .unwrap();
             }
-            if self.fail { Err(StorageCredentialProviderError) } else { Ok("test-credential".into()) }
+            if self.fail {
+                Err(StorageCredentialProviderError)
+            } else {
+                Ok("test-credential".into())
+            }
         }
     }
 
-    async fn fixture() -> (DatabaseConnection, ArtifactStorageCutoverService, StorageCredentialIssuance) {
+    async fn fixture() -> (
+        DatabaseConnection,
+        ArtifactStorageCutoverService,
+        StorageCredentialIssuance,
+    ) {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
             "CREATE TABLE module_artifact_blob_publication_reservations(stage_id TEXT PRIMARY KEY);
@@ -207,37 +239,80 @@ mod tests {
                  assignment_id TEXT PRIMARY KEY,active_claim_id TEXT NULL)",
         ).await.unwrap();
         let manager = SchemaManager::new(&db);
-        super::super::m20261208_000237_artifact_storage_cutover_drain::Migration.up(&manager).await.unwrap();
-        super::super::m20261208_000238_legacy_cas_effect_journal::Migration.up(&manager).await.unwrap();
-        super::super::m20261208_000239_legacy_cas_worker_identity::Migration.up(&manager).await.unwrap();
-        super::super::m20261208_000240_legacy_cas_reconciliation::Migration.up(&manager).await.unwrap();
-        super::super::m20261208_000241_legacy_cas_worker_shutdown::Migration.up(&manager).await.unwrap();
-        super::super::m20261208_000242_legacy_cas_credential_fence::Migration.up(&manager).await.unwrap();
-        super::super::m20261208_000301_storage_principal_registry::Migration.up(&manager).await.unwrap();
-        super::super::m20261208_000302_storage_credential_issuance::Migration.up(&manager).await.unwrap();
+        super::super::m20261208_000237_artifact_storage_cutover_drain::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261208_000238_legacy_cas_effect_journal::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261208_000239_legacy_cas_worker_identity::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261208_000240_legacy_cas_reconciliation::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261208_000241_legacy_cas_worker_shutdown::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261208_000242_legacy_cas_credential_fence::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261208_000301_storage_principal_registry::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        super::super::m20261208_000302_storage_credential_issuance::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         Migration.up(&manager).await.unwrap();
         let owner = ModuleControlPlane::new(db.clone()).artifact_storage_cutover();
         let plan = LegacyCredentialFencePlan {
-            drain_id: Uuid::new_v4(), plan_id: Uuid::new_v4(),
-            manifest_digest: format!("sha256:{}", "a".repeat(64)), planner_id: Uuid::new_v4(),
+            drain_id: Uuid::new_v4(),
+            plan_id: Uuid::new_v4(),
+            manifest_digest: format!("sha256:{}", "a".repeat(64)),
+            planner_id: Uuid::new_v4(),
         };
         owner.begin_drain(plan.drain_id).await.unwrap();
-        owner.declare_legacy_credential_fence(plan.clone()).await.unwrap();
+        owner
+            .declare_legacy_credential_fence(plan.clone())
+            .await
+            .unwrap();
         let principal = StoragePrincipalRegistration {
-            principal_id: Uuid::new_v4(), drain_id: plan.drain_id, plan_id: plan.plan_id,
+            principal_id: Uuid::new_v4(),
+            drain_id: plan.drain_id,
+            plan_id: plan.plan_id,
             identity_digest: format!("sha256:{}", "b".repeat(64)),
-            purpose: StoragePrincipalPurpose::Generation, registrar_id: Uuid::new_v4(),
+            purpose: StoragePrincipalPurpose::Generation,
+            registrar_id: Uuid::new_v4(),
         };
-        owner.register_storage_principal(principal.clone()).await.unwrap();
+        owner
+            .register_storage_principal(principal.clone())
+            .await
+            .unwrap();
         owner.confirm_database_drained(plan.drain_id).await.unwrap();
-        owner.attest_legacy_credential_fence(LegacyCredentialFenceAttestation {
-            plan: plan.clone(), evidence_id: Uuid::new_v4(),
-            evidence_digest: format!("sha256:{}", "c".repeat(64)), attestor_id: Uuid::new_v4(),
-        }).await.unwrap();
+        owner
+            .attest_legacy_credential_fence(LegacyCredentialFenceAttestation {
+                plan: plan.clone(),
+                evidence_id: Uuid::new_v4(),
+                evidence_digest: format!("sha256:{}", "c".repeat(64)),
+                attestor_id: Uuid::new_v4(),
+            })
+            .await
+            .unwrap();
         let request = StorageCredentialIssuance {
-            issuance_id: Uuid::new_v4(), principal_id: principal.principal_id,
-            drain_id: plan.drain_id, plan_id: plan.plan_id,
-            request_digest: format!("sha256:{}", "d".repeat(64)), issuer_id: Uuid::new_v4(),
+            issuance_id: Uuid::new_v4(),
+            principal_id: principal.principal_id,
+            drain_id: plan.drain_id,
+            plan_id: plan.plan_id,
+            request_digest: format!("sha256:{}", "d".repeat(64)),
+            issuer_id: Uuid::new_v4(),
         };
         (db, owner, request)
     }
@@ -245,16 +320,43 @@ mod tests {
     #[tokio::test]
     async fn broker_does_not_dispatch_twice_or_reuse_settled_receipt() {
         let (db, owner, request) = fixture().await;
-        let provider = Provider { owner: owner.clone(), calls: AtomicUsize::new(0),
-            retire_during_call: false, fail: false };
-        assert_eq!(owner.issue_storage_credential(request.clone(), &provider).await.unwrap(), "test-credential");
-        assert!(owner.issue_storage_credential(request.clone(), &provider).await.is_err());
+        let provider = Provider {
+            owner: owner.clone(),
+            calls: AtomicUsize::new(0),
+            retire_during_call: false,
+            fail: false,
+        };
+        assert_eq!(
+            owner
+                .issue_storage_credential(request.clone(), &provider)
+                .await
+                .unwrap(),
+            "test-credential"
+        );
+        assert!(
+            owner
+                .issue_storage_credential(request.clone(), &provider)
+                .await
+                .is_err()
+        );
         let mut next = request.clone();
         next.issuance_id = Uuid::new_v4();
-        assert!(owner.issue_storage_credential(next.clone(), &provider).await.is_err());
+        assert!(
+            owner
+                .issue_storage_credential(next.clone(), &provider)
+                .await
+                .is_err()
+        );
         assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
-        assert_eq!(owner.storage_credential_dispatch(request.issuance_id).await.unwrap().unwrap().outcome,
-            Some(StorageCredentialDispatchOutcome::ResponseAdmitted));
+        assert_eq!(
+            owner
+                .storage_credential_dispatch(request.issuance_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .outcome,
+            Some(StorageCredentialDispatchOutcome::ResponseAdmitted)
+        );
         for sql in [
             "UPDATE module_artifact_storage_credential_dispatches SET recorded_at=recorded_at",
             "DELETE FROM module_artifact_storage_credential_dispatches",
@@ -262,55 +364,146 @@ mod tests {
             "DELETE FROM module_artifact_storage_credential_returns",
             "INSERT OR REPLACE INTO module_artifact_storage_credential_returns SELECT * FROM module_artifact_storage_credential_returns",
         ] {
-            assert!(db.execute_unprepared(sql).await.is_err(), "must reject {sql}");
+            assert!(
+                db.execute_unprepared(sql).await.is_err(),
+                "must reject {sql}"
+            );
         }
-        owner.settle_storage_credential_issuance(StorageCredentialSettlement {
-            issuance: request.clone(), evidence_id: Uuid::new_v4(),
-            evidence_digest: format!("sha256:{}", "e".repeat(64)), attestor_id: Uuid::new_v4(),
-        }).await.unwrap();
-        assert!(owner.issue_storage_credential(request, &provider).await.is_err());
-        assert!(owner.issue_storage_credential(next, &provider).await.is_ok());
+        owner
+            .settle_storage_credential_issuance(StorageCredentialSettlement {
+                issuance: request.clone(),
+                evidence_id: Uuid::new_v4(),
+                evidence_digest: format!("sha256:{}", "e".repeat(64)),
+                attestor_id: Uuid::new_v4(),
+            })
+            .await
+            .unwrap();
+        assert!(
+            owner
+                .issue_storage_credential(request, &provider)
+                .await
+                .is_err()
+        );
+        assert!(
+            owner
+                .issue_storage_credential(next, &provider)
+                .await
+                .is_ok()
+        );
         assert_eq!(provider.calls.load(Ordering::SeqCst), 2);
     }
 
     #[tokio::test]
     async fn retirement_during_external_call_discards_response_and_preserves_hold() {
         let (_, owner, request) = fixture().await;
-        let provider = Provider { owner: owner.clone(), calls: AtomicUsize::new(0),
-            retire_during_call: true, fail: false };
-        assert!(owner.issue_storage_credential(request.clone(), &provider).await.is_err());
-        assert_eq!(owner.storage_credential_dispatch(request.issuance_id).await.unwrap().unwrap().outcome,
-            Some(StorageCredentialDispatchOutcome::ResponseDiscarded));
-        assert!(owner.storage_credential_issuance(request.issuance_id).await.unwrap().unwrap().settlement.is_none());
+        let provider = Provider {
+            owner: owner.clone(),
+            calls: AtomicUsize::new(0),
+            retire_during_call: true,
+            fail: false,
+        };
+        assert!(
+            owner
+                .issue_storage_credential(request.clone(), &provider)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            owner
+                .storage_credential_dispatch(request.issuance_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .outcome,
+            Some(StorageCredentialDispatchOutcome::ResponseDiscarded)
+        );
+        assert!(
+            owner
+                .storage_credential_issuance(request.issuance_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .settlement
+                .is_none()
+        );
         let mut next = request;
         next.issuance_id = Uuid::new_v4();
-        assert!(owner.issue_storage_credential(next, &provider).await.is_err());
+        assert!(
+            owner
+                .issue_storage_credential(next, &provider)
+                .await
+                .is_err()
+        );
         assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
     async fn provider_failure_remains_uncertain_and_cannot_be_retried() {
         let (_, owner, request) = fixture().await;
-        let provider = Provider { owner: owner.clone(), calls: AtomicUsize::new(0),
-            retire_during_call: false, fail: true };
-        assert!(owner.issue_storage_credential(request.clone(), &provider).await.is_err());
-        assert_eq!(owner.storage_credential_dispatch(request.issuance_id).await.unwrap().unwrap().outcome,
-            Some(StorageCredentialDispatchOutcome::Uncertain));
-        assert!(owner.issue_storage_credential(request.clone(), &provider).await.is_err());
+        let provider = Provider {
+            owner: owner.clone(),
+            calls: AtomicUsize::new(0),
+            retire_during_call: false,
+            fail: true,
+        };
+        assert!(
+            owner
+                .issue_storage_credential(request.clone(), &provider)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            owner
+                .storage_credential_dispatch(request.issuance_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .outcome,
+            Some(StorageCredentialDispatchOutcome::Uncertain)
+        );
+        assert!(
+            owner
+                .issue_storage_credential(request.clone(), &provider)
+                .await
+                .is_err()
+        );
         let mut next = request;
         next.issuance_id = Uuid::new_v4();
-        assert!(owner.issue_storage_credential(next, &provider).await.is_err());
+        assert!(
+            owner
+                .issue_storage_credential(next, &provider)
+                .await
+                .is_err()
+        );
         assert_eq!(provider.calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]
     async fn existing_reservation_is_not_a_dispatch_permit() {
         let (_, owner, request) = fixture().await;
-        let provider = Provider { owner: owner.clone(), calls: AtomicUsize::new(0),
-            retire_during_call: false, fail: false };
-        owner.reserve_storage_credential_issuance(request.clone()).await.unwrap();
-        assert!(owner.issue_storage_credential(request.clone(), &provider).await.is_err());
-        assert!(owner.storage_credential_dispatch(request.issuance_id).await.unwrap().is_none());
+        let provider = Provider {
+            owner: owner.clone(),
+            calls: AtomicUsize::new(0),
+            retire_during_call: false,
+            fail: false,
+        };
+        owner
+            .reserve_storage_credential_issuance(request.clone())
+            .await
+            .unwrap();
+        assert!(
+            owner
+                .issue_storage_credential(request.clone(), &provider)
+                .await
+                .is_err()
+        );
+        assert!(
+            owner
+                .storage_credential_dispatch(request.issuance_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(provider.calls.load(Ordering::SeqCst), 0);
     }
 }

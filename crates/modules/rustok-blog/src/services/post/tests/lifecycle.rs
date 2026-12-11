@@ -1,5 +1,5 @@
-use super::*;
 use super::super::commands::apply_status_transition_in_tx;
+use super::*;
 
 fn post_edit_input(version: i32) -> UpdatePostInput {
     UpdatePostInput {
@@ -692,7 +692,6 @@ async fn pin_snapshot_confirmation_rejects_a_concurrent_pin_change() {
     assert!(matches!(result, Err(BlogError::Conflict(_))));
     txn.rollback().await.unwrap();
 }
-
 
 #[tokio::test]
 async fn lifecycle_transition_write_enforces_the_source_state_and_transition_graph() {

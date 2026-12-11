@@ -63,7 +63,10 @@ mod tests {
         ];
         let migrations = AlloyMigrationSource.migrations();
         assert_eq!(
-            migrations.iter().map(|migration| migration.name()).collect::<Vec<_>>(),
+            migrations
+                .iter()
+                .map(|migration| migration.name())
+                .collect::<Vec<_>>(),
             expected,
         );
         assert!(AlloyMigrationSource.migration_dependencies().is_empty());

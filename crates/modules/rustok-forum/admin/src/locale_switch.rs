@@ -225,7 +225,10 @@ mod tests {
             id: "topic-1".to_string(),
             quote_revision_id: Some("7".to_string()),
             saved_quotes: vec![crate::model::SavedQuoteReference {
-                target_kind: "topic".into(), target_id: "target".into(), revision_id: "42".into(), locale: "en".into(),
+                target_kind: "topic".into(),
+                target_id: "target".into(),
+                revision_id: "42".into(),
+                locale: "en".into(),
             }],
             requested_locale: requested_locale.to_string(),
             locale: requested_locale.to_string(),
@@ -412,20 +415,45 @@ mod tests {
     #[test]
     fn editor_revision_token_is_bound_to_the_requested_locale() {
         let exact = topic_detail("en", "en");
-        assert_eq!(topic_target_form(&exact).expected_source_revision_id.as_deref(), Some("7"));
+        assert_eq!(
+            topic_target_form(&exact)
+                .expected_source_revision_id
+                .as_deref(),
+            Some("7")
+        );
         let mut form = topic_target_form(&exact);
         assert_eq!(form.saved_quotes.len(), 1);
-        crate::core::toggle_topic_quote_removal(&form.saved_quotes, &mut form.removed_quote_ids, "42");
+        crate::core::toggle_topic_quote_removal(
+            &form.saved_quotes,
+            &mut form.removed_quote_ids,
+            "42",
+        );
         assert_eq!(form.removed_quote_ids, vec!["42".to_string()]);
-        assert!(matches!(topic_locale_switch_decision(&form, Some(&topic_target_form(&exact)), "ru"), ForumAdminLocaleSwitchDecision::BlockedDirty));
-        crate::core::toggle_topic_quote_removal(&form.saved_quotes, &mut form.removed_quote_ids, "42");
+        assert!(matches!(
+            topic_locale_switch_decision(&form, Some(&topic_target_form(&exact)), "ru"),
+            ForumAdminLocaleSwitchDecision::BlockedDirty
+        ));
+        crate::core::toggle_topic_quote_removal(
+            &form.saved_quotes,
+            &mut form.removed_quote_ids,
+            "42",
+        );
         assert!(form.removed_quote_ids.is_empty());
         let missing = topic_detail("ru", "en");
         assert!(topic_target_form(&missing).saved_quotes.is_empty());
-        assert_eq!(topic_target_form(&missing).expected_source_revision_id.as_deref(), Some("0"));
+        assert_eq!(
+            topic_target_form(&missing)
+                .expected_source_revision_id
+                .as_deref(),
+            Some("0")
+        );
         let mut invalid = exact;
         invalid.quote_revision_id = None;
-        assert!(topic_target_form(&invalid).expected_source_revision_id.is_none());
+        assert!(
+            topic_target_form(&invalid)
+                .expected_source_revision_id
+                .is_none()
+        );
     }
 
     #[test]

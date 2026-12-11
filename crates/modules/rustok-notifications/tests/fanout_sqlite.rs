@@ -165,16 +165,27 @@ async fn source_inbox_and_bounded_candidate_fanout_are_idempotent() {
     // Failure linking the inbox must roll back job creation.
     db.execute_unprepared(
         "CREATE TRIGGER test_fail_inbox_completion BEFORE UPDATE ON notification_source_inbox
-         WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'test completion failure'); END"
-    ).await.expect("failure injection");
-    assert!(service.materialize_source_event(accepted.inbox_id, "source-worker").await.is_err());
+         WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'test completion failure'); END",
+    )
+    .await
+    .expect("failure injection");
+    assert!(
+        service
+            .materialize_source_event(accepted.inbox_id, "source-worker")
+            .await
+            .is_err()
+    );
     assert_eq!(
-        fanout_job::Entity::find().filter(fanout_job::Column::TenantId.eq(tenant_id))
-            .count(&db).await.expect("job count"),
+        fanout_job::Entity::find()
+            .filter(fanout_job::Column::TenantId.eq(tenant_id))
+            .count(&db)
+            .await
+            .expect("job count"),
         0,
     );
     db.execute_unprepared("DROP TRIGGER test_fail_inbox_completion")
-        .await.expect("remove failure injection");
+        .await
+        .expect("remove failure injection");
     source_inbox::Entity::update_many()
         .set(source_inbox::ActiveModel {
             lease_expires_at: sea_orm::ActiveValue::Set(Some(
@@ -183,7 +194,9 @@ async fn source_inbox_and_bounded_candidate_fanout_are_idempotent() {
             ..Default::default()
         })
         .filter(source_inbox::Column::Id.eq(accepted.inbox_id))
-        .exec(&db).await.expect("expire previous claim");
+        .exec(&db)
+        .await
+        .expect("expire previous claim");
 
     let materialized = service
         .materialize_source_event(accepted.inbox_id, "source-worker")

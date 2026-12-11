@@ -1,12 +1,12 @@
 use crate::catalog::BuiltinTenantRbacCatalog;
 use async_trait::async_trait;
 use rustok_api::{Permission, SharedTenantRbacCatalog};
+use rustok_core::module::{
+    HealthStatus, MigrationSource, ModuleKind, ModuleRuntimeExtensions, RusToKModule,
+};
 use rustok_core::{
     MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
     MigrationSafetyMetadata,
-};
-use rustok_core::module::{
-    HealthStatus, MigrationSource, ModuleKind, ModuleRuntimeExtensions, RusToKModule,
 };
 use sea_orm_migration::MigrationTrait;
 use std::sync::Arc;

@@ -1,6 +1,4 @@
-use rustok_blog::services::{
-    BlogCommentProjectionHandler, MAX_COMMENT_COUNT_RECONCILIATION_BATCH,
-};
+use rustok_blog::services::{BlogCommentProjectionHandler, MAX_COMMENT_COUNT_RECONCILIATION_BATCH};
 use rustok_cli_core::{CliCoreError, CliCoreResult, CommandOutcome, CommandRequest};
 use rustok_runtime::RuntimeComposition;
 use uuid::Uuid;
@@ -26,16 +24,14 @@ pub fn parse_reconcile_comment_counts_options(
         .and_then(serde_json::Value::as_object)
     else {
         return Err(CliCoreError::InvalidInput {
-            message: "blog reconcile-comment-counts expects normalized command options"
-                .to_string(),
+            message: "blog reconcile-comment-counts expects normalized command options".to_string(),
         });
     };
 
-    let tenant_id = parse_optional_tenant_id(options)?.ok_or_else(|| {
-        CliCoreError::InvalidInput {
+    let tenant_id =
+        parse_optional_tenant_id(options)?.ok_or_else(|| CliCoreError::InvalidInput {
             message: "blog reconcile-comment-counts requires --tenant-id".to_string(),
-        }
-    })?;
+        })?;
     let after_post_id = match options
         .get("after_post_id")
         .or_else(|| options.get("after-post-id"))
@@ -110,13 +106,15 @@ pub(crate) async fn execute(
         )
     };
 
-    Ok(CommandOutcome::success(message).with_data(serde_json::json!({
-        "dry_run": request.dry_run,
-        "tenant_id": options.tenant_id.to_string(),
-        "scanned": report.scanned,
-        "would_change": report.would_change,
-        "updated": report.updated,
-        "changes": report.changes,
-        "next_after_post_id": report.next_after_post_id.map(|id| id.to_string()),
-    })))
+    Ok(
+        CommandOutcome::success(message).with_data(serde_json::json!({
+            "dry_run": request.dry_run,
+            "tenant_id": options.tenant_id.to_string(),
+            "scanned": report.scanned,
+            "would_change": report.would_change,
+            "updated": report.updated,
+            "changes": report.changes,
+            "next_after_post_id": report.next_after_post_id.map(|id| id.to_string()),
+        })),
+    )
 }

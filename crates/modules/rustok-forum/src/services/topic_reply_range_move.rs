@@ -27,11 +27,13 @@ use crate::state_machine::{ReplyStatus, TopicStatus};
 
 use super::category_audience::lock_category_tree_in_tx;
 use super::counter_lock::lock_counter_scopes_in_tx;
-use super::reply_move_position::{ensure_moved_reply_position_has_successor, next_moved_reply_position_in_tx};
 use super::projection_invalidation::{
     publish_forum_category_projection_in_tx, publish_forum_topic_projection_in_tx,
 };
 use super::rbac::enforce_scope;
+use super::reply_move_position::{
+    ensure_moved_reply_position_has_successor, next_moved_reply_position_in_tx,
+};
 use super::topic_audience::load_policy_for_topic_with_port;
 use super::topic_audience_lock::lock_topic_audience_scopes_in_tx;
 use super::topic_reply_create_audience::load_topic_reply_create_audience_policy_for_topic;
@@ -191,7 +193,10 @@ impl ForumReplyRangeMoveService {
         lock_counter_scopes_in_tx(
             &txn,
             tenant_id,
-            &[preliminary_source.category_id, preliminary_target.category_id],
+            &[
+                preliminary_source.category_id,
+                preliminary_target.category_id,
+            ],
             &[source_topic_id, prepared.target_topic_id],
         )
         .await?;
@@ -250,7 +255,10 @@ impl ForumReplyRangeMoveService {
         // Moving a deleted row would rewrite its immutable tombstone and
         // invalidate the restore snapshot's topic identity. Reject the
         // complete range rather than silently dropping selected replies.
-        if selected.iter().any(|reply| reply.status == ReplyStatus::Deleted) {
+        if selected
+            .iter()
+            .any(|reply| reply.status == ReplyStatus::Deleted)
+        {
             return Err(ForumError::ReplyDeleted);
         }
         let selected_ids = selected
@@ -331,7 +339,9 @@ impl ForumReplyRangeMoveService {
             next_moved_reply_position_in_tx(&txn, tenant_id, prepared.target_topic_id).await?;
         let last_moved_position = target_start_position
             .checked_add(i64::from(moved_reply_count) - 1)
-            .ok_or_else(|| ForumError::Validation("Forum reply range move target position overflow".into()))?;
+            .ok_or_else(|| {
+                ForumError::Validation("Forum reply range move target position overflow".into())
+            })?;
         ensure_moved_reply_position_has_successor(last_moved_position)?;
         let now = Utc::now();
         // PostgreSQL's composite solution/reply FK uses ON UPDATE CASCADE.

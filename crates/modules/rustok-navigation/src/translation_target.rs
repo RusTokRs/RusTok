@@ -1018,7 +1018,10 @@ fn change_cursor(change: &TranslationChangeModel) -> Result<OpaqueCursor, PortEr
         )
     })?;
     OpaqueCursor::new(format!("{JOURNAL_CURSOR_PREFIX}{position}")).map_err(|error| {
-        PortError::invariant_violation("navigation.translation_change_cursor_invalid", error.to_string())
+        PortError::invariant_violation(
+            "navigation.translation_change_cursor_invalid",
+            error.to_string(),
+        )
     })
 }
 

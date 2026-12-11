@@ -354,12 +354,9 @@ impl BlogCommentProjectionHandler {
         // commits while this read is in flight, retry with a fresh owner read.
         // This avoids holding a pooled Blog DB connection across a port call.
         for _attempt in 0..MAX_COMMENT_PROJECTION_ATTEMPTS {
-            let Some(observed_revision) = read_comment_projection_revision(
-                &self.db,
-                envelope.tenant_id,
-                change.post_id,
-            )
-            .await?
+            let Some(observed_revision) =
+                read_comment_projection_revision(&self.db, envelope.tenant_id, change.post_id)
+                    .await?
             else {
                 return Ok(());
             };
@@ -997,12 +994,9 @@ mod tests {
         let (db, bus) = setup_hardening_schema().await;
         let tenant_id = Uuid::new_v4();
         let other_tenant = Uuid::new_v4();
-        let first_created =
-            create_draft_post(&db, &bus, tenant_id, "reconcile-first").await;
-        let second_created =
-            create_draft_post(&db, &bus, tenant_id, "reconcile-second").await;
-        let foreign =
-            create_draft_post(&db, &bus, other_tenant, "reconcile-foreign").await;
+        let first_created = create_draft_post(&db, &bus, tenant_id, "reconcile-first").await;
+        let second_created = create_draft_post(&db, &bus, tenant_id, "reconcile-second").await;
+        let foreign = create_draft_post(&db, &bus, other_tenant, "reconcile-foreign").await;
         let (first, second) = if first_created < second_created {
             (first_created, second_created)
         } else {
@@ -1033,8 +1027,7 @@ mod tests {
         comments_state.set_count(tenant_id, second, 3);
         comments_state.set_count(other_tenant, foreign, 99);
         let before_reindex = outbox_event_count(&db, "index.reindex_requested").await;
-        let handler =
-            BlogCommentProjectionHandler::new(db.clone(), bus, Some(comments_port));
+        let handler = BlogCommentProjectionHandler::new(db.clone(), bus, Some(comments_port));
 
         let dry_run = handler
             .reconcile_comment_counts(tenant_id, None, 1, true)
@@ -1176,7 +1169,9 @@ mod tests {
             Some(remote_comments_thread_port(delayed.clone())),
         );
         let stale_task = tokio::spawn(async move {
-            stale_handler.reconcile_comment_counts(tenant_id, None, 1, false).await
+            stale_handler
+                .reconcile_comment_counts(tenant_id, None, 1, false)
+                .await
         });
 
         delayed.entered.notified().await;
@@ -1191,12 +1186,20 @@ mod tests {
         assert_eq!(delayed.calls.load(Ordering::SeqCst), 2);
 
         let post = blog_post::Entity::find_by_id(post_id)
-            .one(&db).await.expect("post lookup").expect("post");
+            .one(&db)
+            .await
+            .expect("post lookup")
+            .expect("post");
         assert_eq!(post.comment_count, 2);
         assert_eq!(post.comment_projection_revision, 3);
         assert_eq!(outbox_event_count(&db, "index.reindex_requested").await, 1);
-        assert!(blog_comment_projection_delivery::Entity::find()
-            .all(&db).await.expect("receipt lookup").is_empty());
+        assert!(
+            blog_comment_projection_delivery::Entity::find()
+                .all(&db)
+                .await
+                .expect("receipt lookup")
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -1226,7 +1229,9 @@ mod tests {
             release: Arc::new(Notify::new()),
         });
         let stale_handler = BlogCommentProjectionHandler::new(
-            db.clone(), bus.clone(), Some(remote_comments_thread_port(delayed.clone())),
+            db.clone(),
+            bus.clone(),
+            Some(remote_comments_thread_port(delayed.clone())),
         );
         let stale_task = tokio::spawn(async move { stale_handler.handle(&event).await });
         delayed.entered.notified().await;
@@ -1243,17 +1248,22 @@ mod tests {
         stale_task.await.expect("event task").expect("event retry");
 
         let post = blog_post::Entity::find_by_id(post_id)
-            .one(&db).await.expect("post lookup").expect("post");
+            .one(&db)
+            .await
+            .expect("post lookup")
+            .expect("post");
         assert_eq!(post.comment_count, 2);
         assert_eq!(post.comment_projection_revision, 2);
         assert_eq!(delayed.calls.load(Ordering::SeqCst), 2);
         let receipt = blog_comment_projection_delivery::Entity::find_by_id(event_id)
-            .one(&db).await.expect("receipt lookup").expect("event receipt");
+            .one(&db)
+            .await
+            .expect("receipt lookup")
+            .expect("event receipt");
         assert_eq!(receipt.projection_revision, 2);
         assert_eq!(receipt.delta, 0);
         assert_eq!(outbox_event_count(&db, "index.reindex_requested").await, 1);
     }
-
 }
 
 /// The parent row, not the delivery ledger, owns the durable generation.
@@ -1280,15 +1290,24 @@ async fn persist_comment_projection_in_tx(
     post: &blog_post::Model,
     authoritative_count: i32,
 ) -> Result<Option<i64>, Error> {
-    let next = post.comment_projection_revision.checked_add(1).ok_or_else(|| {
-        Error::Internal(format!(
-            "Blog comment projection revision exhausted for post {}",
-            post.id
-        ))
-    })?;
+    let next = post
+        .comment_projection_revision
+        .checked_add(1)
+        .ok_or_else(|| {
+            Error::Internal(format!(
+                "Blog comment projection revision exhausted for post {}",
+                post.id
+            ))
+        })?;
     let result = blog_post::Entity::update_many()
-        .col_expr(blog_post::Column::CommentCount, Expr::value(authoritative_count))
-        .col_expr(blog_post::Column::CommentProjectionRevision, Expr::value(next))
+        .col_expr(
+            blog_post::Column::CommentCount,
+            Expr::value(authoritative_count),
+        )
+        .col_expr(
+            blog_post::Column::CommentProjectionRevision,
+            Expr::value(next),
+        )
         .filter(blog_post::Column::Id.eq(post.id))
         .filter(blog_post::Column::TenantId.eq(post.tenant_id))
         .filter(blog_post::Column::CommentProjectionRevision.eq(post.comment_projection_revision))

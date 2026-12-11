@@ -1325,18 +1325,28 @@ async fn embedded_flex_order_commands_share_the_caller_transaction() {
     .await
     .unwrap();
     let stored = order::Entity::find_by_id(created.id)
-        .one(&txn).await.unwrap().unwrap();
+        .one(&txn)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(stored.metadata["delivery_note"], "careful");
     assert_eq!(stored.metadata["source"], "order-test");
     assert!(stored.metadata.get("gift_message").is_none());
     txn.rollback().await.unwrap();
 
     let stored = order::Entity::find_by_id(created.id)
-        .one(&db).await.unwrap().unwrap();
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(stored.metadata["source"], "order-test");
     assert!(stored.metadata.get("delivery_note").is_none());
-    assert!(flex::load_exact_locale_values(&db, tenant_id, "order", created.id, "en")
-        .await.unwrap().is_none());
+    assert!(
+        flex::load_exact_locale_values(&db, tenant_id, "order", created.id, "en")
+            .await
+            .unwrap()
+            .is_none()
+    );
 
     let txn = db.begin().await.unwrap();
     OrderService::update_flex_attached_values_in_tx(
@@ -1350,7 +1360,9 @@ async fn embedded_flex_order_commands_share_the_caller_transaction() {
     .unwrap();
     txn.commit().await.unwrap();
     let localized = flex::load_exact_locale_values(&db, tenant_id, "order", created.id, "en")
-        .await.unwrap().unwrap();
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(localized["gift_message"], "hello");
 
     let txn = db.begin().await.unwrap();
@@ -1362,14 +1374,22 @@ async fn embedded_flex_order_commands_share_the_caller_transaction() {
 
     let txn = db.begin().await.unwrap();
     OrderService::delete_flex_attached_values_in_tx(&txn, tenant_id, created.id)
-        .await.unwrap();
+        .await
+        .unwrap();
     txn.commit().await.unwrap();
     let stored = order::Entity::find_by_id(created.id)
-        .one(&db).await.unwrap().unwrap();
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(stored.metadata["source"], "order-test");
     assert!(stored.metadata.get("delivery_note").is_none());
-    assert!(flex::load_exact_locale_values(&db, tenant_id, "order", created.id, "en")
-        .await.unwrap().is_none());
+    assert!(
+        flex::load_exact_locale_values(&db, tenant_id, "order", created.id, "en")
+            .await
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[tokio::test]

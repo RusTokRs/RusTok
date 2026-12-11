@@ -8,9 +8,7 @@ use std::{
 use async_trait::async_trait;
 use rustok_api::{Permission, PortActor, PortError, TenantLocale};
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
-use rustok_tenant::{
-    TenantLocalePolicyEntry, TenantLocalePolicyProjection,
-};
+use rustok_tenant::{TenantLocalePolicyEntry, TenantLocalePolicyProjection};
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OpaqueRevision, OwnerSlug, ReadTranslationResourceRequest,
     ResourceId, ResourceKind, TranslationApplicationReceipt, TranslationDataClassification,
@@ -36,8 +34,8 @@ use crate::{
     MachineTranslationExecutionEvidence, MachineTranslationExecutionStatus,
     MachineTranslationExecutionStatusEvidence, MachineTranslationPort,
     MachineTranslationProviderDescriptor, MachineTranslationProviderState, MachineTranslationUnit,
-    MachineTranslationUnitResult, MachineTranslationUsage, MemoryLookupInput, PurgeMemoryEntryInput,
-    TranslationMemoryService,
+    MachineTranslationUnitResult, MachineTranslationUsage, MemoryLookupInput,
+    PurgeMemoryEntryInput, TranslationMemoryService,
     entities::{
         job, job_item, machine_memory_binding, machine_operation, machine_recovery, memory_entry,
     },
@@ -180,11 +178,27 @@ impl MachineTranslationPort for CancellationMachinePort {
     ) -> Result<MachineTranslationExecutionStatusEvidence, rustok_api::PortError> {
         assert!(execution_idempotency_key.starts_with("translation-machine:machine-port:"));
         if let Some((database, tenant_id, operation_id)) = &self.durable_cancel {
-            assert_eq!(find_operation(database, *tenant_id, *operation_id).await.unwrap().status, "cancelled");
-            assert!(find_cancellation_by_operation(database, *tenant_id, *operation_id).await.unwrap().is_some());
-            assert_eq!(machine_memory_binding::Entity::find()
-                .filter(machine_memory_binding::Column::OperationId.eq(*operation_id))
-                .count(database).await.unwrap(), 0);
+            assert_eq!(
+                find_operation(database, *tenant_id, *operation_id)
+                    .await
+                    .unwrap()
+                    .status,
+                "cancelled"
+            );
+            assert!(
+                find_cancellation_by_operation(database, *tenant_id, *operation_id)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            assert_eq!(
+                machine_memory_binding::Entity::find()
+                    .filter(machine_memory_binding::Column::OperationId.eq(*operation_id))
+                    .count(database)
+                    .await
+                    .unwrap(),
+                0
+            );
         }
         let call = self.calls.fetch_add(1, Ordering::SeqCst);
         Ok(MachineTranslationExecutionStatusEvidence {
@@ -736,12 +750,19 @@ async fn estimate_does_not_register_operation_proposal_or_memory_pin() {
 #[tokio::test]
 async fn job_cancellation_requires_machine_settlement_before_releasing_job() {
     let (database, tenant_id, actor_id, operation_id, _) = persistence_fixture(false).await;
-    let service = recovery_service(database.clone(), Arc::new(InProgressMachinePort {
-        descriptor: descriptor(100),
-        translate_calls: AtomicUsize::new(0),
-    }));
-    let operation = find_operation(&database, tenant_id, operation_id).await.unwrap();
-    let item = find_item(&database, tenant_id, operation.item_id).await.unwrap();
+    let service = recovery_service(
+        database.clone(),
+        Arc::new(InProgressMachinePort {
+            descriptor: descriptor(100),
+            translate_calls: AtomicUsize::new(0),
+        }),
+    );
+    let operation = find_operation(&database, tenant_id, operation_id)
+        .await
+        .unwrap();
+    let item = find_item(&database, tenant_id, operation.item_id)
+        .await
+        .unwrap();
     let job = find_job(&database, tenant_id, item.job_id).await.unwrap();
     let context = recovery_context(tenant_id, actor_id).with_idempotency_key("cancel-job-machine");
     let input = crate::CancelJobInput {
@@ -753,14 +774,38 @@ async fn job_cancellation_requires_machine_settlement_before_releasing_job() {
         machine_operation::Entity::update_many()
             .col_expr(machine_operation::Column::Status, Expr::value(status))
             .filter(machine_operation::Column::Id.eq(operation_id))
-            .exec(&database).await.unwrap();
+            .exec(&database)
+            .await
+            .unwrap();
         assert!(matches!(
-            service.workflow.cancel_job(context.clone(), input.clone()).await.unwrap_err(),
+            service
+                .workflow
+                .cancel_job(context.clone(), input.clone())
+                .await
+                .unwrap_err(),
             TranslationError::JobCancellationInProgress
         ));
-        assert_eq!(find_job(&database, tenant_id, job.id).await.unwrap().revision, job.revision);
-        assert_eq!(find_item(&database, tenant_id, item.id).await.unwrap().status, item.status);
-        assert_eq!(machine_memory_binding::Entity::find().count(&database).await.unwrap(), 1);
+        assert_eq!(
+            find_job(&database, tenant_id, job.id)
+                .await
+                .unwrap()
+                .revision,
+            job.revision
+        );
+        assert_eq!(
+            find_item(&database, tenant_id, item.id)
+                .await
+                .unwrap()
+                .status,
+            item.status
+        );
+        assert_eq!(
+            machine_memory_binding::Entity::find()
+                .count(&database)
+                .await
+                .unwrap(),
+            1
+        );
     }
 }
 
@@ -772,31 +817,57 @@ async fn stale_machine_admission_cannot_register_after_job_cancellation() {
         translate_calls: AtomicUsize::new(0),
     });
     let service = recovery_service(database.clone(), port.clone());
-    let operation = find_operation(&database, tenant_id, operation_id).await.unwrap();
-    let item = find_item(&database, tenant_id, operation.item_id).await.unwrap();
+    let operation = find_operation(&database, tenant_id, operation_id)
+        .await
+        .unwrap();
+    let item = find_item(&database, tenant_id, operation.item_id)
+        .await
+        .unwrap();
     let input = recovery_proposal(item.id);
-    let request = service.build_request(tenant_id, &item, &snapshot(), &input, Some(&operation))
-        .await.unwrap();
+    let request = service
+        .build_request(tenant_id, &item, &snapshot(), &input, Some(&operation))
+        .await
+        .unwrap();
     let context = recovery_context(tenant_id, actor_id).with_idempotency_key("late-generation");
     let descriptor = port.descriptor();
     job::Entity::update_many()
         .col_expr(job::Column::Status, Expr::value("cancelled"))
         .filter(job::Column::Id.eq(item.job_id))
-        .exec(&database).await.unwrap();
-    let result = register_operation(&database, RegisterMachineOperation {
-        tenant_id,
-        context: &context,
-        item: &item,
-        input: &input,
-        command_hash: &hash_manifest(&input).unwrap(),
-        machine_request_digest: &hash_manifest(&request).unwrap(),
-        request: &request,
-        adapter_slug: &descriptor.slug,
-        provider_policy_digest: &descriptor.policy_digest,
-    }).await;
-    assert!(matches!(result, Err(TranslationError::JobNotWritable(status)) if status == "cancelled"));
-    assert_eq!(machine_operation::Entity::find().count(&database).await.unwrap(), 1);
-    assert_eq!(machine_memory_binding::Entity::find().count(&database).await.unwrap(), 1);
+        .exec(&database)
+        .await
+        .unwrap();
+    let result = register_operation(
+        &database,
+        RegisterMachineOperation {
+            tenant_id,
+            context: &context,
+            item: &item,
+            input: &input,
+            command_hash: &hash_manifest(&input).unwrap(),
+            machine_request_digest: &hash_manifest(&request).unwrap(),
+            request: &request,
+            adapter_slug: &descriptor.slug,
+            provider_policy_digest: &descriptor.policy_digest,
+        },
+    )
+    .await;
+    assert!(
+        matches!(result, Err(TranslationError::JobNotWritable(status)) if status == "cancelled")
+    );
+    assert_eq!(
+        machine_operation::Entity::find()
+            .count(&database)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        machine_memory_binding::Entity::find()
+            .count(&database)
+            .await
+            .unwrap(),
+        1
+    );
     assert_eq!(port.translate_calls.load(Ordering::SeqCst), 0);
 }
 
@@ -1218,7 +1289,10 @@ async fn memory_exact_lookup_survives_candidate_window_and_machine_field_filter(
         .unwrap();
     let exact_key = hash_manifest(&"hello").unwrap();
     memory_entry::Entity::update_many()
-        .col_expr(memory_entry::Column::SourceKey, Expr::value(exact_key.clone()))
+        .col_expr(
+            memory_entry::Column::SourceKey,
+            Expr::value(exact_key.clone()),
+        )
         .filter(memory_entry::Column::Id.eq(entry_id))
         .exec(&database)
         .await
@@ -1227,15 +1301,17 @@ async fn memory_exact_lookup_survives_candidate_window_and_machine_field_filter(
     // These newer rows previously pushed the exact match outside the 500-row
     // candidate window. Also add exact but ineligible machine suggestions.
     for batch in 0..11 {
-        let rows = (0..50).map(|offset| {
-            let mut row = seed.clone();
-            row.id = Uuid::new_v4();
-            row.proposal_id = Uuid::new_v4();
-            row.source_text = format!("unrelated {batch} {offset}");
-            row.source_key = hash_manifest(&row.source_text).unwrap();
-            row.created_at = seed.created_at + chrono::Duration::seconds(1);
-            memory_entry::ActiveModel::from(row)
-        }).collect::<Vec<_>>();
+        let rows = (0..50)
+            .map(|offset| {
+                let mut row = seed.clone();
+                row.id = Uuid::new_v4();
+                row.proposal_id = Uuid::new_v4();
+                row.source_text = format!("unrelated {batch} {offset}");
+                row.source_key = hash_manifest(&row.source_text).unwrap();
+                row.created_at = seed.created_at + chrono::Duration::seconds(1);
+                memory_entry::ActiveModel::from(row)
+            })
+            .collect::<Vec<_>>();
         memory_entry::Entity::insert_many(rows)
             .exec_without_returning(&database)
             .await
@@ -1378,7 +1454,10 @@ async fn cancellation_propagation_is_retried_by_the_same_receipt() {
 #[tokio::test]
 async fn cancellation_does_not_contact_provider_when_local_receipt_write_fails() {
     let (database, tenant_id, actor_id, operation_id, _) = persistence_fixture(false).await;
-    database.execute_unprepared("DROP TABLE translation_machine_cancellations").await.unwrap();
+    database
+        .execute_unprepared("DROP TABLE translation_machine_cancellations")
+        .await
+        .unwrap();
     let port = CancellationMachinePort::new();
     let result = cancel_machine_operation(
         &database,
@@ -1388,10 +1467,17 @@ async fn cancellation_does_not_contact_provider_when_local_receipt_write_fails()
             operation_id,
             reason: "Cancel the pending generation".to_string(),
         },
-    ).await;
+    )
+    .await;
     assert!(result.is_err());
     assert_eq!(port.calls.load(Ordering::SeqCst), 0);
-    assert_eq!(find_operation(&database, tenant_id, operation_id).await.unwrap().status, "registered");
+    assert_eq!(
+        find_operation(&database, tenant_id, operation_id)
+            .await
+            .unwrap()
+            .status,
+        "registered"
+    );
 }
 
 #[tokio::test]
@@ -1401,20 +1487,31 @@ async fn machine_controls_do_not_route_to_a_replacement_adapter() {
     port.descriptor.slug = "replacement".to_string();
     let context = machine_control_context(tenant_id, actor_id, "cancel-wrong-adapter")
         .with_claim(Permission::new(Resource::Translations, Action::Read).to_string());
-    let status = read_machine_operation_status(
-        &database, Some(&port), context.clone(), operation_id,
-    ).await.unwrap();
+    let status =
+        read_machine_operation_status(&database, Some(&port), context.clone(), operation_id)
+            .await
+            .unwrap();
     assert_eq!(status.provider_status, "unavailable");
-    assert_eq!(status.provider_error_code.as_deref(), Some("translation.machine.adapter_mismatch"));
+    assert_eq!(
+        status.provider_error_code.as_deref(),
+        Some("translation.machine.adapter_mismatch")
+    );
     let cancelled = cancel_machine_operation(
-        &database, Some(&port), context,
+        &database,
+        Some(&port),
+        context,
         CancelMachineOperationInput {
             operation_id,
             reason: "Cancel the pending generation".to_string(),
         },
-    ).await.unwrap();
+    )
+    .await
+    .unwrap();
     assert_eq!(cancelled.provider_status, "unavailable");
-    assert_eq!(cancelled.provider_error_code.as_deref(), Some("translation.machine.adapter_mismatch"));
+    assert_eq!(
+        cancelled.provider_error_code.as_deref(),
+        Some("translation.machine.adapter_mismatch")
+    );
     assert_eq!(port.calls.load(Ordering::SeqCst), 0);
 }
 
@@ -1618,14 +1715,25 @@ async fn original_generation_retry_recovers_both_saving_boundaries_without_new_e
         let context = machine_control_context(tenant_id, actor_id, "fixture-machine")
             .with_claim(Permission::new(Resource::Translations, Action::Update).to_string());
         let prior_id = if already_saved {
-            let operation = find_operation(&database, tenant_id, operation_id).await.unwrap();
-            Some(save_proposal_without_completing_operation(
-                &service, context.clone(), &operation, &input,
-            ).await)
+            let operation = find_operation(&database, tenant_id, operation_id)
+                .await
+                .unwrap();
+            Some(
+                save_proposal_without_completing_operation(
+                    &service,
+                    context.clone(),
+                    &operation,
+                    &input,
+                )
+                .await,
+            )
         } else {
             None
         };
-        let outcome = service.generate_proposal(context.clone(), input.proposal.clone()).await.unwrap();
+        let outcome = service
+            .generate_proposal(context.clone(), input.proposal.clone())
+            .await
+            .unwrap();
         let MachineProposalOutcome::Completed(completed) = outcome else {
             panic!("expected the existing execution to be settled");
         };
@@ -1634,10 +1742,31 @@ async fn original_generation_retry_recovers_both_saving_boundaries_without_new_e
         }
         assert_eq!(completed.operation_id, operation_id);
         assert_eq!(port.recover_calls.load(Ordering::SeqCst), 1);
-        assert_eq!(crate::entities::proposal::Entity::find().count(&database).await.unwrap(), 1);
-        assert_eq!(machine_memory_binding::Entity::find().count(&database).await.unwrap(), 0);
-        assert_eq!(machine_recovery::Entity::find().count(&database).await.unwrap(), 0);
-        let replay = service.generate_proposal(context, input.proposal).await.unwrap();
+        assert_eq!(
+            crate::entities::proposal::Entity::find()
+                .count(&database)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            machine_memory_binding::Entity::find()
+                .count(&database)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            machine_recovery::Entity::find()
+                .count(&database)
+                .await
+                .unwrap(),
+            0
+        );
+        let replay = service
+            .generate_proposal(context, input.proposal)
+            .await
+            .unwrap();
         let MachineProposalOutcome::Completed(replayed) = replay else {
             panic!("expected completed replay");
         };
@@ -1663,9 +1792,27 @@ async fn original_generation_retry_with_missing_result_preserves_saving_and_pins
         Err(TranslationError::MachineRecoveryResultUnavailable)
     ));
     assert_eq!(port.recover_calls.load(Ordering::SeqCst), 1);
-    assert_eq!(find_operation(&database, tenant_id, operation_id).await.unwrap().status, "saving");
-    assert_eq!(machine_memory_binding::Entity::find().count(&database).await.unwrap(), 1);
-    assert_eq!(crate::entities::proposal::Entity::find().count(&database).await.unwrap(), 0);
+    assert_eq!(
+        find_operation(&database, tenant_id, operation_id)
+            .await
+            .unwrap()
+            .status,
+        "saving"
+    );
+    assert_eq!(
+        machine_memory_binding::Entity::find()
+            .count(&database)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        crate::entities::proposal::Entity::find()
+            .count(&database)
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]

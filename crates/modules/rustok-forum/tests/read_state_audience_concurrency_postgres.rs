@@ -78,11 +78,7 @@ async fn raise_trust_threshold(
     Ok(())
 }
 
-async fn row_count(
-    db: &DatabaseConnection,
-    tenant: Uuid,
-    topic: Uuid,
-) -> TestResult<i64> {
+async fn row_count(db: &DatabaseConnection, tenant: Uuid, topic: Uuid) -> TestResult<i64> {
     let row = db
         .query_one_raw(Statement::from_sql_and_values(
             DatabaseBackend::Postgres,
@@ -110,9 +106,7 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
     let user_id = Uuid::new_v4();
     let viewer = SecurityContext::new(UserRole::Customer, Some(user_id));
-    let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(
-        database.db.clone(),
-    )));
+    let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.db.clone())));
     let category = CategoryService::new(database.db.clone())
         .with_event_bus(bus.clone())
         .create(
@@ -156,8 +150,8 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
         }
         ids
     };
-    let policy_service = ForumCategoryAudiencePolicyService::new(database.db.clone())
-        .with_event_bus(bus.clone());
+    let policy_service =
+        ForumCategoryAudiencePolicyService::new(database.db.clone()).with_event_bus(bus.clone());
     let policy = |minimum_trust_level| SetForumCategoryAudiencePolicyInput {
         constraints: ForumAudienceConstraints {
             minimum_trust_level: Some(minimum_trust_level),
@@ -173,10 +167,8 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     let holder = database.db.begin().await?;
     lock_policy_scope(&holder, tenant).await?;
     let peer = database.peer().await?;
-    let service = ForumVisibilityScopedReadStateService::with_audience_facts(
-        peer,
-        Arc::new(FixedTrustFacts),
-    );
+    let service =
+        ForumVisibilityScopedReadStateService::with_audience_facts(peer, Arc::new(FixedTrustFacts));
     let topic_id = topics[0];
     let viewer_for_task = viewer.clone();
     let mut task = tokio::spawn(async move {
@@ -216,10 +208,8 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     let holder = database.db.begin().await?;
     lock_policy_scope(&holder, tenant).await?;
     let peer = database.peer().await?;
-    let service = ForumVisibilityScopedReadStateService::with_audience_facts(
-        peer,
-        Arc::new(FixedTrustFacts),
-    );
+    let service =
+        ForumVisibilityScopedReadStateService::with_audience_facts(peer, Arc::new(FixedTrustFacts));
     let topic_id = topics[1];
     let viewer_for_task = viewer.clone();
     let mut task = tokio::spawn(async move {
@@ -255,10 +245,8 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     let holder = database.db.begin().await?;
     lock_policy_scope(&holder, tenant).await?;
     let peer = database.peer().await?;
-    let service = ForumVisibilityScopedReadStateService::with_audience_facts(
-        peer,
-        Arc::new(FixedTrustFacts),
-    );
+    let service =
+        ForumVisibilityScopedReadStateService::with_audience_facts(peer, Arc::new(FixedTrustFacts));
     let viewer_for_task = viewer.clone();
     let mut task = tokio::spawn(async move {
         service
@@ -298,10 +286,8 @@ async fn exercise_read_state_audience_race(database: &PostgresForumTestDb) -> Te
     let holder = database.db.begin().await?;
     lock_policy_scope(&holder, tenant).await?;
     let peer = database.peer().await?;
-    let service = ForumVisibilityScopedReadStateService::with_audience_facts(
-        peer,
-        Arc::new(FixedTrustFacts),
-    );
+    let service =
+        ForumVisibilityScopedReadStateService::with_audience_facts(peer, Arc::new(FixedTrustFacts));
     let viewer_for_task = viewer;
     let category_id = category.id;
     let mut task = tokio::spawn(async move {

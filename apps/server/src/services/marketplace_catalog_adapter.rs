@@ -141,7 +141,8 @@ impl ModuleMarketplaceCatalog for ServerMarketplaceCatalog {
             .map_err(|_| ModuleMarketplaceError::Unavailable)?;
         let installed = ManifestManager::installed_modules(&manifest);
         let provider_query = MarketplaceCatalogQuery::default();
-        let Some(module) = self.catalog
+        let Some(module) = self
+            .catalog
             .get_module(&manifest, &self.registry, &provider_query, &slug)
             .await
             .map_err(|_| ModuleMarketplaceError::Unavailable)?
@@ -776,7 +777,9 @@ mod tests {
         let catalog = marketplace_catalog_from_context(&runtime);
         let adapter = ServerMarketplaceCatalog::new(runtime.clone(), ModuleRegistry::new());
         assert!(Arc::ptr_eq(&adapter.catalog, &catalog));
-        runtime.shared_insert(rustok_modules::SharedModuleMarketplaceCatalog(Arc::new(adapter)));
+        runtime.shared_insert(rustok_modules::SharedModuleMarketplaceCatalog(Arc::new(
+            adapter,
+        )));
 
         drop(runtime);
         assert!(weak.upgrade().is_none());

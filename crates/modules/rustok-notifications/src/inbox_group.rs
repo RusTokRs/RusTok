@@ -90,7 +90,12 @@ impl NotificationInboxGroupListService {
         }
 
         self.open
-            .visible_page(request.tenant_id, request.recipient_id, select, limit as usize)
+            .visible_page(
+                request.tenant_id,
+                request.recipient_id,
+                select,
+                limit as usize,
+            )
             .await
     }
 }

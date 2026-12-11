@@ -107,12 +107,21 @@ mod tests {
         let source = FlexMigrationSource;
         let migrations = source.migrations();
         assert_eq!(
-            migrations.iter().map(|migration| migration.name()).collect::<Vec<_>>(),
+            migrations
+                .iter()
+                .map(|migration| migration.name())
+                .collect::<Vec<_>>(),
             expected,
         );
         let dependencies = source.migration_dependencies();
         assert_eq!(dependencies.len(), 3);
-        assert_eq!(dependencies.iter().map(|entry| entry.after.len()).sum::<usize>(), 5);
+        assert_eq!(
+            dependencies
+                .iter()
+                .map(|entry| entry.after.len())
+                .sum::<usize>(),
+            5
+        );
         let safety = source.migration_safety_metadata();
         assert_eq!(safety.len(), 4);
         assert!(safety.iter().all(|entry| {

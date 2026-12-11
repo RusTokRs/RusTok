@@ -163,19 +163,46 @@ async fn exact_group_visible_pages_exclude_other_groups_and_hidden_positions() {
     );
 
     let first = listing
-        .list_page(group_request(tenant_id, recipient_id, GROUP_A, None, None, 1))
-        .await.expect("first visible group page");
-    assert_eq!(first.items.iter().map(|item| item.id).collect::<Vec<_>>(), vec![Uuid::from_u128(2)]);
+        .list_page(group_request(
+            tenant_id,
+            recipient_id,
+            GROUP_A,
+            None,
+            None,
+            1,
+        ))
+        .await
+        .expect("first visible group page");
+    assert_eq!(
+        first.items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![Uuid::from_u128(2)]
+    );
     assert!(first.has_more);
     let cursor = first.next_cursor.expect("visible lookahead");
     assert!(cursor.ends_with(&Uuid::from_u128(2).to_string()));
     let second = listing
-        .list_page(group_request(tenant_id, recipient_id, GROUP_A, None, Some(cursor), 2))
-        .await.expect("terminal group page");
-    assert_eq!(second.items.iter().map(|item| item.id).collect::<Vec<_>>(), vec![Uuid::from_u128(1)]);
+        .list_page(group_request(
+            tenant_id,
+            recipient_id,
+            GROUP_A,
+            None,
+            Some(cursor),
+            2,
+        ))
+        .await
+        .expect("terminal group page");
+    assert_eq!(
+        second.items.iter().map(|item| item.id).collect::<Vec<_>>(),
+        vec![Uuid::from_u128(1)]
+    );
     assert!(!second.has_more);
     assert!(second.next_cursor.is_none());
-    assert!(second.items.iter().all(|item| item.state == NotificationState::Unread));
+    assert!(
+        second
+            .items
+            .iter()
+            .all(|item| item.state == NotificationState::Unread)
+    );
 
     let policy_targets = policy_calls
         .lock()
@@ -221,11 +248,27 @@ async fn exact_group_visible_pages_exclude_other_groups_and_hidden_positions() {
         Arc::new(Mutex::new(Vec::new())),
     );
     let hidden = revoked
-        .list_page(group_request(tenant_id, recipient_id, GROUP_A, None, None, 1))
-        .await.expect("revoked group");
+        .list_page(group_request(
+            tenant_id,
+            recipient_id,
+            GROUP_A,
+            None,
+            None,
+            1,
+        ))
+        .await
+        .expect("revoked group");
     let missing = revoked
-        .list_page(group_request(tenant_id, recipient_id, "missing", None, None, 1))
-        .await.expect("missing group");
+        .list_page(group_request(
+            tenant_id,
+            recipient_id,
+            "missing",
+            None,
+            None,
+            1,
+        ))
+        .await
+        .expect("missing group");
     assert_eq!(hidden, missing);
     assert!(hidden.items.is_empty());
     assert!(!hidden.has_more);

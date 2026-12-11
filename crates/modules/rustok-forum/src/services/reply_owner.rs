@@ -1493,7 +1493,9 @@ impl ReplyService {
             )
             .await?
             .with_quote_audience(
-                self.taxonomy_port.clone(), self.quote_facts.clone(), context.clone(),
+                self.taxonomy_port.clone(),
+                self.quote_facts.clone(),
+                context.clone(),
             );
 
         // Compose posting-policy facts before the transaction so fact reads

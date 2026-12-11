@@ -20,15 +20,16 @@ use rustok_server::{
         server_runtime_context::ServerRuntimeContext,
     },
 };
-use rustok_test_utils::translation::{assert_change_cursor_replay, assert_trimmed_patch_text_bounds};
+use rustok_test_utils::translation::{
+    assert_change_cursor_replay, assert_trimmed_patch_text_bounds,
+};
 use rustok_test_utils::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
 };
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OpaqueCursor, OwnerSlug, ReadTranslationResourceRequest,
-    ResourceKind,
-    TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
+    ResourceKind, TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
     TranslationResourceSnapshot, TranslationTargetChangesRequest, TranslationTargetProgressRequest,
     TranslationTargetProvider, translation_target_registry,
 };
@@ -178,12 +179,18 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         .fields
         .retain(|field| field.key.as_str() == "description");
     let missing_name = first_provider
-        .validate_patch(read_context(tenant_id, "missing-target-name"), description_only)
+        .validate_patch(
+            read_context(tenant_id, "missing-target-name"),
+            description_only,
+        )
         .await?;
     assert!(!missing_name.accepted);
     assert!(missing_name.issues.iter().any(|issue| {
         issue.code == "required_target_value_missing"
-            && issue.field.as_ref().is_some_and(|key| key.as_str() == "name")
+            && issue
+                .field
+                .as_ref()
+                .is_some_and(|key| key.as_str() == "name")
     }));
 
     let first_receipt = first_provider

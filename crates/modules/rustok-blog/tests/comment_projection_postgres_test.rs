@@ -432,11 +432,8 @@ async fn stale_event_read_retries_after_unchanged_reconciliation_on_postgres() -
     let stale_bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(stale_db.clone())));
     let current_bus =
         TransactionalEventBus::new(Arc::new(OutboxTransport::new(current_db.clone())));
-    let stale_handler = BlogCommentProjectionHandler::new(
-        stale_db,
-        stale_bus,
-        Some(comments_port.clone()),
-    );
+    let stale_handler =
+        BlogCommentProjectionHandler::new(stale_db, stale_bus, Some(comments_port.clone()));
     let current_handler =
         BlogCommentProjectionHandler::new(current_db, current_bus, Some(comments_port));
 
@@ -466,7 +463,10 @@ async fn stale_event_read_retries_after_unchanged_reconciliation_on_postgres() -
     transport.release.notify_one();
     stale_task.await??;
     assert_eq!(transport.calls.load(Ordering::SeqCst), 3);
-    assert_eq!(load_post_state(&test_db.db, tenant_id, post_id).await?, (2, 1));
+    assert_eq!(
+        load_post_state(&test_db.db, tenant_id, post_id).await?,
+        (2, 1)
+    );
     assert_eq!(count_delivery(&test_db.db, event_id).await?, 1);
     assert_eq!(count_all_deliveries(&test_db.db).await?, 1);
     assert_eq!(
@@ -474,11 +474,15 @@ async fn stale_event_read_retries_after_unchanged_reconciliation_on_postgres() -
         2
     );
     assert_eq!(count_outbox_events(&test_db.db).await?, 0);
-    let row = test_db.db.query_one_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "SELECT comment_projection_revision FROM blog_posts WHERE tenant_id = $1 AND id = $2",
-        [tenant_id.into(), post_id.into()],
-    )).await?.expect("post exists");
+    let row = test_db
+        .db
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT comment_projection_revision FROM blog_posts WHERE tenant_id = $1 AND id = $2",
+            [tenant_id.into(), post_id.into()],
+        ))
+        .await?
+        .expect("post exists");
     assert_eq!(row.try_get::<i64>("", "comment_projection_revision")?, 2);
 
     test_db.cleanup().await

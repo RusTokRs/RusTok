@@ -892,7 +892,8 @@ impl TopicFormSnapshot {
             ) {
                 (Some(requested), Some(effective)) if requested != effective => Some("0".into()),
                 (Some(_), Some(_)) => topic.quote_revision_id.clone().filter(|id| {
-                    id.parse::<i64>().is_ok_and(|value| value > 0 && value.to_string() == *id)
+                    id.parse::<i64>()
+                        .is_ok_and(|value| value > 0 && value.to_string() == *id)
                 }),
                 _ => None,
             },
@@ -937,7 +938,10 @@ impl TopicFormSnapshot {
 /// A historical read uses only the saved target identity, not the editor locale.
 pub fn historical_quote_target_kind(reference: &SavedQuoteReference) -> Option<&'static str> {
     if reference.locale.is_empty()
-        || !reference.revision_id.parse::<i64>().is_ok_and(|id| id > 0 && id.to_string() == reference.revision_id)
+        || !reference
+            .revision_id
+            .parse::<i64>()
+            .is_ok_and(|id| id > 0 && id.to_string() == reference.revision_id)
     {
         return None;
     }
@@ -964,7 +968,9 @@ pub fn toggle_topic_quote_removal(
     revision_id: &str,
 ) {
     if !saved.iter().any(|quote| quote.revision_id == revision_id)
-        || !revision_id.parse::<i64>().is_ok_and(|id| id > 0 && id.to_string() == revision_id)
+        || !revision_id
+            .parse::<i64>()
+            .is_ok_and(|id| id > 0 && id.to_string() == revision_id)
     {
         return;
     }
@@ -2010,13 +2016,18 @@ mod historical_quote_tests {
     #[test]
     fn exact_preview_preserves_large_identity_and_rejects_mismatches() {
         let reference = SavedQuoteReference {
-            target_kind: "reply".into(), target_id: "target".into(),
-            revision_id: i64::MAX.to_string(), locale: "ru".into(),
+            target_kind: "reply".into(),
+            target_id: "target".into(),
+            revision_id: i64::MAX.to_string(),
+            locale: "ru".into(),
         };
         let mut quote = HistoricalQuote {
-            target_kind: reference.target_kind.clone(), target_id: reference.target_id.clone(),
-            revision_id: reference.revision_id.clone(), locale: reference.locale.clone(),
-            title: None, content_plain_text: "Historical body".into(),
+            target_kind: reference.target_kind.clone(),
+            target_id: reference.target_id.clone(),
+            revision_id: reference.revision_id.clone(),
+            locale: reference.locale.clone(),
+            title: None,
+            content_plain_text: "Historical body".into(),
         };
         assert_eq!(historical_quote_target_kind(&reference), Some("REPLY"));
         assert!(historical_quote_matches(&reference, &quote));

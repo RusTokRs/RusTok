@@ -8,13 +8,15 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use crate::control_plane::{
-    ROLE_PRESENTATION_COLUMNS, ROLE_PRESENTATION_JOINS, RoleCopyObservation, project_role_display_name,
-    role_metadata_snapshot,
+    ROLE_PRESENTATION_COLUMNS, ROLE_PRESENTATION_JOINS, RoleCopyObservation,
+    project_role_display_name, role_metadata_snapshot,
 };
 use crate::presentation::{RoleCopyPatch, RoleCopyWriteError, SeaOrmRbacPresentationStore};
 use crate::services::relation_permission_resolver::decode_permission;
 
-use super::control_plane::{prepare_statement, requested_role_locale, require_direct_control_plane_user};
+use super::control_plane::{
+    prepare_statement, requested_role_locale, require_direct_control_plane_user,
+};
 use super::types::{
     AssignUserRolePayload, CreateRoleInput, DeleteRolePayload, RoleInfo, RoleMutationPayload,
     UpdateRoleInput,
@@ -387,7 +389,9 @@ async fn read_role_definition_in_tx(
     let filter = "WHERE r.tenant_id = ? AND r.id = ?";
     let (sql, values) = match locale {
         Some(locale) => (
-            format!("SELECT {base_columns}, {ROLE_PRESENTATION_COLUMNS} FROM roles r {ROLE_PRESENTATION_JOINS} {filter}"),
+            format!(
+                "SELECT {base_columns}, {ROLE_PRESENTATION_COLUMNS} FROM roles r {ROLE_PRESENTATION_JOINS} {filter}"
+            ),
             vec![locale.as_str().into(), tenant_id.into(), role_id.into()],
         ),
         None => (
@@ -432,8 +436,8 @@ async fn verify_role_definition_in_tx(
     expected: ExpectedRoleDefinition<'_>,
     localized_locale: Option<&StoredLocale>,
 ) -> std::result::Result<VerifiedRoleDefinition, RoleAttemptError> {
-    let localized_locale =
-        localized_locale.filter(|_| expected.is_system && expected.slug.parse::<UserRole>().is_ok());
+    let localized_locale = localized_locale
+        .filter(|_| expected.is_system && expected.slug.parse::<UserRole>().is_ok());
     let row = read_role_definition_in_tx(tx, backend, tenant_id, role_id, localized_locale).await?;
     let slug: String = row.try_get("", "slug")?;
     let name: String = row.try_get("", "name")?;
@@ -873,10 +877,14 @@ impl RbacMutation {
         };
 
         let edits_metadata = input.name.is_some() || !input.description.is_undefined();
-        let metadata_snapshot = match (edits_metadata, input.expected_metadata_snapshot.as_deref()) {
+        let metadata_snapshot = match (edits_metadata, input.expected_metadata_snapshot.as_deref())
+        {
             (false, None) => None,
-            (true, Some(snapshot)) if snapshot.len() == 64
-                && snapshot.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) =>
+            (true, Some(snapshot))
+                if snapshot.len() == 64
+                    && snapshot
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) =>
             {
                 Some(snapshot)
             }
@@ -1172,20 +1180,15 @@ impl RbacMutation {
             }
             .await;
 
-            let (
-                verified,
-                new_desc,
-                is_system,
-                mut final_permissions,
-                committed_generation,
-            ) = match tx_outcome {
-                Ok(values) => values,
-                Err(err) => {
-                    retry_role_attempt(tx, err, attempt).await?;
-                    attempt += 1;
-                    continue;
-                }
-            };
+            let (verified, new_desc, is_system, mut final_permissions, committed_generation) =
+                match tx_outcome {
+                    Ok(values) => values,
+                    Err(err) => {
+                        retry_role_attempt(tx, err, attempt).await?;
+                        attempt += 1;
+                        continue;
+                    }
+                };
 
             if let Err(error) = authority_handle.0.ensure_deadline(&tx, &authority).await {
                 return Err(abort_tx(tx, map_role_write_error(error)).await);

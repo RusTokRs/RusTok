@@ -42,8 +42,13 @@ pub(crate) use locks::{
     acquire_artifact_activation_lock, acquire_registry_release_authority_fence,
     active_predecessor_installation,
 };
-pub use store::{LegacyBlobCopyReceipt, SeaOrmArtifactInstallationStore, SeaOrmArtifactSandboxPolicyResolver};
-pub(crate) use store::{BlobGeneration, LegacyBlobCopyAdmission, resolve_active_many_in_transaction, resolve_sandbox_policy_on};
+pub(crate) use store::{
+    BlobGeneration, LegacyBlobCopyAdmission, resolve_active_many_in_transaction,
+    resolve_sandbox_policy_on,
+};
+pub use store::{
+    LegacyBlobCopyReceipt, SeaOrmArtifactInstallationStore, SeaOrmArtifactSandboxPolicyResolver,
+};
 pub use traits::{
     ArtifactAdmissionStore, ArtifactBlobGcCandidateStore, ArtifactBlobRetentionPolicy,
     ArtifactBlobStore, ArtifactRegistry, DurableArtifactBlobStore,

@@ -19,8 +19,9 @@ impl MigrationTrait for Migration {
         connection.execute_unprepared(
             "ALTER TABLE blog_posts ADD COLUMN comment_projection_revision BIGINT NOT NULL DEFAULT 0 CHECK (comment_projection_revision >= 0)"
         ).await?;
-        connection.execute_unprepared(
-            r#"
+        connection
+            .execute_unprepared(
+                r#"
 UPDATE blog_posts
 SET comment_projection_revision = COALESCE((
     SELECT MAX(delivery.projection_revision)
@@ -28,8 +29,9 @@ SET comment_projection_revision = COALESCE((
     WHERE delivery.tenant_id = blog_posts.tenant_id
       AND delivery.post_id = blog_posts.id
 ), 0)
-"#
-        ).await?;
+"#,
+            )
+            .await?;
         Ok(())
     }
 

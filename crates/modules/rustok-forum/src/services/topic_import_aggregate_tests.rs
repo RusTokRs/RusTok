@@ -26,7 +26,12 @@ async fn finalized_import_reconciles_archived_thread_but_keeps_nonarchived_count
         migration.up(&manager).await.unwrap();
     }
 
-    for status in [TopicStatus::Open, TopicStatus::Pending, TopicStatus::Closed, TopicStatus::Archived] {
+    for status in [
+        TopicStatus::Open,
+        TopicStatus::Pending,
+        TopicStatus::Closed,
+        TopicStatus::Archived,
+    ] {
         let tenant = Uuid::new_v4();
         let category = Uuid::new_v4();
         let topic_id = Uuid::new_v4();
@@ -69,9 +74,11 @@ async fn finalized_import_reconciles_archived_thread_but_keeps_nonarchived_count
             .await
             .unwrap();
             CategoryService::adjust_counters_in_tx(&txn, tenant, category, 1, 0)
-                .await.unwrap();
+                .await
+                .unwrap();
             UserStatsService::adjust_topic_count_in_tx(&txn, tenant, Some(author), 1)
-                .await.unwrap();
+                .await
+                .unwrap();
             forum_reply::ActiveModel {
                 id: Set(Uuid::new_v4()),
                 tenant_id: Set(tenant),
@@ -87,32 +94,68 @@ async fn finalized_import_reconciles_archived_thread_but_keeps_nonarchived_count
             .await
             .unwrap();
             TopicService::adjust_reply_count_in_tx(&txn, tenant, id, 1)
-                .await.unwrap();
+                .await
+                .unwrap();
             CategoryService::adjust_counters_in_tx(&txn, tenant, category, 0, 1)
-                .await.unwrap();
+                .await
+                .unwrap();
             UserStatsService::adjust_reply_count_in_tx(&txn, tenant, Some(reply_author), 1)
-                .await.unwrap();
+                .await
+                .unwrap();
         }
         let mut active: forum_topic::ActiveModel =
-            TopicService::find_topic_in_tx(&txn, tenant, topic_id).await.unwrap().into();
+            TopicService::find_topic_in_tx(&txn, tenant, topic_id)
+                .await
+                .unwrap()
+                .into();
         active.status = Set(status);
         active.is_locked = Set(status == TopicStatus::Archived);
         let topic = active.update(&txn).await.unwrap();
-        reconcile_finalized_import_topic_aggregates_in_tx(&txn, &topic).await.unwrap();
+        reconcile_finalized_import_topic_aggregates_in_tx(&txn, &topic)
+            .await
+            .unwrap();
         txn.commit().await.unwrap();
 
-        let counted = if status == TopicStatus::Archived { 0 } else { 1 };
+        let counted = if status == TopicStatus::Archived {
+            0
+        } else {
+            1
+        };
         let category_row = forum_category::Entity::find_by_id(category)
-            .one(&db).await.unwrap().unwrap();
-        assert_eq!((category_row.topic_count, category_row.reply_count), (1 + counted, 1 + counted), "{status}");
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (category_row.topic_count, category_row.reply_count),
+            (1 + counted, 1 + counted),
+            "{status}"
+        );
         let topic_row = forum_topic::Entity::find_by_id(topic_id)
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(topic_row.reply_count, 1, "{status}");
         let topic_stats = forum_user_stat::Entity::find_by_id((tenant, topic_author))
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let reply_stats = forum_user_stat::Entity::find_by_id((tenant, reply_author))
-            .one(&db).await.unwrap().unwrap();
-        assert_eq!((topic_stats.topic_count, topic_stats.reply_count), (counted, 0), "{status}");
-        assert_eq!((reply_stats.topic_count, reply_stats.reply_count), (1, 1 + counted), "{status}");
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            (topic_stats.topic_count, topic_stats.reply_count),
+            (counted, 0),
+            "{status}"
+        );
+        assert_eq!(
+            (reply_stats.topic_count, reply_stats.reply_count),
+            (1, 1 + counted),
+            "{status}"
+        );
     }
 }

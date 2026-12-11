@@ -10,10 +10,10 @@ use crate::direct::{
     direct_operator_port_context, explain_result, generate_product_attributes,
 };
 use crate::model::{AiProductAttributesTaskInput, DirectExecutionTarget, ToolTrace};
+use crate::product_catalog::{AiProductReadRequest, AiProductSnapshot};
 use crate::service::{AiHostRuntime, AiOperatorContext};
 use crate::{AiError, AiResult};
 use rustok_ai_product::{PRODUCT_ATTRIBUTES_TASK_SLUG, PRODUCT_ATTRIBUTES_TOOL_NAME};
-use crate::product_catalog::{AiProductReadRequest, AiProductSnapshot};
 
 const PRODUCT_CATALOG_READ_DEADLINE: Duration = Duration::from_secs(3);
 

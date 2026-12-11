@@ -80,7 +80,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
 
     let targets = registered_targets(seed_connection.clone(), auth_config.clone());
     let provider = targets
-        .get(&OwnerSlug::new(OWNER_SLUG)?, &ResourceKind::new(RESOURCE_KIND)?)
+        .get(
+            &OwnerSlug::new(OWNER_SLUG)?,
+            &ResourceKind::new(RESOURCE_KIND)?,
+        )
         .expect("seo/seo_copy provider");
     let inventory = TranslationInventoryService::new(seed_connection.clone(), targets);
     let descriptor = provider.descriptor();
@@ -400,7 +403,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         second_window.changes[0].resource_revision,
         winner.resource_revision
     );
-    assert_eq!(second_window.next_cursor, before_noncopy.owner_change_cursor);
+    assert_eq!(
+        second_window.next_cursor,
+        before_noncopy.owner_change_cursor
+    );
     let late_cursor = second_window
         .next_cursor
         .expect("completed window checkpoint");
@@ -745,37 +751,39 @@ async fn insert_seo_source(
     title: &str,
 ) -> TestResult<Uuid> {
     let meta_id = Uuid::new_v4();
-    database.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "INSERT INTO meta (
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO meta (
             id, tenant_id, target_type, target_id,
             no_index, no_follow, canonical_url, structured_data
          ) VALUES ($1, $2, $3, $4, FALSE, FALSE, NULL, NULL)",
-        vec![
-            meta_id.into(),
-            tenant_id.into(),
-            TARGET_KIND.into(),
-            target_id.into(),
-        ],
-    ))
-    .await?;
-    database.execute_raw(Statement::from_sql_and_values(
-        DbBackend::Postgres,
-        "INSERT INTO meta_translations (
+            vec![
+                meta_id.into(),
+                tenant_id.into(),
+                TARGET_KIND.into(),
+                target_id.into(),
+            ],
+        ))
+        .await?;
+    database
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO meta_translations (
             id, meta_id, locale, title, description, keywords,
             og_title, og_description, og_image
          ) VALUES ($1, $2, 'en', $3, $4, $5, $6, $7, NULL)",
-        vec![
-            Uuid::new_v4().into(),
-            meta_id.into(),
-            title.to_string().into(),
-            "SEO source description".into(),
-            "source,seo".into(),
-            "SEO source Open Graph title".into(),
-            "SEO source Open Graph description".into(),
-        ],
-    ))
-    .await?;
+            vec![
+                Uuid::new_v4().into(),
+                meta_id.into(),
+                title.to_string().into(),
+                "SEO source description".into(),
+                "source,seo".into(),
+                "SEO source Open Graph title".into(),
+                "SEO source Open Graph description".into(),
+            ],
+        ))
+        .await?;
     Ok(meta_id)
 }
 

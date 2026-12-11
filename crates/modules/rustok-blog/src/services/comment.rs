@@ -17,6 +17,7 @@ use rustok_comments::{
 use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
 use std::{future::Future, sync::Arc, time::Duration};
 
+use super::comment_projection::read_comment_projection_revision;
 use crate::BlogPostStatus;
 use crate::domain::comment_policy::{
     BLOG_COMMENTS_MODE_SETTING, BlogCommentsMode, parse_comments_mode,
@@ -26,7 +27,6 @@ use crate::dto::{
     UpdateCommentInput, bounded_comment_page,
 };
 use crate::entities::{blog_post, blog_post_channel_visibility};
-use super::comment_projection::read_comment_projection_revision;
 use crate::error::{BlogError, BlogResult};
 use crate::services::{
     is_post_visible_for_channel,

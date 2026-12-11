@@ -763,7 +763,8 @@ impl ServerAuthAdminMutationProvider {
             && locked_requested_role_id != Some(expected_id)
         {
             return Err(AuthAdminMutationError::Conflict(
-                "The selected role identity changed. Reload the role list before assigning.".to_string(),
+                "The selected role identity changed. Reload the role list before assigning."
+                    .to_string(),
             ));
         }
         if requested_slug.is_some() && locked_requested_role_id.is_none() {
@@ -2006,8 +2007,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .filter(|user| {
                 user.is_active()
                     && user.recovery_revision >= 0
-                    && (!runtime.settings().features.email_verification
-                        || user.is_email_verified())
+                    && (!runtime.settings().features.email_verification || user.is_email_verified())
             })
             .ok_or_else(|| {
                 AuthAdminMutationError::Forbidden(

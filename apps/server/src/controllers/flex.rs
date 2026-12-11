@@ -428,11 +428,9 @@ async fn require_flex_module(ctx: &ServerRuntimeContext, tenant_id: Uuid) -> Res
     };
 
     let unavailable = || {
-        map_flex_module_availability_error(
-            flex::rest::FlexModuleAvailabilityError::Unavailable(
-                ModuleEffectivePolicyReaderError::Unavailable,
-            ),
-        )
+        map_flex_module_availability_error(flex::rest::FlexModuleAvailabilityError::Unavailable(
+            ModuleEffectivePolicyReaderError::Unavailable,
+        ))
     };
     let host = crate::services::host_runtime::host_runtime_context_from_context(ctx)
         .map_err(|_| unavailable())?;
@@ -517,7 +515,9 @@ mod tests {
                 ModuleEffectivePolicyView,
             };
             assert_eq!(tenant_id, self.tenant_id);
-            let enabled = self.enabled.ok_or(ModuleEffectivePolicyReaderError::Unavailable)?;
+            let enabled = self
+                .enabled
+                .ok_or(ModuleEffectivePolicyReaderError::Unavailable)?;
             Ok(ModuleEffectivePolicyView {
                 policy_revision: "test".into(),
                 decisions: vec![ModuleEffectivePolicyDecisionView {
@@ -538,13 +538,14 @@ mod tests {
         use crate::services::host_runtime::SharedHostRuntimeContext;
         use rustok_api::{HostRuntimeContext, module_policy::SharedModuleEffectivePolicyReader};
 
-        let ctx = ServerRuntimeContext::new(db.clone(), crate::common::settings::RustokSettings::default());
-        let host = HostRuntimeContext::new(db).with_shared_value(
-            SharedModuleEffectivePolicyReader(std::sync::Arc::new(TestPolicy {
-                tenant_id,
-                enabled,
-            })),
+        let ctx = ServerRuntimeContext::new(
+            db.clone(),
+            crate::common::settings::RustokSettings::default(),
         );
+        let host =
+            HostRuntimeContext::new(db).with_shared_value(SharedModuleEffectivePolicyReader(
+                std::sync::Arc::new(TestPolicy { tenant_id, enabled }),
+            ));
         ctx.shared_insert(SharedHostRuntimeContext(host));
         ctx.shared_insert(rustok_core::ModuleRegistry::new().register(flex::FlexModule));
         ctx
@@ -813,7 +814,10 @@ mod tests {
             }),
         )
         .await;
-        assert!(matches!(denied, Err(crate::error::Error::InternalServerError)));
+        assert!(matches!(
+            denied,
+            Err(crate::error::Error::InternalServerError)
+        ));
         let retained = flex_entries::Entity::find_by_id(created_entry.id)
             .one(&db)
             .await

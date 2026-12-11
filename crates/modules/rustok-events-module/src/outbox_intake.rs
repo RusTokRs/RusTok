@@ -53,13 +53,8 @@ impl OutboxIntakeSource {
         event_id: Uuid,
         event_type: &str,
     ) -> Result<(), DbErr> {
-        OutboxConsumer::acknowledge_in_transaction(
-            transaction,
-            consumer_key,
-            event_id,
-            event_type,
-        )
-        .await
+        OutboxConsumer::acknowledge_in_transaction(transaction, consumer_key, event_id, event_type)
+            .await
     }
 }
 
@@ -102,24 +97,24 @@ impl SqlEventIntakeSource for OutboxIntakeSource {
             .limit(limit as u64);
 
         // SQLite orders stored timestamp text, not chrono's normalized value.
-        let rows: Vec<(Uuid, Value)> =
-            if self.db.get_database_backend() == DatabaseBackend::Sqlite {
-                select
-                    .into_tuple::<(Uuid, String)>()
-                    .all(&self.db)
-                    .await?
-                    .into_iter()
-                    .map(|(id, created_at)| (id, created_at.into()))
-                    .collect()
-            } else {
-                select
-                    .into_tuple::<(Uuid, DateTimeUtc)>()
-                    .all(&self.db)
-                    .await?
-                    .into_iter()
-                    .map(|(id, created_at)| (id, created_at.into()))
-                    .collect()
-            };
+        let rows: Vec<(Uuid, Value)> = if self.db.get_database_backend() == DatabaseBackend::Sqlite
+        {
+            select
+                .into_tuple::<(Uuid, String)>()
+                .all(&self.db)
+                .await?
+                .into_iter()
+                .map(|(id, created_at)| (id, created_at.into()))
+                .collect()
+        } else {
+            select
+                .into_tuple::<(Uuid, DateTimeUtc)>()
+                .all(&self.db)
+                .await?
+                .into_iter()
+                .map(|(id, created_at)| (id, created_at.into()))
+                .collect()
+        };
         let next_cursor = if rows.len() == limit {
             rows.last().map(|(id, created_at)| SqlEventIntakeCursor {
                 created_at: created_at.clone(),
@@ -156,11 +151,13 @@ impl SqlEventIntakeSource for OutboxIntakeSource {
             .into_tuple::<(Uuid, String, i16, Json)>()
             .one(transaction)
             .await?
-            .map(|(id, event_type, schema_version, payload)| SqlEventIntakeRecord {
-                id,
-                event_type,
-                schema_version,
-                payload,
-            }))
+            .map(
+                |(id, event_type, schema_version, payload)| SqlEventIntakeRecord {
+                    id,
+                    event_type,
+                    schema_version,
+                    payload,
+                },
+            ))
     }
 }

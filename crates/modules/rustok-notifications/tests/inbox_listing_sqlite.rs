@@ -161,19 +161,43 @@ async fn visible_pages_skip_denied_rows_and_use_only_authorized_lookahead() {
 
     let page_one = service
         .list_page(NotificationInboxListRequest {
-            tenant_id, recipient_id, state: None, cursor: None, limit: 1,
+            tenant_id,
+            recipient_id,
+            state: None,
+            cursor: None,
+            limit: 1,
         })
-        .await.expect("first visible page");
-    assert_eq!(page_one.items.iter().map(|item| item.id).collect::<Vec<_>>(), vec![Uuid::from_u128(2)]);
+        .await
+        .expect("first visible page");
+    assert_eq!(
+        page_one
+            .items
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        vec![Uuid::from_u128(2)]
+    );
     assert!(page_one.has_more);
     let cursor = page_one.next_cursor.clone().expect("visible lookahead");
     assert!(cursor.ends_with(&Uuid::from_u128(2).to_string()));
     let page_two = service
         .list_page(NotificationInboxListRequest {
-            tenant_id, recipient_id, state: None, cursor: Some(cursor), limit: 2,
+            tenant_id,
+            recipient_id,
+            state: None,
+            cursor: Some(cursor),
+            limit: 2,
         })
-        .await.expect("terminal visible page");
-    assert_eq!(page_two.items.iter().map(|item| item.id).collect::<Vec<_>>(), vec![Uuid::from_u128(1)]);
+        .await
+        .expect("terminal visible page");
+    assert_eq!(
+        page_two
+            .items
+            .iter()
+            .map(|item| item.id)
+            .collect::<Vec<_>>(),
+        vec![Uuid::from_u128(1)]
+    );
     assert!(!page_two.has_more);
     assert!(page_two.next_cursor.is_none());
     assert_eq!(page_one.items[0].source, source_slug());
@@ -181,7 +205,10 @@ async fn visible_pages_skip_denied_rows_and_use_only_authorized_lookahead() {
     assert_eq!(page_one.items[0].template_key.as_str(), NOTIFICATION_TYPE);
     assert_eq!(page_one.items[0].state, NotificationState::Unread);
     let expected_target = Uuid::from_u128(102).to_string();
-    assert_eq!(page_one.items[0].template_data.get("target_id"), Some(expected_target.as_str()));
+    assert_eq!(
+        page_one.items[0].template_data.get("target_id"),
+        Some(expected_target.as_str())
+    );
 
     let policy_targets = policy_calls
         .lock()

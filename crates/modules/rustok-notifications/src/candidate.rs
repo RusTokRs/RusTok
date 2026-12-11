@@ -1,9 +1,8 @@
 use std::sync::Arc;
 
 use crate::{
-    AuthorizeNotificationCandidateRequest, NotificationPriority,
-    NotificationSemanticDescriptor, NotificationSourceRegistry, NotificationSourceSlug,
-    NotificationTargetRef,
+    AuthorizeNotificationCandidateRequest, NotificationPriority, NotificationSemanticDescriptor,
+    NotificationSourceRegistry, NotificationSourceSlug, NotificationTargetRef,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, FixedOffset, Utc};
@@ -389,7 +388,11 @@ impl NotificationCandidateService {
         };
         let source_revision = match u64::try_from(job.source_revision) {
             Ok(revision) if revision > 0 => revision,
-            _ => return self.fail_candidate(&item, worker_id, NotificationError::InvalidEvent).await,
+            _ => {
+                return self
+                    .fail_candidate(&item, worker_id, NotificationError::InvalidEvent)
+                    .await;
+            }
         };
         let authorization = match provider
             .authorize_candidate(AuthorizeNotificationCandidateRequest {

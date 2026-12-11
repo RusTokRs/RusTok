@@ -3,7 +3,10 @@
 use async_graphql::{EmptyMutation, EmptySubscription, Schema};
 use rustok_api::Permission;
 use rustok_core::SecurityContext;
-use rustok_forum::{ForumContentTarget, ForumQuery, ForumRelationReadService, ForumRelationSnapshotQuery, RevisionService};
+use rustok_forum::{
+    ForumContentTarget, ForumQuery, ForumRelationReadService, ForumRelationSnapshotQuery,
+    RevisionService,
+};
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement};
 use uuid::Uuid;
 
@@ -15,14 +18,29 @@ fn quote_revision_fields_are_distinct_from_content_version_fields() {
     assert!(sdl.contains("type GqlForumReply {"));
     for kind in ["type GqlForumTopic {", "type GqlForumReply {"] {
         let fields = sdl.split(kind).nth(1).unwrap().split('}').next().unwrap();
-        assert!(fields.contains("quoteRevisionId: String"), "{kind} must expose an exact decimal revision");
-        assert!(fields.contains("savedQuotes: [GqlForumSavedQuoteReference!]!"), "{kind} must expose saved references");
+        assert!(
+            fields.contains("quoteRevisionId: String"),
+            "{kind} must expose an exact decimal revision"
+        );
+        assert!(
+            fields.contains("savedQuotes: [GqlForumSavedQuoteReference!]!"),
+            "{kind} must expose saved references"
+        );
     }
     for field in ["forumQuoteContent(", "forumQuoteContentOwner("] {
         let args = sdl.split(field).nth(1).unwrap().split(')').next().unwrap();
-        assert!(args.contains("revisionId: String!"), "{field} must accept a decimal string");
+        assert!(
+            args.contains("revisionId: String!"),
+            "{field} must accept a decimal string"
+        );
     }
-    let fields = sdl.split("type GqlForumQuoteContent {").nth(1).unwrap().split('}').next().unwrap();
+    let fields = sdl
+        .split("type GqlForumQuoteContent {")
+        .nth(1)
+        .unwrap()
+        .split('}')
+        .next()
+        .unwrap();
     assert!(fields.contains("revisionId: String!"));
     assert!(fields.contains("snapshotId: String!"));
     for field in [
@@ -41,12 +59,19 @@ fn quote_revision_fields_are_distinct_from_content_version_fields() {
 fn quote_content_openapi_exposes_both_exact_read_routes() {
     let document = rustok_forum::openapi::openapi_document();
     for suffix in ["", "/owner"] {
-        let path = format!("/api/forum/quotes/{{target_kind}}/{{target_id}}/{{revision_id}}{suffix}");
-        let operation = document.paths.paths.get(&path)
+        let path =
+            format!("/api/forum/quotes/{{target_kind}}/{{target_id}}/{{revision_id}}{suffix}");
+        let operation = document
+            .paths
+            .paths
+            .get(&path)
             .and_then(|item| item.get.as_ref())
             .expect("exact quote read must be registered");
         for status in ["200", "400", "403", "404", "500"] {
-            assert!(operation.responses.responses.contains_key(status), "{path}: missing {status}");
+            assert!(
+                operation.responses.responses.contains_key(status),
+                "{path}: missing {status}"
+            );
         }
     }
 }
@@ -56,9 +81,13 @@ fn quote_transports_share_context_gate_and_native_transactional_settings() {
     let rest = include_str!("../src/controllers/quote_content.rs");
     let graphql = include_str!("../src/graphql/quote_query.rs");
     let native = include_str!("../storefront/src/transport/native_server_adapter.rs");
-    let native_quote = native.split("async fn resolve_quote_content_native(")
-        .nth(1).expect("native quote resolver")
-        .split("#[server(").next().unwrap();
+    let native_quote = native
+        .split("async fn resolve_quote_content_native(")
+        .nth(1)
+        .expect("native quote resolver")
+        .split("#[server(")
+        .next()
+        .unwrap();
     assert_eq!(rest.matches("validate_quote_read_context(").count(), 2);
     assert_eq!(graphql.matches("validate_quote_read_context(").count(), 2);
     assert!(native_quote.contains("validate_quote_read_context("));
@@ -171,27 +200,44 @@ async fn ordinary_resource_read_cannot_access_history_or_relation_snapshots() {
     let relations = ForumRelationReadService::new(db);
     let read_only = SecurityContext::from_permission_snapshot(
         Some(Uuid::new_v4()),
-        &[Permission::FORUM_TOPICS_READ, Permission::FORUM_REPLIES_READ],
+        &[
+            Permission::FORUM_TOPICS_READ,
+            Permission::FORUM_REPLIES_READ,
+        ],
     );
     for security in [SecurityContext::public_read(), read_only] {
         assert_eq!(
-            revisions.list_topic_revisions(tenant, target, None, 10, security.clone())
-                .await.unwrap_err().stable_code(),
+            revisions
+                .list_topic_revisions(tenant, target, None, 10, security.clone())
+                .await
+                .unwrap_err()
+                .stable_code(),
             "FORUM_FORBIDDEN"
         );
         assert_eq!(
-            revisions.list_reply_revisions(tenant, target, None, 10, security.clone())
-                .await.unwrap_err().stable_code(),
+            revisions
+                .list_reply_revisions(tenant, target, None, 10, security.clone())
+                .await
+                .unwrap_err()
+                .stable_code(),
             "FORUM_FORBIDDEN"
         );
         for kind in ["topic", "reply"] {
             assert_eq!(
-                relations.get(tenant, security.clone(), ForumRelationSnapshotQuery {
-                    target_kind: kind.into(),
-                    target_id: target,
-                    locale: "en".into(),
-                    revision_id: None,
-                }).await.unwrap_err().stable_code(),
+                relations
+                    .get(
+                        tenant,
+                        security.clone(),
+                        ForumRelationSnapshotQuery {
+                            target_kind: kind.into(),
+                            target_id: target,
+                            locale: "en".into(),
+                            revision_id: None,
+                        }
+                    )
+                    .await
+                    .unwrap_err()
+                    .stable_code(),
                 "FORUM_FORBIDDEN"
             );
         }

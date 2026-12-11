@@ -355,8 +355,9 @@ fn RbacRolesGridSection(
             match result {
                 Ok(updated_role) => {
                     roles.update(|items| {
-                        if let Some(existing) =
-                            items.iter_mut().find(|item| item.id.is_some() && item.id == updated_role.id)
+                        if let Some(existing) = items
+                            .iter_mut()
+                            .find(|item| item.id.is_some() && item.id == updated_role.id)
                         {
                             *existing = updated_role.clone();
                         } else {
@@ -397,7 +398,11 @@ fn RbacRolesGridSection(
             set_saving.set(false);
             match result {
                 Ok(()) => {
-                    roles.update(|items| items.retain(|role| role.id.as_deref() != Some(target.target.role_id.as_str())));
+                    roles.update(|items| {
+                        items.retain(|role| {
+                            role.id.as_deref() != Some(target.target.role_id.as_str())
+                        })
+                    });
                     set_pending_delete.set(None);
                     set_error.set(None);
                     on_mutated.run(());

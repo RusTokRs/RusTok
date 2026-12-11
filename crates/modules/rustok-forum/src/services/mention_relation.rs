@@ -1,7 +1,6 @@
 use crate::entities::{
-    forum_audience_mention, forum_domain_event, forum_quote,
-    forum_relation_revision,
-    forum_reply, forum_reply_body, forum_topic, forum_topic_translation, forum_user_mention,
+    forum_audience_mention, forum_domain_event, forum_quote, forum_relation_revision, forum_reply,
+    forum_reply_body, forum_topic, forum_topic_translation, forum_user_mention,
 };
 use crate::error::{ForumError, ForumResult};
 use crate::mentions::{
@@ -809,10 +808,13 @@ async fn validate_new_quote_read_access_in_tx(
     previous: &ProjectionSnapshot,
 ) -> ForumResult<()> {
     use super::quote_content_read::quote_target_topic_if_readable_in_tx;
-    use super::topic_audience_visibility::{ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService};
+    use super::topic_audience_visibility::{
+        ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService,
+    };
 
-    let visibility = ForumTopicAudienceVisibilityService::new(db.clone(), prepared.quote_facts.clone())
-        .with_taxonomy_port(prepared.quote_taxonomy.clone());
+    let visibility =
+        ForumTopicAudienceVisibilityService::new(db.clone(), prepared.quote_facts.clone())
+            .with_taxonomy_port(prepared.quote_taxonomy.clone());
     let mut admitted_topics = BTreeSet::new();
     for quote in &prepared.quotes {
         let target = quote.target();
@@ -823,16 +825,21 @@ async fn validate_new_quote_read_access_in_tx(
             .quote_security
             .as_ref()
             .ok_or_else(ForumError::quote_target_unavailable)?;
-        let topic_id = quote_target_topic_if_readable_in_tx(
-            txn, prepared.tenant_id, target, security, true,
-        ).await?.ok_or_else(ForumError::quote_target_unavailable)?;
+        let topic_id =
+            quote_target_topic_if_readable_in_tx(txn, prepared.tenant_id, target, security, true)
+                .await?
+                .ok_or_else(ForumError::quote_target_unavailable)?;
         if admitted_topics.insert(topic_id) {
             let viewer = ForumTopicAudienceViewer::for_owner_command(
-                security.clone(), prepared.quote_context.clone(),
-            ).map_err(|_| ForumError::quote_target_unavailable())?;
-            if !visibility.is_topic_owner_visible_in_tx(
-                txn, prepared.tenant_id, topic_id, &viewer,
-            ).await.map_err(|_| ForumError::quote_target_unavailable())? {
+                security.clone(),
+                prepared.quote_context.clone(),
+            )
+            .map_err(|_| ForumError::quote_target_unavailable())?;
+            if !visibility
+                .is_topic_owner_visible_in_tx(txn, prepared.tenant_id, topic_id, &viewer)
+                .await
+                .map_err(|_| ForumError::quote_target_unavailable())?
+            {
                 return Err(ForumError::quote_target_unavailable());
             }
         }

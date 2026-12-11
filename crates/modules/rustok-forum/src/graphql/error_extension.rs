@@ -15,8 +15,7 @@ use serde::Deserialize;
 
 use crate::error::ForumError;
 
-const PAGE_BACKED_FORUM_QUERY_FIELDS: [&str; 2] =
-    ["forumCategories", "forumStorefrontCategories"];
+const PAGE_BACKED_FORUM_QUERY_FIELDS: [&str; 2] = ["forumCategories", "forumStorefrontCategories"];
 const PAGE_BOUNDARY_ERROR: &str = "Forum pagination window must start on a page boundary";
 const EMPTY_WINDOW_ERROR: &str = "Forum page-backed pagination window must not be empty";
 
@@ -168,10 +167,14 @@ pub(super) fn normalize_page_backed_pagination(
 ) -> async_graphql::Result<(i64, i64)> {
     let (offset, limit) = pagination.normalize()?;
     if limit == 0 {
-        return Err(<FieldError as GraphQLError>::bad_user_input(EMPTY_WINDOW_ERROR));
+        return Err(<FieldError as GraphQLError>::bad_user_input(
+            EMPTY_WINDOW_ERROR,
+        ));
     }
     if offset % limit != 0 {
-        return Err(<FieldError as GraphQLError>::bad_user_input(PAGE_BOUNDARY_ERROR));
+        return Err(<FieldError as GraphQLError>::bad_user_input(
+            PAGE_BOUNDARY_ERROR,
+        ));
     }
     Ok((offset, limit))
 }
@@ -408,8 +411,8 @@ mod tests {
     use serde_json::json;
 
     use super::{
-        EMPTY_WINDOW_ERROR, ForumGraphqlErrorExtension, PAGE_BOUNDARY_ERROR,
-        annotate_forum_error, normalize_page_backed_pagination,
+        EMPTY_WINDOW_ERROR, ForumGraphqlErrorExtension, PAGE_BOUNDARY_ERROR, annotate_forum_error,
+        normalize_page_backed_pagination,
     };
     use crate::error::ForumError;
 
@@ -469,7 +472,9 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            normalize_page_backed_pagination(&pagination).unwrap_err().message,
+            normalize_page_backed_pagination(&pagination)
+                .unwrap_err()
+                .message,
             EMPTY_WINDOW_ERROR,
         );
         let response = schema()
@@ -492,9 +497,14 @@ mod tests {
 
         let mut source = "query Forum { ...F0 }".to_string();
         for index in 0..4096 {
-            source.push_str(&format!(" fragment F{index} on Query {{ ...F{} }}", index + 1));
+            source.push_str(&format!(
+                " fragment F{index} on Query {{ ...F{} }}",
+                index + 1
+            ));
         }
-        source.push_str(" fragment F4096 on Query { forumCategories(pagination: { offset: 3, limit: 20 }) }");
+        source.push_str(
+            " fragment F4096 on Query { forumCategories(pagination: { offset: 3, limit: 20 }) }",
+        );
         let document = parse_query(&source).expect("fragment chain should parse");
         let error = super::forum_pagination_error(&document, &Variables::default(), Some("Forum"))
             .expect("invalid window must be reached");

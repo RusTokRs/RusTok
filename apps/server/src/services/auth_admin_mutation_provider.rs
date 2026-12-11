@@ -1213,13 +1213,11 @@ mod tests {
 
     #[test]
     fn attached_admin_provider_does_not_keep_runtime_alive() {
-        use std::sync::Arc;
         use crate::services::server_runtime_context::ServerRuntimeContext;
+        use std::sync::Arc;
 
-        let ctx = ServerRuntimeContext::new(
-            sea_orm::DatabaseConnection::default(),
-            Default::default(),
-        );
+        let ctx =
+            ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), Default::default());
         let marker = Arc::new(());
         let weak = Arc::downgrade(&marker);
         ctx.shared_insert(marker);
@@ -1234,7 +1232,10 @@ mod tests {
 
         drop(ctx);
         assert!(weak.upgrade().is_none());
-        assert!(matches!(provider.runtime(), Err(AuthAdminMutationError::Internal(_))));
+        assert!(matches!(
+            provider.runtime(),
+            Err(AuthAdminMutationError::Internal(_))
+        ));
     }
 
     #[test]

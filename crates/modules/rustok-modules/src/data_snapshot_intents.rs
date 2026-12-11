@@ -280,7 +280,8 @@ impl ArtifactDataSnapshotIntentService {
         )
         .await
         .map_err(storage_error)?;
-        if !matches!(allocation, Some((ref state, false)) if state == "reserved" || state == "published") {
+        if !matches!(allocation, Some((ref state, false)) if state == "reserved" || state == "published")
+        {
             return Err(SnapshotIntentError::InvalidIntentState(intent.intent_id));
         }
         let result = transaction.execute_raw(Statement::from_sql_and_values(backend.db_backend(), format!(

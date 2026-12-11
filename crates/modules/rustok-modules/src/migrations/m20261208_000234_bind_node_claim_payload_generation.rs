@@ -1,14 +1,16 @@
 //! Permanent node claim to physical CAS generation binding.
+use crate::backend::SupportedBackend;
 use sea_orm::ConnectionTrait;
 use sea_orm_migration::prelude::*;
-use crate::backend::SupportedBackend;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
@@ -16,10 +18,15 @@ impl MigrationTrait for Migration {
         if backend == SupportedBackend::Postgres {
             db.execute_unprepared(
                 "LOCK TABLE module_artifact_node_reconciliation_assignments,
-                            module_artifact_blob_generations IN SHARE ROW EXCLUSIVE MODE NOWAIT"
-            ).await?;
+                            module_artifact_blob_generations IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
         }
-        let uuid = if backend == SupportedBackend::Postgres { "UUID" } else { "TEXT" };
+        let uuid = if backend == SupportedBackend::Postgres {
+            "UUID"
+        } else {
+            "TEXT"
+        };
         db.execute_unprepared(&format!(
             "CREATE TABLE module_artifact_node_claim_payloads (
                 claim_id {uuid} PRIMARY KEY NOT NULL,
@@ -30,7 +37,8 @@ impl MigrationTrait for Migration {
                 payload_digest TEXT NOT NULL,
                 generation_id {uuid} NULL REFERENCES module_artifact_blob_generations(generation_id)
             )"
-        )).await?;
+        ))
+        .await?;
         // Previously issued claims knew only the legacy path; never infer a
         // physical generation for them from the current active mapping.
         db.execute_unprepared(
@@ -66,6 +74,8 @@ BEGIN SELECT RAISE(ABORT,'node claim payload identity is immutable'); END;
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("node claim payload authority cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "node claim payload authority cannot be removed safely".into(),
+        ))
     }
 }

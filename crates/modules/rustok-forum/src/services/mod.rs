@@ -20,7 +20,6 @@ mod category_topic_create_audience;
 mod category_visibility;
 mod content_limits;
 mod counter_lock;
-mod reply_move_position;
 mod counter_reconciliation;
 mod edit_window;
 mod engagement_mode;
@@ -33,6 +32,7 @@ mod mention_relation_tests;
 mod moderation_owner;
 pub mod moderation_report;
 mod reconciliation_executor;
+mod reply_move_position;
 mod solution_reconciliation;
 pub mod topic_routes;
 pub mod moderation {

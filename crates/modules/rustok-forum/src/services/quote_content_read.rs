@@ -3,16 +3,16 @@ use std::sync::Arc;
 use rustok_api::{Action, PortContext, Resource, normalize_locale_tag};
 use rustok_core::SecurityContext;
 use sea_orm::{
-    AccessMode, ColumnTrait, DatabaseBackend, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, IsolationLevel, QueryFilter, QuerySelect, TransactionTrait, sea_query::Expr,
+    AccessMode, ColumnTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, EntityTrait,
+    IsolationLevel, QueryFilter, QuerySelect, TransactionTrait, sea_query::Expr,
 };
 use uuid::Uuid;
 
 use crate::audience::SharedForumAudienceFactsPort;
 use crate::dto::ForumQuoteContentResponse;
 use crate::entities::{
-    forum_quote_content_publication, forum_quote_content_snapshot, forum_quote_revision_content,
-    forum_domain_event, forum_relation_revision, forum_reply, forum_topic,
+    forum_domain_event, forum_quote_content_publication, forum_quote_content_snapshot,
+    forum_quote_revision_content, forum_relation_revision, forum_reply, forum_topic,
 };
 use crate::error::{ForumError, ForumResult};
 use crate::mentions::{ForumContentTarget, ForumContentTargetKind, ForumQuoteReference};
@@ -161,14 +161,16 @@ impl ForumQuoteContentReadService {
         let Some(locale) = normalize_locale_tag(locale) else {
             return Ok(None);
         };
-        let visibility = ForumTopicAudienceVisibilityService::new(
-            self.db.clone(), self.audience_facts.clone(),
-        )
-        .with_taxonomy_port(self.taxonomy_port.clone())
-        .with_settings_providers(self.settings.clone());
+        let visibility =
+            ForumTopicAudienceVisibilityService::new(self.db.clone(), self.audience_facts.clone())
+                .with_taxonomy_port(self.taxonomy_port.clone())
+                .with_settings_providers(self.settings.clone());
         // Reject foreign or malformed authenticated context before any owner
         // data or settings reads, including when a target happens to exist.
-        if visibility.validate_viewer_context(tenant_id, &viewer).is_err() {
+        if visibility
+            .validate_viewer_context(tenant_id, &viewer)
+            .is_err()
+        {
             return Ok(None);
         }
 
@@ -178,15 +180,27 @@ impl ForumQuoteContentReadService {
         // which cannot run in a READ ONLY transaction. Only anonymous reads
         // need that locking policy read; no Forum writes are performed.
         let txn = match self.db.get_database_backend() {
-            DatabaseBackend::Postgres => self.db.begin_with_config(
-                Some(IsolationLevel::RepeatableRead),
-                Some(if viewer.is_authenticated() { AccessMode::ReadOnly } else { AccessMode::ReadWrite }),
-            ).await?,
+            DatabaseBackend::Postgres => {
+                self.db
+                    .begin_with_config(
+                        Some(IsolationLevel::RepeatableRead),
+                        Some(if viewer.is_authenticated() {
+                            AccessMode::ReadOnly
+                        } else {
+                            AccessMode::ReadWrite
+                        }),
+                    )
+                    .await?
+            }
             DatabaseBackend::Sqlite => self.db.begin().await?,
             _ => return Ok(None),
         };
         if !viewer.is_authenticated() {
-            match self.settings.anonymous_reading_allowed_in_tx(&txn, tenant_id).await {
+            match self
+                .settings
+                .anonymous_reading_allowed_in_tx(&txn, tenant_id)
+                .await
+            {
                 Ok(true) => {}
                 Ok(false) => {
                     txn.rollback().await?;
@@ -202,9 +216,17 @@ impl ForumQuoteContentReadService {
             }
         }
         let result = resolve_in_tx(
-            &txn, &visibility, tenant_id, &reference, &locale, security,
-            &viewer, channel_slug, owner_read,
-        ).await;
+            &txn,
+            &visibility,
+            tenant_id,
+            &reference,
+            &locale,
+            security,
+            &viewer,
+            channel_slug,
+            owner_read,
+        )
+        .await;
         match result {
             Ok(response) => {
                 txn.commit().await?;
@@ -232,13 +254,20 @@ async fn resolve_in_tx(
     owner_read: bool,
 ) -> ForumResult<Option<ForumQuoteContentResponse>> {
     let Some(topic_id) = quote_target_topic_if_readable_in_tx(
-        txn, tenant_id, reference.target(), security, owner_read,
-    ).await? else {
+        txn,
+        tenant_id,
+        reference.target(),
+        security,
+        owner_read,
+    )
+    .await?
+    else {
         return Ok(None);
     };
     if !owner_read {
         let Ok(scope) = ForumTopicVisibilityScope::storefront_for_viewer(
-            channel_slug, viewer.is_authenticated(),
+            channel_slug,
+            viewer.is_authenticated(),
         ) else {
             return Ok(None);
         };
@@ -247,12 +276,21 @@ async fn resolve_in_tx(
         if apply_storefront_visibility(
             forum_topic::Entity::find_by_id(topic_id)
                 .filter(forum_topic::Column::TenantId.eq(tenant_id)),
-            tenant_id, &scope, &[],
-        ).one(txn).await?.is_none() {
+            tenant_id,
+            &scope,
+            &[],
+        )
+        .one(txn)
+        .await?
+        .is_none()
+        {
             return Ok(None);
         }
     }
-    match visibility.is_topic_owner_visible_in_tx(txn, tenant_id, topic_id, viewer).await {
+    match visibility
+        .is_topic_owner_visible_in_tx(txn, tenant_id, topic_id, viewer)
+        .await
+    {
         Ok(true) => {}
         Ok(false) => return Ok(None),
         Err(error) => {
@@ -303,14 +341,22 @@ pub(super) async fn quote_target_topic_if_readable_in_tx(
                 .filter(forum_reply::Column::TenantId.eq(tenant_id))
                 // Tombstone columns are not exposed by the SeaORM model.
                 .filter(Expr::cust("forum_replies.deleted_at IS NULL"))
-                .one(txn).await?
+                .one(txn)
+                .await?
             else {
                 return Ok(None);
             };
-            if enforce_owned_scope(security, Resource::ForumReplies, Action::Read, reply.author_id).is_err()
+            if enforce_owned_scope(
+                security,
+                Resource::ForumReplies,
+                Action::Read,
+                reply.author_id,
+            )
+            .is_err()
                 || reply.status == ReplyStatus::Deleted
                 || (reply.status != ReplyStatus::Approved
-                    && (!owner_read || !can_read_non_public(security, Resource::ForumReplies, reply.author_id)))
+                    && (!owner_read
+                        || !can_read_non_public(security, Resource::ForumReplies, reply.author_id)))
             {
                 return Ok(None);
             }
@@ -319,17 +365,25 @@ pub(super) async fn quote_target_topic_if_readable_in_tx(
     };
     let Some(topic) = forum_topic::Entity::find_by_id(topic_id)
         .filter(forum_topic::Column::TenantId.eq(tenant_id))
-        .one(txn).await?
+        .one(txn)
+        .await?
     else {
         return Ok(None);
     };
     // Parent Read is mandatory even when the caller can read the reply itself.
     // Archived topics are denied by the storefront predicate, while the canonical
     // owner audience below may still admit their author or a moderator.
-    if enforce_owned_scope(security, Resource::ForumTopics, Action::Read, topic.author_id).is_err()
+    if enforce_owned_scope(
+        security,
+        Resource::ForumTopics,
+        Action::Read,
+        topic.author_id,
+    )
+    .is_err()
         || TopicService::is_topic_deleted(txn, tenant_id, topic_id).await? != Some(false)
         || (!matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
-            && (!owner_read || !can_read_non_public(security, Resource::ForumTopics, topic.author_id)))
+            && (!owner_read
+                || !can_read_non_public(security, Resource::ForumTopics, topic.author_id)))
     {
         return Ok(None);
     }
@@ -353,21 +407,31 @@ pub(super) async fn load_published_quote_snapshot(
         .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
         .filter(forum_relation_revision::Column::TargetKind.eq(kind))
         .filter(forum_relation_revision::Column::TargetId.eq(target.id()))
-        .one(txn).await?.ok_or_else(unavailable)?;
-    let mapping = forum_quote_revision_content::Entity::find_by_id((tenant_id, reference.revision_id()))
-        .filter(forum_quote_revision_content::Column::TargetKind.eq(kind))
-        .filter(forum_quote_revision_content::Column::TargetId.eq(target.id()))
-        .filter(forum_quote_revision_content::Column::Locale.eq(&revision.locale))
-        .one(txn).await?.ok_or_else(unavailable)?;
-    let publication = forum_quote_content_publication::Entity::find_by_id((tenant_id, mapping.snapshot_id))
-        .filter(forum_quote_content_publication::Column::PublicStatus.eq(public_status))
-        .one(txn).await?.ok_or_else(unavailable)?;
+        .one(txn)
+        .await?
+        .ok_or_else(unavailable)?;
+    let mapping =
+        forum_quote_revision_content::Entity::find_by_id((tenant_id, reference.revision_id()))
+            .filter(forum_quote_revision_content::Column::TargetKind.eq(kind))
+            .filter(forum_quote_revision_content::Column::TargetId.eq(target.id()))
+            .filter(forum_quote_revision_content::Column::Locale.eq(&revision.locale))
+            .one(txn)
+            .await?
+            .ok_or_else(unavailable)?;
+    let publication =
+        forum_quote_content_publication::Entity::find_by_id((tenant_id, mapping.snapshot_id))
+            .filter(forum_quote_content_publication::Column::PublicStatus.eq(public_status))
+            .one(txn)
+            .await?
+            .ok_or_else(unavailable)?;
     let snapshot = forum_quote_content_snapshot::Entity::find_by_id(mapping.snapshot_id)
         .filter(forum_quote_content_snapshot::Column::TenantId.eq(tenant_id))
         .filter(forum_quote_content_snapshot::Column::TargetKind.eq(kind))
         .filter(forum_quote_content_snapshot::Column::TargetId.eq(target.id()))
         .filter(forum_quote_content_snapshot::Column::Locale.eq(&revision.locale))
-        .one(txn).await?.ok_or_else(unavailable)?;
+        .one(txn)
+        .await?
+        .ok_or_else(unavailable)?;
     if (kind == "topic") != snapshot.title.is_some() {
         return Err(unavailable());
     }
@@ -377,35 +441,69 @@ pub(super) async fn load_published_quote_snapshot(
         .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
         .filter(forum_domain_event::Column::AggregateType.eq(kind))
         .filter(forum_domain_event::Column::AggregateId.eq(target.id()))
-        .one(txn).await?.ok_or_else(unavailable)?;
-    let scope = if kind == "topic" { "translation" } else { "body" };
+        .one(txn)
+        .await?
+        .ok_or_else(unavailable)?;
+    let scope = if kind == "topic" {
+        "translation"
+    } else {
+        "body"
+    };
     let marker = capture.payload.get("quote_content_snapshot");
     let captured = marker.and_then(serde_json::Value::as_bool) == Some(true)
         || marker.and_then(serde_json::Value::as_i64) == Some(1);
-    let capture_status = capture.payload.get("capture_status").and_then(serde_json::Value::as_str);
+    let capture_status = capture
+        .payload
+        .get("capture_status")
+        .and_then(serde_json::Value::as_str);
     if capture.schema_version != 1
         || capture.event_type != format!("forum.{kind}.updated")
-        || capture.payload.get("locale").and_then(serde_json::Value::as_str) != Some(snapshot.locale.as_str())
-        || capture.payload.get("change_scope").and_then(serde_json::Value::as_str) != Some(scope)
+        || capture
+            .payload
+            .get("locale")
+            .and_then(serde_json::Value::as_str)
+            != Some(snapshot.locale.as_str())
+        || capture
+            .payload
+            .get("change_scope")
+            .and_then(serde_json::Value::as_str)
+            != Some(scope)
         || !captured
         || capture_status.is_none()
-        || capture.payload.get("new_status").is_some_and(|value| !value.is_null())
+        || capture
+            .payload
+            .get("new_status")
+            .is_some_and(|value| !value.is_null())
     {
         return Err(unavailable());
     }
     let evidence_matches = match publication.evidence_kind.as_str() {
-        "content_capture" => publication.evidence_event_sequence_no == snapshot.content_event_sequence_no
-            && capture_status == Some(public_status),
-        "status_transition" if publication.evidence_event_sequence_no > snapshot.content_event_sequence_no => {
-            let transition = forum_domain_event::Entity::find_by_id(publication.evidence_event_sequence_no)
-                .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
-                .filter(forum_domain_event::Column::AggregateType.eq(kind))
-                .filter(forum_domain_event::Column::AggregateId.eq(target.id()))
-                .one(txn).await?.ok_or_else(unavailable)?;
+        "content_capture" => {
+            publication.evidence_event_sequence_no == snapshot.content_event_sequence_no
+                && capture_status == Some(public_status)
+        }
+        "status_transition"
+            if publication.evidence_event_sequence_no > snapshot.content_event_sequence_no =>
+        {
+            let transition =
+                forum_domain_event::Entity::find_by_id(publication.evidence_event_sequence_no)
+                    .filter(forum_domain_event::Column::TenantId.eq(tenant_id))
+                    .filter(forum_domain_event::Column::AggregateType.eq(kind))
+                    .filter(forum_domain_event::Column::AggregateId.eq(target.id()))
+                    .one(txn)
+                    .await?
+                    .ok_or_else(unavailable)?;
             transition.schema_version == 1
                 && transition.event_type == format!("forum.{kind}.status_changed")
-                && transition.payload.get("new_status").and_then(serde_json::Value::as_str) == Some(public_status)
-                && transition.payload.get("old_status").and_then(serde_json::Value::as_str)
+                && transition
+                    .payload
+                    .get("new_status")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(public_status)
+                && transition
+                    .payload
+                    .get("old_status")
+                    .and_then(serde_json::Value::as_str)
                     .is_some_and(|old| old != public_status && !old.is_empty())
         }
         _ => false,
@@ -423,12 +521,14 @@ pub(super) async fn load_published_quote_snapshot(
             .filter(forum_quote_content_snapshot::Column::TargetKind.eq(kind))
             .filter(forum_quote_content_snapshot::Column::TargetId.eq(target.id()))
             .filter(forum_quote_content_snapshot::Column::Locale.eq(&snapshot.locale))
-            .filter(forum_quote_content_snapshot::Column::ContentEventSequenceNo.gt(
-                snapshot.content_event_sequence_no,
-            ))
-            .filter(forum_quote_content_snapshot::Column::ContentEventSequenceNo.lte(
-                publication.evidence_event_sequence_no,
-            ))
+            .filter(
+                forum_quote_content_snapshot::Column::ContentEventSequenceNo
+                    .gt(snapshot.content_event_sequence_no),
+            )
+            .filter(
+                forum_quote_content_snapshot::Column::ContentEventSequenceNo
+                    .lte(publication.evidence_event_sequence_no),
+            )
             .select_only()
             .column(forum_quote_content_snapshot::Column::SnapshotId)
             .into_tuple::<i64>()
@@ -441,11 +541,12 @@ pub(super) async fn load_published_quote_snapshot(
     Ok(snapshot)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sea_orm::{ConnectOptions, ConnectionTrait, Database, DbBackend, Statement, TransactionTrait};
+    use sea_orm::{
+        ConnectOptions, ConnectionTrait, Database, DbBackend, Statement, TransactionTrait,
+    };
 
     async fn quote_history_db() -> DatabaseConnection {
         let mut options = ConnectOptions::new(format!(
@@ -524,35 +625,66 @@ mod tests {
         let tenant = Uuid::new_v4();
         let user = Uuid::new_v4();
         let target = ForumContentTarget::topic(Uuid::new_v4());
-        let security = SecurityContext::from_permission_snapshot(
-            Some(user), &[Permission::FORUM_TOPICS_READ],
-        );
+        let security =
+            SecurityContext::from_permission_snapshot(Some(user), &[Permission::FORUM_TOPICS_READ]);
         for context_tenant in [Uuid::new_v4().to_string(), "invalid".to_string()] {
             let context = PortContext::new(
-                context_tenant, PortActor::user(user.to_string()), "en", "quote-tenant",
+                context_tenant,
+                PortActor::user(user.to_string()),
+                "en",
+                "quote-tenant",
             );
-            assert!(service.resolve_authenticated_owner_visible(
-                tenant, security.clone(), context.clone(), target, 1, "en",
-            ).await.unwrap().is_none());
-            assert!(service.resolve_authenticated_storefront_visible(
-                tenant, security.clone(), context, target, 1, "en",
-            ).await.unwrap().is_none());
+            assert!(
+                service
+                    .resolve_authenticated_owner_visible(
+                        tenant,
+                        security.clone(),
+                        context.clone(),
+                        target,
+                        1,
+                        "en",
+                    )
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            assert!(
+                service
+                    .resolve_authenticated_storefront_visible(
+                        tenant,
+                        security.clone(),
+                        context,
+                        target,
+                        1,
+                        "en",
+                    )
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
         }
     }
 
     struct QuoteAnonymousPolicy;
     #[async_trait::async_trait]
     impl rustok_api::StaticModuleSettingsReader for QuoteAnonymousPolicy {
-        async fn settings(&self, _: Uuid, _: &str)
-            -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, rustok_api::PortError>
+        async fn settings(
+            &self,
+            _: Uuid,
+            _: &str,
+        ) -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, rustok_api::PortError>
         {
             panic!("quote admission must not use a pretransaction policy snapshot");
         }
     }
     #[async_trait::async_trait]
     impl rustok_api::StaticModuleSettingsTransactionReader for QuoteAnonymousPolicy {
-        async fn settings_in_tx(&self, _: &DatabaseTransaction, _: Uuid, _: &str)
-            -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, rustok_api::PortError>
+        async fn settings_in_tx(
+            &self,
+            _: &DatabaseTransaction,
+            _: Uuid,
+            _: &str,
+        ) -> Result<Option<rustok_api::StaticModuleSettingsSnapshot>, rustok_api::PortError>
         {
             Ok(Some(rustok_api::StaticModuleSettingsSnapshot {
                 enabled: Some(true),
@@ -563,20 +695,31 @@ mod tests {
 
     #[tokio::test]
     async fn quote_anonymous_policy_denial_and_missing_transaction_reader_fail_closed() {
-        use rustok_api::{SharedStaticModuleSettingsReader, SharedStaticModuleSettingsTransactionReader};
+        use rustok_api::{
+            SharedStaticModuleSettingsReader, SharedStaticModuleSettingsTransactionReader,
+        };
         let db = Database::connect("sqlite::memory:").await.unwrap();
         let tenant = Uuid::new_v4();
         let target = ForumContentTarget::topic(Uuid::new_v4());
         for with_transaction_reader in [false, true] {
             let providers = ForumSettingsProviders::from_optional_readers(
-                Some(SharedStaticModuleSettingsReader(Arc::new(QuoteAnonymousPolicy))),
-                with_transaction_reader.then(|| SharedStaticModuleSettingsTransactionReader(Arc::new(QuoteAnonymousPolicy))),
+                Some(SharedStaticModuleSettingsReader(Arc::new(
+                    QuoteAnonymousPolicy,
+                ))),
+                with_transaction_reader.then(|| {
+                    SharedStaticModuleSettingsTransactionReader(Arc::new(QuoteAnonymousPolicy))
+                }),
             );
             let service = ForumQuoteContentReadService::new(db.clone(), None)
                 .with_settings_providers(providers);
             // No Forum tables: denial must occur before any target lookup.
-            assert!(service.resolve_public_storefront_visible(tenant, target, 1, "en", None)
-                .await.unwrap().is_none());
+            assert!(
+                service
+                    .resolve_public_storefront_visible(tenant, target, 1, "en", None)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
         }
     }
 
@@ -647,16 +790,21 @@ mod tests {
             "INSERT INTO forum_domain_events
              (sequence_no, event_id, tenant_id, aggregate_type, aggregate_id, event_type, payload)
              VALUES (100, ?, ?, 'topic', ?, 'forum.topic.updated', ?)",
-            [Uuid::new_v4().into(), tenant_id.into(), topic_id.into(),
-             serde_json::json!({"locale": "en", "change_scope": "translation",
-                 "capture_status": "open", "quote_content_snapshot": 1}).to_string().into()],
-        )).await.expect("capture journal fixture");
+            [
+                Uuid::new_v4().into(),
+                tenant_id.into(),
+                topic_id.into(),
+                serde_json::json!({"locale": "en", "change_scope": "translation",
+                 "capture_status": "open", "quote_content_snapshot": 1})
+                .to_string()
+                .into(),
+            ],
+        ))
+        .await
+        .expect("capture journal fixture");
 
-        let reference = ForumQuoteReference::new(
-            ForumContentTarget::topic(topic_id),
-            revision_id,
-        )
-        .expect("valid quote reference");
+        let reference = ForumQuoteReference::new(ForumContentTarget::topic(topic_id), revision_id)
+            .expect("valid quote reference");
         let txn = db.begin().await.expect("read transaction");
         let snapshot = load_published_quote_snapshot(&txn, tenant_id, &reference)
             .await
@@ -673,7 +821,9 @@ mod tests {
                 .is_err(),
             "a foreign tenant must not resolve the same revision ID"
         );
-        txn.rollback().await.expect("rollback foreign tenant transaction");
+        txn.rollback()
+            .await
+            .expect("rollback foreign tenant transaction");
 
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
@@ -691,15 +841,21 @@ mod tests {
                 .is_err(),
             "a status transition must follow the captured content event"
         );
-        txn.rollback().await.expect("rollback invalid evidence transaction");
+        txn.rollback()
+            .await
+            .expect("rollback invalid evidence transaction");
 
-        db.execute_unprepared("UPDATE forum_quote_content_publications SET evidence_event_sequence_no = 101")
-            .await.unwrap();
+        db.execute_unprepared(
+            "UPDATE forum_quote_content_publications SET evidence_event_sequence_no = 101",
+        )
+        .await
+        .unwrap();
         // Missing journal entry, wrong target, and wrong public status all fail closed.
         for event_target in [None, Some(Uuid::new_v4()), Some(topic_id)] {
             if let Some(event_target) = event_target {
                 db.execute_unprepared("DELETE FROM forum_domain_events WHERE sequence_no = 101")
-                    .await.unwrap();
+                    .await
+                    .unwrap();
                 db.execute_raw(Statement::from_sql_and_values(
                     DbBackend::Sqlite,
                     "INSERT INTO forum_domain_events
@@ -721,7 +877,13 @@ mod tests {
              WHERE sequence_no = 101",
         ).await.unwrap();
         let txn = db.begin().await.unwrap();
-        assert_eq!(load_published_quote_snapshot(&txn, tenant_id, &reference).await.unwrap().snapshot_id, snapshot_id);
+        assert_eq!(
+            load_published_quote_snapshot(&txn, tenant_id, &reference)
+                .await
+                .unwrap()
+                .snapshot_id,
+            snapshot_id
+        );
         txn.commit().await.unwrap();
         // The evidence at sequence 110 can admit only the latest body of
         // this locale at that point. Future edits and other locales are not
@@ -740,7 +902,10 @@ mod tests {
         ).await.unwrap();
         let txn = db.begin().await.unwrap();
         assert_eq!(
-            load_published_quote_snapshot(&txn, tenant_id, &reference).await.unwrap().snapshot_id,
+            load_published_quote_snapshot(&txn, tenant_id, &reference)
+                .await
+                .unwrap()
+                .snapshot_id,
             snapshot_id,
         );
         txn.commit().await.unwrap();
@@ -752,21 +917,27 @@ mod tests {
              FROM forum_quote_content_snapshots WHERE snapshot_id = 71;",
         ).await.unwrap();
         let txn = db.begin().await.unwrap();
-        assert!(matches!(
-            load_published_quote_snapshot(&txn, tenant_id, &reference).await,
-            Err(ForumError::QuoteTargetUnavailable)
-        ), "a later same-locale capture before approval invalidates the claimed evidence even with identical text");
+        assert!(
+            matches!(
+                load_published_quote_snapshot(&txn, tenant_id, &reference).await,
+                Err(ForumError::QuoteTargetUnavailable)
+            ),
+            "a later same-locale capture before approval invalidates the claimed evidence even with identical text"
+        );
         txn.rollback().await.unwrap();
         db.execute_unprepared("DELETE FROM forum_quote_content_snapshots WHERE snapshot_id = 74")
-            .await.unwrap();
+            .await
+            .unwrap();
 
         db.execute_unprepared(
             "UPDATE forum_domain_events SET payload = json_object('locale', 'ru', 'change_scope', 'translation',
              'capture_status', 'open', 'quote_content_snapshot', 1) WHERE sequence_no = 100",
         ).await.unwrap();
         let txn = db.begin().await.unwrap();
-        assert!(matches!(load_published_quote_snapshot(&txn, tenant_id, &reference).await,
-            Err(ForumError::QuoteTargetUnavailable)));
+        assert!(matches!(
+            load_published_quote_snapshot(&txn, tenant_id, &reference).await,
+            Err(ForumError::QuoteTargetUnavailable)
+        ));
         txn.rollback().await.unwrap();
     }
 }

@@ -120,7 +120,10 @@ async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
     let baseline = provider
         .read_changes(
             read_context(tenant_id, "commit-order-baseline"),
-            TranslationTargetChangesRequest { after: None, limit: 10 },
+            TranslationTargetChangesRequest {
+                after: None,
+                limit: 10,
+            },
         )
         .await?
         .next_cursor;
@@ -155,7 +158,10 @@ async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
     let first = provider
         .read_changes(
             read_context(tenant_id, "commit-order-first"),
-            TranslationTargetChangesRequest { after: baseline, limit: 10 },
+            TranslationTargetChangesRequest {
+                after: baseline,
+                limit: 10,
+            },
         )
         .await?;
     assert_eq!(first.changes.len(), 1);
@@ -165,7 +171,10 @@ async fn run_commit_order_contract(database: &TestDatabase) -> TestResult<()> {
     let second = provider
         .read_changes(
             read_context(tenant_id, "commit-order-second"),
-            TranslationTargetChangesRequest { after: first.next_cursor, limit: 10 },
+            TranslationTargetChangesRequest {
+                after: first.next_cursor,
+                limit: 10,
+            },
         )
         .await?;
     assert_eq!(second.changes.len(), 1);

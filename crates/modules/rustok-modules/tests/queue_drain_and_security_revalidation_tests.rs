@@ -286,15 +286,23 @@ async fn test_bounded_queue_drain_predecessor_incompatible() {
             .await
             .expect("read ordered deliveries");
         assert_eq!(rows.len(), 4);
-        for (row, expected) in rows.iter().zip([terminal_status, terminal_status, "pending", "running"]) {
+        for (row, expected) in
+            rows.iter()
+                .zip([terminal_status, terminal_status, "pending", "running"])
+        {
             assert_eq!(row.try_get::<String>("", "status").unwrap(), expected);
         }
         assert_eq!(
-            rows[3].try_get::<Option<String>>("", "claim_token").unwrap(),
+            rows[3]
+                .try_get::<Option<String>>("", "claim_token")
+                .unwrap(),
             Some(worker_token.to_string())
         );
         assert_eq!(
-            rows[3].try_get::<Option<String>>("", "claimed_by").unwrap().as_deref(),
+            rows[3]
+                .try_get::<Option<String>>("", "claimed_by")
+                .unwrap()
+                .as_deref(),
             Some("worker-1")
         );
     }

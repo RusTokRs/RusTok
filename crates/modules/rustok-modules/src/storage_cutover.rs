@@ -1,17 +1,25 @@
 //! Owner-only authority for the first, database-side CAS cutover boundary.
 //! Neither this state nor a zero outstanding count proves external quiescence.
-mod principal_registry;
-mod credential_issuance;
-mod credential_broker;
 mod aws_sts;
-pub use aws_sts::{AwsStsGenerationPlan, AwsStsCli, AwsStsBootstrapCredentials, AwsStsGenerationCredential};
-pub use credential_broker::{StorageCredentialProvider, StorageCredentialProviderError,
-    StorageCredentialDispatchRecord, StorageCredentialDispatchOutcome};
-pub use credential_issuance::{StorageCredentialIssuance, StorageCredentialIssuanceReceipt,
-    StorageCredentialSettlement, StorageCredentialSettlementReceipt, StorageCredentialIssuanceRecord};
-pub use principal_registry::{StoragePrincipalPurpose, StoragePrincipalRegistration,
-    StoragePrincipalRegistrationReceipt, StoragePrincipalRetirement, StoragePrincipalRetirementReceipt,
-    StoragePrincipalRecord};
+mod credential_broker;
+mod credential_issuance;
+mod principal_registry;
+pub use aws_sts::{
+    AwsStsBootstrapCredentials, AwsStsCli, AwsStsGenerationCredential, AwsStsGenerationPlan,
+};
+pub use credential_broker::{
+    StorageCredentialDispatchOutcome, StorageCredentialDispatchRecord, StorageCredentialProvider,
+    StorageCredentialProviderError,
+};
+pub use credential_issuance::{
+    StorageCredentialIssuance, StorageCredentialIssuanceReceipt, StorageCredentialIssuanceRecord,
+    StorageCredentialSettlement, StorageCredentialSettlementReceipt,
+};
+pub use principal_registry::{
+    StoragePrincipalPurpose, StoragePrincipalRecord, StoragePrincipalRegistration,
+    StoragePrincipalRegistrationReceipt, StoragePrincipalRetirement,
+    StoragePrincipalRetirementReceipt,
+};
 
 use chrono::{DateTime, Utc};
 use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement};
@@ -124,7 +132,9 @@ async fn ensure_complete_visibility(
                  AS incomplete",
         )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover visibility check returned no row"))?;
         if row.try_get::<bool>("", "incomplete").map_err(store_error)? {
-            return Err(store_error("CAS cutover requires complete platform visibility"));
+            return Err(store_error(
+                "CAS cutover requires complete platform visibility",
+            ));
         }
     }
     Ok(())
@@ -168,33 +178,52 @@ async fn read_status(
     let status = ArtifactStorageCutoverStatus {
         phase,
         revision: u64::try_from(revision).map_err(store_error)?,
-        drain_id: backend.optional_uuid_from_row(&row, "drain_id").map_err(store_error)?,
-        drain_started_at: backend.optional_datetime_from_row(&row, "drain_started_at").map_err(store_error)?,
-        database_drained_at: backend.optional_datetime_from_row(&row, "database_drained_at").map_err(store_error)?,
+        drain_id: backend
+            .optional_uuid_from_row(&row, "drain_id")
+            .map_err(store_error)?,
+        drain_started_at: backend
+            .optional_datetime_from_row(&row, "drain_started_at")
+            .map_err(store_error)?,
+        database_drained_at: backend
+            .optional_datetime_from_row(&row, "database_drained_at")
+            .map_err(store_error)?,
         publication_reservations: count("publication_reservations")?,
         deleting_gc_candidates: count("deleting_gc_candidates")?,
         active_node_claims: count("active_node_claims")?,
         unresolved_legacy_effects: count("unresolved_legacy_effects")?,
         registered_legacy_workers: count("registered_legacy_workers")?,
         unacknowledged_legacy_workers: count("unacknowledged_legacy_workers")?,
-        credential_fence_plan_id: backend.optional_uuid_from_row(&row, "credential_fence_plan_id").map_err(store_error)?,
-        credential_fence_attested: row.try_get("", "credential_fence_attested").map_err(store_error)?,
+        credential_fence_plan_id: backend
+            .optional_uuid_from_row(&row, "credential_fence_plan_id")
+            .map_err(store_error)?,
+        credential_fence_attested: row
+            .try_get("", "credential_fence_attested")
+            .map_err(store_error)?,
     };
-    let has_drain = status.drain_id.is_some_and(|id| !id.is_nil())
-        && status.drain_started_at.is_some();
+    let has_drain =
+        status.drain_id.is_some_and(|id| !id.is_nil()) && status.drain_started_at.is_some();
     let valid = match status.phase {
-        ArtifactStorageCutoverPhase::Legacy => status.drain_id.is_none()
-            && status.drain_started_at.is_none() && status.database_drained_at.is_none(),
+        ArtifactStorageCutoverPhase::Legacy => {
+            status.drain_id.is_none()
+                && status.drain_started_at.is_none()
+                && status.database_drained_at.is_none()
+        }
         ArtifactStorageCutoverPhase::Draining => has_drain && status.database_drained_at.is_none(),
-        ArtifactStorageCutoverPhase::DatabaseDrained => has_drain
-            && matches!((status.drain_started_at, status.database_drained_at),
+        ArtifactStorageCutoverPhase::DatabaseDrained => {
+            has_drain
+                && matches!((status.drain_started_at, status.database_drained_at),
                 (Some(start), Some(end)) if end >= start)
-            && !status.has_outstanding_admissions(),
+                && !status.has_outstanding_admissions()
+        }
     };
-    if !valid || (status.credential_fence_attested && status.credential_fence_plan_id.is_none())
-        || (status.phase == ArtifactStorageCutoverPhase::Legacy && status.credential_fence_plan_id.is_some())
+    if !valid
+        || (status.credential_fence_attested && status.credential_fence_plan_id.is_none())
+        || (status.phase == ArtifactStorageCutoverPhase::Legacy
+            && status.credential_fence_plan_id.is_some())
     {
-        return Err(store_error("CAS cutover state contradicts its durable evidence"));
+        return Err(store_error(
+            "CAS cutover state contradicts its durable evidence",
+        ));
     }
     Ok(status)
 }
@@ -205,13 +234,23 @@ impl ArtifactStorageCutoverService {
         infrastructure: ControlPlaneInfrastructure,
         worker: LegacyWorkerRegistration,
     ) -> Self {
-        Self { db, infrastructure, worker }
+        Self {
+            db,
+            infrastructure,
+            worker,
+        }
     }
 
-    async fn transaction(&self) -> Result<(DatabaseTransaction, SupportedBackend), ModuleInstallationError> {
+    async fn transaction(
+        &self,
+    ) -> Result<(DatabaseTransaction, SupportedBackend), ModuleInstallationError> {
         let backend = SupportedBackend::new(self.db.get_database_backend()).map_err(store_error)?;
-        let transaction = begin_fenced_transaction(&self.db).await.map_err(store_error)?;
-        set_platform_scope(&transaction).await.map_err(store_error)?;
+        let transaction = begin_fenced_transaction(&self.db)
+            .await
+            .map_err(store_error)?;
+        set_platform_scope(&transaction)
+            .await
+            .map_err(store_error)?;
         ensure_complete_visibility(&transaction, backend).await?;
         Ok((transaction, backend))
     }
@@ -234,22 +273,32 @@ impl ArtifactStorageCutoverService {
             return Err(conflict("CAS cutover requires a non-nil drain identity"));
         }
         let (transaction, backend) = self.transaction().await?;
-        let updated = transaction.execute_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "UPDATE module_artifact_storage_cutover
+        let updated = transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "UPDATE module_artifact_storage_cutover
                  SET phase='draining',revision=1,drain_id={},drain_started_at={}
                  WHERE state_id='current' AND phase='legacy' AND revision=0",
-                backend.placeholder(1), backend.placeholder(2),
-            ),
-            vec![backend.uuid_value(drain_id), backend.datetime_value(self.infrastructure.now())],
-        )).await.map_err(store_error)?;
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                ),
+                vec![
+                    backend.uuid_value(drain_id),
+                    backend.datetime_value(self.infrastructure.now()),
+                ],
+            ))
+            .await
+            .map_err(store_error)?;
         if updated.rows_affected() > 1 {
             return Err(store_error("CAS cutover has multiple authority rows"));
         }
         let status = read_status(&transaction, backend).await?;
-        if status.drain_id != Some(drain_id) || status.phase == ArtifactStorageCutoverPhase::Legacy {
-            return Err(conflict("CAS cutover drain identity conflicts with the permanent authority"));
+        if status.drain_id != Some(drain_id) || status.phase == ArtifactStorageCutoverPhase::Legacy
+        {
+            return Err(conflict(
+                "CAS cutover drain identity conflicts with the permanent authority",
+            ));
         }
         transaction.commit().await.map_err(store_error)?;
         Ok(status)
@@ -266,28 +315,39 @@ impl ArtifactStorageCutoverService {
             return Err(conflict("CAS cutover requires a non-nil drain identity"));
         }
         let (transaction, backend) = self.transaction().await?;
-        let updated = transaction.execute_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "UPDATE module_artifact_storage_cutover
+        let updated = transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "UPDATE module_artifact_storage_cutover
                  SET phase='database_drained',revision=2,database_drained_at={}
                  WHERE state_id='current' AND phase='draining' AND revision=1
                    AND drain_id={} AND {DRAINED_PREDICATE}",
-                backend.placeholder(1), backend.placeholder(2),
-            ),
-            vec![backend.datetime_value(self.infrastructure.now()), backend.uuid_value(drain_id)],
-        )).await.map_err(store_error)?;
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                ),
+                vec![
+                    backend.datetime_value(self.infrastructure.now()),
+                    backend.uuid_value(drain_id),
+                ],
+            ))
+            .await
+            .map_err(store_error)?;
         if updated.rows_affected() > 1 {
             return Err(store_error("CAS cutover has multiple authority rows"));
         }
         let status = read_status(&transaction, backend).await?;
         if status.drain_id != Some(drain_id) {
-            return Err(conflict("CAS cutover drain identity conflicts with the permanent authority"));
+            return Err(conflict(
+                "CAS cutover drain identity conflicts with the permanent authority",
+            ));
         }
         if status.phase != ArtifactStorageCutoverPhase::DatabaseDrained {
             return Err(conflict(format!(
                 "CAS database drain is not settled: {} publication reservations, {} deleting GC claims, {} active node claims, {} unresolved legacy effects",
-                status.publication_reservations, status.deleting_gc_candidates, status.active_node_claims,
+                status.publication_reservations,
+                status.deleting_gc_candidates,
+                status.active_node_claims,
                 status.unresolved_legacy_effects,
             )));
         }
@@ -304,7 +364,10 @@ pub enum LegacyCasEffectKind {
 
 impl LegacyCasEffectKind {
     fn as_str(self) -> &'static str {
-        match self { Self::Put => "put", Self::Delete => "delete" }
+        match self {
+            Self::Put => "put",
+            Self::Delete => "delete",
+        }
     }
 }
 
@@ -340,31 +403,51 @@ pub(crate) struct LegacyCasEffect {
 }
 
 impl ArtifactStorageCutoverService {
-    async fn legacy_worker_identity(&self) -> Result<LegacyWorkerIdentity, ModuleInstallationError> {
-        let identity = self.worker.identity.get_or_try_init(|| async {
-            // Keep the candidate UUID even after a failed or ambiguous commit.
-            // A duplicate registration is not permission to adopt that row.
-            let id = *self.worker.instance_id.get_or_init(|| self.infrastructure.new_id());
-            if id.is_nil() {
-                return Err(conflict("nil legacy CAS worker identity"));
-            }
-            let (transaction, backend) = self.transaction().await?;
-            let inserted = transaction.execute_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "INSERT INTO module_artifact_legacy_cas_workers
+    async fn legacy_worker_identity(
+        &self,
+    ) -> Result<LegacyWorkerIdentity, ModuleInstallationError> {
+        let identity = self
+            .worker
+            .identity
+            .get_or_try_init(|| async {
+                // Keep the candidate UUID even after a failed or ambiguous commit.
+                // A duplicate registration is not permission to adopt that row.
+                let id = *self
+                    .worker
+                    .instance_id
+                    .get_or_init(|| self.infrastructure.new_id());
+                if id.is_nil() {
+                    return Err(conflict("nil legacy CAS worker identity"));
+                }
+                let (transaction, backend) = self.transaction().await?;
+                let inserted = transaction
+                    .execute_raw(Statement::from_sql_and_values(
+                        backend.db_backend(),
+                        format!(
+                            "INSERT INTO module_artifact_legacy_cas_workers
                      (worker_instance_id,admission_revision,registered_at) VALUES ({},{},{})",
-                    backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
-                ),
-                vec![backend.uuid_value(id), LEGACY_WORKER_REVISION.into(),
-                     backend.datetime_value(self.infrastructure.now())],
-            )).await.map_err(store_error)?;
-            if inserted.rows_affected() != 1 {
-                return Err(store_error("legacy CAS worker was not registered"));
-            }
-            transaction.commit().await.map_err(store_error)?;
-            Ok(LegacyWorkerIdentity { id, admission_revision: LEGACY_WORKER_REVISION })
-        }).await?;
+                            backend.placeholder(1),
+                            backend.placeholder(2),
+                            backend.placeholder(3),
+                        ),
+                        vec![
+                            backend.uuid_value(id),
+                            LEGACY_WORKER_REVISION.into(),
+                            backend.datetime_value(self.infrastructure.now()),
+                        ],
+                    ))
+                    .await
+                    .map_err(store_error)?;
+                if inserted.rows_affected() != 1 {
+                    return Err(store_error("legacy CAS worker was not registered"));
+                }
+                transaction.commit().await.map_err(store_error)?;
+                Ok(LegacyWorkerIdentity {
+                    id,
+                    admission_revision: LEGACY_WORKER_REVISION,
+                })
+            })
+            .await?;
         Ok(*identity)
     }
 
@@ -377,19 +460,31 @@ impl ArtifactStorageCutoverService {
         if !crate::installation::valid_digest(digest) {
             return Err(conflict("invalid legacy CAS effect digest"));
         }
-        let expected = format!("module-artifact/objects/platform/sha256/{}/{}/{}",
-            &digest[7..9], &digest[9..11], &digest[7..]);
+        let expected = format!(
+            "module-artifact/objects/platform/sha256/{}/{}/{}",
+            &digest[7..9],
+            &digest[9..11],
+            &digest[7..]
+        );
         if key != expected {
             return Err(conflict("invalid legacy CAS effect physical key"));
         }
-        let in_flight = self.worker.admission.clone().try_read_owned()
+        let in_flight = self
+            .worker
+            .admission
+            .clone()
+            .try_read_owned()
             .map_err(|_| conflict("legacy CAS worker shutdown is in progress"))?;
         if *in_flight {
-            return Err(conflict("legacy CAS worker admission is permanently closed"));
+            return Err(conflict(
+                "legacy CAS worker admission is permanently closed",
+            ));
         }
         let worker = self.legacy_worker_identity().await?;
         let id = self.infrastructure.new_id();
-        if id.is_nil() { return Err(conflict("nil legacy CAS effect identity")); }
+        if id.is_nil() {
+            return Err(conflict("nil legacy CAS effect identity"));
+        }
         let started_at = self.infrastructure.now();
         let (transaction, backend) = self.transaction().await?;
         let inserted = transaction.execute_raw(Statement::from_sql_and_values(
@@ -406,11 +501,19 @@ impl ArtifactStorageCutoverService {
                  key.into(), worker.admission_revision.into(), backend.datetime_value(started_at),
                  backend.uuid_value(worker.id)],
         )).await.map_err(store_error)?;
-        if inserted.rows_affected()!=1 {
+        if inserted.rows_affected() != 1 {
             return Err(store_error("legacy CAS effect was not admitted"));
         }
         transaction.commit().await.map_err(store_error)?;
-        Ok(LegacyCasEffect { id, kind, digest: digest.to_owned(), key: key.to_owned(), started_at, worker, _in_flight: in_flight })
+        Ok(LegacyCasEffect {
+            id,
+            kind,
+            digest: digest.to_owned(),
+            key: key.to_owned(),
+            started_at,
+            worker,
+            _in_flight: in_flight,
+        })
     }
 
     /// The caller observed a terminal provider response. This is not a
@@ -421,7 +524,9 @@ impl ArtifactStorageCutoverService {
         outcome: LegacyCasEffectOutcome,
     ) -> Result<(), ModuleInstallationError> {
         if self.worker.identity.get() != Some(&effect.worker) {
-            return Err(conflict("legacy CAS effect belongs to a different worker instance"));
+            return Err(conflict(
+                "legacy CAS effect belongs to a different worker instance",
+            ));
         }
         let (transaction, backend) = self.transaction().await?;
         let updated = transaction.execute_raw(Statement::from_sql_and_values(
@@ -439,13 +544,12 @@ impl ArtifactStorageCutoverService {
                  effect.key.into(), effect.worker.admission_revision.into(),
                  backend.datetime_value(effect.started_at), backend.uuid_value(effect.worker.id)],
         )).await.map_err(store_error)?;
-        if updated.rows_affected()!=1 {
+        if updated.rows_affected() != 1 {
             return Err(store_error("legacy CAS effect settlement identity changed"));
         }
         transaction.commit().await.map_err(store_error)
     }
 }
-
 
 /// Immutable identity of a registered published-key attempt. Historical
 /// attempts have no worker UUID; absence is evidence, not a wildcard.
@@ -504,7 +608,11 @@ async fn load_effect_identity(
     effect_id: Uuid,
     lock: bool,
 ) -> Result<Option<(LegacyCasEffectIdentity, bool)>, ModuleInstallationError> {
-    let suffix = if lock && backend == SupportedBackend::Postgres { " FOR UPDATE NOWAIT" } else { "" };
+    let suffix = if lock && backend == SupportedBackend::Postgres {
+        " FOR UPDATE NOWAIT"
+    } else {
+        ""
+    };
     let row = db.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!("SELECT effect_id,kind,digest,storage_key,worker_instance_id,admission_revision,started_at,
@@ -515,7 +623,8 @@ async fn load_effect_identity(
     row.map(|row| {
         let returned = row.try_get("", "returned").map_err(store_error)?;
         Ok((decode_effect_identity(backend, &row)?, returned))
-    }).transpose()
+    })
+    .transpose()
 }
 
 fn decode_effect_identity(
@@ -530,21 +639,32 @@ fn decode_effect_identity(
     };
     let revision: i64 = row.try_get("", "admission_revision").map_err(store_error)?;
     Ok(LegacyCasEffectIdentity {
-        effect_id: backend.uuid_from_row(row, "effect_id").map_err(store_error)?,
+        effect_id: backend
+            .uuid_from_row(row, "effect_id")
+            .map_err(store_error)?,
         kind,
         digest: row.try_get("", "digest").map_err(store_error)?,
         storage_key: row.try_get("", "storage_key").map_err(store_error)?,
-        worker_instance_id: backend.optional_uuid_from_row(row, "worker_instance_id").map_err(store_error)?,
+        worker_instance_id: backend
+            .optional_uuid_from_row(row, "worker_instance_id")
+            .map_err(store_error)?,
         admission_revision: u64::try_from(revision).map_err(store_error)?,
-        started_at: backend.datetime_from_row(row, "started_at").map_err(store_error)?,
+        started_at: backend
+            .datetime_from_row(row, "started_at")
+            .map_err(store_error)?,
     })
 }
 
 impl ArtifactStorageCutoverService {
     /// Trusted maintenance lookup; no tenant or browser transport.
-    pub async fn legacy_effect_identity(&self, effect_id: Uuid) -> Result<Option<LegacyCasEffectIdentity>, ModuleInstallationError> {
+    pub async fn legacy_effect_identity(
+        &self,
+        effect_id: Uuid,
+    ) -> Result<Option<LegacyCasEffectIdentity>, ModuleInstallationError> {
         let (transaction, backend) = self.transaction().await?;
-        let identity = load_effect_identity(&transaction, backend, effect_id, false).await?.map(|(identity, _)| identity);
+        let identity = load_effect_identity(&transaction, backend, effect_id, false)
+            .await?
+            .map(|(identity, _)| identity);
         transaction.commit().await.map_err(store_error)?;
         Ok(identity)
     }
@@ -557,7 +677,9 @@ impl ArtifactStorageCutoverService {
         limit: u32,
     ) -> Result<Vec<LegacyCasEffectIdentity>, ModuleInstallationError> {
         if limit == 0 || limit > 1000 {
-            return Err(conflict("legacy CAS reconciliation page limit must be 1..=1000"));
+            return Err(conflict(
+                "legacy CAS reconciliation page limit must be 1..=1000",
+            ));
         }
         let (transaction, backend) = self.transaction().await?;
         let rows = transaction.query_all_raw(Statement::from_sql_and_values(
@@ -571,7 +693,9 @@ impl ArtifactStorageCutoverService {
                      backend.placeholder(1), backend.placeholder(2)),
             vec![backend.uuid_value(after.unwrap_or_else(Uuid::nil)), i64::from(limit).into()],
         )).await.map_err(store_error)?;
-        let identities = rows.iter().map(|row| decode_effect_identity(backend, row))
+        let identities = rows
+            .iter()
+            .map(|row| decode_effect_identity(backend, row))
             .collect::<Result<Vec<_>, _>>()?;
         transaction.commit().await.map_err(store_error)?;
         Ok(identities)
@@ -586,24 +710,36 @@ impl ArtifactStorageCutoverService {
         &self,
         attestation: LegacyCasReconciliation,
     ) -> Result<LegacyCasReconciliationReceipt, ModuleInstallationError> {
-        if attestation.effect.effect_id.is_nil() || attestation.drain_id.is_nil()
-            || attestation.evidence_id.is_nil() || attestation.attestor_id.is_nil()
+        if attestation.effect.effect_id.is_nil()
+            || attestation.drain_id.is_nil()
+            || attestation.evidence_id.is_nil()
+            || attestation.attestor_id.is_nil()
             || !crate::installation::valid_digest(&attestation.evidence_digest)
         {
-            return Err(conflict("invalid legacy CAS reconciliation evidence identity"));
+            return Err(conflict(
+                "invalid legacy CAS reconciliation evidence identity",
+            ));
         }
         let (transaction, backend) = self.transaction().await?;
         // Canonical lock order: cutover row, then the original effect row.
         // On SQLite a stale snapshot cannot upgrade to a successful write.
-        let suffix = if backend == SupportedBackend::Postgres { " FOR SHARE NOWAIT" } else { "" };
+        let suffix = if backend == SupportedBackend::Postgres {
+            " FOR SHARE NOWAIT"
+        } else {
+            ""
+        };
         let authority = transaction.query_one_raw(Statement::from_string(
             backend.db_backend(),
             format!("SELECT phase,revision,drain_id FROM module_artifact_storage_cutover WHERE state_id='current'{suffix}"),
         )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover authority is missing"))?;
-        let (identity, returned) = load_effect_identity(&transaction, backend, attestation.effect.effect_id, true)
-            .await?.ok_or_else(|| conflict("legacy CAS effect does not exist"))?;
+        let (identity, returned) =
+            load_effect_identity(&transaction, backend, attestation.effect.effect_id, true)
+                .await?
+                .ok_or_else(|| conflict("legacy CAS effect does not exist"))?;
         if identity != attestation.effect || returned {
-            return Err(conflict("legacy CAS reconciliation requires the exact unreturned effect"));
+            return Err(conflict(
+                "legacy CAS reconciliation requires the exact unreturned effect",
+            ));
         }
         let existing = transaction.query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
@@ -612,21 +748,51 @@ impl ArtifactStorageCutoverService {
             vec![backend.uuid_value(identity.effect_id)],
         )).await.map_err(store_error)?;
         let recorded_at = if let Some(row) = existing {
-            if backend.uuid_from_row(&row, "drain_id").map_err(store_error)? != attestation.drain_id
-                || backend.uuid_from_row(&row, "evidence_id").map_err(store_error)? != attestation.evidence_id
-                || row.try_get::<String>("", "evidence_digest").map_err(store_error)? != attestation.evidence_digest
-                || backend.uuid_from_row(&row, "attestor_id").map_err(store_error)? != attestation.attestor_id
-                || row.try_get::<String>("", "disposition").map_err(store_error)? != attestation.disposition.as_str()
+            if backend
+                .uuid_from_row(&row, "drain_id")
+                .map_err(store_error)?
+                != attestation.drain_id
+                || backend
+                    .uuid_from_row(&row, "evidence_id")
+                    .map_err(store_error)?
+                    != attestation.evidence_id
+                || row
+                    .try_get::<String>("", "evidence_digest")
+                    .map_err(store_error)?
+                    != attestation.evidence_digest
+                || backend
+                    .uuid_from_row(&row, "attestor_id")
+                    .map_err(store_error)?
+                    != attestation.attestor_id
+                || row
+                    .try_get::<String>("", "disposition")
+                    .map_err(store_error)?
+                    != attestation.disposition.as_str()
             {
-                return Err(conflict("legacy CAS reconciliation evidence conflicts with permanent receipt"));
+                return Err(conflict(
+                    "legacy CAS reconciliation evidence conflicts with permanent receipt",
+                ));
             }
-            backend.datetime_from_row(&row, "recorded_at").map_err(store_error)?
+            backend
+                .datetime_from_row(&row, "recorded_at")
+                .map_err(store_error)?
         } else {
-            if authority.try_get::<String>("", "phase").map_err(store_error)? != "draining"
-                || authority.try_get::<i64>("", "revision").map_err(store_error)? != 1
-                || backend.optional_uuid_from_row(&authority, "drain_id").map_err(store_error)? != Some(attestation.drain_id)
+            if authority
+                .try_get::<String>("", "phase")
+                .map_err(store_error)?
+                != "draining"
+                || authority
+                    .try_get::<i64>("", "revision")
+                    .map_err(store_error)?
+                    != 1
+                || backend
+                    .optional_uuid_from_row(&authority, "drain_id")
+                    .map_err(store_error)?
+                    != Some(attestation.drain_id)
             {
-                return Err(conflict("legacy CAS reconciliation requires the current drain"));
+                return Err(conflict(
+                    "legacy CAS reconciliation requires the current drain",
+                ));
             }
             let recorded_at = self.infrastructure.now();
             let revision = i64::try_from(identity.admission_revision).map_err(store_error)?;
@@ -649,10 +815,12 @@ impl ArtifactStorageCutoverService {
             recorded_at
         };
         transaction.commit().await.map_err(store_error)?;
-        Ok(LegacyCasReconciliationReceipt { attestation, recorded_at })
+        Ok(LegacyCasReconciliationReceipt {
+            attestation,
+            recorded_at,
+        })
     }
 }
-
 
 /// Durable acknowledgement of one owner-composition's local CAS shutdown.
 /// This is not a process-exit, credential-revocation or provider certificate.
@@ -709,18 +877,40 @@ async fn persist_worker_shutdown(
 ) -> Result<LegacyWorkerShutdownReceipt, ModuleInstallationError> {
     let (source_name, evidence_id, evidence_digest, attestor_id) = match &source {
         LegacyWorkerShutdownSource::LocalComposition => ("local_composition", None, None, None),
-        LegacyWorkerShutdownSource::ExternalAttestation { evidence_id, evidence_digest, attestor_id } =>
-            ("external_attestation", Some(*evidence_id), Some(evidence_digest.clone()), Some(*attestor_id)),
+        LegacyWorkerShutdownSource::ExternalAttestation {
+            evidence_id,
+            evidence_digest,
+            attestor_id,
+        } => (
+            "external_attestation",
+            Some(*evidence_id),
+            Some(evidence_digest.clone()),
+            Some(*attestor_id),
+        ),
     };
     // Both acknowledgement sources serialize on the same permanent worker row.
-    let suffix = if backend == SupportedBackend::Postgres { " FOR UPDATE NOWAIT" } else { "" };
-    transaction.query_one_raw(Statement::from_sql_and_values(
-        backend.db_backend(),
-        format!("SELECT worker_instance_id FROM module_artifact_legacy_cas_workers
+    let suffix = if backend == SupportedBackend::Postgres {
+        " FOR UPDATE NOWAIT"
+    } else {
+        ""
+    };
+    transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT worker_instance_id FROM module_artifact_legacy_cas_workers
                  WHERE worker_instance_id={} AND admission_revision={}{suffix}",
-                 backend.placeholder(1), backend.placeholder(2)),
-        vec![backend.uuid_value(worker_instance_id), admission_revision.into()],
-    )).await.map_err(store_error)?.ok_or_else(|| conflict("legacy worker registration is missing"))?;
+                backend.placeholder(1),
+                backend.placeholder(2)
+            ),
+            vec![
+                backend.uuid_value(worker_instance_id),
+                admission_revision.into(),
+            ],
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or_else(|| conflict("legacy worker registration is missing"))?;
     let existing = transaction.query_one_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!("SELECT admission_revision,drain_id,acknowledged_at,source,evidence_id,evidence_digest,attestor_id
@@ -728,16 +918,35 @@ async fn persist_worker_shutdown(
         vec![backend.uuid_value(worker_instance_id)],
     )).await.map_err(store_error)?;
     let acknowledged_at = if let Some(row) = existing {
-        if row.try_get::<i64>("", "admission_revision").map_err(store_error)? != admission_revision
-            || backend.uuid_from_row(&row, "drain_id").map_err(store_error)? != drain_id
+        if row
+            .try_get::<i64>("", "admission_revision")
+            .map_err(store_error)?
+            != admission_revision
+            || backend
+                .uuid_from_row(&row, "drain_id")
+                .map_err(store_error)?
+                != drain_id
             || row.try_get::<String>("", "source").map_err(store_error)? != source_name
-            || backend.optional_uuid_from_row(&row, "evidence_id").map_err(store_error)? != evidence_id
-            || row.try_get::<Option<String>>("", "evidence_digest").map_err(store_error)? != evidence_digest
-            || backend.optional_uuid_from_row(&row, "attestor_id").map_err(store_error)? != attestor_id
+            || backend
+                .optional_uuid_from_row(&row, "evidence_id")
+                .map_err(store_error)?
+                != evidence_id
+            || row
+                .try_get::<Option<String>>("", "evidence_digest")
+                .map_err(store_error)?
+                != evidence_digest
+            || backend
+                .optional_uuid_from_row(&row, "attestor_id")
+                .map_err(store_error)?
+                != attestor_id
         {
-            return Err(conflict("legacy worker shutdown conflicts with permanent acknowledgement"));
+            return Err(conflict(
+                "legacy worker shutdown conflicts with permanent acknowledgement",
+            ));
         }
-        backend.datetime_from_row(&row, "acknowledged_at").map_err(store_error)?
+        backend
+            .datetime_from_row(&row, "acknowledged_at")
+            .map_err(store_error)?
     } else {
         let inserted = transaction.execute_raw(Statement::from_sql_and_values(
             backend.db_backend(),
@@ -750,7 +959,7 @@ async fn persist_worker_shutdown(
                  backend.datetime_value(now), source_name.into(), backend.optional_uuid_value(evidence_id),
                  evidence_digest.into(), backend.optional_uuid_value(attestor_id)],
         )).await.map_err(store_error)?;
-        if inserted.rows_affected()!=1 {
+        if inserted.rows_affected() != 1 {
             return Err(store_error("legacy worker shutdown was not acknowledged"));
         }
         now
@@ -758,7 +967,9 @@ async fn persist_worker_shutdown(
     Ok(LegacyWorkerShutdownReceipt {
         worker_instance_id,
         admission_revision: u64::try_from(admission_revision).map_err(store_error)?,
-        drain_id, acknowledged_at, source,
+        drain_id,
+        acknowledged_at,
+        source,
     })
 }
 
@@ -771,27 +982,46 @@ impl ArtifactStorageCutoverService {
         limit: u32,
     ) -> Result<Vec<UnacknowledgedLegacyWorker>, ModuleInstallationError> {
         if limit == 0 || limit > 1000 {
-            return Err(conflict("legacy worker shutdown page limit must be 1..=1000"));
+            return Err(conflict(
+                "legacy worker shutdown page limit must be 1..=1000",
+            ));
         }
         let (transaction, backend) = self.transaction().await?;
-        let rows = transaction.query_all_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!("SELECT w.worker_instance_id,w.admission_revision,w.registered_at
+        let rows = transaction
+            .query_all_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT w.worker_instance_id,w.admission_revision,w.registered_at
                      FROM module_artifact_legacy_cas_workers w
                      WHERE w.worker_instance_id>{}
                      AND NOT EXISTS (SELECT 1 FROM module_artifact_legacy_cas_worker_shutdowns s
                          WHERE s.worker_instance_id=w.worker_instance_id)
-                     ORDER BY w.worker_instance_id LIMIT {}", backend.placeholder(1), backend.placeholder(2)),
-            vec![backend.uuid_value(after.unwrap_or_else(Uuid::nil)), i64::from(limit).into()],
-        )).await.map_err(store_error)?;
-        let workers = rows.iter().map(|row| {
-            let revision: i64 = row.try_get("", "admission_revision").map_err(store_error)?;
-            Ok(UnacknowledgedLegacyWorker {
-                worker_instance_id: backend.uuid_from_row(row, "worker_instance_id").map_err(store_error)?,
-                admission_revision: u64::try_from(revision).map_err(store_error)?,
-                registered_at: backend.datetime_from_row(row, "registered_at").map_err(store_error)?,
+                     ORDER BY w.worker_instance_id LIMIT {}",
+                    backend.placeholder(1),
+                    backend.placeholder(2)
+                ),
+                vec![
+                    backend.uuid_value(after.unwrap_or_else(Uuid::nil)),
+                    i64::from(limit).into(),
+                ],
+            ))
+            .await
+            .map_err(store_error)?;
+        let workers = rows
+            .iter()
+            .map(|row| {
+                let revision: i64 = row.try_get("", "admission_revision").map_err(store_error)?;
+                Ok(UnacknowledgedLegacyWorker {
+                    worker_instance_id: backend
+                        .uuid_from_row(row, "worker_instance_id")
+                        .map_err(store_error)?,
+                    admission_revision: u64::try_from(revision).map_err(store_error)?,
+                    registered_at: backend
+                        .datetime_from_row(row, "registered_at")
+                        .map_err(store_error)?,
+                })
             })
-        }).collect::<Result<Vec<_>, ModuleInstallationError>>()?;
+            .collect::<Result<Vec<_>, ModuleInstallationError>>()?;
         transaction.commit().await.map_err(store_error)?;
         Ok(workers)
     }
@@ -815,7 +1045,9 @@ impl ArtifactStorageCutoverService {
         drain_id: Uuid,
     ) -> Result<Option<LegacyWorkerShutdownReceipt>, ModuleInstallationError> {
         if drain_id.is_nil() {
-            return Err(conflict("legacy worker shutdown requires a non-nil drain identity"));
+            return Err(conflict(
+                "legacy worker shutdown requires a non-nil drain identity",
+            ));
         }
         self.close_legacy_worker(Some(drain_id)).await
     }
@@ -824,7 +1056,10 @@ impl ArtifactStorageCutoverService {
         &self,
         expected_drain_id: Option<Uuid>,
     ) -> Result<Option<LegacyWorkerShutdownReceipt>, ModuleInstallationError> {
-        let mut closed = self.worker.admission.try_write()
+        let mut closed = self
+            .worker
+            .admission
+            .try_write()
             .map_err(|_| conflict("legacy worker still holds an in-flight dispatch permit"))?;
         // A host shutdown closes the adapter even outside cutover or when
         // the database is unavailable. It never creates speculative evidence.
@@ -835,36 +1070,61 @@ impl ArtifactStorageCutoverService {
             }
         }
         let (transaction, backend) = self.transaction().await?;
-        let suffix = if backend == SupportedBackend::Postgres { " FOR SHARE NOWAIT" } else { "" };
+        let suffix = if backend == SupportedBackend::Postgres {
+            " FOR SHARE NOWAIT"
+        } else {
+            ""
+        };
         let authority = transaction.query_one_raw(Statement::from_string(
             backend.db_backend(),
             format!("SELECT phase,revision,drain_id FROM module_artifact_storage_cutover WHERE state_id='current'{suffix}"),
         )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover authority is missing"))?;
         let phase: String = authority.try_get("", "phase").map_err(store_error)?;
         let revision: i64 = authority.try_get("", "revision").map_err(store_error)?;
-        let actual_drain_id = backend.optional_uuid_from_row(&authority, "drain_id").map_err(store_error)?;
-        if expected_drain_id.is_none() && phase == "legacy" && revision == 0 && actual_drain_id.is_none() {
+        let actual_drain_id = backend
+            .optional_uuid_from_row(&authority, "drain_id")
+            .map_err(store_error)?;
+        if expected_drain_id.is_none()
+            && phase == "legacy"
+            && revision == 0
+            && actual_drain_id.is_none()
+        {
             transaction.commit().await.map_err(store_error)?;
             return Ok(None);
         }
-        let drain_id = actual_drain_id.filter(|id| !id.is_nil())
+        let drain_id = actual_drain_id
+            .filter(|id| !id.is_nil())
             .ok_or_else(|| conflict("legacy worker shutdown requires a current drain identity"))?;
-        if !matches!((phase.as_str(), revision), ("draining", 1) | ("database_drained", 2))
-            || expected_drain_id.is_some_and(|expected| expected != drain_id)
+        if !matches!(
+            (phase.as_str(), revision),
+            ("draining", 1) | ("database_drained", 2)
+        ) || expected_drain_id.is_some_and(|expected| expected != drain_id)
         {
-            return Err(conflict("legacy worker shutdown requires the current drain"));
+            return Err(conflict(
+                "legacy worker shutdown requires the current drain",
+            ));
         }
         // Never reopen, including after a failed or ambiguous acknowledgement.
         *closed = true;
         let Some(worker) = self.worker.identity.get().copied() else {
             if self.worker.instance_id.get().is_some() {
-                return Err(conflict("legacy worker registration is unconfirmed; external shutdown evidence is required"));
+                return Err(conflict(
+                    "legacy worker registration is unconfirmed; external shutdown evidence is required",
+                ));
             }
             transaction.commit().await.map_err(store_error)?;
             return Ok(None);
         };
-        let receipt = persist_worker_shutdown(&transaction, backend, worker.id, worker.admission_revision,
-            drain_id, LegacyWorkerShutdownSource::LocalComposition, self.infrastructure.now()).await?;
+        let receipt = persist_worker_shutdown(
+            &transaction,
+            backend,
+            worker.id,
+            worker.admission_revision,
+            drain_id,
+            LegacyWorkerShutdownSource::LocalComposition,
+            self.infrastructure.now(),
+        )
+        .await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(Some(receipt))
     }
@@ -878,24 +1138,37 @@ impl ArtifactStorageCutoverService {
         &self,
         attestation: LegacyWorkerShutdownAttestation,
     ) -> Result<LegacyWorkerShutdownReceipt, ModuleInstallationError> {
-        if attestation.worker.worker_instance_id.is_nil() || attestation.drain_id.is_nil()
-            || attestation.evidence_id.is_nil() || attestation.attestor_id.is_nil()
+        if attestation.worker.worker_instance_id.is_nil()
+            || attestation.drain_id.is_nil()
+            || attestation.evidence_id.is_nil()
+            || attestation.attestor_id.is_nil()
             || !crate::installation::valid_digest(&attestation.evidence_digest)
         {
             return Err(conflict("invalid external legacy worker shutdown evidence"));
         }
         let (transaction, backend) = self.transaction().await?;
-        let suffix = if backend == SupportedBackend::Postgres { " FOR SHARE NOWAIT" } else { "" };
+        let suffix = if backend == SupportedBackend::Postgres {
+            " FOR SHARE NOWAIT"
+        } else {
+            ""
+        };
         let authority = transaction.query_one_raw(Statement::from_string(
             backend.db_backend(),
             format!("SELECT phase,revision,drain_id FROM module_artifact_storage_cutover WHERE state_id='current'{suffix}"),
         )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover authority is missing"))?;
         let phase: String = authority.try_get("", "phase").map_err(store_error)?;
         let revision: i64 = authority.try_get("", "revision").map_err(store_error)?;
-        if !matches!((phase.as_str(), revision), ("draining", 1) | ("database_drained", 2))
-            || backend.optional_uuid_from_row(&authority, "drain_id").map_err(store_error)? != Some(attestation.drain_id)
+        if !matches!(
+            (phase.as_str(), revision),
+            ("draining", 1) | ("database_drained", 2)
+        ) || backend
+            .optional_uuid_from_row(&authority, "drain_id")
+            .map_err(store_error)?
+            != Some(attestation.drain_id)
         {
-            return Err(conflict("legacy worker shutdown requires the current drain"));
+            return Err(conflict(
+                "legacy worker shutdown requires the current drain",
+            ));
         }
         let worker = transaction.query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
@@ -903,23 +1176,38 @@ impl ArtifactStorageCutoverService {
                      WHERE worker_instance_id={}", backend.placeholder(1)),
             vec![backend.uuid_value(attestation.worker.worker_instance_id)],
         )).await.map_err(store_error)?.ok_or_else(|| conflict("legacy worker registration is missing"))?;
-        let admission_revision: i64 = worker.try_get("", "admission_revision").map_err(store_error)?;
-        if u64::try_from(admission_revision).map_err(store_error)? != attestation.worker.admission_revision
-            || backend.datetime_from_row(&worker, "registered_at").map_err(store_error)? != attestation.worker.registered_at
+        let admission_revision: i64 = worker
+            .try_get("", "admission_revision")
+            .map_err(store_error)?;
+        if u64::try_from(admission_revision).map_err(store_error)?
+            != attestation.worker.admission_revision
+            || backend
+                .datetime_from_row(&worker, "registered_at")
+                .map_err(store_error)?
+                != attestation.worker.registered_at
         {
-            return Err(conflict("external shutdown evidence does not match worker registration"));
+            return Err(conflict(
+                "external shutdown evidence does not match worker registration",
+            ));
         }
-        let receipt = persist_worker_shutdown(&transaction, backend, attestation.worker.worker_instance_id,
-            admission_revision, attestation.drain_id, LegacyWorkerShutdownSource::ExternalAttestation {
+        let receipt = persist_worker_shutdown(
+            &transaction,
+            backend,
+            attestation.worker.worker_instance_id,
+            admission_revision,
+            attestation.drain_id,
+            LegacyWorkerShutdownSource::ExternalAttestation {
                 evidence_id: attestation.evidence_id,
                 evidence_digest: attestation.evidence_digest,
                 attestor_id: attestation.attestor_id,
-            }, self.infrastructure.now()).await?;
+            },
+            self.infrastructure.now(),
+        )
+        .await?;
         transaction.commit().await.map_err(store_error)?;
         Ok(receipt)
     }
 }
-
 
 /// The immutable manifest covers every physical target and every principal,
 /// credential issuance path, signed URL and filesystem access path capable of
@@ -966,18 +1254,35 @@ async fn lock_credential_fence_drain(
 ) -> Result<(), ModuleInstallationError> {
     // All credential fence commands serialize on the permanent authority
     // row. No storage I/O or credential administration runs in this txn.
-    let suffix = if backend == SupportedBackend::Postgres { " FOR UPDATE NOWAIT" } else { "" };
-    let row = transaction.query_one_raw(Statement::from_string(
-        backend.db_backend(),
-        format!("SELECT phase,revision,drain_id FROM module_artifact_storage_cutover
-                 WHERE state_id='current'{suffix}"),
-    )).await.map_err(store_error)?.ok_or_else(|| store_error("CAS cutover authority is missing"))?;
+    let suffix = if backend == SupportedBackend::Postgres {
+        " FOR UPDATE NOWAIT"
+    } else {
+        ""
+    };
+    let row = transaction
+        .query_one_raw(Statement::from_string(
+            backend.db_backend(),
+            format!(
+                "SELECT phase,revision,drain_id FROM module_artifact_storage_cutover
+                 WHERE state_id='current'{suffix}"
+            ),
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or_else(|| store_error("CAS cutover authority is missing"))?;
     let phase: String = row.try_get("", "phase").map_err(store_error)?;
     let revision: i64 = row.try_get("", "revision").map_err(store_error)?;
-    if !matches!((phase.as_str(), revision), ("draining", 1) | ("database_drained", 2))
-        || backend.optional_uuid_from_row(&row, "drain_id").map_err(store_error)? != Some(drain_id)
+    if !matches!(
+        (phase.as_str(), revision),
+        ("draining", 1) | ("database_drained", 2)
+    ) || backend
+        .optional_uuid_from_row(&row, "drain_id")
+        .map_err(store_error)?
+        != Some(drain_id)
     {
-        return Err(conflict("legacy credential fencing requires the current drain"));
+        return Err(conflict(
+            "legacy credential fencing requires the current drain",
+        ));
     }
     Ok(())
 }
@@ -987,21 +1292,36 @@ async fn load_credential_fence_plan(
     backend: SupportedBackend,
     drain_id: Uuid,
 ) -> Result<Option<LegacyCredentialFencePlanReceipt>, ModuleInstallationError> {
-    let row = transaction.query_one_raw(Statement::from_sql_and_values(
-        backend.db_backend(),
-        format!("SELECT plan_id,manifest_digest,planner_id,recorded_at
-                 FROM module_artifact_legacy_cas_credential_fence_plans WHERE drain_id={}", backend.placeholder(1)),
-        vec![backend.uuid_value(drain_id)],
-    )).await.map_err(store_error)?;
-    row.map(|row| Ok(LegacyCredentialFencePlanReceipt {
-        plan: LegacyCredentialFencePlan {
-            plan_id: backend.uuid_from_row(&row, "plan_id").map_err(store_error)?,
-            drain_id,
-            manifest_digest: row.try_get("", "manifest_digest").map_err(store_error)?,
-            planner_id: backend.uuid_from_row(&row, "planner_id").map_err(store_error)?,
-        },
-        recorded_at: backend.datetime_from_row(&row, "recorded_at").map_err(store_error)?,
-    })).transpose()
+    let row = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT plan_id,manifest_digest,planner_id,recorded_at
+                 FROM module_artifact_legacy_cas_credential_fence_plans WHERE drain_id={}",
+                backend.placeholder(1)
+            ),
+            vec![backend.uuid_value(drain_id)],
+        ))
+        .await
+        .map_err(store_error)?;
+    row.map(|row| {
+        Ok(LegacyCredentialFencePlanReceipt {
+            plan: LegacyCredentialFencePlan {
+                plan_id: backend
+                    .uuid_from_row(&row, "plan_id")
+                    .map_err(store_error)?,
+                drain_id,
+                manifest_digest: row.try_get("", "manifest_digest").map_err(store_error)?,
+                planner_id: backend
+                    .uuid_from_row(&row, "planner_id")
+                    .map_err(store_error)?,
+            },
+            recorded_at: backend
+                .datetime_from_row(&row, "recorded_at")
+                .map_err(store_error)?,
+        })
+    })
+    .transpose()
 }
 
 async fn load_credential_fence_receipt(
@@ -1009,26 +1329,45 @@ async fn load_credential_fence_receipt(
     backend: SupportedBackend,
     plan: LegacyCredentialFencePlan,
 ) -> Result<Option<LegacyCredentialFenceReceipt>, ModuleInstallationError> {
-    let row = transaction.query_one_raw(Statement::from_sql_and_values(
-        backend.db_backend(),
-        format!("SELECT plan_id,evidence_id,evidence_digest,attestor_id,recorded_at
-                 FROM module_artifact_legacy_cas_credential_fence_receipts WHERE drain_id={}", backend.placeholder(1)),
-        vec![backend.uuid_value(plan.drain_id)],
-    )).await.map_err(store_error)?;
+    let row = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT plan_id,evidence_id,evidence_digest,attestor_id,recorded_at
+                 FROM module_artifact_legacy_cas_credential_fence_receipts WHERE drain_id={}",
+                backend.placeholder(1)
+            ),
+            vec![backend.uuid_value(plan.drain_id)],
+        ))
+        .await
+        .map_err(store_error)?;
     row.map(|row| {
-        if backend.uuid_from_row(&row, "plan_id").map_err(store_error)? != plan.plan_id {
-            return Err(store_error("legacy credential fence receipt contradicts permanent plan"));
+        if backend
+            .uuid_from_row(&row, "plan_id")
+            .map_err(store_error)?
+            != plan.plan_id
+        {
+            return Err(store_error(
+                "legacy credential fence receipt contradicts permanent plan",
+            ));
         }
         Ok(LegacyCredentialFenceReceipt {
             attestation: LegacyCredentialFenceAttestation {
                 plan,
-                evidence_id: backend.uuid_from_row(&row, "evidence_id").map_err(store_error)?,
+                evidence_id: backend
+                    .uuid_from_row(&row, "evidence_id")
+                    .map_err(store_error)?,
                 evidence_digest: row.try_get("", "evidence_digest").map_err(store_error)?,
-                attestor_id: backend.uuid_from_row(&row, "attestor_id").map_err(store_error)?,
+                attestor_id: backend
+                    .uuid_from_row(&row, "attestor_id")
+                    .map_err(store_error)?,
             },
-            recorded_at: backend.datetime_from_row(&row, "recorded_at").map_err(store_error)?,
+            recorded_at: backend
+                .datetime_from_row(&row, "recorded_at")
+                .map_err(store_error)?,
         })
-    }).transpose()
+    })
+    .transpose()
 }
 
 impl ArtifactStorageCutoverService {
@@ -1039,35 +1378,54 @@ impl ArtifactStorageCutoverService {
         &self,
         plan: LegacyCredentialFencePlan,
     ) -> Result<LegacyCredentialFencePlanReceipt, ModuleInstallationError> {
-        if plan.plan_id.is_nil() || plan.drain_id.is_nil() || plan.planner_id.is_nil()
+        if plan.plan_id.is_nil()
+            || plan.drain_id.is_nil()
+            || plan.planner_id.is_nil()
             || !crate::installation::valid_digest(&plan.manifest_digest)
         {
             return Err(conflict("invalid legacy credential fence plan identity"));
         }
         let (transaction, backend) = self.transaction().await?;
         lock_credential_fence_drain(&transaction, backend, plan.drain_id).await?;
-        let receipt = if let Some(existing) = load_credential_fence_plan(&transaction, backend, plan.drain_id).await? {
+        let receipt = if let Some(existing) =
+            load_credential_fence_plan(&transaction, backend, plan.drain_id).await?
+        {
             if existing.plan != plan {
-                return Err(conflict("legacy credential fence plan conflicts with permanent manifest"));
+                return Err(conflict(
+                    "legacy credential fence plan conflicts with permanent manifest",
+                ));
             }
             existing
         } else {
             let recorded_at = self.infrastructure.now();
-            let inserted = transaction.execute_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!("INSERT INTO module_artifact_legacy_cas_credential_fence_plans
+            let inserted = transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "INSERT INTO module_artifact_legacy_cas_credential_fence_plans
                          (drain_id,plan_id,manifest_digest,planner_id,recorded_at)
                          VALUES ({},{},{},{},{})",
-                         backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
-                         backend.placeholder(4), backend.placeholder(5)),
-                vec![backend.uuid_value(plan.drain_id), backend.uuid_value(plan.plan_id),
-                     plan.manifest_digest.clone().into(), backend.uuid_value(plan.planner_id),
-                     backend.datetime_value(recorded_at)],
-            )).await.map_err(store_error)?;
-            if inserted.rows_affected()!=1 {
+                        backend.placeholder(1),
+                        backend.placeholder(2),
+                        backend.placeholder(3),
+                        backend.placeholder(4),
+                        backend.placeholder(5)
+                    ),
+                    vec![
+                        backend.uuid_value(plan.drain_id),
+                        backend.uuid_value(plan.plan_id),
+                        plan.manifest_digest.clone().into(),
+                        backend.uuid_value(plan.planner_id),
+                        backend.datetime_value(recorded_at),
+                    ],
+                ))
+                .await
+                .map_err(store_error)?;
+            if inserted.rows_affected() != 1 {
                 return Err(store_error("legacy credential fence plan was not recorded"));
             }
-            load_credential_fence_plan(&transaction, backend, plan.drain_id).await?
+            load_credential_fence_plan(&transaction, backend, plan.drain_id)
+                .await?
                 .ok_or_else(|| store_error("legacy credential fence plan disappeared"))?
         };
         transaction.commit().await.map_err(store_error)?;
@@ -1094,7 +1452,8 @@ impl ArtifactStorageCutoverService {
         &self,
         attestation: LegacyCredentialFenceAttestation,
     ) -> Result<LegacyCredentialFenceReceipt, ModuleInstallationError> {
-        if attestation.evidence_id.is_nil() || attestation.attestor_id.is_nil()
+        if attestation.evidence_id.is_nil()
+            || attestation.attestor_id.is_nil()
             || !crate::installation::valid_digest(&attestation.evidence_digest)
             || attestation.evidence_digest == attestation.plan.manifest_digest
         {
@@ -1102,33 +1461,57 @@ impl ArtifactStorageCutoverService {
         }
         let (transaction, backend) = self.transaction().await?;
         lock_credential_fence_drain(&transaction, backend, attestation.plan.drain_id).await?;
-        let plan = load_credential_fence_plan(&transaction, backend, attestation.plan.drain_id).await?
+        let plan = load_credential_fence_plan(&transaction, backend, attestation.plan.drain_id)
+            .await?
             .ok_or_else(|| conflict("legacy credential fence manifest is missing"))?;
         if plan.plan != attestation.plan {
-            return Err(conflict("legacy credential fence evidence does not match manifest"));
+            return Err(conflict(
+                "legacy credential fence evidence does not match manifest",
+            ));
         }
-        let receipt = if let Some(existing) = load_credential_fence_receipt(&transaction, backend, plan.plan).await? {
+        let receipt = if let Some(existing) =
+            load_credential_fence_receipt(&transaction, backend, plan.plan).await?
+        {
             if existing.attestation != attestation {
-                return Err(conflict("legacy credential fence evidence conflicts with permanent receipt"));
+                return Err(conflict(
+                    "legacy credential fence evidence conflicts with permanent receipt",
+                ));
             }
             existing
         } else {
             let recorded_at = self.infrastructure.now();
-            let inserted = transaction.execute_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!("INSERT INTO module_artifact_legacy_cas_credential_fence_receipts
+            let inserted = transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "INSERT INTO module_artifact_legacy_cas_credential_fence_receipts
                          (drain_id,plan_id,evidence_id,evidence_digest,attestor_id,recorded_at)
                          VALUES ({},{},{},{},{},{})",
-                         backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
-                         backend.placeholder(4), backend.placeholder(5), backend.placeholder(6)),
-                vec![backend.uuid_value(attestation.plan.drain_id), backend.uuid_value(attestation.plan.plan_id),
-                     backend.uuid_value(attestation.evidence_id), attestation.evidence_digest.clone().into(),
-                     backend.uuid_value(attestation.attestor_id), backend.datetime_value(recorded_at)],
-            )).await.map_err(store_error)?;
-            if inserted.rows_affected()!=1 {
-                return Err(store_error("legacy credential fence evidence was not recorded"));
+                        backend.placeholder(1),
+                        backend.placeholder(2),
+                        backend.placeholder(3),
+                        backend.placeholder(4),
+                        backend.placeholder(5),
+                        backend.placeholder(6)
+                    ),
+                    vec![
+                        backend.uuid_value(attestation.plan.drain_id),
+                        backend.uuid_value(attestation.plan.plan_id),
+                        backend.uuid_value(attestation.evidence_id),
+                        attestation.evidence_digest.clone().into(),
+                        backend.uuid_value(attestation.attestor_id),
+                        backend.datetime_value(recorded_at),
+                    ],
+                ))
+                .await
+                .map_err(store_error)?;
+            if inserted.rows_affected() != 1 {
+                return Err(store_error(
+                    "legacy credential fence evidence was not recorded",
+                ));
             }
-            load_credential_fence_receipt(&transaction, backend, attestation.plan).await?
+            load_credential_fence_receipt(&transaction, backend, attestation.plan)
+                .await?
                 .ok_or_else(|| store_error("legacy credential fence receipt disappeared"))?
         };
         transaction.commit().await.map_err(store_error)?;
@@ -1142,7 +1525,9 @@ impl ArtifactStorageCutoverService {
         drain_id: Uuid,
     ) -> Result<Option<LegacyCredentialFenceReceipt>, ModuleInstallationError> {
         let (transaction, backend) = self.transaction().await?;
-        let receipt = if let Some(plan) = load_credential_fence_plan(&transaction, backend, drain_id).await? {
+        let receipt = if let Some(plan) =
+            load_credential_fence_plan(&transaction, backend, drain_id).await?
+        {
             load_credential_fence_receipt(&transaction, backend, plan.plan).await?
         } else {
             None

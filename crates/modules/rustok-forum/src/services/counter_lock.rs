@@ -19,15 +19,21 @@ pub(super) async fn lock_counter_scopes_in_tx(
             let mut topics = topic_ids.to_vec();
             topics.sort_unstable();
             topics.dedup();
-            let scopes = categories.into_iter()
+            let scopes = categories
+                .into_iter()
                 .map(|id| format!("forum:category:{tenant_id}:{id}"))
-                .chain(topics.into_iter().map(|id| format!("forum:topic:{tenant_id}:{id}")));
+                .chain(
+                    topics
+                        .into_iter()
+                        .map(|id| format!("forum:topic:{tenant_id}:{id}")),
+                );
             for scope in scopes {
                 txn.execute_raw(Statement::from_sql_and_values(
                     DatabaseBackend::Postgres,
                     "SELECT forum_counter_lock($1)",
                     vec![scope.into()],
-                )).await?;
+                ))
+                .await?;
             }
             Ok(())
         }

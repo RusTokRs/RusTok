@@ -219,7 +219,10 @@ mod tests {
         req.channel_slug = None;
         req.tenant_id = Uuid::new_v4();
         assert!(validate_quote_read_context(tenant, None, Some(&req)).is_err());
-        let nil_auth = AuthContext { user_id: Uuid::nil(), ..auth.clone() };
+        let nil_auth = AuthContext {
+            user_id: Uuid::nil(),
+            ..auth.clone()
+        };
         assert!(validate_quote_read_context(tenant, Some(&nil_auth), None).is_err());
     }
 

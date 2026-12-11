@@ -416,7 +416,11 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         .value = "é".repeat(256);
     let too_long = provider
         .validate_patch(
-            apply_context(tenant_id, "long-option-check", "attribute-long-option-check"),
+            apply_context(
+                tenant_id,
+                "long-option-check",
+                "attribute-long-option-check",
+            ),
             long_label_patch,
         )
         .await?;

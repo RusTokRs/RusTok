@@ -108,7 +108,10 @@ impl TenantGenerationDeliveryGate {
 #[async_trait]
 impl EventTransport for TenantGenerationDeliveryGate {
     async fn publish(&self, envelope: EventEnvelope) -> Result<()> {
-        let ctx = self.runtime.resolve().map_err(|error| Error::External(error.to_string()))?;
+        let ctx = self
+            .runtime
+            .resolve()
+            .map_err(|error| Error::External(error.to_string()))?;
         {
             let _event_guard = self
                 .policy_cache_invalidations
@@ -148,7 +151,10 @@ impl EventTransport for TenantGenerationDeliveryGate {
         // This wrapper's root-specific work does not reinterpret bounded-family facts.
         // Retain the same owner generation for the admitted delivery, without
         // requiring the root-specific listener gate for this contract family.
-        let _ctx = self.runtime.resolve().map_err(|error| Error::External(error.to_string()))?;
+        let _ctx = self
+            .runtime
+            .resolve()
+            .map_err(|error| Error::External(error.to_string()))?;
         self.inner.publish_contract(envelope).await
     }
 
@@ -402,10 +408,20 @@ mod tests {
         );
         ctx.shared_insert(gate.clone());
         drop(ctx);
-        assert!(weak.upgrade().is_none(), "delivery gate must not own its host");
+        assert!(
+            weak.upgrade().is_none(),
+            "delivery gate must not own its host"
+        );
         let error = gate.publish(tenant_event(5)).await.unwrap_err();
-        assert!(error.to_string().contains("Owning server runtime is unavailable"));
-        assert!(receiver.try_recv().is_err(), "expired runtime must not deliver");
+        assert!(
+            error
+                .to_string()
+                .contains("Owning server runtime is unavailable")
+        );
+        assert!(
+            receiver.try_recv().is_err(),
+            "expired runtime must not deliver"
+        );
     }
 
     #[tokio::test]

@@ -83,7 +83,9 @@ impl AccountingDocument {
             return Err(invalid("too many locales for this accounting document"));
         }
         save_values(tx, self, actor, &values).await?;
-        values.localized.retain(|stored_locale, _| stored_locale == &locale);
+        values
+            .localized
+            .retain(|stored_locale, _| stored_locale == &locale);
         resolve(&schema, values, &locale, &locale)
     }
 

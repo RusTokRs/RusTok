@@ -80,7 +80,9 @@ impl ForumQuoteCommandMutation {
             tenant_id,
             auth,
             request,
-            request.map(|r| r.locale.as_str()).filter(|l| !l.trim().is_empty())
+            request
+                .map(|r| r.locale.as_str())
+                .filter(|l| !l.trim().is_empty())
                 .unwrap_or(tenant.default_locale.as_str()),
         )?;
         let response = super::forum_graphql_runtime(ctx)
@@ -122,7 +124,9 @@ impl ForumQuoteCommandMutation {
             tenant_id,
             auth,
             request,
-            request.map(|r| r.locale.as_str()).filter(|l| !l.trim().is_empty())
+            request
+                .map(|r| r.locale.as_str())
+                .filter(|l| !l.trim().is_empty())
                 .unwrap_or(tenant.default_locale.as_str()),
         )?;
         let response = super::forum_graphql_runtime(ctx)

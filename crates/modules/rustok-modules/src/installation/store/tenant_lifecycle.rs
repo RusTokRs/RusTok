@@ -293,7 +293,10 @@ async fn load_tenant_artifact_slug(
                  WHERE installation.installation_id = {} AND ({tenant_scope})",
                 backend.placeholder(1),
             ),
-            vec![backend.uuid_value(installation_id), backend.uuid_value(tenant_id)],
+            vec![
+                backend.uuid_value(installation_id),
+                backend.uuid_value(tenant_id),
+            ],
         ))
         .await
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?

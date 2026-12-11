@@ -1,18 +1,16 @@
 use std::sync::Arc;
 
 use crate::NotificationSourceEventRef;
+use chrono::{DateTime, FixedOffset, Utc};
 use rustok_core::events::{MAX_SQL_EVENT_INTAKE_BATCH_SIZE, SqlEventIntakeSource};
 pub use rustok_core::events::{
     SqlEventIntakeCursor as NotificationOutboxIntakeCursor,
     SqlEventIntakePage as NotificationOutboxIntakePage,
 };
-use chrono::{DateTime, FixedOffset, Utc};
 use sea_orm::{
-    ActiveValue::Set,
-    ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
+    ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseConnection,
     DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, QueryTrait, Statement,
-    TransactionTrait,
-    sea_query::OnConflict,
+    TransactionTrait, sea_query::OnConflict,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;

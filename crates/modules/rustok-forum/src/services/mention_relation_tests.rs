@@ -183,9 +183,12 @@ async fn setup_db() -> DatabaseConnection {
     let schema = sea_orm::Schema::new(sea_orm::DbBackend::Sqlite);
     macro_rules! audience_table {
         ($module:ident) => {
-            db.execute_raw(sea_orm::DbBackend::Sqlite.build(
-                &schema.create_table_from_entity(crate::entities::$module::Entity),
-            )).await.expect("audience fixture table");
+            db.execute_raw(
+                sea_orm::DbBackend::Sqlite
+                    .build(&schema.create_table_from_entity(crate::entities::$module::Entity)),
+            )
+            .await
+            .expect("audience fixture table");
         };
     }
     audience_table!(forum_category);
@@ -242,7 +245,10 @@ async fn insert_topic_source(db: &DatabaseConnection, tenant_id: Uuid, topic_id:
         reply_count: Set(0),
         created_at: Set(now),
         updated_at: Set(now),
-    }.insert(db).await.expect("category fixture");
+    }
+    .insert(db)
+    .await
+    .expect("category fixture");
     forum_topic::ActiveModel {
         id: Set(topic_id),
         tenant_id: Set(tenant_id),
@@ -536,20 +542,24 @@ async fn new_quote_requires_target_read_but_existing_reference_can_be_preserved(
         .await
         .unwrap()
         .unwrap();
-    let quote = ForumQuoteReference::new(ForumContentTarget::topic(topic), revision.revision_id)
-        .unwrap();
+    let quote =
+        ForumQuoteReference::new(ForumContentTarget::topic(topic), revision.revision_id).unwrap();
     let actor = Uuid::new_v4();
-    let writer = SecurityContext::from_permission_snapshot(
-        Some(actor),
-        &[Permission::FORUM_REPLIES_UPDATE],
-    );
+    let writer =
+        SecurityContext::from_permission_snapshot(Some(actor), &[Permission::FORUM_REPLIES_UPDATE]);
     let reader = SecurityContext::from_permission_snapshot(
         Some(actor),
-        &[Permission::FORUM_REPLIES_UPDATE, Permission::FORUM_TOPICS_READ],
+        &[
+            Permission::FORUM_REPLIES_UPDATE,
+            Permission::FORUM_TOPICS_READ,
+        ],
     );
-    let service = MentionRelationService::with_profiles(db.clone(), Arc::new(FakeProfilesReader {
-        records: HashMap::new(),
-    }));
+    let service = MentionRelationService::with_profiles(
+        db.clone(),
+        Arc::new(FakeProfilesReader {
+            records: HashMap::new(),
+        }),
+    );
     let before = relation_revision_count(&db, tenant).await;
     for (security, allowed) in [(&writer, false), (&reader, true), (&writer, true)] {
         let prepared = service
@@ -595,7 +605,11 @@ async fn new_quote_requires_target_read_but_existing_reference_can_be_preserved(
         .unwrap();
     let txn = db.begin().await.unwrap();
     assert_eq!(
-        service.persist_in_tx(&txn, prepared).await.unwrap_err().stable_code(),
+        service
+            .persist_in_tx(&txn, prepared)
+            .await
+            .unwrap_err()
+            .stable_code(),
         "FORUM_QUOTE_TARGET_UNAVAILABLE"
     );
     txn.commit().await.unwrap();
@@ -625,9 +639,11 @@ async fn reply_quote_requires_both_reply_and_parent_topic_read() {
         .await
         .unwrap()
         .unwrap();
-    let quote =
-        ForumQuoteReference::new(ForumContentTarget::reply(quoted_reply), revision.revision_id)
-            .unwrap();
+    let quote = ForumQuoteReference::new(
+        ForumContentTarget::reply(quoted_reply),
+        revision.revision_id,
+    )
+    .unwrap();
     let actor = Uuid::new_v4();
     let service = MentionRelationService::with_profiles(
         db.clone(),
@@ -638,11 +654,17 @@ async fn reply_quote_requires_both_reply_and_parent_topic_read() {
     let before = relation_revision_count(&db, tenant).await;
     let reply_only = SecurityContext::from_permission_snapshot(
         Some(actor),
-        &[Permission::FORUM_REPLIES_READ, Permission::FORUM_REPLIES_UPDATE],
+        &[
+            Permission::FORUM_REPLIES_READ,
+            Permission::FORUM_REPLIES_UPDATE,
+        ],
     );
     let topic_only = SecurityContext::from_permission_snapshot(
         Some(actor),
-        &[Permission::FORUM_TOPICS_READ, Permission::FORUM_REPLIES_UPDATE],
+        &[
+            Permission::FORUM_TOPICS_READ,
+            Permission::FORUM_REPLIES_UPDATE,
+        ],
     );
     let both = SecurityContext::from_permission_snapshot(
         Some(actor),
@@ -702,7 +724,11 @@ impl crate::ForumAudienceFactsPort for QuoteTrustFacts {
         Ok(crate::ForumAudienceFacts {
             tenant_id: request.tenant_id,
             user_id: request.user_id,
-            trust_level: Some(if request.user_id == self.allowed { 8 } else { 1 }),
+            trust_level: Some(if request.user_id == self.allowed {
+                8
+            } else {
+                1
+            }),
             channel_memberships: vec![],
             group_memberships: vec![],
         })
@@ -711,11 +737,13 @@ impl crate::ForumAudienceFactsPort for QuoteTrustFacts {
 
 #[tokio::test]
 async fn new_quotes_enforce_inherited_and_topic_audience_inside_owner_transaction() {
-    use crate::entities::{forum_category, forum_category_audience_policy,
-        forum_topic_audience_policy, forum_topic_audience_user,
-        forum_category_audience_user::ForumCategoryAudienceUserEffect};
-    use rustok_api::{Permission, PortActor, PortContext};
+    use crate::entities::{
+        forum_category, forum_category_audience_policy,
+        forum_category_audience_user::ForumCategoryAudienceUserEffect, forum_topic_audience_policy,
+        forum_topic_audience_user,
+    };
     use crate::services::test_taxonomy_reads::TestTaxonomy;
+    use rustok_api::{Permission, PortActor, PortContext};
 
     let db = setup_db().await;
     let tenant = Uuid::new_v4();
@@ -730,7 +758,12 @@ async fn new_quotes_enforce_inherited_and_topic_audience_inside_owner_transactio
 
     let mut taxonomy = TestTaxonomy::new();
     taxonomy.tenant = tenant;
-    taxonomy.category = forum_topic::Entity::find_by_id(topic).one(&db).await.unwrap().unwrap().category_id;
+    taxonomy.category = forum_topic::Entity::find_by_id(topic)
+        .one(&db)
+        .await
+        .unwrap()
+        .unwrap()
+        .category_id;
     taxonomy.require_transaction = true;
     forum_category::ActiveModel {
         id: Set(taxonomy.parent),
@@ -740,7 +773,10 @@ async fn new_quotes_enforce_inherited_and_topic_audience_inside_owner_transactio
         reply_count: Set(0),
         created_at: Set(Utc::now().into()),
         updated_at: Set(Utc::now().into()),
-    }.insert(&db).await.unwrap();
+    }
+    .insert(&db)
+    .await
+    .unwrap();
     let allowed = Uuid::new_v4();
     let denied = Uuid::new_v4();
     let low_trust = Uuid::new_v4();
@@ -749,36 +785,55 @@ async fn new_quotes_enforce_inherited_and_topic_audience_inside_owner_transactio
         category_id: Set(taxonomy.parent),
         minimum_trust_level: Set(Some(5)),
         updated_at: Set(Utc::now().into()),
-    }.insert(&db).await.unwrap();
+    }
+    .insert(&db)
+    .await
+    .unwrap();
     forum_topic_audience_policy::ActiveModel {
         tenant_id: Set(tenant),
         topic_id: Set(topic),
         minimum_trust_level: Set(None),
         updated_at: Set(Utc::now().into()),
-    }.insert(&db).await.unwrap();
+    }
+    .insert(&db)
+    .await
+    .unwrap();
     // A topic-local explicit deny must still win after an inherited trust grant.
     forum_topic_audience_user::ActiveModel {
         tenant_id: Set(tenant),
         topic_id: Set(topic),
         user_id: Set(denied),
         effect: Set(ForumCategoryAudienceUserEffect::Deny),
-    }.insert(&db).await.unwrap();
+    }
+    .insert(&db)
+    .await
+    .unwrap();
 
     let mut quotes = Vec::new();
     for (kind, target, target_id) in [
         ("topic", ForumContentTarget::topic(topic), topic),
-        ("reply", ForumContentTarget::reply(quoted_reply), quoted_reply),
+        (
+            "reply",
+            ForumContentTarget::reply(quoted_reply),
+            quoted_reply,
+        ),
     ] {
         let revision = forum_relation_revision::Entity::find()
             .filter(forum_relation_revision::Column::TenantId.eq(tenant))
             .filter(forum_relation_revision::Column::TargetKind.eq(kind))
             .filter(forum_relation_revision::Column::TargetId.eq(target_id))
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         quotes.push(ForumQuoteReference::new(target, revision.revision_id).unwrap());
     }
-    let service = MentionRelationService::with_profiles(db.clone(), Arc::new(FakeProfilesReader {
-        records: HashMap::new(),
-    }));
+    let service = MentionRelationService::with_profiles(
+        db.clone(),
+        Arc::new(FakeProfilesReader {
+            records: HashMap::new(),
+        }),
+    );
     let before = relation_revision_count(&db, tenant).await;
     for (actor, context_actor, fact_actor, admit) in [
         (low_trust, Some(low_trust), allowed, false),
@@ -789,64 +844,139 @@ async fn new_quotes_enforce_inherited_and_topic_audience_inside_owner_transactio
     ] {
         let security = SecurityContext::from_permission_snapshot(
             Some(actor),
-            &[Permission::FORUM_TOPICS_READ, Permission::FORUM_REPLIES_READ,
-              Permission::FORUM_REPLIES_UPDATE],
+            &[
+                Permission::FORUM_TOPICS_READ,
+                Permission::FORUM_REPLIES_READ,
+                Permission::FORUM_REPLIES_UPDATE,
+            ],
         );
-        let context = context_actor.map(|id| PortContext::new(
-            tenant.to_string(), PortActor::user(id.to_string()), "en", "quote-audience-regression",
-        ).with_deadline(std::time::Duration::from_secs(5)));
-        let prepared = service.prepare(
-            tenant, ForumContentTarget::reply(consumer), "en", &document("Consumer"),
-            &security, quotes.clone(),
-        ).await.unwrap().with_quote_audience(
-            Arc::new(taxonomy.clone()), Some(Arc::new(QuoteTrustFacts { allowed: fact_actor })), context,
-        );
+        let context = context_actor.map(|id| {
+            PortContext::new(
+                tenant.to_string(),
+                PortActor::user(id.to_string()),
+                "en",
+                "quote-audience-regression",
+            )
+            .with_deadline(std::time::Duration::from_secs(5))
+        });
+        let prepared = service
+            .prepare(
+                tenant,
+                ForumContentTarget::reply(consumer),
+                "en",
+                &document("Consumer"),
+                &security,
+                quotes.clone(),
+            )
+            .await
+            .unwrap()
+            .with_quote_audience(
+                Arc::new(taxonomy.clone()),
+                Some(Arc::new(QuoteTrustFacts {
+                    allowed: fact_actor,
+                })),
+                context,
+            );
         let txn = db.begin().await.unwrap();
         let result = service.persist_in_tx(&txn, prepared).await;
         if admit {
             assert_eq!(result.unwrap().quote_count(), 2);
         } else {
-            assert_eq!(result.unwrap_err().stable_code(), "FORUM_QUOTE_TARGET_UNAVAILABLE");
+            assert_eq!(
+                result.unwrap_err().stable_code(),
+                "FORUM_QUOTE_TARGET_UNAVAILABLE"
+            );
         }
         txn.commit().await.unwrap();
-        assert_eq!(relation_revision_count(&db, tenant).await, before + if admit { 1 } else { 0 });
+        assert_eq!(
+            relation_revision_count(&db, tenant).await,
+            before + if admit { 1 } else { 0 }
+        );
     }
     // The historical resolver must enforce the same inherited and topic
     // policy for both target kinds, not only the quote-link command.
     let reader = super::quote_content_read::ForumQuoteContentReadService::new(
-        db.clone(), Some(Arc::new(QuoteTrustFacts { allowed })),
-    ).with_taxonomy_port(Arc::new(taxonomy.clone()));
-    let context = |actor: Uuid| PortContext::new(
-        tenant.to_string(), PortActor::user(actor.to_string()), "en", "quote-read-audience",
-    ).with_deadline(std::time::Duration::from_secs(5));
-    let security = |actor: Uuid| SecurityContext::from_permission_snapshot(
-        Some(actor), &[Permission::FORUM_TOPICS_READ, Permission::FORUM_REPLIES_READ],
-    );
+        db.clone(),
+        Some(Arc::new(QuoteTrustFacts { allowed })),
+    )
+    .with_taxonomy_port(Arc::new(taxonomy.clone()));
+    let context = |actor: Uuid| {
+        PortContext::new(
+            tenant.to_string(),
+            PortActor::user(actor.to_string()),
+            "en",
+            "quote-read-audience",
+        )
+        .with_deadline(std::time::Duration::from_secs(5))
+    };
+    let security = |actor: Uuid| {
+        SecurityContext::from_permission_snapshot(
+            Some(actor),
+            &[
+                Permission::FORUM_TOPICS_READ,
+                Permission::FORUM_REPLIES_READ,
+            ],
+        )
+    };
     for quote in &quotes {
         for (actor, admit) in [(allowed, true), (denied, false), (low_trust, false)] {
-            let result = reader.resolve_authenticated_owner_visible(
-                tenant, security(actor), context(actor), quote.target(), quote.revision_id(), "en",
-            ).await.unwrap();
+            let result = reader
+                .resolve_authenticated_owner_visible(
+                    tenant,
+                    security(actor),
+                    context(actor),
+                    quote.target(),
+                    quote.revision_id(),
+                    "en",
+                )
+                .await
+                .unwrap();
             assert_eq!(result.is_some(), admit);
         }
-        assert!(reader.resolve_authenticated_owner_visible(
-            tenant, security(allowed), context(allowed), quote.target(), quote.revision_id(), "ru",
-        ).await.unwrap().is_none());
+        assert!(
+            reader
+                .resolve_authenticated_owner_visible(
+                    tenant,
+                    security(allowed),
+                    context(allowed),
+                    quote.target(),
+                    quote.revision_id(),
+                    "ru",
+                )
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
     crate::entities::forum_topic_channel_access::ActiveModel {
         tenant_id: Set(tenant),
         topic_id: Set(topic),
         channel_slug: Set("members".to_string()),
-    }.insert(&db).await.unwrap();
+    }
+    .insert(&db)
+    .await
+    .unwrap();
     for quote in &quotes {
-        for (channel, admit) in [(None, false), (Some("other"), false), (Some("members"), true)] {
+        for (channel, admit) in [
+            (None, false),
+            (Some("other"), false),
+            (Some("members"), true),
+        ] {
             let mut ctx = context(allowed);
             if let Some(channel) = channel {
                 ctx = ctx.with_channel(channel.to_string());
             }
-            let result = reader.resolve_authenticated_storefront_visible(
-                tenant, security(allowed), ctx, quote.target(), quote.revision_id(), "en",
-            ).await.unwrap();
+            let result = reader
+                .resolve_authenticated_storefront_visible(
+                    tenant,
+                    security(allowed),
+                    ctx,
+                    quote.target(),
+                    quote.revision_id(),
+                    "en",
+                )
+                .await
+                .unwrap();
             assert_eq!(result.is_some(), admit);
         }
     }
@@ -950,9 +1080,12 @@ async fn quote_owner_replace_replay_clear_and_cross_tenant_rejection_are_atomic(
     insert_reply_source(&db, tenant_id, topic_id, reply_id, "Quote consumer").await;
     insert_topic_source(&db, other_tenant_id, other_topic_id, "Foreign source").await;
 
-    let relation_service = MentionRelationService::with_profiles(db.clone(), Arc::new(FakeProfilesReader {
-        records: HashMap::new(),
-    }));
+    let relation_service = MentionRelationService::with_profiles(
+        db.clone(),
+        Arc::new(FakeProfilesReader {
+            records: HashMap::new(),
+        }),
+    );
     let security = SecurityContext::system();
     let prepared = relation_service
         .prepare(
@@ -1314,9 +1447,12 @@ async fn inline_quote_preserve_detects_concurrent_relation_replacement() {
     insert_reply_source(&db, tenant_id, topic_id, reply_id, "Reply body").await;
 
     let security = SecurityContext::system();
-    let relation_service = MentionRelationService::with_profiles(db.clone(), Arc::new(FakeProfilesReader {
-        records: HashMap::new(),
-    }));
+    let relation_service = MentionRelationService::with_profiles(
+        db.clone(),
+        Arc::new(FakeProfilesReader {
+            records: HashMap::new(),
+        }),
+    );
     let prepared = relation_service
         .prepare(
             tenant_id,
@@ -1484,16 +1620,32 @@ async fn removed_pending_locale_cannot_be_admitted_by_later_publication() {
     insert_reply_source(&db, tenant, topic, reply, "Reply").await;
 
     for (kind, target, owner, localized, fk, extra_columns, public_status) in [
-        ("topic", topic, "forum_topics", "forum_topic_translations", "topic_id",
-         ", title, slug", "open"),
-        ("reply", reply, "forum_replies", "forum_reply_bodies", "reply_id",
-         "", "approved"),
+        (
+            "topic",
+            topic,
+            "forum_topics",
+            "forum_topic_translations",
+            "topic_id",
+            ", title, slug",
+            "open",
+        ),
+        (
+            "reply",
+            reply,
+            "forum_replies",
+            "forum_reply_bodies",
+            "reply_id",
+            "",
+            "approved",
+        ),
     ] {
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             format!("UPDATE {owner} SET status = 'pending' WHERE tenant_id = ? AND id = ?"),
             [tenant.into(), target.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             format!("INSERT INTO {localized} (id, tenant_id, {fk}, locale, body, created_at, updated_at{extra_columns})
@@ -1501,36 +1653,51 @@ async fn removed_pending_locale_cannot_be_admitted_by_later_publication() {
                      FROM {localized} WHERE tenant_id = ? AND {fk} = ? AND locale = 'en'"),
             [Uuid::new_v4().into(), tenant.into(), target.into()],
         )).await.unwrap();
-        let snapshot = db.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "SELECT snapshot_id FROM forum_quote_content_snapshots
+        let snapshot = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT snapshot_id FROM forum_quote_content_snapshots
              WHERE tenant_id = ? AND target_kind = ? AND target_id = ? AND locale = 'ru'",
-            [tenant.into(), kind.into(), target.into()],
-        )).await.unwrap().unwrap();
+                [tenant.into(), kind.into(), target.into()],
+            ))
+            .await
+            .unwrap()
+            .unwrap();
         let snapshot_id: i64 = snapshot.try_get("", "snapshot_id").unwrap();
 
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             format!("DELETE FROM {localized} WHERE tenant_id = ? AND {fk} = ? AND locale = 'ru'"),
             [tenant.into(), target.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
             format!("UPDATE {owner} SET status = ? WHERE tenant_id = ? AND id = ?"),
             [public_status.into(), tenant.into(), target.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
 
-        let admission = db.query_one_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "SELECT snapshot_id FROM forum_quote_content_publications
+        let admission = db
+            .query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "SELECT snapshot_id FROM forum_quote_content_publications
              WHERE tenant_id = ? AND snapshot_id = ?",
-            [tenant.into(), snapshot_id.into()],
-        )).await.unwrap();
-        assert!(admission.is_none(), "removed {kind} locale received publication proof");
+                [tenant.into(), snapshot_id.into()],
+            ))
+            .await
+            .unwrap();
+        assert!(
+            admission.is_none(),
+            "removed {kind} locale received publication proof"
+        );
 
-        let forged = db.execute_raw(Statement::from_sql_and_values(
-            DbBackend::Sqlite,
-            "INSERT INTO forum_quote_content_publications
+        let forged = db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "INSERT INTO forum_quote_content_publications
                 (tenant_id, snapshot_id, evidence_kind, evidence_event_sequence_no, public_status)
              SELECT tenant_id, ?, 'status_transition', sequence_no, ?
              FROM forum_domain_events
@@ -1538,10 +1705,21 @@ async fn removed_pending_locale_cannot_be_admitted_by_later_publication() {
                AND event_type = ?
                AND json_extract(payload, '$.new_status') = ?
              ORDER BY sequence_no DESC LIMIT 1",
-            [snapshot_id.into(), public_status.into(), tenant.into(), kind.into(),
-             target.into(), format!("forum.{kind}.status_changed").into(), public_status.into()],
-        )).await;
-        assert!(forged.is_err(), "removed {kind} locale accepted manually inserted proof");
+                [
+                    snapshot_id.into(),
+                    public_status.into(),
+                    tenant.into(),
+                    kind.into(),
+                    target.into(),
+                    format!("forum.{kind}.status_changed").into(),
+                    public_status.into(),
+                ],
+            ))
+            .await;
+        assert!(
+            forged.is_err(),
+            "removed {kind} locale accepted manually inserted proof"
+        );
     }
 }
 
@@ -1555,7 +1733,10 @@ async fn inherited_unmaterialized_baseline_does_not_reannounce_mentions() {
     let baseline = forum_relation_revision::Entity::find()
         .filter(forum_relation_revision::Column::TenantId.eq(tenant_id))
         .filter(forum_relation_revision::Column::TargetId.eq(topic_id))
-        .one(&db).await.expect("baseline query").expect("captured baseline");
+        .one(&db)
+        .await
+        .expect("baseline query")
+        .expect("captured baseline");
     assert_eq!(baseline.projection_fingerprint, "unmaterialized");
 
     // Model a fork baseline with inherited children and no materialized revision.
@@ -1568,31 +1749,51 @@ async fn inherited_unmaterialized_baseline_does_not_reannounce_mentions() {
         mentioned_user_id: Set(alice_id),
         handle_snapshot: Set("alice".to_string()),
         created_at: Set(Utc::now().into()),
-    }.insert(&db).await.expect("inherited mention");
+    }
+    .insert(&db)
+    .await
+    .expect("inherited mention");
 
     update_topic_body(&db, tenant_id, topic_id, "Hello again @alice").await;
     update_topic_body(&db, tenant_id, topic_id, "Still here @alice").await;
     let profiles = FakeProfilesReader {
-        records: [((tenant_id, "alice".to_string()), profile(tenant_id, alice_id, "alice"))]
-            .into_iter().collect(),
+        records: [(
+            (tenant_id, "alice".to_string()),
+            profile(tenant_id, alice_id, "alice"),
+        )]
+        .into_iter()
+        .collect(),
     };
     let service = MentionRelationService::with_profiles(db.clone(), Arc::new(profiles));
-    let prepared = service.prepare(
-        tenant_id, ForumContentTarget::topic(topic_id), "en",
-        &document("Still here @alice"), &SecurityContext::system(), [],
-    ).await.expect("prepare inherited mention");
+    let prepared = service
+        .prepare(
+            tenant_id,
+            ForumContentTarget::topic(topic_id),
+            "en",
+            &document("Still here @alice"),
+            &SecurityContext::system(),
+            [],
+        )
+        .await
+        .expect("prepare inherited mention");
     let txn = db.begin().await.expect("relation transaction");
-    let result = service.persist_in_tx(&txn, prepared).await.expect("materialize inherited mention");
+    let result = service
+        .persist_in_tx(&txn, prepared)
+        .await
+        .expect("materialize inherited mention");
     txn.commit().await.expect("commit inherited mention");
     assert!(!result.replayed());
     assert_eq!(result.mention_count(), 1);
-    assert!(result.added_user_ids().is_empty(), "inherited mentions must not be announced again");
+    assert!(
+        result.added_user_ids().is_empty(),
+        "inherited mentions must not be announced again"
+    );
 }
 
 #[tokio::test]
 async fn new_quote_links_and_owner_reads_reject_deleted_targets_and_parents() {
-    use sea_orm::{DbBackend, Statement};
     use super::quote_content_read::quote_target_topic_if_readable_in_tx;
+    use sea_orm::{DbBackend, Statement};
 
     let db = setup_db().await;
     let tenant = Uuid::new_v4();
@@ -1606,23 +1807,54 @@ async fn new_quote_links_and_owner_reads_reject_deleted_targets_and_parents() {
     insert_reply_source(&db, tenant, consumer_topic, consumer, "Consumer").await;
     let security = SecurityContext::system();
     let service = MentionRelationService::with_profiles(
-        db.clone(), Arc::new(FakeProfilesReader { records: HashMap::new() }),
+        db.clone(),
+        Arc::new(FakeProfilesReader {
+            records: HashMap::new(),
+        }),
     );
     let before = relation_revision_count(&db, tenant).await;
     for (table, owner_id, deleted_status, live_status, target) in [
-        ("forum_replies", reply, "deleted", "approved", ForumContentTarget::reply(reply)),
-        ("forum_topics", topic, "archived", "open", ForumContentTarget::topic(topic)),
-        ("forum_topics", topic, "archived", "open", ForumContentTarget::reply(reply)),
+        (
+            "forum_replies",
+            reply,
+            "deleted",
+            "approved",
+            ForumContentTarget::reply(reply),
+        ),
+        (
+            "forum_topics",
+            topic,
+            "archived",
+            "open",
+            ForumContentTarget::topic(topic),
+        ),
+        (
+            "forum_topics",
+            topic,
+            "archived",
+            "open",
+            ForumContentTarget::reply(reply),
+        ),
     ] {
         let revision = forum_relation_revision::Entity::find()
             .filter(forum_relation_revision::Column::TenantId.eq(tenant))
             .filter(forum_relation_revision::Column::TargetId.eq(target.id()))
-            .one(&db).await.unwrap().unwrap();
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         let quote = ForumQuoteReference::new(target, revision.revision_id).unwrap();
-        let prepared = service.prepare(
-            tenant, ForumContentTarget::reply(consumer), "en",
-            &document("Consumer"), &security, [quote],
-        ).await.unwrap();
+        let prepared = service
+            .prepare(
+                tenant,
+                ForumContentTarget::reply(consumer),
+                "en",
+                &document("Consumer"),
+                &security,
+                [quote],
+            )
+            .await
+            .unwrap();
         let txn = db.begin().await.unwrap();
         txn.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
@@ -1631,26 +1863,41 @@ async fn new_quote_links_and_owner_reads_reject_deleted_targets_and_parents() {
         )).await.unwrap();
         assert_eq!(
             quote_target_topic_if_readable_in_tx(&txn, tenant, target, &security, true)
-                .await.unwrap(), None,
+                .await
+                .unwrap(),
+            None,
             "even system authority must not resolve a deleted target or parent"
         );
         assert_eq!(
-            service.persist_in_tx(&txn, prepared).await.unwrap_err().stable_code(),
+            service
+                .persist_in_tx(&txn, prepared)
+                .await
+                .unwrap_err()
+                .stable_code(),
             "FORUM_QUOTE_TARGET_UNAVAILABLE",
         );
         assert_eq!(
             forum_relation_revision::Entity::find()
                 .filter(forum_relation_revision::Column::TenantId.eq(tenant))
-                .count(&txn).await.unwrap(), before,
+                .count(&txn)
+                .await
+                .unwrap(),
+            before,
         );
         txn.execute_raw(Statement::from_sql_and_values(
             DbBackend::Sqlite,
-            format!("UPDATE {table} SET status = ?, deleted_at = NULL WHERE tenant_id = ? AND id = ?"),
+            format!(
+                "UPDATE {table} SET status = ?, deleted_at = NULL WHERE tenant_id = ? AND id = ?"
+            ),
             [live_status.into(), tenant.into(), owner_id.into()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         assert_eq!(
             quote_target_topic_if_readable_in_tx(&txn, tenant, target, &security, true)
-                .await.unwrap(), Some(topic),
+                .await
+                .unwrap(),
+            Some(topic),
             "restoration should re-enable the original identity subject to audience admission"
         );
         txn.rollback().await.unwrap();
@@ -1665,17 +1912,30 @@ async fn quote_capture_initial_schema_rejects_existing_content_without_backfill(
         .into_iter()
         .find(|migration| migration.name() == "m20260722_000005_seed_forum_relation_revisions")
         .expect("capture migration");
-    capture.down(&manager).await.expect("empty history can roll back");
+    capture
+        .down(&manager)
+        .await
+        .expect("empty history can roll back");
 
     let tenant = Uuid::new_v4();
     let topic = Uuid::new_v4();
     insert_topic_source(&db, tenant, topic, "Preexisting content").await;
-    let error = capture.up(&manager).await.expect_err("capture cannot reconstruct history");
-    assert!(error.to_string().contains("historical backfill is unsupported"), "{error}");
+    let error = capture
+        .up(&manager)
+        .await
+        .expect_err("capture cannot reconstruct history");
+    assert!(
+        error
+            .to_string()
+            .contains("historical backfill is unsupported"),
+        "{error}"
+    );
     assert_eq!(
         forum_topic_translation::Entity::find()
             .filter(forum_topic_translation::Column::TenantId.eq(tenant))
-            .count(&db).await.unwrap(),
+            .count(&db)
+            .await
+            .unwrap(),
         1,
     );
     assert_eq!(relation_revision_count(&db, tenant).await, 0);
@@ -1688,16 +1948,29 @@ async fn quote_history_schema_and_capture_refuse_rollback_after_first_snapshot()
     let topic = Uuid::new_v4();
     insert_topic_source(&db, tenant, topic, "Immutable history").await;
     let manager = SchemaManager::new(&db);
-    for migration in crate::migrations::migrations().into_iter().filter(|migration| {
-        matches!(migration.name(),
-            "m20260722_000004_add_forum_mention_quote_relations"
-            | "m20260722_000005_seed_forum_relation_revisions")
-    }) {
-        let error = migration.down(&manager).await.expect_err("history cannot be dropped");
+    for migration in crate::migrations::migrations()
+        .into_iter()
+        .filter(|migration| {
+            matches!(
+                migration.name(),
+                "m20260722_000004_add_forum_mention_quote_relations"
+                    | "m20260722_000005_seed_forum_relation_revisions"
+            )
+        })
+    {
+        let error = migration
+            .down(&manager)
+            .await
+            .expect_err("history cannot be dropped");
         assert!(error.to_string().contains("rollback is refused"), "{error}");
     }
     assert_eq!(relation_revision_count(&db, tenant).await, 1);
-    assert_eq!(crate::entities::forum_quote_content_snapshot::Entity::find()
-        .filter(crate::entities::forum_quote_content_snapshot::Column::TenantId.eq(tenant))
-        .count(&db).await.unwrap(), 1);
+    assert_eq!(
+        crate::entities::forum_quote_content_snapshot::Entity::find()
+            .filter(crate::entities::forum_quote_content_snapshot::Column::TenantId.eq(tenant))
+            .count(&db)
+            .await
+            .unwrap(),
+        1
+    );
 }

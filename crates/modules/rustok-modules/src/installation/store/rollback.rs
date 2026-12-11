@@ -124,9 +124,14 @@ impl SeaOrmArtifactInstallationStore {
                     "capability grant revision exceeds database range".into(),
                 )
             })?;
-        let source_facts =
-            load_rollback_source(&transaction, backend, &request, expected_revision, &source_slug)
-                .await?;
+        let source_facts = load_rollback_source(
+            &transaction,
+            backend,
+            &request,
+            expected_revision,
+            &source_slug,
+        )
+        .await?;
         let target_facts =
             load_and_validate_rollback_target(&transaction, backend, &request, &source_facts)
                 .await?;
@@ -144,10 +149,14 @@ impl SeaOrmArtifactInstallationStore {
                 )
             })?;
 
-        let (transition_operation_id, transition) =
-            prepare_rollback_transition(
-                &transaction, backend, &request, &source_facts, requested_activation_operation_id,
-            ).await?;
+        let (transition_operation_id, transition) = prepare_rollback_transition(
+            &transaction,
+            backend,
+            &request,
+            &source_facts,
+            requested_activation_operation_id,
+        )
+        .await?;
         let operation_id = self.infrastructure.new_id();
         commit_rollback_rows(
             &transaction,
@@ -214,7 +223,9 @@ impl SeaOrmArtifactInstallationStore {
         configure_rls_scope(&transaction, &request.scope).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
-        if let Some(replay) = find_transition_rollback_replay(&transaction, backend, &request).await? {
+        if let Some(replay) =
+            find_transition_rollback_replay(&transaction, backend, &request).await?
+        {
             return Ok(replay);
         }
 
@@ -257,7 +268,9 @@ impl SeaOrmArtifactInstallationStore {
             .try_get("", "slug")
             .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;
         acquire_artifact_serving_locks(&transaction, &request.scope, &slug).await?;
-        if let Some(replay) = find_transition_rollback_replay(&transaction, backend, &request).await? {
+        if let Some(replay) =
+            find_transition_rollback_replay(&transaction, backend, &request).await?
+        {
             return Ok(replay);
         }
 
@@ -293,12 +306,14 @@ impl SeaOrmArtifactInstallationStore {
                 )
             })?;
         let expected_revision = positive_revision(
-            current.try_get("", "revision")
+            current
+                .try_get("", "revision")
                 .map_err(|error| ModuleInstallationError::Store(error.to_string()))?,
             "candidate admission",
         )?;
         let target_capability_grant_revision = positive_revision(
-            current.try_get("", "capability_grant_revision")
+            current
+                .try_get("", "capability_grant_revision")
                 .map_err(|error| ModuleInstallationError::Store(error.to_string()))?,
             "rollback predecessor capability grant",
         )?;
@@ -316,7 +331,8 @@ impl SeaOrmArtifactInstallationStore {
             },
             slug,
             Some(operation_id),
-        ).await
+        )
+        .await
     }
 }
 
@@ -328,8 +344,12 @@ async fn find_rollback_replay(
     target_capability_grant_revision: i64,
 ) -> Result<Option<ArtifactRollbackResult>, ModuleInstallationError> {
     let existing = load_rollback_receipt(
-        transaction, backend, &request.scope, request.context.idempotency_key,
-    ).await?;
+        transaction,
+        backend,
+        &request.scope,
+        request.context.idempotency_key,
+    )
+    .await?;
     let Some(existing) = existing else {
         return Ok(None);
     };
@@ -343,7 +363,8 @@ async fn find_rollback_replay(
     if installation_id != request.installation_id
         || stored_expected_revision != expected_revision
         || stored_grant_revision != Some(target_capability_grant_revision)
-        || optional_uuid_from_row(&existing, "requested_activation_operation_id", backend)?.is_some()
+        || optional_uuid_from_row(&existing, "requested_activation_operation_id", backend)?
+            .is_some()
     {
         return Err(ModuleInstallationError::AdmissionRevisionConflict(
             "idempotency key was already used for a different rollback command".into(),
@@ -358,8 +379,13 @@ async fn find_transition_rollback_replay(
     request: &TransitionRollbackRequest,
 ) -> Result<Option<ArtifactRollbackResult>, ModuleInstallationError> {
     let Some(existing) = load_rollback_receipt(
-        transaction, backend, &request.scope, request.context.idempotency_key,
-    ).await? else {
+        transaction,
+        backend,
+        &request.scope,
+        request.context.idempotency_key,
+    )
+    .await?
+    else {
         return Ok(None);
     };
     if optional_uuid_from_row(&existing, "requested_activation_operation_id", backend)?
@@ -411,7 +437,8 @@ fn decode_rollback_receipt(
     backend: SupportedBackend,
 ) -> Result<ArtifactRollbackResult, ModuleInstallationError> {
     let installation_id = required_uuid_from_row(existing, "installation_id", backend)?;
-    let target_installation_id = required_uuid_from_row(existing, "target_installation_id", backend)?;
+    let target_installation_id =
+        required_uuid_from_row(existing, "target_installation_id", backend)?;
     let source_revision: Option<i64> = existing
         .try_get("", "source_revision")
         .map_err(|error| ModuleInstallationError::Store(error.to_string()))?;

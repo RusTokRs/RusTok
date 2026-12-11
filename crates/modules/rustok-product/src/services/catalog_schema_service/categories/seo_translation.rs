@@ -13,12 +13,11 @@ use rustok_translation_targets::{
     ReadTranslationResourceRequest, ResourceId, ResourceKind, TranslationApplicationReceipt,
     TranslationDataClassification, TranslationFieldDescriptor, TranslationFieldPatch,
     TranslationFieldSnapshot, TranslationPatchIssue, TranslationPatchIssueSeverity,
-    TranslationPatchRequest, TranslationPatchValidation,
-    TranslationResourceIdentity, TranslationResourceLifecycle, TranslationResourcePage,
-    TranslationResourceSnapshot, TranslationResourceSummary, TranslationStrategy,
-    TranslationTargetCapability, TranslationTargetChange, TranslationTargetChangePage,
-    TranslationTargetChangesRequest, TranslationTargetProgressFacts,
-    TranslationTargetProgressRequest, TranslationTargetProvider,
+    TranslationPatchRequest, TranslationPatchValidation, TranslationResourceIdentity,
+    TranslationResourceLifecycle, TranslationResourcePage, TranslationResourceSnapshot,
+    TranslationResourceSummary, TranslationStrategy, TranslationTargetCapability,
+    TranslationTargetChange, TranslationTargetChangePage, TranslationTargetChangesRequest,
+    TranslationTargetProgressFacts, TranslationTargetProgressRequest, TranslationTargetProvider,
     TranslationTargetProviderDescriptor, TranslationValueProfile,
     provider_support::{
         contract_validation_error, field_hash, merged_patch_values,
@@ -1655,9 +1654,7 @@ fn validate_stored_translation(translation: &StoredTranslation) -> OwnerResult<(
     Ok(())
 }
 
-fn seo_copy_issue(
-    copy: &SeoCopy,
-) -> Option<(Option<&'static str>, &'static str, &'static str)> {
+fn seo_copy_issue(copy: &SeoCopy) -> Option<(Option<&'static str>, &'static str, &'static str)> {
     if !copy.has_copy() {
         return Some((
             None,

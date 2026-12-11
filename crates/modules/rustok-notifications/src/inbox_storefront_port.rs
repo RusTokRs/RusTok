@@ -218,7 +218,8 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
         let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(5_000));
         let unread_count = tokio::time::timeout(
             deadline,
-            self.open.count_visible_unread(scope.tenant_id, scope.recipient_id),
+            self.open
+                .count_visible_unread(scope.tenant_id, scope.recipient_id),
         )
         .await
         .map_err(|_| {
@@ -240,12 +241,13 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
         let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(5_000));
         tokio::time::timeout(
             deadline,
-            self.group_summaries.list_page(NotificationInboxGroupSummaryRequest {
-                tenant_id: scope.tenant_id,
-                recipient_id: scope.recipient_id,
-                cursor: request.cursor,
-                limit: request.limit,
-            }),
+            self.group_summaries
+                .list_page(NotificationInboxGroupSummaryRequest {
+                    tenant_id: scope.tenant_id,
+                    recipient_id: scope.recipient_id,
+                    cursor: request.cursor,
+                    limit: request.limit,
+                }),
         )
         .await
         .map_err(|_| {
@@ -266,20 +268,23 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
         let deadline = Duration::from_millis(context.deadline_ms.unwrap_or_default().min(5_000));
         tokio::time::timeout(
             deadline,
-            self.group_items.list_page(NotificationInboxGroupListRequest {
-                tenant_id: scope.tenant_id,
-                recipient_id: scope.recipient_id,
-                group_key: request.group_key,
-                state: request.state,
-                cursor: request.cursor,
-                limit: request.limit,
-            }),
+            self.group_items
+                .list_page(NotificationInboxGroupListRequest {
+                    tenant_id: scope.tenant_id,
+                    recipient_id: scope.recipient_id,
+                    group_key: request.group_key,
+                    state: request.state,
+                    cursor: request.cursor,
+                    limit: request.limit,
+                }),
         )
         .await
-        .map_err(|_| PortError::timeout(
-            "notifications.storefront.aggregate_deadline",
-            "notification inbox listing deadline exceeded",
-        ))?
+        .map_err(|_| {
+            PortError::timeout(
+                "notifications.storefront.aggregate_deadline",
+                "notification inbox listing deadline exceeded",
+            )
+        })?
         .map_err(notification_error_to_port_error)
     }
 
@@ -332,10 +337,12 @@ impl NotificationInboxStorefrontPort for NotificationInboxStorefrontService {
             ),
         )
         .await
-        .map_err(|_| PortError::timeout(
-            "notifications.storefront.group_state_deadline",
-            "notification inbox group state deadline exceeded",
-        ))?
+        .map_err(|_| {
+            PortError::timeout(
+                "notifications.storefront.group_state_deadline",
+                "notification inbox group state deadline exceeded",
+            )
+        })?
         .map_err(notification_error_to_port_error)
     }
 }

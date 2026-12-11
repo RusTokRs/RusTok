@@ -21,17 +21,17 @@ impl MigrationTrait for Migration {
 
 async fn install(manager: &SchemaManager<'_>, allow_clear: bool) -> Result<(), DbErr> {
     let sql = match manager.get_database_backend() {
-        DatabaseBackend::Postgres => POSTGRES_GUARD.replace(
-            "{clear}",
-            if allow_clear { POSTGRES_CLEAR } else { "" },
-        ),
-        DatabaseBackend::Sqlite => SQLITE_GUARD.replace(
-            "{clear}",
-            if allow_clear { SQLITE_CLEAR } else { "" },
-        ),
-        backend => return Err(DbErr::Custom(format!(
-            "Forum archived subscription clear does not support {backend:?}"
-        ))),
+        DatabaseBackend::Postgres => {
+            POSTGRES_GUARD.replace("{clear}", if allow_clear { POSTGRES_CLEAR } else { "" })
+        }
+        DatabaseBackend::Sqlite => {
+            SQLITE_GUARD.replace("{clear}", if allow_clear { SQLITE_CLEAR } else { "" })
+        }
+        backend => {
+            return Err(DbErr::Custom(format!(
+                "Forum archived subscription clear does not support {backend:?}"
+            )));
+        }
     };
     manager.get_connection().execute_unprepared(&sql).await?;
     Ok(())

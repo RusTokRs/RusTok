@@ -35,7 +35,9 @@ use crate::locale_switch::{
     ForumAdminLocaleSwitchDecision, category_locale_switch_decision, category_target_form,
     locale_candidate_matches_active, topic_locale_switch_decision, topic_target_form,
 };
-use crate::model::{CategoryListItem, HistoricalQuote, ReplyListItem, SavedQuoteReference, TopicListItem};
+use crate::model::{
+    CategoryListItem, HistoricalQuote, ReplyListItem, SavedQuoteReference, TopicListItem,
+};
 use crate::transport;
 use crate::ui::category_dnd::CategoryDndGrid;
 use crate::ui::richtext::ForumRichTextEditor;
@@ -1443,16 +1445,39 @@ fn HistoricalQuotePreview(
     let token = use_token();
     let tenant = use_tenant();
     let ui_locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
-    let open_label = t(ui_locale.as_deref(), "forum.quotes.openHistory", "Open historical quote");
-    let close_label = t(ui_locale.as_deref(), "forum.quotes.closeHistory", "Close historical quote");
-    let loading_label = t(ui_locale.as_deref(), "forum.quotes.loadingHistory", "Loading historical quote…");
-    let unavailable_label = t(ui_locale.as_deref(), "forum.quotes.unavailableHistory", "Historical quote unavailable.");
+    let open_label = t(
+        ui_locale.as_deref(),
+        "forum.quotes.openHistory",
+        "Open historical quote",
+    );
+    let close_label = t(
+        ui_locale.as_deref(),
+        "forum.quotes.closeHistory",
+        "Close historical quote",
+    );
+    let loading_label = t(
+        ui_locale.as_deref(),
+        "forum.quotes.loadingHistory",
+        "Loading historical quote…",
+    );
+    let unavailable_label = t(
+        ui_locale.as_deref(),
+        "forum.quotes.unavailableHistory",
+        "Historical quote unavailable.",
+    );
     let revision = StoredValue::new(reference.revision_id.clone());
     let reference = StoredValue::new(reference);
-    let scope = Signal::derive(move || (
-        token.get(), tenant.get(), editing_id.get(), source_revision.get(), source_locale.get(),
-        busy_key.get().is_none() && !removed_ids.with(|ids| revision.with_value(|id| ids.contains(id))),
-    ));
+    let scope = Signal::derive(move || {
+        (
+            token.get(),
+            tenant.get(),
+            editing_id.get(),
+            source_revision.get(),
+            source_locale.get(),
+            busy_key.get().is_none()
+                && !removed_ids.with(|ids| revision.with_value(|id| ids.contains(id))),
+        )
+    });
     let generation = RwSignal::new(0_u64);
     let state = RwSignal::new(None);
     Effect::new(move |_| {
@@ -1467,7 +1492,11 @@ fn HistoricalQuotePreview(
         }
         let request = generation.get_untracked().wrapping_add(1);
         generation.set(request);
-        if state.with_untracked(|value: &Option<(_, HistoricalPreviewState)>| value.as_ref().is_some_and(|(opened_scope, _)| opened_scope == &captured)) {
+        if state.with_untracked(|value: &Option<(_, HistoricalPreviewState)>| {
+            value
+                .as_ref()
+                .is_some_and(|(opened_scope, _)| opened_scope == &captured)
+        }) {
             state.set(None);
             return;
         }
@@ -1475,15 +1504,22 @@ fn HistoricalQuotePreview(
         let reference = reference.get_value();
         spawn_local(async move {
             let response = transport::fetch_historical_quote(
-                captured.0.clone(), captured.1.clone(), reference,
-            ).await;
-            if generation.try_get_untracked() != Some(request) || scope.get_untracked() != captured {
+                captured.0.clone(),
+                captured.1.clone(),
+                reference,
+            )
+            .await;
+            if generation.try_get_untracked() != Some(request) || scope.get_untracked() != captured
+            {
                 return;
             }
-            state.set(Some((captured, match response {
-                Ok(Some(quote)) => HistoricalPreviewState::Ready(quote),
-                Ok(None) | Err(_) => HistoricalPreviewState::Unavailable,
-            })));
+            state.set(Some((
+                captured,
+                match response {
+                    Ok(Some(quote)) => HistoricalPreviewState::Ready(quote),
+                    Ok(None) | Err(_) => HistoricalPreviewState::Unavailable,
+                },
+            )));
         });
     };
     view! {
@@ -2043,7 +2079,11 @@ fn TopicsPage(
         "Load locale",
     );
     let saved_quotes_label = t(ui_locale.as_deref(), "forum.quotes.saved", "Saved quotes");
-    let remove_quotes_hint = t(ui_locale.as_deref(), "forum.quotes.removeHint", "Select references to remove when you save. Historical revisions are not deleted.");
+    let remove_quotes_hint = t(
+        ui_locale.as_deref(),
+        "forum.quotes.removeHint",
+        "Select references to remove when you save. Historical revisions are not deleted.",
+    );
     let all_categories_label = t(
         ui_locale.as_deref(),
         "forum.topics.allCategories",

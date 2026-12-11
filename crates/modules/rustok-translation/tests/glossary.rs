@@ -4,8 +4,7 @@ use async_trait::async_trait;
 use rustok_api::{PortActor, PortContext, PortError, TenantLocale};
 use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
 use rustok_tenant::{
-    TenantLocalePolicyEntry, TenantLocalePolicyPort,
-    TenantLocalePolicyProjection,
+    TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
 };
 use rustok_translation::{
     CreateGlossaryInput, CreateJobInput, GlossaryBinding, GlossaryConcept, GlossaryMatchKind,
@@ -224,26 +223,46 @@ async fn glossary_rejects_canonically_equivalent_conflicting_terms() {
     let fixture = fixture(&[tenant_id]).await;
     let created = create_glossary(&fixture.glossary, tenant_id, "unicode-conflicts").await;
     for (key, concepts) in [
-        ("canonical-source", vec![
-            concept("first", "Café", vec![variant("Kaffee", GlossaryTermPolicy::Preferred)]),
-            concept("second", "CAFE\u{301}", vec![variant("Cafe", GlossaryTermPolicy::Preferred)]),
-        ]),
-        ("canonical-target", vec![
-            concept("coffee", "coffee", vec![
-                variant("Café", GlossaryTermPolicy::Preferred),
-                variant("Cafe\u{301}", GlossaryTermPolicy::Forbidden),
-            ]),
-        ]),
+        (
+            "canonical-source",
+            vec![
+                concept(
+                    "first",
+                    "Café",
+                    vec![variant("Kaffee", GlossaryTermPolicy::Preferred)],
+                ),
+                concept(
+                    "second",
+                    "CAFE\u{301}",
+                    vec![variant("Cafe", GlossaryTermPolicy::Preferred)],
+                ),
+            ],
+        ),
+        (
+            "canonical-target",
+            vec![concept(
+                "coffee",
+                "coffee",
+                vec![
+                    variant("Café", GlossaryTermPolicy::Preferred),
+                    variant("Cafe\u{301}", GlossaryTermPolicy::Forbidden),
+                ],
+            )],
+        ),
     ] {
         assert!(matches!(
-            fixture.glossary.replace_terms(
-                write_context(tenant_id, key),
-                ReplaceGlossaryTermsInput {
-                    glossary_id: created.id,
-                    expected_revision: 1,
-                    concepts,
-                },
-            ).await.unwrap_err(),
+            fixture
+                .glossary
+                .replace_terms(
+                    write_context(tenant_id, key),
+                    ReplaceGlossaryTermsInput {
+                        glossary_id: created.id,
+                        expected_revision: 1,
+                        concepts,
+                    },
+                )
+                .await
+                .unwrap_err(),
             TranslationError::GlossaryTermConflict(_)
         ));
     }

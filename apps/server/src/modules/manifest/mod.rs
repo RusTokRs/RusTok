@@ -447,9 +447,9 @@ impl ManifestManager {
             .chain(std::iter::once(slug))
         {
             candidate.modules.remove(removed);
-        candidate
-            .settings
-            .default_enabled
+            candidate
+                .settings
+                .default_enabled
                 .retain(|item| item != removed);
             diff.changes.extend(ManifestDiff::removed(removed).changes);
         }

@@ -20,8 +20,7 @@ use rustok_core::events::TransactionalEventWriter;
 use rustok_core::field_schema::FlexError;
 use sea_orm::{
     ActiveModelTrait, ActiveValue::Set, ColumnTrait, ConnectionTrait, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder,
-    QuerySelect, TransactionTrait,
+    DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, QuerySelect, TransactionTrait,
 };
 use serde_json::Value as JsonValue;
 use std::sync::Arc;
@@ -77,11 +76,17 @@ impl FlexStandaloneSeaOrmService {
     async fn begin_write(&self, tenant_id: Uuid) -> Result<DatabaseTransaction, FlexError> {
         let registry = match &self.write_admission {
             StandaloneWriteAdmission::Detached => {
-                return self.db.begin().await.map_err(|error| FlexError::Database(error.to_string()));
+                return self
+                    .db
+                    .begin()
+                    .await
+                    .map_err(|error| FlexError::Database(error.to_string()));
             }
             StandaloneWriteAdmission::Serving(Some(registry)) => registry,
             StandaloneWriteAdmission::Serving(None) => {
-                return Err(FlexError::Database("Flex write authority is unavailable".into()));
+                return Err(FlexError::Database(
+                    "Flex write authority is unavailable".into(),
+                ));
             }
         };
         super::effective_module_policy::begin_governed_flex_write(
@@ -1165,9 +1170,24 @@ mod tests {
                 },
             )
             .await;
-        assert!(matches!(result, Err(rustok_core::field_schema::FlexError::Database(_))));
-        assert!(flex_entries::Entity::find().all(&db).await.unwrap().is_empty());
-        assert!(rustok_outbox::SysEvents::find().all(&db).await.unwrap().is_empty());
+        assert!(matches!(
+            result,
+            Err(rustok_core::field_schema::FlexError::Database(_))
+        ));
+        assert!(
+            flex_entries::Entity::find()
+                .all(&db)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            rustok_outbox::SysEvents::find()
+                .all(&db)
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

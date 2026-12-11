@@ -20,8 +20,9 @@ impl MigrationTrait for Migration {
                 db.execute_unprepared(
                     "UPDATE module_artifact_data_snapshot_copy_intents
                      SET committed_at = created_at
-                     WHERE status = 'committed' AND committed_at IS NULL"
-                ).await?;
+                     WHERE status = 'committed' AND committed_at IS NULL",
+                )
+                .await?;
                 let invalid = db
                     .query_one_raw(Statement::from_string(
                         manager.get_database_backend(),
@@ -113,8 +114,9 @@ impl MigrationTrait for Migration {
                 db.execute_unprepared(
                     "UPDATE module_artifact_data_snapshot_copy_intents
                      SET committed_at = created_at
-                     WHERE status = 'committed' AND committed_at IS NULL"
-                ).await?;
+                     WHERE status = 'committed' AND committed_at IS NULL",
+                )
+                .await?;
                 let invalid = db
                     .query_one_raw(Statement::from_string(
                         manager.get_database_backend(),

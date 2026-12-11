@@ -1,14 +1,17 @@
-use chrono::{DateTime, Utc};
 use crate::{
     OutboxRelay, OutboxTransport, SysEventsMigration,
     entity::{self, SysEventStatus},
 };
+use chrono::{DateTime, Utc};
 use sea_orm::{ActiveModelTrait, Database, DatabaseConnection, DbBackend, EntityTrait, Set};
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use std::sync::Arc;
 use uuid::Uuid;
 
-use super::{DlqFilter, DlqReplayAuthority, DlqReplayRequest, list_failed_events, replay_dlq, requeue_failed_event, sys_event_tenant_sql};
+use super::{
+    DlqFilter, DlqReplayAuthority, DlqReplayRequest, list_failed_events, replay_dlq,
+    requeue_failed_event, sys_event_tenant_sql,
+};
 use rustok_api::{PortError, PortErrorKind};
 use sea_orm::DatabaseTransaction;
 
@@ -26,27 +29,60 @@ impl DlqReplayAuthority for FixtureAuthority {
     }
     async fn check(&self, _: &DatabaseTransaction, _: DateTime<Utc>) -> Result<(), PortError> {
         if self.deny_commit {
-            return Err(PortError::forbidden("outbox.dlq_operator_denied", "Current logs:manage authority required"));
+            return Err(PortError::forbidden(
+                "outbox.dlq_operator_denied",
+                "Current logs:manage authority required",
+            ));
         }
         Ok(())
     }
 }
 
 async fn replay_with_authority(
-    db: &DatabaseConnection, tenant_id: Uuid, actor_id: Uuid, client_id: Option<Uuid>,
-    id: Uuid, key: Uuid, generation: i64, authority: FixtureAuthority,
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    client_id: Option<Uuid>,
+    id: Uuid,
+    key: Uuid,
+    generation: i64,
+    authority: FixtureAuthority,
 ) -> Result<(), PortError> {
-    replay_dlq(db, DlqReplayRequest {
-        tenant_id, actor_id, client_id, event_id: id, idempotency_key: key, generation,
-    }, &authority).await
+    replay_dlq(
+        db,
+        DlqReplayRequest {
+            tenant_id,
+            actor_id,
+            client_id,
+            event_id: id,
+            idempotency_key: key,
+            generation,
+        },
+        &authority,
+    )
+    .await
 }
 
 async fn replay_with_receipt(
-    db: &DatabaseConnection, tenant_id: Uuid, actor_id: Uuid, client_id: Option<Uuid>,
-    id: Uuid, key: Uuid, generation: i64,
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    actor_id: Uuid,
+    client_id: Option<Uuid>,
+    id: Uuid,
+    key: Uuid,
+    generation: i64,
 ) -> Result<(), PortError> {
-    replay_with_authority(db, tenant_id, actor_id, client_id, id, key, generation,
-        FixtureAuthority { deny_commit: false }).await
+    replay_with_authority(
+        db,
+        tenant_id,
+        actor_id,
+        client_id,
+        id,
+        key,
+        generation,
+        FixtureAuthority { deny_commit: false },
+    )
+    .await
 }
 
 async fn seed_failed_event(
@@ -186,8 +222,10 @@ async fn postgres_dlq_scope_uses_independently_typed_binds_and_atomic_requeue() 
 
     let url = std::env::var("RUSTOK_MIGRATION_SMOKE_ADMIN_URL")
         .expect("isolated PostgreSQL test connection");
-    assert!(url.starts_with("postgres://") || url.starts_with("postgresql://"),
-        "PostgreSQL test URL must use postgres:// or postgresql://");
+    assert!(
+        url.starts_with("postgres://") || url.starts_with("postgresql://"),
+        "PostgreSQL test URL must use postgres:// or postgresql://"
+    );
     let db = Database::connect(&url).await.expect("connect PostgreSQL");
     let txn = db
         .begin()
@@ -404,24 +442,44 @@ async fn dlq_total_counts_matches_beyond_bounded_page() {
         .await;
     }
 
-    let page = list_failed_events(&db, tenant_id, DlqFilter {
-        event_type: Some("  sample.failed  ".into()),
-        created_after: None,
-        limit: 2,
-    }).await.expect("owner page");
+    let page = list_failed_events(
+        &db,
+        tenant_id,
+        DlqFilter {
+            event_type: Some("  sample.failed  ".into()),
+            created_after: None,
+            limit: 2,
+        },
+    )
+    .await
+    .expect("owner page");
     assert_eq!(page.total, 3);
     assert_eq!(page.items.len(), 2);
     assert!(page.items.iter().all(|row| row.replay_generation == 0));
-    assert!(list_failed_events(&db, Uuid::nil(), DlqFilter {
-        event_type: None,
-        created_after: None,
-        limit: 1,
-    }).await.is_err());
-    let foreign = list_failed_events(&db, Uuid::new_v4(), DlqFilter {
-        event_type: None,
-        created_after: None,
-        limit: 200,
-    }).await.unwrap();
+    assert!(
+        list_failed_events(
+            &db,
+            Uuid::nil(),
+            DlqFilter {
+                event_type: None,
+                created_after: None,
+                limit: 1,
+            }
+        )
+        .await
+        .is_err()
+    );
+    let foreign = list_failed_events(
+        &db,
+        Uuid::new_v4(),
+        DlqFilter {
+            event_type: None,
+            created_after: None,
+            limit: 200,
+        },
+    )
+    .await
+    .unwrap();
     assert_eq!(foreign.total, 0);
     assert!(foreign.items.is_empty());
 }
@@ -666,19 +724,17 @@ async fn replay_authority_denial_at_commit_rolls_back_and_fences_retained_outcom
     );
 
     let refusal_key = Uuid::new_v4();
-    let error =
-        replay_with_authority(&db, tenant, actor, None, id, refusal_key, 1, denied())
-            .await
-            .unwrap_err();
+    let error = replay_with_authority(&db, tenant, actor, None, id, refusal_key, 1, denied())
+        .await
+        .unwrap_err();
     assert_eq!(error.code, "outbox.dlq_operator_denied");
     let refused = replay_with_receipt(&db, tenant, actor, None, id, refusal_key, 1)
         .await
         .unwrap_err();
     assert_eq!(refused.code, "outbox.dlq_replay_not_failed");
-    let error =
-        replay_with_authority(&db, tenant, actor, None, id, refusal_key, 1, denied())
-            .await
-            .unwrap_err();
+    let error = replay_with_authority(&db, tenant, actor, None, id, refusal_key, 1, denied())
+        .await
+        .unwrap_err();
     assert_eq!(
         error.code, "outbox.dlq_operator_denied",
         "retained refusal cannot bypass authorization"
@@ -731,10 +787,9 @@ async fn replay_rolls_back_history_changes_during_requeue_and_receipt_settlement
         .unwrap()
         .unwrap();
     let read_history = db.begin().await.unwrap();
-    let history =
-        crate::replay_audit::ReplayHistorySnapshot::capture(&read_history, id)
-            .await
-            .unwrap();
+    let history = crate::replay_audit::ReplayHistorySnapshot::capture(&read_history, id)
+        .await
+        .unwrap();
     read_history.commit().await.unwrap();
 
     // Both fault injections use a legal consumer receipt INSERT, without

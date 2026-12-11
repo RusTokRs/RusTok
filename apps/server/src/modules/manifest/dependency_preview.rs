@@ -52,13 +52,21 @@ pub enum NativePresetPreviewError {
     InvalidPackageVersion { slug: String, version: String },
     #[error("module '{0}' changed while resolving the preview; recalculate selection")]
     PackageChanged(String),
-    #[error("installed module '{slug}' is pinned to '{installed}', but the local package is '{available}'; use the explicit upgrade flow")]
-    RetainedVersionMismatch { slug: String, installed: String, available: String },
+    #[error(
+        "installed module '{slug}' is pinned to '{installed}', but the local package is '{available}'; use the explicit upgrade flow"
+    )]
+    RetainedVersionMismatch {
+        slug: String,
+        installed: String,
+        available: String,
+    },
     #[error("required module '{0}' is missing or not protected in the active composition")]
     InvalidRequiredBase(String),
     #[error("could not hash the preset review: {0}")]
     ReviewHash(#[from] serde_json::Error),
-    #[error("preset review no longer matches current selection and package facts; recalculate preview")]
+    #[error(
+        "preset review no longer matches current selection and package facts; recalculate preview"
+    )]
     StaleReview,
 }
 
@@ -96,11 +104,20 @@ impl ManifestManager {
         let mut candidate = template.clone();
         let retained_modules = if retain_installed {
             // Do not repair or weaken Core through a preset operation.
-            let required: BTreeSet<_> = catalog.iter()
-                .filter(|(_, spec)| spec.required).map(|(&slug, _)| slug).collect();
+            let required: BTreeSet<_> = catalog
+                .iter()
+                .filter(|(_, spec)| spec.required)
+                .map(|(&slug, _)| slug)
+                .collect();
             for slug in required {
-                if !template.modules.get(slug).is_some_and(|entry| entry.required) {
-                    return Err(NativePresetPreviewError::InvalidRequiredBase(slug.to_owned()));
+                if !template
+                    .modules
+                    .get(slug)
+                    .is_some_and(|entry| entry.required)
+                {
+                    return Err(NativePresetPreviewError::InvalidRequiredBase(
+                        slug.to_owned(),
+                    ));
                 }
             }
             Self::validate(template)?;
@@ -131,15 +148,22 @@ impl ManifestManager {
             }
         }
         policy.validate_additive_selection(
-            selection, &retained_modules, additions.keys().map(String::as_str),
+            selection,
+            &retained_modules,
+            additions.keys().map(String::as_str),
         )?;
         let added_modules: BTreeSet<String> = additions.keys().cloned().collect();
         candidate.modules.extend(additions);
-        let modules: BTreeMap<_, _> = candidate.modules.iter()
+        let modules: BTreeMap<_, _> = candidate
+            .modules
+            .iter()
             .map(|(slug, spec)| (slug.clone(), spec.clone()))
             .collect();
         for slug in &retained_modules {
-            reasons.entry(slug.clone()).or_default().insert(ModulePresetReason::Retained);
+            reasons
+                .entry(slug.clone())
+                .or_default()
+                .insert(ModulePresetReason::Retained);
         }
 
         let mut versions = BTreeMap::new();
@@ -148,14 +172,20 @@ impl ManifestManager {
         for (slug, spec) in &modules {
             let resolved = apply_required_module_package_manifest(slug, spec)?;
             let retained = retained_modules.contains(slug);
-            if !retained && (resolved.version != spec.version || resolved.depends_on != spec.depends_on) {
+            if !retained
+                && (resolved.version != spec.version || resolved.depends_on != spec.depends_on)
+            {
                 return Err(NativePresetPreviewError::PackageChanged(slug.clone()));
             }
-            let raw = resolved.version.as_deref().ok_or_else(|| {
-                NativePresetPreviewError::MissingPackageVersion(slug.clone())
-            })?;
+            let raw = resolved
+                .version
+                .as_deref()
+                .ok_or_else(|| NativePresetPreviewError::MissingPackageVersion(slug.clone()))?;
             if retained
-                && let Some(installed) = spec.version.as_deref().filter(|installed| *installed != raw)
+                && let Some(installed) = spec
+                    .version
+                    .as_deref()
+                    .filter(|installed| *installed != raw)
             {
                 return Err(NativePresetPreviewError::RetainedVersionMismatch {
                     slug: slug.clone(),
@@ -165,7 +195,8 @@ impl ManifestManager {
             }
             let version = semver::Version::parse(raw).map_err(|_| {
                 NativePresetPreviewError::InvalidPackageVersion {
-                    slug: slug.clone(), version: raw.to_owned(),
+                    slug: slug.clone(),
+                    version: raw.to_owned(),
                 }
             })?;
             versions.insert(slug.clone(), version);
@@ -173,7 +204,9 @@ impl ManifestManager {
                 if !modules.contains_key(dependency) {
                     return Err(NativePresetPreviewError::PackageChanged(slug.clone()));
                 }
-                reasons.entry(dependency.clone()).or_default()
+                reasons
+                    .entry(dependency.clone())
+                    .or_default()
                     .insert(ModulePresetReason::Dependency(slug.clone()));
             }
             let requirements = load_package_corequisites(spec)?;
@@ -181,7 +214,9 @@ impl ManifestManager {
                 if !modules.contains_key(co_requisite) {
                     return Err(NativePresetPreviewError::PackageChanged(slug.clone()));
                 }
-                reasons.entry(co_requisite.clone()).or_default()
+                reasons
+                    .entry(co_requisite.clone())
+                    .or_default()
                     .insert(ModulePresetReason::CoRequisite(slug.clone()));
             }
             corequisites.insert(slug.clone(), requirements);
@@ -192,7 +227,8 @@ impl ManifestManager {
         Self::validate(&candidate)?;
         Self::validate_deployment_selection(&candidate)?;
         let mut deployment_check = candidate.clone();
-        deployment_check.settings.default_enabled = modules.iter()
+        deployment_check.settings.default_enabled = modules
+            .iter()
             .filter(|(_, spec)| !spec.required)
             .map(|(slug, _)| slug.clone())
             .collect();
@@ -242,7 +278,13 @@ impl ManifestManager {
         ))?;
 
         Ok(NativePresetPreview {
-            modules, reasons, versions, retained_modules, added_modules, review_hash, build_blocker,
+            modules,
+            reasons,
+            versions,
+            retained_modules,
+            added_modules,
+            review_hash,
+            build_blocker,
         })
     }
 
@@ -362,7 +404,10 @@ fn builtin_selection_specs(
         if checked_corequisites.contains(&root_slug) {
             continue;
         }
-        let root = match installed.get(&root_slug).or_else(|| additions.get(&root_slug)) {
+        let root = match installed
+            .get(&root_slug)
+            .or_else(|| additions.get(&root_slug))
+        {
             Some(spec) => spec.clone(),
             None => {
                 let spec = select(&root_slug)?;
@@ -384,7 +429,9 @@ fn builtin_selection_specs(
         })?;
         for name in std::iter::once(root_slug).chain(closure) {
             if checked_corequisites.insert(name.clone()) {
-                let spec = installed.get(&name).or_else(|| additions.get(&name))
+                let spec = installed
+                    .get(&name)
+                    .or_else(|| additions.get(&name))
                     .ok_or_else(|| ManifestError::UnknownModule(name.clone()))?;
                 pending.extend(load_package_corequisites(spec)?.into_keys());
             }
@@ -399,7 +446,8 @@ fn builtin_selection_specs(
         let declared = &rules[&slug];
         // Package metadata cannot turn a derived connector into a new root
         // or expand its owner's already reviewed selection.
-        if spec.depends_on.iter().collect::<BTreeSet<_>>() != declared.iter().collect::<BTreeSet<_>>()
+        if spec.depends_on.iter().collect::<BTreeSet<_>>()
+            != declared.iter().collect::<BTreeSet<_>>()
             || !load_package_corequisites(&spec)?.is_empty()
         {
             return Err(ManifestError::InvalidAutomaticConnector(slug));
@@ -603,7 +651,6 @@ media = { version_req = "*" }
         ));
     }
 
-
     #[test]
     #[serial_test::serial]
     fn initial_preset_preview_resolves_combined_roots_and_dependencies() {
@@ -622,14 +669,21 @@ media = { version_req = "*" }
         assert_eq!(core.modules.len(), 12);
         assert!(core.modules.values().all(|spec| spec.required));
 
-        selection.presets.extend([ModulePresetId::Commerce, ModulePresetId::Marketplace]);
+        selection
+            .presets
+            .extend([ModulePresetId::Commerce, ModulePresetId::Marketplace]);
         let preview = ManifestManager::preview_initial_presets(&template, &selection).unwrap();
         assert_eq!(preview.modules.len(), 36);
         for preset in [ModulePresetId::Commerce, ModulePresetId::Marketplace] {
             assert!(preview.reasons["media"].contains(&ModulePresetReason::Preset(preset)));
         }
-        assert!(preview.reasons["inventory"].contains(&ModulePresetReason::CoRequisite("product".into())));
-        assert!(preview.reasons["pricing"].contains(&ModulePresetReason::CoRequisite("product".into())));
+        assert!(
+            preview.reasons["inventory"]
+                .contains(&ModulePresetReason::CoRequisite("product".into()))
+        );
+        assert!(
+            preview.reasons["pricing"].contains(&ModulePresetReason::CoRequisite("product".into()))
+        );
         assert!(preview.modules.keys().eq(preview.reasons.keys()));
         assert!(!preview.modules.contains_key("alloy"));
         assert!(!preview.modules.contains_key("iggy_connector"));
@@ -656,11 +710,13 @@ media = { version_req = "*" }
         let hash = &preview.review_hash;
         assert_eq!(hash.len(), 64);
         assert!(hash.bytes().all(|byte| byte.is_ascii_hexdigit()));
-        let repeated = ManifestManager::recheck_initial_preset_review(
-            &template, &selection, hash,
-        ).unwrap();
+        let repeated =
+            ManifestManager::recheck_initial_preset_review(&template, &selection, hash).unwrap();
         assert_eq!(&repeated.review_hash, hash);
-        assert_eq!(repeated.build_blocker.is_some(), preview.build_blocker.is_some());
+        assert_eq!(
+            repeated.build_blocker.is_some(),
+            preview.build_blocker.is_some()
+        );
         assert!(matches!(
             ManifestManager::recheck_initial_preset_review(&template, &selection, ""),
             Err(NativePresetPreviewError::StaleReview)
@@ -686,7 +742,9 @@ media = { version_req = "*" }
             ManifestManager::recheck_initial_preset_review(&template, &selection, hash),
             Err(NativePresetPreviewError::StaleReview)
         ));
-        selection.version_pins.insert("ai".to_owned(), "9999.0.0".to_owned());
+        selection
+            .version_pins
+            .insert("ai".to_owned(), "9999.0.0".to_owned());
         assert!(matches!(
             ManifestManager::preview_initial_presets(&template, &selection),
             Err(NativePresetPreviewError::Selection(
@@ -701,7 +759,9 @@ media = { version_req = "*" }
         use rustok_modules::ModulePresetId;
 
         let mut active = ManifestManager::load().unwrap();
-        active.modules.retain(|slug, spec| spec.required || matches!(slug.as_str(), "media" | "alloy"));
+        active
+            .modules
+            .retain(|slug, spec| spec.required || matches!(slug.as_str(), "media" | "alloy"));
         active.settings.default_enabled = vec!["media".to_owned()];
         active.modules.get_mut("media").unwrap().version = Some("0.1.0".to_owned());
         let before = serde_json::to_value(&active).unwrap();
@@ -714,17 +774,23 @@ media = { version_req = "*" }
         assert!(preview.added_modules.contains("comments"));
         assert!(!preview.added_modules.contains("media"));
         assert!(preview.reasons["media"].contains(&ModulePresetReason::Retained));
-        assert!(preview.reasons["media"].contains(&ModulePresetReason::Preset(ModulePresetId::Blog)));
+        assert!(
+            preview.reasons["media"].contains(&ModulePresetReason::Preset(ModulePresetId::Blog))
+        );
         assert!(preview.modules.contains_key("alloy"));
         assert!(!preview.modules.contains_key("ai"));
         for (slug, spec) in &active.modules {
-            assert_eq!(serde_json::to_value(&preview.modules[slug]).unwrap(), serde_json::to_value(spec).unwrap());
+            assert_eq!(
+                serde_json::to_value(&preview.modules[slug]).unwrap(),
+                serde_json::to_value(spec).unwrap()
+            );
         }
         assert_eq!(serde_json::to_value(&active).unwrap(), before);
 
         let mut changed_defaults = active.clone();
         changed_defaults.settings.default_enabled.clear();
-        let changed = ManifestManager::preview_additive_presets(&changed_defaults, &selection).unwrap();
+        let changed =
+            ManifestManager::preview_additive_presets(&changed_defaults, &selection).unwrap();
         assert_ne!(changed.review_hash, preview.review_hash);
         selection.exclude.insert("media".to_owned());
         assert!(matches!(
@@ -733,10 +799,14 @@ media = { version_req = "*" }
                 if slug == "media"
         ));
         selection.exclude.clear();
-        selection.version_pins.insert("media".to_owned(), "9999.0.0".to_owned());
+        selection
+            .version_pins
+            .insert("media".to_owned(), "9999.0.0".to_owned());
         assert!(matches!(
             ManifestManager::preview_additive_presets(&active, &selection),
-            Err(NativePresetPreviewError::Selection(ModulePresetSelectionError::VersionPinMismatch { .. }))
+            Err(NativePresetPreviewError::Selection(
+                ModulePresetSelectionError::VersionPinMismatch { .. }
+            ))
         ));
         selection.version_pins.clear();
         let mut incompatible = active.clone();
@@ -761,7 +831,9 @@ media = { version_req = "*" }
     #[serial_test::serial]
     fn additive_product_selection_completes_existing_product_corequisites() {
         let mut active = ManifestManager::load().unwrap();
-        active.modules.retain(|slug, spec| spec.required || matches!(slug.as_str(), "product" | "taxonomy"));
+        active
+            .modules
+            .retain(|slug, spec| spec.required || matches!(slug.as_str(), "product" | "taxonomy"));
         active.settings.default_enabled.clear();
         let mut selection = module_preset_catalog().initial_selection();
         selection.presets.clear();
@@ -786,11 +858,20 @@ media = { version_req = "*" }
         candidate.modules.retain(|_, spec| spec.required);
         candidate.settings.default_enabled.clear();
         let preview = ManifestManager::preview_install_dependencies(&candidate, "cart").unwrap();
-        assert_eq!(preview.missing_dependencies, ["fulfillment", "region", "tax"]);
+        assert_eq!(
+            preview.missing_dependencies,
+            ["fulfillment", "region", "tax"]
+        );
         ManifestManager::install_builtin_module(&mut candidate, "cart", None).unwrap();
         for slug in ["tax", "region", "fulfillment"] {
             assert!(candidate.modules.contains_key(slug));
-            assert!(candidate.settings.default_enabled.iter().any(|selected| selected == slug));
+            assert!(
+                candidate
+                    .settings
+                    .default_enabled
+                    .iter()
+                    .any(|selected| selected == slug)
+            );
             let before = serde_json::to_value(&candidate).unwrap();
             assert!(matches!(
                 ManifestManager::uninstall_module(&mut candidate, slug),
@@ -810,7 +891,10 @@ media = { version_req = "*" }
         let before = serde_json::to_value(&core).unwrap();
 
         for (root, expected) in [
-            ("product", vec!["inventory", "pricing", "region", "taxonomy"]),
+            (
+                "product",
+                vec!["inventory", "pricing", "region", "taxonomy"],
+            ),
             (
                 "product_relations",
                 vec!["inventory", "pricing", "product", "region", "taxonomy"],
@@ -827,11 +911,25 @@ media = { version_req = "*" }
                 assert!(candidate.modules.contains_key(slug), "{slug}");
             }
             for slug in ["product", "inventory", "pricing"] {
-                assert!(candidate.settings.default_enabled.iter().any(|item| item == slug));
+                assert!(
+                    candidate
+                        .settings
+                        .default_enabled
+                        .iter()
+                        .any(|item| item == slug)
+                );
             }
             assert_eq!(candidate.modules["product"].depends_on, ["taxonomy"]);
-            assert!(candidate.modules["inventory"].depends_on.contains(&"product".to_owned()));
-            assert!(candidate.modules["pricing"].depends_on.contains(&"product".to_owned()));
+            assert!(
+                candidate.modules["inventory"]
+                    .depends_on
+                    .contains(&"product".to_owned())
+            );
+            assert!(
+                candidate.modules["pricing"]
+                    .depends_on
+                    .contains(&"product".to_owned())
+            );
             assert!(!candidate.modules.contains_key("ai"));
             assert!(!candidate.modules.contains_key("alloy"));
             assert!(!candidate.modules.contains_key("iggy_connector"));
@@ -848,7 +946,11 @@ media = { version_req = "*" }
         core.settings.default_enabled.clear();
         let catalog = rustok_modules::module_preset_catalog();
         let build_candidate = |id| {
-            let preset = catalog.presets.iter().find(|preset| preset.id == id).unwrap();
+            let preset = catalog
+                .presets
+                .iter()
+                .find(|preset| preset.id == id)
+                .unwrap();
             let mut candidate = core.clone();
             for &root in preset.roots {
                 if !candidate.modules.contains_key(root) {
@@ -858,7 +960,9 @@ media = { version_req = "*" }
             }
             // Exercise the existing owner package/version and deployment
             // co-requisite admission paths, without publishing any selection.
-            candidate.settings.default_enabled = candidate.modules.iter()
+            candidate.settings.default_enabled = candidate
+                .modules
+                .iter()
                 .filter(|(_, spec)| !spec.required)
                 .map(|(slug, _)| slug.clone())
                 .collect();
@@ -869,22 +973,45 @@ media = { version_req = "*" }
         let store = build_candidate(ModulePresetId::Commerce);
         let market = build_candidate(ModulePresetId::Marketplace);
         for slug in [
-            "commerce", "cart", "tax", "customer", "product", "region", "pricing",
-            "inventory", "order", "payment", "fulfillment", "taxonomy", "media",
-            "brand", "product_relations", "product_bundles",
+            "commerce",
+            "cart",
+            "tax",
+            "customer",
+            "product",
+            "region",
+            "pricing",
+            "inventory",
+            "order",
+            "payment",
+            "fulfillment",
+            "taxonomy",
+            "media",
+            "brand",
+            "product_relations",
+            "product_bundles",
         ] {
             assert!(store.modules.contains_key(slug), "{slug}");
             assert!(market.modules.contains_key(slug), "{slug}");
         }
         for slug in [
-            "marketplace", "marketplace_seller", "marketplace_listing",
-            "marketplace_allocation", "marketplace_commission", "marketplace_balance",
-            "marketplace_payout", "accounting",
+            "marketplace",
+            "marketplace_seller",
+            "marketplace_listing",
+            "marketplace_allocation",
+            "marketplace_commission",
+            "marketplace_balance",
+            "marketplace_payout",
+            "accounting",
         ] {
             assert!(!store.modules.contains_key(slug), "{slug}");
             assert!(market.modules.contains_key(slug), "{slug}");
         }
-        assert!(store.modules.keys().all(|slug| market.modules.contains_key(slug)));
+        assert!(
+            store
+                .modules
+                .keys()
+                .all(|slug| market.modules.contains_key(slug))
+        );
         for slug in ["ai", "alloy", "iggy_connector"] {
             assert!(!store.modules.contains_key(slug), "{slug}");
             assert!(!market.modules.contains_key(slug), "{slug}");
@@ -902,7 +1029,10 @@ media = { version_req = "*" }
         let events = serde_json::to_value(&manifest.modules["events"]).unwrap();
 
         let preview = ManifestManager::preview_install_dependencies(&manifest, "forum").unwrap();
-        assert_eq!(preview.missing_dependencies, ["content", "media", "taxonomy"]);
+        assert_eq!(
+            preview.missing_dependencies,
+            ["content", "media", "taxonomy"]
+        );
         let diff = ManifestManager::install_builtin_module(
             &mut manifest,
             "forum",
@@ -923,10 +1053,20 @@ media = { version_req = "*" }
             manifest.modules["forum"].depends_on,
             ["content", "events", "media", "taxonomy"]
         );
-        assert!(!manifest.settings.default_enabled.iter().any(|slug| slug == "forum"));
+        assert!(
+            !manifest
+                .settings
+                .default_enabled
+                .iter()
+                .any(|slug| slug == "forum")
+        );
         let plan = ManifestManager::build_execution_plan(&manifest);
         for feature in ["mod-content", "mod-forum", "mod-media", "mod-taxonomy"] {
-            assert!(plan.cargo_features.iter().any(|selected| selected == feature));
+            assert!(
+                plan.cargo_features
+                    .iter()
+                    .any(|selected| selected == feature)
+            );
         }
         assert!(
             plan.admin_build
@@ -949,18 +1089,30 @@ media = { version_req = "*" }
     fn unresolved_or_cyclic_install_dependencies_never_publish_partial_selection() {
         for dependency in ["missing-test-provider", "forum"] {
             let mut manifest = ManifestManager::load().unwrap();
-            manifest.modules.retain(|slug, _| slug == "events" || slug == "content");
+            manifest
+                .modules
+                .retain(|slug, _| slug == "events" || slug == "content");
             manifest.settings.default_enabled.clear();
             manifest.modules.get_mut("content").unwrap().depends_on = vec![dependency.to_owned()];
             let before = serde_json::to_value(&manifest).unwrap();
             let preview = ManifestManager::preview_install_dependencies(&manifest, "forum");
             let install = ManifestManager::install_builtin_module(&mut manifest, "forum", None);
             if dependency == "forum" {
-                assert!(matches!(preview, Err(ManifestError::InvalidModuleDependency { .. })));
-                assert!(matches!(install, Err(ManifestError::InvalidModuleDependency { .. })));
+                assert!(matches!(
+                    preview,
+                    Err(ManifestError::InvalidModuleDependency { .. })
+                ));
+                assert!(matches!(
+                    install,
+                    Err(ManifestError::InvalidModuleDependency { .. })
+                ));
             } else {
-                assert!(matches!(preview, Err(ManifestError::UnknownModule(slug)) if slug == dependency));
-                assert!(matches!(install, Err(ManifestError::UnknownModule(slug)) if slug == dependency));
+                assert!(
+                    matches!(preview, Err(ManifestError::UnknownModule(slug)) if slug == dependency)
+                );
+                assert!(
+                    matches!(install, Err(ManifestError::UnknownModule(slug)) if slug == dependency)
+                );
             }
             assert_eq!(serde_json::to_value(&manifest).unwrap(), before);
         }

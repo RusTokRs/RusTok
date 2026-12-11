@@ -45,10 +45,14 @@ impl MigrationTrait for Migration {
                 OR (copy.is_published=1 AND physical.state<>'published')
              LIMIT 1"
         );
-        if db.query_one_raw(Statement::from_string(backend.db_backend(), conflict))
-            .await?.is_some()
+        if db
+            .query_one_raw(Statement::from_string(backend.db_backend(), conflict))
+            .await?
+            .is_some()
         {
-            return Err(DbErr::Migration("Object migration physical scope conflict".into()));
+            return Err(DbErr::Migration(
+                "Object migration physical scope conflict".into(),
+            ));
         }
 
         let ambiguous = db.query_one_raw(Statement::from_string(
@@ -109,13 +113,17 @@ impl MigrationTrait for Migration {
              LIMIT 1",
         )).await?;
         if ambiguous.is_some() {
-            return Err(DbErr::Migration("Object migration physical history requires offline reconciliation".into()));
+            return Err(DbErr::Migration(
+                "Object migration physical history requires offline reconciliation".into(),
+            ));
         }
 
         // Do not attempt duplicate INSERTs: SQLite's permanent-key BEFORE
         // INSERT guard rejects them even if ON CONFLICT DO NOTHING is present.
-        db.execute_raw(Statement::from_string(backend.db_backend(), format!(
-            "WITH copy_keys AS ({COPY_KEYS})
+        db.execute_raw(Statement::from_string(
+            backend.db_backend(),
+            format!(
+                "WITH copy_keys AS ({COPY_KEYS})
              INSERT INTO module_artifact_data_physical_keys
                (storage_key,tenant_id,data_owner_id,namespace_instance_id,state)
              SELECT storage_key,tenant_id,data_owner_id,namespace_instance_id,'reserved'
@@ -123,13 +131,19 @@ impl MigrationTrait for Migration {
               WHERE NOT EXISTS (SELECT 1 FROM module_artifact_data_physical_keys physical
                                 WHERE physical.storage_key=copy.storage_key)
               GROUP BY storage_key,tenant_id,data_owner_id,namespace_instance_id"
-        ))).await?;
-        db.execute_raw(Statement::from_string(backend.db_backend(), format!(
-            "WITH copy_keys AS ({COPY_KEYS})
+            ),
+        ))
+        .await?;
+        db.execute_raw(Statement::from_string(
+            backend.db_backend(),
+            format!(
+                "WITH copy_keys AS ({COPY_KEYS})
              UPDATE module_artifact_data_physical_keys SET state='published'
               WHERE state='reserved' AND retired_at IS NULL
                 AND storage_key IN (SELECT storage_key FROM copy_keys WHERE is_published=1)"
-        ))).await?;
+            ),
+        ))
+        .await?;
 
         // Physical identity admission is a database invariant; the Rust owner
         // still owns authorization, byte verification and workflow transitions.
@@ -139,14 +153,16 @@ impl MigrationTrait for Migration {
                AND physical.tenant_id=NEW.tenant_id AND physical.data_owner_id=NEW.data_owner_id
                AND physical.namespace_instance_id=NEW.source_namespace_instance_id
                AND physical.state='published' AND physical.retired_at IS NULL)";
-        let invalid_target = |state: &str| format!(
-            "NOT EXISTS (
+        let invalid_target = |state: &str| {
+            format!(
+                "NOT EXISTS (
                 SELECT 1 FROM module_artifact_data_physical_keys physical
                  WHERE physical.storage_key=NEW.target_storage_key
                    AND physical.tenant_id=NEW.tenant_id AND physical.data_owner_id=NEW.data_owner_id
                    AND physical.namespace_instance_id=NEW.target_namespace_instance_id
                    AND physical.state='{state}' AND physical.retired_at IS NULL)"
-        );
+            )
+        };
         let invalid_insert = format!(
             "NEW.status<>'intent' OR NEW.source_storage_key=NEW.target_storage_key
                OR {invalid_source} OR {}",
@@ -195,6 +211,8 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("Object migration physical history cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "Object migration physical history cannot be removed safely".into(),
+        ))
     }
 }

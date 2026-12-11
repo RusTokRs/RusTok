@@ -1235,7 +1235,11 @@ async fn pre_moderation_holds_new_replies_until_a_moderator_approves_them() {
         assert_eq!(selected.content_plain_text, "Held");
         let page = replies
             .list_response_for_topic_with_locale_fallback(
-                tenant_id, reader, topic.id, filter.clone(), None,
+                tenant_id,
+                reader,
+                topic.id,
+                filter.clone(),
+                None,
             )
             .await
             .expect("held reply must not break owner list hydration");
@@ -1250,7 +1254,11 @@ async fn pre_moderation_holds_new_replies_until_a_moderator_approves_them() {
         ));
         let page = replies
             .list_response_for_topic_with_locale_fallback(
-                tenant_id, reader, topic.id, filter.clone(), None,
+                tenant_id,
+                reader,
+                topic.id,
+                filter.clone(),
+                None,
             )
             .await
             .expect("unauthorized held reply must be omitted, not redacted");

@@ -113,8 +113,9 @@ impl MigrationTrait for Migration {
                        BEGIN SELECT RAISE(ABORT, 'Physical object allocation is permanent'); END;
                      ALTER TABLE module_artifact_data_snapshot_copy_intents
                        ADD COLUMN source_namespace_instance_id TEXT NULL;
-"
-                ).await?;
+",
+                )
+                .await?;
             }
         }
 
@@ -327,7 +328,8 @@ impl MigrationTrait for Migration {
             .await?;
         if duplicate_physical_use.is_some() {
             return Err(DbErr::Migration(
-                "a physical key is reused by multiple object, chunk, or snapshot generations".into(),
+                "a physical key is reused by multiple object, chunk, or snapshot generations"
+                    .into(),
             ));
         }
 
@@ -480,8 +482,11 @@ impl MigrationTrait for Migration {
                 SupportedBackend::Sqlite => "CURRENT_TIMESTAMP",
             }
         );
-        db.execute_raw(Statement::from_string(backend.db_backend(), retire_collecting_sql))
-            .await?;
+        db.execute_raw(Statement::from_string(
+            backend.db_backend(),
+            retire_collecting_sql,
+        ))
+        .await?;
 
         Ok(())
     }

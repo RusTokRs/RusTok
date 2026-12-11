@@ -42,7 +42,7 @@ impl CommandProvider for BlogCommandProvider {
             ("blog", "cleanup-tokens") => cleanup_tokens::execute(&self.runtime, request).await,
             ("blog", "reconcile-comment-counts") => {
                 reconcile_comment_counts::execute(&self.runtime, request).await
-            },
+            }
             _ => Err(CliCoreError::UnknownCommand {
                 namespace: request.namespace,
                 name: request.name,

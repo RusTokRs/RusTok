@@ -32,7 +32,8 @@ impl FlexMutation {
         input: CreateFieldDefinitionInput,
     ) -> Result<FieldDefinitionObject> {
         let (tenant, auth, entity_type) =
-            require_attached_access(ctx, Permission::FLEX_SCHEMAS_CREATE, input.entity_type).await?;
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_CREATE, input.entity_type)
+                .await?;
         let runtime = runtime(ctx)?;
 
         let field_type: FieldType =
@@ -92,7 +93,8 @@ impl FlexMutation {
         input: UpdateFieldDefinitionInput,
     ) -> Result<FieldDefinitionObject> {
         let (tenant, auth, entity_type) =
-            require_attached_access(ctx, Permission::FLEX_SCHEMAS_UPDATE, input.entity_type).await?;
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_UPDATE, input.entity_type)
+                .await?;
         let runtime = runtime(ctx)?;
 
         let label = input
@@ -205,7 +207,8 @@ impl FlexMutation {
         input: SetAttachedFieldPolicyInput,
     ) -> Result<AttachedFieldPolicyObject> {
         let (tenant, _, entity_type) =
-            require_attached_access(ctx, Permission::FLEX_SCHEMAS_UPDATE, input.entity_type).await?;
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_UPDATE, input.entity_type)
+                .await?;
         let runtime = runtime(ctx)?;
         ensure_attached_policy_field_exists(runtime, tenant.id, &entity_type, &input.field_key)
             .await?;
@@ -241,7 +244,8 @@ impl FlexMutation {
         input: ResetAttachedFieldPolicyInput,
     ) -> Result<AttachedFieldPolicyObject> {
         let (tenant, _, entity_type) =
-            require_attached_access(ctx, Permission::FLEX_SCHEMAS_UPDATE, input.entity_type).await?;
+            require_attached_access(ctx, Permission::FLEX_SCHEMAS_UPDATE, input.entity_type)
+                .await?;
         let runtime = runtime(ctx)?;
         ensure_attached_policy_field_exists(runtime, tenant.id, &entity_type, &input.field_key)
             .await?;
@@ -342,7 +346,8 @@ impl FlexMutation {
         idempotency_key: Option<String>,
     ) -> Result<AttachedValuesObject> {
         let (_, auth, entity_type) =
-            require_attached_access(ctx, Permission::FLEX_ENTRIES_UPDATE, input.entity_type).await?;
+            require_attached_access(ctx, Permission::FLEX_ENTRIES_UPDATE, input.entity_type)
+                .await?;
         let runtime = runtime(ctx)?;
         let values = runtime
             .attached_values()

@@ -696,7 +696,11 @@ mod tests {
         )
         .await
         .expect_err("conflicting raw settings must be rejected");
-        assert!(error.to_string().contains("settings snapshot does not match"));
+        assert!(
+            error
+                .to_string()
+                .contains("settings snapshot does not match")
+        );
         let progress = ctx.shared_get::<BootstrapProgress>().unwrap();
         assert_eq!(*progress.0.lock().unwrap(), BootstrapStatus::ContextReady);
         assert!(!ctx.shared_contains::<rustok_core::ModuleRegistry>());

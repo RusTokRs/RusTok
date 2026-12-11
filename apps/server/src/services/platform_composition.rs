@@ -15,8 +15,8 @@ use rustok_modules::{
     ModuleCompositionBuildEnqueueResult, ModuleCompositionBuildEnqueuer,
     ModuleCompositionBuildLease, ModuleCompositionError, ModuleCompositionOperation,
     ModuleCompositionSnapshot, ModuleCompositionUpdate, ModuleControlPlane, ModuleDefinitionError,
-    ModulePresetSelection, SeaOrmModuleCompositionService, SharedStaticInstalledModuleReader, StaticInstalledModuleReader,
-    StaticInstalledModuleReaderError,
+    ModulePresetSelection, SeaOrmModuleCompositionService, SharedStaticInstalledModuleReader,
+    StaticInstalledModuleReader, StaticInstalledModuleReaderError,
 };
 use std::sync::Arc;
 
@@ -153,7 +153,8 @@ impl PlatformPresetPreview {
             return Err(PlatformCompositionError::RevisionConflict {
                 expected: expected_revision,
                 current: self.revision,
-            }.into());
+            }
+            .into());
         }
         if self.manifest_hash != expected_manifest_hash
             || self.preview.review_hash != expected_review_hash
@@ -226,18 +227,20 @@ impl PlatformPresetConfirmationError {
             Self::Review(PlatformPresetPreviewError::Composition(error)) => {
                 composition_failure(error)
             }
-            Self::Review(PlatformPresetPreviewError::Preview(NativePresetPreviewError::StaleReview)) => {
-                PortError::conflict("modules.composition_stale_preset_review", self.to_string())
-            }
+            Self::Review(PlatformPresetPreviewError::Preview(
+                NativePresetPreviewError::StaleReview,
+            )) => PortError::conflict("modules.composition_stale_preset_review", self.to_string()),
             Self::Review(PlatformPresetPreviewError::Preview(
                 NativePresetPreviewError::PackageChanged(_)
                 | NativePresetPreviewError::Manifest(ManifestError::ModulePackageRead { .. }),
             )) => PortError::unavailable("modules.composition_unavailable", self.to_string()),
-            Self::Review(PlatformPresetPreviewError::Preview(NativePresetPreviewError::ReviewHash(_))) => {
-                PortError::invariant_violation("modules.composition_invariant", self.to_string())
-            }
+            Self::Review(PlatformPresetPreviewError::Preview(
+                NativePresetPreviewError::ReviewHash(_),
+            )) => PortError::invariant_violation("modules.composition_invariant", self.to_string()),
             Self::Build(error) => composition_operation_failure(error),
-            Self::NoAdditions | Self::Blocked(_) | Self::Review(PlatformPresetPreviewError::Preview(_)) => {
+            Self::NoAdditions
+            | Self::Blocked(_)
+            | Self::Review(PlatformPresetPreviewError::Preview(_)) => {
                 PortError::validation("modules.composition_invalid_mutation", self.to_string())
             }
         }
@@ -398,7 +401,10 @@ impl PlatformCompositionService {
     ) -> Result<PlatformPresetPreview, PlatformPresetPreviewError> {
         let owner = ModuleControlPlane::new(db.clone()).composition();
         let snapshot = Self::snapshot_from_owner(
-            owner.active_snapshot().await.map_err(PlatformCompositionError::from)?,
+            owner
+                .active_snapshot()
+                .await
+                .map_err(PlatformCompositionError::from)?,
         )?;
         Self::preview_additive_snapshot(&snapshot, registry, selection)
     }
@@ -429,7 +435,11 @@ impl PlatformCompositionService {
         expected_review_hash: &str,
     ) -> Result<PlatformPresetPreview, PlatformPresetPreviewError> {
         let current = Self::preview_additive_presets(db, registry, selection).await?;
-        current.require_review(expected_revision, expected_manifest_hash, expected_review_hash)?;
+        current.require_review(
+            expected_revision,
+            expected_manifest_hash,
+            expected_review_hash,
+        )?;
         Ok(current)
     }
 
@@ -578,22 +588,33 @@ impl PlatformCompositionBuildService {
 
         let prepared = async {
             let snapshot = PlatformCompositionService::snapshot_from_owner(
-                owner.active_snapshot().await.map_err(PlatformCompositionError::from)
+                owner
+                    .active_snapshot()
+                    .await
+                    .map_err(PlatformCompositionError::from)
                     .map_err(PlatformPresetPreviewError::from)?,
-            ).map_err(PlatformPresetPreviewError::from)?;
+            )
+            .map_err(PlatformPresetPreviewError::from)?;
             // Reject stale base before package reads or candidate planning.
             if snapshot.revision != mutation.expected_revision {
                 return Err(PlatformPresetPreviewError::Composition(
                     PlatformCompositionError::RevisionConflict {
-                        expected: mutation.expected_revision, current: snapshot.revision,
-                    }
-                ).into());
+                        expected: mutation.expected_revision,
+                        current: snapshot.revision,
+                    },
+                )
+                .into());
             }
             if snapshot.manifest_hash != mutation.expected_manifest_hash {
-                return Err(PlatformPresetPreviewError::Preview(NativePresetPreviewError::StaleReview).into());
+                return Err(PlatformPresetPreviewError::Preview(
+                    NativePresetPreviewError::StaleReview,
+                )
+                .into());
             }
             let reviewed = PlatformCompositionService::preview_additive_snapshot(
-                &snapshot, registry, &mutation.selection,
+                &snapshot,
+                registry,
+                &mutation.selection,
             )?;
             reviewed.require_review(
                 mutation.expected_revision,
@@ -601,12 +622,15 @@ impl PlatformCompositionBuildService {
                 &mutation.expected_review_hash,
             )?;
             Self::prepare_preset_candidate(snapshot, reviewed.preview, mutation.context)
-        }.await;
+        }
+        .await;
 
         let (command, base_hash) = match prepared {
             Ok(command) => command,
             Err(error) => {
-                owner.fail_build_operation(lease, &error.receipt_failure()).await
+                owner
+                    .fail_build_operation(lease, &error.receipt_failure())
+                    .await
                     .map_err(PlatformCompositionError::from)
                     .map_err(PlatformCompositionBuildError::from)?;
                 return Err(error);
@@ -615,8 +639,14 @@ impl PlatformCompositionBuildService {
         // Always use the candidate branch: a preset must never replace the
         // serving composition merely because its build has been queued.
         Ok(Self::run_admitted_build(
-            event_publisher, registry, &owner, lease, command, Some(base_hash),
-        ).await?)
+            event_publisher,
+            registry,
+            &owner,
+            lease,
+            command,
+            Some(base_hash),
+        )
+        .await?)
     }
 
     fn prepare_preset_candidate(
@@ -632,9 +662,13 @@ impl PlatformCompositionBuildService {
         }
         let mut manifest_diff = ManifestDiff::default();
         for slug in &preview.added_modules {
-            let spec = preview.modules.get(slug)
+            let spec = preview
+                .modules
+                .get(slug)
                 .ok_or_else(|| ManifestError::UnknownModule(slug.clone()))?;
-            manifest_diff.changes.extend(ManifestDiff::added(slug, spec.version.as_deref()).changes);
+            manifest_diff
+                .changes
+                .extend(ManifestDiff::added(slug, spec.version.as_deref()).changes);
         }
         let mut manifest = snapshot.manifest;
         // Exact membership from the trusted recalculation, not from a client.
@@ -889,8 +923,10 @@ mod tests {
 
     #[test]
     fn additive_review_rejects_revision_aba_and_changed_hashes() {
-        use super::{NativePresetPreview, NativePresetPreviewError, PlatformCompositionError,
-            PlatformPresetPreview, PlatformPresetPreviewError};
+        use super::{
+            NativePresetPreview, NativePresetPreviewError, PlatformCompositionError,
+            PlatformPresetPreview, PlatformPresetPreviewError,
+        };
         let reviewed = PlatformPresetPreview {
             revision: 9,
             manifest_hash: "base".into(),
@@ -908,23 +944,30 @@ mod tests {
         assert!(matches!(
             reviewed.require_review(7, "base", "review"),
             Err(PlatformPresetPreviewError::Composition(
-                PlatformCompositionError::RevisionConflict { expected: 7, current: 9 }
+                PlatformCompositionError::RevisionConflict {
+                    expected: 7,
+                    current: 9
+                }
             ))
         ));
         for (base, review) in [("changed", "review"), ("base", "changed")] {
             assert!(matches!(
                 reviewed.require_review(9, base, review),
-                Err(PlatformPresetPreviewError::Preview(NativePresetPreviewError::StaleReview))
+                Err(PlatformPresetPreviewError::Preview(
+                    NativePresetPreviewError::StaleReview
+                ))
             ));
         }
     }
 
     #[test]
     fn stale_preset_confirmation_is_a_terminal_conflict() {
-        use super::{NativePresetPreviewError, PlatformPresetConfirmationError, PlatformPresetPreviewError};
-        let error = PlatformPresetConfirmationError::Review(
-            PlatformPresetPreviewError::Preview(NativePresetPreviewError::StaleReview),
-        );
+        use super::{
+            NativePresetPreviewError, PlatformPresetConfirmationError, PlatformPresetPreviewError,
+        };
+        let error = PlatformPresetConfirmationError::Review(PlatformPresetPreviewError::Preview(
+            NativePresetPreviewError::StaleReview,
+        ));
         assert!(!error.receipt_failure().retryable);
     }
 

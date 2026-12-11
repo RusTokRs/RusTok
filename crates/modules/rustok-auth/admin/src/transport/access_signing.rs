@@ -137,11 +137,9 @@ async fn access_signing_review_native(
             && authority.allows(HostAuthority::Manage)
             && let Some(control) = runtime.shared_get::<rustok_auth::SharedAccessActivation>()
         {
-            let selection = rustok_auth::AccessActivationSelection::parse(
-                &selection.generation,
-                selection.kid,
-            )
-            .ok_or_else(unavailable)?;
+            let selection =
+                rustok_auth::AccessActivationSelection::parse(&selection.generation, selection.kid)
+                    .ok_or_else(unavailable)?;
             can_activate = control.0.prepared_for(&selection).await;
         }
         (ready, can_activate)

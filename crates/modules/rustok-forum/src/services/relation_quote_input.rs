@@ -22,7 +22,9 @@ impl InlineQuoteExpectation {
     /// The editor token uses canonical nonnegative decimal strings, so no
     /// GraphQL Int or JavaScript number can truncate the i64 identifier.
     pub(crate) fn from_editor(value: Option<&str>) -> ForumResult<Option<Self>> {
-        let Some(value) = value else { return Ok(None); };
+        let Some(value) = value else {
+            return Ok(None);
+        };
         let invalid = || ForumError::Validation("Invalid expected Forum source revision".into());
         if value.is_empty() || value.len() > 19 || !value.bytes().all(|b| b.is_ascii_digit()) {
             return Err(invalid());
@@ -108,17 +110,23 @@ pub(crate) async fn resolve_inline_quote_removals(
         ));
     };
     if removals.is_empty() || removals.len() > FORUM_MAX_QUOTE_REFERENCES_PER_REVISION {
-        return Err(ForumError::Validation("Invalid saved quote removal count".into()));
+        return Err(ForumError::Validation(
+            "Invalid saved quote removal count".into(),
+        ));
     }
     let mut ids = BTreeSet::new();
     for removal in &removals {
         let Some(InlineQuoteExpectation::Exact(Some(id))) =
             InlineQuoteExpectation::from_editor(Some(removal.as_str()))?
         else {
-            return Err(ForumError::Validation("Invalid saved quote revision ID".into()));
+            return Err(ForumError::Validation(
+                "Invalid saved quote revision ID".into(),
+            ));
         };
         if !ids.insert(id) {
-            return Err(ForumError::Validation("Duplicate saved quote removal".into()));
+            return Err(ForumError::Validation(
+                "Duplicate saved quote removal".into(),
+            ));
         }
     }
     let (actual, quotes) = load_latest_quotes(db, tenant_id, source, locale).await?;
@@ -136,9 +144,14 @@ fn subtract_saved_quotes(
     quotes: Vec<ForumQuoteReference>,
     mut removals: BTreeSet<i64>,
 ) -> ForumResult<Vec<ForumQuoteReference>> {
-    let retained = quotes.into_iter().filter(|quote| !removals.remove(&quote.revision_id())).collect();
+    let retained = quotes
+        .into_iter()
+        .filter(|quote| !removals.remove(&quote.revision_id()))
+        .collect();
     if !removals.is_empty() {
-        return Err(ForumError::Validation("Quote removal is not attached to the asserted source revision".into()));
+        return Err(ForumError::Validation(
+            "Quote removal is not attached to the asserted source revision".into(),
+        ));
     }
     Ok(retained)
 }
@@ -323,7 +336,10 @@ mod tests {
             Some(InlineQuoteExpectation::Exact(Some(i64::MAX)))
         );
         for value in ["", "-1", "+1", "01", " 1", "1.0", "9223372036854775808"] {
-            assert!(InlineQuoteExpectation::from_editor(Some(value)).is_err(), "{value}");
+            assert!(
+                InlineQuoteExpectation::from_editor(Some(value)).is_err(),
+                "{value}"
+            );
         }
     }
 
@@ -346,10 +362,15 @@ mod removal_tests {
         let first = ForumQuoteReference::new(target, 7).unwrap();
         let second = ForumQuoteReference::new(target, i64::MAX).unwrap();
         assert_eq!(
-            subtract_saved_quotes(vec![first.clone(), second.clone()], BTreeSet::from([7])).unwrap(),
+            subtract_saved_quotes(vec![first.clone(), second.clone()], BTreeSet::from([7]))
+                .unwrap(),
             vec![second.clone()]
         );
         assert!(subtract_saved_quotes(vec![first.clone()], BTreeSet::from([8])).is_err());
-        assert!(subtract_saved_quotes(vec![first, second], BTreeSet::from([7, i64::MAX])).unwrap().is_empty());
+        assert!(
+            subtract_saved_quotes(vec![first, second], BTreeSet::from([7, i64::MAX]))
+                .unwrap()
+                .is_empty()
+        );
     }
 }

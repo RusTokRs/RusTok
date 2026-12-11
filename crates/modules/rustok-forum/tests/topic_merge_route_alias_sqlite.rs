@@ -6,7 +6,8 @@ use std::sync::Arc;
 use rustok_core::{MigrationSource, SecurityContext, UserRole};
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateTopicInput, ForumModule, ForumTopicMergeService,
-    ForumTopicRouteDisposition, ForumTopicRouteService, MergeForumTopicInput, RenameForumTopicSlugInput, TopicService,
+    ForumTopicRouteDisposition, ForumTopicRouteService, MergeForumTopicInput,
+    RenameForumTopicSlugInput, TopicService,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -334,40 +335,78 @@ async fn restored_topic_can_rename_and_merge_without_rewriting_delete_history() 
     let admin = SecurityContext::new(UserRole::Admin, Some(actor_id));
     let category_id = create_category(&db, tenant_id, admin.clone()).await?;
     let source = create_topic(
-        &db, &event_bus, tenant_id, category_id, admin.clone(), "ru",
-        "Restored source", "restored-source",
-    ).await?;
+        &db,
+        &event_bus,
+        tenant_id,
+        category_id,
+        admin.clone(),
+        "ru",
+        "Restored source",
+        "restored-source",
+    )
+    .await?;
     let target = create_topic(
-        &db, &event_bus, tenant_id, category_id, admin.clone(), "en",
-        "Retained target", "retained-target",
-    ).await?;
+        &db,
+        &event_bus,
+        tenant_id,
+        category_id,
+        admin.clone(),
+        "en",
+        "Retained target",
+        "retained-target",
+    )
+    .await?;
     let topics = TopicService::new(db.clone(), event_bus.clone())
         .with_settings_providers(posting_cooldown::zero_cooldown_providers());
     let routes = ForumTopicRouteService::new(db.clone());
     let short = ForumTopicRouteService::short_identity(source);
     topics.delete(tenant_id, source, admin.clone()).await?;
-    let deleted = routes.resolve(tenant_id, "ru", &short, "restored-source").await?;
+    let deleted = routes
+        .resolve(tenant_id, "ru", &short, "restored-source")
+        .await?;
     assert_eq!(deleted.disposition, ForumTopicRouteDisposition::Gone);
     let alias_id = deleted.alias_id.expect("immutable deletion alias");
 
     topics.restore(tenant_id, source, admin.clone()).await?;
-    let restored = routes.resolve(tenant_id, "ru", &short, "restored-source").await?;
+    let restored = routes
+        .resolve(tenant_id, "ru", &short, "restored-source")
+        .await?;
     assert_eq!(restored.disposition, ForumTopicRouteDisposition::Canonical);
 
-    topics.rename_slug(tenant_id, source, admin.clone(), RenameForumTopicSlugInput {
-        locale: "ru".to_string(),
-        slug: "renamed-source".to_string(),
-    }).await?;
-    topics.rename_slug(tenant_id, source, admin.clone(), RenameForumTopicSlugInput {
-        locale: "ru".to_string(),
-        slug: "restored-source".to_string(),
-    }).await?;
+    topics
+        .rename_slug(
+            tenant_id,
+            source,
+            admin.clone(),
+            RenameForumTopicSlugInput {
+                locale: "ru".to_string(),
+                slug: "renamed-source".to_string(),
+            },
+        )
+        .await?;
+    topics
+        .rename_slug(
+            tenant_id,
+            source,
+            admin.clone(),
+            RenameForumTopicSlugInput {
+                locale: "ru".to_string(),
+                slug: "restored-source".to_string(),
+            },
+        )
+        .await?;
     ForumTopicMergeService::new(db.clone(), event_bus)
-        .merge_topic(tenant_id, target, admin.clone(), MergeForumTopicInput {
-            operation_id: Uuid::new_v4(),
-            source_topic_id: source,
-            reason: "Merge restored source".to_string(),
-        }).await?;
+        .merge_topic(
+            tenant_id,
+            target,
+            admin.clone(),
+            MergeForumTopicInput {
+                operation_id: Uuid::new_v4(),
+                source_topic_id: source,
+                reason: "Merge restored source".to_string(),
+            },
+        )
+        .await?;
 
     // Cleanup of the archived source removes its live route. Both historical
     // aliases must still follow the canonical merge edge.
@@ -375,7 +414,10 @@ async fn restored_topic_can_rename_and_merge_without_rewriting_delete_history() 
     for slug in ["restored-source", "renamed-source"] {
         let resolved = routes.resolve(tenant_id, "ru", &short, slug).await?;
         assert_eq!(resolved.disposition, ForumTopicRouteDisposition::Redirect);
-        assert_eq!(resolved.canonical.expect("retained target").topic_id, target);
+        assert_eq!(
+            resolved.canonical.expect("retained target").topic_id,
+            target
+        );
         if slug == "restored-source" {
             assert_eq!(resolved.alias_id, Some(alias_id));
         }
@@ -386,6 +428,9 @@ async fn restored_topic_can_rename_and_merge_without_rewriting_delete_history() 
         vec![tenant_id.into(), alias_id.into()],
     )).await?.expect("original alias");
     assert_eq!(history.try_get::<String>("", "disposition")?, "gone");
-    assert_eq!(history.try_get::<Option<Uuid>>("", "target_topic_id")?, None);
+    assert_eq!(
+        history.try_get::<Option<Uuid>>("", "target_topic_id")?,
+        None
+    );
     Ok(())
 }

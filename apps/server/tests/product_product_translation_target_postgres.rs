@@ -186,7 +186,10 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         assert!(!validation.accepted);
         assert!(validation.issues.iter().any(|issue| {
             issue.code == code
-                && issue.field.as_ref().is_some_and(|key| key.as_str() == field_key)
+                && issue
+                    .field
+                    .as_ref()
+                    .is_some_and(|key| key.as_str() == field_key)
         }));
     }
 
@@ -222,7 +225,9 @@ async fn run_contract(database_url: &str) -> TestResult<()> {
         .read_resource(read_context(tenant_id, "replica-two"), read_request.clone())
         .await?;
     assert_eq!(
-        field(&first_snapshot, "description").exact_target_value.as_deref(),
+        field(&first_snapshot, "description")
+            .exact_target_value
+            .as_deref(),
         Some("Produit saisonnier <format>")
     );
     assert_eq!(
@@ -564,7 +569,10 @@ async fn assert_handle_preflight(
     assert!(!taken.accepted);
     assert!(taken.issues.iter().any(|issue| {
         issue.code == "target_handle_conflict"
-            && issue.field.as_ref().is_some_and(|key| key.as_str() == "handle")
+            && issue
+                .field
+                .as_ref()
+                .is_some_and(|key| key.as_str() == "handle")
     }));
 
     let conflict = provider

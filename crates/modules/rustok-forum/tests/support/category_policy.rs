@@ -5,7 +5,9 @@ use rustok_forum::{
     entities::{forum_category, forum_category_policy, forum_topic},
     state_machine::TopicStatus,
 };
-use sea_orm::{ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait, IntoActiveModel};
+use sea_orm::{
+    ActiveModelTrait, ActiveValue::Set, DatabaseConnection, EntityTrait, IntoActiveModel,
+};
 use uuid::Uuid;
 
 use super::{TestResult, test_error};
@@ -136,25 +138,41 @@ async fn exercise_visibility_replay(db: &DatabaseConnection) -> TestResult<()> {
     let public = SetForumCategoryVisibilityPolicyInput {
         visibility: ForumCategoryVisibility::Public,
     };
-    let implicit = visibility.set(tenant, category, admin.clone(), public.clone()).await?;
+    let implicit = visibility
+        .set(tenant, category, admin.clone(), public.clone())
+        .await?;
     assert_eq!(implicit.configured_visibility, None);
-    assert!(forum_category_policy::Entity::find_by_id(category).one(db).await?.is_none());
+    assert!(
+        forum_category_policy::Entity::find_by_id(category)
+            .one(db)
+            .await?
+            .is_none()
+    );
 
     CategoryService::new(db.clone())
         .set_topic_policy(
             tenant,
             category,
             admin.clone(),
-            UpdateCategoryTopicPolicyInput { allows_topics: false },
+            UpdateCategoryTopicPolicyInput {
+                allows_topics: false,
+            },
         )
         .await?;
     let original = forum_category_policy::Entity::find_by_id(category)
         .one(db)
         .await?
         .ok_or_else(|| test_error("missing topic policy"))?;
-    let replay = visibility.set(tenant, category, admin.clone(), public).await?;
+    let replay = visibility
+        .set(tenant, category, admin.clone(), public)
+        .await?;
     assert_eq!(replay, implicit);
-    assert_eq!(forum_category_policy::Entity::find_by_id(category).one(db).await?, Some(original.clone()));
+    assert_eq!(
+        forum_category_policy::Entity::find_by_id(category)
+            .one(db)
+            .await?,
+        Some(original.clone())
+    );
 
     let mut active = original.into_active_model();
     active.visibility_override = Set(Some(ForumCategoryVisibility::Authenticated));
@@ -169,7 +187,15 @@ async fn exercise_visibility_replay(db: &DatabaseConnection) -> TestResult<()> {
             },
         )
         .await?;
-    assert_eq!(replay.configured_visibility, Some(ForumCategoryVisibility::Authenticated));
-    assert_eq!(forum_category_policy::Entity::find_by_id(category).one(db).await?, Some(explicit));
+    assert_eq!(
+        replay.configured_visibility,
+        Some(ForumCategoryVisibility::Authenticated)
+    );
+    assert_eq!(
+        forum_category_policy::Entity::find_by_id(category)
+            .one(db)
+            .await?,
+        Some(explicit)
+    );
     Ok(())
 }

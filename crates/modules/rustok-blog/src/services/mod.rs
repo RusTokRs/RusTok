@@ -20,8 +20,7 @@ pub use category::{CategoryCommandService, CategoryService};
 pub use comment::CommentService;
 pub use comment_projection::{
     BlogCommentCountReconciliationChange, BlogCommentCountReconciliationReport,
-    BlogCommentProjectionHandler,
-    MAX_COMMENT_COUNT_RECONCILIATION_BATCH,
+    BlogCommentProjectionHandler, MAX_COMMENT_COUNT_RECONCILIATION_BATCH,
 };
 pub use orchestration::*;
 pub(crate) use post::BLOG_POST_TARGET_TYPE;

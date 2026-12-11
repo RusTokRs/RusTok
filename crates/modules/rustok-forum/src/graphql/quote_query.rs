@@ -89,7 +89,11 @@ impl ForumQuoteContentQuery {
             service
                 .resolve_authenticated_storefront_visible(
                     tenant_id,
-                    security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions),
+                    security_context_from_access_token(
+                        auth.user_id,
+                        &auth.grant_type,
+                        &auth.permissions,
+                    ),
                     context,
                     target,
                     revision_id,
@@ -163,7 +167,11 @@ impl ForumQuoteContentQuery {
             .quote_content_read_service(db.clone())
             .resolve_authenticated_owner_visible(
                 tenant_id,
-                security_context_from_access_token(auth.user_id, &auth.grant_type, &auth.permissions),
+                security_context_from_access_token(
+                    auth.user_id,
+                    &auth.grant_type,
+                    &auth.permissions,
+                ),
                 context,
                 target,
                 revision_id,
@@ -196,7 +204,10 @@ mod tests {
 
     #[test]
     fn exact_quote_read_accepts_full_positive_i64_decimal_range() {
-        assert_eq!(parse_quote_revision_id("9223372036854775807").unwrap(), i64::MAX);
+        assert_eq!(
+            parse_quote_revision_id("9223372036854775807").unwrap(),
+            i64::MAX
+        );
         for invalid in ["", "0", "-1", "+1", "01", " 1", "9223372036854775808"] {
             assert!(parse_quote_revision_id(invalid).is_err(), "{invalid}");
         }

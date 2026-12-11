@@ -16,8 +16,8 @@ use rustok_translation_targets::{
     TranslationTargetCapability, TranslationTargetProvider, TranslationTargetRegistry,
 };
 use sea_orm::{
-    ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter, QueryOrder, Set,
-    TransactionTrait,
+    ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
+    QueryOrder, Set, TransactionTrait,
     sea_query::{Expr, OnConflict},
 };
 use serde::{Deserialize, Serialize};
@@ -283,7 +283,6 @@ impl TranslationWorkflowService {
             .await?;
         }
 
-
         let now = Utc::now().fixed_offset();
         let job_id = generate_id();
         let transaction = self.database.begin().await?;
@@ -536,7 +535,8 @@ impl TranslationWorkflowService {
                 "AI and import proposals require their dedicated operation".to_string(),
             ));
         }
-        self.save_proposal_with_assignment(context, input, true).await
+        self.save_proposal_with_assignment(context, input, true)
+            .await
     }
 
     pub(crate) async fn save_imported_proposal(
@@ -545,7 +545,8 @@ impl TranslationWorkflowService {
         mut input: SaveProposalInput,
     ) -> TranslationResult<ProposalRecord> {
         input.origin = ProposalOrigin::Import;
-        self.save_proposal_with_assignment(context, input, true).await
+        self.save_proposal_with_assignment(context, input, true)
+            .await
     }
 
     pub(crate) async fn save_machine_proposal(
@@ -554,7 +555,8 @@ impl TranslationWorkflowService {
         mut input: SaveProposalInput,
     ) -> TranslationResult<ProposalRecord> {
         input.origin = ProposalOrigin::Ai;
-        self.save_proposal_with_assignment(context, input, true).await
+        self.save_proposal_with_assignment(context, input, true)
+            .await
     }
 
     pub(crate) async fn save_recovered_machine_proposal(
@@ -584,7 +586,12 @@ impl TranslationWorkflowService {
         if let Some(existing) =
             find_proposal_by_idempotency(&self.database, tenant_id, &idempotency_key).await?
         {
-            return replay_proposal(existing, &context, &request_hash, enforce_current_assignment);
+            return replay_proposal(
+                existing,
+                &context,
+                &request_hash,
+                enforce_current_assignment,
+            );
         }
 
         let item = find_item(&self.database, tenant_id, input.item_id).await?;
@@ -630,7 +637,12 @@ impl TranslationWorkflowService {
             find_proposal_by_idempotency(&transaction, tenant_id, &idempotency_key).await?
         {
             transaction.rollback().await?;
-            return replay_proposal(existing, &context, &request_hash, enforce_current_assignment);
+            return replay_proposal(
+                existing,
+                &context,
+                &request_hash,
+                enforce_current_assignment,
+            );
         }
         let current = find_item(&transaction, tenant_id, item.id).await?;
         if current.revision != item.revision || current.status != item.status {
@@ -676,7 +688,12 @@ impl TranslationWorkflowService {
             .ok_or(TranslationError::WorkflowRevisionConflict)?;
         if persisted.id != proposal_id {
             transaction.rollback().await?;
-            return replay_proposal(persisted, &context, &request_hash, enforce_current_assignment);
+            return replay_proposal(
+                persisted,
+                &context,
+                &request_hash,
+                enforce_current_assignment,
+            );
         }
         let update = job_item::Entity::update_many()
             .col_expr(job_item::Column::Status, Expr::value("draft"))
@@ -884,8 +901,7 @@ impl TranslationWorkflowService {
         }
         lock_job_aggregate(&transaction, tenant_id, item.job_id).await?;
         if let Some(existing) =
-            find_proposal_by_approval_idempotency(&transaction, tenant_id, &idempotency_key)
-                .await?
+            find_proposal_by_approval_idempotency(&transaction, tenant_id, &idempotency_key).await?
         {
             transaction.rollback().await?;
             return replay_approval(existing, &context, &request_hash);
@@ -2285,13 +2301,14 @@ impl TranslationWorkflowService {
                 },
             )
             .await?;
-        let job_completed = self.complete_job_if_terminal(
-            &transaction,
-            operation.tenant_id,
-            item.job_id,
-            event_actor_id,
-        )
-        .await?;
+        let job_completed = self
+            .complete_job_if_terminal(
+                &transaction,
+                operation.tenant_id,
+                item.job_id,
+                event_actor_id,
+            )
+            .await?;
         refresh_job_progress(&transaction, operation.tenant_id, item.job_id).await?;
         transaction.commit().await?;
         if job_completed {
@@ -2949,7 +2966,10 @@ fn patch_from_persisted(
     approval_receipt_id: &str,
 ) -> TranslationResult<TranslationPatchRequest> {
     for field in &fields {
-        let source = snapshot.fields.iter().find(|source| source.descriptor.key == field.key)
+        let source = snapshot
+            .fields
+            .iter()
+            .find(|source| source.descriptor.key == field.key)
             .ok_or(TranslationError::WorkflowRevisionConflict)?;
         if source.source_hash != field.expected_source_hash {
             return Err(TranslationError::WorkflowRevisionConflict);

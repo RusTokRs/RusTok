@@ -16,7 +16,9 @@ impl ServerFeatureGraph {
     }
 
     pub fn select(&self, installed: impl Fn(&str) -> bool) -> Result<Vec<String>, String> {
-        let defaults = self.features.get("default")
+        let defaults = self
+            .features
+            .get("default")
             .ok_or_else(|| "server Cargo.toml must declare default features".to_owned())?;
         let roots = server_features(defaults, &installed)?;
         let mut selected = Vec::new();
@@ -28,13 +30,21 @@ impl ServerFeatureGraph {
 
             // Plain Cargo defaults match the shipped full manifest. Candidate
             // builds expand only the connectors that survive reviewed selection.
-            let connectors = self.features.get(&feature)
+            let connectors = self
+                .features
+                .get(&feature)
                 .ok_or_else(|| format!("server Cargo.toml must declare {feature}"))?;
             for connector in connectors {
-                let slug = connector.strip_prefix("mod-").filter(|slug| !slug.is_empty())
-                    .ok_or_else(|| format!("invalid connector feature '{connector}' in {feature}"))?;
+                let slug = connector
+                    .strip_prefix("mod-")
+                    .filter(|slug| !slug.is_empty())
+                    .ok_or_else(|| {
+                        format!("invalid connector feature '{connector}' in {feature}")
+                    })?;
                 if !self.features.contains_key(connector) {
-                    return Err(format!("unknown connector feature '{connector}' in {feature}"));
+                    return Err(format!(
+                        "unknown connector feature '{connector}' in {feature}"
+                    ));
                 }
                 if installed(slug) && !selected.contains(connector) {
                     selected.push(connector.clone());
@@ -47,7 +57,9 @@ impl ServerFeatureGraph {
         const OPT_INS: &str = "native-composition-opt-ins";
         if let Some(opt_ins) = self.features.get(OPT_INS) {
             for feature in opt_ins {
-                let slug = feature.strip_prefix("mod-").filter(|slug| !slug.is_empty())
+                let slug = feature
+                    .strip_prefix("mod-")
+                    .filter(|slug| !slug.is_empty())
                     .ok_or_else(|| format!("invalid module feature '{feature}' in {OPT_INS}"))?;
                 if !self.features.contains_key(feature) {
                     return Err(format!("unknown module feature '{feature}' in {OPT_INS}"));
@@ -71,13 +83,19 @@ impl ServerFeatureGraph {
             if !visited.insert(feature) {
                 continue;
             }
-            let edges = self.features.get(feature)
+            let edges = self
+                .features
+                .get(feature)
                 .ok_or_else(|| format!("unknown explicit server feature '{feature}'"))?;
             if let Some(slug) = feature.strip_prefix("mod-") {
                 modules.insert(slug.to_owned());
             }
-            pending.extend(edges.iter().filter(|edge| self.features.contains_key(edge.as_str()))
-                .map(String::as_str));
+            pending.extend(
+                edges
+                    .iter()
+                    .filter(|edge| self.features.contains_key(edge.as_str()))
+                    .map(String::as_str),
+            );
         }
         Ok(modules)
     }
@@ -102,7 +120,11 @@ pub fn unexpected_module_features(
     effective: &BTreeSet<String>,
     installed: impl Fn(&str) -> bool,
 ) -> Vec<String> {
-    effective.iter().filter(|slug| !installed(slug)).cloned().collect()
+    effective
+        .iter()
+        .filter(|slug| !installed(slug))
+        .cloned()
+        .collect()
 }
 
 struct ManagedModule {
@@ -169,10 +191,11 @@ pub fn leptos_features(
         // AI's admin UI can be selected independently of the still-blocked
         // native membership/lifecycle transition. Do not admit AI candidates
         // merely because the frontend edge is now optional.
-        .chain((surface == LeptosSurface::Admin && installed("ai"))
-            .then(|| "ui-ai".to_owned()))
-        .chain((surface == LeptosSurface::Admin && installed("digital_key"))
-            .then(|| "ui-digital-key".to_owned()))
+        .chain((surface == LeptosSurface::Admin && installed("ai")).then(|| "ui-ai".to_owned()))
+        .chain(
+            (surface == LeptosSurface::Admin && installed("digital_key"))
+                .then(|| "ui-digital-key".to_owned()),
+        )
         .collect()
 }
 
@@ -217,7 +240,8 @@ mod tests {
 
     #[test]
     fn default_connector_group_does_not_restore_removed_connector() {
-        let graph = ServerFeatureGraph::from_cargo_toml(r#"
+        let graph = ServerFeatureGraph::from_cargo_toml(
+            r#"
 [features]
 default = ["mod-blog", "mod-forum", "mod-forms", "mod-tax", "native-default-connectors"]
 native-default-connectors = ["mod-ai_media_connector"]
@@ -228,7 +252,9 @@ mod-tax = []
 mod-ai_media_connector = ["mod-ai", "mod-media"]
 mod-ai = []
 mod-media = []
-"#).unwrap();
+"#,
+        )
+        .unwrap();
         let omitted = graph.select(|slug| slug == "media").unwrap();
         assert!(omitted.is_empty());
         let present = graph.select(|slug| slug == "ai_media_connector").unwrap();
@@ -241,7 +267,8 @@ mod-media = []
 
     #[test]
     fn tax_is_backend_only_and_cannot_be_hidden_by_a_feature_alias() {
-        let graph = ServerFeatureGraph::from_cargo_toml(r#"
+        let graph = ServerFeatureGraph::from_cargo_toml(
+            r#"
 [features]
 default = ["mod-blog", "mod-forum", "mod-forms", "mod-tax", "mod-cart"]
 mod-blog = []
@@ -251,43 +278,87 @@ mod-tax = []
 mod-cart = ["checkout"]
 checkout = ["mod-tax", "loop", "dep:tax", "other/mod-secret"]
 loop = ["checkout"]
-"#).unwrap();
+"#,
+        )
+        .unwrap();
         let roots = graph.select(|slug| slug == "cart").unwrap();
         assert_eq!(roots, ["mod-cart"]);
         let effective = graph.effective_module_slugs(&roots).unwrap();
-        assert_eq!(effective, BTreeSet::from(["cart".to_owned(), "tax".to_owned()]));
-        assert_eq!(unexpected_module_features(&effective, |slug| slug == "cart"), ["tax"]);
-        assert!(unexpected_module_features(&effective, |slug| matches!(slug, "cart" | "tax")).is_empty());
+        assert_eq!(
+            effective,
+            BTreeSet::from(["cart".to_owned(), "tax".to_owned()])
+        );
+        assert_eq!(
+            unexpected_module_features(&effective, |slug| slug == "cart"),
+            ["tax"]
+        );
+        assert!(
+            unexpected_module_features(&effective, |slug| matches!(slug, "cart" | "tax"))
+                .is_empty()
+        );
         assert!(supports_native_membership_candidate("tax"));
         for surface in [LeptosSurface::Admin, LeptosSurface::Storefront] {
-            assert_eq!(leptos_features(surface, "ssr", |slug| slug == "tax"), ["ssr"]);
+            assert_eq!(
+                leptos_features(surface, "ssr", |slug| slug == "tax"),
+                ["ssr"]
+            );
         }
-        assert!(graph.effective_module_slugs(&["missing".to_owned()]).is_err());
+        assert!(
+            graph
+                .effective_module_slugs(&["missing".to_owned()])
+                .is_err()
+        );
     }
 
     #[test]
     fn ai_admin_selection_is_independent_of_blog_and_native_membership_admission() {
         for mode in ["ssr", "hydrate", "csr"] {
-            assert_eq!(leptos_features(LeptosSurface::Admin, mode, |slug| slug == "ai"),
-                [mode, "ui-ai"]);
-            assert_eq!(leptos_features(LeptosSurface::Admin, mode, |slug| slug == "blog"),
-                [mode, "ui-blog"]);
-            assert_eq!(leptos_features(LeptosSurface::Admin, mode, |slug| matches!(slug, "ai" | "blog")),
-                [mode, "ui-blog", "ui-ai"]);
-            assert_eq!(leptos_features(LeptosSurface::Admin, mode, |_| false), [mode]);
+            assert_eq!(
+                leptos_features(LeptosSurface::Admin, mode, |slug| slug == "ai"),
+                [mode, "ui-ai"]
+            );
+            assert_eq!(
+                leptos_features(LeptosSurface::Admin, mode, |slug| slug == "blog"),
+                [mode, "ui-blog"]
+            );
+            assert_eq!(
+                leptos_features(LeptosSurface::Admin, mode, |slug| matches!(
+                    slug,
+                    "ai" | "blog"
+                )),
+                [mode, "ui-blog", "ui-ai"]
+            );
+            assert_eq!(
+                leptos_features(LeptosSurface::Admin, mode, |_| false),
+                [mode]
+            );
         }
-        assert_eq!(leptos_features(LeptosSurface::Storefront, "ssr", |slug| slug == "ai"),
-            ["ssr"]);
+        assert_eq!(
+            leptos_features(LeptosSurface::Storefront, "ssr", |slug| slug == "ai"),
+            ["ssr"]
+        );
         assert!(!supports_native_membership_candidate("ai"));
     }
 
     #[test]
     fn ai_admin_cargo_edges_do_not_enable_ai_from_render_modes_or_blog() {
-        let admin: toml::Value = toml::from_str(include_str!("../../../../apps/admin/Cargo.toml")).unwrap();
-        let server = ServerFeatureGraph::from_cargo_toml(include_str!("../../../../apps/server/Cargo.toml")).unwrap();
-        assert_eq!(admin["dependencies"]["rustok-ai-admin"]["optional"].as_bool(), Some(true));
-        let feature = |name: &str| admin["features"][name].as_array().unwrap()
-            .iter().map(|edge| edge.as_str().unwrap()).collect::<Vec<_>>();
+        let admin: toml::Value =
+            toml::from_str(include_str!("../../../../apps/admin/Cargo.toml")).unwrap();
+        let server =
+            ServerFeatureGraph::from_cargo_toml(include_str!("../../../../apps/server/Cargo.toml"))
+                .unwrap();
+        assert_eq!(
+            admin["dependencies"]["rustok-ai-admin"]["optional"].as_bool(),
+            Some(true)
+        );
+        let feature = |name: &str| {
+            admin["features"][name]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|edge| edge.as_str().unwrap())
+                .collect::<Vec<_>>()
+        };
         assert_eq!(feature("ui-ai"), ["dep:rustok-ai-admin"]);
         assert!(feature("default").contains(&"ui-ai"));
         assert!(feature("ssr").contains(&"rustok-ai-admin?/ssr"));
@@ -295,12 +366,21 @@ loop = ["checkout"]
         assert!(feature("ui-blog").contains(&"rustok-ai-admin?/blog-drafts"));
         for mode in ["ssr", "hydrate", "csr", "ui-blog"] {
             assert!(!feature(mode).iter().any(|edge| {
-                *edge == "ui-ai" || *edge == "dep:rustok-ai-admin"
+                *edge == "ui-ai"
+                    || *edge == "dep:rustok-ai-admin"
                     || edge.starts_with("rustok-ai-admin/")
             }));
         }
-        assert!(server.features["mod-ai"].iter().any(|edge| edge == "rustok-admin?/ui-ai"));
-        assert!(!server.features["embed-admin"].iter().any(|edge| edge.contains("ui-ai")));
+        assert!(
+            server.features["mod-ai"]
+                .iter()
+                .any(|edge| edge == "rustok-admin?/ui-ai")
+        );
+        assert!(
+            !server.features["embed-admin"]
+                .iter()
+                .any(|edge| edge.contains("ui-ai"))
+        );
     }
 
     #[test]

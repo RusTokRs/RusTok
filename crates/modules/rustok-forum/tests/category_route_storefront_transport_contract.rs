@@ -124,16 +124,23 @@ fn transport_slice_does_not_mount_or_add_seo_policy() {
 #[test]
 fn category_route_context_is_bound_before_route_lookup() {
     let graphql = read("crates/modules/rustok-forum/src/graphql/category_route_query.rs");
-    let native = read("crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs");
-    let graphql = graphql.split("async fn resolve_authorized_public_category_route(")
-        .nth(1).expect("GraphQL category route owner");
-    let native = native.split("async fn storefront_category_route_native(")
-        .nth(1).expect("native category route owner");
+    let native =
+        read("crates/modules/rustok-forum/storefront/src/transport/native_server_adapter.rs");
+    let graphql = graphql
+        .split("async fn resolve_authorized_public_category_route(")
+        .nth(1)
+        .expect("GraphQL category route owner");
+    let native = native
+        .split("async fn storefront_category_route_native(")
+        .nth(1)
+        .expect("native category route owner");
     for (source, lookup) in [
         (graphql, ".category_route_service(db.clone())"),
         (native, "ForumCategoryRouteService::new("),
     ] {
-        let context = source.find("validate_forum_read_context(").expect("context admission");
+        let context = source
+            .find("validate_forum_read_context(")
+            .expect("context admission");
         let route = source.find(lookup).expect("route lookup");
         assert!(context < route);
     }

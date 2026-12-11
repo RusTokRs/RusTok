@@ -15,16 +15,15 @@ use rustok_forum::entities::{forum_domain_event, forum_relation_revision, forum_
 use rustok_forum::{
     CategoryService, CreateCategoryInput, CreateReplyInput, CreateTopicInput,
     ForumAudienceConstraints, ForumModule, ForumNotificationRecipientContextPort,
-    ForumNotificationRecipientContextRequest, ForumTopicAudiencePolicyService, ReplyService,
-    ForumSubscriptionLevel, SetForumTopicAudiencePolicyInput,
+    ForumNotificationRecipientContextRequest, ForumSubscriptionLevel,
+    ForumTopicAudiencePolicyService, ReplyService, SetForumTopicAudiencePolicyInput,
     SharedForumNotificationRecipientContextPort, SubscriptionService, TopicService,
     UpdateForumSubscriptionInput,
 };
 use rustok_notifications::NotificationsModule;
 use rustok_notifications::{
     AuthorizeNotificationCandidateRequest, DescribeNotificationRequest, NotificationSourceEventRef,
-    ResolveNotificationAudienceRequest,
-    materialize_notification_source_registry,
+    ResolveNotificationAudienceRequest, materialize_notification_source_registry,
 };
 use rustok_outbox::{OutboxModule, OutboxTransport, TransactionalEventBus};
 use rustok_taxonomy::TaxonomyModule;
@@ -337,7 +336,11 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
             topic.id,
             customer.clone(),
             context(),
-            input(ForumSubscriptionLevel::Normal, Some(false), tracking.revision),
+            input(
+                ForumSubscriptionLevel::Normal,
+                Some(false),
+                tracking.revision,
+            ),
         )
         .await
         .expect("explicit mention opt-out should be stored");
@@ -371,7 +374,11 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
             topic.id,
             customer,
             context(),
-            input(ForumSubscriptionLevel::Normal, Some(true), disabled.revision),
+            input(
+                ForumSubscriptionLevel::Normal,
+                Some(true),
+                disabled.revision,
+            ),
         )
         .await
         .expect("mention opt-in should restore delivery eligibility");
@@ -496,7 +503,12 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         source_revision: topic_customer_ref.source_revision(),
         descriptor: topic_descriptor.clone(),
     };
-    assert!(provider.authorize_candidate(candidate.clone()).await.expect("retained candidate"));
+    assert!(
+        provider
+            .authorize_candidate(candidate.clone())
+            .await
+            .expect("retained candidate")
+    );
 
     // A materialized empty projection represents removal of all mentions.
     append_mention_revision(&db, tenant_id, topic.id, "1".repeat(64)).await;
@@ -520,7 +532,12 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
         .expect("removed mention settles without delivery");
     assert!(removed.recipients().is_empty());
     assert!(removed.is_complete());
-    assert!(!provider.authorize_candidate(candidate.clone()).await.expect("removed candidate"));
+    assert!(
+        !provider
+            .authorize_candidate(candidate.clone())
+            .await
+            .expect("removed candidate")
+    );
     assert_eq!(
         provider
             .visible_mention_occurred_at(topic_customer_ref.clone(), customer_id)
@@ -530,9 +547,8 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
     );
 
     append_mention_revision(&db, tenant_id, topic.id, "2".repeat(64)).await;
-    let readded = seed_user_mention_event(
-        &db, tenant_id, author_id, "topic", topic.id, customer_id,
-    ).await;
+    let readded =
+        seed_user_mention_event(&db, tenant_id, author_id, "topic", topic.id, customer_id).await;
     assert_eq!(
         provider
             .visible_mention_occurred_at(source_event_ref(&readded), customer_id)
@@ -547,7 +563,12 @@ async fn mention_description_and_audience_use_the_exact_recipient_for_topics_and
             .expect("old mention must not revive after re-addition"),
         None,
     );
-    assert!(!provider.authorize_candidate(candidate).await.expect("old candidate must not revive"));
+    assert!(
+        !provider
+            .authorize_candidate(candidate)
+            .await
+            .expect("old candidate must not revive")
+    );
     let old_page = provider
         .resolve_audience(ResolveNotificationAudienceRequest {
             event: topic_customer_ref,

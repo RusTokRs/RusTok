@@ -147,9 +147,7 @@ pub async fn registry_database_transport(
 /// Admit the SQL writer for an explicit Outbox (or historical drain) runtime.
 /// A bound Iggy journal must never silently become an Outbox publisher.
 #[cfg(feature = "outbox-publisher")]
-pub async fn outbox_database_transport(
-    db: &DatabaseConnection,
-) -> Result<Arc<dyn EventTransport>> {
+pub async fn outbox_database_transport(db: &DatabaseConnection) -> Result<Arc<dyn EventTransport>> {
     let transport = database_transport(db).await?;
     if transport.reliability_level() != ReliabilityLevel::Outbox {
         return Err(Error::Validation(
@@ -218,7 +216,10 @@ mod tests {
             .unwrap();
         assert_eq!(transport.reliability_level(), ReliabilityLevel::Outbox);
         assert_eq!(
-            outbox_database_transport(&db).await.unwrap().reliability_level(),
+            outbox_database_transport(&db)
+                .await
+                .unwrap()
+                .reliability_level(),
             ReliabilityLevel::Outbox,
         );
     }

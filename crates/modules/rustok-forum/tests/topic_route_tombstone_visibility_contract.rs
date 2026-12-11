@@ -125,7 +125,8 @@ fn this_slice_does_not_publish_gone_transport_or_http_policy() {
 
 #[test]
 fn deletion_generation_migration_retains_history_and_refuses_lossy_downgrade() {
-    let source = include_str!("../src/migrations/m20261209_000049_version_forum_route_delete_visibility.rs");
+    let source =
+        include_str!("../src/migrations/m20261209_000049_version_forum_route_delete_visibility.rs");
     for marker in [
         "PRIMARY KEY (tenant_id, topic_id, deletion_generation)",
         "FOREIGN KEY (tenant_id, topic_id, deletion_generation)",
@@ -133,7 +134,10 @@ fn deletion_generation_migration_retains_history_and_refuses_lossy_downgrade() {
         "forum topic route tombstone visibility is append-only",
         "SELECT tenant_id, topic_id, channel_slug, 1",
     ] {
-        assert!(source.contains(marker), "missing generation marker {marker}");
+        assert!(
+            source.contains(marker),
+            "missing generation marker {marker}"
+        );
     }
     assert!(MIGRATIONS_MOD.contains("m20261209_000049_version_forum_route_delete_visibility"));
 }

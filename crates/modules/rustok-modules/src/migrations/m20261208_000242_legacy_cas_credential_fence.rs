@@ -1,8 +1,8 @@
 //! Permanent declarations and attestations for externally enforced legacy CAS credential fences.
 //! SQL cannot revoke provider or filesystem credentials or prove live enforcement.
+use crate::backend::SupportedBackend;
 use sea_orm::ConnectionTrait;
 use sea_orm_migration::prelude::*;
-use crate::backend::SupportedBackend;
 
 #[derive(DeriveMigrationName)]
 pub struct Migration;
@@ -126,33 +126,44 @@ BEGIN SELECT RAISE(ABORT,'legacy CAS credential fence evidence is permanent'); E
 
 #[async_trait::async_trait]
 impl MigrationTrait for Migration {
-    fn use_transaction(&self) -> Option<bool> { Some(true) }
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
 
     async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
         let db = manager.get_connection();
         match SupportedBackend::new(manager.get_database_backend())? {
             SupportedBackend::Postgres => {
-                db.execute_unprepared("LOCK TABLE module_artifact_storage_cutover IN SHARE ROW EXCLUSIVE MODE NOWAIT").await?;
+                db.execute_unprepared(
+                    "LOCK TABLE module_artifact_storage_cutover IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
                 db.execute_unprepared(POSTGRES).await?;
             }
-            SupportedBackend::Sqlite => { db.execute_unprepared(SQLITE).await?; }
+            SupportedBackend::Sqlite => {
+                db.execute_unprepared(SQLITE).await?;
+            }
         }
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("legacy CAS credential fence evidence cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "legacy CAS credential fence evidence cannot be removed safely".into(),
+        ))
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::Migration;
+    use crate::{
+        LegacyCasEffectKind, LegacyCredentialFenceAttestation, LegacyCredentialFencePlan,
+        ModuleControlPlane, storage_cutover::LegacyCasEffectOutcome,
+    };
     use sea_orm::{ConnectionTrait, Database, DatabaseConnection};
     use sea_orm_migration::prelude::{MigrationTrait, SchemaManager};
     use uuid::Uuid;
-    use crate::{ModuleControlPlane, LegacyCredentialFencePlan, LegacyCredentialFenceAttestation,
-        LegacyCasEffectKind, storage_cutover::LegacyCasEffectOutcome};
-    use super::Migration;
 
     async fn fixture(db: &impl ConnectionTrait) {
         db.execute_unprepared(
@@ -168,11 +179,26 @@ mod tests {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         fixture(&db).await;
         let manager = SchemaManager::new(&db);
-        crate::migrations::m20261208_000237_artifact_storage_cutover_drain::Migration.up(&manager).await.unwrap();
-        crate::migrations::m20261208_000238_legacy_cas_effect_journal::Migration.up(&manager).await.unwrap();
-        crate::migrations::m20261208_000239_legacy_cas_worker_identity::Migration.up(&manager).await.unwrap();
-        crate::migrations::m20261208_000240_legacy_cas_reconciliation::Migration.up(&manager).await.unwrap();
-        crate::migrations::m20261208_000241_legacy_cas_worker_shutdown::Migration.up(&manager).await.unwrap();
+        crate::migrations::m20261208_000237_artifact_storage_cutover_drain::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261208_000238_legacy_cas_effect_journal::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261208_000239_legacy_cas_worker_identity::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261208_000240_legacy_cas_reconciliation::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261208_000241_legacy_cas_worker_shutdown::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         Migration.up(&manager).await.unwrap();
         db
     }
@@ -183,32 +209,78 @@ mod tests {
         let owner = ModuleControlPlane::new(db.clone()).artifact_storage_cutover();
         let drain_id = Uuid::new_v4();
         let plan = LegacyCredentialFencePlan {
-            plan_id: Uuid::new_v4(), drain_id,
+            plan_id: Uuid::new_v4(),
+            drain_id,
             manifest_digest: format!("sha256:{}", "a".repeat(64)),
             planner_id: Uuid::new_v4(),
         };
         let attestation = LegacyCredentialFenceAttestation {
-            plan: plan.clone(), evidence_id: Uuid::new_v4(),
+            plan: plan.clone(),
+            evidence_id: Uuid::new_v4(),
             evidence_digest: format!("sha256:{}", "b".repeat(64)),
             attestor_id: Uuid::new_v4(),
         };
-        assert!(owner.declare_legacy_credential_fence(plan.clone()).await.is_err());
-        assert!(owner.attest_legacy_credential_fence(attestation.clone()).await.is_err());
+        assert!(
+            owner
+                .declare_legacy_credential_fence(plan.clone())
+                .await
+                .is_err()
+        );
+        assert!(
+            owner
+                .attest_legacy_credential_fence(attestation.clone())
+                .await
+                .is_err()
+        );
         let digest = format!("sha256:{}", "c".repeat(64));
-        let key = format!("module-artifact/objects/platform/sha256/cc/cc/{}", &digest[7..]);
-        let permit = owner.admit_legacy_effect(LegacyCasEffectKind::Put, &digest, &key).await.unwrap();
+        let key = format!(
+            "module-artifact/objects/platform/sha256/cc/cc/{}",
+            &digest[7..]
+        );
+        let permit = owner
+            .admit_legacy_effect(LegacyCasEffectKind::Put, &digest, &key)
+            .await
+            .unwrap();
         owner.begin_drain(drain_id).await.unwrap();
-        assert!(owner.attest_legacy_credential_fence(attestation.clone()).await.is_err());
+        assert!(
+            owner
+                .attest_legacy_credential_fence(attestation.clone())
+                .await
+                .is_err()
+        );
         let mut wrong = plan.clone();
         wrong.drain_id = Uuid::new_v4();
         assert!(owner.declare_legacy_credential_fence(wrong).await.is_err());
-        let planned = owner.declare_legacy_credential_fence(plan.clone()).await.unwrap();
-        assert_eq!(owner.declare_legacy_credential_fence(plan.clone()).await.unwrap(), planned);
-        assert_eq!(owner.legacy_credential_fence_plan(drain_id).await.unwrap(), Some(planned));
+        let planned = owner
+            .declare_legacy_credential_fence(plan.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            owner
+                .declare_legacy_credential_fence(plan.clone())
+                .await
+                .unwrap(),
+            planned
+        );
+        assert_eq!(
+            owner.legacy_credential_fence_plan(drain_id).await.unwrap(),
+            Some(planned)
+        );
         let mut changed_plan = plan.clone();
         changed_plan.manifest_digest = format!("sha256:{}", "d".repeat(64));
-        assert!(owner.declare_legacy_credential_fence(changed_plan).await.is_err());
-        assert!(owner.legacy_credential_fence_evidence(drain_id).await.unwrap().is_none());
+        assert!(
+            owner
+                .declare_legacy_credential_fence(changed_plan)
+                .await
+                .is_err()
+        );
+        assert!(
+            owner
+                .legacy_credential_fence_evidence(drain_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
         let status = owner.status().await.unwrap();
         assert_eq!(status.credential_fence_plan_id, Some(plan.plan_id));
         assert!(!status.credential_fence_attested);
@@ -219,8 +291,17 @@ mod tests {
         wrong.evidence_digest = plan.manifest_digest.clone();
         assert!(owner.attest_legacy_credential_fence(wrong).await.is_err());
         // External access may be fenced before an outstanding request settles.
-        let receipt = owner.attest_legacy_credential_fence(attestation.clone()).await.unwrap();
-        assert_eq!(owner.legacy_credential_fence_evidence(drain_id).await.unwrap(), Some(receipt.clone()));
+        let receipt = owner
+            .attest_legacy_credential_fence(attestation.clone())
+            .await
+            .unwrap();
+        assert_eq!(
+            owner
+                .legacy_credential_fence_evidence(drain_id)
+                .await
+                .unwrap(),
+            Some(receipt.clone())
+        );
         let status = owner.status().await.unwrap();
         assert!(status.credential_fence_attested);
         assert_eq!(status.unresolved_legacy_effects, 1);
@@ -234,12 +315,24 @@ mod tests {
             "DELETE FROM module_artifact_legacy_cas_credential_fence_receipts",
             "INSERT OR REPLACE INTO module_artifact_legacy_cas_credential_fence_receipts SELECT * FROM module_artifact_legacy_cas_credential_fence_receipts",
         ] {
-            assert!(db.execute_unprepared(sql).await.is_err(), "must reject {sql}");
+            assert!(
+                db.execute_unprepared(sql).await.is_err(),
+                "must reject {sql}"
+            );
         }
-        owner.record_legacy_effect_returned(permit, LegacyCasEffectOutcome::Success).await.unwrap();
+        owner
+            .record_legacy_effect_returned(permit, LegacyCasEffectOutcome::Success)
+            .await
+            .unwrap();
         let drained = owner.confirm_database_drained(drain_id).await.unwrap();
         assert_eq!(drained.unacknowledged_legacy_workers, 1);
-        assert_eq!(owner.attest_legacy_credential_fence(attestation.clone()).await.unwrap(), receipt);
+        assert_eq!(
+            owner
+                .attest_legacy_credential_fence(attestation.clone())
+                .await
+                .unwrap(),
+            receipt
+        );
         let mut wrong = attestation;
         wrong.evidence_id = Uuid::new_v4();
         assert!(owner.attest_legacy_credential_fence(wrong).await.is_err());
@@ -249,19 +342,41 @@ mod tests {
     #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
     async fn postgres_credential_fence_requires_exact_plan_and_current_drain() {
         use sea_orm::{DbBackend, TransactionTrait};
-        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap()).await.unwrap();
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("legacy_cas_credential_fence_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        setup.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        setup
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         fixture(&setup).await;
         let manager = SchemaManager::new(&setup);
-        crate::migrations::m20261208_000237_artifact_storage_cutover_drain::Migration.up(&manager).await.unwrap();
-        crate::migrations::m20261208_000238_legacy_cas_effect_journal::Migration.up(&manager).await.unwrap();
-        crate::migrations::m20261208_000239_legacy_cas_worker_identity::Migration.up(&manager).await.unwrap();
-        crate::migrations::m20261208_000240_legacy_cas_reconciliation::Migration.up(&manager).await.unwrap();
-        crate::migrations::m20261208_000241_legacy_cas_worker_shutdown::Migration.up(&manager).await.unwrap();
+        crate::migrations::m20261208_000237_artifact_storage_cutover_drain::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261208_000238_legacy_cas_effect_journal::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261208_000239_legacy_cas_worker_identity::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261208_000240_legacy_cas_reconciliation::Migration
+            .up(&manager)
+            .await
+            .unwrap();
+        crate::migrations::m20261208_000241_legacy_cas_worker_shutdown::Migration
+            .up(&manager)
+            .await
+            .unwrap();
         Migration.up(&manager).await.unwrap();
         setup.commit().await.unwrap();
 
@@ -283,28 +398,51 @@ mod tests {
              VALUES ('{drain}','{plan}','{evidence}','{proof}','{attestor}',clock_timestamp())",
         );
         let invalid = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        invalid.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        invalid
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         assert!(invalid.execute_unprepared(&insert_plan).await.is_err());
         invalid.rollback().await.unwrap();
         let begin = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        begin.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-        begin.execute_unprepared(&format!(
-            "UPDATE module_artifact_storage_cutover SET phase='draining',revision=1,
+        begin
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        begin
+            .execute_unprepared(&format!(
+                "UPDATE module_artifact_storage_cutover SET phase='draining',revision=1,
              drain_id='{drain}',drain_started_at=clock_timestamp()",
-        )).await.unwrap();
+            ))
+            .await
+            .unwrap();
         begin.commit().await.unwrap();
         let invalid = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        invalid.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        invalid
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         assert!(invalid.execute_unprepared(&insert_receipt).await.is_err());
         invalid.rollback().await.unwrap();
 
         let planning = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        planning.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        planning
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         planning.execute_unprepared(&insert_plan).await.unwrap();
         let concurrent = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        concurrent.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-        assert!(concurrent.execute_unprepared(&insert_receipt).await.is_err(),
-            "a receipt cannot race the uncommitted plan");
+        concurrent
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
+        assert!(
+            concurrent
+                .execute_unprepared(&insert_receipt)
+                .await
+                .is_err(),
+            "a receipt cannot race the uncommitted plan"
+        );
         concurrent.rollback().await.unwrap();
         planning.commit().await.unwrap();
 
@@ -313,12 +451,20 @@ mod tests {
             insert_receipt.replace(&proof, &manifest),
         ] {
             let tx = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
-            assert!(tx.execute_unprepared(&sql).await.is_err(), "must reject {sql}");
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .unwrap();
+            assert!(
+                tx.execute_unprepared(&sql).await.is_err(),
+                "must reject {sql}"
+            );
             tx.rollback().await.unwrap();
         }
         let confirmed = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        confirmed.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        confirmed
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         confirmed.execute_unprepared(&insert_receipt).await.unwrap();
         confirmed.commit().await.unwrap();
         for sql in [
@@ -332,6 +478,8 @@ mod tests {
             assert!(tx.execute_unprepared(&sql).await.is_err(), "must reject {sql}");
             tx.rollback().await.unwrap();
         }
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

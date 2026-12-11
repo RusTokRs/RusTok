@@ -2836,11 +2836,26 @@ mod tests {
                 updated_at: "2026-01-01T00:00:00Z".to_string(),
             })
         };
-        assert!(!machine_generation_is_terminal(Some("active"), &response("saving", "active")));
-        assert!(!machine_generation_is_terminal(Some("active"), &response("completed", "active")));
-        assert!(!machine_generation_is_terminal(Some("active"), &response("cancelled", "other")));
-        assert!(machine_generation_is_terminal(Some("active"), &response("cancelled", "active")));
-        assert!(!machine_generation_is_terminal(None, &response("cancelled", "active")));
+        assert!(!machine_generation_is_terminal(
+            Some("active"),
+            &response("saving", "active")
+        ));
+        assert!(!machine_generation_is_terminal(
+            Some("active"),
+            &response("completed", "active")
+        ));
+        assert!(!machine_generation_is_terminal(
+            Some("active"),
+            &response("cancelled", "other")
+        ));
+        assert!(machine_generation_is_terminal(
+            Some("active"),
+            &response("cancelled", "active")
+        ));
+        assert!(!machine_generation_is_terminal(
+            None,
+            &response("cancelled", "active")
+        ));
     }
 
     #[test]

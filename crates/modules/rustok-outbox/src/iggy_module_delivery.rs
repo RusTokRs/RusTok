@@ -377,12 +377,11 @@ mod tests {
     #[tokio::test]
     async fn stop_before_receive_does_not_poll_the_broker() {
         let (_signal, mut stop) = watch::channel(true);
-        let received: Option<()> =
-            receive_until_stop(Duration::from_secs(1), &mut stop, async {
-                panic!("stopped worker must not poll the broker")
-            })
-            .await
-            .unwrap();
+        let received: Option<()> = receive_until_stop(Duration::from_secs(1), &mut stop, async {
+            panic!("stopped worker must not poll the broker")
+        })
+        .await
+        .unwrap();
         assert_eq!(received, None);
     }
 
@@ -401,30 +400,33 @@ mod tests {
     #[tokio::test]
     async fn active_receive_admits_message_and_preserves_errors() {
         let (_signal, mut stop) = watch::channel(false);
-        let received = receive_until_stop(Duration::from_secs(1), &mut stop, async {
-            Ok(Some(42))
-        })
-        .await
-        .unwrap();
+        let received =
+            receive_until_stop(Duration::from_secs(1), &mut stop, async { Ok(Some(42)) })
+                .await
+                .unwrap();
         assert_eq!(received, Some(42));
         let result: Result<Option<()>> =
             receive_until_stop(Duration::from_secs(1), &mut stop, async {
                 Err(Error::External("broker receive failed".into()))
             })
             .await;
-        assert!(result.unwrap_err().to_string().contains("broker receive failed"));
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("broker receive failed")
+        );
     }
 
     #[tokio::test]
     async fn closed_stop_channel_does_not_admit_delivery() {
         let (signal, mut stop) = watch::channel(false);
         drop(signal);
-        let received: Option<()> =
-            receive_until_stop(Duration::from_secs(1), &mut stop, async {
-                panic!("closed stop channel must not poll the broker")
-            })
-            .await
-            .unwrap();
+        let received: Option<()> = receive_until_stop(Duration::from_secs(1), &mut stop, async {
+            panic!("closed stop channel must not poll the broker")
+        })
+        .await
+        .unwrap();
         assert_eq!(received, None);
     }
 

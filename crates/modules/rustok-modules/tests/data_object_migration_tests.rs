@@ -321,14 +321,18 @@ impl Fixture {
         let keys = self.keys().await;
         assert_eq!(keys.len(), self.objects.len());
         assert_eq!(
-            scalar(&self.db, "SELECT count(*) AS value
+            scalar(
+                &self.db,
+                "SELECT count(*) AS value
                 FROM module_artifact_data_object_copy_operations copy
                 JOIN module_artifact_data_physical_keys physical
                   ON physical.storage_key=copy.target_storage_key
                  AND physical.tenant_id=copy.tenant_id
                  AND physical.data_owner_id=copy.data_owner_id
                  AND physical.namespace_instance_id=copy.target_namespace_instance_id
-                WHERE physical.state='published' AND physical.retired_at IS NULL").await,
+                WHERE physical.state='published' AND physical.retired_at IS NULL"
+            )
+            .await,
             i64::try_from(keys.len()).expect("bounded inventory")
         );
         for (object, key) in self.objects.iter().zip(&keys) {
@@ -541,8 +545,12 @@ async fn interrupted_publication_retains_keys_holds_and_current_policy_across_re
     let keys = fixture.keys().await;
     assert_eq!(keys.len(), 2, "all intents must precede any publication");
     assert_eq!(
-        scalar(&fixture.db, "SELECT count(*) AS value FROM module_artifact_data_physical_keys
-            WHERE state='reserved' AND retired_at IS NULL").await,
+        scalar(
+            &fixture.db,
+            "SELECT count(*) AS value FROM module_artifact_data_physical_keys
+            WHERE state='reserved' AND retired_at IS NULL"
+        )
+        .await,
         2
     );
     assert_eq!(
@@ -825,7 +833,11 @@ async fn retired_source_cannot_authorize_new_migration_bytes() {
     );
     assert!(fixture.keys().await.is_empty());
     assert_eq!(
-        scalar(&fixture.db, "SELECT count(*) AS value FROM module_artifact_data_physical_keys").await,
+        scalar(
+            &fixture.db,
+            "SELECT count(*) AS value FROM module_artifact_data_physical_keys"
+        )
+        .await,
         1,
         "failed source admission must roll back all destination allocations"
     );

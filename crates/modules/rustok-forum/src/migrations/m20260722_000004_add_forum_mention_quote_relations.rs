@@ -658,7 +658,6 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 ON DELETE RESTRICT
         )"#,
         "DROP TRIGGER IF EXISTS forum_relation_revision_source_guard",
-
         r#"CREATE TABLE forum_quote_content_snapshots (
             snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
             tenant_id TEXT NOT NULL,
@@ -717,7 +716,6 @@ async fn up_sqlite(manager: &SchemaManager<'_>) -> Result<(), DbErr> {
                 REFERENCES forum_domain_events (tenant_id, sequence_no)
                 ON DELETE RESTRICT
         ) WITHOUT ROWID"#,
-
         // REPLACE may delete conflicting rows without firing DELETE triggers
         // when SQLite recursive_triggers is disabled. Guard the insert itself.
         r#"CREATE TRIGGER forum_quote_content_snapshot_insert_once

@@ -649,7 +649,6 @@ async fn sqlite_blog_identity_upgrade_rejects_existing_tenant_mismatch() {
     );
 }
 
-
 /// Exercise the actual predecessor migrations, then seed legacy receipt
 /// history and apply the forward generation migration on both DB profiles.
 async fn blog_projection_generation_upgrade(db: DatabaseConnection) {
@@ -728,7 +727,8 @@ async fn blog_projection_generation_upgrade(db: DatabaseConnection) {
             .expect("read migrated post")
             .expect("post exists");
         assert_eq!(
-            row.try_get::<i64>("", "comment_projection_revision").unwrap(),
+            row.try_get::<i64>("", "comment_projection_revision")
+                .unwrap(),
             expected_revision
         );
         assert_eq!(row.try_get::<i32>("", "comment_count").unwrap(), 9);

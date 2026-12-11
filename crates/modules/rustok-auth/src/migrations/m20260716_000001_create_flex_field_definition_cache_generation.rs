@@ -38,7 +38,9 @@ mod tests {
     async fn generation(db: &DatabaseConnection) -> i64 {
         db.query_one_raw(Statement::from_string(
             db.get_database_backend(),
-            format!("SELECT generation FROM {FIELD_DEFINITION_CACHE_GENERATION_TABLE} WHERE id = 1"),
+            format!(
+                "SELECT generation FROM {FIELD_DEFINITION_CACHE_GENERATION_TABLE} WHERE id = 1"
+            ),
         ))
         .await
         .expect("generation query")
@@ -67,13 +69,19 @@ mod tests {
             .expect("Auth owner insert");
         assert_eq!(generation(&db).await, 1);
 
-        Migration.down(&manager).await.expect("Auth trigger removal");
+        Migration
+            .down(&manager)
+            .await
+            .expect("Auth trigger removal");
         db.execute_unprepared("DELETE FROM user_field_definitions WHERE id = 1")
             .await
             .expect("Auth owner delete");
         assert_eq!(generation(&db).await, 1);
 
-        Migration.up(&manager).await.expect("Auth trigger restoration");
+        Migration
+            .up(&manager)
+            .await
+            .expect("Auth trigger restoration");
         db.execute_unprepared("INSERT INTO user_field_definitions (id) VALUES (2)")
             .await
             .expect("Auth owner insert after restoration");

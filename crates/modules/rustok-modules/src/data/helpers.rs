@@ -233,10 +233,11 @@ pub(crate) async fn private_object_key_state<C: ConnectionTrait>(
     let state: String = row.try_get("", "state").map_err(storage_error)?;
     let retired = match backend {
         SupportedBackend::Postgres => row.try_get("", "is_retired").map_err(storage_error)?,
-        SupportedBackend::Sqlite => row
-            .try_get::<i64>("", "is_retired")
-            .map_err(storage_error)?
-            != 0,
+        SupportedBackend::Sqlite => {
+            row.try_get::<i64>("", "is_retired")
+                .map_err(storage_error)?
+                != 0
+        }
     };
     Ok(Some((state, retired)))
 }

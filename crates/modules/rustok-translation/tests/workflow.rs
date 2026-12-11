@@ -24,8 +24,7 @@ use rustok_storage::{
     object_store::{ObjectStoreExt, PutMode, path::Path},
 };
 use rustok_tenant::{
-    TenantLocalePolicyEntry, TenantLocalePolicyPort,
-    TenantLocalePolicyProjection,
+    TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
 };
 use rustok_translation::{
     AddItemInput, ApplyProposalInput, ApproveProposalInput, AssignItemInput, CancelJobInput,
@@ -719,12 +718,15 @@ async fn add_item_rejects_mismatched_owner_snapshot_locales() {
         .create_job(write_context(tenant_id, "locale-job"), job_input("de"))
         .await
         .unwrap();
-    for (key, wrong_source, wrong_target) in [
-        ("wrong-source", true, false),
-        ("wrong-target", false, true),
-    ] {
-        state.wrong_source_locale.store(wrong_source, Ordering::SeqCst);
-        state.wrong_target_locale.store(wrong_target, Ordering::SeqCst);
+    for (key, wrong_source, wrong_target) in
+        [("wrong-source", true, false), ("wrong-target", false, true)]
+    {
+        state
+            .wrong_source_locale
+            .store(wrong_source, Ordering::SeqCst);
+        state
+            .wrong_target_locale
+            .store(wrong_target, Ordering::SeqCst);
         assert!(matches!(
             service
                 .add_item(
@@ -844,45 +846,62 @@ async fn corrupt_immutable_snapshot_is_rejected_by_export_import_and_manual_save
 #[tokio::test]
 async fn direct_save_cannot_claim_machine_or_interchange_provenance() {
     let (database, service, tenant_id) = fixture().await;
-    let job = service.create_job(write_context(tenant_id, "provenance-job"), job_input("de"))
-        .await.unwrap();
-    let item = service.add_item(write_context(tenant_id, "provenance-item"), AddItemInput {
-        job_id: job.id,
-        identity: identity("provenance-asset"),
-    }).await.unwrap();
+    let job = service
+        .create_job(write_context(tenant_id, "provenance-job"), job_input("de"))
+        .await
+        .unwrap();
+    let item = service
+        .add_item(
+            write_context(tenant_id, "provenance-item"),
+            AddItemInput {
+                job_id: job.id,
+                identity: identity("provenance-asset"),
+            },
+        )
+        .await
+        .unwrap();
     let actor_id = Uuid::new_v4();
     for (origin, action, key) in [
         (ProposalOrigin::Ai, Action::Update, "forged-ai"),
         (ProposalOrigin::Import, Action::Import, "forged-import"),
     ] {
-        let result = service.save_proposal(
-            user_write_context(tenant_id, actor_id, action, key),
+        let result = service
+            .save_proposal(
+                user_write_context(tenant_id, actor_id, action, key),
+                SaveProposalInput {
+                    item_id: item.id,
+                    origin,
+                    values: vec![ProposalValue {
+                        key: FieldKey::new("title").unwrap(),
+                        value: "Held".to_string(),
+                    }],
+                },
+            )
+            .await;
+        assert!(matches!(result, Err(TranslationError::InvalidRequest(_))));
+    }
+    assert_eq!(proposal::Entity::find().count(&database).await.unwrap(), 0);
+    let unchanged = job_item::Entity::find_by_id(item.id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(unchanged.revision, item.revision);
+    assert!(unchanged.current_proposal_id.is_none());
+    let saved = service
+        .save_proposal(
+            user_write_context(tenant_id, actor_id, Action::Update, "legitimate-manual"),
             SaveProposalInput {
                 item_id: item.id,
-                origin,
+                origin: ProposalOrigin::Manual,
                 values: vec![ProposalValue {
                     key: FieldKey::new("title").unwrap(),
                     value: "Held".to_string(),
                 }],
             },
-        ).await;
-        assert!(matches!(result, Err(TranslationError::InvalidRequest(_))));
-    }
-    assert_eq!(proposal::Entity::find().count(&database).await.unwrap(), 0);
-    let unchanged = job_item::Entity::find_by_id(item.id).one(&database).await.unwrap().unwrap();
-    assert_eq!(unchanged.revision, item.revision);
-    assert!(unchanged.current_proposal_id.is_none());
-    let saved = service.save_proposal(
-        user_write_context(tenant_id, actor_id, Action::Update, "legitimate-manual"),
-        SaveProposalInput {
-            item_id: item.id,
-            origin: ProposalOrigin::Manual,
-            values: vec![ProposalValue {
-                key: FieldKey::new("title").unwrap(),
-                value: "Held".to_string(),
-            }],
-        },
-    ).await.unwrap();
+        )
+        .await
+        .unwrap();
     assert_eq!(saved.origin, ProposalOrigin::Manual);
 }
 
@@ -1191,13 +1210,19 @@ async fn export_artifact_replay_keeps_the_registered_snapshot_when_the_job_grows
         )
         .await
         .unwrap_err();
-    assert!(matches!(read, TranslationError::InterchangeArtifactNotReady));
+    assert!(matches!(
+        read,
+        TranslationError::InterchangeArtifactNotReady
+    ));
     let recovered = exchange
         .create_export_artifact(unfinished_context.clone(), unfinished_input.clone())
         .await
         .unwrap();
     assert_eq!(recovered.id, unfinished.id);
-    assert_eq!(recovered.status, TranslationInterchangeArtifactStatus::Ready);
+    assert_eq!(
+        recovered.status,
+        TranslationInterchangeArtifactStatus::Ready
+    );
     // Re-enter the crash boundary before changing the source job.
     exchange_job::Entity::update_many()
         .col_expr(
@@ -1230,7 +1255,10 @@ async fn export_artifact_replay_keeps_the_registered_snapshot_when_the_job_grows
         .create_export_artifact(unfinished_context, unfinished_input)
         .await
         .unwrap_err();
-    assert!(matches!(conflict, TranslationError::WorkflowRevisionConflict));
+    assert!(matches!(
+        conflict,
+        TranslationError::WorkflowRevisionConflict
+    ));
     let stored = storage
         .objects
         .get(&path)
@@ -1329,9 +1357,7 @@ async fn import_artifact_retries_temporary_owner_failures_without_duplicate_prop
     );
     assert!(partial.processing_lease_token.is_none());
     assert!(partial.report.is_null());
-    let proposals = || {
-        proposal::Entity::find().filter(proposal::Column::TenantId.eq(tenant_id))
-    };
+    let proposals = || proposal::Entity::find().filter(proposal::Column::TenantId.eq(tenant_id));
     assert_eq!(proposals().count(&database).await.unwrap(), 1);
 
     let completed = exchange
@@ -1723,10 +1749,8 @@ async fn interchange_artifacts_are_tenant_scoped_expiring_and_report_conflicts()
                 delayed_options,
             )
             .await,
-        Err(
-            rustok_storage::object_store::Error::AlreadyExists { .. }
-                | rustok_storage::object_store::Error::Precondition { .. }
-        )
+        Err(rustok_storage::object_store::Error::AlreadyExists { .. }
+            | rustok_storage::object_store::Error::Precondition { .. })
     ));
     assert_eq!(storage.objects.head(&expired_path).await.unwrap().size, 0);
     let expired_row = exchange_job::Entity::find_by_id(exported.id)
@@ -2636,31 +2660,57 @@ async fn jobs_reject_tenant_disabled_locales() {
 #[tokio::test]
 async fn apply_refuses_corrupted_proposal_evidence_before_owner_call() {
     let (database, service, tenant_id, state) = fixture_with_apply_state().await;
-    let (item_id, proposal_id) = create_approved_item(&service, tenant_id, "corrupt-proposal").await;
+    let (item_id, proposal_id) =
+        create_approved_item(&service, tenant_id, "corrupt-proposal").await;
     let original = proposal::Entity::find_by_id(proposal_id)
-        .one(&database).await.unwrap().unwrap();
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
     let mut fields: Vec<rustok_translation_targets::TranslationFieldPatch> =
         serde_json::from_value(original.values.clone()).unwrap();
     fields[0].expected_source_hash = "sha256:wrong".to_string();
     let altered_digest = hash_manifest(&fields).unwrap();
     for digest in [original.values_digest, altered_digest] {
         proposal::Entity::update_many()
-            .col_expr(proposal::Column::Values, Expr::value(serde_json::to_value(&fields).unwrap()))
+            .col_expr(
+                proposal::Column::Values,
+                Expr::value(serde_json::to_value(&fields).unwrap()),
+            )
             .col_expr(proposal::Column::ValuesDigest, Expr::value(digest))
             .filter(proposal::Column::Id.eq(proposal_id))
-            .exec(&database).await.unwrap();
+            .exec(&database)
+            .await
+            .unwrap();
         assert!(matches!(
-            service.apply_proposal(
-                write_context(tenant_id, "apply-corrupt-proposal"),
-                ApplyProposalInput { item_id, proposal_id },
-            ).await.unwrap_err(),
+            service
+                .apply_proposal(
+                    write_context(tenant_id, "apply-corrupt-proposal"),
+                    ApplyProposalInput {
+                        item_id,
+                        proposal_id
+                    },
+                )
+                .await
+                .unwrap_err(),
             TranslationError::WorkflowRevisionConflict
         ));
     }
     assert_eq!(state.calls.load(Ordering::SeqCst), 0);
-    assert_eq!(apply_operation::Entity::find().count(&database).await.unwrap(), 0);
     assert_eq!(
-        job_item::Entity::find_by_id(item_id).one(&database).await.unwrap().unwrap().status,
+        apply_operation::Entity::find()
+            .count(&database)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(
+        job_item::Entity::find_by_id(item_id)
+            .one(&database)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
         "approved"
     );
 }
@@ -3221,17 +3271,39 @@ async fn blank_owner_error_code_does_not_prevent_durable_apply_failure() {
     let mut error = PortError::conflict("translation.test_conflict", "owner conflict");
     error.code = "  ".to_string();
     *state.next_error.lock().await = Some(error);
-    let result = service.apply_proposal(
-        write_context(tenant_id, "apply-blank-error"),
-        ApplyProposalInput { item_id, proposal_id },
-    ).await;
-    assert!(matches!(result, Err(TranslationError::Provider { retryable: false, .. })));
-    let operation = apply_operation::Entity::find().one(&database).await.unwrap().unwrap();
+    let result = service
+        .apply_proposal(
+            write_context(tenant_id, "apply-blank-error"),
+            ApplyProposalInput {
+                item_id,
+                proposal_id,
+            },
+        )
+        .await;
+    assert!(matches!(
+        result,
+        Err(TranslationError::Provider {
+            retryable: false,
+            ..
+        })
+    ));
+    let operation = apply_operation::Entity::find()
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(operation.status, "conflict");
-    assert_eq!(operation.last_error_code.as_deref(), Some("translation.provider_error_code_missing"));
+    assert_eq!(
+        operation.last_error_code.as_deref(),
+        Some("translation.provider_error_code_missing")
+    );
     assert!(operation.lease_token.is_none());
     assert_eq!(event_count(&database, "translation.apply.failed").await, 1);
-    let item = job_item::Entity::find_by_id(item_id).one(&database).await.unwrap().unwrap();
+    let item = job_item::Entity::find_by_id(item_id)
+        .one(&database)
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(item.status, "conflict");
     assert!(item.active_apply_operation_id.is_none());
 }
@@ -3374,7 +3446,10 @@ async fn concurrent_final_applies_complete_shared_job_once_and_keep_exact_progre
     assert_eq!(progress.applying_items, 0);
     assert_eq!(progress.applied_required_units, 2);
     assert_eq!(event_count(&database, "translation.job.completed").await, 1);
-    assert_eq!(event_count(&database, "translation.apply.completed").await, 2);
+    assert_eq!(
+        event_count(&database, "translation.apply.completed").await,
+        2
+    );
 }
 
 #[tokio::test]
@@ -3562,15 +3637,23 @@ async fn late_rejected_approval_cannot_replace_committed_qa_evidence() {
     let late = tokio::spawn({
         let service = Arc::clone(&service);
         let input = input.clone();
-        let context =
-            user_write_context(tenant_id, Uuid::new_v4(), Action::Resolve, "late-qa-rejected");
+        let context = user_write_context(
+            tenant_id,
+            Uuid::new_v4(),
+            Action::Resolve,
+            "late-qa-rejected",
+        );
         async move { service.approve_proposal(context, input).await }
     });
     tokio::time::timeout(Duration::from_secs(3), gate.entered.notified())
         .await
         .expect("stale approval must enter owner validation");
-    let winner_context =
-        user_write_context(tenant_id, Uuid::new_v4(), Action::Resolve, "late-qa-approved");
+    let winner_context = user_write_context(
+        tenant_id,
+        Uuid::new_v4(),
+        Action::Resolve,
+        "late-qa-approved",
+    );
     let approved = service
         .approve_proposal(winner_context.clone(), input.clone())
         .await
@@ -3580,7 +3663,10 @@ async fn late_rejected_approval_cannot_replace_committed_qa_evidence() {
         late.await.unwrap(),
         Err(TranslationError::WorkflowRevisionConflict)
     ));
-    let replayed = service.approve_proposal(winner_context, input).await.unwrap();
+    let replayed = service
+        .approve_proposal(winner_context, input)
+        .await
+        .unwrap();
     assert_eq!(replayed, approved);
     assert!(replayed.qa_accepted);
 
@@ -4159,7 +4245,10 @@ async fn workflow_replays_reject_other_actors_and_preserve_original_state() {
     let other = Uuid::new_v4();
     let context = |actor, action, key| user_write_context(tenant_id, actor, action, key);
     let job = service
-        .create_job(context(author, Action::Create, "actor-job"), job_input("de"))
+        .create_job(
+            context(author, Action::Create, "actor-job"),
+            job_input("de"),
+        )
         .await
         .unwrap();
     assert!(matches!(
@@ -4208,12 +4297,18 @@ async fn workflow_replays_reject_other_actors_and_preserve_original_state() {
         proposal_id: draft.id,
     };
     let submitted = service
-        .submit_proposal(context(author, Action::Update, "actor-submit"), submit.clone())
+        .submit_proposal(
+            context(author, Action::Update, "actor-submit"),
+            submit.clone(),
+        )
         .await
         .unwrap();
     assert_eq!(
         service
-            .submit_proposal(context(author, Action::Update, "actor-submit"), submit.clone())
+            .submit_proposal(
+                context(author, Action::Update, "actor-submit"),
+                submit.clone()
+            )
             .await
             .unwrap(),
         submitted
@@ -4230,13 +4325,19 @@ async fn workflow_replays_reject_other_actors_and_preserve_original_state() {
         proposal_id: draft.id,
     };
     service
-        .approve_proposal(context(reviewer, Action::Resolve, "actor-approve"), approve.clone())
+        .approve_proposal(
+            context(reviewer, Action::Resolve, "actor-approve"),
+            approve.clone(),
+        )
         .await
         .unwrap();
     for actor in [author, other] {
         assert!(matches!(
             service
-                .approve_proposal(context(actor, Action::Resolve, "actor-approve"), approve.clone())
+                .approve_proposal(
+                    context(actor, Action::Resolve, "actor-approve"),
+                    approve.clone()
+                )
                 .await
                 .unwrap_err(),
             TranslationError::IdempotencyActorMismatch
@@ -4249,8 +4350,14 @@ async fn workflow_replays_reject_other_actors_and_preserve_original_state() {
         .unwrap();
     assert_eq!(persisted.revision, 3);
     assert_eq!(proposal::Entity::find().count(&database).await.unwrap(), 1);
-    assert_eq!(event_count(&database, "translation.proposal.submitted").await, 1);
-    assert_eq!(event_count(&database, "translation.proposal.approved").await, 1);
+    assert_eq!(
+        event_count(&database, "translation.proposal.submitted").await,
+        1
+    );
+    assert_eq!(
+        event_count(&database, "translation.proposal.approved").await,
+        1
+    );
 }
 
 #[tokio::test]

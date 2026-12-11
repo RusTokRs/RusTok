@@ -6,12 +6,12 @@ use chrono::Utc;
 use rustok_core::MigrationSource;
 use rustok_notifications::api::{
     AuthorizeNotificationCandidateRequest, AuthorizeNotificationTargetRequest,
-    DescribeNotificationRequest, NotificationAudiencePage,
-    NotificationOpenAuthorization, NotificationPriority, NotificationProviderError,
-    NotificationProviderResult, NotificationSemanticDescriptor, NotificationSourceProvider,
-    NotificationSourceRegistry, NotificationSourceSlug, NotificationTargetKind,
-    NotificationTargetRef, NotificationTargetRoute, NotificationTemplateData,
-    NotificationTemplateKey, NotificationTypeKey, ResolveNotificationAudienceRequest,
+    DescribeNotificationRequest, NotificationAudiencePage, NotificationOpenAuthorization,
+    NotificationPriority, NotificationProviderError, NotificationProviderResult,
+    NotificationSemanticDescriptor, NotificationSourceProvider, NotificationSourceRegistry,
+    NotificationSourceSlug, NotificationTargetKind, NotificationTargetRef, NotificationTargetRoute,
+    NotificationTemplateData, NotificationTemplateKey, NotificationTypeKey,
+    ResolveNotificationAudienceRequest,
 };
 use rustok_notifications::entities::{fanout_item, fanout_job, notification};
 use rustok_notifications::model::{FanoutItemStatus, NotificationJobStatus};
@@ -132,7 +132,9 @@ async fn worker_selection_is_bounded_and_uses_candidate_lease_path() {
 
     let mut registry = NotificationSourceRegistry::default();
     registry
-        .register(WorkerSourceProvider { allow_candidate: true })
+        .register(WorkerSourceProvider {
+            allow_candidate: true,
+        })
         .expect("worker source provider should register");
     let worker = NotificationCandidateWorker::new(
         db.clone(),
@@ -294,7 +296,9 @@ async fn commit_policy_revision_change_rolls_back_notification_and_retries_candi
 
     let mut registry = NotificationSourceRegistry::default();
     registry
-        .register(WorkerSourceProvider { allow_candidate: true })
+        .register(WorkerSourceProvider {
+            allow_candidate: true,
+        })
         .expect("worker source provider should register");
     let worker = NotificationCandidateWorker::new_with_commit_guard(
         db.clone(),
@@ -508,12 +512,30 @@ async fn candidate_source_admission_can_suppress_an_openable_target() {
     insert_user(&db, tenant_id, recipient_id).await;
     let item_id = seed_candidate(&db, tenant_id, recipient_id).await;
     let mut registry = NotificationSourceRegistry::default();
-    registry.register(WorkerSourceProvider { allow_candidate: false }).expect("register source");
+    registry
+        .register(WorkerSourceProvider {
+            allow_candidate: false,
+        })
+        .expect("register source");
     let worker = NotificationCandidateWorker::new(
-        db.clone(), Arc::new(registry), Arc::new(AllowPolicy), "candidate-source-admission", 1,
-    ).expect("worker");
-    let result = worker.process_candidate(item_id).await.expect("source suppression");
+        db.clone(),
+        Arc::new(registry),
+        Arc::new(AllowPolicy),
+        "candidate-source-admission",
+        1,
+    )
+    .expect("worker");
+    let result = worker
+        .process_candidate(item_id)
+        .await
+        .expect("source suppression");
     assert_eq!(result.status, FanoutItemStatus::Skipped);
     assert!(result.notification_id.is_none());
-    assert_eq!(notification::Entity::find().count(&db).await.expect("notification count"), 0);
+    assert_eq!(
+        notification::Entity::find()
+            .count(&db)
+            .await
+            .expect("notification count"),
+        0
+    );
 }

@@ -1,6 +1,6 @@
-mod support;
 #[path = "support/forum_public_settings.rs"]
 mod forum_public_settings;
+mod support;
 
 use rustok_core::MigrationSource;
 use rustok_forum::ForumModule;
@@ -24,8 +24,9 @@ async fn sqlite_forum_read_model_respects_category_visibility_for_public_and_sys
 -> TestResult<()> {
     use rustok_core::{SecurityContext, UserRole};
     use rustok_forum::{
-        CategoryCursorQuery, ForumCategoryVisibility, ForumCategoryVisibilityPolicyService, ForumReadModelService,
-        ForumSettingsProviders, SetForumCategoryVisibilityPolicyInput, TopicCursorQuery,
+        CategoryCursorQuery, ForumCategoryVisibility, ForumCategoryVisibilityPolicyService,
+        ForumReadModelService, ForumSettingsProviders, SetForumCategoryVisibilityPolicyInput,
+        TopicCursorQuery,
     };
     use support::read_model::{seed_category, seed_topics};
 
@@ -53,12 +54,17 @@ async fn sqlite_forum_read_model_respects_category_visibility_for_public_and_sys
     let topic_id = topics[0];
 
     let read_service = ForumReadModelService::new(db.clone()).with_settings_providers(
-        ForumSettingsProviders::default().with_static_reader(forum_public_settings::default_settings_reader()),
+        ForumSettingsProviders::default()
+            .with_static_reader(forum_public_settings::default_settings_reader()),
     );
 
-    let categories = read_service.list_categories(
-        tenant_id, SecurityContext::public_read(), CategoryCursorQuery::default(),
-    ).await?;
+    let categories = read_service
+        .list_categories(
+            tenant_id,
+            SecurityContext::public_read(),
+            CategoryCursorQuery::default(),
+        )
+        .await?;
     assert!(categories.items.is_empty());
     assert!(!categories.has_more);
     assert!(categories.next_cursor.is_none());

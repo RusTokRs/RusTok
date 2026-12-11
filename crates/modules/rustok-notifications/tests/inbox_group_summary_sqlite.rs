@@ -237,7 +237,10 @@ async fn summaries_count_authorized_rows_and_use_visible_lookahead() {
         .await
         .expect("first summary page should load");
     assert_eq!(first.groups.len(), 2);
-    assert!(!first.has_more, "a hidden third group must not produce continuation");
+    assert!(
+        !first.has_more,
+        "a hidden third group must not produce continuation"
+    );
     assert!(first.next_cursor.is_none());
 
     assert_eq!(first.groups[0].group_key, GROUP_A);
@@ -258,14 +261,20 @@ async fn summaries_count_authorized_rows_and_use_visible_lookahead() {
         .iter()
         .map(|request| request.target.id)
         .collect::<Vec<_>>();
-    assert_eq!(policy_targets, vec![target_a, target_a, target_a, target_b, target_b, target_c]);
+    assert_eq!(
+        policy_targets,
+        vec![target_a, target_a, target_a, target_b, target_b, target_c]
+    );
     let source_targets = source_calls
         .lock()
         .expect("source authorization call recorder should stay available")
         .iter()
         .map(|request| request.target.id)
         .collect::<Vec<_>>();
-    assert_eq!(source_targets, vec![target_a, target_a, target_a, target_b, target_b]);
+    assert_eq!(
+        source_targets,
+        vec![target_a, target_a, target_a, target_b, target_b]
+    );
     assert!(!policy_targets.contains(&target_d));
 
     let stored = notification::Entity::find()
@@ -306,27 +315,46 @@ async fn mixed_visibility_groups_hide_revoked_counts_and_raw_cursor_positions() 
         (325, inaccessible, GROUP_C, NotificationState::Unread, 5),
     ] {
         seed_notification(
-            &db, Uuid::from_u128(id), tenant_id, recipient_id, target, group,
-            state, fixed_time() + Duration::seconds(seconds),
-        ).await;
+            &db,
+            Uuid::from_u128(id),
+            tenant_id,
+            recipient_id,
+            target,
+            group,
+            state,
+            fixed_time() + Duration::seconds(seconds),
+        )
+        .await;
     }
     let service = service(
-        db.clone(), BTreeSet::from([blocked]), BTreeSet::new(),
-        BTreeSet::from([inaccessible]), BTreeSet::new(),
-        Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())),
+        db.clone(),
+        BTreeSet::from([blocked]),
+        BTreeSet::new(),
+        BTreeSet::from([inaccessible]),
+        BTreeSet::new(),
+        Arc::new(Mutex::new(Vec::new())),
+        Arc::new(Mutex::new(Vec::new())),
     );
 
-    let first = service.list_page(summary_request(tenant_id, recipient_id, None, 1)).await.unwrap();
+    let first = service
+        .list_page(summary_request(tenant_id, recipient_id, None, 1))
+        .await
+        .unwrap();
     assert_eq!(first.groups.len(), 1);
     assert_eq!(first.groups[0].group_key, GROUP_B);
     assert_eq!(first.groups[0].item_count, 1);
     assert_eq!(first.groups[0].latest_item.id, Uuid::from_u128(322));
     assert!(first.has_more);
-    let cursor = first.next_cursor.expect("visible second group must produce continuation");
+    let cursor = first
+        .next_cursor
+        .expect("visible second group must produce continuation");
     assert!(cursor.ends_with(&Uuid::from_u128(322).to_string()));
     assert!(!cursor.contains(&Uuid::from_u128(320).to_string()));
 
-    let second = service.list_page(summary_request(tenant_id, recipient_id, Some(cursor), 1)).await.unwrap();
+    let second = service
+        .list_page(summary_request(tenant_id, recipient_id, Some(cursor), 1))
+        .await
+        .unwrap();
     assert_eq!(second.groups.len(), 1);
     assert_eq!(second.groups[0].group_key, GROUP_A);
     assert_eq!(second.groups[0].latest_item.id, Uuid::from_u128(323));
@@ -337,7 +365,9 @@ async fn mixed_visibility_groups_hide_revoked_counts_and_raw_cursor_positions() 
 
     let rows = notification::Entity::find()
         .filter(notification::Column::TenantId.eq(tenant_id))
-        .all(&db).await.unwrap();
+        .all(&db)
+        .await
+        .unwrap();
     assert_eq!(rows.len(), 6);
     assert!(rows.iter().all(|row| row.created_at == row.updated_at));
 }

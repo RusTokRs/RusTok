@@ -858,9 +858,8 @@ async fn load_fork_snapshot_in_tx(
         .map(|body| (body.reply_id, body.locale.clone()))
         .collect();
     relation_revisions.reverse();
-    relation_revisions.retain(|revision| {
-        current_locales.remove(&(revision.target_id, revision.locale.clone()))
-    });
+    relation_revisions
+        .retain(|revision| current_locales.remove(&(revision.target_id, revision.locale.clone())));
     if !current_locales.is_empty() {
         return Err(ForumError::Validation(
             "Forum topic fork current localized relation revision is missing".to_string(),
@@ -1099,9 +1098,11 @@ async fn copy_relation_revisions_in_tx(
                 .order_by_desc(forum_relation_revision::Column::RevisionId)
                 .one(txn)
                 .await?
-                .ok_or_else(|| ForumError::Validation(
-                    "Forum topic fork target capture revision is missing".to_string(),
-                ))?
+                .ok_or_else(|| {
+                    ForumError::Validation(
+                        "Forum topic fork target capture revision is missing".to_string(),
+                    )
+                })?
         } else {
             forum_relation_revision::ActiveModel {
                 revision_id: NotSet,

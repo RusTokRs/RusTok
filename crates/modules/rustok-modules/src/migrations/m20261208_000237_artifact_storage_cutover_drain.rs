@@ -164,8 +164,9 @@ impl MigrationTrait for Migration {
                                 module_artifact_blob_gc_candidates,
                                 module_artifact_node_reconciliation_assignments,
                                 module_artifact_node_claim_payloads
-                     IN SHARE ROW EXCLUSIVE MODE NOWAIT"
-                ).await?;
+                     IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+                )
+                .await?;
                 db.execute_unprepared(POSTGRES).await?;
             }
             SupportedBackend::Sqlite => {
@@ -173,13 +174,48 @@ impl MigrationTrait for Migration {
                 // Each new durable admission is rejected by the same
                 // singleton predicate, including SQLite REPLACE inserts.
                 for (name, table, event, predicate) in [
-                    ("reservation_insert", "module_artifact_blob_publication_reservations", "INSERT", "1=1"),
-                    ("reservation_update", "module_artifact_blob_publication_reservations", "UPDATE", "1=1"),
-                    ("gc_insert", "module_artifact_blob_gc_candidates", "INSERT", "NEW.state='deleting'"),
-                    ("gc_update", "module_artifact_blob_gc_candidates", "UPDATE", "NEW.state='deleting'"),
-                    ("node_binding_insert", "module_artifact_node_claim_payloads", "INSERT", "1=1"),
-                    ("node_insert", "module_artifact_node_reconciliation_assignments", "INSERT", "NEW.active_claim_id IS NOT NULL"),
-                    ("node_update", "module_artifact_node_reconciliation_assignments", "UPDATE", "NEW.active_claim_id IS NOT NULL AND NEW.active_claim_id IS NOT OLD.active_claim_id"),
+                    (
+                        "reservation_insert",
+                        "module_artifact_blob_publication_reservations",
+                        "INSERT",
+                        "1=1",
+                    ),
+                    (
+                        "reservation_update",
+                        "module_artifact_blob_publication_reservations",
+                        "UPDATE",
+                        "1=1",
+                    ),
+                    (
+                        "gc_insert",
+                        "module_artifact_blob_gc_candidates",
+                        "INSERT",
+                        "NEW.state='deleting'",
+                    ),
+                    (
+                        "gc_update",
+                        "module_artifact_blob_gc_candidates",
+                        "UPDATE",
+                        "NEW.state='deleting'",
+                    ),
+                    (
+                        "node_binding_insert",
+                        "module_artifact_node_claim_payloads",
+                        "INSERT",
+                        "1=1",
+                    ),
+                    (
+                        "node_insert",
+                        "module_artifact_node_reconciliation_assignments",
+                        "INSERT",
+                        "NEW.active_claim_id IS NOT NULL",
+                    ),
+                    (
+                        "node_update",
+                        "module_artifact_node_reconciliation_assignments",
+                        "UPDATE",
+                        "NEW.active_claim_id IS NOT NULL AND NEW.active_claim_id IS NOT OLD.active_claim_id",
+                    ),
                 ] {
                     db.execute_unprepared(&format!(
                         "CREATE TRIGGER module_artifact_storage_{name}_admission
@@ -188,7 +224,8 @@ impl MigrationTrait for Migration {
                             SELECT 1 FROM module_artifact_storage_cutover
                             WHERE state_id='current' AND phase='legacy')
                          BEGIN SELECT RAISE(ABORT,'CAS cutover admission is closed'); END"
-                    )).await?;
+                    ))
+                    .await?;
                 }
             }
         }
@@ -196,10 +233,11 @@ impl MigrationTrait for Migration {
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("CAS cutover authority cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "CAS cutover authority cannot be removed safely".into(),
+        ))
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -225,7 +263,9 @@ mod tests {
         db.execute_unprepared(&format!(
             "UPDATE module_artifact_storage_cutover SET phase='draining',revision=1,
              drain_id='{id}',drain_started_at='2026-12-08T12:00:00.000+00:00'",
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         for sql in [
             "UPDATE module_artifact_node_reconciliation_assignments SET active_claim_id='replacement'",
             "INSERT INTO module_artifact_node_reconciliation_assignments VALUES ('other','new',0)",
@@ -233,16 +273,23 @@ mod tests {
             "INSERT INTO module_artifact_node_claim_payloads VALUES ('new')",
             "UPDATE module_artifact_storage_cutover SET phase='database_drained',revision=2,database_drained_at=drain_started_at",
         ] {
-            assert!(db.execute_unprepared(sql).await.is_err(), "must reject {sql}");
+            assert!(
+                db.execute_unprepared(sql).await.is_err(),
+                "must reject {sql}"
+            );
         }
         db.execute_unprepared(
             "UPDATE module_artifact_node_reconciliation_assignments SET heartbeat_count=heartbeat_count+1;
              UPDATE module_artifact_node_reconciliation_assignments SET active_claim_id=NULL;
              UPDATE module_artifact_storage_cutover SET phase='database_drained',revision=2,database_drained_at=drain_started_at",
         ).await.unwrap();
-        assert!(db.execute_unprepared(
-            "UPDATE module_artifact_node_reconciliation_assignments SET active_claim_id='late'",
-        ).await.is_err());
+        assert!(
+            db.execute_unprepared(
+                "UPDATE module_artifact_node_reconciliation_assignments SET active_claim_id='late'",
+            )
+            .await
+            .is_err()
+        );
     }
 
     #[tokio::test]
@@ -251,12 +298,18 @@ mod tests {
         use std::time::Duration;
 
         let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
-            .await.unwrap();
+            .await
+            .unwrap();
         assert_eq!(db.get_database_backend(), DbBackend::Postgres);
         let schema = format!("cas_cutover_{}", Uuid::new_v4().simple());
-        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.unwrap();
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}"))
+            .await
+            .unwrap();
         let setup = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        setup.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        setup
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         setup.execute_unprepared(
             "CREATE TABLE module_artifact_blob_publication_reservations(stage_id UUID PRIMARY KEY);
              CREATE TABLE module_artifact_blob_gc_candidates(digest TEXT PRIMARY KEY,state TEXT NOT NULL);
@@ -269,7 +322,10 @@ mod tests {
         setup.commit().await.unwrap();
 
         let admission = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        admission.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        admission
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         let stage_id = Uuid::new_v4();
         let assignment_id = Uuid::new_v4();
         let claim_id = Uuid::new_v4();
@@ -283,17 +339,27 @@ mod tests {
         let drain_id = Uuid::new_v4();
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let mut drain = tokio::spawn(async move {
-            let tx = crate::backend::begin_fenced_transaction(&worker_db).await.unwrap();
-            tx.execute_unprepared(&format!("SET LOCAL search_path TO {worker_schema}")).await.unwrap();
+            let tx = crate::backend::begin_fenced_transaction(&worker_db)
+                .await
+                .unwrap();
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {worker_schema}"))
+                .await
+                .unwrap();
             ready_tx.send(()).unwrap();
             tx.execute_unprepared(&format!(
                 "UPDATE module_artifact_storage_cutover SET phase='draining',revision=1,
                  drain_id='{drain_id}',drain_started_at=clock_timestamp() WHERE state_id='current'",
-            )).await.unwrap();
+            ))
+            .await
+            .unwrap();
             tx.commit().await.unwrap();
         });
         ready_rx.await.unwrap();
-        assert!(tokio::time::timeout(Duration::from_millis(150), &mut drain).await.is_err());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), &mut drain)
+                .await
+                .is_err()
+        );
         admission.commit().await.unwrap();
         drain.await.unwrap();
 
@@ -312,7 +378,10 @@ mod tests {
             tx.rollback().await.unwrap();
         }
         let settlement = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        settlement.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        settlement
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         settlement.execute_unprepared(
             "UPDATE module_artifact_node_reconciliation_assignments SET heartbeat_count=heartbeat_count+1;
              DELETE FROM module_artifact_blob_publication_reservations",
@@ -320,19 +389,27 @@ mod tests {
         settlement.commit().await.unwrap();
 
         let blocked = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        blocked.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        blocked
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         assert!(blocked.execute_unprepared(
             "UPDATE module_artifact_storage_cutover SET phase='database_drained',revision=2,database_drained_at=clock_timestamp()",
         ).await.is_err(), "active node claim still blocks confirmation");
         blocked.rollback().await.unwrap();
 
         let final_tx = crate::backend::begin_fenced_transaction(&db).await.unwrap();
-        final_tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await.unwrap();
+        final_tx
+            .execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await
+            .unwrap();
         final_tx.execute_unprepared(
             "UPDATE module_artifact_node_reconciliation_assignments SET active_claim_id=NULL;
              UPDATE module_artifact_storage_cutover SET phase='database_drained',revision=2,database_drained_at=clock_timestamp()",
         ).await.unwrap();
         final_tx.commit().await.unwrap();
-        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.unwrap();
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+            .await
+            .unwrap();
     }
 }

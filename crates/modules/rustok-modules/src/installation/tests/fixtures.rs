@@ -616,7 +616,9 @@ impl ArtifactBlobGcCandidateStore for RecoveryStore {
             delete_started_at: Some(now),
             ..candidate
         };
-        state.last_revisions.insert(digest.to_string(), claimed.revision);
+        state
+            .last_revisions
+            .insert(digest.to_string(), claimed.revision);
         state.candidates.insert(digest.to_string(), claimed.clone());
         Ok(ArtifactBlobGcClaimOutcome::Claimed(claimed))
     }

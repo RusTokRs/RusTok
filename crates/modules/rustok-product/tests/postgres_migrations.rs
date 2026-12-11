@@ -4,8 +4,7 @@ use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext};
 use rustok_product::{
     CatalogService, ProductCatalogSchemaService, ProductImageTranslationTargetProvider,
-    ProductTranslationTargetProvider,
-    ProductVariantTranslationTargetProvider, entities::product,
+    ProductTranslationTargetProvider, ProductVariantTranslationTargetProvider, entities::product,
     index_channel_visibility::decode_product_visibility,
     services::catalog::helpers::product_channel_visibility_condition,
 };
@@ -83,7 +82,10 @@ async fn product_translation_cursor_reads_late_commits_and_replays_legacy_checkp
         let first = provider
             .read_changes(
                 context(),
-                TranslationTargetChangesRequest { after: None, limit: 1 },
+                TranslationTargetChangesRequest {
+                    after: None,
+                    limit: 1,
+                },
             )
             .await?;
         assert_eq!(first.changes.len(), 1);
@@ -93,7 +95,10 @@ async fn product_translation_cursor_reads_late_commits_and_replays_legacy_checkp
         let second = provider
             .read_changes(
                 context(),
-                TranslationTargetChangesRequest { after: first.next_cursor, limit: 1 },
+                TranslationTargetChangesRequest {
+                    after: first.next_cursor,
+                    limit: 1,
+                },
             )
             .await?;
         assert_eq!(second.changes.len(), 1);
@@ -185,7 +190,10 @@ async fn product_child_translation_cursors_preserve_late_commits_in_both_streams
             let page = provider
                 .read_changes(
                     context(),
-                    TranslationTargetChangesRequest { after: None, limit: 1 },
+                    TranslationTargetChangesRequest {
+                        after: None,
+                        limit: 1,
+                    },
                 )
                 .await?;
             assert_eq!(page.changes.len(), 1);
@@ -235,12 +243,30 @@ async fn product_schema_translation_cursors_preserve_late_commits_in_every_strea
         let event_a = Uuid::new_v4();
         let event_b = Uuid::new_v4();
         let journals = [
-            ("product_attribute_translation_change_journal", "attribute_id"),
-            ("product_attribute_schema_translation_change_journal", "schema_id"),
-            ("product_category_form_translation_change_journal", "category_id"),
-            ("product_attribute_value_translation_change_journal", "product_id, value_id"),
-            ("product_variant_attribute_value_translation_change_journal", "product_id, variant_id, value_id"),
-            ("product_category_seo_translation_change_journal", "category_id"),
+            (
+                "product_attribute_translation_change_journal",
+                "attribute_id",
+            ),
+            (
+                "product_attribute_schema_translation_change_journal",
+                "schema_id",
+            ),
+            (
+                "product_category_form_translation_change_journal",
+                "category_id",
+            ),
+            (
+                "product_attribute_value_translation_change_journal",
+                "product_id, value_id",
+            ),
+            (
+                "product_variant_attribute_value_translation_change_journal",
+                "product_id, variant_id, value_id",
+            ),
+            (
+                "product_category_seo_translation_change_journal",
+                "category_id",
+            ),
         ];
         let journal_insert = |table, columns: &str, event_id: Uuid, revision: &str| {
             let ids = columns.split(',').count();
@@ -280,18 +306,21 @@ async fn product_schema_translation_cursors_preserve_late_commits_in_every_strea
         let attribute = ProductCatalogSchemaService::attribute_translation_target_provider(
             Arc::clone(&service),
         );
-        let attribute_schema = ProductCatalogSchemaService::attribute_schema_translation_target_provider(
-            Arc::clone(&service),
-        );
+        let attribute_schema =
+            ProductCatalogSchemaService::attribute_schema_translation_target_provider(Arc::clone(
+                &service,
+            ));
         let category_form = ProductCatalogSchemaService::category_form_translation_target_provider(
             Arc::clone(&service),
         );
-        let attribute_value = ProductCatalogSchemaService::attribute_value_translation_target_provider(
-            Arc::clone(&service),
-        );
-        let variant_attribute_value = ProductCatalogSchemaService::variant_attribute_value_translation_target_provider(
-            Arc::clone(&service),
-        );
+        let attribute_value =
+            ProductCatalogSchemaService::attribute_value_translation_target_provider(Arc::clone(
+                &service,
+            ));
+        let variant_attribute_value =
+            ProductCatalogSchemaService::variant_attribute_value_translation_target_provider(
+                Arc::clone(&service),
+            );
         let category_seo = ProductCatalogSchemaService::category_seo_translation_target_provider(
             Arc::clone(&service),
         );
@@ -317,7 +346,10 @@ async fn product_schema_translation_cursors_preserve_late_commits_in_every_strea
             let page = provider
                 .read_changes(
                     context(),
-                    TranslationTargetChangesRequest { after: None, limit: 1 },
+                    TranslationTargetChangesRequest {
+                        after: None,
+                        limit: 1,
+                    },
                 )
                 .await?;
             assert_eq!(page.changes.len(), 1);

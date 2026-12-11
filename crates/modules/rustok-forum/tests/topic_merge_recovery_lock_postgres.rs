@@ -5,11 +5,11 @@ use std::{sync::Arc, time::Duration};
 use rustok_core::{SecurityContext, UserRole};
 use rustok_forum::{
     ForumError, ForumTopicMergeAudienceReconciliationService,
-    ForumTopicMergeReadStateReconciliationService, ForumTopicMergeSubscriptionReconciliationService,
-    ForumTopicMergeTagReconciliationService, ForumTopicMergeVoteReconciliationService,
-    ReconcileForumTopicMergeAudienceInput, ReconcileForumTopicMergeReadStatesInput,
-    ReconcileForumTopicMergeSubscriptionsInput, ReconcileForumTopicMergeTagsInput,
-    ReconcileForumTopicMergeVotesInput,
+    ForumTopicMergeReadStateReconciliationService,
+    ForumTopicMergeSubscriptionReconciliationService, ForumTopicMergeTagReconciliationService,
+    ForumTopicMergeVoteReconciliationService, ReconcileForumTopicMergeAudienceInput,
+    ReconcileForumTopicMergeReadStatesInput, ReconcileForumTopicMergeSubscriptionsInput,
+    ReconcileForumTopicMergeTagsInput, ReconcileForumTopicMergeVotesInput,
 };
 use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{ConnectionTrait, DatabaseBackend, Statement, TransactionTrait};
@@ -50,31 +50,83 @@ async fn exercise_recovery_lock(database: &PostgresForumTestDb) -> TestResult<()
             let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(peer.clone())));
             match kind {
                 0 => ForumTopicMergeSubscriptionReconciliationService::new(peer)
-                    .reconcile_merge_subscriptions(tenant, merge, actor, ReconcileForumTopicMergeSubscriptionsInput { operation_id, reason })
-                    .await.map(|_| ()),
+                    .reconcile_merge_subscriptions(
+                        tenant,
+                        merge,
+                        actor,
+                        ReconcileForumTopicMergeSubscriptionsInput {
+                            operation_id,
+                            reason,
+                        },
+                    )
+                    .await
+                    .map(|_| ()),
                 1 => ForumTopicMergeReadStateReconciliationService::new(peer)
-                    .reconcile_merge_read_states(tenant, merge, actor, ReconcileForumTopicMergeReadStatesInput { operation_id, reason })
-                    .await.map(|_| ()),
+                    .reconcile_merge_read_states(
+                        tenant,
+                        merge,
+                        actor,
+                        ReconcileForumTopicMergeReadStatesInput {
+                            operation_id,
+                            reason,
+                        },
+                    )
+                    .await
+                    .map(|_| ()),
                 2 => ForumTopicMergeVoteReconciliationService::new(peer)
-                    .reconcile_merge_votes(tenant, merge, actor, ReconcileForumTopicMergeVotesInput { operation_id, reason })
-                    .await.map(|_| ()),
+                    .reconcile_merge_votes(
+                        tenant,
+                        merge,
+                        actor,
+                        ReconcileForumTopicMergeVotesInput {
+                            operation_id,
+                            reason,
+                        },
+                    )
+                    .await
+                    .map(|_| ()),
                 3 => ForumTopicMergeTagReconciliationService::new(peer, bus)
-                    .reconcile_merge_tags(tenant, merge, actor, ReconcileForumTopicMergeTagsInput { operation_id, reason })
-                    .await.map(|_| ()),
+                    .reconcile_merge_tags(
+                        tenant,
+                        merge,
+                        actor,
+                        ReconcileForumTopicMergeTagsInput {
+                            operation_id,
+                            reason,
+                        },
+                    )
+                    .await
+                    .map(|_| ()),
                 _ => ForumTopicMergeAudienceReconciliationService::new(peer, bus)
-                    .reconcile_merge_audience(tenant, merge, actor, ReconcileForumTopicMergeAudienceInput { operation_id, reason })
-                    .await.map(|_| ()),
+                    .reconcile_merge_audience(
+                        tenant,
+                        merge,
+                        actor,
+                        ReconcileForumTopicMergeAudienceInput {
+                            operation_id,
+                            reason,
+                        },
+                    )
+                    .await
+                    .map(|_| ()),
             }
         };
         tokio::pin!(recovery);
-        let waited = timeout(Duration::from_millis(200), &mut recovery).await.is_err();
+        let waited = timeout(Duration::from_millis(200), &mut recovery)
+            .await
+            .is_err();
         holder.rollback().await?;
         if !waited {
-            return Err(test_error(format!("recovery kind {kind} bypassed the merge lock")));
+            return Err(test_error(format!(
+                "recovery kind {kind} bypassed the merge lock"
+            )));
         }
         let result = timeout(Duration::from_secs(5), &mut recovery).await?;
-        if !matches!(&result, Err(ForumError::Validation(message)) if message.contains("existing merge receipt")) {
-            return Err(test_error(format!("recovery kind {kind} did not reach the expected missing-receipt validation: {result:?}")));
+        if !matches!(&result, Err(ForumError::Validation(message)) if message.contains("existing merge receipt"))
+        {
+            return Err(test_error(format!(
+                "recovery kind {kind} did not reach the expected missing-receipt validation: {result:?}"
+            )));
         }
     }
     Ok(())

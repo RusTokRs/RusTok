@@ -5,9 +5,9 @@
 use chrono::{DateTime, Utc};
 use rustok_api::{PortError, PortErrorKind};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    DbBackend, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
-    Statement, TransactionTrait, sea_query::{Expr, LockBehavior, LockType},
+    ColumnTrait, Condition, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend,
+    EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Statement, TransactionTrait,
+    sea_query::{Expr, LockBehavior, LockType},
 };
 use uuid::Uuid;
 
@@ -48,9 +48,14 @@ pub async fn list_failed_events(
     filter: DlqFilter,
 ) -> Result<DlqPage, sea_orm::DbErr> {
     if tenant_id.is_nil()
-        || !matches!(db.get_database_backend(), DbBackend::Postgres | DbBackend::Sqlite)
+        || !matches!(
+            db.get_database_backend(),
+            DbBackend::Postgres | DbBackend::Sqlite
+        )
     {
-        return Err(sea_orm::DbErr::Custom("invalid DLQ tenant scope or database backend".into()));
+        return Err(sea_orm::DbErr::Custom(
+            "invalid DLQ tenant scope or database backend".into(),
+        ));
     }
     let limit = filter.limit.clamp(1, 200);
     let mut db_query = entity::Entity::find()
@@ -145,7 +150,11 @@ pub struct DlqReplayRequest {
 pub trait DlqReplayAuthority: Send + Sync {
     async fn prepare(&self, command: &DlqReplayRequest) -> Result<(), PortError>;
     async fn lock(&self, txn: &DatabaseTransaction) -> Result<DateTime<Utc>, PortError>;
-    async fn check(&self, txn: &DatabaseTransaction, deadline: DateTime<Utc>) -> Result<(), PortError>;
+    async fn check(
+        &self,
+        txn: &DatabaseTransaction,
+        deadline: DateTime<Utc>,
+    ) -> Result<(), PortError>;
 }
 
 // Credential/role fences precede receipt and event locks.
@@ -230,14 +239,14 @@ pub async fn replay_dlq(
             let verification = async {
                 if matches!(&outcome, Ok(Admission::Replay(stored)) if *stored == response) {
                     replay_audit::verify_retained_success(
-                    &txn,
-                    &receipt_key,
-                    tenant_id,
-                    actor_id,
-                    client_id,
-                    id,
-                    generation,
-                )
+                        &txn,
+                        &receipt_key,
+                        tenant_id,
+                        actor_id,
+                        client_id,
+                        id,
+                        generation,
+                    )
                     .await
                     .map_err(|_| unavailable())?;
                 }
@@ -335,10 +344,12 @@ pub async fn replay_dlq(
                 operation_id = %lease.operation_id, "DLQ replay committed");
             Ok(())
         }
-        Err(terminal) if matches!(
-            terminal.kind,
-            PortErrorKind::NotFound | PortErrorKind::Validation | PortErrorKind::Conflict
-        ) => {
+        Err(terminal)
+            if matches!(
+                terminal.kind,
+                PortErrorKind::NotFound | PortErrorKind::Validation | PortErrorKind::Conflict
+            ) =>
+        {
             // The nested requeue transaction has rolled back. Record the
             // terminal refusal before releasing the receipt lock.
             let settlement = async {
@@ -407,7 +418,10 @@ async fn requeue_failed_event(
     .map_err(|_| unavailable())?;
     let Some(model) = model else {
         txn.rollback().await.map_err(|_| unavailable())?;
-        return Err(PortError::not_found("outbox.dlq_replay_not_found", "Not found"));
+        return Err(PortError::not_found(
+            "outbox.dlq_replay_not_found",
+            "Not found",
+        ));
     };
 
     let generation_row = scoped()

@@ -20,8 +20,8 @@ pub enum ForumViewMode {
 use crate::core::{
     FORUM_STOREFRONT_REPORT_REASON_CODES, ForumStorefrontCategoryRailLabels,
     forum_storefront_category_card_view_model, forum_storefront_quote_revision,
-    forum_storefront_status_badge_class, forum_storefront_topic_accepts_reply, topic_status_class,
-    saved_quote_request, verified_reply_quote_revision, verified_saved_quote_view,
+    forum_storefront_status_badge_class, forum_storefront_topic_accepts_reply, saved_quote_request,
+    topic_status_class, verified_reply_quote_revision, verified_saved_quote_view,
 };
 use crate::i18n::{count_message, slug_message, t};
 use crate::model::{
@@ -888,7 +888,10 @@ fn ReplyCard(
     let content_locale = reply.effective_locale.clone();
     let quote_locale = content_locale.clone();
     let rendered_revision_id = forum_storefront_quote_revision(
-        reply.quote_revision_id.as_deref().and_then(|revision| revision.parse::<i64>().ok()),
+        reply
+            .quote_revision_id
+            .as_deref()
+            .and_then(|revision| revision.parse::<i64>().ok()),
     );
     let reply_id = reply.id.clone();
     let quoted_text = reply.content_plain_text.clone();
@@ -1034,10 +1037,26 @@ enum SavedQuoteState {
 fn SavedQuoteCard(reference: StorefrontForumSavedQuoteReference) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = route_context.locale.as_deref();
-    let open_label = t(locale, "forum.thread.openHistoricalQuote", "Open historical quote");
-    let close_label = t(locale, "forum.thread.closeHistoricalQuote", "Close historical quote");
-    let loading_label = t(locale, "forum.thread.loadingHistoricalQuote", "Loading historical quote…");
-    let unavailable_label = t(locale, "forum.thread.historicalQuoteUnavailable", "Historical quote unavailable");
+    let open_label = t(
+        locale,
+        "forum.thread.openHistoricalQuote",
+        "Open historical quote",
+    );
+    let close_label = t(
+        locale,
+        "forum.thread.closeHistoricalQuote",
+        "Close historical quote",
+    );
+    let loading_label = t(
+        locale,
+        "forum.thread.loadingHistoricalQuote",
+        "Loading historical quote…",
+    );
+    let unavailable_label = t(
+        locale,
+        "forum.thread.historicalQuoteUnavailable",
+        "Historical quote unavailable",
+    );
     let state = RwSignal::new(SavedQuoteState::Closed);
     let generation = RwSignal::new(0_u64);
 

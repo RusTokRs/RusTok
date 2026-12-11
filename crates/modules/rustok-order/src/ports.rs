@@ -745,7 +745,11 @@ impl InProcessOrderStatusReader {
                 .one(&self.db)
                 .await
                 .map_err(|error| {
-                    order_error_to_port_error(&context, owner_operation, OrderError::Database(error))
+                    order_error_to_port_error(
+                        &context,
+                        owner_operation,
+                        OrderError::Database(error),
+                    )
                 })?
                 .ok_or_else(|| {
                     order_error_to_port_error(

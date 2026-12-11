@@ -152,28 +152,68 @@ async fn create_admission_rejects_mismatched_context_before_policy_reads() {
         context(port.tenant, Uuid::new_v4()),
     ] {
         assert!(matches!(
-            topics.evaluate(port.tenant, port.category, &principal, Some(invalid.clone())).await,
+            topics
+                .evaluate(
+                    port.tenant,
+                    port.category,
+                    &principal,
+                    Some(invalid.clone())
+                )
+                .await,
             Err(ForumError::Validation(_))
         ));
         assert!(matches!(
-            replies.evaluate(port.tenant, topic.id, &principal, Some(invalid.clone())).await,
+            replies
+                .evaluate(port.tenant, topic.id, &principal, Some(invalid.clone()))
+                .await,
             Err(ForumError::Validation(_))
         ));
         let txn = db.begin().await.unwrap();
         assert!(matches!(
-            topics.require_in_tx(&txn, port.tenant, port.category, &principal, Some(invalid.clone())).await,
+            topics
+                .require_in_tx(
+                    &txn,
+                    port.tenant,
+                    port.category,
+                    &principal,
+                    Some(invalid.clone())
+                )
+                .await,
             Err(ForumError::Validation(_))
         ));
         assert!(matches!(
-            replies.require_in_tx(&txn, port.tenant, &topic, &principal, Some(invalid)).await,
+            replies
+                .require_in_tx(&txn, port.tenant, &topic, &principal, Some(invalid))
+                .await,
             Err(ForumError::Validation(_))
         ));
         txn.rollback().await.unwrap();
     }
-    assert!(port.calls.lock().unwrap().is_empty(), "invalid identity must not reach Taxonomy");
+    assert!(
+        port.calls.lock().unwrap().is_empty(),
+        "invalid identity must not reach Taxonomy"
+    );
     let txn = db.begin().await.unwrap();
     let valid = context(port.tenant, user);
-    assert!(topics.require_in_tx(&txn, port.tenant, port.category, &principal, Some(valid.clone())).await.unwrap().allowed);
-    assert!(replies.require_in_tx(&txn, port.tenant, &topic, &principal, Some(valid)).await.unwrap().allowed);
+    assert!(
+        topics
+            .require_in_tx(
+                &txn,
+                port.tenant,
+                port.category,
+                &principal,
+                Some(valid.clone())
+            )
+            .await
+            .unwrap()
+            .allowed
+    );
+    assert!(
+        replies
+            .require_in_tx(&txn, port.tenant, &topic, &principal, Some(valid))
+            .await
+            .unwrap()
+            .allowed
+    );
     txn.rollback().await.unwrap();
 }

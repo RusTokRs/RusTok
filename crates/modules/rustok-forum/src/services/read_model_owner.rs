@@ -89,9 +89,10 @@ impl ForumReadModelService {
             .map(decode_category_cursor)
             .transpose()?;
         let viewer = ForumCategoryAudienceViewer::for_contextless_read(security.clone())?;
-        let visibility = ForumCategoryAudienceVisibilityService::without_facts_provider(self.db.clone())
-            .with_taxonomy_port(self.taxonomy_port.clone())
-            .with_settings_providers(self.settings.clone());
+        let visibility =
+            ForumCategoryAudienceVisibilityService::without_facts_provider(self.db.clone())
+                .with_taxonomy_port(self.taxonomy_port.clone())
+                .with_settings_providers(self.settings.clone());
         if !viewer.is_authenticated() && !visibility.anonymous_reading_allowed(tenant_id).await? {
             return Ok(CategoryCursorPage {
                 items: Vec::new(),
@@ -167,7 +168,10 @@ impl ForumReadModelService {
         // Keep only the bounded visible sequence, not a cursor into hidden rows.
         let mut admitted = Vec::with_capacity(limit + 1);
         for row in rows {
-            if visibility.is_category_visible(tenant_id, row.owner.id, &viewer).await? {
+            if visibility
+                .is_category_visible(tenant_id, row.owner.id, &viewer)
+                .await?
+            {
                 admitted.push(row);
                 if admitted.len() > limit {
                     break;
@@ -176,12 +180,17 @@ impl ForumReadModelService {
         }
         let has_more = admitted.len() > limit;
         let admitted_ids = admitted.iter().map(|row| row.owner.id).collect::<Vec<_>>();
-        let page_ids = admitted.iter().take(limit).map(|row| row.owner.id).collect::<Vec<_>>();
+        let page_ids = admitted
+            .iter()
+            .take(limit)
+            .map(|row| row.owner.id)
+            .collect::<Vec<_>>();
         let subscriptions = SubscriptionService::new(self.db.clone())
             .category_subscription_flags(tenant_id, &page_ids, security.user_id)
             .await?;
         let next_cursor = if has_more {
-            admitted.get(limit - 1)
+            admitted
+                .get(limit - 1)
                 .map(|row| encode_category_cursor(row.canonical.position, row.owner.id))
         } else {
             None
@@ -191,25 +200,41 @@ impl ForumReadModelService {
         // Re-read the same bounded input set: provider positions can depend on
         // the requested scope. Compare every selected row, including lookahead.
         if !admitted_ids.is_empty() {
-            let current = self.taxonomy_port.load_scoped_categories(
-                (&self.db).into(), tenant_id, Some(&category_ids),
-                &requested_locale, fallback_locale.as_deref(),
-            ).await?;
-            let current_by_id = current.into_iter()
+            let current = self
+                .taxonomy_port
+                .load_scoped_categories(
+                    (&self.db).into(),
+                    tenant_id,
+                    Some(&category_ids),
+                    &requested_locale,
+                    fallback_locale.as_deref(),
+                )
+                .await?;
+            let current_by_id = current
+                .into_iter()
                 .map(|projection| (projection.id, projection))
                 .collect::<HashMap<_, _>>();
             for id in &admitted_ids {
-                if !visibility.is_category_visible(tenant_id, *id, &viewer).await? {
+                if !visibility
+                    .is_category_visible(tenant_id, *id, &viewer)
+                    .await?
+                {
                     // Do not identify a category that is no longer visible.
                     return Ok(CategoryCursorPage {
-                        items: Vec::new(), next_cursor: None, has_more: false,
+                        items: Vec::new(),
+                        next_cursor: None,
+                        has_more: false,
                     });
                 }
             }
             if current_by_id.len() != category_ids.len()
-                || admitted.iter().any(|row| current_by_id.get(&row.owner.id) != Some(&row.canonical))
+                || admitted
+                    .iter()
+                    .any(|row| current_by_id.get(&row.owner.id) != Some(&row.canonical))
             {
-                return Err(ForumError::Validation("Forum category projection changed during read".into()));
+                return Err(ForumError::Validation(
+                    "Forum category projection changed during read".into(),
+                ));
             }
         }
 
@@ -251,7 +276,9 @@ impl ForumReadModelService {
         enforce_scope(&security, Resource::ForumTopics, Action::List)?;
         let locale = normalized_locale(query.locale.as_deref())?;
         let fallback_locale = normalized_optional_locale(query.fallback_locale.as_deref())?;
-        let selection = self.load_topic_rows(tenant_id, &security, &query, None).await?;
+        let selection = self
+            .load_topic_rows(tenant_id, &security, &query, None)
+            .await?;
         let AdmittedTopicRows {
             topics,
             admissions,
@@ -268,7 +295,8 @@ impl ForumReadModelService {
             )
             .await?;
 
-        self.recheck_topic_admissions(tenant_id, &security, &admissions).await?;
+        self.recheck_topic_admissions(tenant_id, &security, &admissions)
+            .await?;
         Ok(TopicCursorPage {
             items,
             next_cursor,
@@ -332,7 +360,8 @@ impl ForumReadModelService {
             })
             .collect::<ForumResult<Vec<_>>>()?;
 
-        self.recheck_topic_admissions(tenant_id, &security, &admissions).await?;
+        self.recheck_topic_admissions(tenant_id, &security, &admissions)
+            .await?;
         Ok(TopicUnreadCursorPage {
             items,
             next_cursor,
@@ -352,18 +381,24 @@ impl ForumReadModelService {
         require_unread_user(&security)?;
         validate_summary_limit(topic_ids.len())?;
         let (viewer, scope) = topic_read_model_viewer(&security)?;
-        let visibility = ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
-            .with_taxonomy_port(self.taxonomy_port.clone())
-            .with_settings_providers(self.settings.clone());
+        let visibility =
+            ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
+                .with_taxonomy_port(self.taxonomy_port.clone())
+                .with_settings_providers(self.settings.clone());
         let mut seen = HashSet::with_capacity(topic_ids.len());
         let mut admissions = Vec::with_capacity(topic_ids.len());
         for id in topic_ids.iter().copied().filter(|id| seen.insert(*id)) {
-            let admission = visibility.admit_exact_read(tenant_id, id, scope.as_ref(), &viewer)
-                .await?.ok_or(ForumError::TopicNotFound(id))?;
+            let admission = visibility
+                .admit_exact_read(tenant_id, id, scope.as_ref(), &viewer)
+                .await?
+                .ok_or(ForumError::TopicNotFound(id))?;
             admissions.push(admission);
         }
-        let summaries = self.summarize_admitted_topic_ids(tenant_id, security.clone(), topic_ids).await?;
-        self.recheck_topic_admissions(tenant_id, &security, &admissions).await?;
+        let summaries = self
+            .summarize_admitted_topic_ids(tenant_id, security.clone(), topic_ids)
+            .await?;
+        self.recheck_topic_admissions(tenant_id, &security, &admissions)
+            .await?;
         Ok(summaries)
     }
 
@@ -388,7 +423,10 @@ impl ForumReadModelService {
         topic_ids
             .into_iter()
             .map(|topic_id| {
-                summaries.get(&topic_id).copied().ok_or(ForumError::TopicNotFound(topic_id))
+                summaries
+                    .get(&topic_id)
+                    .copied()
+                    .ok_or(ForumError::TopicNotFound(topic_id))
             })
             .collect()
     }
@@ -469,7 +507,9 @@ impl ForumReadModelService {
         if security.actor_kind == SecurityActorKind::User
             && security.user_id.is_none_or(|id| id.is_nil())
         {
-            return Err(ForumError::forbidden("Forum reply read requires an authenticated user"));
+            return Err(ForumError::forbidden(
+                "Forum reply read requires an authenticated user",
+            ));
         }
         let locale = normalized_locale(query.locale.as_deref())?;
         let fallback_locale = normalized_optional_locale(query.fallback_locale.as_deref())?;
@@ -497,9 +537,10 @@ impl ForumReadModelService {
         } else {
             None
         };
-        let visibility = ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
-            .with_taxonomy_port(self.taxonomy_port.clone())
-            .with_settings_providers(self.settings.clone());
+        let visibility =
+            ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
+                .with_taxonomy_port(self.taxonomy_port.clone())
+                .with_settings_providers(self.settings.clone());
         let Some(admission) = visibility
             .admit_exact_read(tenant_id, topic_id, scope.as_ref(), &viewer)
             .await?
@@ -540,7 +581,11 @@ impl ForumReadModelService {
             None
         };
 
-        let ids = replies.iter().take(limit as usize).map(|item| item.id).collect::<Vec<_>>();
+        let ids = replies
+            .iter()
+            .take(limit as usize)
+            .map(|item| item.id)
+            .collect::<Vec<_>>();
         let bodies = reply_bodies_by_id(&txn, tenant_id, &ids).await?;
         txn.commit().await?;
         let votes = VoteService::new(self.db.clone())
@@ -603,9 +648,10 @@ impl ForumReadModelService {
             let current = forum_reply::Entity::find()
                 .filter(forum_reply::Column::TenantId.eq(tenant_id))
                 .filter(forum_reply::Column::TopicId.eq(topic_id))
-                .filter(forum_reply::Column::Id.is_in(
-                    replies.iter().map(|reply| reply.id).collect::<Vec<_>>(),
-                ))
+                .filter(
+                    forum_reply::Column::Id
+                        .is_in(replies.iter().map(|reply| reply.id).collect::<Vec<_>>()),
+                )
                 .order_by_asc(forum_reply::Column::Position)
                 .order_by_asc(forum_reply::Column::Id)
                 .all(&self.db)
@@ -639,7 +685,11 @@ impl ForumReadModelService {
         extra_filter: Option<Condition>,
     ) -> ForumResult<AdmittedTopicRows> {
         let requested = bounded_forum_read_limit(query.limit) as usize;
-        let mut after = query.cursor.as_deref().map(TopicListCursor::decode).transpose()?;
+        let mut after = query
+            .cursor
+            .as_deref()
+            .map(TopicListCursor::decode)
+            .transpose()?;
         if after.as_ref().is_some_and(|cursor| {
             cursor.order != crate::ForumTopicListOrder::Latest || cursor.selection_scope.is_some()
         }) {
@@ -649,9 +699,10 @@ impl ForumReadModelService {
         }
 
         let (viewer, scope) = topic_read_model_viewer(security)?;
-        let visibility = ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
-            .with_taxonomy_port(self.taxonomy_port.clone())
-            .with_settings_providers(self.settings.clone());
+        let visibility =
+            ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
+                .with_taxonomy_port(self.taxonomy_port.clone())
+                .with_settings_providers(self.settings.clone());
         if scope.is_some() && !visibility.anonymous_reading_allowed(tenant_id).await? {
             return Ok(AdmittedTopicRows::default());
         }
@@ -669,7 +720,12 @@ impl ForumReadModelService {
             .filter(topic_owner_read_condition(security));
         if let Some(scope) = scope.as_ref() {
             base = apply_storefront_visibility(base, tenant_id, scope, &hidden_category_ids);
-            if !self.settings.module_settings(tenant_id).await?.show_locked_topics_in_lists {
+            if !self
+                .settings
+                .module_settings(tenant_id)
+                .await?
+                .show_locked_topics_in_lists
+            {
                 base = base.filter(forum_topic::Column::IsLocked.eq(false));
             }
         } else if !hidden_category_ids.is_empty() {
@@ -722,7 +778,10 @@ impl ForumReadModelService {
                     continue;
                 };
                 if !admission.matches_model(&topic)
-                    || selection.topics.iter().any(|selected| selected.id == topic.id)
+                    || selection
+                        .topics
+                        .iter()
+                        .any(|selected| selected.id == topic.id)
                 {
                     return Err(ForumError::TopicNotFound(topic.id));
                 }
@@ -730,7 +789,9 @@ impl ForumReadModelService {
                 if selection.topics.len() == requested {
                     // Only an admitted lookahead proves that another page exists.
                     selection.has_more = true;
-                    selection.next_cursor = selection.topics.last()
+                    selection.next_cursor = selection
+                        .topics
+                        .last()
                         .map(|topic| topic_list_cursor(topic).encode());
                     break 'scan;
                 }
@@ -751,11 +812,15 @@ impl ForumReadModelService {
         admissions: &[TopicReadAdmission],
     ) -> ForumResult<()> {
         let (viewer, scope) = topic_read_model_viewer(security)?;
-        let visibility = ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
-            .with_taxonomy_port(self.taxonomy_port.clone())
-            .with_settings_providers(self.settings.clone());
+        let visibility =
+            ForumTopicAudienceVisibilityService::without_facts_provider(self.db.clone())
+                .with_taxonomy_port(self.taxonomy_port.clone())
+                .with_settings_providers(self.settings.clone());
         for admission in admissions {
-            if !visibility.exact_read_still_current(tenant_id, admission, scope.as_ref(), &viewer).await? {
+            if !visibility
+                .exact_read_still_current(tenant_id, admission, scope.as_ref(), &viewer)
+                .await?
+            {
                 return Err(ForumError::TopicNotFound(admission.topic_id()));
             }
         }
@@ -836,7 +901,9 @@ struct AdmittedTopicRows {
 
 fn require_unread_user(security: &SecurityContext) -> ForumResult<Uuid> {
     if security.actor_kind != SecurityActorKind::User {
-        return Err(ForumError::forbidden("Authenticated user context is required for topic unread summaries"));
+        return Err(ForumError::forbidden(
+            "Authenticated user context is required for topic unread summaries",
+        ));
     }
     security.user_id.filter(|id| !id.is_nil()).ok_or_else(|| {
         ForumError::forbidden("Authenticated user context is required for topic unread summaries")
@@ -864,9 +931,14 @@ fn topic_read_model_viewer(
     if security.actor_kind == SecurityActorKind::User
         && security.user_id.is_none_or(|id| id.is_nil())
     {
-        return Err(ForumError::forbidden("Forum topic read requires an authenticated user"));
+        return Err(ForumError::forbidden(
+            "Forum topic read requires an authenticated user",
+        ));
     }
-    Ok((ForumTopicAudienceViewer::for_owner_command(security.clone(), None)?, None))
+    Ok((
+        ForumTopicAudienceViewer::for_owner_command(security.clone(), None)?,
+        None,
+    ))
 }
 
 struct BoundCategoryReadModel {

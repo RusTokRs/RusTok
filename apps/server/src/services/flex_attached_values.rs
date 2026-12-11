@@ -5,10 +5,10 @@ use sea_orm::{
 use serde_json::Value;
 use uuid::Uuid;
 
-#[cfg(feature = "mod-product")]
-use flex::PRODUCT_ENTITY_TYPE;
 #[cfg(feature = "mod-accounting")]
 use flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE;
+#[cfg(feature = "mod-product")]
+use flex::PRODUCT_ENTITY_TYPE;
 #[allow(
     unused_imports,
     reason = "Imports conditionally consumed depending on activated module feature flags"
@@ -149,7 +149,13 @@ impl FlexAttachedValuesService {
             .await
             .map_err(map_flex_host_error)?;
         Self::update_registered_generic_values_in_tx(
-            txn, user, tenant_id, entity_type, entity_id, locale, payload,
+            txn,
+            user,
+            tenant_id,
+            entity_type,
+            entity_id,
+            locale,
+            payload,
         )
         .await
     }
@@ -438,10 +444,9 @@ async fn update_category_values_in_tx(
     let schema = lock_attached_translation_schema_in_tx(&txn, tenant_id, entity_type)
         .await
         .map_err(map_flex_host_error)?;
-    let owner =
-        rustok_taxonomy::lock_category_owner_revision_in_tx(&txn, tenant_id, entity_id)
-            .await
-            .map_err(map_taxonomy_owner_error)?;
+    let owner = rustok_taxonomy::lock_category_owner_revision_in_tx(&txn, tenant_id, entity_id)
+        .await
+        .map_err(map_taxonomy_owner_error)?;
     let entity = attached_ref(tenant_id, entity_type, entity_id);
     let before_shared = load_generic_attached_shared_values(&txn, entity.clone())
         .await
@@ -463,8 +468,7 @@ async fn update_category_values_in_tx(
         }
         _ => None,
     };
-    let changed =
-        prepared_write_changed(&before_shared, before_localized.as_ref(), &prepared);
+    let changed = prepared_write_changed(&before_shared, before_localized.as_ref(), &prepared);
     if changed {
         persist_prepared_generic_attached_values(&txn, entity, &prepared)
             .await
@@ -489,18 +493,16 @@ async fn delete_category_values_in_tx(
     entity_id: Uuid,
 ) -> ServerResult<()> {
     let entity_type = TAXONOMY_CATEGORY_ENTITY_TYPE;
-    let owner =
-        rustok_taxonomy::lock_category_owner_revision_in_tx(&txn, tenant_id, entity_id)
-            .await
-            .map_err(map_taxonomy_owner_error)?;
+    let owner = rustok_taxonomy::lock_category_owner_revision_in_tx(&txn, tenant_id, entity_id)
+        .await
+        .map_err(map_taxonomy_owner_error)?;
     let entity = attached_ref(tenant_id, entity_type, entity_id);
     let before_shared = load_generic_attached_shared_values(&txn, entity.clone())
         .await
         .map_err(map_flex_host_error)?;
-    let before_localized =
-        load_localized_values_by_locale(&txn, tenant_id, entity_type, entity_id)
-            .await
-            .map_err(map_flex_host_error)?;
+    let before_localized = load_localized_values_by_locale(&txn, tenant_id, entity_type, entity_id)
+        .await
+        .map_err(map_flex_host_error)?;
     let changed = !normalized_object(Some(&before_shared))
         .as_object()
         .is_some_and(|map| map.is_empty())
@@ -556,7 +558,13 @@ impl AttachedWriteAdmission {
         tenant_id: Uuid,
         entity_type: &str,
         entity_id: Uuid,
-    ) -> Result<(sea_orm::DatabaseTransaction, Option<crate::models::users::Model>), FlexError> {
+    ) -> Result<
+        (
+            sea_orm::DatabaseTransaction,
+            Option<crate::models::users::Model>,
+        ),
+        FlexError,
+    > {
         use super::effective_module_policy::{
             admit_flex_write_in_transaction, begin_flex_write_tenant, begin_governed_flex_write,
         };
@@ -566,7 +574,9 @@ impl AttachedWriteAdmission {
             Self::Detached => None,
             Self::Serving(Some(registry)) => Some(registry),
             Self::Serving(None) => {
-                return Err(FlexError::Database("Flex attached write authority is unavailable".into()));
+                return Err(FlexError::Database(
+                    "Flex attached write authority is unavailable".into(),
+                ));
             }
         };
         let txn = match registry {
@@ -578,19 +588,23 @@ impl AttachedWriteAdmission {
             Some(registry) => {
                 begin_governed_flex_write(db, registry, tenant_id, Some(owner), false).await?
             }
-            None => db.begin().await.map_err(|error| FlexError::Database(error.to_string()))?,
+            None => db
+                .begin()
+                .await
+                .map_err(|error| FlexError::Database(error.to_string()))?,
         };
         if entity_type != USER_ENTITY_TYPE {
             return Ok((txn, None));
         }
 
         let admitted = async {
-            let user = crate::services::auth_lifecycle::AuthLifecycleService::lock_user_for_mutation(
-                &txn, tenant_id, entity_id,
-            )
-            .await
-            .map_err(|error| FlexError::Database(error.to_string()))?
-            .ok_or(FlexError::NotFound(entity_id))?;
+            let user =
+                crate::services::auth_lifecycle::AuthLifecycleService::lock_user_for_mutation(
+                    &txn, tenant_id, entity_id,
+                )
+                .await
+                .map_err(|error| FlexError::Database(error.to_string()))?
+                .ok_or(FlexError::NotFound(entity_id))?;
             if let Some(registry) = registry {
                 admit_flex_write_in_transaction(db, &txn, registry, tenant_id, Some(owner)).await?;
             }
@@ -601,7 +615,9 @@ impl AttachedWriteAdmission {
             Ok(user) => Ok((txn, Some(user))),
             Err(error) => {
                 txn.rollback().await.map_err(|rollback| {
-                    FlexError::Database(format!("{error}; Flex user admission rollback failed: {rollback}"))
+                    FlexError::Database(format!(
+                        "{error}; Flex user admission rollback failed: {rollback}"
+                    ))
                 })?;
                 Err(error)
             }
@@ -722,7 +738,8 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
                 .write_admission
                 .begin(&self.db, tenant_id, entity_type, entity_id)
                 .await?;
-            let lease = lock_attached_translation_schema_in_tx(&txn, tenant_id, entity_type).await?;
+            let lease =
+                lock_attached_translation_schema_in_tx(&txn, tenant_id, entity_type).await?;
             let values = rustok_accounting::document_fields::AccountingDocument {
                 tenant_id,
                 journal_id: entity_id,
@@ -737,7 +754,13 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
             .begin(&self.db, tenant_id, entity_type, entity_id)
             .await?;
         FlexAttachedValuesService::update_registered_generic_values_in_tx(
-            txn, user, tenant_id, entity_type, entity_id, locale, payload,
+            txn,
+            user,
+            tenant_id,
+            entity_type,
+            entity_id,
+            locale,
+            payload,
         )
         .await
         .map_err(|error| map_host_error_to_flex(error, entity_id))?;
@@ -794,7 +817,11 @@ impl flex::graphql::AttachedValuesGraphqlPort for FlexAttachedValuesGraphqlAdapt
             .begin(&self.db, tenant_id, entity_type, entity_id)
             .await?;
         FlexAttachedValuesService::delete_registered_generic_values_in_tx(
-            txn, user, tenant_id, entity_type, entity_id,
+            txn,
+            user,
+            tenant_id,
+            entity_type,
+            entity_id,
         )
         .await
         .map_err(|error| map_host_error_to_flex(error, entity_id).into())
@@ -980,12 +1007,18 @@ mod local_write_admission_tests {
 
         let db = setup_test_db_with_migrations::<Migrator>().await;
         let tenant = tenants::ActiveModel::new("User Flex", "user-flex")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let user = users::ActiveModel::new(tenant.id, "flex-user@example.com", "fixture")
-            .insert(&db).await.unwrap();
+            .insert(&db)
+            .await
+            .unwrap();
         let mut manifest: crate::modules::ModulesManifest =
             toml::from_str(include_str!("../../../../modules.toml")).unwrap();
-        manifest.modules.retain(|slug, _| matches!(slug.as_str(), "auth" | "flex"));
+        manifest
+            .modules
+            .retain(|slug, _| matches!(slug.as_str(), "auth" | "flex"));
         manifest.settings.default_enabled = vec!["flex".into()];
         let snapshot =
             crate::services::platform_composition::PlatformCompositionService::manifest_snapshot_json(
@@ -1001,9 +1034,11 @@ mod local_write_admission_tests {
             .register(rustok_auth::AuthModule)
             .register(flex::FlexModule);
         let adapter = FlexAttachedValuesGraphqlAdapter::new_governed(db.clone(), Some(registry));
-        let (txn, locked_user) = adapter.write_admission
+        let (txn, locked_user) = adapter
+            .write_admission
             .begin(&db, tenant.id, USER_ENTITY_TYPE, user.id)
-            .await.expect("inherited Flex enablement");
+            .await
+            .expect("inherited Flex enablement");
         assert_eq!(locked_user.unwrap().id, user.id);
         txn.rollback().await.unwrap();
 
@@ -1015,18 +1050,34 @@ mod local_write_admission_tests {
             settings: Set(serde_json::json!({})),
             created_at: Set(chrono::Utc::now().into()),
             updated_at: Set(chrono::Utc::now().into()),
-        }.insert(&db).await.unwrap();
+        }
+        .insert(&db)
+        .await
+        .unwrap();
         assert_denied(
-            &adapter, tenant.id, USER_ENTITY_TYPE, user.id,
+            &adapter,
+            tenant.id,
+            USER_ENTITY_TYPE,
+            user.id,
             "Flex write denied by current module policy",
-        ).await;
-        let unchanged = users::Entity::find_by_id(user.id).one(&db).await.unwrap().unwrap();
+        )
+        .await;
+        let unchanged = users::Entity::find_by_id(user.id)
+            .one(&db)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(unchanged.metadata, user.metadata);
         assert_eq!(unchanged.updated_at, user.updated_at);
-        tenant_modules::Entity::delete_by_id(row.id).exec(&db).await.unwrap();
-        let (txn, _) = adapter.write_admission
+        tenant_modules::Entity::delete_by_id(row.id)
+            .exec(&db)
+            .await
+            .unwrap();
+        let (txn, _) = adapter
+            .write_admission
             .begin(&db, tenant.id, USER_ENTITY_TYPE, user.id)
-            .await.expect("restored inherited enablement");
+            .await
+            .expect("restored inherited enablement");
         txn.rollback().await.unwrap();
     }
 
@@ -1063,12 +1114,17 @@ mod local_write_admission_tests {
             .register(flex::FlexModule)
             .register(rustok_events_module::EventsModule)
             .register(rustok_taxonomy::TaxonomyModule);
-        let adapter =
-            FlexAttachedValuesGraphqlAdapter::new_governed(db.clone(), Some(registry));
+        let adapter = FlexAttachedValuesGraphqlAdapter::new_governed(db.clone(), Some(registry));
 
         // Establish that the fixture admits inherited/default enablement before testing denial.
-        adapter.write_admission
-            .begin(&db, tenant.id, TAXONOMY_CATEGORY_ENTITY_TYPE, Uuid::new_v4())
+        adapter
+            .write_admission
+            .begin(
+                &db,
+                tenant.id,
+                TAXONOMY_CATEGORY_ENTITY_TYPE,
+                Uuid::new_v4(),
+            )
             .await
             .expect("both modules enabled")
             .0
@@ -1101,8 +1157,14 @@ mod local_write_admission_tests {
                 .exec(&db)
                 .await
                 .unwrap();
-            adapter.write_admission
-                .begin(&db, tenant.id, TAXONOMY_CATEGORY_ENTITY_TYPE, Uuid::new_v4())
+            adapter
+                .write_admission
+                .begin(
+                    &db,
+                    tenant.id,
+                    TAXONOMY_CATEGORY_ENTITY_TYPE,
+                    Uuid::new_v4(),
+                )
                 .await
                 .expect("restored inherited enablement")
                 .0
@@ -1393,8 +1455,14 @@ mod selected_donor_schema_tests {
         for (entity_type, selected) in [
             (ORDER_ENTITY_TYPE, cfg!(feature = "mod-order")),
             (TOPIC_ENTITY_TYPE, cfg!(feature = "mod-forum")),
-            (TAXONOMY_CATEGORY_ENTITY_TYPE, cfg!(feature = "mod-taxonomy")),
-            (flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE, cfg!(feature = "mod-accounting")),
+            (
+                TAXONOMY_CATEGORY_ENTITY_TYPE,
+                cfg!(feature = "mod-taxonomy"),
+            ),
+            (
+                flex::ACCOUNTING_DOCUMENT_ENTITY_TYPE,
+                cfg!(feature = "mod-accounting"),
+            ),
         ] {
             if !selected {
                 assert!(matches!(

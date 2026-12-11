@@ -24,12 +24,12 @@ use rustok_events::EventEnvelope;
 use crate::is_valid_flex_entity_type;
 use crate::registry::{
     CreateFieldDefinitionCommand, DetachedFieldDefinitionWriteAdmission, FieldDefinitionService,
-    FieldDefinitionSource, FieldDefinitionWriteAdmission,
-    FieldDefinitionView, FieldDefinitionViewSource, UpdateFieldDefinitionCommand,
-    field_definition_created_event, field_definition_deleted_event,
-    field_definition_description_json, field_definition_from_source, field_definition_label_json,
-    field_definition_position_or_next, field_definition_type_name, field_definition_updated_event,
-    field_definition_validation_json, validate_field_definition_create,
+    FieldDefinitionSource, FieldDefinitionView, FieldDefinitionViewSource,
+    FieldDefinitionWriteAdmission, UpdateFieldDefinitionCommand, field_definition_created_event,
+    field_definition_deleted_event, field_definition_description_json,
+    field_definition_from_source, field_definition_label_json, field_definition_position_or_next,
+    field_definition_type_name, field_definition_updated_event, field_definition_validation_json,
+    validate_field_definition_create,
 };
 
 pub const GENERIC_ATTACHED_FIELD_DEFINITIONS_TABLE: &str = "flex_attached_field_definitions";
@@ -267,7 +267,10 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
     ) -> Result<Vec<FieldDefinitionView>, FlexError> {
         crate::registry::validate_field_definition_reorder_request(ids)?;
 
-        let txn = self.write_admission.begin(db, tenant_id, self.entity_type).await?;
+        let txn = self
+            .write_admission
+            .begin(db, tenant_id, self.entity_type)
+            .await?;
         let query = Entity::find()
             .filter(Column::TenantId.eq(tenant_id))
             .filter(Column::EntityType.eq(self.entity_type))
@@ -312,7 +315,10 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         actor_id: Option<Uuid>,
         input: CreateFieldDefinitionCommand,
     ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-        let txn = self.write_admission.begin(db, tenant_id, self.entity_type).await?;
+        let txn = self
+            .write_admission
+            .begin(db, tenant_id, self.entity_type)
+            .await?;
         // Lock the durable generation row before counting so concurrent field
         // creates for this tenant/entity cannot both pass the maximum guard.
         let _schema_lease =
@@ -404,7 +410,10 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         id: Uuid,
         input: UpdateFieldDefinitionCommand,
     ) -> Result<(FieldDefinitionView, EventEnvelope), FlexError> {
-        let txn = self.write_admission.begin(db, tenant_id, self.entity_type).await?;
+        let txn = self
+            .write_admission
+            .begin(db, tenant_id, self.entity_type)
+            .await?;
         let row = self
             .find_scoped_for_update(&txn, tenant_id, id)
             .await?
@@ -451,7 +460,10 @@ impl FieldDefinitionService for GenericAttachedFieldDefinitionService {
         actor_id: Option<Uuid>,
         id: Uuid,
     ) -> Result<EventEnvelope, FlexError> {
-        let txn = self.write_admission.begin(db, tenant_id, self.entity_type).await?;
+        let txn = self
+            .write_admission
+            .begin(db, tenant_id, self.entity_type)
+            .await?;
         let row = self
             .find_scoped_for_update(&txn, tenant_id, id)
             .await?

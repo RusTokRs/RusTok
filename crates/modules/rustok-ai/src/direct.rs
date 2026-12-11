@@ -412,9 +412,9 @@ impl DirectTaskHandler for MediaImageAssetHandler {
             .clone()
             .unwrap_or_else(|| "1024x1024".to_string());
 
-        let sink = runtime.generated_image_sink().ok_or_else(|| {
-            AiError::Runtime("AI Media connector is unavailable".to_string())
-        })?;
+        let sink = runtime
+            .generated_image_sink()
+            .ok_or_else(|| AiError::Runtime("AI Media connector is unavailable".to_string()))?;
         let actor = GeneratedImageActor {
             tenant_id: operator.tenant_id,
             user_id: operator.user_id,
@@ -435,18 +435,24 @@ impl DirectTaskHandler for MediaImageAssetHandler {
             input.title.as_deref(),
             &provider_image.mime_type,
         );
-        let GeneratedImageReceipt { media_item, translation } = sink
-            .save(&actor, GeneratedImage {
-                file_name,
-                mime_type: provider_image.mime_type,
-                bytes: provider_image.bytes,
-                locale: request.resolved_locale.clone(),
-                title: normalize_optional_text(input.title)
-                    .or_else(|| Some(default_image_title(&request.resolved_locale))),
-                alt_text: normalize_optional_text(input.alt_text)
-                    .or_else(|| Some(prompt.clone())),
-                caption: normalize_optional_text(input.caption),
-            })
+        let GeneratedImageReceipt {
+            media_item,
+            translation,
+        } = sink
+            .save(
+                &actor,
+                GeneratedImage {
+                    file_name,
+                    mime_type: provider_image.mime_type,
+                    bytes: provider_image.bytes,
+                    locale: request.resolved_locale.clone(),
+                    title: normalize_optional_text(input.title)
+                        .or_else(|| Some(default_image_title(&request.resolved_locale))),
+                    alt_text: normalize_optional_text(input.alt_text)
+                        .or_else(|| Some(prompt.clone())),
+                    caption: normalize_optional_text(input.caption),
+                },
+            )
             .await
             .map_err(|error| AiError::Runtime(error.message))?;
 
@@ -1744,10 +1750,11 @@ mod tests {
             permissions: &[rustok_api::Permission],
             order_id: Uuid,
         ) -> Result<AiOrderStatusSnapshot, PortError> {
-            self.calls
-                .lock()
-                .expect("order status calls lock")
-                .push((context, permissions.to_vec(), order_id));
+            self.calls.lock().expect("order status calls lock").push((
+                context,
+                permissions.to_vec(),
+                order_id,
+            ));
             if let Some(delay) = self.delay {
                 tokio::time::sleep(delay).await;
             }
@@ -2134,11 +2141,17 @@ mod tests {
 
     #[async_trait]
     impl crate::generated_image_sink::GeneratedImageSink for RecordingImageSink {
-        async fn check_admission(&self, _: &GeneratedImageActor<'_>) -> Result<(), rustok_api::PortError> {
+        async fn check_admission(
+            &self,
+            _: &GeneratedImageActor<'_>,
+        ) -> Result<(), rustok_api::PortError> {
             if self.admitted {
                 Ok(())
             } else {
-                Err(rustok_api::PortError::forbidden("media_disabled", "Media is disabled"))
+                Err(rustok_api::PortError::forbidden(
+                    "media_disabled",
+                    "Media is disabled",
+                ))
             }
         }
 
@@ -2146,7 +2159,8 @@ mod tests {
             &self,
             _: &GeneratedImageActor<'_>,
             image: crate::generated_image_sink::GeneratedImage,
-        ) -> Result<crate::generated_image_sink::GeneratedImageReceipt, rustok_api::PortError> {
+        ) -> Result<crate::generated_image_sink::GeneratedImageReceipt, rustok_api::PortError>
+        {
             use crate::generated_image_sink::{
                 GeneratedImageReceipt, StoredImage, StoredImageTranslation,
             };
@@ -2563,8 +2577,15 @@ mod tests {
             stream_emitter: None,
         };
 
-        for denied in [runtime.clone(), runtime.clone().with_generated_image_sink(Some(rejection.clone()))] {
-            let result = MediaImageAssetHandler.execute(&denied, &operator, request()).await;
+        for denied in [
+            runtime.clone(),
+            runtime
+                .clone()
+                .with_generated_image_sink(Some(rejection.clone())),
+        ] {
+            let result = MediaImageAssetHandler
+                .execute(&denied, &operator, request())
+                .await;
             assert!(matches!(result, Err(AiError::Runtime(_))));
             assert!(captured_request.lock().unwrap().is_none());
         }
@@ -2609,7 +2630,10 @@ mod tests {
         let image = saved.as_ref().unwrap();
         assert_eq!(image.file_name, "editorial-hero.png");
         assert_eq!(image.locale, "ru");
-        assert_eq!(image.alt_text.as_deref(), Some("A localized editorial hero"));
+        assert_eq!(
+            image.alt_text.as_deref(),
+            Some("A localized editorial hero")
+        );
         assert!(!image.bytes.is_empty());
     }
 

@@ -24,9 +24,14 @@ pub(super) async fn next_moved_reply_position_in_tx(
             "Forum moved reply position allocation does not support {backend:?}"
         ))),
     };
-    let row = txn.query_one_raw(Statement::from_sql_and_values(
-        txn.get_database_backend(), sql, vec![tenant_id.into(), topic_id.into()],
-    )).await?.ok_or(ForumError::TopicNotFound(topic_id))?;
+    let row = txn
+        .query_one_raw(Statement::from_sql_and_values(
+            txn.get_database_backend(),
+            sql,
+            vec![tenant_id.into(), topic_id.into()],
+        ))
+        .await?
+        .ok_or(ForumError::TopicNotFound(topic_id))?;
     let next: i64 = row.try_get("", "next_reply_position")?;
     let occupied_max: i64 = row.try_get("", "occupied_max")?;
     if next < 1 || next <= occupied_max {
@@ -39,8 +44,8 @@ pub(super) async fn next_moved_reply_position_in_tx(
 
 /// Moving a reply advances next_reply_position to position + 1 in the DB.
 pub(super) fn ensure_moved_reply_position_has_successor(position: i64) -> ForumResult<()> {
-    position.checked_add(1).ok_or_else(|| ForumError::Validation(
-        "Forum moved reply position watermark overflow".into(),
-    ))?;
+    position.checked_add(1).ok_or_else(|| {
+        ForumError::Validation("Forum moved reply position watermark overflow".into())
+    })?;
     Ok(())
 }

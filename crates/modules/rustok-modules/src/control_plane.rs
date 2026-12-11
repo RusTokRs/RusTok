@@ -566,16 +566,24 @@ impl ModuleControlPlane {
     /// facade's identity source for private staging objects.
     pub fn artifact_blob_store(&self, storage: StorageRuntime) -> StorageArtifactBlobStore {
         StorageArtifactBlobStore::with_legacy_effect_authority(
-            storage, self.infrastructure.clone(), self.artifact_storage_cutover(),
+            storage,
+            self.infrastructure.clone(),
+            self.artifact_storage_cutover(),
         )
     }
 
     /// Same-client generation composition retained for isolated verification
     /// and compatibility. It does NOT establish provider credential isolation
     /// and must not serve as a credential-fenced cutover composition.
-    pub fn artifact_blob_generation_store(&self, storage: StorageRuntime) -> StorageArtifactBlobStore {
+    pub fn artifact_blob_generation_store(
+        &self,
+        storage: StorageRuntime,
+    ) -> StorageArtifactBlobStore {
         StorageArtifactBlobStore::with_generation_authority(
-            storage.clone(), storage, self.infrastructure.clone(), self.installation(),
+            storage.clone(),
+            storage,
+            self.infrastructure.clone(),
+            self.installation(),
         )
     }
 
@@ -597,7 +605,10 @@ impl ModuleControlPlane {
             ));
         }
         Ok(StorageArtifactBlobStore::with_generation_authority(
-            legacy_and_staging, generation, self.infrastructure.clone(), self.installation(),
+            legacy_and_staging,
+            generation,
+            self.infrastructure.clone(),
+            self.installation(),
         ))
     }
 

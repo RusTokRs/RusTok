@@ -526,13 +526,18 @@ async fn reply_branch_fork_is_atomic_idempotent_and_preserves_provenance() -> Te
         "SELECT COUNT(*) AS value FROM forum_topic_fork_revision_items WHERE tenant_id = ? AND operation_id = ? AND revision_kind = 'relation' AND source_revision_id = ?",
         vec![tenant_id.into(), operation_id.into(), source_relation_revision_id.into()],
     ).await?, 0, "an older source revision must not be reidentified as a current target snapshot");
-    let snapshot_body = |revision_id: i64| -> Vec<sea_orm::Value> {
-        vec![tenant_id.into(), revision_id.into()]
-    };
+    let snapshot_body =
+        |revision_id: i64| -> Vec<sea_orm::Value> { vec![tenant_id.into(), revision_id.into()] };
     let body_sql = "SELECT snapshot.body FROM forum_quote_revision_content mapping JOIN forum_quote_content_snapshots snapshot ON snapshot.tenant_id = mapping.tenant_id AND snapshot.snapshot_id = mapping.snapshot_id WHERE mapping.tenant_id = ? AND mapping.relation_revision_id = ?";
-    let old_body: String = row(&db, body_sql, snapshot_body(source_relation_revision_id)).await?.try_get("", "body")?;
-    let current_body: String = row(&db, body_sql, snapshot_body(current_source_revision_id)).await?.try_get("", "body")?;
-    let target_body: String = row(&db, body_sql, snapshot_body(target_relation_revision_id)).await?.try_get("", "body")?;
+    let old_body: String = row(&db, body_sql, snapshot_body(source_relation_revision_id))
+        .await?
+        .try_get("", "body")?;
+    let current_body: String = row(&db, body_sql, snapshot_body(current_source_revision_id))
+        .await?
+        .try_get("", "body")?;
+    let target_body: String = row(&db, body_sql, snapshot_body(target_relation_revision_id))
+        .await?
+        .try_get("", "body")?;
     assert_ne!(old_body, current_body);
     assert_eq!(target_body, current_body);
     assert_eq!(

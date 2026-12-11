@@ -1,8 +1,8 @@
+use rustok_events_module::{ProfileChange, desired_profile};
 use rustok_iggy::{
     IggyTransport,
     postgres_journal::{JournalRetirement, PostgresJournalTransport},
 };
-use rustok_events_module::{ProfileChange, desired_profile};
 use uuid::Uuid;
 
 use crate::common::settings::EventDeliveryProfile;
@@ -161,9 +161,9 @@ mod tests {
     use super::*;
     use crate::common::settings::RustokSettings;
     use crate::models::_entities::event_delivery_settings::Entity;
-    use sea_orm::EntityTrait;
     use crate::services::event_transport_factory::EventRuntime;
     use rustok_core::events::MemoryTransport;
+    use sea_orm::EntityTrait;
     use std::sync::Arc;
 
     const SINGLETON_ID: i32 = 1;

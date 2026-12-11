@@ -2000,8 +2000,7 @@ mod tests {
     use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
     use rustok_storage::{LocalStorageConfig, StorageRuntime};
     use rustok_tenant::{
-        TenantLocalePolicyEntry, TenantLocalePolicyPort,
-        TenantLocalePolicyProjection,
+        TenantLocalePolicyEntry, TenantLocalePolicyPort, TenantLocalePolicyProjection,
     };
     use rustok_translation::{
         MachineTranslationAttemptEvidence, MachineTranslationBatchExecution,

@@ -1139,8 +1139,8 @@ mod composition {
 
         #[test]
         fn composed_flex_migrations_keep_owner_dependencies_and_safety_metadata() {
-            use rustok_core::MigrationSource;
             use super::super::MigrationOwner;
+            use rustok_core::MigrationSource;
 
             let inventory = Migrator::inventory().unwrap();
             let source = flex::FlexModule;
@@ -1148,26 +1148,39 @@ mod composition {
             let owner = MigrationOwner::Module {
                 slug: "flex".to_owned(),
             };
-            let entries: Vec<_> = inventory.entries().iter()
+            let entries: Vec<_> = inventory
+                .entries()
+                .iter()
                 .filter(|entry| entry.owner == owner)
                 .collect();
             assert_eq!(entries.len(), 9);
             assert_eq!(
-                entries.iter().map(|entry| entry.migration.as_str()).collect::<Vec<_>>(),
-                expected.iter().map(|migration| migration.name()).collect::<Vec<_>>(),
+                entries
+                    .iter()
+                    .map(|entry| entry.migration.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .map(|migration| migration.name())
+                    .collect::<Vec<_>>(),
             );
             let dependencies = source.migration_dependencies();
             let safety = source.migration_safety_metadata();
             for (entry, migration) in entries.iter().zip(&expected) {
-                let after = dependencies.iter().find(|value| value.migration == entry.migration)
-                    .map(|value| value.after.as_slice()).unwrap_or_default();
+                let after = dependencies
+                    .iter()
+                    .find(|value| value.migration == entry.migration)
+                    .map(|value| value.after.as_slice())
+                    .unwrap_or_default();
                 assert_eq!(
                     entry.after.iter().map(String::as_str).collect::<Vec<_>>(),
                     after,
                 );
                 assert_eq!(
                     entry.safety.as_ref(),
-                    safety.iter().find(|value| value.migration == entry.migration),
+                    safety
+                        .iter()
+                        .find(|value| value.migration == entry.migration),
                 );
                 assert_eq!(entry.use_transaction, migration.use_transaction());
             }
@@ -1175,52 +1188,88 @@ mod composition {
 
         #[test]
         fn composed_alloy_migrations_keep_the_owner_and_executable_identities() {
-            use rustok_core::MigrationSource;
             use super::super::MigrationOwner;
+            use rustok_core::MigrationSource;
 
             let inventory = Migrator::inventory().unwrap();
             let expected = alloy::AlloyModule.migrations();
             let owner = MigrationOwner::Module {
                 slug: alloy::migrations::MODULE_SLUG.to_owned(),
             };
-            let entries: Vec<_> = inventory.entries().iter()
+            let entries: Vec<_> = inventory
+                .entries()
+                .iter()
                 .filter(|entry| entry.owner == owner)
                 .collect();
             assert_eq!(entries.len(), 11);
             assert_eq!(
-                entries.iter().map(|entry| entry.migration.as_str()).collect::<Vec<_>>(),
-                expected.iter().map(|migration| migration.name()).collect::<Vec<_>>(),
+                entries
+                    .iter()
+                    .map(|entry| entry.migration.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .map(|migration| migration.name())
+                    .collect::<Vec<_>>(),
             );
             assert_eq!(
-                entries.iter().map(|entry| entry.use_transaction).collect::<Vec<_>>(),
-                expected.iter().map(|migration| migration.use_transaction()).collect::<Vec<_>>(),
+                entries
+                    .iter()
+                    .map(|entry| entry.use_transaction)
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .map(|migration| migration.use_transaction())
+                    .collect::<Vec<_>>(),
             );
-            assert!(entries.iter().all(|entry| entry.after.is_empty() && entry.safety.is_none()));
+            assert!(
+                entries
+                    .iter()
+                    .all(|entry| entry.after.is_empty() && entry.safety.is_none())
+            );
         }
 
         #[test]
         fn composed_ai_migrations_keep_the_owner_and_executable_identities() {
-            use rustok_core::MigrationSource;
             use super::super::MigrationOwner;
+            use rustok_core::MigrationSource;
 
             let inventory = Migrator::inventory().unwrap();
             let expected = rustok_ai::AiMigrationSource.migrations();
             let ai_owner = MigrationOwner::Module {
                 slug: rustok_ai::migrations::MODULE_SLUG.to_owned(),
             };
-            let entries: Vec<_> = inventory.entries().iter()
+            let entries: Vec<_> = inventory
+                .entries()
+                .iter()
                 .filter(|entry| entry.owner == ai_owner)
                 .collect();
             assert_eq!(entries.len(), 6);
             assert_eq!(
-                entries.iter().map(|entry| entry.migration.as_str()).collect::<Vec<_>>(),
-                expected.iter().map(|migration| migration.name()).collect::<Vec<_>>(),
+                entries
+                    .iter()
+                    .map(|entry| entry.migration.as_str())
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .map(|migration| migration.name())
+                    .collect::<Vec<_>>(),
             );
             assert_eq!(
-                entries.iter().map(|entry| entry.use_transaction).collect::<Vec<_>>(),
-                expected.iter().map(|migration| migration.use_transaction()).collect::<Vec<_>>(),
+                entries
+                    .iter()
+                    .map(|entry| entry.use_transaction)
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .map(|migration| migration.use_transaction())
+                    .collect::<Vec<_>>(),
             );
-            assert!(entries.iter().all(|entry| entry.after.is_empty() && entry.safety.is_none()));
+            assert!(
+                entries
+                    .iter()
+                    .all(|entry| entry.after.is_empty() && entry.safety.is_none())
+            );
         }
 
         #[test]

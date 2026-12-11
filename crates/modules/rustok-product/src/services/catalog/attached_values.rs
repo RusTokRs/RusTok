@@ -114,12 +114,15 @@ impl ProductAttachedValuesWritePort for CatalogService {
             "locale": locale,
             "values": values,
         });
-        let admission = self.attached_values_write_admission.as_deref().ok_or_else(|| {
-            PortError::unavailable(
-                "product.attached_values_policy_unavailable",
-                "Product custom field write policy is unavailable",
-            )
-        })?;
+        let admission = self
+            .attached_values_write_admission
+            .as_deref()
+            .ok_or_else(|| {
+                PortError::unavailable(
+                    "product.attached_values_policy_unavailable",
+                    "Product custom field write policy is unavailable",
+                )
+            })?;
         execute_receipted_catalog_command(
             self,
             &context,
@@ -150,12 +153,15 @@ impl ProductAttachedValuesWritePort for CatalogService {
             "actor_id": actor_id,
             "product_id": product_id,
         });
-        let admission = self.attached_values_write_admission.as_deref().ok_or_else(|| {
-            PortError::unavailable(
-                "product.attached_values_policy_unavailable",
-                "Product custom field write policy is unavailable",
-            )
-        })?;
+        let admission = self
+            .attached_values_write_admission
+            .as_deref()
+            .ok_or_else(|| {
+                PortError::unavailable(
+                    "product.attached_values_policy_unavailable",
+                    "Product custom field write policy is unavailable",
+                )
+            })?;
         execute_receipted_catalog_command(
             self,
             &context,
@@ -187,7 +193,9 @@ impl CatalogService {
         let txn = ProductWriteTransaction::begin_read_committed(&self.db, self.event_bus.clone())
             .await
             .map_err(attached_values_error)?;
-        admission.admit_in_transaction(&self.db, &txn, tenant_id).await?;
+        admission
+            .admit_in_transaction(&self.db, &txn, tenant_id)
+            .await?;
         let row = find_product_for_update_in_tx(&txn, tenant_id, product_id)
             .await
             .map_err(attached_values_error)?;
@@ -254,7 +262,9 @@ impl CatalogService {
         let txn = ProductWriteTransaction::begin_read_committed(&self.db, self.event_bus.clone())
             .await
             .map_err(attached_values_error)?;
-        admission.admit_in_transaction(&self.db, &txn, tenant_id).await?;
+        admission
+            .admit_in_transaction(&self.db, &txn, tenant_id)
+            .await?;
         let row = find_product_for_update_in_tx(&txn, tenant_id, product_id)
             .await
             .map_err(attached_values_error)?;

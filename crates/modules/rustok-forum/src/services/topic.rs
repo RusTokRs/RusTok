@@ -431,11 +431,19 @@ impl TopicService {
         let txn = super::revision::begin_localized_quote_read(&self.db).await?;
         let translations = self.load_translations(&txn, tenant_id, topic_id).await?;
         let quote_revision_ids = super::revision::localized_quote_revision_ids_in(
-            &txn, tenant_id, crate::mentions::ForumContentTargetKind::Topic, &[topic_id],
-        ).await?;
+            &txn,
+            tenant_id,
+            crate::mentions::ForumContentTargetKind::Topic,
+            &[topic_id],
+        )
+        .await?;
         let saved_quote_references = super::revision::saved_quote_references_in(
-            &txn, tenant_id, crate::mentions::ForumContentTargetKind::Topic, &quote_revision_ids,
-        ).await?;
+            &txn,
+            tenant_id,
+            crate::mentions::ForumContentTargetKind::Topic,
+            &quote_revision_ids,
+        )
+        .await?;
         txn.commit().await?;
         let channel_slugs = self.load_channel_slugs(tenant_id, topic_id).await?;
         let metadata = self
@@ -576,7 +584,9 @@ impl TopicService {
         let topic = Self::find_topic_for_update_in_tx(txn, tenant_id, topic_id)
             .await
             .map_err(|error| match error {
-                ForumError::TopicNotFound(_) | ForumError::TopicDeleted => FlexError::NotFound(topic_id),
+                ForumError::TopicNotFound(_) | ForumError::TopicDeleted => {
+                    FlexError::NotFound(topic_id)
+                }
                 error => FlexError::Database(error.to_string()),
             })?;
         let schema = load_topic_custom_fields_schema(txn, tenant_id)
@@ -602,13 +612,21 @@ impl TopicService {
         let mut active: forum_topic::ActiveModel = topic.into();
         active.metadata = Set(metadata);
         active.updated_at = Set(Utc::now().into());
-        active.update(txn).await.map_err(|error| FlexError::Database(error.to_string()))?;
+        active
+            .update(txn)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
         if let (Some(locale), Some(values)) = (
             prepared.locale.as_deref(),
             prepared.localized_values.as_ref(),
         ) {
             flex::persist_localized_values(
-                txn, tenant_id, flex::TOPIC_ENTITY_TYPE, topic_id, locale, values,
+                txn,
+                tenant_id,
+                flex::TOPIC_ENTITY_TYPE,
+                topic_id,
+                locale,
+                values,
             )
             .await?;
         }
@@ -627,7 +645,9 @@ impl TopicService {
         let topic = Self::find_topic_for_update_in_tx(txn, tenant_id, topic_id)
             .await
             .map_err(|error| match error {
-                ForumError::TopicNotFound(_) | ForumError::TopicDeleted => FlexError::NotFound(topic_id),
+                ForumError::TopicNotFound(_) | ForumError::TopicDeleted => {
+                    FlexError::NotFound(topic_id)
+                }
                 error => FlexError::Database(error.to_string()),
             })?;
         let schema = load_topic_custom_fields_schema(txn, tenant_id)
@@ -637,8 +657,12 @@ impl TopicService {
         let mut active: forum_topic::ActiveModel = topic.into();
         active.metadata = Set(Value::Object(reserved));
         active.updated_at = Set(Utc::now().into());
-        active.update(txn).await.map_err(|error| FlexError::Database(error.to_string()))?;
-        flex::delete_attached_localized_values(txn, tenant_id, flex::TOPIC_ENTITY_TYPE, topic_id).await?;
+        active
+            .update(txn)
+            .await
+            .map_err(|error| FlexError::Database(error.to_string()))?;
+        flex::delete_attached_localized_values(txn, tenant_id, flex::TOPIC_ENTITY_TYPE, topic_id)
+            .await?;
         Ok(())
     }
 
@@ -1441,7 +1465,9 @@ fn to_topic_response(
     let body = resolved
         .item
         .ok_or_else(|| ForumError::Validation("Forum topic body is unavailable".to_string()))?;
-    let revision = parts.quote_revision_ids.get(&(topic.id, body.locale.clone()));
+    let revision = parts
+        .quote_revision_ids
+        .get(&(topic.id, body.locale.clone()));
     let saved_quotes = revision
         .and_then(|id| parts.saved_quote_references.get(id))
         .cloned()
@@ -1732,7 +1758,9 @@ impl TopicService {
             )
             .await?
             .with_quote_audience(
-                self.taxonomy_port.clone(), self.quote_facts.clone(), context.clone(),
+                self.taxonomy_port.clone(),
+                self.quote_facts.clone(),
+                context.clone(),
             );
 
         // Compose posting-policy facts before the transaction so fact reads
@@ -1899,16 +1927,21 @@ impl TopicService {
     ) -> ForumResult<TopicResponse> {
         // The request context already carried by edit/quote commands is also
         // the authority for owner audience facts; never derive it from input.
-        let visibility = super::topic_audience_visibility::ForumTopicAudienceVisibilityService::new(
-            self.db.clone(), self.quote_facts.clone(),
-        ).with_taxonomy_port(self.taxonomy_port.clone());
+        let visibility =
+            super::topic_audience_visibility::ForumTopicAudienceVisibilityService::new(
+                self.db.clone(),
+                self.quote_facts.clone(),
+            )
+            .with_taxonomy_port(self.taxonomy_port.clone());
         let author_viewer = visibility.author_edit_viewer(
-            tenant_id, &security, Resource::ForumTopics, self.quote_context.clone(),
+            tenant_id,
+            &security,
+            Resource::ForumTopics,
+            self.quote_context.clone(),
         )?;
-        let editor_expectation =
-            super::relation_quote_input::InlineQuoteExpectation::from_editor(
-                input.expected_source_revision_id.as_deref(),
-            )?;
+        let editor_expectation = super::relation_quote_input::InlineQuoteExpectation::from_editor(
+            input.expected_source_revision_id.as_deref(),
+        )?;
         let mut input = input;
         let quote_removals = input.remove_quote_revision_ids.take();
         if quote_removals.is_some() && input.quotes.is_some() {
@@ -1965,7 +1998,8 @@ impl TopicService {
         let mut prepared_relation_body = self
             .prepare_topic_relation_body_for_update(tenant_id, topic_id, &locale, &input)
             .await?;
-        if prepared_relation_body.is_none() && (quote_inputs.is_some() || quote_removals.is_some()) {
+        if prepared_relation_body.is_none() && (quote_inputs.is_some() || quote_removals.is_some())
+        {
             let existing = forum_topic_translation::Entity::find()
                 .filter(forum_topic_translation::Column::TenantId.eq(tenant_id))
                 .filter(forum_topic_translation::Column::TopicId.eq(topic_id))
@@ -1987,12 +2021,27 @@ impl TopicService {
             if let Some(body) = prepared_relation_body.as_ref() {
                 let source = crate::mentions::ForumContentTarget::topic(topic_id);
                 let resolved = match quote_removals {
-                    Some(removals) => super::relation_quote_input::resolve_inline_quote_removals(
-                        &self.db, tenant_id, source, &locale, editor_expectation, removals,
-                    ).await?,
-                    None => super::relation_quote_input::resolve_inline_update_quotes(
-                        &self.db, tenant_id, source, &locale, quote_inputs,
-                    ).await?,
+                    Some(removals) => {
+                        super::relation_quote_input::resolve_inline_quote_removals(
+                            &self.db,
+                            tenant_id,
+                            source,
+                            &locale,
+                            editor_expectation,
+                            removals,
+                        )
+                        .await?
+                    }
+                    None => {
+                        super::relation_quote_input::resolve_inline_update_quotes(
+                            &self.db,
+                            tenant_id,
+                            source,
+                            &locale,
+                            quote_inputs,
+                        )
+                        .await?
+                    }
                 };
                 let (quotes, expectation) = resolved.into_parts();
                 (
@@ -2008,7 +2057,9 @@ impl TopicService {
                             )
                             .await?
                             .with_quote_audience(
-                                self.taxonomy_port.clone(), self.quote_facts.clone(), self.quote_context.clone(),
+                                self.taxonomy_port.clone(),
+                                self.quote_facts.clone(),
+                                self.quote_context.clone(),
                             ),
                     ),
                     Some(expectation),
@@ -2029,7 +2080,9 @@ impl TopicService {
         // All audience writers share the category-tree lock above. Check
         // the current topic policy while that lock and the source row are held.
         if let Some(viewer) = &author_viewer
-            && !visibility.is_topic_owner_visible_in_tx(&txn, tenant_id, topic_id, viewer).await?
+            && !visibility
+                .is_topic_owner_visible_in_tx(&txn, tenant_id, topic_id, viewer)
+                .await?
         {
             return Err(ForumError::TopicNotFound(topic_id));
         }
@@ -2093,8 +2146,10 @@ impl TopicService {
                 .pre_moderation_enabled;
         // A preserve operation must use the same snapshot as the editor's
         // assertion, even if a caller guessed a future revision ID.
-        if let (Some(editor), Some(preserved @ super::relation_quote_input::InlineQuoteExpectation::Exact(_))) =
-            (editor_expectation, quote_expectation)
+        if let (
+            Some(editor),
+            Some(preserved @ super::relation_quote_input::InlineQuoteExpectation::Exact(_)),
+        ) = (editor_expectation, quote_expectation)
             && editor != preserved
         {
             return Err(ForumError::RelationRevisionConflict);

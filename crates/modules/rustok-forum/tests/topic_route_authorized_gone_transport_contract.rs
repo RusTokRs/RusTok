@@ -133,14 +133,24 @@ fn host_maps_only_authorized_terminal_decision_to_private_gone() {
 
 #[test]
 fn route_context_is_bound_before_lookup_and_gone_disclosure() {
-    let graphql = GRAPHQL_QUERY.split("async fn resolve_authorized_public_route(")
-        .nth(1).expect("GraphQL route owner");
-    let native = NATIVE_ADAPTER.split("async fn storefront_topic_route_native(")
-        .nth(1).expect("native route owner");
+    let graphql = GRAPHQL_QUERY
+        .split("async fn resolve_authorized_public_route(")
+        .nth(1)
+        .expect("GraphQL route owner");
+    let native = NATIVE_ADAPTER
+        .split("async fn storefront_topic_route_native(")
+        .nth(1)
+        .expect("native route owner");
     for source in [graphql, native] {
-        let context = source.find("validate_forum_read_context(").expect("context admission");
-        let route = source.find("ForumTopicRouteService::new(").expect("route lookup");
-        let gone = source.find(".can_disclose_public_gone(").expect("gone disclosure");
+        let context = source
+            .find("validate_forum_read_context(")
+            .expect("context admission");
+        let route = source
+            .find("ForumTopicRouteService::new(")
+            .expect("route lookup");
+        let gone = source
+            .find(".can_disclose_public_gone(")
+            .expect("gone disclosure");
         assert!(context < route && route < gone);
     }
 }

@@ -86,7 +86,10 @@ impl ForumTopicAudienceViewer {
         if let Some(context) = context {
             return Self::authenticated(security, context);
         }
-        Ok(Self { security, port_context: None })
+        Ok(Self {
+            security,
+            port_context: None,
+        })
     }
 
     pub fn is_authenticated(&self) -> bool {
@@ -316,8 +319,7 @@ impl ForumTopicAudienceVisibilityService {
             Err(ForumError::TopicNotFound(_)) => return Ok(None),
             Err(error) => return Err(error),
         };
-        if super::topic::TopicService::is_topic_deleted(&self.db, tenant_id, topic_id)
-            .await?
+        if super::topic::TopicService::is_topic_deleted(&self.db, tenant_id, topic_id).await?
             != Some(false)
         {
             return Ok(None);
@@ -331,7 +333,9 @@ impl ForumTopicAudienceVisibilityService {
             {
                 return Ok(None);
             }
-            visibility.is_topic_visible(tenant_id, topic_id, scope).await?
+            visibility
+                .is_topic_visible(tenant_id, topic_id, scope)
+                .await?
         } else {
             if !matches!(topic.status, TopicStatus::Open | TopicStatus::Closed)
                 && !can_read_non_public(viewer.security(), Resource::ForumTopics, topic.author_id)
@@ -515,20 +519,35 @@ impl ForumTopicAudienceVisibilityService {
         }
 
         let mut facts = match viewer.port_context.as_ref() {
-            Some(context) => self.facts_resolver
-                .resolve_for_constraints(tenant_id, context.clone(), &viewer.security, constraints)
-                .await?,
+            Some(context) => {
+                self.facts_resolver
+                    .resolve_for_constraints(
+                        tenant_id,
+                        context.clone(),
+                        &viewer.security,
+                        constraints,
+                    )
+                    .await?
+            }
             None => {
                 // A contextless owner command may satisfy explicit or role
                 // selectors, but an absent trust/membership fact never grants.
-                let local = viewer.security.user_id.map(|user_id| ForumAudienceFacts {
-                    tenant_id,
-                    user_id,
-                    ..ForumAudienceFacts::default()
-                }).unwrap_or_default();
+                let local = viewer
+                    .security
+                    .user_id
+                    .map(|user_id| ForumAudienceFacts {
+                        tenant_id,
+                        user_id,
+                        ..ForumAudienceFacts::default()
+                    })
+                    .unwrap_or_default();
                 return Ok(ForumAudienceEvaluator::decide(
-                    tenant_id, constraints, &viewer.security, &local,
-                )?.allowed);
+                    tenant_id,
+                    constraints,
+                    &viewer.security,
+                    &local,
+                )?
+                .allowed);
             }
         };
 

@@ -137,8 +137,7 @@ fn valid_topic_descriptor(
         && canonical.short_id == short_id
         && canonical.slug == slug
         && rustok_api::normalize_locale_tag(locale).as_deref() == Some(locale)
-        && rustok_forum_storefront::core::topic_href(&canonical.topic_id, locale, slug)
-            .as_deref()
+        && rustok_forum_storefront::core::topic_href(&canonical.topic_id, locale, slug).as_deref()
             == Some(path.as_str())
         && safe_route_segment(slug)
         && !path.starts_with("//")
@@ -298,7 +297,8 @@ mod tests {
         let mut protocol_relative = descriptor();
         protocol_relative.path = "//example.invalid/topic".to_string();
         let mut header_injection = descriptor();
-        header_injection.path = "/en/forum/t/123456789abc4def/welcome\r\nX-Test: injected".to_string();
+        header_injection.path =
+            "/en/forum/t/123456789abc4def/welcome\r\nX-Test: injected".to_string();
         let mut missing_identity = descriptor();
         missing_identity.topic_id.clear();
         let mut internal_target = descriptor();

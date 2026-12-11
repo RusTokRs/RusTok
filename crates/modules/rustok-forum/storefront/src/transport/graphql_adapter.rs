@@ -7,8 +7,8 @@ use std::{
 
 use crate::model::{
     ForumCategoryConnection, ForumMemberCard, ForumReplyPage, ForumTopicDetail, ForumTopicPage,
-    MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES, StorefrontForumData,
-    StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind, bounded_forum_read_limit,
+    MAX_STOREFRONT_FORUM_CATEGORY_TREE_NODES, StorefrontForumData, StorefrontForumQuoteContent,
+    StorefrontForumQuoteTargetKind, bounded_forum_read_limit,
 };
 
 use super::StorefrontForumBulkReadResult;
@@ -1021,7 +1021,11 @@ mod revision_tests {
         assert!(STOREFRONT_FORUM_REPLIES_QUERY.contains("quoteRevisionId"));
         assert!(!STOREFRONT_FORUM_REPLY_CURRENT_REVISION_QUERY.contains("QuoteRevision"));
         assert!(!STOREFRONT_FORUM_REPLIES_QUERY.contains("CurrentRevision"));
-        assert!(!STOREFRONT_FORUM_REPLIES_QUERY.to_lowercase().contains("reaction"));
+        assert!(
+            !STOREFRONT_FORUM_REPLIES_QUERY
+                .to_lowercase()
+                .contains("reaction")
+        );
     }
 }
 
@@ -1187,9 +1191,7 @@ mod unread_admission_tests {
 
 #[cfg(test)]
 mod quote_content_tests {
-    use super::{
-        STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY, STOREFRONT_FORUM_QUOTE_CONTENT_QUERY,
-    };
+    use super::{STOREFRONT_FORUM_QUOTE_CONTENT_OWNER_QUERY, STOREFRONT_FORUM_QUOTE_CONTENT_QUERY};
     use crate::model::StorefrontForumQuoteTargetKind;
 
     #[test]

@@ -81,7 +81,10 @@ fn selected_composition_identity_is_stable_and_contains_modules() {
     );
     assert!(first.modules.iter().any(|module| module.slug == "tenant"));
     assert_eq!(
-        first.modules.iter().any(|module| module.slug == "social_graph"),
+        first
+            .modules
+            .iter()
+            .any(|module| module.slug == "social_graph"),
         cfg!(feature = "mod-social_graph")
     );
     assert_eq!(
@@ -121,7 +124,10 @@ fn forum_distribution_selects_media_without_forcing_page_builder() {
         assert!(forum.dependencies().contains(&slug), "{slug}");
         assert!(registry.contains(slug), "{slug}");
     }
-    assert_eq!(registry.contains("page_builder"), cfg!(feature = "mod-page_builder"));
+    assert_eq!(
+        registry.contains("page_builder"),
+        cfg!(feature = "mod-page_builder")
+    );
 }
 
 #[cfg(feature = "mod-docs")]

@@ -3,16 +3,16 @@ use rustok_api::{
     AuthContext, Permission, RequestContext, TenantContext,
     graphql::{require_module_enabled, resolve_graphql_locale},
 };
-use rustok_core::{SecurityContext, security_context_from_access_token};
 use rustok_core::events::TransactionalEventBus;
+use rustok_core::{SecurityContext, security_context_from_access_token};
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
 use std::time::Instant;
 use uuid::Uuid;
 
 use crate::{
-    ForumReplyReadOperation, ForumReplyReadTransport, ReplyResponse,
-    ReplyStatus, RevisionService, reply_read_audience_port_context,
+    ForumReplyReadOperation, ForumReplyReadTransport, ReplyResponse, ReplyStatus, RevisionService,
+    reply_read_audience_port_context,
 };
 
 use super::{ForumGraphqlRuntimeData, ForumReplyPage, GqlForumReply};

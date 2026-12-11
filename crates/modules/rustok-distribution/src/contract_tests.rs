@@ -163,12 +163,25 @@ fn test_build_registry_contains_core_modules() {
     assert!(slugs.contains(&"rbac"));
     assert!(slugs.contains(&"translation"));
     for slug in [
-        "modules", "auth", "cache", "channel", "email", "index", "search",
-        "outbox", "events", "tenant", "rbac", "translation",
+        "modules",
+        "auth",
+        "cache",
+        "channel",
+        "email",
+        "index",
+        "search",
+        "outbox",
+        "events",
+        "tenant",
+        "rbac",
+        "translation",
     ] {
         assert!(registry.is_core(slug), "{slug} must be Core");
     }
-    assert_eq!(registry.contains("social_graph"), cfg!(feature = "mod-social_graph"));
+    assert_eq!(
+        registry.contains("social_graph"),
+        cfg!(feature = "mod-social_graph")
+    );
     assert_eq!(registry.contains("flex"), cfg!(feature = "mod-flex"));
     assert!(!registry.is_core("social_graph"));
     assert!(!registry.is_core("flex"));

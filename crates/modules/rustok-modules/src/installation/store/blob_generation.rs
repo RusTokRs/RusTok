@@ -55,22 +55,34 @@ async fn live_lease<C: ConnectionTrait>(
     staged: &StagedArtifactBlob,
     now: DateTime<Utc>,
 ) -> Result<(DateTime<Utc>, DateTime<Utc>), ModuleInstallationError> {
-    let row = db.query_one_raw(Statement::from_sql_and_values(
-        backend.db_backend(),
-        format!(
-            "SELECT reserved_at, expires_at FROM module_artifact_blob_publication_reservations
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT reserved_at, expires_at FROM module_artifact_blob_publication_reservations
              WHERE stage_id={} AND digest={} AND reserved_at<={} AND expires_at>{}",
-            backend.placeholder(1), backend.placeholder(2),
-            backend.placeholder(3), backend.placeholder(4),
-        ),
-        vec![
-            backend.uuid_value(staged.stage_id), staged.digest.clone().into(),
-            backend.datetime_value(now), backend.datetime_value(now),
-        ],
-    )).await.map_err(store_error)?.ok_or_else(conflict)?;
+                backend.placeholder(1),
+                backend.placeholder(2),
+                backend.placeholder(3),
+                backend.placeholder(4),
+            ),
+            vec![
+                backend.uuid_value(staged.stage_id),
+                staged.digest.clone().into(),
+                backend.datetime_value(now),
+                backend.datetime_value(now),
+            ],
+        ))
+        .await
+        .map_err(store_error)?
+        .ok_or_else(conflict)?;
     Ok((
-        backend.datetime_from_row(&row, "reserved_at").map_err(store_error)?,
-        backend.datetime_from_row(&row, "expires_at").map_err(store_error)?,
+        backend
+            .datetime_from_row(&row, "reserved_at")
+            .map_err(store_error)?,
+        backend
+            .datetime_from_row(&row, "expires_at")
+            .map_err(store_error)?,
     ))
 }
 
@@ -79,21 +91,27 @@ pub(super) async fn active_generation_on<C: ConnectionTrait>(
     backend: SupportedBackend,
     digest: &str,
 ) -> Result<Option<BlobGeneration>, ModuleInstallationError> {
-    let row = db.query_one_raw(Statement::from_sql_and_values(
-        backend.db_backend(),
-        format!(
-            "SELECT generation_id, storage_key FROM module_artifact_blob_generations
+    let row = db
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT generation_id, storage_key FROM module_artifact_blob_generations
              WHERE digest={} AND state='published'",
-            backend.placeholder(1),
-        ),
-        vec![digest.into()],
-    )).await.map_err(store_error)?;
+                backend.placeholder(1),
+            ),
+            vec![digest.into()],
+        ))
+        .await
+        .map_err(store_error)?;
     row.map(|row| {
         Ok(BlobGeneration {
-            id: backend.uuid_from_row(&row, "generation_id").map_err(store_error)?,
+            id: backend
+                .uuid_from_row(&row, "generation_id")
+                .map_err(store_error)?,
             storage_key: row.try_get("", "storage_key").map_err(store_error)?,
         })
-    }).transpose()
+    })
+    .transpose()
 }
 
 async fn require_no_delete_claim<C: ConnectionTrait>(
@@ -115,8 +133,13 @@ impl SeaOrmArtifactInstallationStore {
         staged: &StagedArtifactBlob,
         storage_key: &str,
     ) -> Result<BlobGenerationReservation, ModuleInstallationError> {
-        if staged.stage_id.is_nil() || !crate::installation::valid_digest(&staged.digest)
-            || storage_key != format!("module-artifact/objects/platform/generations/{}", staged.stage_id)
+        if staged.stage_id.is_nil()
+            || !crate::installation::valid_digest(&staged.digest)
+            || storage_key
+                != format!(
+                    "module-artifact/objects/platform/generations/{}",
+                    staged.stage_id
+                )
         {
             return Err(conflict());
         }
@@ -124,34 +147,41 @@ impl SeaOrmArtifactInstallationStore {
         lock_blob_gc_revision(&transaction, backend, &staged.digest).await?;
         require_no_delete_claim(&transaction, backend, &staged.digest).await?;
         let lease = live_lease(&transaction, backend, staged, self.infrastructure_now()).await?;
-        let (generation, allocated) =
-            if let Some(active) = active_generation_on(&transaction, backend, &staged.digest).await? {
-                (active, false)
-            } else {
-                // A stage is a one-shot allocation identity, not a reusable
-                // write lease. Even an ambiguous INSERT or PUT never permits
-                // another create at that physical key.
-                let generation = BlobGeneration {
-                    id: staged.stage_id,
-                    storage_key: storage_key.to_owned(),
-                };
-                let inserted = transaction.execute_raw(Statement::from_sql_and_values(
+        let (generation, allocated) = if let Some(active) =
+            active_generation_on(&transaction, backend, &staged.digest).await?
+        {
+            (active, false)
+        } else {
+            // A stage is a one-shot allocation identity, not a reusable
+            // write lease. Even an ambiguous INSERT or PUT never permits
+            // another create at that physical key.
+            let generation = BlobGeneration {
+                id: staged.stage_id,
+                storage_key: storage_key.to_owned(),
+            };
+            let inserted = transaction
+                .execute_raw(Statement::from_sql_and_values(
                     backend.db_backend(),
                     format!(
                         "INSERT INTO module_artifact_blob_generations
                          (generation_id,digest,storage_key,state) VALUES ({},{},{},'reserved')",
-                        backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+                        backend.placeholder(1),
+                        backend.placeholder(2),
+                        backend.placeholder(3),
                     ),
                     vec![
-                        backend.uuid_value(generation.id), staged.digest.clone().into(),
+                        backend.uuid_value(generation.id),
+                        staged.digest.clone().into(),
                         generation.storage_key.clone().into(),
                     ],
-                )).await.map_err(store_error)?;
-                if inserted.rows_affected()!=1 {
-                    return Err(conflict());
-                }
-                (generation, true)
-            };
+                ))
+                .await
+                .map_err(store_error)?;
+            if inserted.rows_affected() != 1 {
+                return Err(conflict());
+            }
+            (generation, true)
+        };
         transaction.commit().await.map_err(store_error)?;
         Ok(BlobGenerationReservation {
             generation,
@@ -176,7 +206,9 @@ impl SeaOrmArtifactInstallationStore {
         let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
         lock_blob_gc_revision(&transaction, backend, &staged.digest).await?;
         require_no_delete_claim(&transaction, backend, &staged.digest).await?;
-        if live_lease(&transaction, backend, staged, self.infrastructure_now()).await? != reservation.lease {
+        if live_lease(&transaction, backend, staged, self.infrastructure_now()).await?
+            != reservation.lease
+        {
             return Err(conflict());
         }
         let active = if let Some(active) =
@@ -190,19 +222,25 @@ impl SeaOrmArtifactInstallationStore {
             if !reservation.allocated || reservation.generation.id != staged.stage_id {
                 return Err(conflict());
             }
-            let updated = transaction.execute_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "UPDATE module_artifact_blob_generations SET state='published'
+            let updated = transaction
+                .execute_raw(Statement::from_sql_and_values(
+                    backend.db_backend(),
+                    format!(
+                        "UPDATE module_artifact_blob_generations SET state='published'
                      WHERE generation_id={} AND digest={} AND storage_key={} AND state='reserved'",
-                    backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
-                ),
-                vec![
-                    backend.uuid_value(staged.stage_id), staged.digest.clone().into(),
-                    reservation.generation.storage_key.clone().into(),
-                ],
-            )).await.map_err(store_error)?;
-            if updated.rows_affected()!=1 {
+                        backend.placeholder(1),
+                        backend.placeholder(2),
+                        backend.placeholder(3),
+                    ),
+                    vec![
+                        backend.uuid_value(staged.stage_id),
+                        staged.digest.clone().into(),
+                        reservation.generation.storage_key.clone().into(),
+                    ],
+                ))
+                .await
+                .map_err(store_error)?;
+            if updated.rows_affected() != 1 {
                 return Err(conflict());
             }
             reservation.generation.clone()
@@ -225,7 +263,6 @@ impl SeaOrmArtifactInstallationStore {
     }
 }
 
-
 async fn prepared_legacy_blob_copy_on<C: ConnectionTrait>(
     db: &C,
     backend: SupportedBackend,
@@ -243,23 +280,32 @@ async fn prepared_legacy_blob_copy_on<C: ConnectionTrait>(
         vec![digest.into()],
     )).await.map_err(store_error)?;
     row.map(|row| {
-        let generation_id = backend.uuid_from_row(&row, "generation_id").map_err(store_error)?;
+        let generation_id = backend
+            .uuid_from_row(&row, "generation_id")
+            .map_err(store_error)?;
         let key: String = row.try_get("", "storage_key").map_err(store_error)?;
         let state: String = row.try_get("", "state").map_err(store_error)?;
-        let generation_digest: String = row.try_get("", "generation_digest").map_err(store_error)?;
-        if state != "reserved" || generation_digest != digest
+        let generation_digest: String =
+            row.try_get("", "generation_digest").map_err(store_error)?;
+        if state != "reserved"
+            || generation_digest != digest
             || key != format!("module-artifact/objects/platform/generations/{generation_id}")
         {
-            return Err(store_error("legacy CAS copy no longer has its exact reserved allocation"));
+            return Err(store_error(
+                "legacy CAS copy no longer has its exact reserved allocation",
+            ));
         }
         let size: i64 = row.try_get("", "size_bytes").map_err(store_error)?;
         Ok(LegacyBlobCopyReceipt {
             digest: digest.to_owned(),
             generation_id,
             size_bytes: u64::try_from(size).map_err(store_error)?,
-            verified_at: backend.datetime_from_row(&row, "verified_at").map_err(store_error)?,
+            verified_at: backend
+                .datetime_from_row(&row, "verified_at")
+                .map_err(store_error)?,
         })
-    }).transpose()
+    })
+    .transpose()
 }
 
 async fn require_legacy_copy_admission<C: ConnectionTrait>(
@@ -294,7 +340,9 @@ impl SeaOrmArtifactInstallationStore {
         require_legacy_copy_admission(&transaction, backend, digest).await?;
         if let Some(receipt) = prepared_legacy_blob_copy_on(&transaction, backend, digest).await? {
             if receipt.size_bytes != size_bytes {
-                return Err(store_error("legacy CAS source size differs from prepared copy"));
+                return Err(store_error(
+                    "legacy CAS source size differs from prepared copy",
+                ));
             }
             transaction.commit().await.map_err(store_error)?;
             return Ok(LegacyBlobCopyAdmission::Prepared(receipt));
@@ -307,30 +355,50 @@ impl SeaOrmArtifactInstallationStore {
             id: generation_id,
             storage_key: format!("module-artifact/objects/platform/generations/{generation_id}"),
         };
-        let inserted = transaction.execute_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "INSERT INTO module_artifact_blob_generations
+        let inserted = transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "INSERT INTO module_artifact_blob_generations
                  (generation_id,digest,storage_key,state) VALUES ({},{},{},'reserved')",
-                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
-            ),
-            vec![backend.uuid_value(generation_id), digest.into(), generation.storage_key.clone().into()],
-        )).await.map_err(store_error)?;
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                    backend.placeholder(3),
+                ),
+                vec![
+                    backend.uuid_value(generation_id),
+                    digest.into(),
+                    generation.storage_key.clone().into(),
+                ],
+            ))
+            .await
+            .map_err(store_error)?;
         if inserted.rows_affected() != 1 {
-            return Err(store_error("legacy CAS generation allocation was not recorded"));
+            return Err(store_error(
+                "legacy CAS generation allocation was not recorded",
+            ));
         }
-        let inserted = transaction.execute_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "INSERT INTO module_artifact_blob_cutover_copies
+        let inserted = transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "INSERT INTO module_artifact_blob_cutover_copies
                  (generation_id,digest,size_bytes,reserved_at,verified_at)
                  VALUES ({},{},{},{},NULL)",
-                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
-                backend.placeholder(4),
-            ),
-            vec![backend.uuid_value(generation_id), digest.into(), size.into(),
-                 backend.datetime_value(self.infrastructure_now())],
-        )).await.map_err(store_error)?;
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                    backend.placeholder(3),
+                    backend.placeholder(4),
+                ),
+                vec![
+                    backend.uuid_value(generation_id),
+                    digest.into(),
+                    size.into(),
+                    backend.datetime_value(self.infrastructure_now()),
+                ],
+            ))
+            .await
+            .map_err(store_error)?;
         if inserted.rows_affected() != 1 {
             return Err(store_error("legacy CAS copy attempt was not recorded"));
         }
@@ -347,8 +415,13 @@ impl SeaOrmArtifactInstallationStore {
         generation: &BlobGeneration,
         size_bytes: u64,
     ) -> Result<LegacyBlobCopyReceipt, ModuleInstallationError> {
-        if generation.id.is_nil() || !crate::installation::valid_digest(digest)
-            || generation.storage_key != format!("module-artifact/objects/platform/generations/{}", generation.id)
+        if generation.id.is_nil()
+            || !crate::installation::valid_digest(digest)
+            || generation.storage_key
+                != format!(
+                    "module-artifact/objects/platform/generations/{}",
+                    generation.id
+                )
         {
             return Err(store_error("invalid legacy CAS copy completion identity"));
         }
@@ -356,46 +429,74 @@ impl SeaOrmArtifactInstallationStore {
         let (transaction, backend) = self.begin_platform_blob_gc_transaction().await?;
         lock_blob_gc_revision(&transaction, backend, digest).await?;
         require_legacy_copy_admission(&transaction, backend, digest).await?;
-        let attempt = transaction.query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT 1 FROM module_artifact_blob_cutover_copies attempt
+        let attempt = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT 1 FROM module_artifact_blob_cutover_copies attempt
                  JOIN module_artifact_blob_generations g ON g.generation_id=attempt.generation_id
                  WHERE attempt.generation_id={} AND attempt.digest={} AND attempt.size_bytes={}
                    AND g.digest=attempt.digest AND g.storage_key={} AND g.state='reserved'",
-                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
-                backend.placeholder(4),
-            ),
-            vec![backend.uuid_value(generation.id), digest.into(), size.into(), generation.storage_key.clone().into()],
-        )).await.map_err(store_error)?;
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                    backend.placeholder(3),
+                    backend.placeholder(4),
+                ),
+                vec![
+                    backend.uuid_value(generation.id),
+                    digest.into(),
+                    size.into(),
+                    generation.storage_key.clone().into(),
+                ],
+            ))
+            .await
+            .map_err(store_error)?;
         if attempt.is_none() {
-            return Err(store_error("legacy CAS copy completion lacks its reserved attempt"));
+            return Err(store_error(
+                "legacy CAS copy completion lacks its reserved attempt",
+            ));
         }
         if let Some(receipt) = prepared_legacy_blob_copy_on(&transaction, backend, digest).await? {
             if receipt.size_bytes != size_bytes {
-                return Err(store_error("legacy CAS copy size disagrees with selected evidence"));
+                return Err(store_error(
+                    "legacy CAS copy size disagrees with selected evidence",
+                ));
             }
             transaction.commit().await.map_err(store_error)?;
             return Ok(receipt);
         }
-        let updated = transaction.execute_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "UPDATE module_artifact_blob_cutover_copies SET verified_at={}
+        let updated = transaction
+            .execute_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "UPDATE module_artifact_blob_cutover_copies SET verified_at={}
                  WHERE generation_id={} AND digest={} AND size_bytes={} AND verified_at IS NULL",
-                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
-                backend.placeholder(4),
-            ),
-            vec![backend.datetime_value(self.infrastructure_now()), backend.uuid_value(generation.id),
-                 digest.into(), size.into()],
-        )).await.map_err(store_error)?;
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                    backend.placeholder(3),
+                    backend.placeholder(4),
+                ),
+                vec![
+                    backend.datetime_value(self.infrastructure_now()),
+                    backend.uuid_value(generation.id),
+                    digest.into(),
+                    size.into(),
+                ],
+            ))
+            .await
+            .map_err(store_error)?;
         if updated.rows_affected() != 1 {
-            return Err(store_error("legacy CAS copy receipt changed under digest fence"));
+            return Err(store_error(
+                "legacy CAS copy receipt changed under digest fence",
+            ));
         }
-        let receipt = prepared_legacy_blob_copy_on(&transaction, backend, digest).await?
+        let receipt = prepared_legacy_blob_copy_on(&transaction, backend, digest)
+            .await?
             .ok_or_else(|| store_error("legacy CAS copy receipt disappeared"))?;
         if receipt.generation_id != generation.id || receipt.size_bytes != size_bytes {
-            return Err(store_error("legacy CAS copy receipt does not match completed allocation"));
+            return Err(store_error(
+                "legacy CAS copy receipt does not match completed allocation",
+            ));
         }
         transaction.commit().await.map_err(store_error)?;
         Ok(receipt)

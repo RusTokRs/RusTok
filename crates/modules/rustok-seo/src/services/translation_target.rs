@@ -474,7 +474,9 @@ impl TranslationTargetProvider for SeoTranslationTargetProvider {
             Some((through, after)) if through != after => (through, after),
             checkpoint => {
                 let after = checkpoint.map_or(0, |(_, after)| after);
-                let current = latest_change_position(&self.db, tenant_id).await?.unwrap_or(0);
+                let current = latest_change_position(&self.db, tenant_id)
+                    .await?
+                    .unwrap_or(0);
                 (current, after)
             }
         };
@@ -485,14 +487,7 @@ impl TranslationTargetProvider for SeoTranslationTargetProvider {
             });
         }
 
-        let rows = change_rows(
-            &self.db,
-            tenant_id,
-            after,
-            through,
-            request.limit,
-        )
-        .await?;
+        let rows = change_rows(&self.db, tenant_id, after, through, request.limit).await?;
         let position = rows
             .last()
             .map(|row| positive_u64(row.commit_position, "change position"))
@@ -504,14 +499,12 @@ impl TranslationTargetProvider for SeoTranslationTargetProvider {
         for row in rows {
             changes.push(TranslationTargetChange {
                 identity: resource_identity(&row.target_kind, row.target_id)?,
-                resource_revision: OpaqueRevision::new(row.resource_revision).map_err(
-                    |error| {
-                        PortError::invariant_violation(
-                            "seo.translation_change_revision_invalid",
-                            error.to_string(),
-                        )
-                    },
-                )?,
+                resource_revision: OpaqueRevision::new(row.resource_revision).map_err(|error| {
+                    PortError::invariant_violation(
+                        "seo.translation_change_revision_invalid",
+                        error.to_string(),
+                    )
+                })?,
                 lifecycle: parse_resource_lifecycle(&row.lifecycle)?,
             });
         }

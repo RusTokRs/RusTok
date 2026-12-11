@@ -182,8 +182,8 @@ async fn s3_compatible_backend_conforms_when_environment_is_configured() {
         eprintln!("skipping S3 conformance: RUSTOK_TEST_S3_ENDPOINT is not set");
         return;
     };
-    let bucket = std::env::var("RUSTOK_TEST_S3_BUCKET")
-        .unwrap_or_else(|_| "rustok-media-test".to_string());
+    let bucket =
+        std::env::var("RUSTOK_TEST_S3_BUCKET").unwrap_or_else(|_| "rustok-media-test".to_string());
     let runtime = s3_runtime(endpoint, bucket).await;
     exercise_runtime(&runtime).await;
     let path = Path::from("conformance/signed-put.bin");

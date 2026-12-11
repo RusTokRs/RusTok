@@ -23,14 +23,16 @@ use crate::error::{ForumError, ForumResult};
 use crate::state_machine::{ReplyStatus, TopicStatus};
 
 use super::category_audience::lock_category_tree_in_tx;
-use super::counter_lock::lock_counter_scopes_in_tx;
-use super::reply_move_position::{ensure_moved_reply_position_has_successor, next_moved_reply_position_in_tx};
 use super::category_lifecycle::ensure_category_tree_target_is_active_in_tx;
 use super::category_owner::CategoryService;
+use super::counter_lock::lock_counter_scopes_in_tx;
 use super::projection_invalidation::{
     publish_forum_category_projection_in_tx, publish_forum_topic_projection_in_tx,
 };
 use super::rbac::enforce_scope;
+use super::reply_move_position::{
+    ensure_moved_reply_position_has_successor, next_moved_reply_position_in_tx,
+};
 use super::topic_audience::load_policy_for_topic_with_port;
 use super::topic_canonical_resolution::ensure_merge_redirect_capacity_in;
 use super::topic_merge_follow_up_reconciliation::reconcile_topic_merge_follow_up_relations_in_tx;
@@ -219,7 +221,10 @@ impl ForumTopicMergeService {
         lock_counter_scopes_in_tx(
             &txn,
             tenant_id,
-            &[preliminary_source.category_id, preliminary_target.category_id],
+            &[
+                preliminary_source.category_id,
+                preliminary_target.category_id,
+            ],
             &[input.source_topic_id, target_topic_id],
         )
         .await?;
@@ -272,7 +277,8 @@ impl ForumTopicMergeService {
             .filter(forum_reply::Column::TopicId.eq(source.id))
             .filter(forum_reply::Column::Status.eq(ReplyStatus::Deleted))
             .count(&txn)
-            .await? > 0
+            .await?
+            > 0
         {
             return Err(ForumError::ReplyDeleted);
         }
@@ -311,7 +317,8 @@ impl ForumTopicMergeService {
                 )
             })?;
 
-        let position_offset = next_moved_reply_position_in_tx(&txn, tenant_id, target.id).await? - 1;
+        let position_offset =
+            next_moved_reply_position_in_tx(&txn, tenant_id, target.id).await? - 1;
         let source_max_position = max_reply_position_in_tx(&txn, tenant_id, source.id).await?;
         let last_moved_position = position_offset
             .checked_add(source_max_position)

@@ -11,20 +11,20 @@ use rustok_core::events::TransactionalEventBus;
 
 use crate::audience::SharedForumAudienceFactsPort;
 use crate::dto::{
-    bounded_forum_read_limit, ListTopicsFilter, MAX_FORUM_READ_LIMIT, TopicListItem,
-    TopicReadModel, TopicUnreadCursorPage, TopicUnreadCursorQuery, TopicUnreadReadModel,
-    TopicUnreadSummaryReadModel,
+    ListTopicsFilter, MAX_FORUM_READ_LIMIT, TopicListItem, TopicReadModel, TopicUnreadCursorPage,
+    TopicUnreadCursorQuery, TopicUnreadReadModel, TopicUnreadSummaryReadModel,
+    bounded_forum_read_limit,
 };
 use crate::error::{ForumError, ForumResult};
 
 use super::engagement_mode::ForumSettingsProviders;
-use crate::ForumReadModelService;
 use super::rbac::enforce_scope;
 use super::topic_audience_visibility::{
     ForumTopicAudienceViewer, ForumTopicAudienceVisibilityService, TopicReadAdmission,
 };
-use super::topic_visibility::ForumTopicVisibilityScope;
 use super::topic_facade::TopicService;
+use super::topic_visibility::ForumTopicVisibilityScope;
+use crate::ForumReadModelService;
 
 const FORUM_TOPIC_AUDIENCE_SCAN_PAGE_SIZE: u64 = MAX_FORUM_READ_LIMIT;
 
@@ -140,9 +140,16 @@ impl ForumTopicAudienceListService {
         filter: ListTopicsFilter,
         fallback_locale: Option<&str>,
     ) -> ForumResult<ForumTopicAudiencePage> {
-        Ok(self.list_authenticated_storefront_admitted(
-            tenant_id, security, context, filter, fallback_locale,
-        ).await?.page)
+        Ok(self
+            .list_authenticated_storefront_admitted(
+                tenant_id,
+                security,
+                context,
+                filter,
+                fallback_locale,
+            )
+            .await?
+            .page)
     }
 
     pub(super) async fn list_authenticated_storefront_admitted(
@@ -188,9 +195,14 @@ impl ForumTopicAudienceListService {
     ) -> ForumResult<AdmittedTopicAudiencePage> {
         let viewer = ForumTopicAudienceViewer::for_owner_command(security.clone(), None)?;
         self.list_visible_admitted(
-            tenant_id, security, viewer, filter, fallback_locale,
+            tenant_id,
+            security,
+            viewer,
+            filter,
+            fallback_locale,
             TopicListAudience::Storefront { channel_slug },
-        ).await
+        )
+        .await
     }
 
     /// Exact authenticated owner/admin topic list. The effective locale comes from the
@@ -263,7 +275,8 @@ impl ForumTopicAudienceListService {
             per_page: requested,
         };
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
-        self.visibility.validate_viewer_context(tenant_id, &viewer)?;
+        self.visibility
+            .validate_viewer_context(tenant_id, &viewer)?;
         let read_model = ForumReadModelService::new(self.db.clone())
             .with_settings_providers(self.settings.clone());
 
@@ -292,7 +305,8 @@ impl ForumTopicAudienceListService {
                 )
                 .await?;
             self.recheck_read_models(&topics, &admissions)?;
-            self.recheck_admissions(tenant_id, &viewer, None, &admissions).await?;
+            self.recheck_admissions(tenant_id, &viewer, None, &admissions)
+                .await?;
             return Ok(TopicUnreadCursorPage {
                 items: combine_unread_topic_models(topics, summaries)?,
                 has_more: page.next_cursor.is_some(),
@@ -357,14 +371,11 @@ impl ForumTopicAudienceListService {
                     has_more = true;
                     break 'scan;
                 }
-                let cursor = topic
-                    .sort_key
-                    .map(|key| key.encode())
-                    .ok_or_else(|| {
-                        ForumError::Validation(
-                            "Forum unread topic page is missing its keyset position".to_string(),
-                        )
-                    })?;
+                let cursor = topic.sort_key.map(|key| key.encode()).ok_or_else(|| {
+                    ForumError::Validation(
+                        "Forum unread topic page is missing its keyset position".to_string(),
+                    )
+                })?;
                 selected.push((topic.id, summary, cursor));
             }
 
@@ -374,7 +385,10 @@ impl ForumTopicAudienceListService {
             }
         }
 
-        let topic_ids = selected.iter().map(|(topic_id, _, _)| *topic_id).collect::<Vec<_>>();
+        let topic_ids = selected
+            .iter()
+            .map(|(topic_id, _, _)| *topic_id)
+            .collect::<Vec<_>>();
         let summaries = selected
             .iter()
             .map(|(_, summary, _)| *summary)
@@ -390,7 +404,8 @@ impl ForumTopicAudienceListService {
             .await?;
 
         self.recheck_read_models(&topics, &selected_admissions)?;
-        self.recheck_admissions(tenant_id, &viewer, None, &selected_admissions).await?;
+        self.recheck_admissions(tenant_id, &viewer, None, &selected_admissions)
+            .await?;
         Ok(TopicUnreadCursorPage {
             items: combine_unread_topic_models(topics, summaries)?,
             next_cursor,
@@ -404,7 +419,10 @@ impl ForumTopicAudienceListService {
         admissions: &[TopicReadAdmission],
     ) -> ForumResult<()> {
         if topics.len() > admissions.len()
-            || topics.iter().zip(admissions).any(|(topic, admission)| !admission.matches_read_model(topic))
+            || topics
+                .iter()
+                .zip(admissions)
+                .any(|(topic, admission)| !admission.matches_read_model(topic))
         {
             return Err(topic_list_changed());
         }
@@ -419,7 +437,11 @@ impl ForumTopicAudienceListService {
         admissions: &[TopicReadAdmission],
     ) -> ForumResult<()> {
         for admission in admissions {
-            if !self.visibility.exact_read_still_current(tenant_id, admission, scope, viewer).await? {
+            if !self
+                .visibility
+                .exact_read_still_current(tenant_id, admission, scope, viewer)
+                .await?
+            {
                 return Err(topic_list_changed());
             }
         }
@@ -435,9 +457,17 @@ impl ForumTopicAudienceListService {
         fallback_locale: Option<&str>,
         audience: TopicListAudience<'_>,
     ) -> ForumResult<ForumTopicAudiencePage> {
-        Ok(self.list_visible_admitted(
-            tenant_id, security, viewer, filter, fallback_locale, audience,
-        ).await?.page)
+        Ok(self
+            .list_visible_admitted(
+                tenant_id,
+                security,
+                viewer,
+                filter,
+                fallback_locale,
+                audience,
+            )
+            .await?
+            .page)
     }
 
     async fn list_visible_admitted(
@@ -450,7 +480,8 @@ impl ForumTopicAudienceListService {
         audience: TopicListAudience<'_>,
     ) -> ForumResult<AdmittedTopicAudiencePage> {
         enforce_scope(&security, Resource::ForumTopics, Action::List)?;
-        self.visibility.validate_viewer_context(tenant_id, &viewer)?;
+        self.visibility
+            .validate_viewer_context(tenant_id, &viewer)?;
         if !(1..=MAX_FORUM_READ_LIMIT).contains(&filter.per_page) {
             return Err(ForumError::Validation(format!(
                 "Forum topic audience page size must be between 1 and {MAX_FORUM_READ_LIMIT}"
@@ -462,14 +493,20 @@ impl ForumTopicAudienceListService {
             && !self.visibility.anonymous_reading_allowed(tenant_id).await?
         {
             return Ok(AdmittedTopicAudiencePage {
-                page: ForumTopicAudiencePage { items: Vec::new(), next_cursor: None },
+                page: ForumTopicAudiencePage {
+                    items: Vec::new(),
+                    next_cursor: None,
+                },
                 admissions: Vec::new(),
             });
         }
         let scope = match audience {
-            TopicListAudience::Storefront { channel_slug } => Some(
-                ForumTopicVisibilityScope::storefront_for_viewer(channel_slug, viewer.is_authenticated())?
-            ),
+            TopicListAudience::Storefront { channel_slug } => {
+                Some(ForumTopicVisibilityScope::storefront_for_viewer(
+                    channel_slug,
+                    viewer.is_authenticated(),
+                )?)
+            }
             TopicListAudience::Owner => None,
         };
 
@@ -514,7 +551,8 @@ impl ForumTopicAudienceListService {
             }
 
             for topic in candidates.items {
-                let Some(admission) = self.visibility
+                let Some(admission) = self
+                    .visibility
                     .admit_exact_read(tenant_id, topic.id, scope.as_ref(), &viewer)
                     .await?
                 else {
@@ -548,7 +586,8 @@ impl ForumTopicAudienceListService {
             None
         };
 
-        self.recheck_admissions(tenant_id, &viewer, scope.as_ref(), &admissions).await?;
+        self.recheck_admissions(tenant_id, &viewer, scope.as_ref(), &admissions)
+            .await?;
         Ok(AdmittedTopicAudiencePage {
             page: ForumTopicAudiencePage { items, next_cursor },
             admissions,
@@ -590,4 +629,3 @@ fn combine_unread_topic_models(
         })
         .collect()
 }
-

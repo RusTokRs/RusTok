@@ -1,6 +1,7 @@
 use crate::model::{
     CreateStorefrontForumReplyDraft, CreateStorefrontForumTopicDraft, StorefrontForumComposerQuote,
-    StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind, StorefrontForumSavedQuoteReference,
+    StorefrontForumQuoteContent, StorefrontForumQuoteTargetKind,
+    StorefrontForumSavedQuoteReference,
 };
 use rustok_ui_core::css_hex_accent_class;
 use uuid::Uuid;
@@ -249,7 +250,8 @@ pub(crate) fn saved_quote_request(
     if revision <= 0
         || revision.to_string() != reference.revision_id
         || Uuid::parse_str(&reference.target_id).is_err()
-        || rustok_api::normalize_locale_tag(&reference.locale).as_deref() != Some(reference.locale.as_str())
+        || rustok_api::normalize_locale_tag(&reference.locale).as_deref()
+            != Some(reference.locale.as_str())
     {
         return None;
     }
@@ -271,7 +273,10 @@ pub(crate) fn verified_saved_quote_view(
         return None;
     }
     let document = serde_json::from_str::<rustok_api::RichTextDocument>(&snapshot.content).ok()?;
-    Some(rustok_api::RichTextView { document, html: snapshot.content_html.clone() })
+    Some(rustok_api::RichTextView {
+        document,
+        html: snapshot.content_html.clone(),
+    })
 }
 
 /// The existing full-reply quote button may pin only the snapshot matching
@@ -292,7 +297,9 @@ pub(crate) fn verified_reply_quote_revision(
         && snapshot_locale == locale
         && snapshot.title.is_none()
         && !rendered_text.trim().is_empty()
-        && rendered_text.split_whitespace().eq(snapshot.content_plain_text.split_whitespace())
+        && rendered_text
+            .split_whitespace()
+            .eq(snapshot.content_plain_text.split_whitespace())
         && serde_json::from_str::<rustok_api::RichTextDocument>(&snapshot.content)
             .is_ok_and(|document| &document == rendered_document)
     {
@@ -653,7 +660,8 @@ impl ComposerState {
         // or suppress a later verified revision of that same post.
         if forum_storefront_quote_revision(quote.revision_id).is_some()
             && !self.quotes.iter().any(|q| {
-                q.target_id == quote.target_id && q.target_kind == quote.target_kind
+                q.target_id == quote.target_id
+                    && q.target_kind == quote.target_kind
                     && q.revision_id == quote.revision_id
             })
         {
@@ -772,7 +780,12 @@ mod composer_tests {
             content_html: "<p>historical</p>".into(),
             content_plain_text: "historical".into(),
         };
-        assert_eq!(verified_saved_quote_view(&reference, &snapshot).unwrap().document, document);
+        assert_eq!(
+            verified_saved_quote_view(&reference, &snapshot)
+                .unwrap()
+                .document,
+            document
+        );
         snapshot.revision_id = "8".into();
         assert!(verified_saved_quote_view(&reference, &snapshot).is_none());
         snapshot.revision_id = "7".into();
@@ -797,16 +810,40 @@ mod composer_tests {
             content_html: "<p>quoted text</p>".into(),
             content_plain_text: "quoted text".into(),
         };
-        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted  text", &rendered, &snapshot), Some(7));
-        assert_eq!(verified_reply_quote_revision("quoted", "ru", 7, "quoted text", &rendered, &snapshot), None);
-        assert_eq!(verified_reply_quote_revision("other", "en", 7, "quoted text", &rendered, &snapshot), None);
-        assert_eq!(verified_reply_quote_revision("quoted", "en", 8, "quoted text", &rendered, &snapshot), None);
-        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted", &rendered, &snapshot), None);
-        snapshot.content = serde_json::to_string(&rustok_api::RichTextDocument::single_paragraph("different document")).unwrap();
-        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted text", &rendered, &snapshot), None);
+        assert_eq!(
+            verified_reply_quote_revision("quoted", "en", 7, "quoted  text", &rendered, &snapshot),
+            Some(7)
+        );
+        assert_eq!(
+            verified_reply_quote_revision("quoted", "ru", 7, "quoted text", &rendered, &snapshot),
+            None
+        );
+        assert_eq!(
+            verified_reply_quote_revision("other", "en", 7, "quoted text", &rendered, &snapshot),
+            None
+        );
+        assert_eq!(
+            verified_reply_quote_revision("quoted", "en", 8, "quoted text", &rendered, &snapshot),
+            None
+        );
+        assert_eq!(
+            verified_reply_quote_revision("quoted", "en", 7, "quoted", &rendered, &snapshot),
+            None
+        );
+        snapshot.content = serde_json::to_string(&rustok_api::RichTextDocument::single_paragraph(
+            "different document",
+        ))
+        .unwrap();
+        assert_eq!(
+            verified_reply_quote_revision("quoted", "en", 7, "quoted text", &rendered, &snapshot),
+            None
+        );
         snapshot.content = serde_json::to_string(&rendered).unwrap();
         snapshot.content_plain_text = "edited text".into();
-        assert_eq!(verified_reply_quote_revision("quoted", "en", 7, "quoted text", &rendered, &snapshot), None);
+        assert_eq!(
+            verified_reply_quote_revision("quoted", "en", 7, "quoted text", &rendered, &snapshot),
+            None
+        );
     }
 
     #[test]
@@ -821,7 +858,14 @@ mod composer_tests {
         let mut later = quote();
         later.revision_id = Some(8);
         state.append_quote(later, None);
-        assert_eq!(state.transport_quotes().iter().map(|q| q.revision_id).collect::<Vec<_>>(), vec![7, 8]);
+        assert_eq!(
+            state
+                .transport_quotes()
+                .iter()
+                .map(|q| q.revision_id)
+                .collect::<Vec<_>>(),
+            vec![7, 8]
+        );
         assert!(state.content.contains("text only"));
     }
 

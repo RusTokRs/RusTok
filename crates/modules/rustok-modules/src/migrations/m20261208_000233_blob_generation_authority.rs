@@ -150,17 +150,20 @@ impl MigrationTrait for Migration {
             db.execute_unprepared(
                 "LOCK TABLE module_artifact_blob_gc_revisions,
                             module_artifact_blob_gc_candidates
-                 IN SHARE ROW EXCLUSIVE MODE NOWAIT"
-            ).await?;
+                 IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+            )
+            .await?;
         }
-        let invalid = db.query_one_raw(Statement::from_string(
-            backend.db_backend(),
-            "SELECT 1 FROM module_artifact_blob_gc_candidates candidate
+        let invalid = db
+            .query_one_raw(Statement::from_string(
+                backend.db_backend(),
+                "SELECT 1 FROM module_artifact_blob_gc_candidates candidate
              LEFT JOIN module_artifact_blob_gc_revisions authority
                ON authority.digest=candidate.digest
              WHERE authority.digest IS NULL OR authority.last_revision<>candidate.revision
              LIMIT 1",
-        )).await?;
+            ))
+            .await?;
         if invalid.is_some() {
             return Err(DbErr::Migration(
                 "CAS candidate revision differs from durable authority; offline reconciliation required".into(),
@@ -169,11 +172,14 @@ impl MigrationTrait for Migration {
         db.execute_unprepared(match backend {
             SupportedBackend::Postgres => POSTGRES,
             SupportedBackend::Sqlite => SQLITE,
-        }).await?;
+        })
+        .await?;
         Ok(())
     }
 
     async fn down(&self, _: &SchemaManager) -> Result<(), DbErr> {
-        Err(DbErr::Migration("CAS physical generation authority cannot be removed safely".into()))
+        Err(DbErr::Migration(
+            "CAS physical generation authority cannot be removed safely".into(),
+        ))
     }
 }

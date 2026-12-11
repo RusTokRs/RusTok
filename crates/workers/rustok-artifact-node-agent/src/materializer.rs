@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use rustok_modules::{
-    ArtifactPayloadKind, ModuleArtifactNodeAssignment,
-    ModuleArtifactNodeAssignmentWorkItem, ModuleInstallationError, StorageArtifactBlobStore,
+    ArtifactPayloadKind, ModuleArtifactNodeAssignment, ModuleArtifactNodeAssignmentWorkItem,
+    ModuleInstallationError, StorageArtifactBlobStore,
 };
 use rustok_runtime::{
     InstanceLayout, ModulePayloadCacheError, materialize_module_payload, record_prepared_module,

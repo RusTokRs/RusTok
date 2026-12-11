@@ -600,7 +600,10 @@ impl TranslationExchangeService {
             TranslationInterchangeArtifactStatus::Ready
         };
         let update = exchange_job::Entity::update_many()
-            .col_expr(exchange_job::Column::Status, Expr::value(new_status.as_str()))
+            .col_expr(
+                exchange_job::Column::Status,
+                Expr::value(new_status.as_str()),
+            )
             .col_expr(exchange_job::Column::UpdatedAt, Expr::value(now))
             .filter(exchange_job::Column::TenantId.eq(tenant_id))
             .filter(exchange_job::Column::Id.eq(artifact_id))
@@ -881,7 +884,11 @@ impl TranslationExchangeService {
                 }
                 // An infrastructure failure is not an item rejection. The same
                 // artifact key can retry, replaying any committed child proposals.
-                Err(error @ TranslationError::Provider { retryable: true, .. })
+                Err(
+                    error @ TranslationError::Provider {
+                        retryable: true, ..
+                    },
+                )
                 | Err(error @ TranslationError::Database(_))
                 | Err(error @ TranslationError::Event(_))
                 | Err(error @ TranslationError::Serialization(_)) => return Err(error),

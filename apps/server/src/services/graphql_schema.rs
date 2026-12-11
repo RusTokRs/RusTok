@@ -156,15 +156,21 @@ fn compose_graphql_schema(ctx: &ServerRuntimeContext) -> Result<Arc<AppSchema>> 
 #[cfg(test)]
 mod composition_tests {
     use super::*;
-    use std::sync::{Barrier, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Barrier,
+        atomic::{AtomicUsize, Ordering},
+    };
 
     fn test_schema() -> Arc<AppSchema> {
         use crate::graphql::schema::{Mutation, Query, Subscription};
-        Arc::new(AppSchema::build(
-            Query::default(),
-            Mutation::default(),
-            Subscription::default(),
-        ).finish())
+        Arc::new(
+            AppSchema::build(
+                Query::default(),
+                Mutation::default(),
+                Subscription::default(),
+            )
+            .finish(),
+        )
     }
 
     #[test]
@@ -183,15 +189,23 @@ mod composition_tests {
                         compose_schema_once(ctx, || {
                             attempts.fetch_add(1, Ordering::SeqCst);
                             Ok(test_schema())
-                        }).unwrap()
+                        })
+                        .unwrap()
                     })
                 })
                 .collect();
-            callers.into_iter().map(|caller| caller.join().unwrap()).collect::<Vec<_>>()
+            callers
+                .into_iter()
+                .map(|caller| caller.join().unwrap())
+                .collect::<Vec<_>>()
         });
         let published = ctx.shared_get::<SharedGraphqlSchema>().unwrap();
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
-        assert!(schemas.iter().all(|schema| Arc::ptr_eq(schema, &published.0)));
+        assert!(
+            schemas
+                .iter()
+                .all(|schema| Arc::ptr_eq(schema, &published.0))
+        );
     }
 
     #[test]
@@ -200,7 +214,10 @@ mod composition_tests {
         assert!(compose_schema_once(&ctx, || Err(Error::Message("test failure".into()))).is_err());
         assert!(!ctx.shared_contains::<SharedGraphqlSchema>());
         let schema = compose_schema_once(&ctx, || Ok(test_schema())).unwrap();
-        assert!(Arc::ptr_eq(&schema, &ctx.shared_get::<SharedGraphqlSchema>().unwrap().0));
+        assert!(Arc::ptr_eq(
+            &schema,
+            &ctx.shared_get::<SharedGraphqlSchema>().unwrap().0
+        ));
     }
 }
 

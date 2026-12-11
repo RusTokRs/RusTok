@@ -751,8 +751,7 @@ mod tests {
     #[test]
     fn validate_reply_stream_rejects_oversized_cursor_before_trimming() {
         let cursor = ReplyCursor {
-            created_at: chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00+00:00")
-                .unwrap(),
+            created_at: chrono::DateTime::parse_from_rfc3339("2026-01-01T00:00:00+00:00").unwrap(),
             id: Uuid::new_v4(),
         };
         let encoded = cursor.encode();
@@ -760,13 +759,14 @@ mod tests {
             " ".repeat(ReplyCursor::MAX_TOKEN_LEN + 1),
             format!("{}{}", " ".repeat(ReplyCursor::MAX_TOKEN_LEN), encoded),
         ] {
-            let response = ForumWidgetContractService::validate_props(ValidateForumWidgetPropsInput {
-                widget_type: FORUM_WIDGET_TYPE_REPLY_STREAM.to_string(),
-                props: json!({
-                    "topic_id": Uuid::new_v4().to_string(),
-                    "after": raw,
-                }),
-            });
+            let response =
+                ForumWidgetContractService::validate_props(ValidateForumWidgetPropsInput {
+                    widget_type: FORUM_WIDGET_TYPE_REPLY_STREAM.to_string(),
+                    props: json!({
+                        "topic_id": Uuid::new_v4().to_string(),
+                        "after": raw,
+                    }),
+                });
             assert!(!response.valid);
             assert!(response.normalized_props.get("after").is_none());
             assert!(response.issues.iter().any(|issue| {

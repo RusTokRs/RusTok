@@ -779,8 +779,12 @@ async fn range_move_and_merge_never_reuse_vacated_destination_positions() -> Tes
     let (db, bus) = setup().await?;
     let tenant = Uuid::new_v4();
     let actor = Uuid::new_v4();
-    execute(&db, "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
-        vec![actor.into(), tenant.into()]).await?;
+    execute(
+        &db,
+        "INSERT INTO users (id, tenant_id) VALUES (?, ?)",
+        vec![actor.into(), tenant.into()],
+    )
+    .await?;
     let admin = SecurityContext::new(UserRole::Admin, Some(actor));
     let category = create_category(&db, tenant, admin.clone(), "Watermark", "watermark").await?;
     let mut ids = Vec::new();
@@ -789,34 +793,126 @@ async fn range_move_and_merge_never_reuse_vacated_destination_positions() -> Tes
     }
     let destination = ids[0];
     create_reply(&db, &bus, tenant, destination, admin.clone(), "Keep", None).await?;
-    let vacated = create_reply(&db, &bus, tenant, destination, admin.clone(), "Move away", None).await?;
+    let vacated = create_reply(
+        &db,
+        &bus,
+        tenant,
+        destination,
+        admin.clone(),
+        "Move away",
+        None,
+    )
+    .await?;
     let range = ForumReplyRangeMoveService::new(db.clone(), bus.clone());
-    range.move_reply_range(tenant, destination, admin.clone(), MoveForumReplyRangeInput {
-        operation_id: Uuid::new_v4(), target_topic_id: ids[1],
-        start_position: 2, end_position: 2, reason: "Vacate previously allocated position".into(),
-    }).await?;
+    range
+        .move_reply_range(
+            tenant,
+            destination,
+            admin.clone(),
+            MoveForumReplyRangeInput {
+                operation_id: Uuid::new_v4(),
+                target_topic_id: ids[1],
+                start_position: 2,
+                end_position: 2,
+                reason: "Vacate previously allocated position".into(),
+            },
+        )
+        .await?;
     assert_eq!(reply_location(&db, tenant, vacated).await?.0, ids[1]);
-    create_reply(&db, &bus, tenant, ids[2], admin.clone(), "Keep source", None).await?;
-    let moved = create_reply(&db, &bus, tenant, ids[2], admin.clone(), "New destination reply", None).await?;
-    let result = range.move_reply_range(tenant, ids[2], admin.clone(), MoveForumReplyRangeInput {
-        operation_id: Uuid::new_v4(), target_topic_id: destination,
-        start_position: 2, end_position: 2, reason: "Append above prior watermark".into(),
-    }).await?;
+    create_reply(
+        &db,
+        &bus,
+        tenant,
+        ids[2],
+        admin.clone(),
+        "Keep source",
+        None,
+    )
+    .await?;
+    let moved = create_reply(
+        &db,
+        &bus,
+        tenant,
+        ids[2],
+        admin.clone(),
+        "New destination reply",
+        None,
+    )
+    .await?;
+    let result = range
+        .move_reply_range(
+            tenant,
+            ids[2],
+            admin.clone(),
+            MoveForumReplyRangeInput {
+                operation_id: Uuid::new_v4(),
+                target_topic_id: destination,
+                start_position: 2,
+                end_position: 2,
+                reason: "Append above prior watermark".into(),
+            },
+        )
+        .await?;
     assert_eq!(result.target_start_position, 3);
-    assert_eq!(reply_location(&db, tenant, moved).await?, (destination, 3, None));
-    range.move_reply_range(tenant, destination, admin.clone(), MoveForumReplyRangeInput {
-        operation_id: Uuid::new_v4(), target_topic_id: ids[1],
-        start_position: 3, end_position: 3, reason: "Vacate next position".into(),
-    }).await?;
-    let merged_reply = create_reply(&db, &bus, tenant, ids[3], admin.clone(), "Merged reply", None).await?;
+    assert_eq!(
+        reply_location(&db, tenant, moved).await?,
+        (destination, 3, None)
+    );
+    range
+        .move_reply_range(
+            tenant,
+            destination,
+            admin.clone(),
+            MoveForumReplyRangeInput {
+                operation_id: Uuid::new_v4(),
+                target_topic_id: ids[1],
+                start_position: 3,
+                end_position: 3,
+                reason: "Vacate next position".into(),
+            },
+        )
+        .await?;
+    let merged_reply = create_reply(
+        &db,
+        &bus,
+        tenant,
+        ids[3],
+        admin.clone(),
+        "Merged reply",
+        None,
+    )
+    .await?;
     let merge = ForumTopicMergeService::new(db.clone(), bus.clone());
-    let receipt = merge.merge_topic(tenant, destination, admin.clone(), MergeForumTopicInput {
-        operation_id: Uuid::new_v4(), source_topic_id: ids[3],
-        reason: "Append merged content above prior watermark".into(),
-    }).await?;
+    let receipt = merge
+        .merge_topic(
+            tenant,
+            destination,
+            admin.clone(),
+            MergeForumTopicInput {
+                operation_id: Uuid::new_v4(),
+                source_topic_id: ids[3],
+                reason: "Append merged content above prior watermark".into(),
+            },
+        )
+        .await?;
     assert_eq!(receipt.position_offset, 3);
-    assert_eq!(reply_location(&db, tenant, merged_reply).await?, (destination, 4, None));
-    let next = create_reply(&db, &bus, tenant, destination, admin, "Ordinary reply", None).await?;
-    assert_eq!(reply_location(&db, tenant, next).await?, (destination, 5, None));
+    assert_eq!(
+        reply_location(&db, tenant, merged_reply).await?,
+        (destination, 4, None)
+    );
+    let next = create_reply(
+        &db,
+        &bus,
+        tenant,
+        destination,
+        admin,
+        "Ordinary reply",
+        None,
+    )
+    .await?;
+    assert_eq!(
+        reply_location(&db, tenant, next).await?,
+        (destination, 5, None)
+    );
     Ok(())
 }

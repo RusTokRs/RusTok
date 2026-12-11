@@ -67,7 +67,8 @@ impl EventRuntime {
 
         #[cfg(feature = "iggy-worker")]
         if self.delivery_profile == EventDeliveryProfile::Iggy {
-            let publisher = publisher.ok_or_else(|| "Iggy journal is not initialized".to_string())?;
+            let publisher =
+                publisher.ok_or_else(|| "Iggy journal is not initialized".to_string())?;
             return crate::check_iggy_publisher_readiness(
                 &publisher.transport,
                 &publisher.replication,
@@ -155,7 +156,10 @@ pub fn legacy_iggy_relay(
     let relay = OutboxRelay::new_broker_only(db.clone(), target.clone()).with_delivery_route(route);
     let delivery = IggyModuleDeliveryConfig {
         db: db.clone(),
-        route: IggyModuleDeliveryRoute::Outbox { target, legacy_route },
+        route: IggyModuleDeliveryRoute::Outbox {
+            target,
+            legacy_route,
+        },
         listeners,
         decorate: Arc::new(decorate),
     };
@@ -191,10 +195,8 @@ mod tests {
         let idle: Option<Option<u32>> =
             receive_delivery_until_stop(&mut stop, async { None }).await;
         assert_eq!(idle, Some(None));
-        let error = receive_delivery_until_stop(&mut stop, async {
-            Err::<(), _>("receive failed")
-        })
-        .await;
+        let error =
+            receive_delivery_until_stop(&mut stop, async { Err::<(), _>("receive failed") }).await;
         assert_eq!(error, Some(Err("receive failed")));
     }
 
@@ -252,7 +254,11 @@ mod tests {
         let mut config = IggyConfig::default();
         config.topology.stream_name.clear();
         let error = open_iggy_transport(config, &stop).await.unwrap_err();
-        assert!(error.to_string().contains("Iggy stream name must not be empty"));
+        assert!(
+            error
+                .to_string()
+                .contains("Iggy stream name must not be empty")
+        );
     }
 
     #[cfg(feature = "iggy-worker")]
@@ -285,7 +291,9 @@ mod tests {
         ] {
             if !profile.worker_is_compiled() {
                 assert!(
-                    check_without_publisher(&runtime(profile)).await.unwrap_err()
+                    check_without_publisher(&runtime(profile))
+                        .await
+                        .unwrap_err()
                         .contains("not supported by this worker build")
                 );
             }
@@ -295,7 +303,11 @@ mod tests {
     #[cfg(feature = "outbox-worker")]
     #[tokio::test]
     async fn outbox_readiness_does_not_require_an_iggy_publisher() {
-        assert!(check_without_publisher(&runtime(EventDeliveryProfile::Outbox)).await.is_ok());
+        assert!(
+            check_without_publisher(&runtime(EventDeliveryProfile::Outbox))
+                .await
+                .is_ok()
+        );
     }
 
     #[tokio::test]
@@ -303,7 +315,9 @@ mod tests {
         let mut runtime = runtime(EventDeliveryProfile::Outbox);
         runtime.relay_fallback_active = true;
         assert!(
-            check_without_publisher(&runtime).await.unwrap_err()
+            check_without_publisher(&runtime)
+                .await
+                .unwrap_err()
                 .contains("fallback-to-memory")
         );
     }

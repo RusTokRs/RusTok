@@ -6,8 +6,8 @@ use crate::{
 };
 use chrono::{DateTime, FixedOffset};
 use sea_orm::{
-    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection, DbErr, EntityTrait,
-    FromQueryResult, QueryFilter, Statement,
+    ColumnTrait, Condition, ConnectionTrait, DatabaseBackend, DatabaseConnection, DbErr,
+    EntityTrait, FromQueryResult, QueryFilter, Statement,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -112,16 +112,19 @@ impl NotificationInboxGroupSummaryService {
             for row in rows {
                 validate_stored_summary(&row)?;
                 let position = (&row.latest_created_at, row.latest_id);
-                if raw_cursor.as_ref().is_some_and(|previous| {
-                    position >= (&previous.created_at, previous.id)
-                }) {
+                if raw_cursor
+                    .as_ref()
+                    .is_some_and(|previous| position >= (&previous.created_at, previous.id))
+                {
                     return Err(NotificationError::CursorDidNotAdvance);
                 }
 
                 // Every visible row in this group is at or below its raw anchor.
                 // Once the lookahead is full, later raw groups cannot outrank it.
                 if groups.len() == keep
-                    && groups.last().is_some_and(|last| position <= summary_position(last))
+                    && groups
+                        .last()
+                        .is_some_and(|last| position <= summary_position(last))
                 {
                     break 'scan;
                 }
@@ -139,7 +142,10 @@ impl NotificationInboxGroupSummaryService {
                 }
                 // A concurrent state change can move a raw group behind the scan.
                 // Do not emit duplicate group identities in the same response.
-                if groups.iter().any(|existing| existing.group_key == summary.group_key) {
+                if groups
+                    .iter()
+                    .any(|existing| existing.group_key == summary.group_key)
+                {
                     continue;
                 }
                 groups.push(summary);
@@ -251,15 +257,22 @@ impl NotificationInboxGroupSummaryService {
                     .add(notification::Column::CreatedAt.lt(row.latest_created_at.to_owned()))
                     .add(
                         Condition::all()
-                            .add(notification::Column::CreatedAt.eq(row.latest_created_at.to_owned()))
+                            .add(
+                                notification::Column::CreatedAt
+                                    .eq(row.latest_created_at.to_owned()),
+                            )
                             .add(notification::Column::Id.lte(row.latest_id)),
                     ),
             );
         self.open
             .scan_authorized_rows(request.tenant_id, request.recipient_id, select, |stored| {
-                item_count = item_count.checked_add(1).ok_or(NotificationError::InvalidDescriptor)?;
+                item_count = item_count
+                    .checked_add(1)
+                    .ok_or(NotificationError::InvalidDescriptor)?;
                 if stored.state == NotificationState::Unread {
-                    unread_count = unread_count.checked_add(1).ok_or(NotificationError::InvalidDescriptor)?;
+                    unread_count = unread_count
+                        .checked_add(1)
+                        .ok_or(NotificationError::InvalidDescriptor)?;
                 }
                 if latest_item.is_none() {
                     latest_item = Some(materialize_item(stored)?);
@@ -268,12 +281,14 @@ impl NotificationInboxGroupSummaryService {
             })
             .await?;
 
-        Ok(latest_item.map(|latest_item| NotificationInboxGroupSummary {
-            group_key: row.group_key,
-            item_count,
-            unread_count,
-            latest_item,
-        }))
+        Ok(
+            latest_item.map(|latest_item| NotificationInboxGroupSummary {
+                group_key: row.group_key,
+                item_count,
+                unread_count,
+                latest_item,
+            }),
+        )
     }
 }
 

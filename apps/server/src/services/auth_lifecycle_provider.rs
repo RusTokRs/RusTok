@@ -217,13 +217,10 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
             .map_err(internal_lifecycle_error)?
             .ok_or(AuthLifecycleMutationError::Unauthorized)?;
 
-        let role = AuthLifecycleService::resolve_effective_role(
-            runtime.db(),
-            context.tenant_id,
-            user.id,
-        )
-        .await
-        .map_err(map_lifecycle_error)?;
+        let role =
+            AuthLifecycleService::resolve_effective_role(runtime.db(), context.tenant_id, user.id)
+                .await
+                .map_err(map_lifecycle_error)?;
 
         Ok(AuthUserRecord {
             id: user.id,
@@ -312,12 +309,7 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
         .await
         .map_err(map_lifecycle_error)?;
         if runtime.settings().features.email_verification {
-            spawn_email_verification(
-                &runtime,
-                &self.auth_config,
-                &user,
-                context.locale.as_str(),
-            );
+            spawn_email_verification(&runtime, &self.auth_config, &user, context.locale.as_str());
         }
         self.token_record(&runtime, user, tokens).await
     }
@@ -486,14 +478,9 @@ impl AuthLifecyclePort for ServerAuthLifecycleProvider {
     ) -> Result<(), AuthLifecycleMutationError> {
         let runtime = self.runtime()?;
         let (user_id, authority) = Self::require_direct_authority(context)?;
-        AuthLifecycleService::logout_runtime(
-            &runtime,
-            context.tenant_id,
-            user_id,
-            authority,
-        )
-        .await
-        .map_err(map_lifecycle_error)
+        AuthLifecycleService::logout_runtime(&runtime, context.tenant_id, user_id, authority)
+            .await
+            .map_err(map_lifecycle_error)
     }
 
     async fn revoke_session(
@@ -590,13 +577,11 @@ mod tests {
 
     #[test]
     fn attached_auth_lifecycle_provider_does_not_keep_runtime_alive() {
-        use std::sync::Arc;
         use crate::services::server_runtime_context::ServerRuntimeContext;
+        use std::sync::Arc;
 
-        let ctx = ServerRuntimeContext::new(
-            sea_orm::DatabaseConnection::default(),
-            Default::default(),
-        );
+        let ctx =
+            ServerRuntimeContext::new(sea_orm::DatabaseConnection::default(), Default::default());
         let marker = Arc::new(());
         let weak = Arc::downgrade(&marker);
         ctx.shared_insert(marker);
@@ -609,7 +594,10 @@ mod tests {
 
         drop(ctx);
         assert!(weak.upgrade().is_none());
-        assert!(matches!(provider.runtime(), Err(AuthLifecycleMutationError::Internal(_))));
+        assert!(matches!(
+            provider.runtime(),
+            Err(AuthLifecycleMutationError::Internal(_))
+        ));
     }
 
     #[test]

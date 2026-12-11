@@ -1,10 +1,12 @@
+use crate::topic_read_transport::{
+    ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
+};
 use axum::{
     Json,
     extract::{Path, State},
 };
-use rustok_api::{AuthContext, Permission, RequestContext, TenantContext, has_any_effective_permission};
-use crate::topic_read_transport::{
-    ForumTopicReadOperation, ForumTopicReadTransport, topic_read_audience_port_context,
+use rustok_api::{
+    AuthContext, Permission, RequestContext, TenantContext, has_any_effective_permission,
 };
 
 use rustok_web::{HttpError, HttpResult};

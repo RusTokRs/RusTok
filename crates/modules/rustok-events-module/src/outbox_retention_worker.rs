@@ -387,6 +387,10 @@ mod receipt_tests {
         assert!(!report.batch_exhausted);
         assert!(!schema.has_table("sys_events").await.unwrap());
         // The shared receipt policy remains authoritative after a sweep.
-        assert!(idempotency::verify_receipt_retention_policy(&db, None).await.is_err());
+        assert!(
+            idempotency::verify_receipt_retention_policy(&db, None)
+                .await
+                .is_err()
+        );
     }
 }

@@ -78,7 +78,8 @@ impl ForumReplyAudienceReadService {
         enforce_scope(&security, Resource::ForumReplies, Action::Read)?;
         let locale = required_context_locale(&context)?;
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
-        self.visibility.validate_viewer_context(tenant_id, &viewer)?;
+        self.visibility
+            .validate_viewer_context(tenant_id, &viewer)?;
         let reply = self.reply_service.find_reply(tenant_id, reply_id).await?;
         if reply.status != ReplyStatus::Approved
             && !can_read_non_public(&security, Resource::ForumReplies, reply.author_id)
@@ -98,7 +99,10 @@ impl ForumReplyAudienceReadService {
             .get_with_locale_fallback(tenant_id, security, reply_id, &locale, fallback_locale)
             .await?;
         if !matches_authorized_reply(&reply, &response)
-            || !self.visibility.exact_read_still_current(tenant_id, &admission, None, &viewer).await?
+            || !self
+                .visibility
+                .exact_read_still_current(tenant_id, &admission, None, &viewer)
+                .await?
         {
             return Err(ForumError::ReplyNotFound(reply_id));
         }
@@ -151,9 +155,11 @@ impl ForumReplyAudienceReadService {
             .await
         {
             Ok(response) if matches_authorized_reply(&reply, &response) => {
-                if self.visibility.exact_read_still_current(
-                    tenant_id, &admission, Some(&scope), &viewer,
-                ).await? {
+                if self
+                    .visibility
+                    .exact_read_still_current(tenant_id, &admission, Some(&scope), &viewer)
+                    .await?
+                {
                     Ok(Some(response))
                 } else {
                     Ok(None)
@@ -181,7 +187,8 @@ impl ForumReplyAudienceReadService {
         let locale = required_context_locale(&context)?;
         let channel_slug = context.channel.clone();
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
-        self.visibility.validate_viewer_context(tenant_id, &viewer)?;
+        self.visibility
+            .validate_viewer_context(tenant_id, &viewer)?;
         let reply = match self.reply_service.find_reply(tenant_id, reply_id).await {
             Ok(reply) => reply,
             Err(ForumError::ReplyNotFound(_)) => return Ok(None),
@@ -195,7 +202,8 @@ impl ForumReplyAudienceReadService {
         if statuses.is_some_and(|allowed| !allowed.contains(&reply.status)) {
             return Ok(None);
         }
-        let scope = ForumTopicVisibilityScope::storefront_for_viewer(channel_slug.as_deref(), true)?;
+        let scope =
+            ForumTopicVisibilityScope::storefront_for_viewer(channel_slug.as_deref(), true)?;
         let Some(admission) = self
             .visibility
             .admit_exact_read(tenant_id, reply.topic_id, Some(&scope), &viewer)
@@ -210,9 +218,11 @@ impl ForumReplyAudienceReadService {
             .await
         {
             Ok(response) if matches_authorized_reply(&reply, &response) => {
-                if self.visibility.exact_read_still_current(
-                    tenant_id, &admission, Some(&scope), &viewer,
-                ).await? {
+                if self
+                    .visibility
+                    .exact_read_still_current(tenant_id, &admission, Some(&scope), &viewer)
+                    .await?
+                {
                     Ok(Some(response))
                 } else {
                     Ok(None)
@@ -238,15 +248,25 @@ impl ForumReplyAudienceReadService {
         enforce_scope(&security, Resource::ForumReplies, Action::List)?;
         let locale = required_context_locale(&context)?;
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
-        let admission = self.require_owner_topic_admission(tenant_id, topic_id, &viewer)
+        let admission = self
+            .require_owner_topic_admission(tenant_id, topic_id, &viewer)
             .await?;
         filter.locale = Some(locale);
-        let page = self.reply_service
+        let page = self
+            .reply_service
             .list_for_topic_with_locale_fallback(
-                tenant_id, security, topic_id, filter, fallback_locale,
+                tenant_id,
+                security,
+                topic_id,
+                filter,
+                fallback_locale,
             )
             .await?;
-        if !self.visibility.exact_read_still_current(tenant_id, &admission, None, &viewer).await? {
+        if !self
+            .visibility
+            .exact_read_still_current(tenant_id, &admission, None, &viewer)
+            .await?
+        {
             return Err(ForumError::TopicNotFound(topic_id));
         }
         Ok(page)
@@ -266,15 +286,26 @@ impl ForumReplyAudienceReadService {
         enforce_scope(&security, Resource::ForumReplies, Action::List)?;
         let locale = required_context_locale(&context)?;
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
-        let admission = self.require_owner_topic_admission(tenant_id, topic_id, &viewer)
+        let admission = self
+            .require_owner_topic_admission(tenant_id, topic_id, &viewer)
             .await?;
         filter.locale = Some(locale);
-        let page = self.reply_service
+        let page = self
+            .reply_service
             .list_response_for_topic_by_statuses_with_locale_fallback(
-                tenant_id, security, topic_id, filter, fallback_locale, statuses,
+                tenant_id,
+                security,
+                topic_id,
+                filter,
+                fallback_locale,
+                statuses,
             )
             .await?;
-        if !self.visibility.exact_read_still_current(tenant_id, &admission, None, &viewer).await? {
+        if !self
+            .visibility
+            .exact_read_still_current(tenant_id, &admission, None, &viewer)
+            .await?
+        {
             return Err(ForumError::TopicNotFound(topic_id));
         }
         Ok(page)
@@ -303,9 +334,15 @@ impl ForumReplyAudienceReadService {
             return Ok(empty_reply_page());
         };
 
-        let page = match self.reply_service
+        let page = match self
+            .reply_service
             .list_response_for_topic_by_statuses_with_locale_fallback(
-                tenant_id, security, topic_id, filter, fallback_locale, statuses,
+                tenant_id,
+                security,
+                topic_id,
+                filter,
+                fallback_locale,
+                statuses,
             )
             .await
         {
@@ -313,9 +350,11 @@ impl ForumReplyAudienceReadService {
             Err(ForumError::TopicNotFound(_)) => return Ok(empty_reply_page()),
             Err(error) => return Err(error),
         };
-        if !self.visibility.exact_read_still_current(
-            tenant_id, &admission, Some(&scope), &viewer,
-        ).await? {
+        if !self
+            .visibility
+            .exact_read_still_current(tenant_id, &admission, Some(&scope), &viewer)
+            .await?
+        {
             return Ok(empty_reply_page());
         }
         Ok(page)
@@ -338,7 +377,8 @@ impl ForumReplyAudienceReadService {
         let locale = required_context_locale(&context)?;
         let channel_slug = context.channel.clone();
         let viewer = ForumTopicAudienceViewer::authenticated(security.clone(), context)?;
-        let scope = ForumTopicVisibilityScope::storefront_for_viewer(channel_slug.as_deref(), true)?;
+        let scope =
+            ForumTopicVisibilityScope::storefront_for_viewer(channel_slug.as_deref(), true)?;
         let Some(admission) = self
             .visibility
             .admit_exact_read(tenant_id, topic_id, Some(&scope), &viewer)
@@ -348,9 +388,15 @@ impl ForumReplyAudienceReadService {
         };
         filter.locale = Some(locale);
 
-        let page = match self.reply_service
+        let page = match self
+            .reply_service
             .list_response_for_topic_by_statuses_with_locale_fallback(
-                tenant_id, security, topic_id, filter, fallback_locale, statuses,
+                tenant_id,
+                security,
+                topic_id,
+                filter,
+                fallback_locale,
+                statuses,
             )
             .await
         {
@@ -358,9 +404,11 @@ impl ForumReplyAudienceReadService {
             Err(ForumError::TopicNotFound(_)) => return Ok(empty_reply_page()),
             Err(error) => return Err(error),
         };
-        if !self.visibility.exact_read_still_current(
-            tenant_id, &admission, Some(&scope), &viewer,
-        ).await? {
+        if !self
+            .visibility
+            .exact_read_still_current(tenant_id, &admission, Some(&scope), &viewer)
+            .await?
+        {
             return Ok(empty_reply_page());
         }
         Ok(page)
@@ -372,14 +420,18 @@ impl ForumReplyAudienceReadService {
         topic_id: Uuid,
         viewer: &ForumTopicAudienceViewer,
     ) -> ForumResult<TopicReadAdmission> {
-        self.visibility.admit_exact_read(tenant_id, topic_id, None, viewer)
+        self.visibility
+            .admit_exact_read(tenant_id, topic_id, None, viewer)
             .await?
             .ok_or(ForumError::TopicNotFound(topic_id))
     }
 }
 
 fn empty_reply_page<T>() -> ReplyPage<T> {
-    ReplyPage { items: Vec::new(), next_cursor: None }
+    ReplyPage {
+        items: Vec::new(),
+        next_cursor: None,
+    }
 }
 
 // The facade reloads the row while hydrating the response. A concurrent move

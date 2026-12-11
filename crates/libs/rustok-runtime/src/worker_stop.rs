@@ -5,9 +5,7 @@
 /// Finish operations already claimed. Recheck immediately after awaited
 /// preparation (broker receive, tenant policy, retry transition) and before
 /// the next effectful owner call. A closed watch channel also fences new work.
-pub fn may_admit_next_worker_operation(
-    stop_rx: &tokio::sync::watch::Receiver<bool>,
-) -> bool {
+pub fn may_admit_next_worker_operation(stop_rx: &tokio::sync::watch::Receiver<bool>) -> bool {
     stop_rx.has_changed().is_ok() && !*stop_rx.borrow()
 }
 

@@ -388,7 +388,10 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
     ) -> Result<(), ArtifactDataObjectMigrationError> {
         // A replay may have committed while this worker was paused. Never
         // issue a new create based solely on a stale in-memory reservation.
-        if !self.copy_still_preparing(request, operation_id, object).await? {
+        if !self
+            .copy_still_preparing(request, operation_id, object)
+            .await?
+        {
             return Ok(());
         }
         let target = Path::from(object.target_storage_key.as_str());
@@ -407,7 +410,10 @@ impl<A: ArtifactDataObjectMigrationAuthorizer> ArtifactDataObjectMigrationServic
             .await
             .map_err(storage_error)?;
         verify_bytes(&object.object, &bytes)?;
-        if !self.copy_still_preparing(request, operation_id, object).await? {
+        if !self
+            .copy_still_preparing(request, operation_id, object)
+            .await?
+        {
             return Ok(());
         }
         let mut options = self.storage.put_options(&object.object.content_type);
@@ -676,15 +682,10 @@ async fn validate_copy_keys_on<C: ConnectionTrait>(
             "reserved",
         ),
     ] {
-        let allocation = private_object_key_state(
-            db,
-            request.tenant_id,
-            request.data_owner_id,
-            namespace,
-            key,
-        )
-        .await
-        .map_err(storage_error)?;
+        let allocation =
+            private_object_key_state(db, request.tenant_id, request.data_owner_id, namespace, key)
+                .await
+                .map_err(storage_error)?;
         if !matches!(allocation, Some((ref state, false)) if state == required_state) {
             return Err(ArtifactDataObjectMigrationError::Integrity);
         }

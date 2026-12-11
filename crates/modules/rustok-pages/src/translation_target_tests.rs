@@ -49,7 +49,9 @@ async fn translation_target_schema_supports_up_down_up() {
     let mut migrations = PagesModule.migrations();
     let ordering_index = migrations
         .iter()
-        .position(|migration| migration.name() == "m20261208_000239_order_pages_translation_changes")
+        .position(|migration| {
+            migration.name() == "m20261208_000239_order_pages_translation_changes"
+        })
         .expect("Pages translation journal ordering migration should be registered");
     let ordering_migration = migrations.remove(ordering_index);
     let translation_target_index = migrations

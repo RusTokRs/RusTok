@@ -10,13 +10,13 @@ use rustok_forum::{
     ApplyExactForumReplyTranslationInput, ForumError, ForumModerationSubjectAdapterFactory,
     ForumUgcTranslationApplyError, ReplyService,
 };
-use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use rustok_moderation::{
     ApplyModerationDecisionCommand, ModerationDecisionApplication, ModerationDecisionEffect,
     ModerationDecisionEffectAction, ModerationDecisionKind, ModerationReasonCode,
     ModerationSubjectAdapterFactory, ModerationSubjectCommandPort, ModerationSubjectKind,
     ModerationSubjectRef, ModerationVisibilityState,
 };
+use rustok_outbox::{OutboxTransport, TransactionalEventBus};
 use sea_orm::{
     ConnectionTrait, DatabaseBackend, DatabaseConnection, DatabaseTransaction, Statement,
     TransactionTrait,
@@ -232,14 +232,10 @@ async fn reply_translation_respects_category_and_parent_fences(
                 .expect("parent topic exists");
         }
         let txn = peer.begin().await?;
-        txn.execute_unprepared("SET LOCAL lock_timeout = '250ms'").await?;
+        txn.execute_unprepared("SET LOCAL lock_timeout = '250ms'")
+            .await?;
         let result = service
-            .apply_exact_translation_in_tx(
-                &txn,
-                seed.tenant_id,
-                seed.reply_id,
-                input.clone(),
-            )
+            .apply_exact_translation_in_tx(&txn, seed.tenant_id, seed.reply_id, input.clone())
             .await;
         txn.rollback().await?;
         holder.rollback().await?;
@@ -252,7 +248,11 @@ async fn reply_translation_respects_category_and_parent_fences(
                     "expected the held scope to cause a lock timeout, got {detail}"
                 );
             }
-            other => return Err(test_error(format!("unexpected translation error: {other:?}"))),
+            other => {
+                return Err(test_error(format!(
+                    "unexpected translation error: {other:?}"
+                )));
+            }
         }
         assert_eq!(reply_revision(&database.db, seed).await?, revision);
     }

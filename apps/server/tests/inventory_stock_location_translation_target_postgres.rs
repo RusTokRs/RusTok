@@ -17,15 +17,16 @@ use rustok_server::{
         server_runtime_context::ServerRuntimeContext,
     },
 };
-use rustok_test_utils::translation::{assert_change_cursor_replay, assert_trimmed_patch_text_bounds};
+use rustok_test_utils::translation::{
+    assert_change_cursor_replay, assert_trimmed_patch_text_bounds,
+};
 use rustok_test_utils::{
     assert_postgres_url, connect_postgres, create_postgres_database,
     drop_postgres_database_if_exists, postgres_database_url, unique_postgres_database_name,
 };
 use rustok_translation_targets::{
     ListTranslationResourcesRequest, OpaqueCursor, OwnerSlug, ReadTranslationResourceRequest,
-    ResourceKind,
-    TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
+    ResourceKind, TranslationFieldPatch, TranslationPatchRequest, TranslationResourceLifecycle,
     TranslationTargetChangesRequest, TranslationTargetProgressRequest, TranslationTargetProvider,
     translation_target_registry,
 };

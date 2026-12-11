@@ -11,9 +11,8 @@ use uuid::Uuid;
 use crate::{
     ForumTopicAudienceListService, ForumTopicReadOperation, ForumTopicReadState,
     ForumTopicReadTransport, ForumVisibilityScopedReadStateService, MarkForumTopicReadInput,
-    MarkForumTopicsReadBatchInput,
-    MarkForumTopicsReadBatchResult, TopicUnreadCursorPage, TopicUnreadCursorQuery,
-    topic_read_audience_port_context,
+    MarkForumTopicsReadBatchInput, MarkForumTopicsReadBatchResult, TopicUnreadCursorPage,
+    TopicUnreadCursorQuery, topic_read_audience_port_context,
 };
 
 fn forum_security(auth: &AuthContext) -> rustok_core::SecurityContext {
