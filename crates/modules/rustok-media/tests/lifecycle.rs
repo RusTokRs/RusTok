@@ -498,6 +498,8 @@ async fn presigned_session_finalization_is_idempotent_and_cleans_staging() {
         .complete_upload_session(tenant_id, prepared.id)
         .await
         .expect("session should finalize");
+    let first_session = upload_session::Entity::find_by_id(prepared.id)
+        .one(&database).await.unwrap().unwrap();
     let second = service
         .complete_upload_session(tenant_id, prepared.id)
         .await
@@ -511,16 +513,29 @@ async fn presigned_session_finalization_is_idempotent_and_cleans_staging() {
         .expect("completed session should remain");
     assert_eq!(completed.state, UploadState::Completed.as_str());
     assert!(completed.completed_at.is_some());
-    assert!(completed.staging_deleted_at.is_some());
-    assert!(
-        storage
-            .objects
-            .head(&object_store::path::Path::from(
-                completed.staging_key.as_str()
-            ))
-            .await
-            .is_err()
-    );
+    assert_eq!(completed.completed_at, first_session.completed_at);
+    assert!(completed.staging_deleted_at.is_none());
+    let staging = object_store::path::Path::from(completed.staging_key.as_str());
+    let early = service.reconcile_storage(tenant_id, 100).await.unwrap();
+    assert_eq!(early.staging_objects_deleted, 0);
+    storage.objects.put(&staging, Bytes::from_static(b"late PUT").into()).await.unwrap();
+    upload_session::Entity::update_many()
+        .col_expr(
+            upload_session::Column::ExpiresAt,
+            sea_orm::sea_query::Expr::value(
+                (chrono::Utc::now() - chrono::Duration::minutes(1)).fixed_offset(),
+            ),
+        )
+        .filter(upload_session::Column::Id.eq(prepared.id))
+        .exec(&database).await.unwrap();
+    let cleanup = service.reconcile_storage(tenant_id, 100).await.unwrap();
+    assert_eq!(cleanup.staging_objects_deleted, 1);
+    assert!(storage.objects.head(&staging).await.is_err());
+    let after = upload_session::Entity::find_by_id(prepared.id)
+        .one(&database).await.unwrap().unwrap();
+    assert_eq!(after.completed_at, completed.completed_at);
+    assert!(after.staging_deleted_at.is_some());
+    assert_eq!(service.complete_upload_session(tenant_id, prepared.id).await.unwrap().id, first.id);
     assert_eq!(
         asset::Entity::find()
             .filter(asset::Column::UploadSessionId.eq(prepared.id))
@@ -567,6 +582,13 @@ async fn reconciliation_expires_upload_session_and_removes_staging_object() {
         .expect("staging object should write");
     upload_session::Entity::update_many()
         .col_expr(
+            upload_session::Column::State,
+            sea_orm::sea_query::Expr::value(UploadState::Finalizing.as_str()),
+        )
+        .filter(upload_session::Column::Id.eq(prepared.id))
+        .exec(&database).await.unwrap();
+    upload_session::Entity::update_many()
+        .col_expr(
             upload_session::Column::ExpiresAt,
             sea_orm::sea_query::Expr::value(
                 (chrono::Utc::now() - chrono::Duration::minutes(1)).fixed_offset(),
@@ -590,6 +612,13 @@ async fn reconciliation_expires_upload_session_and_removes_staging_object() {
         .expect("expired session should remain");
     assert_eq!(expired.state, UploadState::Expired.as_str());
     assert!(expired.staging_deleted_at.is_some());
+    assert!(matches!(
+        service.complete_upload_session(tenant_id, prepared.id).await,
+        Err(MediaError::UploadSessionExpired(id)) if id == prepared.id
+    ));
+    assert_eq!(asset::Entity::find()
+        .filter(asset::Column::UploadSessionId.eq(prepared.id))
+        .count(&database).await.unwrap(), 0);
 }
 
 #[tokio::test]

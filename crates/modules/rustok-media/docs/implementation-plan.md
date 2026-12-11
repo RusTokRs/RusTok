@@ -53,7 +53,7 @@ The modular monolith uses those tables in the shared PostgreSQL deployment. Whol
 - Blob rows persist SHA-256, verified MIME, size, dimensions, timestamps, lifecycle state, retry count, and last error.
 - Delete requests persist tombstones before deleting objects. Successful deletion and `NotFound` complete tombstones; transient failures remain restart-safe work.
 - Reconciliation prioritizes delete-pending rows, rotates ready rows through persisted progress, isolates missing rendition results, expires upload sessions, and removes only eligible staging objects.
-- Presigned S3 sessions persist tenant/actor, expected type/size, staging key, expiry, and completion.
+- Presigned S3 sessions persist tenant/actor, expected type/size, staging key, expiry, and completion. Asset publication and completion commit atomically; expiry reconciliation fences publication before deleting staging. Cleanup waits until signed PUT expiry, including legacy early-cleanup markers, and preserves failed state and completion timestamps. Source regressions authored, provider runtime evidence pending.
 - Immutable recipes normalize orientation and apply bounded transforms/encoders through a bounded worker.
 - Media descriptors classify URLs as direct-public, proxy-required, or not-addressable. `MediaItem.public_url` is never a storage object key: when a configured public base is absent, ready image assets use the Media-owned immutable public-image capability URL, while non-image assets expose no public URL until a Media-owned delivery capability exists.
 - `MediaPublicImageReadPort` returns one owner result containing the canonical `MediaItem` and the descriptor selected by Media delivery policy.

@@ -620,6 +620,23 @@ impl MediaService {
         let locale = translation.as_ref().map(|(_, locale)| locale.clone());
         let persistence = async {
             let transaction = self.db.begin().await?;
+            if let Some(session_id) = upload_session_id {
+                let now = Utc::now().fixed_offset();
+                let completed = UploadSessionEntity::update_many()
+                    .col_expr(UploadSessionCol::State, sea_orm::sea_query::Expr::value(UploadState::Completed.as_str()))
+                    .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+                    .col_expr(UploadSessionCol::CompletedAt, sea_orm::sea_query::Expr::value(Some(now)))
+                    .col_expr(UploadSessionCol::LastError, sea_orm::sea_query::Expr::value(Option::<String>::None))
+                    .filter(UploadSessionCol::Id.eq(session_id))
+                    .filter(UploadSessionCol::TenantId.eq(input.tenant_id))
+                    .filter(UploadSessionCol::State.eq(UploadState::Finalizing.as_str()))
+                    .filter(UploadSessionCol::ExpiresAt.gt(now))
+                    .exec(&transaction)
+                    .await?;
+                if completed.rows_affected != 1 {
+                    return Err(MediaError::UploadSessionExpired(session_id));
+                }
+            }
             AssetActiveModel {
                 id: Set(asset_id),
                 tenant_id: Set(input.tenant_id),
@@ -797,6 +814,12 @@ impl MediaService {
             if existing.expires_at <= now {
                 return Err(MediaError::UploadSessionExpired(id));
             }
+            if existing.state != UploadState::Pending.as_str() {
+                return Err(MediaError::InvalidMediaContent {
+                    declared: existing.expected_mime_type,
+                    reason: "only pending upload sessions can be signed".to_string(),
+                });
+            }
             let expires_in = (existing.expires_at - now).to_std().map_err(|error| {
                 MediaError::InvalidMediaContent {
                     declared: existing.expected_mime_type.clone(),
@@ -879,14 +902,10 @@ impl MediaService {
             }
             Ok(None) => {
                 rustok_telemetry::metrics::record_media_upload_session("prepare_failed");
-                self.mark_upload_session_failed(id, "storage signer is unavailable")
-                    .await;
                 Err(MediaError::PresignedUploadUnavailable)
             }
             Err(error) => {
                 rustok_telemetry::metrics::record_media_upload_session("prepare_failed");
-                self.mark_upload_session_failed(id, &error.to_string())
-                    .await;
                 Err(error.into())
             }
         }
@@ -914,26 +933,10 @@ impl MediaService {
             .one(&self.db)
             .await?
         {
-            self.complete_upload_session_row(&session).await;
-            rustok_telemetry::metrics::record_media_upload_session("reused");
+                    rustok_telemetry::metrics::record_media_upload_session("reused");
             return self.get(tenant_id, asset.id).await;
         }
-        if session.expires_at <= Utc::now().fixed_offset() {
-            UploadSessionEntity::update_many()
-                .col_expr(
-                    UploadSessionCol::State,
-                    sea_orm::sea_query::Expr::value(UploadState::Expired.as_str()),
-                )
-                .col_expr(
-                    UploadSessionCol::UpdatedAt,
-                    sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()),
-                )
-                .filter(UploadSessionCol::Id.eq(session_id))
-                .exec(&self.db)
-                .await?;
-            return Err(MediaError::UploadSessionExpired(session_id));
-        }
-
+        let now = Utc::now().fixed_offset();
         let update_result = UploadSessionEntity::update_many()
             .col_expr(
                 UploadSessionCol::State,
@@ -946,6 +949,7 @@ impl MediaService {
             .filter(UploadSessionCol::Id.eq(session_id))
             .filter(UploadSessionCol::TenantId.eq(tenant_id))
             .filter(UploadSessionCol::State.eq(UploadState::Pending.as_str()))
+            .filter(UploadSessionCol::ExpiresAt.gt(now))
             .exec(&self.db)
             .await?;
 
@@ -956,7 +960,6 @@ impl MediaService {
                 .one(&self.db)
                 .await?
             {
-                self.complete_upload_session_row(&session).await;
                 rustok_telemetry::metrics::record_media_upload_session("reused");
                 return self.get(tenant_id, asset.id).await;
             }
@@ -965,7 +968,9 @@ impl MediaService {
                 .one(&self.db)
                 .await?
                 .ok_or(MediaError::NotFound(session_id))?;
-            if current.state == UploadState::Expired.as_str() {
+            if current.state == UploadState::Expired.as_str()
+                || current.expires_at <= Utc::now().fixed_offset()
+            {
                 return Err(MediaError::UploadSessionExpired(session_id));
             }
             if current.state == UploadState::Finalizing.as_str() {
@@ -979,6 +984,9 @@ impl MediaService {
                         .unwrap_or_else(|| "upload session has failed".to_string()),
                 });
             }
+            return Err(MediaError::Db(sea_orm::DbErr::Custom(
+                "upload session has no admissible finalization state".to_string(),
+            )));
         }
 
         let data = match self
@@ -1065,50 +1073,8 @@ impl MediaService {
                 return Err(error);
             }
         };
-        self.complete_upload_session_row(&session).await;
-        rustok_telemetry::metrics::record_media_upload_session("completed");
+            rustok_telemetry::metrics::record_media_upload_session("completed");
         Ok(item)
-    }
-
-    async fn complete_upload_session_row(&self, session: &crate::entities::upload_session::Model) {
-        let now = Utc::now().fixed_offset();
-        let path = Path::from(session.staging_key.as_str());
-        let deletion = self.storage.objects.delete(&path).await;
-        let (staging_deleted_at, last_error) = match deletion {
-            Ok(()) | Err(object_store::Error::NotFound { .. }) => (Some(now), None),
-            Err(error) => (None, Some(error.to_string())),
-        };
-        let result = UploadSessionEntity::update_many()
-            .col_expr(
-                UploadSessionCol::State,
-                sea_orm::sea_query::Expr::value(UploadState::Completed.as_str()),
-            )
-            .col_expr(
-                UploadSessionCol::UpdatedAt,
-                sea_orm::sea_query::Expr::value(now),
-            )
-            .col_expr(
-                UploadSessionCol::CompletedAt,
-                sea_orm::sea_query::Expr::value(Some(now)),
-            )
-            .col_expr(
-                UploadSessionCol::StagingDeletedAt,
-                sea_orm::sea_query::Expr::value(staging_deleted_at),
-            )
-            .col_expr(
-                UploadSessionCol::LastError,
-                sea_orm::sea_query::Expr::value(last_error),
-            )
-            .filter(UploadSessionCol::Id.eq(session.id))
-            .exec(&self.db)
-            .await;
-        if let Err(error) = result {
-            tracing::error!(
-                upload_session_id = %session.id,
-                error = %error,
-                "Failed to persist completed upload session state"
-            );
-        }
     }
 
     async fn mark_upload_session_failed(&self, session_id: Uuid, error: &str) {
@@ -1126,6 +1092,7 @@ impl MediaService {
                 sea_orm::sea_query::Expr::value(error.chars().take(4_096).collect::<String>()),
             )
             .filter(UploadSessionCol::Id.eq(session_id))
+            .filter(UploadSessionCol::State.eq(UploadState::Finalizing.as_str()))
             .exec(&self.db)
             .await;
         if let Err(database_error) = result {
@@ -2659,18 +2626,17 @@ impl MediaService {
         limit: u64,
     ) -> Result<MediaReconciliationReport> {
         let now = Utc::now().fixed_offset();
+        // A signed PUT can recreate staging until expiry. Old early cleanup
+        // markers are not proof of post-expiry cleanup.
+        let needs_cleanup = || Condition::any()
+            .add(UploadSessionCol::StagingDeletedAt.is_null())
+            .add(sea_orm::sea_query::Expr::col(UploadSessionCol::StagingDeletedAt)
+                .lt(sea_orm::sea_query::Expr::col(UploadSessionCol::ExpiresAt)));
         let mut query = UploadSessionEntity::find()
-            .filter(UploadSessionCol::StagingDeletedAt.is_null())
-            .filter(
-                Condition::any()
-                    .add(UploadSessionCol::ExpiresAt.lte(now))
-                    .add(UploadSessionCol::State.is_in([
-                        UploadState::Completed.as_str(),
-                        UploadState::Failed.as_str(),
-                        UploadState::Expired.as_str(),
-                    ])),
-            )
+            .filter(UploadSessionCol::ExpiresAt.lte(now))
+            .filter(needs_cleanup())
             .order_by_asc(UploadSessionCol::ExpiresAt)
+            .order_by_asc(UploadSessionCol::Id)
             .limit(limit);
         if let Some(tenant_id) = tenant_id {
             query = query.filter(UploadSessionCol::TenantId.eq(tenant_id));
@@ -2678,71 +2644,72 @@ impl MediaService {
         let sessions = query.all(&self.db).await?;
         let mut report = MediaReconciliationReport::default();
 
-        for session in sessions {
+        for candidate in sessions {
             report.upload_sessions_inspected += 1;
-            let completed_asset = AssetEntity::find()
+            let transaction = self.db.begin().await?;
+            let locked = UploadSessionEntity::update_many()
+                .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::col(UploadSessionCol::UpdatedAt))
+                .filter(UploadSessionCol::Id.eq(candidate.id))
+                .filter(UploadSessionCol::TenantId.eq(candidate.tenant_id))
+                .filter(UploadSessionCol::ExpiresAt.lte(now))
+                .filter(needs_cleanup())
+                .exec(&transaction)
+                .await?;
+            if locked.rows_affected != 1 {
+                transaction.commit().await?;
+                continue;
+            }
+            let session = UploadSessionEntity::find_by_id(candidate.id)
+                .filter(UploadSessionCol::TenantId.eq(candidate.tenant_id))
+                .one(&transaction)
+                .await?
+                .ok_or(MediaError::NotFound(candidate.id))?;
+            let completed = AssetEntity::find()
                 .filter(AssetCol::TenantId.eq(session.tenant_id))
                 .filter(AssetCol::UploadSessionId.eq(session.id))
-                .one(&self.db)
+                .one(&transaction)
+                .await?
+                .is_some();
+            let state = if completed {
+                UploadState::Completed
+            } else if session.state == UploadState::Failed.as_str() {
+                UploadState::Failed
+            } else if session.state == UploadState::Completed.as_str() {
+                return Err(MediaError::Db(sea_orm::DbErr::Custom(
+                    "completed media upload session has no asset".to_string(),
+                )));
+            } else {
+                UploadState::Expired
+            };
+            UploadSessionEntity::update_many()
+                .col_expr(UploadSessionCol::State, sea_orm::sea_query::Expr::value(state.as_str()))
+                .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+                .col_expr(UploadSessionCol::CompletedAt, sea_orm::sea_query::Expr::value(completed.then_some(session.completed_at.unwrap_or(now))))
+                .filter(UploadSessionCol::Id.eq(session.id))
+                .filter(UploadSessionCol::TenantId.eq(session.tenant_id))
+                .exec(&transaction)
                 .await?;
-            let completed =
-                completed_asset.is_some() || session.state == UploadState::Completed.as_str();
-            match self
-                .storage
-                .objects
-                .delete(&Path::from(session.staging_key.as_str()))
-                .await
-            {
+            transaction.commit().await?;
+
+            // No object-store I/O while holding the SQL write fence.
+            match self.storage.objects.delete(&Path::from(session.staging_key.as_str())).await {
                 Ok(()) | Err(object_store::Error::NotFound { .. }) => {
-                    let state = if completed {
-                        UploadState::Completed
-                    } else {
-                        UploadState::Expired
-                    };
-                    UploadSessionEntity::update_many()
-                        .col_expr(
-                            UploadSessionCol::State,
-                            sea_orm::sea_query::Expr::value(state.as_str()),
-                        )
-                        .col_expr(
-                            UploadSessionCol::UpdatedAt,
-                            sea_orm::sea_query::Expr::value(now),
-                        )
-                        .col_expr(
-                            UploadSessionCol::CompletedAt,
-                            sea_orm::sea_query::Expr::value(
-                                completed.then_some(session.completed_at.unwrap_or(now)),
-                            ),
-                        )
-                        .col_expr(
-                            UploadSessionCol::StagingDeletedAt,
-                            sea_orm::sea_query::Expr::value(Some(now)),
-                        )
-                        .col_expr(
-                            UploadSessionCol::LastError,
-                            sea_orm::sea_query::Expr::value(Option::<String>::None),
-                        )
+                    let deleted = UploadSessionEntity::update_many()
+                        .col_expr(UploadSessionCol::StagingDeletedAt, sea_orm::sea_query::Expr::value(Some(Utc::now().fixed_offset())))
                         .filter(UploadSessionCol::Id.eq(session.id))
+                        .filter(UploadSessionCol::TenantId.eq(session.tenant_id))
+                        .filter(needs_cleanup())
                         .exec(&self.db)
                         .await?;
-                    report.staging_objects_deleted += 1;
-                    if !completed {
-                        report.upload_sessions_expired += 1;
+                    if deleted.rows_affected == 1 {
+                        report.staging_objects_deleted += 1;
+                        if state == UploadState::Expired {
+                            report.upload_sessions_expired += 1;
+                        }
                     }
                 }
                 Err(error) => {
-                    UploadSessionEntity::update_many()
-                        .col_expr(
-                            UploadSessionCol::UpdatedAt,
-                            sea_orm::sea_query::Expr::value(now),
-                        )
-                        .col_expr(
-                            UploadSessionCol::LastError,
-                            sea_orm::sea_query::Expr::value(error.to_string()),
-                        )
-                        .filter(UploadSessionCol::Id.eq(session.id))
-                        .exec(&self.db)
-                        .await?;
+                    tracing::warn!(upload_session_id = %session.id, error = %error, "Media staging cleanup will retry");
                     report.retry_later += 1;
                 }
             }
