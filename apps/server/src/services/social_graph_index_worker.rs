@@ -724,7 +724,19 @@ async fn process_decode_failure(
     ).await {
         Ok(recovered) => recovered,
         Err(NeutralPoisonError::Stopped) => return Ok(RawPoisonCompletion::Stopped),
-        Err(error) => return Err(format!("neutral poison terminalization failed [{error:?}]; source offset remains uncommitted")),
+        Err(error) => {
+            // Keep established Social Graph alert labels at the host boundary.
+            match error {
+                NeutralPoisonError::PublicationAmbiguous => runtime_consumer_metrics::record_failure(
+                    METRICS_CONSUMER, STAGE_DLQ_PUBLISH, "social_graph.index.dlq_publish_ambiguous",
+                ),
+                NeutralPoisonError::ReconciliationRequired => runtime_consumer_metrics::record_failure(
+                    METRICS_CONSUMER, STAGE_POISON_RECEIPT, "social_graph.index.poison_reconciliation_required",
+                ),
+                _ => {}
+            }
+            return Err(format!("neutral poison terminalization failed [{error:?}]; source offset remains uncommitted"));
+        }
     };
 
     acknowledge_raw_poison_result(
@@ -759,8 +771,8 @@ async fn acknowledge_raw_poison_result(
             Ok(()) => group
                 .acknowledge_decode_failure(failure)
                 .await
-                .map_err(|_| "social_graph.index.transport_unavailable"),
-            Err(error) => Err(error.stable_code()),
+                .map_err(|_| ("social_graph.index.transport_unavailable", true)),
+            Err(error) => Err((error.stable_code(), error.is_retryable())),
         };
         match acknowledgement {
             Ok(()) => {
@@ -778,7 +790,7 @@ async fn acknowledge_raw_poison_result(
                 }
                 return Ok(RawPoisonCompletion::Completed { recovered });
             }
-            Err(error_code) if config.retry.can_retry(attempt) => {
+            Err((error_code, retryable)) if retryable && config.retry.can_retry(attempt) => {
                 let delay_ms = config.retry.retry_delay_ms(attempt);
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
@@ -791,14 +803,14 @@ async fn acknowledge_raw_poison_result(
                     error_code,
                     attempt,
                     retry_delay_ms = delay_ms,
-                    "Durable neutral poison result exists but broker acknowledgement failed; retrying acknowledgement only"
+                    "Durable neutral poison result exists but owner ACK preparation or broker acknowledgement failed; retrying acknowledgement only"
                 );
                 if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Ok(RawPoisonCompletion::Stopped);
                 }
                 attempt += 1;
             }
-            Err(error_code) => {
+            Err((error_code, _)) => {
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_ACKNOWLEDGEMENT,

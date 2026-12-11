@@ -341,6 +341,22 @@ pub async fn lookup_neutral_poison_receipt(
     }
 }
 
+fn neutral_identity_matches(
+    consumer_group: &str,
+    identity: &ConsumerPoisonIdentity,
+    poison: &ContractPoison,
+) -> bool {
+    identity.consumer_group() == consumer_group
+        && identity.delivery_id() == poison.delivery_id()
+        && identity.source_stream() == poison.stream()
+        && identity.source_topic() == poison.topic()
+        && identity.source_partition() == poison.partition()
+        && identity.source_offset() == poison.offset()
+        && identity.payload() == poison.raw_payload()
+        && poison.event_id.is_none()
+        && poison.broker_message_id.is_none()
+}
+
 /// Returns true for an already published result, false for a newly settled
 /// publication. No ACK is performed here: the owner must first satisfy its
 /// own retention and terminal-result obligations.
@@ -356,16 +372,7 @@ pub async fn establish_neutral_poison_result(
     // Never claim one group's receipt and send with another group's identity.
     // Explicit semantic owner publication overrides belong to the owner path,
     // not to the neutral receipt protocol.
-    if identity.consumer_group() != group.consumer_group
-        || identity.delivery_id() != poison.delivery_id()
-        || identity.source_stream() != poison.stream()
-        || identity.source_topic() != poison.topic()
-        || identity.source_partition() != poison.partition()
-        || identity.source_offset() != poison.offset()
-        || identity.payload() != poison.raw_payload()
-        || poison.event_id.is_some()
-        || poison.broker_message_id.is_some()
-    {
+    if !neutral_identity_matches(&group.consumer_group, identity, poison) {
         return Err(NeutralPoisonError::Identity);
     }
 
@@ -399,7 +406,6 @@ pub async fn establish_neutral_poison_result(
                 if group.publish_poison(&poison).await.is_err() {
                     // The broker may have accepted the send. Never release or
                     // replay this claim based on an ambiguous response.
-                    policy.failure("dlq_publish", "iggy.connector.poison_publication_ambiguous");
                     policy.dlq("uncertain");
                     tracing::error!("Neutral poison publication outcome uncertain; reconciliation required");
                     return Err(NeutralPoisonError::PublicationAmbiguous);
@@ -409,7 +415,6 @@ pub async fn establish_neutral_poison_result(
                 return Ok(false);
             }
             Ok(ConsumerPoisonPublishClaim::ReconciliationRequired) => {
-                policy.failure("poison_receipt", "iggy.connector.poison_reconciliation_required");
                 return Err(NeutralPoisonError::ReconciliationRequired);
             }
             Ok(ConsumerPoisonPublishClaim::Busy) => "iggy.connector.poison_claim_busy",
@@ -465,8 +470,8 @@ mod tests {
 
     #[tokio::test]
     async fn shutdown_during_neutral_poison_settlement_retry_is_cooperative() {
-        // A disconnected database yields a retryable persistence failure.
-        // Use SQLite with no receipt table, as in the former host regression.
+        // The connector rejects this unsupported production backend as a
+        // retryable storage failure; no broker or database effect is attempted.
         let db = sea_orm::Database::connect("sqlite::memory:").await.unwrap();
         let store = ConsumerPoisonReceiptStore::new(db);
         let identity = ConsumerPoisonIdentity::new(
@@ -517,6 +522,26 @@ mod tests {
             connector_metadata,
             raw_payload: vec![0xff, 0x00, 0x7f],
         }
+    }
+
+    #[test]
+    fn neutral_claim_rejects_foreign_group_bytes_and_owner_publication_override() {
+        let event = ContractEventDelivery(Arc::new(fixture()));
+        let poison = event.semantic_poison("fixture.semantic", 1).unwrap();
+        let identity = ConsumerPoisonIdentity::new(
+            poison.delivery_id(), "fixture-group", poison.stream(), poison.topic(),
+            poison.partition(), poison.offset(), poison.raw_payload().to_vec(),
+        ).unwrap();
+        assert!(neutral_identity_matches("fixture-group", &identity, &poison));
+        assert!(!neutral_identity_matches("other-group", &identity, &poison));
+        let conflicting = ConsumerPoisonIdentity::new(
+            poison.delivery_id(), "fixture-group", poison.stream(), poison.topic(),
+            poison.partition(), poison.offset(), vec![0xff],
+        ).unwrap();
+        assert!(!neutral_identity_matches("fixture-group", &conflicting, &poison));
+        assert!(!neutral_identity_matches(
+            "fixture-group", &identity, &poison.with_broker_message_id(Uuid::from_u128(9)),
+        ));
     }
 
     #[test]

@@ -565,7 +565,9 @@ fn neutral_policy(config: &ForumSearchContractWorkerConfig) -> NeutralPoisonPoli
 }
 
 fn forum_poison_exit(error: NeutralPoisonError) -> ConsumerLoopExit {
-    tracing::warn!(?error, "Forum Search neutral poison operation did not complete");
+    if error != NeutralPoisonError::Stopped {
+        tracing::warn!(?error, "Forum Search neutral poison operation did not complete");
+    }
     match error {
         NeutralPoisonError::Stopped => ConsumerLoopExit::Stopped,
         NeutralPoisonError::Lookup => ConsumerLoopExit::Failed("forum_search_poison_receipt_lookup_failed"),

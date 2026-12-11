@@ -24,6 +24,7 @@ const files = {
     "crates/modules/rustok-social-graph/src/index_consumer.rs",
     "utf8",
   ),
+  events: readFileSync("crates/modules/rustok-events-module/src/contract_consumer.rs", "utf8"),
   worker: readFileSync(
     "apps/server/src/services/social_graph_index_worker.rs",
     "utf8",
@@ -163,51 +164,56 @@ for (const marker of [
 }
 
 for (const marker of [
-  "pub async fn receive_delivery(",
-  "self.group",
-  ".receive_delivery()",
-  "PersistentContractDelivery::DecodeFailure",
-  "pub async fn publish_decode_failure_to_dlq(",
-  ".move_to_dlq(failure.to_dlq_entry(1))",
-  "pub async fn acknowledge_decode_failure(",
-  ".acknowledge_decode_failure(consumed)",
+  "pub async fn project_consumed(",
+  "pub async fn prepare_decode_failure_acknowledgement(",
+  "pub async fn acknowledge_consumed",
 ]) {
-  requireText("Social Graph typed delivery adapter", files.consumer, marker);
+  requireText("Social Graph owner delivery adapter", files.consumer, marker);
 }
-
 for (const marker of [
-  "PersistentContractDelivery::DecodeFailure(failure)",
+  "pub async fn receive_delivery(",
+  "PersistentContractDelivery::DecodeFailure",
+  "pub async fn acknowledge_decode_failure(",
+  "self.group.acknowledge_decode_failure(&failure.0).await",
+]) {
+  requireText("Events-owned contract cursor", files.events, marker);
+}
+for (const marker of [
+  "ContractDelivery::DecodeFailure(failure)",
   "rustok_events_module::receive_delivery_until_stop(",
   "ConsumerPoisonReceiptStore::new(ctx.db_clone())",
   "ConsumerPoisonIdentity::new(",
-  "poison_receipts.find(&identity).await",
-  "!config.dlq_enabled && !continuing_durable_receipt",
-  ".reserve_and_claim(",
-  "consumer.publish_decode_failure_to_dlq(failure).await",
-  "mark_raw_poison_published(",
-  ".mark_published(identity, poison_publisher_id)",
+  "establish_neutral_poison_result(",
   "acknowledge_raw_poison_result(",
-  "consumer.acknowledge_decode_failure(failure).await",
   "poison_receipts.mark_acknowledged(identity).await",
   "retrying acknowledgement only",
   "undecodable broker offset uncommitted",
 ]) {
   requireText("Social Graph raw poison worker", files.worker, marker);
 }
-
 for (const marker of [
   "rustok_events_module::receive_delivery_until_stop(",
-  "forum_search_dlq_publication_ambiguous",
-  "forum_search_poison_reconciliation_required",
-  "ConsumerPoisonPublishClaim::ReconciliationRequired",
+  "establish_neutral_poison_result(",
+  "lookup_neutral_poison_receipt(",
 ]) {
-  requireText("Forum Search raw poison worker", files.forumWorker, marker);
+  requireText("Forum Search neutral poison worker", files.forumWorker, marker);
 }
-forbidText(
-  "Forum Search ambiguous DLQ send must retain its publishing claim",
-  files.forumWorker,
-  ".release_claim(",
-);
+for (const worker of [files.worker, files.forumWorker]) {
+  for (const forbidden of [".reserve_and_claim(", ".release_claim(", ".mark_published(identity,"]) {
+    forbidText("host must delegate neutral poison persistence protocol", worker, forbidden);
+  }
+}
+for (const marker of [
+  "m20261211_000001_scope_consumer_poison_receipts",
+  "PRIMARY KEY (consumer_group, delivery_id)",
+  "publication_id",
+]) {
+  requireText("group-scoped poison migration", files.migrations, marker);
+}
+requireText("group-scoped UUID lookup", files.receipts,
+  "WHERE delivery_id = {prefix}1 AND consumer_group = {prefix}2");
+requireText("exact receipt mutation fence", files.receipts,
+  "AND delivery_id = {prefix}7 AND payload = {prefix}8");
 
 const deliveryLookup = files.receipts.indexOf(
   "select_receipt_by_delivery_id_sql(backend, true)",
@@ -256,65 +262,45 @@ if (sqlExpiryRead < 0 || receiptDecode <= sqlExpiryRead) {
 }
 
 const rawStart = files.worker.indexOf("async fn process_decode_failure(");
-const rawEnd = files.worker.indexOf("async fn acknowledge_terminal_result(", rawStart);
-const rawFlow =
-  rawStart >= 0 && rawEnd > rawStart
-    ? files.worker.slice(rawStart, rawEnd)
-    : "";
-const existingLookup = rawFlow.indexOf("poison_receipts.find(&identity).await");
-const disabledGate = rawFlow.indexOf(
-  "!config.dlq_enabled && !continuing_durable_receipt",
-);
-const rawReserve = rawFlow.indexOf(".reserve_and_claim(");
-const rawPublish = rawFlow.indexOf(
-  "consumer.publish_decode_failure_to_dlq(failure).await",
-);
-const rawMarkCall = rawFlow.indexOf("mark_raw_poison_published(", rawPublish);
-forbidText(
-  "Social Graph DLQ ambiguous send must retain its receipt",
-  rawFlow,
-  "poison_receipts.release_claim(&identity, poison_publisher_id)",
-);
-forbidText("Social Graph host raw poison flow must use its consumer transport", rawFlow, "transport.move_to_dlq(");
-requireText(
-  "Social Graph DLQ ambiguous send must report reconciliation",
-  rawFlow,
-  "social_graph.index.dlq_publish_ambiguous",
-);
-const rawAcknowledgeCall = rawFlow.indexOf(
-  "acknowledge_raw_poison_result(",
-  rawMarkCall,
-);
-if (
-  existingLookup < 0 ||
-  disabledGate <= existingLookup ||
-  rawReserve <= disabledGate ||
-  rawPublish <= rawReserve ||
-  rawMarkCall <= rawPublish ||
-  rawAcknowledgeCall <= rawMarkCall
-) {
-  failures.push(
-    "raw poison flow must recognize an existing durable choice, reject only new disabled-DLQ work, reserve, publish exact bytes, persist published, and only then enter acknowledgement",
-  );
+const ackStart = files.worker.indexOf("async fn acknowledge_raw_poison_result(", rawStart);
+const rawFlow = rawStart >= 0 && ackStart > rawStart
+  ? files.worker.slice(rawStart, ackStart) : "";
+const shared = rawFlow.indexOf("establish_neutral_poison_result(");
+const hostAck = rawFlow.indexOf("acknowledge_raw_poison_result(", shared);
+if (shared < 0 || hostAck <= shared) {
+  failures.push("Social Graph must establish a durable neutral result before owner ACK");
 }
-
-const markStart = files.worker.indexOf("async fn mark_raw_poison_published(");
-const ackStart = files.worker.indexOf("async fn acknowledge_raw_poison_result(");
-const markBody =
-  markStart >= 0 && ackStart > markStart
-    ? files.worker.slice(markStart, ackStart)
-    : "";
-requireText(
-  "raw poison durable publication marker",
-  markBody,
-  ".mark_published(identity, poison_publisher_id)",
-);
-for (const forbidden of [
-  "move_to_dlq(",
-  "acknowledge_decode_failure",
-  "mark_acknowledged",
+const protocolStart = files.events.indexOf("pub async fn establish_neutral_poison_result(");
+const markStart = files.events.indexOf("async fn settle_neutral_poison_publication(", protocolStart);
+const protocol = protocolStart >= 0 && markStart > protocolStart
+  ? files.events.slice(protocolStart, markStart) : "";
+const lookup = protocol.indexOf("lookup_neutral_poison_receipt(store, identity");
+const gate = protocol.indexOf("!policy.dlq_enabled && existing.is_none()");
+const reserve = protocol.indexOf(".reserve_and_claim(");
+const send = protocol.indexOf("group.publish_poison(&poison).await");
+const settle = protocol.indexOf("settle_neutral_poison_publication(", send);
+if (lookup < 0 || gate <= lookup || reserve <= gate || send <= reserve || settle <= send) {
+  failures.push("Events must look up, gate, reserve, publish once and durably settle before returning");
+}
+for (const marker of [
+  "neutral_identity_matches(&group.consumer_group, identity, poison)",
+  "ConsumerPoisonPublishClaim::ReconciliationRequired",
+  "return Err(NeutralPoisonError::PublicationAmbiguous)",
+  "return Ok(true)",
 ]) {
-  forbidText("raw poison published-only retry", markBody, forbidden);
+  requireText("Events neutral poison safety", protocol, marker);
+}
+requireText("Events group identity fence", files.events, "identity.consumer_group() == consumer_group");
+requireText("Events exact-byte identity fence", files.events, "identity.payload() == poison.raw_payload()");
+for (const forbidden of [".release_claim(", ".acknowledge(", ".acknowledge_decode_failure("]) {
+  forbidText("Events neutral publication must neither replay nor ACK", protocol, forbidden);
+}
+const markEnd = files.events.indexOf("#[cfg(test)]", markStart);
+const markBody = markStart >= 0 && markEnd > markStart
+  ? files.events.slice(markStart, markEnd) : "";
+requireText("Events durable publication settlement", markBody, ".mark_published(identity, publisher)");
+for (const forbidden of ["publish_poison(", "move_to_dlq(", "acknowledge_decode_failure", "mark_acknowledged"]) {
+  forbidText("Events published-only retry", markBody, forbidden);
 }
 
 const decodedAckStart = files.worker.indexOf("async fn acknowledge_terminal_result(");
@@ -322,13 +308,12 @@ const rawAckBody =
   ackStart >= 0 && decodedAckStart > ackStart
     ? files.worker.slice(ackStart, decodedAckStart)
     : "";
-const sourceAck = rawAckBody.indexOf(
-  "consumer.acknowledge_decode_failure(failure).await",
-);
+const ownerPreparation = rawAckBody.indexOf(".prepare_decode_failure_acknowledgement(failure)");
+const sourceAck = rawAckBody.indexOf(".acknowledge_decode_failure(failure)", ownerPreparation);
 const receiptAck = rawAckBody.indexOf(
   "poison_receipts.mark_acknowledged(identity).await",
 );
-if (sourceAck < 0 || receiptAck <= sourceAck) {
+if (ownerPreparation < 0 || sourceAck <= ownerPreparation || receiptAck <= sourceAck) {
   failures.push(
     "raw poison source acknowledgement must precede best-effort acknowledged bookkeeping",
   );
