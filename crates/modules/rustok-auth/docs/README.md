@@ -257,8 +257,10 @@ legacy GraphQL `role` slug remains supported on its own; supplying both is
 invalid. Deploy the owner before the updated editor.
 
 The tenant invitation ledger returns a status on each row. It observes
-issuance and same-tenant consumption in a single read; no token digest,
-consumption receipt or consuming account ID is returned. Revoked and Used
+issuance and same-tenant consumption in a single read. Alongside the
+creation, expiry, and revocation dates it exposes `consumedAt` from the
+matched receipt. No token digest, consuming account ID, or other receipt
+details are returned. Revoked and Used
 take precedence over expiration; an unused, unrevoked row expires at the
 first server observation at or after its signed expiry. Refresh reads a new
 snapshot. No additional credential admission or ledger writes are needed to

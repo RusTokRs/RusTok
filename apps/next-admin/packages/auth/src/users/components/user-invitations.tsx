@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState, type FormEvent } from 'react';
 import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
-import { useTranslations } from '@rustok/next-fluent/client';
+import { useFormatter, useTranslations } from '@rustok/next-fluent/client';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
 import type { DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
@@ -78,6 +78,7 @@ export function UserInvitations({
   canManage: boolean;
 }) {
   const t = useTranslations('users');
+  const formatter = useFormatter();
   const [action, setAction] = useState<Action | null>(null);
   const [status, setStatus] = useState<UserInviteStatus | null>(null);
   const [searchDraft, setSearchDraft] = useState('');
@@ -127,13 +128,38 @@ export function UserInvitations({
         )
       },
       {
-        id: 'expires',
-        header: t('invites.expires'),
-        cell: ({ row }) => (
-          <time dateTime={row.original.expiresAt}>
-            {row.original.expiresAt}
-          </time>
-        )
+        id: 'dates',
+        header: t('invites.datesUtc'),
+        cell: ({ row }) => {
+          const { createdAt, consumedAt, revokedAt, expiresAt } = row.original;
+          const events = [
+            { key: 'issued', label: t('invites.issued'), at: createdAt },
+            { key: 'used', label: t('invites.used'), at: consumedAt },
+            { key: 'revoked', label: t('invites.revoked'), at: revokedAt },
+            { key: 'expires', label: t('invites.expires'), at: expiresAt }
+          ];
+          return (
+            <dl className='space-y-1 text-xs'>
+              {events.map(
+                ({ key, label, at }) =>
+                  at && (
+                    <div key={key} className='flex flex-wrap gap-x-2'>
+                      <dt className='text-muted-foreground'>{label}</dt>
+                      <dd>
+                        <time dateTime={at} title={at}>
+                          {formatter.dateTime(Date.parse(at), {
+                            dateStyle: 'medium',
+                            timeStyle: 'medium',
+                            timeZone: 'UTC'
+                          })}
+                        </time>
+                      </dd>
+                    </div>
+                  )
+              )}
+            </dl>
+          );
+        }
       }
     ];
     if (canManage) {
@@ -158,7 +184,7 @@ export function UserInvitations({
       });
     }
     return fields;
-  }, [t, canManage, action]);
+  }, [t, formatter, canManage, action]);
 
   function applySearch(value: string) {
     if (action || !canList) return;

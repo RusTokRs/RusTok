@@ -372,6 +372,8 @@ pub struct UserInviteRecord {
     pub expires_at: DateTime<Utc>,
     pub revoked_at: Option<DateTime<Utc>>,
     pub created_at: DateTime<Utc>,
+    /// Instant recorded by the same-tenant one-time acceptance receipt.
+    pub consumed_at: Option<DateTime<Utc>>,
 }
 
 /// Result of issuing an invitation — includes the plaintext token,

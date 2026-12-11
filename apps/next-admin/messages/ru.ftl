@@ -343,6 +343,7 @@ security-sessionsNext = Следующая страница
 security-signOutAll = Выйти со всех сессий
 security-subtitle = Следите за активными сессиями и доступом.
 security-title = Безопасность и сессии
+users-invites-datesUtc = Даты (UTC)
 users-invites-searchLabel = Email получателя
 users-invites-searchPlaceholder = Email или часть адреса
 users-invites-searchSubmit = Найти

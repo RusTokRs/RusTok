@@ -3172,6 +3172,8 @@ export type AppMessageKey =
   | 'users.invites.allStatuses'
   | 'users-invites-cancel'
   | 'users.invites.cancel'
+  | 'users-invites-datesUtc'
+  | 'users.invites.datesUtc'
   | 'users-invites-defaultRole'
   | 'users.invites.defaultRole'
   | 'users-invites-done'
@@ -6470,6 +6472,8 @@ export interface AppMessageArgs {
   'users.invites.allStatuses'?: Record<string, never>;
   'users-invites-cancel'?: Record<string, never>;
   'users.invites.cancel'?: Record<string, never>;
+  'users-invites-datesUtc'?: Record<string, never>;
+  'users.invites.datesUtc'?: Record<string, never>;
   'users-invites-defaultRole'?: Record<string, never>;
   'users.invites.defaultRole'?: Record<string, never>;
   'users-invites-done'?: Record<string, never>;
@@ -9769,6 +9773,8 @@ export interface AppMessages {
   'users.invites.allStatuses': Record<string, never>;
   'users-invites-cancel': Record<string, never>;
   'users.invites.cancel': Record<string, never>;
+  'users-invites-datesUtc': Record<string, never>;
+  'users.invites.datesUtc': Record<string, never>;
   'users-invites-defaultRole': Record<string, never>;
   'users.invites.defaultRole': Record<string, never>;
   'users-invites-done': Record<string, never>;

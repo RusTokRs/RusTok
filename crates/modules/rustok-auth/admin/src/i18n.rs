@@ -25,17 +25,26 @@ pub fn session_instant_utc(locale: Option<&str>, instant: Option<&str>) -> Strin
         return t(locale, "security.sessionNotRecorded", "Not recorded");
     };
     let fallback = t(locale, "security.sessionTimeUnavailable", "Unavailable");
+    format_utc_instant(locale, instant, "security.sessionInstantUtc", fallback)
+}
+
+pub(crate) fn invite_instant_utc(locale: Option<&str>, instant: &str) -> String {
+    let fallback = t(locale, "users.invites.timeUnavailable", "Unavailable");
+    format_utc_instant(locale, instant, "users.invites.instantUtc", fallback)
+}
+
+fn format_utc_instant(locale: Option<&str>, instant: &str, key: &str, fallback: String) -> String {
     let Ok(instant) = chrono::DateTime::parse_from_rfc3339(instant) else {
         return fallback;
     };
     let mut args = rustok_ui_i18n::FluentArgs::new();
     args.set("instant", instant.timestamp_millis());
-    format(locale, "security.sessionInstantUtc", Some(&args), &fallback)
+    format(locale, key, Some(&args), &fallback)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{auth_transport_error_message, session_instant_utc, t};
+    use super::{auth_transport_error_message, invite_instant_utc, session_instant_utc, t};
 
     #[test]
     fn session_time_keeps_date_and_normalizes_offsets() {
@@ -52,6 +61,15 @@ mod tests {
             session_instant_utc(Some("en"), Some("2026-01-01T22:30:00")),
             "Unavailable"
         );
+    }
+
+    #[test]
+    fn invitation_dates_keep_seconds_in_utc() {
+        let with_offset = invite_instant_utc(Some("en"), "2026-12-12T00:00:30+03:00");
+        let utc = invite_instant_utc(Some("en"), "2026-12-11T21:00:30Z");
+        assert_eq!(with_offset, utc);
+        assert_ne!(utc, invite_instant_utc(Some("en"), "2026-12-11T21:00:31Z"));
+        assert_eq!(invite_instant_utc(Some("en"), "invalid"), "Unavailable");
     }
 
     #[test]

@@ -14,7 +14,7 @@ import { requestInUsersScope } from './session-scope';
 const INVITATIONS = `
 query UserInviteLedger($limit: Int, $status: UserInviteStatus, $after: UUID, $search: String) {
   userInviteLedger(limit: $limit, status: $status, after: $after, search: $search) {
-    items { id email role expiresAt revokedAt status }
+    items { id email role expiresAt revokedAt createdAt consumedAt status }
     nextAfter
   }
 }`;
@@ -28,13 +28,13 @@ const ISSUE_INVITATION = `
 mutation IssueInvitation($input: IssueUserInviteInput!) {
   issueUserInvite(input: $input) {
     token
-    invite { id email role issuedBy expiresAt revokedAt status }
+    invite { id email role issuedBy expiresAt revokedAt createdAt consumedAt status }
   }
 }`;
 
 const REVOKE_INVITATION = `
 mutation RevokeInvitation($id: UUID!) {
-  revokeUserInvite(id: $id) { id email role expiresAt revokedAt status }
+  revokeUserInvite(id: $id) { id email role expiresAt revokedAt createdAt consumedAt status }
 }`;
 
 export async function loadUserInvitations(

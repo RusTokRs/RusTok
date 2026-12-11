@@ -225,6 +225,7 @@ pub struct UserInvite {
     pub expires_at: String,
     pub revoked_at: Option<String>,
     pub created_at: String,
+    pub consumed_at: Option<String>,
 }
 
 impl From<rustok_auth::UserInviteRecord> for UserInvite {
@@ -238,6 +239,7 @@ impl From<rustok_auth::UserInviteRecord> for UserInvite {
             expires_at: record.expires_at.to_rfc3339(),
             revoked_at: record.revoked_at.map(|value| value.to_rfc3339()),
             created_at: record.created_at.to_rfc3339(),
+            consumed_at: record.consumed_at.map(|value| value.to_rfc3339()),
         }
     }
 }

@@ -385,6 +385,7 @@ pub struct UserInvite {
     pub expires_at: String,
     pub revoked_at: Option<String>,
     pub created_at: String,
+    pub consumed_at: Option<String>,
 }
 
 pub const INVITE_LEDGER_PAGE_SIZE: usize = 20;
@@ -410,6 +411,15 @@ impl UserInviteLedgerPage {
                         && Some(id) != after
                         && ids.insert(id)
                         && status.is_none_or(|status| item.status == status)
+                        && match item.status {
+                            UserInviteStatus::Revoked => item.revoked_at.is_some(),
+                            UserInviteStatus::Used => {
+                                item.revoked_at.is_none() && item.consumed_at.is_some()
+                            }
+                            UserInviteStatus::Issued | UserInviteStatus::Expired => {
+                                item.revoked_at.is_none() && item.consumed_at.is_none()
+                            }
+                        }
                 })
             })
             && self.next_after.is_none_or(|next| {
@@ -436,6 +446,7 @@ fn invitation_page_rejects_repeated_or_wrong_status_rows() {
         expires_at: "2026-12-18T00:00:00Z".into(),
         revoked_at: None,
         created_at: "2026-12-11T00:00:00Z".into(),
+        consumed_at: Some("2026-12-11T12:00:00Z".into()),
     };
     let mut page = UserInviteLedgerPage {
         items: vec![row.clone()],
@@ -450,6 +461,9 @@ fn invitation_page_rejects_repeated_or_wrong_status_rows() {
         "continuation requires a full page"
     );
     page.next_after = None;
+    page.items[0].consumed_at = None;
+    assert!(!page.matches_request(None, Some(UserInviteStatus::Used)));
+    page.items[0] = row.clone();
     page.items.push(row);
     assert!(!page.matches_request(None, None));
 }

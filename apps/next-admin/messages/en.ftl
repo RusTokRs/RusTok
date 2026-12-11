@@ -342,6 +342,7 @@ security-sessionsNext = Next page
 security-signOutAll = Sign out all sessions
 security-subtitle = Monitor active sessions and keep credentials secure.
 security-title = Security & sessions
+users-invites-datesUtc = Dates (UTC)
 users-invites-searchLabel = Invitee email
 users-invites-searchPlaceholder = Email or part of it
 users-invites-searchSubmit = Search

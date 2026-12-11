@@ -354,6 +354,9 @@ signing-activated = Сервер подтвердил активацию. Обн
 signing-notStarted = Активация не началась. Обновите статус и проверьте ключ снова.
 signing-unknown = Активация не подтверждена. Проверьте текущий статус, прежде чем повторять.
 
+users-invites-datesUtc = Даты (UTC)
+users-invites-timeUnavailable = Недоступно
+users-invites-instantUtc = { DATETIME($instant, dateStyle: "medium", timeStyle: "medium", timeZone: "UTC") }
 users-invites-searchLabel = Email получателя
 users-invites-searchPlaceholder = Email или часть адреса
 users-invites-searchSubmit = Найти

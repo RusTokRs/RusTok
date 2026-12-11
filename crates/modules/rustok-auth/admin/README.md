@@ -130,7 +130,9 @@ PEM, deployment paths or host credentials.
   displays one cursor page at a time. Status and literal email substring
   filtering happen before pagination on the server. The controls are
   independent of the Users grid and do not put email fragments in the URL. Refresh returns to the
-  first page of the selected filter without polling. Issued is not a guarantee of acceptance.
+  first page of the selected filter without polling. The dates column shows
+  issuance, expiry, and recorded use/revocation in localized UTC. Issued is
+  not a guarantee of acceptance.
 - The Leptos creation dialog reads server-eligible explicit roles through
   `userRoleChoices` without a target UUID (GraphQL) or the same Auth owner
   port (native). The advisory read requires `users:manage` and checks the

@@ -18,6 +18,8 @@ export type UserInvitation = {
   role: string;
   expiresAt: string;
   revokedAt: string | null;
+  createdAt: string;
+  consumedAt: string | null;
 };
 
 export function prepareInvite(
@@ -60,13 +62,26 @@ function isInviteStatus(value: unknown): value is UserInviteStatus {
 }
 
 export function isRevocableInvitation(invite: UserInvitation): boolean {
-  return invite.status === 'ISSUED' && invite.revokedAt === null;
+  return (
+    invite.status === 'ISSUED' &&
+    invite.revokedAt === null &&
+    invite.consumedAt === null
+  );
 }
 
 function readInvite(value: unknown): UserInvitation | null {
   const row = readRecord(value);
   if (!row) return null;
-  const { id, email, role, expiresAt, revokedAt, status } = row;
+  const {
+    id,
+    email,
+    role,
+    expiresAt,
+    revokedAt,
+    createdAt,
+    consumedAt,
+    status
+  } = row;
   if (
     !isCanonicalSessionId(id) ||
     typeof email !== 'string' ||
@@ -74,13 +89,25 @@ function readInvite(value: unknown): UserInvitation | null {
     /[\s\p{Cc}]/u.test(email) ||
     !isUserRoleSlug(role) ||
     !isOwnerTimestamp(expiresAt) ||
+    !isOwnerTimestamp(createdAt) ||
+    (consumedAt !== null && !isOwnerTimestamp(consumedAt)) ||
     !isInviteStatus(status) ||
+    (status !== 'REVOKED' && (status === 'USED') !== (consumedAt !== null)) ||
     (revokedAt !== null && !isOwnerTimestamp(revokedAt)) ||
     (status === 'REVOKED') !== (revokedAt !== null)
   ) {
     return null;
   }
-  return { id, email, role, expiresAt, revokedAt, status };
+  return {
+    id,
+    email,
+    role,
+    expiresAt,
+    revokedAt,
+    createdAt,
+    consumedAt,
+    status
+  };
 }
 
 function readInvitations(value: unknown): UserInvitation[] {
@@ -156,6 +183,7 @@ export function isConfirmedRevocation(
     receipt.email === expected.email &&
     receipt.role === expected.role &&
     receipt.expiresAt === expected.expiresAt &&
+    receipt.createdAt === expected.createdAt &&
     receipt.status === 'REVOKED'
   );
 }

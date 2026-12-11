@@ -15,7 +15,7 @@ use crate::core::{
     InviteDraftError, UserDirectoryAccess, invite_identity, invite_is_revocable,
     invite_issue_matches, invite_link, invite_revoke_matches, prepare_invite_input,
 };
-use crate::i18n::{auth_transport_error_message, t};
+use crate::i18n::{auth_transport_error_message, invite_instant_utc, t};
 use crate::model::{
     UserAdminScope, UserInvite, UserInviteLedgerPage, UserInviteStatus, UserRoleChoice,
 };
@@ -135,6 +135,21 @@ fn ledger_status_label(status: UserInviteStatus) -> (&'static str, &'static str)
         UserInviteStatus::Used => ("users.invites.used", "Used"),
         UserInviteStatus::Expired => ("users.invites.expired", "Expired"),
         UserInviteStatus::Revoked => ("users.invites.revoked", "Revoked"),
+    }
+}
+
+fn invite_date_row(
+    locale: StoredValue<Option<String>>,
+    label: String,
+    value: String,
+) -> impl IntoView {
+    let rendered = locale.with_value(|locale| invite_instant_utc(locale.as_deref(), &value));
+    let title = value.clone();
+    view! {
+        <div class="flex flex-wrap gap-x-2">
+            <dt class="text-muted-foreground">{label}</dt>
+            <dd><time datetime=value title=title>{rendered}</time></dd>
+        </div>
     }
 }
 
@@ -426,7 +441,8 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
             GridColumnDef::new("email", t_local("users.invites.emailLabel", "Email")).width(250),
             GridColumnDef::new("role", t_local("users.invites.roleColumn", "Role")).width(140),
             GridColumnDef::new("status", t_local("users.invites.status", "Status")).width(140),
-            GridColumnDef::new("expires", t_local("users.invites.expires", "Expires")).width(220),
+            GridColumnDef::new("dates", t_local("users.invites.datesUtc", "Dates (UTC)"))
+                .width(300),
         ];
         if access.can_manage {
             columns.push(
@@ -542,10 +558,14 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                                     let variant = if invite.status == UserInviteStatus::Issued { BadgeVariant::Success } else { BadgeVariant::Default };
                                     view! { <Badge variant=variant>{t_local(key, fallback)}</Badge> }.into_any()
                                 }
-                                "expires" => {
-                                    let timestamp = invite.expires_at.clone();
-                                    view! { <time datetime=timestamp>{invite.expires_at}</time> }.into_any()
-                                }
+                                "dates" => view! {
+                                    <dl class="space-y-1 text-xs">
+                                        {invite_date_row(locale, t_local("users.invites.issued", "Issued"), invite.created_at)}
+                                        {invite.consumed_at.map(|value| invite_date_row(locale, t_local("users.invites.used", "Used"), value))}
+                                        {invite.revoked_at.map(|value| invite_date_row(locale, t_local("users.invites.revoked", "Revoked"), value))}
+                                        {invite_date_row(locale, t_local("users.invites.expires", "Expires"), invite.expires_at)}
+                                    </dl>
+                                }.into_any(),
                                 "actions" => {
                                     let revocable = invite_identity(&invite).filter(|_| access.can_manage && invite_is_revocable(&invite));
                                     revocable.map(|id| view! {

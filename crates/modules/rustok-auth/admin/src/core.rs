@@ -97,7 +97,9 @@ pub(crate) fn invite_issue_matches(
 }
 
 pub(crate) fn invite_is_revocable(invite: &UserInvite) -> bool {
-    invite.status == UserInviteStatus::Issued && invite.revoked_at.is_none()
+    invite.status == UserInviteStatus::Issued
+        && invite.revoked_at.is_none()
+        && invite.consumed_at.is_none()
 }
 
 pub(crate) fn invite_identity(invite: &UserInvite) -> Option<uuid::Uuid> {
@@ -1046,6 +1048,7 @@ mod tests {
                 expires_at: "2026-12-11T16:30:00Z".into(),
                 revoked_at: None,
                 created_at: "2026-12-11T16:00:00Z".into(),
+                consumed_at: None,
             },
             token: "one-time-token".into(),
         };

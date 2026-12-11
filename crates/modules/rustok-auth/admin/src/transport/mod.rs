@@ -1036,7 +1036,7 @@ pub const ISSUE_USER_INVITE_MUTATION: &str = r#"
 mutation IssueUserInvite($input: IssueUserInviteInput!) {
     issueUserInvite(input: $input) {
         token
-        invite { id email role issuedBy expiresAt revokedAt createdAt status }
+        invite { id email role issuedBy expiresAt revokedAt createdAt consumedAt status }
     }
 }
 "#;
@@ -1044,7 +1044,7 @@ mutation IssueUserInvite($input: IssueUserInviteInput!) {
 pub const REVOKE_USER_INVITE_MUTATION: &str = r#"
 mutation RevokeUserInvite($id: UUID!) {
     revokeUserInvite(id: $id) {
-        id email role issuedBy expiresAt revokedAt createdAt status
+        id email role issuedBy expiresAt revokedAt createdAt consumedAt status
     }
 }
 "#;
@@ -1052,7 +1052,7 @@ mutation RevokeUserInvite($id: UUID!) {
 const USER_INVITE_LEDGER_QUERY: &str = r#"
 query UserInviteLedger($limit: Int, $status: UserInviteStatus, $after: UUID, $search: String) {
     userInviteLedger(limit: $limit, status: $status, after: $after, search: $search) {
-        items { id email role issuedBy expiresAt revokedAt createdAt status }
+        items { id email role issuedBy expiresAt revokedAt createdAt consumedAt status }
         nextAfter
     }
 }

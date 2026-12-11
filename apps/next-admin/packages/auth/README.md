@@ -49,7 +49,9 @@ choice sends the exact UUID and slug to `issueUserInvite`; an unavailable
 explicit choice never falls back to Customer. The owner applies live policy
 in the write transaction. The owner returns Issued, Used, Expired or Revoked
 from the tenant ledger and its consumption evidence. Refresh reads a new
-snapshot; only an Issued row offers revocation. Issued is not a guarantee
+snapshot; only an Issued row offers revocation. The dates column shows
+issuance, expiry and the recorded use/revocation times in localized UTC,
+without guessing missing dates. Issued is not a guarantee
 that the link will still pass current policy checks.
 
 All invitation operations use the shared no-cache dashboard GraphQL gateway

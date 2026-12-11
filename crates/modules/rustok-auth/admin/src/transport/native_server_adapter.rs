@@ -470,6 +470,7 @@ fn invite_from_record(record: rustok_auth::UserInviteRecord) -> crate::model::Us
         expires_at: record.expires_at.to_rfc3339(),
         revoked_at: record.revoked_at.map(|at| at.to_rfc3339()),
         created_at: record.created_at.to_rfc3339(),
+        consumed_at: record.consumed_at.map(|at| at.to_rfc3339()),
     }
 }
 

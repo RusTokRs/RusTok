@@ -354,6 +354,9 @@ signing-activated = The server confirmed activation. Refresh to see the new acti
 signing-notStarted = Activation did not start. Refresh and check the key again.
 signing-unknown = Activation was not confirmed. Refresh status before trying again.
 
+users-invites-datesUtc = Dates (UTC)
+users-invites-timeUnavailable = Unavailable
+users-invites-instantUtc = { DATETIME($instant, dateStyle: "medium", timeStyle: "medium", timeZone: "UTC") }
 users-invites-searchLabel = Invitee email
 users-invites-searchPlaceholder = Email or part of it
 users-invites-searchSubmit = Search

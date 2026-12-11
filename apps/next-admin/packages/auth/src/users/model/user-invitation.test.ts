@@ -19,7 +19,9 @@ const invite = {
   role: 'customer',
   status: 'ISSUED' as const,
   expiresAt: '2026-12-18T15:00:00+00:00',
-  revokedAt: null
+  revokedAt: null,
+  createdAt: '2026-12-11T15:00:00Z',
+  consumedAt: null
 };
 const role = { id: roleId, slug: 'editor', displayName: 'Editor' };
 const token = 'synthetic.payload.signature';
@@ -78,9 +80,12 @@ test('ledger rejects duplicate rows and strips unsolicited credentials', () => {
 test('terminal status comes from the owner and prevents revocation controls', () => {
   assert.equal(isRevocableInvitation(invite), true);
   for (const status of ['USED', 'EXPIRED'] as const) {
-    const [terminal] = readInvitations([{ ...invite, status }]);
+    const consumedAt = status === 'USED' ? '2026-12-12T15:00:00Z' : null;
+    const [terminal] = readInvitations([{ ...invite, status, consumedAt }]);
     assert.ok(terminal);
     assert.equal(terminal.status, status);
+    assert.equal(terminal.consumedAt, consumedAt);
+    assert.equal(terminal.createdAt, invite.createdAt);
     assert.equal(isRevocableInvitation(terminal), false);
   }
   const [revoked] = readInvitations([
@@ -93,6 +98,11 @@ test('terminal status comes from the owner and prevents revocation controls', ()
   assert.ok(revoked);
   assert.equal(isRevocableInvitation(revoked), false);
   assert.throws(() => readInvitations([{ ...invite, status: 'UNKNOWN' }]));
+  assert.throws(() => readInvitations([{ ...invite, status: 'USED' }]));
+  assert.throws(() => readInvitations([{ ...invite, createdAt: 'unknown' }]));
+  assert.throws(() =>
+    readInvitations([{ ...invite, consumedAt: invite.expiresAt }])
+  );
   assert.throws(() => readInvitations([{ ...invite, status: 'REVOKED' }]));
 });
 

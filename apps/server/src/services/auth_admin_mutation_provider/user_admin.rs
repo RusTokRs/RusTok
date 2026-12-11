@@ -149,6 +149,7 @@ fn invite_record(invite: auth_invites::Model, status: UserInviteStatus) -> UserI
         expires_at: invite.expires_at.with_timezone(&Utc),
         revoked_at: invite.revoked_at.map(|value| value.with_timezone(&Utc)),
         created_at: invite.created_at.with_timezone(&Utc),
+        consumed_at: None,
     }
 }
 
@@ -161,6 +162,7 @@ struct InviteLedgerRow {
     expires_at: DateTime<chrono::FixedOffset>,
     revoked_at: Option<DateTime<chrono::FixedOffset>>,
     created_at: DateTime<chrono::FixedOffset>,
+    consumed_at: Option<DateTime<chrono::FixedOffset>>,
     status: String,
 }
 
@@ -178,6 +180,7 @@ impl TryFrom<InviteLedgerRow> for UserInviteRecord {
             expires_at: row.expires_at.with_timezone(&Utc),
             revoked_at: row.revoked_at.map(|value| value.with_timezone(&Utc)),
             created_at: row.created_at.with_timezone(&Utc),
+            consumed_at: row.consumed_at.map(|value| value.with_timezone(&Utc)),
         })
     }
 }
@@ -200,10 +203,11 @@ async fn read_invite_ledger(
     )
     .map_err(|error| AuthAdminMutationError::Validation(error.to_string()))?;
 
-    // Read the lifecycle evidence in one snapshot. No recipient or digest
-    // columns are projected. The same expression filters and labels rows.
-    let consumed = Query::select()
-        .expr(Expr::val(1))
+    // A globally unique receipt digest means the same-tenant scalar is
+    // either the recorded consumption timestamp or NULL. Use that same
+    // evidence for status and the visible instant in a single snapshot.
+    let consumed_at = Query::select()
+        .column(Receipt::ConsumedAt)
         .from(ReceiptTable)
         .and_where(
             Expr::col((ReceiptTable, Receipt::TenantId)).equals((InviteTable, Invite::TenantId)),
@@ -212,6 +216,7 @@ async fn read_invite_ledger(
             Expr::col((ReceiptTable, Receipt::TokenHash)).equals((InviteTable, Invite::TokenHash)),
         )
         .to_owned();
+    let consumed_at = Expr::SubQuery(None, Box::new(consumed_at.into()));
     let expires = Expr::col((InviteTable, Invite::ExpiresAt));
     let expired = if db.get_database_backend() == DbBackend::Sqlite {
         // Ledger expiry is the JWT's whole-second NumericDate. Normalize
@@ -224,7 +229,10 @@ async fn read_invite_ledger(
         Expr::col((InviteTable, Invite::RevokedAt)).is_not_null(),
         UserInviteStatus::Revoked.ledger_key(),
     )
-    .case(Expr::exists(consumed), UserInviteStatus::Used.ledger_key())
+    .case(
+        consumed_at.clone().is_not_null(),
+        UserInviteStatus::Used.ledger_key(),
+    )
     .case(expired, UserInviteStatus::Expired.ledger_key())
     .finally(UserInviteStatus::Issued.ledger_key());
     let mut rows = InviteTable::find()
@@ -238,6 +246,7 @@ async fn read_invite_ledger(
             Invite::RevokedAt,
             Invite::CreatedAt,
         ])
+        .expr_as(consumed_at, "consumed_at")
         .expr_as(status.clone(), "status")
         .filter(Invite::TenantId.eq(tenant_id));
     if let Some(filter) = query.status {
@@ -4255,7 +4264,7 @@ mod tests {
         .insert(&db)
         .await
         .unwrap();
-        auth_invite_consumptions::ActiveModel {
+        let consumed_receipt = auth_invite_consumptions::ActiveModel {
             id: Set(Uuid::new_v4()),
             tenant_id: Set(tenant.id),
             token_hash: Set(consumed_invite.token_hash.clone()),
@@ -4301,14 +4310,24 @@ mod tests {
         let rows = page
             .items
             .into_iter()
-            .map(|row| (row.id, row.status))
+            .map(|row| (row.id, row))
             .collect::<std::collections::HashMap<_, _>>();
         assert_eq!(rows.len(), 2);
+        let used = &rows[&consumed_invite.id];
+        assert_eq!(used.status, rustok_auth::UserInviteStatus::Used);
         assert_eq!(
-            rows[&consumed_invite.id],
-            rustok_auth::UserInviteStatus::Used
+            used.created_at,
+            consumed_invite.created_at.with_timezone(&Utc)
         );
-        assert_eq!(rows[&invite_id], rustok_auth::UserInviteStatus::Revoked);
+        assert_eq!(
+            used.consumed_at,
+            Some(consumed_receipt.consumed_at.with_timezone(&Utc))
+        );
+        assert_eq!(used.revoked_at, None);
+        let revoked_row = &rows[&invite_id];
+        assert_eq!(revoked_row.status, rustok_auth::UserInviteStatus::Revoked);
+        assert_eq!(revoked_row.revoked_at, revoked.revoked_at);
+        assert_eq!(revoked_row.consumed_at, None);
         let page = super::read_invite_ledger(&db, tenant.id, first(1, None), later)
             .await
             .unwrap();
