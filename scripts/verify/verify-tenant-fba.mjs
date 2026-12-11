@@ -57,6 +57,23 @@ if (!ports.includes('Serialize, Deserialize')) fail('tenant FBA DTOs must be ser
 if (!ports.includes('.replace_locale_policy_owned(tenant_id, request, &idempotency_key)')) {
   fail('tenant locale writes must delegate to the owner transaction');
 }
+const tenantList = (tenantService.split('pub async fn list_tenants(')[1] ?? '')
+  .split('pub async fn list_active_tenant_ids_after(')[0];
+const tenantListSnapshot = (tenantService.split('async fn begin_tenant_list_snapshot(')[1] ?? '')
+  .split('fn tenant_module_projection_query(')[0];
+for (const marker of [
+  'let snapshot = begin_tenant_list_snapshot(&self.db).await?;',
+  'tenant_list_page_on(&snapshot, page, per_page).await?',
+  'snapshot.commit().await?',
+  'Some(IsolationLevel::RepeatableRead)',
+  'Some(AccessMode::ReadOnly)',
+  '.paginate(snapshot, per_page)',
+  'paginator.num_items().await?',
+  'paginator.fetch_page(page_index).await?',
+]) {
+  if (!containsMarker(tenantList + tenantListSnapshot, marker)) fail(`tenant list snapshot missing ${marker}`);
+}
+
 const localeOwnerRead = (tenantService.split('async fn read_locale_policy_owned(')[1] ?? '')
   .split('async fn replace_locale_policy_owned(')[0];
 if (!containsMarker(localeOwnerRead, 'tenant::Entity::find_by_id(tenant_id).find_with_related(tenant_locale::Entity).all(&self.db)')) {

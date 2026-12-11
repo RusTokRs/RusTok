@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sea_orm::sea_query::{Expr, Query};
 use sea_orm::{
-    ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
-    DbBackend, DbErr, EntityTrait, FromQueryResult, Iterable, PaginatorTrait, QueryFilter,
-    QueryOrder, QuerySelect, Select, Set, Statement, TransactionTrait, Value,
+    AccessMode, ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection,
+    DatabaseTransaction, DbBackend, DbErr, EntityTrait, FromQueryResult, IsolationLevel, Iterable,
+    PaginatorTrait, QueryFilter, QueryOrder, QuerySelect, Select, Set, Statement, TransactionTrait,
+    Value,
 };
 use sha2::{Digest, Sha256};
 use tracing::instrument;
@@ -414,35 +415,18 @@ impl TenantService {
         Ok(to_tenant_response(model))
     }
 
+    /// The total and rows refer to the same database snapshot for each call.
+    /// Separate offset pages are still separate observations.
     #[instrument(skip(self))]
     pub async fn list_tenants(
         &self,
         page: u64,
         per_page: u64,
     ) -> TenantResult<(Vec<TenantResponse>, u64)> {
-        let per_page = per_page.clamp(1, 100);
-        let page = page.max(1);
-        tracing::debug!(page, per_page, "listing tenants");
-        // Deterministic ordering is required for page walks: without it the
-        // backend may return rows in any order, so concurrent inserts (or a
-        // different plan) can shift rows across page boundaries and a caller
-        // iterating pages can skip a tenant entirely. `id` is the unique
-        // tie-breaker for identical timestamps, matching the ordering other
-        // paginated list endpoints in this workspace use.
-        let paginator = tenant_metadata_query(self.db.get_database_backend())
-            .order_by_asc(tenant::Column::CreatedAt)
-            .order_by_asc(tenant::Column::Id)
-            .paginate(&self.db, per_page);
-        let total = paginator.num_items().await?;
-        let page_index = page - 1;
-        // SeaORM multiplies the page index by the page size for OFFSET.
-        // An out-of-range page needs no query and must not overflow or wrap.
-        if page_index >= total.div_ceil(per_page) {
-            return Ok((Vec::new(), total));
-        }
-        let models = paginator.fetch_page(page_index).await?;
-        let items = models.into_iter().map(to_tenant_response).collect();
-        Ok((items, total))
+        let snapshot = begin_tenant_list_snapshot(&self.db).await?;
+        let result = tenant_list_page_on(&snapshot, page, per_page).await?;
+        snapshot.commit().await?;
+        Ok(result)
     }
 
     /// Bounded keyset projection for host-owned background enumeration.
@@ -866,6 +850,52 @@ impl TenantService {
             .await
             .map_err(|error| TenantError::EventPublish(error.to_string()))
     }
+}
+
+async fn begin_tenant_list_snapshot(db: &DatabaseConnection) -> TenantResult<DatabaseTransaction> {
+    let snapshot = match db.get_database_backend() {
+        DbBackend::Postgres | DbBackend::MySql => {
+            db.begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await?
+        }
+        DbBackend::Sqlite => db.begin().await?,
+        backend => {
+            return Err(DbErr::Custom(format!(
+                "tenant list snapshots are unsupported for {backend:?}"
+            ))
+            .into());
+        }
+    };
+    Ok(snapshot)
+}
+
+fn ordered_tenant_list(backend: DbBackend) -> Select<tenant::Entity> {
+    // The UUID tie-breaker is unique even when timestamps are identical.
+    tenant_metadata_query(backend)
+        .order_by_asc(tenant::Column::CreatedAt)
+        .order_by_asc(tenant::Column::Id)
+}
+
+async fn tenant_list_page_on(
+    snapshot: &DatabaseTransaction,
+    page: u64,
+    per_page: u64,
+) -> TenantResult<(Vec<TenantResponse>, u64)> {
+    let per_page = per_page.clamp(1, 100);
+    let page_index = page.max(1) - 1;
+    let paginator =
+        ordered_tenant_list(snapshot.get_database_backend()).paginate(snapshot, per_page);
+    let total = paginator.num_items().await?;
+    // SeaORM multiplies the page index by the page size for OFFSET.
+    // An out-of-range page needs no query and must not overflow or wrap.
+    if page_index >= total.div_ceil(per_page) {
+        return Ok((Vec::new(), total));
+    }
+    let models = paginator.fetch_page(page_index).await?;
+    Ok((models.into_iter().map(to_tenant_response).collect(), total))
 }
 
 /// Read-only persisted override projection, not an admission or effective
@@ -1384,10 +1414,7 @@ mod tests {
         // A page walk is only stable when the ordering is total. Without the
         // unique tie-breaker two tenants created in the same instant could swap
         // positions between page requests.
-        let statement = tenant::Entity::find()
-            .order_by_asc(tenant::Column::CreatedAt)
-            .order_by_asc(tenant::Column::Id)
-            .build(DbBackend::Sqlite);
+        let statement = ordered_tenant_list(DbBackend::Sqlite).build(DbBackend::Sqlite);
         let sql = statement.to_string();
         let order_by = sql.split("ORDER BY").nth(1).expect("query has ordering");
         let timestamp_position = order_by.find("created_at").expect("timestamp order");
@@ -1398,6 +1425,60 @@ mod tests {
             .expect("unique tie-breaker on the quoted id column");
         assert!(timestamp_position < id_position);
         assert_eq!(order_by.matches("ASC").count(), 2);
+    }
+
+    #[tokio::test]
+    async fn tenant_list_page_and_total_stay_on_one_snapshot_after_a_concurrent_commit() {
+        let path = std::env::temp_dir().join(format!("tenant-list-{}.sqlite", Uuid::new_v4()));
+        let url = format!("sqlite://{}?mode=rwc", path.display());
+        let reader = Database::connect(&url).await.unwrap();
+        reader
+            .execute_unprepared("PRAGMA journal_mode = WAL")
+            .await
+            .unwrap();
+        reader.execute_unprepared(
+            "CREATE TABLE tenants (
+                id BLOB PRIMARY KEY NOT NULL, name TEXT NOT NULL, slug TEXT NOT NULL UNIQUE,
+                domain TEXT, settings TEXT NOT NULL DEFAULT '{}', default_locale TEXT NOT NULL DEFAULT 'en',
+                is_active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+             );
+             INSERT INTO tenants (id, name, slug) VALUES
+             (x'00000000000000000000000000000001', 'Original', 'original')",
+        ).await.unwrap();
+
+        let snapshot = begin_tenant_list_snapshot(&reader).await.unwrap();
+        // Establish the reader's snapshot before committing the other
+        // connection's mutation. WAL allows that commit without a sleep or
+        // a race against scheduling.
+        assert_eq!(tenant::Entity::find().count(&snapshot).await.unwrap(), 1);
+        let writer = Database::connect(&url).await.unwrap();
+        writer
+            .execute_unprepared(
+                "INSERT INTO tenants (id, name, slug) VALUES
+             (x'00000000000000000000000000000002', 'Added', 'added')",
+            )
+            .await
+            .unwrap();
+
+        let (original, total) = tenant_list_page_on(&snapshot, 1, 1).await.unwrap();
+        assert_eq!(total, 1);
+        assert_eq!(original.len(), 1);
+        assert_eq!(original[0].slug, "original");
+        let (absent, total) = tenant_list_page_on(&snapshot, 2, 1).await.unwrap();
+        assert!(absent.is_empty());
+        assert_eq!(total, 1);
+        snapshot.commit().await.unwrap();
+
+        let service = TenantService::new(reader.clone());
+        let (added, total) = service.list_tenants(2, 1).await.unwrap();
+        assert_eq!(total, 2);
+        assert_eq!(added.len(), 1);
+        assert_eq!(added[0].slug, "added");
+        drop(service);
+        reader.close().await.unwrap();
+        writer.close().await.unwrap();
+        std::fs::remove_file(path).unwrap();
     }
 
     #[tokio::test]

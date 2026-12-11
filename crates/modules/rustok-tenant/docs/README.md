@@ -48,7 +48,10 @@ domain contract and must not dissolve into middleware or host-specific logic.
   rewrite tenant IDs or change foreign-key storage. PostgreSQL keeps native UUID
   ordering. It is a live
   projection, not a snapshot or authorization decision. Activation behind the
-  cursor is observed on the next sweep; administrative offset pagination uses a stable timestamp/UUID ordering and returns an empty page for out-of-range offsets.
+  cursor is observed on the next sweep; administrative offset pagination uses a stable timestamp/UUID ordering and
+  returns an empty page for out-of-range offsets. Each call reads its total
+  and page rows from one snapshot, but successive calls do not freeze the
+  target list across pages.
 - tenant context is resolved by `uuid`, `slug` or `host` before entering business logic; the module-owned `TenantReadPort` covers read projection lookup by id/slug/domain for host resolver/provisioning consumers; `apps/server` resolver uses this port on the cache-miss path instead of raw entity lookup, installer seeding uses the owner provisioning command; final verification
   uses the same slug projection against the caller-owned transaction so the
   tenant and its Auth/RBAC checks observe a common database snapshot;
