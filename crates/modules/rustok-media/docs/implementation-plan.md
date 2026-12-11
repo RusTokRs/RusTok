@@ -49,7 +49,7 @@ The modular monolith uses those tables in the shared PostgreSQL deployment. Whol
   lifecycle transition, preventing false-current Translation projections.
 - Production inventory enablement still requires projection replay, cursor
   checkpoint recovery, and sustained multi-replica operational evidence.
-- Direct uploads write an object, then atomically persist one asset and one immutable ready blob. Ambiguous database outcomes preserve the object for reconciliation.
+- Original uploads and rendition results reserve a durable Media-owned object write intent before conditional create. A confirmed intent is consumed atomically with blob publication; compensation and expiry reconciliation compete for that intent, not an absent blob query. Confirmed writes abandoned for 15 minutes are fenced before cleanup. Ambiguous PUT outcomes remain recorded for operator recovery; no time-only deletion, historical orphan coverage or live-provider quiescence claim. Source regressions unrun.
 - Blob rows persist SHA-256, verified MIME, size, dimensions, timestamps, lifecycle state, retry count, and last error.
 - Delete requests persist tombstones before deleting objects. Successful deletion and `NotFound` complete tombstones; transient failures remain restart-safe work.
 - Reconciliation rotates delete-pending and ready rows together by oldest persisted observation, fences result writes against the observed row revision, isolates missing rendition results, and rotates expired staging cleanup by last update. Both deletion paths require DELETE followed by HEAD NotFound. This is a point-in-time absence check, not a durable provider deletion or a fence against an already admitted signed PUT. Regression sources are unrun.

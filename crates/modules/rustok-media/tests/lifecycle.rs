@@ -393,6 +393,50 @@ async fn reconciliation_marks_missing_blob_and_preserves_database_evidence() {
 }
 
 #[tokio::test]
+async fn reconciliation_reclaims_confirmed_unpublished_writes_but_preserves_unknown_puts() {
+    use rustok_media::entities::object_write_intent;
+    use rustok_storage::{ObjectKey, ObjectScope, ObjectZone};
+    use sea_orm::{ActiveModelTrait, Set};
+
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant_id = Uuid::new_v4();
+    let other_tenant = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    seed_tenant(&database, other_tenant).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let now = chrono::Utc::now() - chrono::Duration::minutes(30);
+    let mut paths = Vec::new();
+    for (tenant, state) in [(tenant_id, "written"), (tenant_id, "writing"), (other_tenant, "written")] {
+        let id = Uuid::new_v4();
+        let key = ObjectKey::chronological("media", ObjectZone::Objects,
+            ObjectScope::TenantModule { tenant_id: tenant, module: "general".into() },
+            now, id, "png").unwrap();
+        object_write_intent::ActiveModel {
+            id: Set(id),
+            tenant_id: Set(tenant),
+            object_key: Set(key.to_string()),
+            state: Set(state.into()),
+            created_at: Set(now.fixed_offset()),
+            updated_at: Set(now.fixed_offset()),
+        }.insert(&database).await.unwrap();
+        storage.objects.put(key.as_path(), Bytes::from_static(b"unpublished").into()).await.unwrap();
+        paths.push((id, key.into_path()));
+    }
+
+    let published = service.upload(png_upload(tenant_id)).await.unwrap();
+    assert_eq!(object_write_intent::Entity::find().count(&database).await.unwrap(), 3);
+    let report = service.reconcile_storage(tenant_id, 100).await.unwrap();
+    assert_eq!(report.deletions_completed, 1);
+    assert!(matches!(storage.objects.head(&paths[0].1).await, Err(object_store::Error::NotFound { .. })));
+    assert!(object_write_intent::Entity::find_by_id(paths[0].0).one(&database).await.unwrap().is_none());
+    for (id, path) in &paths[1..] {
+        assert!(storage.objects.head(path).await.is_ok());
+        assert!(object_write_intent::Entity::find_by_id(*id).one(&database).await.unwrap().is_some());
+    }
+    assert_eq!(service.get(tenant_id, published.id).await.unwrap().id, published.id);
+}
+
+#[tokio::test]
 async fn reconciliation_rotates_ready_and_delete_pending_rows_with_limit_one() {
     let (database, storage, _directory) = test_runtime().await;
     let tenant_id = Uuid::new_v4();

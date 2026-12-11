@@ -34,6 +34,7 @@
 - observability signals for upload, delete, rendition, upload sessions, reconciliation, and storage health;
 - owner-local lifecycle persistence and restart-safe reconciliation; presigned completion commits with asset publication, expired-session cleanup takes the same session fence and waits for signed PUT expiry before removing staging; blob and session reconciliation rotate retries through persisted timestamps, and cleanup records absence only after a HEAD returns NotFound;
 - immutable image renditions with bounded processing, source body integrity checks, asset-fenced admission/publication, and exact processing-attempt settlement;
+- owner-local `media_object_write_intents` records before immutable original/rendition PUT; publication consumes the written intent in the same transaction as blob metadata. Confirmed unpublished writes become cleanup-eligible after 15 minutes or explicit compensation; cleanup fences publication before deleting and confirming absence. Reconciliation counts these candidates and removals in its existing inspected/deletions_completed totals. Unknown PUT outcomes are never reclaimed by time alone.
 - the `media/asset` translation-target provider, including exact-locale
   aggregate coverage and a tenant-scoped change cursor;
 - Local and env-gated S3-compatible lifecycle integration sources.
@@ -137,3 +138,25 @@ port receipt in a separate database transaction.
 privacy-preserving 404/internal-error status and static message policy. No status inference,
 new retry loop, alternate image lookup or exposure of owner diagnostics is introduced.
 This is a metadata-only source change, not new mounted/remote execution evidence.
+
+## Unconfirmed object-write recovery
+
+The journal's `writing` rows mean that the storage write may still be in flight,
+may have failed, or may have completed before the database acknowledgement.
+They deliberately remain outside automatic deletion. Inventory them through the
+Media owner's database, not a global bucket scan:
+
+```sql
+SELECT id, tenant_id, object_key, created_at, updated_at
+FROM media_object_write_intents WHERE state = 'writing'
+ORDER BY updated_at, id;
+```
+
+Escalate old rows to an operator. Before any manual disposition, stop all Media
+writers, fence provider requests and credentials, protect backups, verify the
+exact key against Media blob metadata, and establish that no in-flight PUT can
+still complete. The journal is not safe to discard or blindly change to written.
+Historical orphan objects predating the migration are not automatically covered.
+Deploy the migration before starting new writers and drain old writers before
+claiming complete coverage. Do not downgrade with unresolved intents. Live
+multi-replica, provider quiescence and power-loss verification remain open.

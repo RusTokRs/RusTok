@@ -1,5 +1,5 @@
 use chrono::Utc;
-use object_store::{ObjectStoreExt, path::Path};
+use object_store::{ObjectStoreExt, PutMode, path::Path};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, Condition, ConnectionTrait, DatabaseConnection,
     DatabaseTransaction, DbBackend, EntityTrait, ExprTrait, PaginatorTrait, QueryFilter,
@@ -31,6 +31,7 @@ use crate::{
         rendition::{
             ActiveModel as RenditionActiveModel, Column as RenditionCol, Entity as RenditionEntity,
         },
+        object_write_intent::{ActiveModel as WriteIntentActiveModel, Column as WriteIntentCol, Entity as WriteIntentEntity},
         upload_session::{
             ActiveModel as UploadSessionActiveModel, Column as UploadSessionCol,
             Entity as UploadSessionEntity,
@@ -178,6 +179,11 @@ fn next_reconciliation_time(row: &blob::Model) -> chrono::DateTime<chrono::Fixed
         .unwrap_or(row.last_reconciled_at);
     Utc::now().fixed_offset().max(next)
 }
+
+const OBJECT_WRITE_WRITING: &str = "writing";
+const OBJECT_WRITE_WRITTEN: &str = "written";
+const OBJECT_WRITE_CLEANUP_PENDING: &str = "cleanup_pending";
+const OBJECT_WRITE_PUBLICATION_GRACE_MINUTES: i64 = 15;
 
 fn record_reconciliation_metrics(report: &MediaReconciliationReport) {
     for (outcome, count) in [
@@ -586,6 +592,94 @@ impl MediaService {
         Ok((item, localized))
     }
 
+    // Persist the exact immutable identity before any object-store write.
+    // A failed or cancelled PUT is not evidence that the object is absent.
+    async fn write_unpublished_object(
+        &self,
+        tenant_id: Uuid,
+        blob_id: Uuid,
+        key: &ObjectKey,
+        data: bytes::Bytes,
+        mime_type: &str,
+    ) -> Result<()> {
+        let now = Utc::now().fixed_offset();
+        WriteIntentActiveModel {
+            id: Set(blob_id),
+            tenant_id: Set(tenant_id),
+            object_key: Set(key.to_string()),
+            state: Set(OBJECT_WRITE_WRITING.to_string()),
+            created_at: Set(now),
+            updated_at: Set(now),
+        }
+        .insert(&self.db)
+        .await?;
+
+        self.storage.objects.put_opts(
+            key.as_path(),
+            data.into(),
+            object_store::PutOptions {
+                mode: PutMode::Create,
+                ..self.storage.put_options(mime_type)
+            },
+        ).await?;
+
+        let confirmed = WriteIntentEntity::update_many()
+            .col_expr(WriteIntentCol::State, sea_orm::sea_query::Expr::value(OBJECT_WRITE_WRITTEN))
+            .col_expr(WriteIntentCol::UpdatedAt, sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()))
+            .filter(WriteIntentCol::Id.eq(blob_id))
+            .filter(WriteIntentCol::TenantId.eq(tenant_id))
+            .filter(WriteIntentCol::ObjectKey.eq(key.to_string()))
+            .filter(WriteIntentCol::State.eq(OBJECT_WRITE_WRITING))
+            .exec(&self.db)
+            .await?;
+        if confirmed.rows_affected != 1 {
+            return Err(MediaError::Db(sea_orm::DbErr::Custom(
+                "Media object write intent was not confirmed".to_string(),
+            )));
+        }
+        Ok(())
+    }
+
+    // Removing the written intent and publishing its blob are one SQL
+    // transaction. Cleanup competes for the same row; only one can win.
+    async fn consume_object_write_intent(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+        blob_id: Uuid,
+        key: &str,
+    ) -> Result<()> {
+        let consumed = WriteIntentEntity::delete_many()
+            .filter(WriteIntentCol::Id.eq(blob_id))
+            .filter(WriteIntentCol::TenantId.eq(tenant_id))
+            .filter(WriteIntentCol::ObjectKey.eq(key))
+            .filter(WriteIntentCol::State.eq(OBJECT_WRITE_WRITTEN))
+            .exec(transaction)
+            .await?;
+        if consumed.rows_affected != 1 {
+            return Err(MediaError::Db(sea_orm::DbErr::Custom(
+                "Media object publication lost its write intent".to_string(),
+            )));
+        }
+        Ok(())
+    }
+
+    async fn abandon_written_object(&self, tenant_id: Uuid, blob_id: Uuid, key: &str) -> Result<()> {
+        // On an ambiguous commit, this update either waits for publication
+        // to settle or loses to the consumed intent. Never delete on a
+        // missing blob query alone.
+        WriteIntentEntity::update_many()
+            .col_expr(WriteIntentCol::State, sea_orm::sea_query::Expr::value(OBJECT_WRITE_CLEANUP_PENDING))
+            .col_expr(WriteIntentCol::UpdatedAt, sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()))
+            .filter(WriteIntentCol::Id.eq(blob_id))
+            .filter(WriteIntentCol::TenantId.eq(tenant_id))
+            .filter(WriteIntentCol::ObjectKey.eq(key))
+            .filter(WriteIntentCol::State.eq(OBJECT_WRITE_WRITTEN))
+            .exec(&self.db)
+            .await?;
+        Ok(())
+    }
+
     async fn persist_upload(
         &self,
         input: UploadInput,
@@ -628,14 +722,9 @@ impl MediaService {
         } else {
             None
         };
-        self.storage
-            .objects
-            .put_opts(
-                key.as_path(),
-                input.data.clone().into(),
-                self.storage.put_options(verified.mime_type),
-            )
-            .await?;
+        self.write_unpublished_object(
+            input.tenant_id, blob_id, &key, input.data.clone(), verified.mime_type,
+        ).await?;
         let path = key.to_string();
 
         let timestamp = now.fixed_offset();
@@ -659,6 +748,8 @@ impl MediaService {
                     return Err(MediaError::UploadSessionExpired(session_id));
                 }
             }
+            self.consume_object_write_intent(&transaction, input.tenant_id, blob_id, &path)
+                .await?;
             AssetActiveModel {
                 id: Set(asset_id),
                 tenant_id: Set(input.tenant_id),
@@ -752,12 +843,11 @@ impl MediaService {
                         return Ok((item, localized));
                     }
                     Ok(None) => {
-                        if let Err(cleanup_error) = self.storage.objects.delete(key.as_path()).await
-                        {
+                        if let Err(cleanup_error) = self.abandon_written_object(input.tenant_id, blob_id, &path).await {
                             tracing::error!(
                                 path = %path,
                                 error = %cleanup_error,
-                                "Failed to compensate uncommitted media object"
+                                "Media object compensation remains in the durable write journal"
                             );
                         }
                     }
@@ -1292,15 +1382,9 @@ impl MediaService {
         let object_key = key.to_string();
         let size = output.bytes.len() as i64;
         let checksum_sha256 = hex::encode(Sha256::digest(&output.bytes));
-        if let Err(error) = self
-            .storage
-            .objects
-            .put_opts(
-                key.as_path(),
-                output.bytes.into(),
-                self.storage.put_options(output.mime_type),
-            )
-            .await
+        if let Err(error) = self.write_unpublished_object(
+            input.tenant_id, result_blob_id, &key, output.bytes.into(), output.mime_type,
+        ).await
         {
             rustok_telemetry::metrics::record_media_rendition(
                 output_format,
@@ -1333,6 +1417,8 @@ impl MediaService {
             if !source_ready {
                 return Err(MediaError::NotFound(asset.id));
             }
+            self.consume_object_write_intent(&transaction, input.tenant_id, result_blob_id, &object_key)
+                .await?;
             BlobActiveModel {
                 id: Set(result_blob_id),
                 tenant_id: Set(input.tenant_id),
@@ -1412,11 +1498,11 @@ impl MediaService {
                     return Err(error);
                 }
             }
-            if let Err(cleanup_error) = self.storage.objects.delete(key.as_path()).await {
+            if let Err(cleanup_error) = self.abandon_written_object(input.tenant_id, result_blob_id, &object_key).await {
                 tracing::error!(
                     path = %object_key,
                     error = %cleanup_error,
-                    "Failed to compensate uncommitted rendition object"
+                    "Rendition compensation remains in the durable write journal"
                 );
             }
             self.mark_rendition_failed(rendition_id, claimed_at, &error.to_string())
@@ -2387,6 +2473,7 @@ impl MediaService {
             self.reconcile_upload_sessions(Some(tenant_id), limit)
                 .await?,
         );
+        report.merge(self.reconcile_object_write_intents(Some(tenant_id), limit).await?);
         record_reconciliation_metrics(&report);
         Ok(report)
     }
@@ -2402,6 +2489,7 @@ impl MediaService {
         let mut report = self.reconcile_storage_rows(rows).await?;
         self.finalize_delete_pending_assets(None, limit).await?;
         report.merge(self.reconcile_upload_sessions(None, limit).await?);
+        report.merge(self.reconcile_object_write_intents(None, limit).await?);
         record_reconciliation_metrics(&report);
         Ok(report)
     }
@@ -2416,6 +2504,84 @@ impl MediaService {
         self.reconcile_storage_rows(rows).await?;
         self.finalize_asset_deletion(tenant_id, asset_id).await?;
         Ok(())
+    }
+
+    async fn reconcile_object_write_intents(
+        &self,
+        tenant_id: Option<Uuid>,
+        limit: u64,
+    ) -> Result<MediaReconciliationReport> {
+        let cutoff = Utc::now().fixed_offset() - chrono::Duration::minutes(OBJECT_WRITE_PUBLICATION_GRACE_MINUTES);
+        let mut query = WriteIntentEntity::find()
+            .filter(Condition::any()
+                .add(WriteIntentCol::State.eq(OBJECT_WRITE_CLEANUP_PENDING))
+                .add(Condition::all()
+                    .add(WriteIntentCol::State.eq(OBJECT_WRITE_WRITTEN))
+                    .add(WriteIntentCol::UpdatedAt.lte(cutoff))))
+            .order_by_asc(WriteIntentCol::UpdatedAt)
+            .order_by_asc(WriteIntentCol::Id)
+            .limit(limit);
+        if let Some(tenant_id) = tenant_id {
+            query = query.filter(WriteIntentCol::TenantId.eq(tenant_id));
+        }
+        let mut report = MediaReconciliationReport::default();
+        for intent in query.all(&self.db).await? {
+            report.inspected += 1;
+            let claimed = WriteIntentEntity::update_many()
+                .col_expr(WriteIntentCol::State, sea_orm::sea_query::Expr::value(OBJECT_WRITE_CLEANUP_PENDING))
+                .col_expr(WriteIntentCol::UpdatedAt, sea_orm::sea_query::Expr::value(Utc::now().fixed_offset().max(
+                    intent.updated_at + chrono::Duration::microseconds(1)
+                )))
+                .filter(WriteIntentCol::Id.eq(intent.id))
+                .filter(WriteIntentCol::TenantId.eq(intent.tenant_id))
+                .filter(WriteIntentCol::State.eq(&intent.state))
+                .filter(WriteIntentCol::UpdatedAt.eq(intent.updated_at))
+                .exec(&self.db)
+                .await?;
+            if claimed.rows_affected != 1 {
+                continue;
+            }
+
+            // Defense in depth for old/corrupt metadata: the intent must
+            // still describe an owner-generated key and no blob may own it.
+            let path = Path::from(intent.object_key.as_str());
+            let prefix = format!("media/objects/tenants/{}/modules/", intent.tenant_id);
+            let owned_key = intent.object_key.starts_with(&prefix)
+                && intent.object_key.rsplit('/').next().is_some_and(|name| {
+                    name.split_once('.').is_some_and(|(id, _)| id == intent.id.to_string())
+                })
+                && path.as_ref() == intent.object_key;
+            let published = BlobEntity::find()
+                .filter(Condition::any().add(BlobCol::Id.eq(intent.id)).add(BlobCol::ObjectKey.eq(&intent.object_key)))
+                .one(&self.db)
+                .await?
+                .is_some();
+            if !owned_key || published {
+                tracing::error!(intent_id = %intent.id, "Media write intent conflicts with owner metadata; preserving object");
+                report.retry_later += 1;
+                continue;
+            }
+            match self.delete_and_confirm_absence(&path).await {
+                Ok(()) => {
+                    let removed = WriteIntentEntity::delete_many()
+                        .filter(WriteIntentCol::Id.eq(intent.id))
+                        .filter(WriteIntentCol::TenantId.eq(intent.tenant_id))
+                        .filter(WriteIntentCol::State.eq(OBJECT_WRITE_CLEANUP_PENDING))
+                        .exec(&self.db)
+                        .await?;
+                    if removed.rows_affected == 1 {
+                        report.deletions_completed += 1;
+                    }
+                }
+                Err(error) => {
+                    tracing::warn!(intent_id = %intent.id, error = %error, "Media unpublished object cleanup will retry");
+                    report.retry_later += 1;
+                }
+            }
+        }
+        // "writing" means PUT outcome unknown (including process death).
+        // It is deliberately not reclaimable by elapsed time alone.
+        Ok(report)
     }
 
     async fn reconciliation_rows(
