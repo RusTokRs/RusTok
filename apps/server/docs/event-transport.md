@@ -528,7 +528,12 @@ be preprovisioned; the command does not create groups or reset offsets.
 Keep manifest credentials private.
 
 Events runs the existing exact inventory, owner, global neutral receipt,
-WAL and host completion checks in one maintenance transaction. Module Build
+WAL and host completion checks in one maintenance transaction. The global
+check requires exact equality of the stopped slot's confirmed and admitted
+LSNs (no same-route replay window). It rejects filtered journal/profile
+visibility, re-observes both entire broker group inventories under SQL
+fences with a 30-second timeout, then checks the unchanged stopped WAL
+boundary again. Any drift or timeout refuses preflight. Module Build
 uses its transaction-bound global settlement fence, with no claim tokens
 exposed. The canonical group may be reused on a pristine target only when
 the global neutral receipt history permits reuse. The JSON output is

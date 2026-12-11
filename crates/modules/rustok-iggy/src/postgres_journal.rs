@@ -750,6 +750,38 @@ impl PostgresJournalTransport {
         txn.execute_unprepared(
             "LOCK TABLE iggy_event_publications, iggy_module_completions IN SHARE MODE NOWAIT",
         ).await?;
+        // A filtered publication/completion set could falsely establish an
+        // empty owner history. Do not accept partial global visibility.
+        let visibility = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT NOT (pg_catalog.row_security_active('iggy_journal_admission'::regclass)
+                       OR pg_catalog.row_security_active('iggy_journal_checkpoint'::regclass)
+                       OR pg_catalog.row_security_active('iggy_journal_retirement'::regclass)
+                       OR pg_catalog.row_security_active('iggy_event_publications'::regclass)
+                       OR pg_catalog.row_security_active('iggy_module_completions'::regclass)) AS complete",
+        )).await?.ok_or_else(|| Error::Validation("Iggy journal visibility unavailable".into()))?;
+        if !visibility.try_get::<bool>("", "complete")? {
+            return Err(Error::Validation("Iggy route rebind requires complete journal visibility".into()));
+        }
+        // Normal publisher recovery accepts feedback behind the admitted
+        // checkpoint and replays on the SAME route. A different route must
+        // never inherit that replay interval. The existing checkpoint is
+        // already locked by verify_offline_wal_drain_on.
+        let checkpoint = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT initial_lsn::text AS initial, admitted_lsn::text AS admitted
+             FROM iggy_journal_checkpoint WHERE singleton",
+        )).await?.ok_or_else(|| Error::Validation("Iggy journal checkpoint unavailable".into()))?;
+        let confirmed = wal.get("confirmed_lsn").and_then(serde_json::Value::as_str)
+            .ok_or_else(|| Error::Validation("Iggy confirmed WAL position unavailable".into()))?;
+        let drain = wal.get("drain_lsn").and_then(serde_json::Value::as_str)
+            .ok_or_else(|| Error::Validation("Iggy drain WAL position unavailable".into()))?;
+        require_exact_rebind_floor(
+            &checkpoint.try_get::<String>("", "initial")?,
+            drain,
+            confirmed,
+            &checkpoint.try_get::<String>("", "admitted")?,
+        )?;
         let topics: BTreeSet<_> = rustok_events::event_schemas()
             .map(|schema| crate::producer::event_topic(schema.event_type))
             .collect();
@@ -1079,6 +1111,33 @@ fn inventory_changed(topic: &str) -> Error {
 
 fn parse_journal_position(position: &str) -> Result<Lsn> {
     Lsn::parse(position).map_err(|error| Error::Internal(error.to_string()))
+}
+
+/// Rebind cannot use the same-route replay window. Require the stopped slot
+/// to have acknowledged the exact durable admitted position and covered the
+/// closed admission marker. This is necessary but not a rebind capability.
+fn require_exact_rebind_floor(initial: &str, drain: &str, confirmed: &str, admitted: &str) -> Result<()> {
+    let initial = parse_journal_position(initial)?;
+    let drain = parse_journal_position(drain)?;
+    let confirmed = parse_journal_position(confirmed)?;
+    let admitted = parse_journal_position(admitted)?;
+    if initial > drain || drain > confirmed || confirmed != admitted {
+        return Err(Error::Validation(
+            "Iggy route rebind requires the exact confirmed and admitted WAL position".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn rebind_floor_rejects_same_route_replay_window_and_invalid_order() {
+    assert!(require_exact_rebind_floor("0/10", "0/20", "0/30", "0/30").is_ok());
+    assert!(require_exact_rebind_floor("0/10", "0/20", "0/20", "0/30").is_err());
+    assert!(require_exact_rebind_floor("0/10", "0/30", "0/20", "0/20").is_err());
+    assert!(require_exact_rebind_floor("0/30", "0/20", "0/30", "0/30").is_err());
+    assert!(require_exact_rebind_floor("0/10", "0/20", "0/40", "0/30").is_err());
+    assert!(require_exact_rebind_floor("invalid", "0/20", "0/30", "0/30").is_err());
 }
 
 #[async_trait::async_trait]

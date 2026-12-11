@@ -282,3 +282,13 @@ as poison; they require `PersistentContractConsumerGroup`. The legacy
 `receive` method is a compatibility projection and discards the typed
 failure from its return value, so poison-aware callers must use
 `receive_delivery` from the first read.
+
+### Exact offline rebind floor
+
+Global journal preflight requires the stopped replication slot's confirmed
+flush LSN to equal the durable admitted LSN, with the closed drain marker
+between the initial and confirmed positions. Same-route recovery may replay
+an admitted but unconfirmed interval; this is not safe across broker routes.
+The global check also rejects RLS-filtered publication, completion or journal
+visibility. The narrower owner-local drain observation is unchanged. No
+checkpoint rebind or durable replay floor installation is performed here.

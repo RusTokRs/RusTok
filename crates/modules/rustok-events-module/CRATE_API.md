@@ -214,3 +214,13 @@ unavailable admitted queue reports an unknown (`NaN`) backlog, not zero.
 ### Errors / Failure Codes
 - Lifecycle errors propagated via `rustok_core::Result`.
 
+
+### Global offline journal preflight
+
+The offline observer composes exact owner checks, neutral receipts and journal
+settlement under one SQL transaction. Before committing the read-only
+observation it re-observes both complete broker group inventories (bounded to
+30 seconds under the fences), requires exact equality, then rechecks the
+stopped slot and unchanged WAL boundary. Filtered profile visibility is not
+admissible. This is still point-in-time evidence: external brokers and slots
+are not reserved by SQL relation locks, and deployment quiescence is mandatory.

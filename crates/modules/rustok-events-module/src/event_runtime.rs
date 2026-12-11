@@ -195,6 +195,13 @@ impl OfflineContractDrainObserver {
             return Err(rustok_core::Error::Validation("Offline drain source mismatch".into()));
         }
         txn.execute_unprepared("LOCK TABLE event_delivery_settings IN SHARE MODE NOWAIT").await?;
+        let visibility = txn.query_one_raw(sea_orm::Statement::from_string(
+            DatabaseBackend::Postgres,
+            "SELECT NOT pg_catalog.row_security_active('event_delivery_settings'::regclass) AS complete",
+        )).await?.ok_or_else(|| rustok_core::Error::Validation("Events profile visibility unavailable".into()))?;
+        if !visibility.try_get::<bool>("", "complete")? {
+            return Err(rustok_core::Error::Validation("Events offline drain requires complete profile visibility".into()));
+        }
         let profile = crate::desired_profile(txn, EventDeliveryProfile::Outbox).await
             .map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
         if profile != self.profile {
@@ -282,6 +289,40 @@ impl OfflineContractDrainObserver {
             ).await?;
             if source.get("wal") != Some(&wal) {
                 return Err(rustok_core::Error::Validation("Journal WAL boundary changed during global preflight".into()));
+            }
+            // Re-observe both complete broker inventories under the SQL
+            // fences. Owner checks never call the broker; only this offline
+            // Events composition does. Bound the external wait so a failed
+            // observer cannot indefinitely retain the maintenance locks.
+            let (old_after, new_after) = tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                async {
+                    tokio::try_join!(
+                        PostgresJournalTransport::observe_offline_journal_groups(
+                            &self.broker, old_required_groups, false,
+                        ),
+                        PostgresJournalTransport::observe_offline_journal_groups(
+                            &target.broker, target_required_groups, true,
+                        ),
+                    )
+                },
+            ).await.map_err(|_| rustok_core::Error::Validation(
+                "Journal broker re-observation timed out under settlement fences".into(),
+            ))??;
+            if old_after != old || new_after != new {
+                return Err(rustok_core::Error::Validation(
+                    "Journal broker inventory or boundary changed during global preflight".into(),
+                ));
+            }
+            // A replication slot is external to relation locking. Check
+            // its stopped state and exact WAL boundary again after broker I/O.
+            let wal_after = PostgresJournalTransport::verify_offline_wal_drain_on(
+                &txn, self.broker.route_fingerprint(),
+            ).await?;
+            if wal_after != wal {
+                return Err(rustok_core::Error::Validation(
+                    "Journal WAL boundary changed during broker re-observation".into(),
+                ));
             }
             Ok(serde_json::json!({
                 "source": source,
