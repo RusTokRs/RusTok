@@ -272,7 +272,7 @@ mod tests {
     use rustok_migrations::SqliteTestMigrator;
     use rustok_outbox::entity as sys_events;
     use rustok_test_utils::db::setup_test_db_with_migrations;
-    use sea_orm::{ColumnTrait, EntityTrait, QueryFilter};
+    use sea_orm::{ActiveModelTrait, ColumnTrait, EntityTrait, QueryFilter};
 
     async fn test_context() -> ServerRuntimeContext {
         let db = setup_test_db_with_migrations::<SqliteTestMigrator>().await;
@@ -282,7 +282,8 @@ mod tests {
     #[tokio::test]
     async fn normalized_existing_account_is_never_modified_by_bootstrap() {
         let ctx = test_context().await;
-        let tenant = tenants::find_or_create(ctx.db(), "Seed tenant", "seed-tenant", None)
+        let tenant = tenants::ActiveModel::new("Seed tenant", "seed-tenant")
+            .insert(ctx.db())
             .await
             .expect("tenant");
         let existing = AuthLifecycleService::create_user_runtime(
@@ -328,10 +329,12 @@ mod tests {
     #[tokio::test]
     async fn duplicate_creation_recovers_only_an_existing_exact_identity() {
         let ctx = test_context().await;
-        let tenant = tenants::find_or_create(ctx.db(), "Race tenant", "race-tenant", None)
+        let tenant = tenants::ActiveModel::new("Race tenant", "race-tenant")
+            .insert(ctx.db())
             .await
             .expect("tenant");
-        let other = tenants::find_or_create(ctx.db(), "Other tenant", "other-tenant", None)
+        let other = tenants::ActiveModel::new("Other tenant", "other-tenant")
+            .insert(ctx.db())
             .await
             .expect("other tenant");
         // Model the winning transaction as already committed when the losing

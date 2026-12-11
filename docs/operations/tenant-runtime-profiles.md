@@ -22,6 +22,12 @@ Request-derived profiles use the typed `tenant.resolution` value:
 - `host` and `domain`: resolve from the validated effective host.
 - `subdomain`: select the most specific (longest matching) explicitly configured `tenant.base_domains` entry, independent of list order, then extract exactly one tenant label. An exact configured base is never a tenant, even when nested under another configured base. Reject nested labels without falling back to a less-specific base.
 
+Host routing and configured base domains use lowercase ASCII names and
+accept one final DNS root dot. Configured entries must be hostnames, not
+URLs or host:port authorities; blank and malformed entries are rejected.
+The trusted HTTP authority may include a port, which is separated before
+hostname validation.
+
 Unknown modes fail configuration deserialization. There is no catch-all runtime fallback.
 
 ## Fallback policy

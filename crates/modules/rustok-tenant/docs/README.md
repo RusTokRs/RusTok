@@ -44,6 +44,11 @@ domain contract and must not dissolve into middleware or host-specific logic.
   projection, not a snapshot or authorization decision. Activation behind the
   cursor is observed on the next sweep; administrative offset pagination uses a stable timestamp/UUID ordering and returns an empty page for out-of-range offsets.
 - tenant context is resolved by `uuid`, `slug` or `host` before entering business logic; the module-owned `TenantReadPort` covers read projection lookup by id/slug/domain for host resolver/provisioning consumers; `apps/server` resolver uses this port on the cache-miss path instead of raw entity lookup, and installer provisioning/verification uses slug projection before create-candidate decisions and verify step;
+- Tenant create/update and domain lookup share the host resolver's ASCII hostname
+  validator. Case and one final DNS root dot do not create a distinct domain
+  claim. Blank create input stores no domain; on update an omitted field
+  preserves the claim, while a supplied blank value clears it. Malformed
+  nonblank input fails validation instead of querying a different host;
 - Events owns delivery selection. The host supplies its transactional publisher to Tenant for lifecycle and locale-policy writes. The installer resolves the database publisher through Events before seeding the tenant;
 - `TenantService::new` supports readers. `TenantService::with_event_bus` admits event-producing writes. A missing or failing publisher rolls back the mutation and any locale receipt;
 - installer/bootstrap callers delegate tenant creation to `ensure_tenant`; its owner-side replay keeps independent provisioning calls idempotent without host-local retries;

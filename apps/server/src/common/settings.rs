@@ -824,24 +824,19 @@ impl RustokSettings {
             .tenant
             .base_domains
             .iter()
-            .map(|value| value.trim().trim_end_matches('.').to_ascii_lowercase())
-            .filter(|value| !value.is_empty())
-            .collect();
-
+            .map(|domain| {
+                TenantIdentifierValidator::validate_host(domain).map_err(|error| {
+                    settings_validation_error(format!(
+                        "invalid rustok.tenant.base_domains entry `{domain}`: {error}"
+                    ))
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         parsed
             .tenant
             .base_domains
-            .sort_by_key(|domain| std::cmp::Reverse(domain.len()));
+            .sort_by(|left, right| right.len().cmp(&left.len()).then_with(|| left.cmp(right)));
         parsed.tenant.base_domains.dedup();
-
-        for base_domain in &parsed.tenant.base_domains {
-            TenantIdentifierValidator::validate_host(base_domain).map_err(|error| {
-                serde_json::Error::io(std::io::Error::new(
-                    std::io::ErrorKind::InvalidInput,
-                    format!("invalid rustok.tenant.base_domains entry `{base_domain}`: {error}"),
-                ))
-            })?;
-        }
 
         parsed
             .tenant
@@ -2895,6 +2890,40 @@ mod tests {
         });
         let error = RustokSettings::from_settings(&Some(raw)).expect_err("unknown mode");
         assert!(error.to_string().contains("unknown variant"));
+    }
+
+    #[test]
+    fn tenant_base_domains_use_the_same_canonical_hostname_as_routing() {
+        let _guard = env_lock().lock().expect("env lock poisoned");
+        let _env_guard = EnvVarGuard::clear(EVENT_TRANSPORT_ENV);
+        let _host_mode_guard = EnvVarGuard::clear(RUNTIME_HOST_MODE_ENV);
+        let _redis_guard = EnvVarGuard::clear(RUSTOK_REDIS_URL_ENV);
+        let _redis_url_guard = EnvVarGuard::clear(REDIS_URL_ENV);
+        let raw = |base_domains| {
+            Some(serde_json::json!({
+                "rustok": { "tenant": { "resolution": "subdomain", "base_domains": base_domains } }
+            }))
+        };
+        let settings = RustokSettings::from_settings(&raw(vec![
+            " EXAMPLE.Test. ",
+            "another.test",
+            "example.test",
+        ]))
+        .expect("valid subdomain settings");
+        assert_eq!(
+            settings.tenant.base_domains,
+            ["another.test", "example.test"]
+        );
+
+        for malformed in ["example.test..", ".", " "] {
+            let error = RustokSettings::from_settings(&raw(vec!["example.test", malformed]))
+                .expect_err("malformed entries must not be rewritten or silently dropped");
+            assert!(
+                error
+                    .to_string()
+                    .contains("invalid rustok.tenant.base_domains")
+            );
+        }
     }
 
     #[test]

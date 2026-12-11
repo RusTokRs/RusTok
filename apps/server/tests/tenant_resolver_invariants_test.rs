@@ -212,25 +212,19 @@ async fn host_resolution_resolves_tenant_by_domain() {
     )
     .await;
 
-    let response = app
-        .oneshot(
-            Request::builder()
-                .uri("/tenant-probe")
-                .header("host", "resolver-host.example.test")
-                .body(Body::empty())
-                .expect("request"),
-        )
-        .await
-        .expect("host resolver request should complete");
-
-    let status = response.status();
-    let body = to_bytes(response.into_body(), usize::MAX)
-        .await
-        .expect("body should read");
-
-    assert_eq!(status, StatusCode::OK);
-    let payload: serde_json::Value = serde_json::from_slice(&body).expect("json payload");
-    assert_eq!(payload["slug"], "resolver-host");
+    for host in [
+        "resolver-host.example.test",
+        "Resolver-Host.Example.TEST.:443",
+    ] {
+        assert_eq!(
+            request_host_tenant_slug(&app, host).await,
+            (StatusCode::OK, Some("resolver-host".to_string()))
+        );
+    }
+    assert_eq!(
+        request_host_tenant_slug(&app, "resolver-host.example.test..").await,
+        (StatusCode::BAD_REQUEST, None)
+    );
 }
 
 #[tokio::test]

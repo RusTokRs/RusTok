@@ -413,13 +413,9 @@ fn effective_host(
             value: host.clone(),
             reason: error.to_string(),
         })?;
-    let host_without_port = authority.host();
-    let canonical_host = host_without_port
-        .strip_suffix('.')
-        .unwrap_or(host_without_port);
-    TenantIdentifierValidator::validate_host(canonical_host).map_err(|error| {
+    TenantIdentifierValidator::validate_host(authority.host()).map_err(|error| {
         TenantResolutionError::InvalidHost {
-            value: canonical_host.to_string(),
+            value: authority.host().to_string(),
             reason: error.to_string(),
         }
     })
@@ -433,13 +429,15 @@ pub(crate) fn subdomain_identifier(
     // label. Typed runtime settings need not have passed through the JSON
     // loader's length sort. An exact configured base must never be treated
     // as a tenant under a shorter configured base.
-    let mut selected: Option<(&str, &String, usize)> = None;
+    let mut selected: Option<(&str, &str, usize)> = None;
     for base_domain in base_domains {
-        let normalized_base = base_domain
-            .trim()
-            .strip_suffix('.')
-            .unwrap_or(base_domain.trim());
-        let candidate = if host.eq_ignore_ascii_case(normalized_base) {
+        let normalized_base =
+            TenantIdentifierValidator::validate_host(base_domain).map_err(|error| {
+                TenantResolutionError::InvalidPolicy(format!(
+                    "invalid rustok.tenant.base_domains entry `{base_domain}`: {error}"
+                ))
+            })?;
+        let candidate = if host.eq_ignore_ascii_case(&normalized_base) {
             ""
         } else {
             let suffix = format!(".{normalized_base}");
@@ -471,13 +469,13 @@ pub(crate) fn subdomain_identifier(
     if candidate.is_empty() {
         return Err(TenantResolutionError::BaseDomainRequiresTenantSlug {
             host: host.to_string(),
-            base_domain: base_domain.clone(),
+            base_domain: base_domain.to_string(),
         });
     }
     if candidate.contains('.') {
         return Err(TenantResolutionError::NestedSubdomain {
             host: host.to_string(),
-            base_domain: base_domain.clone(),
+            base_domain: base_domain.to_string(),
         });
     }
     Ok(candidate.to_ascii_lowercase())
@@ -908,6 +906,18 @@ mod tests {
                 Err(TenantResolutionError::NoBaseDomainMatch { .. })
             ));
         }
+    }
+
+    #[test]
+    fn malformed_subdomain_base_cannot_fall_back_to_a_shorter_base() {
+        let domains = vec![
+            "example.test".to_string(),
+            "division.example.test..".to_string(),
+        ];
+        assert!(matches!(
+            subdomain_identifier("store.example.test", &domains),
+            Err(TenantResolutionError::InvalidPolicy(_))
+        ));
     }
 
     #[test]

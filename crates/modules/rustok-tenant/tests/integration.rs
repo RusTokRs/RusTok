@@ -251,10 +251,11 @@ async fn duplicate_domain_is_a_named_conflict_on_create_and_update() {
         .create_tenant(CreateTenantInput {
             name: "First".to_string(),
             slug: "first".to_string(),
-            domain: Some("shared.example".to_string()),
+            domain: Some("  Shared.Example.  ".to_string()),
         })
         .await
         .expect("first tenant should be created");
+    assert_eq!(first.domain.as_deref(), Some("shared.example"));
 
     // `tenants.domain` is unique and drives host-based resolution, so a second
     // tenant must not be able to claim the same host.
@@ -286,34 +287,35 @@ async fn duplicate_domain_is_a_named_conflict_on_create_and_update() {
         .expect("second tenant should be created on its own domain");
 
     // Re-saving a tenant with its own current domain must stay allowed.
-    service
+    let updated = service
         .update_tenant(
             first.id,
             UpdateTenantInput {
                 name: Some("First Renamed".to_string()),
-                domain: Some("shared.example".to_string()),
+                domain: Some("  SHARED.EXAMPLE. ".to_string()),
                 is_active: None,
                 settings: None,
             },
         )
         .await
         .expect("a tenant may keep its own domain");
+    assert_eq!(updated.domain.as_deref(), Some("shared.example"));
 
     // Taking another tenant's domain must be rejected.
-    let stolen = service
+    let conflict = service
         .update_tenant(
             second.id,
             UpdateTenantInput {
                 name: None,
-                domain: Some("shared.example".to_string()),
+                domain: Some("SHARED.Example.".to_string()),
                 is_active: None,
                 settings: None,
             },
         )
         .await;
     assert!(
-        matches!(stolen, Err(TenantError::DomainAlreadyExists(ref domain)) if domain == "shared.example"),
-        "moving a tenant onto another tenant's domain must fail as DomainAlreadyExists, got {stolen:?}"
+        matches!(conflict, Err(TenantError::DomainAlreadyExists(ref domain)) if domain == "shared.example"),
+        "moving a tenant onto another tenant's domain must fail as DomainAlreadyExists, got {conflict:?}"
     );
 
     let unchanged = service
@@ -535,7 +537,7 @@ async fn tenant_read_port_preserves_projection_and_inactive_degraded_mode() {
 }
 
 #[tokio::test]
-async fn tenant_read_port_resolves_domain_and_validates_blank_domain() {
+async fn tenant_read_port_resolves_canonical_domain_and_rejects_malformed_selectors() {
     let db = setup_db().await;
     let service = outbox_service(db);
 
@@ -558,7 +560,7 @@ async fn tenant_read_port_resolves_domain_and_validates_blank_domain() {
             )
             .with_deadline(std::time::Duration::from_millis(500)),
             TenantReadRequest {
-                selector: TenantReadSelector::Domain("domain-read.example".to_string()),
+                selector: TenantReadSelector::Domain("  DOMAIN-Read.Example.  ".to_string()),
                 include_inactive: false,
             },
         )
@@ -569,26 +571,30 @@ async fn tenant_read_port_resolves_domain_and_validates_blank_domain() {
     assert_eq!(projection.slug, "domain-read-tenant");
     assert_eq!(projection.domain.as_deref(), Some("domain-read.example"));
 
-    let blank_domain = service
-        .read_tenant(
-            PortContext::new(
-                tenant.id.to_string(),
-                PortActor::service("tenant-domain-resolution-test"),
-                "en",
-                "corr-blank-domain".to_string(),
+    for (domain, code) in [
+        ("   ", "tenant.domain_empty"),
+        ("domain-read.example..", "tenant.validation_failed"),
+    ] {
+        let error = service
+            .read_tenant(
+                PortContext::new(
+                    tenant.id.to_string(),
+                    PortActor::service("tenant-domain-resolution-test"),
+                    "en",
+                    "corr-invalid-domain",
+                )
+                .with_deadline(std::time::Duration::from_millis(500)),
+                TenantReadRequest {
+                    selector: TenantReadSelector::Domain(domain.to_string()),
+                    include_inactive: false,
+                },
             )
-            .with_deadline(std::time::Duration::from_millis(500)),
-            TenantReadRequest {
-                selector: TenantReadSelector::Domain("   ".to_string()),
-                include_inactive: false,
-            },
-        )
-        .await
-        .expect_err("blank domain selectors must map to typed validation errors");
-
-    assert_eq!(blank_domain.kind, PortErrorKind::Validation);
-    assert_eq!(blank_domain.code, "tenant.domain_empty");
-    assert!(!blank_domain.retryable);
+            .await
+            .expect_err("invalid selectors must map to typed validation errors");
+        assert_eq!(error.kind, PortErrorKind::Validation);
+        assert_eq!(error.code, code);
+        assert!(!error.retryable);
+    }
 }
 
 #[tokio::test]

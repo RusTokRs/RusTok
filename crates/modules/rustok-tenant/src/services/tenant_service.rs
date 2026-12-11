@@ -9,7 +9,9 @@ use sha2::{Digest, Sha256};
 use tracing::instrument;
 use uuid::Uuid;
 
-use rustok_core::{events::TransactionalEventBus, generate_id};
+use rustok_core::{
+    events::TransactionalEventBus, generate_id, tenant_validation::TenantIdentifierValidator,
+};
 use rustok_events::DomainEvent;
 
 use crate::dto::{CreateTenantInput, TenantModuleResponse, TenantResponse, UpdateTenantInput};
@@ -48,9 +50,8 @@ impl TenantService {
 
     #[instrument(skip(self, input), fields(slug = %input.slug))]
     pub async fn create_tenant(&self, input: CreateTenantInput) -> TenantResult<TenantResponse> {
-        let slug =
-            rustok_core::tenant_validation::TenantIdentifierValidator::validate_slug(&input.slug)
-                .map_err(|e| TenantError::Validation(e.to_string()))?;
+        let slug = TenantIdentifierValidator::validate_slug(&input.slug)
+            .map_err(|e| TenantError::Validation(e.to_string()))?;
         let name = input.name.trim().to_string();
         if name.is_empty() {
             return Err(TenantError::Validation(
@@ -62,22 +63,12 @@ impl TenantService {
                 "tenant name cannot exceed 255 characters".to_string(),
             ));
         }
-        let domain = match input.domain {
-            Some(raw) => {
-                let trimmed = raw.trim();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    let valid =
-                        rustok_core::tenant_validation::TenantIdentifierValidator::validate_host(
-                            trimmed,
-                        )
-                        .map_err(|e| TenantError::Validation(e.to_string()))?;
-                    Some(valid)
-                }
-            }
-            None => None,
-        };
+        let domain = input
+            .domain
+            .as_deref()
+            .map(optional_domain)
+            .transpose()?
+            .flatten();
 
         tracing::debug!(slug = %slug, name = %name, ?domain, "creating tenant");
 
@@ -170,7 +161,7 @@ impl TenantService {
         input: CreateTenantInput,
     ) -> TenantResult<(TenantResponse, bool)> {
         let slug = input.slug.trim().to_string();
-        let slug = rustok_core::tenant_validation::TenantIdentifierValidator::validate_slug(&slug)
+        let slug = TenantIdentifierValidator::validate_slug(&slug)
             .map_err(|e| TenantError::Validation(e.to_string()))?;
         tracing::debug!(slug = %slug, "ensuring tenant");
 
@@ -240,14 +231,7 @@ impl TenantService {
 
     #[instrument(skip(self), fields(domain = %domain))]
     pub async fn get_tenant_by_domain(&self, domain: &str) -> TenantResult<TenantResponse> {
-        // Domains are stored canonicalized (trimmed, lowercased, no trailing
-        // dot) by the write boundary and by host resolution, so canonicalize
-        // identically here instead of exact-matching raw caller input.
-        let domain = domain.trim().strip_suffix('.').unwrap_or(domain.trim());
-        let domain = domain.to_lowercase();
-        if domain.is_empty() {
-            return Err(TenantError::NotFound);
-        }
+        let domain = optional_domain(domain)?.ok_or(TenantError::NotFound)?;
         tracing::debug!(domain = %domain, "getting tenant by domain");
         let model = tenant::Entity::find()
             .filter(tenant::Column::Domain.eq(domain))
@@ -302,25 +286,14 @@ impl TenantService {
             }
             active.name = Set(name);
         }
-        let mut requested_domain: Option<String> = None;
-        if let Some(domain) = input.domain {
-            let trimmed = domain.trim();
-            if trimmed.is_empty() {
-                active.domain = Set(None);
-            } else {
-                let valid =
-                    rustok_core::tenant_validation::TenantIdentifierValidator::validate_host(
-                        trimmed,
-                    )
-                    .map_err(|e| TenantError::Validation(e.to_string()))?;
-                // Moving a tenant onto another tenant's domain would make
-                // host-based resolution ambiguous, so the same uniqueness rule
-                // that guards creation applies here, ignoring this tenant's own
-                // current row.
-                ensure_domain_available(&txn, &valid, Some(tenant_id)).await?;
-                requested_domain = Some(valid.clone());
-                active.domain = Set(Some(valid));
+        let mut requested_domain = None;
+        if let Some(raw_domain) = input.domain {
+            requested_domain = optional_domain(&raw_domain)?;
+            if let Some(domain) = &requested_domain {
+                // Keep an existing claim on this row, but reject a claim owned by another tenant.
+                ensure_domain_available(&txn, domain, Some(tenant_id)).await?;
             }
+            active.domain = Set(requested_domain.clone());
         }
         if let Some(is_active) = input.is_active {
             active.is_active = Set(is_active);
@@ -749,6 +722,16 @@ async fn lock_tenant_for_owner_write(
         }
     };
     tenant.ok_or(TenantError::NotFound)
+}
+
+/// Blank input means no domain; all nonblank identifiers share the routing grammar.
+fn optional_domain(raw: &str) -> TenantResult<Option<String>> {
+    if raw.trim().is_empty() {
+        return Ok(None);
+    }
+    TenantIdentifierValidator::validate_host(raw)
+        .map(Some)
+        .map_err(|error| TenantError::Validation(error.to_string()))
 }
 
 /// Backend-portable unique-constraint detection using SeaORM's SQLSTATE discriminator.
