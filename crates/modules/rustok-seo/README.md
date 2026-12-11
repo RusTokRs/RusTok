@@ -43,6 +43,9 @@
   envelope (`errors[].extensions.code`)
 - provide shared SEO capability contracts that owner modules can embed into their own admin UI
 - expose admin and storefront read/write surfaces through GraphQL, HTTP, and Leptos server functions
+- use `rustok-media-ports` for optional OpenGraph image enrichment. SEO
+  keeps the target owner's image fields without a provider and does not link
+  the Media runtime.
 - require host runtimes to inject `ModuleRuntimeExtensions` for SEO target registry lookup; built-in registries are test-only helpers, not production fallback behavior
 
 ## Entry points

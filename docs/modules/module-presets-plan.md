@@ -308,6 +308,18 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   preserves tenant opt-out. Remote Media upload, in-flight work during owner
   removal, and real admitted rollout are separate gates. Installer apply still requires an admitted immutable
   distribution; MP-05 and the deployment controller remain open.
+  SEO now links only the Media read-port contract and does not retain the
+  Media implementation when the provider is absent. Full removal still
+  requires compatible manifest membership: Profiles and Forum have real
+  hard dependencies on Media and must be explicitly removed first, not
+  cascaded. Server default roots for Media and Profiles and strong Media
+  edges in embedded Leptos admin/storefront still block an exact Media-free
+  release. Even with those server roots manually excluded, Cargo retains the
+  Media implementation through the admin picker (also used by Brand and Pages),
+  Profiles brought in by Blog and Customer, and the composed migration package.
+  Separate the migration provider from runtime linkage without removing
+  historical migrations. Media remains outside live native membership
+  candidate admission.
 - AI ↔ Order uses the same automatic membership rule. It replaces the host's
   direct AI-to-checkout wiring with a factory for a read-only status reader.
   Shipped profiles default to enabling the connector with Order; the reader still

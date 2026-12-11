@@ -18860,7 +18860,7 @@ dependencies = [
  "rustok-content-orchestration",
  "rustok-core",
  "rustok-forum",
- "rustok-media",
+ "rustok-media-ports",
  "rustok-outbox",
  "rustok-pages",
  "rustok-product",
