@@ -44,6 +44,8 @@ pub fn RbacAdmin() {
     let _ = format_rbac_admin_bootstrap_error;
     let _ = transport::fetch_bootstrap;
     let _ = transport::mutation_scope_for_selected_path;
+    let _ = current_preview.get_untracked();
+    ${options.missingRecoveryScope ? "" : "let _ = data.matches_catalog_scope(&scope, &tenant_slug);"}
     ${options.rawTransport ? "let _ = native_server_adapter::fetch_bootstrap_native;" : ""}
     ${options.rawApi ? "api::fetch_bootstrap().await;" : ""}
     ${options.serverInUi ? "#[server] async fn bad() {}" : ""}
@@ -68,16 +70,23 @@ pub async fn ${handler}() -> UiTransportResult<()> {
         || ${options.missingGraphql && operation === "delete_role" ? "missing()" : `graphql_adapter::${handler}()`},
     ).await
 }`).join("\n")}
+pub async fn refresh_role_catalog() -> UiTransportResult<()> {
+    execute_transport_policy(
+        "rbac.refresh_role_catalog", selected_transport_path(),
+        UiTransportRetrySafety::SafeToRetry, ${Boolean(options.recoveryFallback)},
+        fetch_bootstrap_native, || graphql_adapter::fetch_bootstrap(),
+    ).await
+}
 ${options.graphqlInTransport ? "fn graphql_fallback() {}" : ""}
 ${options.serverInFacade ? "#[server] async fn bad() {}" : ""}
 `);
   writeFixtureFile(root, "crates/modules/rustok-rbac/admin/src/transport/graphql_adapter.rs",
-    `fn execute_scoped_mutation() { scope.matches_graphql(); }
+    `fn execute_scoped_graphql_request() { scope.matches_graphql(); }
 ` +
     operations.map(([operation, handler, , , doc]) => operation === "bootstrap"
       ? `pub async fn ${handler}() { execute_graphql(${doc}).await; }`
       : `pub async fn ${handler}(scope: RbacMutationScope) {
-          ${options.unscopedGraphql && operation === "create_role" ? "execute_graphql" : "execute_scoped_mutation"}(${doc}).await;
+          ${options.unscopedGraphql && operation === "create_role" ? "execute_graphql" : "execute_scoped_graphql_request"}(${doc}).await;
         }`
     ).join("\n"));
   writeFixtureFile(root, "crates/modules/rustok-rbac/admin/src/transport/documents.rs",
@@ -90,16 +99,17 @@ pub async fn fetch_bootstrap_native() -> Result<(), ServerFnError> {
   ${options.missingTenantPolicy ? "" : "provider.0.permission_availability(&tenant.id).await?;"}
   Ok(())
 }
-fn execute_owner_mutation() { scope.matches_native(tenant.id, auth.session_id); }
+fn execute_scoped_owner_request() { scope.matches_native(tenant.id, auth.session_id); }
 ${operations.filter(([operation]) => operation !== "bootstrap").map(([, handler]) => `
 #[server]
 pub async fn ${handler}_native(scope: RbacMutationScope) {
-  execute_owner_mutation(QUERY, variables, scope).await;
+  execute_scoped_owner_request(QUERY, variables, scope).await;
 }
 `).join("\n")}
 `);
   writeFixtureFile(root, "crates/modules/rustok-rbac/docs/implementation-plan.md", "selected native/GraphQL\nverify-rbac-admin-boundary.mjs\n");
   writeFixtureFile(root, "docs/modules/registry.md", "verify-rbac-admin-boundary.mjs\n");
+  writeFixtureFile(root, "apps/next-admin/packages/rbac/src/components/assign-role-dialog.tsx", "listAssignableUserRoles(targetId, options);");
   if (options.legacyApiFile) {
     writeFixtureFile(root, "crates/modules/rustok-rbac/admin/src/api.rs", "pub async fn fetch_bootstrap() {}\n");
   }
@@ -171,4 +181,12 @@ test("RBAC admin boundary verifier rejects native bootstrap without shared tenan
 
 test("RBAC admin boundary verifier rejects direct GraphQL dispatch for role drafts", () => {
   expectFailure({ unscopedGraphql: true }, /create_role must check the draft scope before sending/);
+});
+
+test("RBAC verifier rejects a fallback for catalog reconciliation", () => {
+  expectFailure({ recoveryFallback: true }, /catalog reconciliation must not fall back/);
+});
+
+test("RBAC verifier rejects catalog reconciliation without the original scope", () => {
+  expectFailure({ missingRecoveryScope: true }, /reconciliation must verify the original role form scope/);
 });

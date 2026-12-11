@@ -14,6 +14,58 @@ pub struct RbacAdminBootstrap {
     pub role_assignment_history_allowed: bool,
 }
 
+impl RbacAdminBootstrap {
+    pub(crate) fn matches_catalog_scope(
+        &self,
+        scope: &RbacMutationScope,
+        tenant_slug: &str,
+    ) -> bool {
+        !tenant_slug.is_empty()
+            && self.tenant_slug == tenant_slug
+            && self.mutation_scope.as_ref() == Some(scope)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn role_catalog_recovery_requires_the_original_tenant_session_and_transport() {
+    let tenant = Uuid::new_v4();
+    let session = Uuid::new_v4();
+    let native = RbacMutationScope::Native {
+        tenant_id: tenant,
+        session_id: session,
+    };
+    let data = RbacAdminBootstrap {
+        tenant_slug: "original".into(),
+        current_user_id: String::new(),
+        inferred_role: String::new(),
+        granted_permissions: vec![],
+        module_permissions: vec![],
+        roles: vec![],
+        write_capabilities: Default::default(),
+        mutation_scope: Some(native.clone()),
+        role_assignment_history_allowed: false,
+    };
+    assert!(data.matches_catalog_scope(&native, "original"));
+    assert!(!data.matches_catalog_scope(&native, "other"));
+    for other in [
+        RbacMutationScope::Native {
+            tenant_id: Uuid::new_v4(),
+            session_id: session,
+        },
+        RbacMutationScope::Native {
+            tenant_id: tenant,
+            session_id: Uuid::new_v4(),
+        },
+        RbacMutationScope::Graphql {
+            tenant_slug: Some("original".into()),
+            session_id: session,
+        },
+    ] {
+        assert!(!data.matches_catalog_scope(&other, "original"));
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RbacWriteCapabilities {
@@ -22,7 +74,7 @@ pub struct RbacWriteCapabilities {
 }
 
 /// Carries the observed tenant/session boundary, never a credential.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RbacMutationScope {
     Native {
         tenant_id: Uuid,

@@ -104,6 +104,24 @@ pub async fn fetch_bootstrap(
     .await
 }
 
+/// Reconciliation of a write only reads through the form's selected transport.
+pub async fn refresh_role_catalog(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    user: Option<AuthUser>,
+) -> UiTransportResult<RbacAdminBootstrap> {
+    execute_transport_policy(
+        "rbac.refresh_role_catalog",
+        selected_transport_path(),
+        UiTransportRetrySafety::SafeToRetry,
+        false,
+        fetch_bootstrap_native,
+        || graphql_adapter::fetch_bootstrap(token, tenant_slug, locale, user),
+    )
+    .await
+}
+
 /// Mutations are at-most-once. Never retry through another transport after an
 /// uncertain response because the owner may already have committed the transaction.
 pub async fn create_role(

@@ -55,6 +55,10 @@ role lookup is used to reinterpret records.
 Role dialogs display details only for recognized GraphQL owner refusals.
 Internal, gateway and uncertain failures prompt the operator to check current
 role state instead of implying that the write was rolled back.
+If a create, edit or delete has no matching receipt, the role catalog is
+reread in the same session and tenant without resubmitting. The open form
+keeps its draft for review but cannot write again; a new form uses the fresh
+catalog. If the read fails, retry the read before opening another role form.
 
 ## Filtering
 

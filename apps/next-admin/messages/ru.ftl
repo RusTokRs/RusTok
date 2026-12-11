@@ -1821,3 +1821,6 @@ digital-keys-noOrders = Заказов не найдено.
 digital-keys-orderReceived = Принят (UTC)
 digital-keys-orderRejected = Отклонён
 digital-keys-orderAwaitingIssue = Ожидает выдачи
+rbac-recovery-reading = Обновляем список ролей…
+rbac-recovery-failed = Не удалось обновить список ролей. Повторите чтение перед открытием новой формы.
+rbac-reopen-draft = Эту форму нельзя отправить повторно. Закройте её и откройте новую из обновлённого списка ролей.

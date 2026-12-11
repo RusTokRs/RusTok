@@ -82,3 +82,6 @@ rbac-history-open = View history
 rbac-mutation-unconfirmed = Could not confirm the role change. Check the current role before trying again.
 rbac-error-unavailable = RBAC data could not be loaded
 rbac-error-signInRequired = Sign in to continue
+rbac-roles-recoveryReading = Refreshing roles…
+rbac-roles-recoveryFailed = Could not refresh roles. Retry the read before opening a new form.
+rbac-roles-reopenDraft = This form cannot be submitted again. Close it and reopen from the refreshed role list.

@@ -20,6 +20,9 @@ interface DeleteRoleDialogProps {
   role: RoleInfo | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onUnconfirmed: () => void;
+  writeBlocked: boolean;
+  draftBlocked: boolean;
   onDeleted?: (roleId: string) => void;
   token?: string | null;
   tenantSlug?: string | null;
@@ -31,6 +34,9 @@ export function DeleteRoleDialog({
   role,
   open,
   onOpenChange,
+  onUnconfirmed,
+  writeBlocked,
+  draftBlocked,
   onDeleted,
   token,
   tenantSlug,
@@ -48,7 +54,7 @@ export function DeleteRoleDialog({
 
   const handleDelete = async () => {
     const roleId = role.id;
-    if (pending.current || !roleId) return;
+    if (pending.current || writeBlocked || !roleId) return;
     if (isSuperAdmin) {
       toast.error(t('system-protected-tooltip'));
       return;
@@ -71,6 +77,7 @@ export function DeleteRoleDialog({
         onOpenChange(false);
       } catch (err: unknown) {
         if (!mounted.current) return;
+        onUnconfirmed();
         toast.error(
           roleMutationFailureDetail(err) ?? t('mutation-unconfirmed')
         );
@@ -113,6 +120,7 @@ export function DeleteRoleDialog({
           </div>
         )}
 
+        {draftBlocked && <p role='status' className='text-sm'>{t('reopen-draft')}</p>}
         <DialogFooter className='mt-4 flex gap-2 sm:justify-end'>
           <Button
             type='button'
@@ -127,7 +135,7 @@ export function DeleteRoleDialog({
             type='button'
             variant='destructive'
             onClick={handleDelete}
-            disabled={submitting || isSuperAdmin || !role.id}
+            disabled={submitting || writeBlocked || isSuperAdmin || !role.id}
             className='text-xs'
           >
             {submitting ? t('btn-deleting') : t('btn-delete')}

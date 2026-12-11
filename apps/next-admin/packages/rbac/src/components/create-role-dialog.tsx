@@ -25,6 +25,9 @@ import { PermissionMatrix } from './permission-matrix';
 interface CreateRoleDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onUnconfirmed: () => void;
+  writeBlocked: boolean;
+  draftBlocked: boolean;
   platformPermissions: PlatformPermissionItem[];
   onCreated?: (role: RoleInfo) => void;
   token?: string | null;
@@ -36,6 +39,9 @@ interface CreateRoleDialogProps {
 export function CreateRoleDialog({
   open,
   onOpenChange,
+  onUnconfirmed,
+  writeBlocked,
+  draftBlocked,
   platformPermissions,
   onCreated,
   token,
@@ -87,7 +93,7 @@ export function CreateRoleDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pending.current) return;
+    if (pending.current || writeBlocked) return;
     const cleanName = name.trim();
     const cleanSlug = slug.trim().toLowerCase();
 
@@ -125,10 +131,12 @@ export function CreateRoleDialog({
           resetForm();
           onOpenChange(false);
         } else {
-          toast.error(t('toast-error'));
+          onUnconfirmed();
+          toast.error(t('mutation-unconfirmed'));
         }
       } catch (err: unknown) {
         if (!mounted.current) return;
+        onUnconfirmed();
         toast.error(
           roleMutationFailureDetail(err) ?? t('mutation-unconfirmed')
         );
@@ -215,6 +223,7 @@ export function CreateRoleDialog({
             />
           </div>
 
+          {draftBlocked && <p role='status' className='text-sm'>{t('reopen-draft')}</p>}
           <DialogFooter className='border-t pt-3'>
             <Button
               type='button'
@@ -229,7 +238,7 @@ export function CreateRoleDialog({
             >
               {t('btn-cancel')}
             </Button>
-            <Button type='submit' disabled={submitting} className='text-xs'>
+            <Button type='submit' disabled={submitting || writeBlocked} className='text-xs'>
               {submitting ? t('btn-saving') : t('btn-create')}
             </Button>
           </DialogFooter>

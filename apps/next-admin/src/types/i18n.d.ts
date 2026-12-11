@@ -2140,6 +2140,12 @@ export type AppMessageKey =
   | 'rbac.perms.total'
   | 'rbac-perms-unassigned'
   | 'rbac.perms.unassigned'
+  | 'rbac-recovery-failed'
+  | 'rbac.recovery.failed'
+  | 'rbac-recovery-reading'
+  | 'rbac.recovery.reading'
+  | 'rbac-reopen-draft'
+  | 'rbac.reopen.draft'
   | 'rbac-role-desc-admin'
   | 'rbac.role.desc.admin'
   | 'rbac-role-desc-custom'
@@ -5492,6 +5498,12 @@ export interface AppMessageArgs {
   'rbac.perms.total': { 'count': string | number | Date };
   'rbac-perms-unassigned'?: Record<string, never>;
   'rbac.perms.unassigned'?: Record<string, never>;
+  'rbac-recovery-failed'?: Record<string, never>;
+  'rbac.recovery.failed'?: Record<string, never>;
+  'rbac-recovery-reading'?: Record<string, never>;
+  'rbac.recovery.reading'?: Record<string, never>;
+  'rbac-reopen-draft'?: Record<string, never>;
+  'rbac.reopen.draft'?: Record<string, never>;
   'rbac-role-desc-admin'?: Record<string, never>;
   'rbac.role.desc.admin'?: Record<string, never>;
   'rbac-role-desc-custom'?: Record<string, never>;
@@ -8845,6 +8857,12 @@ export interface AppMessages {
   'rbac.perms.total': { 'count': string | number | Date };
   'rbac-perms-unassigned': Record<string, never>;
   'rbac.perms.unassigned': Record<string, never>;
+  'rbac-recovery-failed': Record<string, never>;
+  'rbac.recovery.failed': Record<string, never>;
+  'rbac-recovery-reading': Record<string, never>;
+  'rbac.recovery.reading': Record<string, never>;
+  'rbac-reopen-draft': Record<string, never>;
+  'rbac.reopen.draft': Record<string, never>;
   'rbac-role-desc-admin': Record<string, never>;
   'rbac.role.desc.admin': Record<string, never>;
   'rbac-role-desc-custom': Record<string, never>;

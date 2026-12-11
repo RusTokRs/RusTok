@@ -1831,3 +1831,6 @@ digital-keys-noOrders = No orders match.
 digital-keys-orderReceived = Accepted at (UTC)
 digital-keys-orderRejected = Rejected
 digital-keys-orderAwaitingIssue = Awaiting issue
+rbac-recovery-reading = Refreshing roles…
+rbac-recovery-failed = Could not refresh roles. Retry the read before opening a new form.
+rbac-reopen-draft = This form cannot be submitted again. Close it and reopen from the refreshed role list.

@@ -15,7 +15,8 @@ import {
   IconUserPlus,
   IconPlus
 } from '@tabler/icons-react';
-import type { PlatformPermissionItem, RbacWriteCapabilities, RoleInfo } from '../api/roles';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
+import { loadRbacOverview, type PlatformPermissionItem, type RbacWriteCapabilities, type RoleInfo } from '../api/roles';
 import { RolesTable } from './roles-table';
 import { AssignmentHistory } from './assignment-history';
 import { PermissionsTable } from './permissions-table';
@@ -39,8 +40,8 @@ interface RbacViewProps {
 
 export function RbacView({
   roles: initialRoles,
-  platformPermissions,
-  writeCapabilities,
+  platformPermissions: initialPermissions,
+  writeCapabilities: initialCapabilities,
   historyAllowed,
   initialHistoryUser = null,
   onAuthorityChanged,
@@ -50,7 +51,14 @@ export function RbacView({
   expectedSessionId
 }: RbacViewProps) {
   const t = useTranslations('rbac');
+  const [writeCapabilities, setWriteCapabilities] = React.useState(initialCapabilities);
+  const [platformPermissions, setPlatformPermissions] = React.useState(initialPermissions);
   const { manageRoleDefinitions, assignUserRoles } = writeCapabilities;
+  const [catalogState, setCatalogState] = React.useState<'current' | 'reading' | 'stale'>('current');
+  const [draftBlocked, setDraftBlocked] = React.useState(false);
+  const recovery = useAdminSubmission();
+  const catalogBlocked = catalogState !== 'current';
+  const writeBlocked = draftBlocked || catalogBlocked || !manageRoleDefinitions;
   const [roles, setRoles] = React.useState<RoleInfo[]>(initialRoles);
   // Dialog states
   const [createDialogOpen, setCreateDialogOpen] = React.useState(false);
@@ -78,23 +86,65 @@ export function RbacView({
     setRoles((prev) => prev.filter((r) => r.id !== deletedId));
   };
 
+  // The view is keyed by the verified tenant/session. Reconcile the read
+  // without replacing the mounted form or treating a read as a write receipt.
+  function refreshCatalog() {
+    if (recovery.pending.current) return;
+    setCatalogState('reading');
+    void recovery.submit(async () => {
+      try {
+        const current = await loadRbacOverview({ token, tenantSlug, tenantId, expectedSessionId });
+        if (!recovery.mounted.current) return;
+        setRoles(current.roles);
+        setPlatformPermissions(current.platformPermissions);
+        setWriteCapabilities(current.rbacWriteCapabilities);
+        setCatalogState('current');
+      } catch {
+        if (recovery.mounted.current) setCatalogState('stale');
+      }
+    });
+  }
+
+  function handleUnconfirmed() {
+    setDraftBlocked(true);
+    refreshCatalog();
+  }
+
+  function handleOpenCreate() {
+    if (catalogBlocked || recovery.pending.current || !manageRoleDefinitions) return;
+    setDraftBlocked(false);
+    setCreateDialogOpen(true);
+  }
+
   const handleOpenEdit = (role: RoleInfo) => {
+    if (catalogBlocked || recovery.pending.current || !manageRoleDefinitions) return;
+    setDraftBlocked(false);
     setSelectedRole(role);
     setEditDialogOpen(true);
   };
 
   const handleOpenDelete = (role: RoleInfo) => {
+    if (catalogBlocked || recovery.pending.current || !manageRoleDefinitions) return;
+    setDraftBlocked(false);
     setSelectedRole(role);
     setDeleteDialogOpen(true);
   };
 
   const handleOpenAssign = (roleId?: string) => {
+    if (catalogBlocked || recovery.pending.current || !assignUserRoles) return;
     setAssignRoleId(roleId);
     setAssignDialogOpen(true);
   };
 
   return (
     <div className='space-y-6'>
+      {catalogState === 'reading' && <p role='status'>{t('recovery-reading')}</p>}
+      {catalogState === 'stale' && (
+        <div className='flex items-center gap-2'>
+          <p role='alert'>{t('recovery-failed')}</p>
+          <Button variant='outline' onClick={refreshCatalog}>{t('btn-retry')}</Button>
+        </div>
+      )}
       <Tabs defaultValue={historyAllowed && initialHistoryUser ? 'assignment-history' : 'roles'} className='w-full'>
         <div className='flex flex-col justify-between gap-4 pb-2 sm:flex-row sm:items-center'>
           <TabsList>
@@ -116,7 +166,7 @@ export function RbacView({
             {assignUserRoles && <Button
               size='sm'
               variant='outline'
-              disabled={!roles.some((role) => role.id)}
+              disabled={catalogBlocked || !roles.some((role) => role.id)}
               onClick={() => handleOpenAssign()}
               className='flex items-center gap-1.5'
             >
@@ -125,7 +175,8 @@ export function RbacView({
             </Button>}
             {manageRoleDefinitions && <Button
               size='sm'
-              onClick={() => setCreateDialogOpen(true)}
+              onClick={handleOpenCreate}
+              disabled={catalogBlocked}
               className='flex items-center gap-1.5'
             >
               <IconPlus className='h-4 w-4' />
@@ -137,10 +188,10 @@ export function RbacView({
         <TabsContent value='roles' className='mt-4 space-y-4'>
           <RolesTable
             roles={roles}
-            onAssignRole={assignUserRoles ? handleOpenAssign : undefined}
-            onEditRole={manageRoleDefinitions ? handleOpenEdit : undefined}
-            onDeleteRole={manageRoleDefinitions ? handleOpenDelete : undefined}
-            onCreateRole={manageRoleDefinitions ? () => setCreateDialogOpen(true) : undefined}
+            onAssignRole={!catalogBlocked && assignUserRoles ? handleOpenAssign : undefined}
+            onEditRole={!catalogBlocked && manageRoleDefinitions ? handleOpenEdit : undefined}
+            onDeleteRole={!catalogBlocked && manageRoleDefinitions ? handleOpenDelete : undefined}
+            onCreateRole={!catalogBlocked && manageRoleDefinitions ? handleOpenCreate : undefined}
           />
         </TabsContent>
 
@@ -160,10 +211,13 @@ export function RbacView({
 
       {/* Create Custom Role Dialog */}
       <CreateRoleDialog
-        open={manageRoleDefinitions && createDialogOpen}
+        open={createDialogOpen}
         onOpenChange={setCreateDialogOpen}
         platformPermissions={platformPermissions}
         onCreated={handleRoleCreated}
+        onUnconfirmed={handleUnconfirmed}
+        writeBlocked={writeBlocked}
+        draftBlocked={draftBlocked}
         token={token}
         tenantSlug={tenantSlug}
         tenantId={tenantId}
@@ -173,10 +227,13 @@ export function RbacView({
       {/* Edit Role & Permissions Dialog */}
       <EditRoleDialog
         role={selectedRole}
-        open={manageRoleDefinitions && editDialogOpen}
+        open={editDialogOpen}
         onOpenChange={setEditDialogOpen}
         platformPermissions={platformPermissions}
         onUpdated={handleRoleUpdated}
+        onUnconfirmed={handleUnconfirmed}
+        writeBlocked={writeBlocked}
+        draftBlocked={draftBlocked}
         token={token}
         tenantSlug={tenantSlug}
         tenantId={tenantId}
@@ -186,9 +243,12 @@ export function RbacView({
       {/* Delete Role Confirmation Dialog */}
       <DeleteRoleDialog
         role={selectedRole}
-        open={manageRoleDefinitions && deleteDialogOpen}
+        open={deleteDialogOpen}
         onOpenChange={setDeleteDialogOpen}
         onDeleted={handleRoleDeleted}
+        onUnconfirmed={handleUnconfirmed}
+        writeBlocked={writeBlocked}
+        draftBlocked={draftBlocked}
         token={token}
         tenantSlug={tenantSlug}
         tenantId={tenantId}

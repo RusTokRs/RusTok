@@ -49,6 +49,10 @@ own admission. No date range or cursor is carried by the link.
 - Both Leptos transports show known owner refusals. Internal or unclassified
   write failures do not confirm the outcome; check the current role before
   another attempt. Host diagnostics stay server-side.
+- A create, edit or delete with no matching receipt rereads the role list on
+  the same transport and admits results only in the original tenant/session.
+  The form stays open for review, without allowing a repeat submission. If
+  the catalog read fails, retry the read before starting a new role form.
 - Read admission matches GraphQL (`settings:read` or `users:read`); an unavailable composed policy reader fails closed.
 
 - All role mutations require the tenant and session scope from the overview

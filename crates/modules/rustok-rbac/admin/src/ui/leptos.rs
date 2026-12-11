@@ -112,10 +112,17 @@ pub fn RbacAdmin() -> impl IntoView {
                             let reload_label = t(loc_str, "rbac.roles.reload", "Reload RBAC");
                             let view_model = build_rbac_admin_overview_view_model(loc_str, data.clone());
                             let granted_permissions = view_model.granted_permissions;
-                            let permission_rows = build_rbac_permission_rows(&data.module_permissions, &data.roles);
+                            let permission_rows = RwSignal::new(build_rbac_permission_rows(&data.module_permissions, &data.roles));
                             let role_token = token.get();
                             let role_tenant = tenant.get();
                             let observed_client = client_scope.get();
+                            let token_at_open = StoredValue::new(role_token.clone());
+                            let tenant_at_open = StoredValue::new(role_tenant.clone());
+                            let is_current = Signal::derive(move || {
+                                client_scope.get() == observed_client
+                                    && token.with(|value| token_at_open.with_value(|expected| value == expected))
+                                    && tenant.with(|value| tenant_at_open.with_value(|expected| value == expected))
+                            });
                             let initial_history_user = history_user_query.with(|query| {
                                 query.as_deref().and_then(|value| crate::core::parse_history_uuid(value).ok().flatten())
                             });
@@ -129,13 +136,6 @@ pub fn RbacAdmin() -> impl IntoView {
                                             .and_then(|id| id.parse::<uuid::Uuid>().ok()),
                                     )
                             }).map(|scope| {
-                                let token_at_open = StoredValue::new(role_token.clone());
-                                let tenant_at_open = StoredValue::new(role_tenant.clone());
-                                let is_current = Signal::derive(move || {
-                                    client_scope.get() == observed_client
-                                        && token.with(|value| token_at_open.with_value(|expected| value == expected))
-                                        && tenant.with(|value| tenant_at_open.with_value(|expected| value == expected))
-                                });
                                 view! { <RoleAssignmentHistory scope=scope token=role_token.clone()
                                     tenant=role_tenant.clone() locale=loc.clone() is_current=is_current
                                     initial_user_id=initial_history_user /> }
@@ -194,6 +194,9 @@ pub fn RbacAdmin() -> impl IntoView {
                                     can_manage_roles=can_manage_roles
                                     can_assign_role=can_assign_role
                                     mutation_scope=mutation_scope
+                                    tenant_slug=data.tenant_slug
+                                    is_current=is_current
+                                    permission_rows=permission_rows
                                     on_assign_started=Callback::new(move |_| set_assignment_confirmed.set(false))
                                     on_assigned=on_assigned
                                     on_mutated=on_mutated
@@ -227,6 +230,13 @@ fn InfoCard(label: String, value: String) -> impl IntoView {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RoleCatalogStatus {
+    Current,
+    Reading,
+    Stale,
+}
+
 #[component]
 fn RbacRolesGridSection(
     roles: Vec<RbacRoleInfo>,
@@ -236,6 +246,9 @@ fn RbacRolesGridSection(
     can_manage_roles: bool,
     can_assign_role: bool,
     mutation_scope: Option<RbacMutationScope>,
+    tenant_slug: String,
+    is_current: Signal<bool>,
+    permission_rows: RwSignal<Vec<RbacPermissionRowViewModel>>,
     on_assign_started: Callback<()>,
     on_assigned: Callback<()>,
     on_mutated: Callback<()>,
@@ -269,6 +282,67 @@ fn RbacRolesGridSection(
     let (assignment_role_id, set_assignment_role_id) = signal(String::new());
     let (assignment_user_id, set_assignment_user_id) = signal(String::new());
     let (error, set_error) = signal(None::<String>);
+    let (draft_blocked, set_draft_blocked) = signal(false);
+    let (recovery, set_recovery) = signal(RoleCatalogStatus::Current);
+    let manage_allowed = RwSignal::new(can_manage_roles);
+    let assign_allowed = RwSignal::new(can_assign_role);
+    let current_user = use_current_user();
+    let recovery_args =
+        StoredValue::new((token.clone(), tenant.clone(), locale.clone(), tenant_slug));
+    let refresh_roles = Callback::new(move |_| {
+        if !is_current.get_untracked() || recovery.get_untracked() == RoleCatalogStatus::Reading {
+            return;
+        }
+        let Some(scope) = mutation_scope.get_value() else {
+            return;
+        };
+        let (token, tenant, locale, tenant_slug) = recovery_args.get_value();
+        let user = current_user.get_untracked();
+        set_recovery.set(RoleCatalogStatus::Reading);
+        spawn_local(async move {
+            let result = transport::refresh_role_catalog(token, tenant, locale, user).await;
+            if is_current.try_get_untracked() != Some(true) {
+                return;
+            }
+            match result {
+                Ok(data) if data.matches_catalog_scope(&scope, &tenant_slug) => {
+                    batch(|| {
+                        permission_rows.set(build_rbac_permission_rows(
+                            &data.module_permissions,
+                            &data.roles,
+                        ));
+                        roles.set(data.roles);
+                        manage_allowed.set(data.write_capabilities.manage_role_definitions);
+                        assign_allowed.set(data.write_capabilities.assign_user_roles);
+                        set_recovery.set(RoleCatalogStatus::Current);
+                    });
+                }
+                _ => set_recovery.set(RoleCatalogStatus::Stale),
+            }
+        });
+    });
+    let open_disabled = Signal::derive(move || {
+        saving.get()
+            || recovery.get() != RoleCatalogStatus::Current
+            || draft_blocked.get()
+            || !is_current.get()
+    });
+    let role_write_disabled = Signal::derive(move || open_disabled.get() || !manage_allowed.get());
+    let recovery_reading = StoredValue::new(t(
+        loc_str,
+        "rbac.roles.recoveryReading",
+        "Refreshing roles…",
+    ));
+    let recovery_failed = StoredValue::new(t(
+        loc_str,
+        "rbac.roles.recoveryFailed",
+        "Could not refresh roles. Retry the read before opening a new form.",
+    ));
+    let reopen_draft = StoredValue::new(t(
+        loc_str,
+        "rbac.roles.reopenDraft",
+        "This form cannot be submitted again. Close it and reopen from the refreshed role list.",
+    ));
 
     let filtered_roles = Memo::new(move |_| {
         let query = search.get();
@@ -416,7 +490,7 @@ fn RbacRolesGridSection(
         }
     });
     let open_assignment = Callback::new(move |role_id: String| {
-        if saving.get_untracked() || !can_assign_role {
+        if open_disabled.get_untracked() || !assign_allowed.get_untracked() {
             return;
         }
         set_pending_delete.set(None);
@@ -434,7 +508,10 @@ fn RbacRolesGridSection(
     let tenant_for_assignment = tenant.clone();
     let locale_for_assignment = locale.clone();
     let submit_assignment = Callback::new(move |_| {
-        if saving.get_untracked() || !can_assign_role || !assignment_open.get_untracked() {
+        if open_disabled.get_untracked()
+            || !assign_allowed.get_untracked()
+            || !assignment_open.get_untracked()
+        {
             return;
         }
         let Some(scope) = mutation_scope.get_value() else {
@@ -473,9 +550,10 @@ fn RbacRolesGridSection(
     });
 
     let open_create = Callback::new(move |_| {
-        if saving.get_untracked() || !can_manage_roles {
+        if open_disabled.get_untracked() || !manage_allowed.get_untracked() {
             return;
         }
+        set_draft_blocked.set(false);
         set_editing_role.set(None);
         set_assignment_open.set(false);
         set_name.set(String::new());
@@ -488,9 +566,10 @@ fn RbacRolesGridSection(
     });
 
     let open_edit = Callback::new(move |role: RbacRoleInfo| {
-        if saving.get_untracked() || !can_manage_roles || role.id.is_none() {
+        if open_disabled.get_untracked() || !manage_allowed.get_untracked() || role.id.is_none() {
             return;
         }
+        set_draft_blocked.set(false);
         set_assignment_open.set(false);
         set_name.set(role.display_name.clone());
         set_slug.set(role.slug.clone());
@@ -503,9 +582,10 @@ fn RbacRolesGridSection(
     });
 
     let request_delete = Callback::new(move |target: RbacRoleDeletion| {
-        if saving.get_untracked() || !can_manage_roles {
+        if open_disabled.get_untracked() || !manage_allowed.get_untracked() {
             return;
         }
+        set_draft_blocked.set(false);
         set_assignment_open.set(false);
         set_pending_delete.set(Some(target));
         set_error.set(None);
@@ -517,7 +597,7 @@ fn RbacRolesGridSection(
     let locale_for_save = locale.clone();
     let on_mutated_after_save = on_mutated;
     let save_role = Callback::new(move |_| {
-        if saving.get_untracked() || !can_manage_roles {
+        if role_write_disabled.get_untracked() || !editor_open.get_untracked() {
             return;
         }
         let Some(scope) = mutation_scope.get_value() else {
@@ -615,7 +695,11 @@ fn RbacRolesGridSection(
                     set_error.set(None);
                     on_mutated.run(());
                 }
-                Err(transport_error) => set_error.set(Some(transport_error.to_string())),
+                Err(transport_error) => {
+                    set_error.set(Some(transport_error.to_string()));
+                    set_draft_blocked.set(true);
+                    refresh_roles.run(());
+                }
             }
         });
     });
@@ -625,7 +709,7 @@ fn RbacRolesGridSection(
     let locale_for_delete = locale.clone();
     let on_mutated_after_delete = on_mutated;
     let confirm_delete = Callback::new(move |_| {
-        if saving.get_untracked() || !can_manage_roles {
+        if role_write_disabled.get_untracked() {
             return;
         }
         let Some(scope) = mutation_scope.get_value() else {
@@ -657,7 +741,11 @@ fn RbacRolesGridSection(
                     set_error.set(None);
                     on_mutated.run(());
                 }
-                Err(transport_error) => set_error.set(Some(transport_error.to_string())),
+                Err(transport_error) => {
+                    set_error.set(Some(transport_error.to_string()));
+                    set_draft_blocked.set(true);
+                    refresh_roles.run(());
+                }
             }
         });
     });
@@ -734,7 +822,7 @@ fn RbacRolesGridSection(
                             <Button
                                 variant=ButtonVariant::Outline
                                 size=Size::Sm
-                                disabled=Signal::derive(move || missing_role_id || saving.get())
+                                disabled=Signal::derive(move || missing_role_id || open_disabled.get() || !manage_allowed.get())
                                 on_click=Box::new(move || edit_callback.run(role_for_edit.clone()))
                             >
                                 {edit_label.get_value()}
@@ -744,7 +832,7 @@ fn RbacRolesGridSection(
                             <Button
                                 variant=ButtonVariant::Outline
                                 size=Size::Sm
-                                disabled=editor_disabled
+                                disabled=Signal::derive(move || open_disabled.get() || !assign_allowed.get())
                                 on_click=Box::new(move || open_assignment.run(id.clone()))
                             >
                                 {assign_label.get_value()}
@@ -754,7 +842,7 @@ fn RbacRolesGridSection(
                             <Button
                                 variant=ButtonVariant::Destructive
                                 size=Size::Sm
-                                disabled=editor_disabled
+                                disabled=Signal::derive(move || open_disabled.get() || !manage_allowed.get())
                                 on_click=Box::new(move || delete_callback.run(target.clone()))
                             >
                                 {delete_label.get_value()}
@@ -800,20 +888,30 @@ fn RbacRolesGridSection(
                     {can_assign_role.then(|| view! {
                         <Button
                             variant=ButtonVariant::Outline
-                            disabled=editor_disabled
+                            disabled=Signal::derive(move || open_disabled.get() || !assign_allowed.get())
                             on_click=Box::new(move || open_assignment.run(String::new()))
                         >
                             {assign_label.get_value()}
                         </Button>
                     })}
                     {can_manage_roles.then(|| view! {
-                        <Button disabled=editor_disabled on_click=Box::new(move || open_create.run(()))>
+                        <Button disabled=Signal::derive(move || open_disabled.get() || !manage_allowed.get()) on_click=Box::new(move || open_create.run(()))>
                             {create_label.clone()}
                         </Button>
                     })}
                 </div>
             </div>
 
+            {move || match recovery.get() {
+                RoleCatalogStatus::Reading => view! { <p role="status">{recovery_reading.get_value()}</p> }.into_any(),
+                RoleCatalogStatus::Stale => view! { <div class="flex items-center gap-2">
+                    <p role="alert">{recovery_failed.get_value()}</p>
+                    <Button variant=ButtonVariant::Outline on_click=Box::new(move || refresh_roles.run(()))>
+                        {assignment_preview_retry.get_value()}
+                    </Button>
+                </div> }.into_any(),
+                RoleCatalogStatus::Current => ().into_any(),
+            }}
             <Show when=move || assignment_open.get()>
                 <form
                     class="rounded-xl border border-border bg-background p-4 space-y-4"
@@ -945,6 +1043,9 @@ fn RbacRolesGridSection(
                             </Show>
                         </div>
                     </div>
+                    <Show when=move || draft_blocked.get()>
+                        <p role="status" class="text-sm text-muted-foreground">{reopen_draft.get_value()}</p>
+                    </Show>
                     <Show when=move || error.get().is_some()>
                         <div class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                             {move || error.get().unwrap_or_default()}
@@ -952,7 +1053,7 @@ fn RbacRolesGridSection(
                     </Show>
                     <div class="flex items-center gap-2">
                         <Button
-                            disabled=editor_disabled
+                            disabled=role_write_disabled
                             loading=Signal::derive(move || saving.get())
                             on_click=Box::new(move || save_role.run(()))
                         >
@@ -964,6 +1065,7 @@ fn RbacRolesGridSection(
                             on_click=Box::new(move || {
                                 set_editor_open.set(false);
                                 set_editing_role.set(None);
+                                set_draft_blocked.set(false);
                                 set_error.set(None);
                             })
                         >
@@ -982,6 +1084,9 @@ fn RbacRolesGridSection(
                         }).unwrap_or_default()}
                     </p>
                     <p class="text-xs text-muted-foreground">{delete_help.get_value()}</p>
+                    <Show when=move || draft_blocked.get()>
+                        <p role="status" class="text-sm text-muted-foreground">{reopen_draft.get_value()}</p>
+                    </Show>
                     <Show when=move || error.get().is_some()>
                         <div class="rounded-md border border-destructive/40 bg-destructive/5 px-3 py-2 text-sm text-destructive">
                             {move || error.get().unwrap_or_default()}
@@ -990,7 +1095,7 @@ fn RbacRolesGridSection(
                     <div class="flex items-center gap-2">
                         <Button
                             variant=ButtonVariant::Destructive
-                            disabled=Signal::derive(move || saving.get())
+                            disabled=role_write_disabled
                             loading=Signal::derive(move || saving.get())
                             on_click=Box::new(move || confirm_delete.run(()))
                         >
@@ -1001,6 +1106,7 @@ fn RbacRolesGridSection(
                             disabled=Signal::derive(move || saving.get())
                             on_click=Box::new(move || {
                                 set_pending_delete.set(None);
+                                set_draft_blocked.set(false);
                                 set_error.set(None);
                             })
                         >
@@ -1027,7 +1133,7 @@ fn RbacRolesGridSection(
 
 #[component]
 fn RbacPermissionsGridSection(
-    rows: Vec<RbacPermissionRowViewModel>,
+    rows: RwSignal<Vec<RbacPermissionRowViewModel>>,
     locale: Option<String>,
 ) -> impl IntoView {
     let loc_str = locale.as_deref();
@@ -1036,17 +1142,15 @@ fn RbacPermissionsGridSection(
         .unwrap_or(false);
     let columns = rbac_permission_grid_columns(loc_str);
 
-    let mut available_modules: Vec<String> =
-        rows.iter().map(|row| row.module_slug.clone()).collect();
-    available_modules.sort();
-    available_modules.dedup();
-
     let (search, set_search) = signal(String::new());
     let (selected_module, set_selected_module) = signal(String::from("all"));
     let selection = RwSignal::new(RowSelection::new());
-    let pagination = RwSignal::new(GridPagination::new(1, 25, rows.len() as u64));
+    let pagination = RwSignal::new(GridPagination::new(
+        1,
+        25,
+        rows.with_untracked(|rows| rows.len() as u64),
+    ));
     let filters = RwSignal::new(ColumnFilters::new());
-    let stored_rows = StoredValue::new(rows);
 
     let module_options = Signal::derive(move || {
         let mut options = vec![SelectOption::new(
@@ -1057,10 +1161,14 @@ fn RbacPermissionsGridSection(
                 "All modules"
             },
         )];
+        let available_modules = rows.with(|rows| {
+            rows.iter()
+                .map(|row| row.module_slug.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+        });
         options.extend(
             available_modules
-                .iter()
-                .cloned()
+                .into_iter()
                 .map(|module| SelectOption::new(module.clone(), module)),
         );
         options
@@ -1069,8 +1177,7 @@ fn RbacPermissionsGridSection(
     let filtered_rows = Memo::new(move |_| {
         let query = search.get();
         let module = selected_module.get();
-        let all = stored_rows.get_value();
-        let list = filter_rbac_permission_rows(&all, &query, Some(module.as_str()));
+        let list = rows.with(|all| filter_rbac_permission_rows(all, &query, Some(module.as_str())));
         pagination.update(|state| state.total = list.len() as u64);
         list
     });

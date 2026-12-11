@@ -746,3 +746,17 @@ test('a fresh-only admin query does not expose choices from a previous read', as
     dom.window.close();
   }
 });
+
+test('definition dialogs block replay and refresh only the scoped read catalog', () => {
+  const view = readFileSync(new URL('./components/rbac-view.tsx', import.meta.url), 'utf8');
+  const refresh = view.split('function refreshCatalog()')[1].split('function handleUnconfirmed()')[0];
+  assert.match(refresh, /loadRbacOverview\(\{ token, tenantSlug, tenantId, expectedSessionId \}\)/);
+  assert.match(refresh, /if \(!recovery.mounted.current\) return/);
+  assert.doesNotMatch(refresh, /(createRole|updateRole|deleteRole|setSelectedRole|onAuthorityChanged)\(/);
+  assert.match(view, /function handleUnconfirmed\(\) \{\s*setDraftBlocked\(true\);\s*refreshCatalog\(\);/);
+  for (const name of ['create', 'edit', 'delete']) {
+    const dialog = readFileSync(new URL(`./components/${name}-role-dialog.tsx`, import.meta.url), 'utf8');
+    assert.match(dialog, /if \(pending.current \|\| writeBlocked/);
+    assert.match(dialog, /onUnconfirmed\(\)/);
+  }
+});
