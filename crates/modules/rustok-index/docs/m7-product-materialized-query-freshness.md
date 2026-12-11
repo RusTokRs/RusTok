@@ -184,7 +184,9 @@ policy or owner clock:
 - review the retained PostgreSQL packets against the selected deployment profile before admission;
 - finish canonical Product typed event admission after event-contract digest verification;
 - retain the typed incremental route's separate crash-between-commit-and-ack/redelivery evidence;
-- retain remaining locale fan-out evidence;
+- retain relay/broker evidence for locale fan-out; the
+  [owner-to-Index fixture](m7-product-materialized-query-freshness-postgres-harness.md#scenario-3-productupdated-locale-fan-out)
+  covers the durable ledger and Index application;
 - complete Storefront Product/ProductVariant/SalesChannel query parity and cutover evidence.
 
 ## Maintainer verification
