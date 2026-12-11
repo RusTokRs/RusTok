@@ -561,9 +561,10 @@ needed for Direct.
       without claiming mutation authority. An explicit one-page runner fences
       live refresh to the discovered SKU, parent and price revision. It applies
       deletions only after a fresh Product tombstone and Pricing absence check,
-      and preserves continuation across empty work pages. Scheduling,
-      destination binding, current query admission and live delivery are still
-      pending. Contextual
+      and preserves continuation across empty work pages. Each write transaction
+      requires the configured Index storage identity and schema before registering
+      or mutating. Scheduling, current query admission and live delivery are
+      still pending. Contextual
       price-list, regional, quantity and time-window rules are not admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.

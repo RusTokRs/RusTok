@@ -126,6 +126,12 @@ over only single-cardinality links remain unsupported.
 - `materialize_postgres_index_query_runtime`
 - `IndexQueryRuntimeCompositionError`
 - `PostgresMutationStore`, `MutationDelivery`, `MutationApplyOutcome`, `MutationStorageError`
+- `lock_index_storage_identity` verifies an explicitly provisioned PostgreSQL
+  namespace UUID and locks it for the caller's mutation transaction. The
+  identity and resolved schema, inbox, entity and link tables must be in
+  the same selected schema; shadow or fallback tables are refused.
+- `PostgresSchemaRegistrationStore::register_in_mutation_transaction`
+  registers the tenant schema in that same transaction without committing it.
 - `PostgresMutationStore::apply_in_transaction(&DatabaseTransaction, ...)` joins
   owner effects and source acknowledgements without committing the caller's transaction
 - `PostgresMutationStore::has_terminal_delivery(&MutationDelivery)` verifies the exact

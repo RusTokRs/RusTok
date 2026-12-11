@@ -11,6 +11,7 @@ mod m20261209_000008_order_price_list_translation_change_commits;
 mod m20261211_000009_track_base_price_revisions;
 mod m20261211_000010_track_pending_base_price_refresh;
 mod m20261211_000011_bind_base_price_refresh_scopes;
+mod m20261211_000012_bind_base_price_refresh_index_storage;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -28,6 +29,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261211_000009_track_base_price_revisions::Migration),
         Box::new(m20261211_000010_track_pending_base_price_refresh::Migration),
         Box::new(m20261211_000011_bind_base_price_refresh_scopes::Migration),
+        Box::new(m20261211_000012_bind_base_price_refresh_index_storage::Migration),
     ]
 }
 
@@ -59,6 +61,10 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
                 "m20250130_000014_create_regions",
                 "m20260325_000001_create_channels",
             ],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261211_000012_bind_base_price_refresh_index_storage",
+            vec!["m20261211_000011_bind_base_price_refresh_scopes"],
         ),
     ]
 }

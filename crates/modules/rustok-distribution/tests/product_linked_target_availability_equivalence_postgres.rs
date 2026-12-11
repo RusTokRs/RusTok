@@ -57,6 +57,10 @@ struct TestDatabase {
 
 impl TestDatabase {
     async fn setup() -> TestResult<Option<Self>> {
+        Self::setup_with_product(true).await
+    }
+
+    async fn setup_with_product(include_product: bool) -> TestResult<Option<Self>> {
         let Some(database_url) = database_url() else {
             #[allow(clippy::print_stderr)]
             {
@@ -80,16 +84,28 @@ impl TestDatabase {
         .await?;
         create_migration_prerequisites(&migration).await?;
         let manager = SchemaManager::new(&migration);
-        for step in rustok_channel::migrations::migrations() {
-            step.up(&manager).await?;
-        }
-        for step in rustok_product::migrations::migrations() {
-            step.up(&manager).await?;
+        if include_product {
+            for step in rustok_channel::migrations::migrations() {
+                step.up(&manager).await?;
+            }
+            for step in rustok_product::migrations::migrations() {
+                step.up(&manager).await?;
+            }
         }
         for step in IndexModule.migrations() {
             step.up(&manager).await?;
         }
-        seed_owner_rows(&migration).await?;
+        if include_product {
+            seed_owner_rows(&migration).await?;
+        } else {
+            migration
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO tenants (id) VALUES ($1)",
+                    [TENANT_ID.into()],
+                ))
+                .await?;
+        }
 
         Ok(Some(Self {
             control,
@@ -429,6 +445,21 @@ mod m8_base_price {
 
     use super::*;
 
+    const PRICE_INDEX_STORAGE_ID: Uuid = Uuid::from_u128(901);
+
+    async fn provision_price_index_storage(
+        db: &DatabaseConnection,
+        storage_id: Uuid,
+    ) -> TestResult<()> {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO index_storage_identity (singleton, storage_id) VALUES (true, $1)",
+            [storage_id.into()],
+        ))
+        .await?;
+        Ok(())
+    }
+
     #[tokio::test]
     #[ignore = "requires an isolated PostgreSQL database"]
     async fn pricing_base_prices_sort_only_matching_variants_in_a_frozen_index() -> TestResult<()> {
@@ -718,6 +749,7 @@ mod m8_base_price {
         {
             step.up(&manager).await?;
         }
+        provision_price_index_storage(&database.mutation, PRICE_INDEX_STORAGE_ID).await?;
         let writer = &database.writer;
         let db = &database.mutation;
         let usd_id = Uuid::from_u128(715);
@@ -869,9 +901,9 @@ mod m8_base_price {
         ]);
         writer.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes)
-             VALUES ($1, $2, $3)",
-            [TENANT_ID.into(), config_id.into(), scope_set.into()],
+            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes, index_storage_id)
+             VALUES ($1, $2, $3, $4)",
+            [TENANT_ID.into(), config_id.into(), scope_set.into(), PRICE_INDEX_STORAGE_ID.into()],
         )).await?;
         let subset = refresh_pending_base_price_index_batch(
             db,
@@ -1223,6 +1255,7 @@ mod m8_base_price {
                 request(cursor),
             )
         };
+        provision_price_index_storage(&database.mutation, PRICE_INDEX_STORAGE_ID).await?;
         let writer = &database.writer;
         writer
             .execute_unprepared(&format!(
@@ -1235,10 +1268,10 @@ mod m8_base_price {
             .await?;
         writer.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes)
-             VALUES ($1, $2, $3)",
+            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes, index_storage_id)
+             VALUES ($1, $2, $3, $4)",
             [TENANT_ID.into(), Uuid::from_u128(822).into(),
-             serde_json::json!([[CHANNEL_A_ID.to_string(), "alpha", "USD"]]).into()],
+             serde_json::json!([[CHANNEL_A_ID.to_string(), "alpha", "USD"]]).into(), PRICE_INDEX_STORAGE_ID.into()],
         )).await?;
 
         let mut wrong_tenant = request(None);
@@ -1486,6 +1519,159 @@ mod m8_base_price {
             current_source_version: 4,
         }));
         assert_ids_unordered(port.execute_query(query).await?, &[key(VARIANT_A_ID)], 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_refresh_refuses_unbound_wrong_and_shadow_index_storage() -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let Some(other) = TestDatabase::setup_with_product(false).await? else {
+            database.cleanup().await?;
+            return Err("second isolated Index namespace missing".into());
+        };
+        let result = exercise_price_storage_identity(&database, &other).await;
+        let other_cleanup = other.cleanup().await;
+        let cleanup = database.cleanup().await;
+        result?;
+        other_cleanup?;
+        cleanup
+    }
+
+    async fn exercise_price_storage_identity(
+        database: &TestDatabase,
+        other: &TestDatabase,
+    ) -> TestResult<()> {
+        use rustok_distribution::pricing_index::{
+            BasePriceIndexApplyError, BasePriceIndexRefreshError, BasePriceIndexRefreshReport,
+            refresh_pending_base_price_index_batch,
+        };
+
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        let writer = &database.writer;
+        writer
+            .execute_unprepared(&format!(
+                "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+             VALUES ('{}', '{VARIANT_A_ID}', 'USD', 1800, 18.00)",
+                Uuid::from_u128(902),
+            ))
+            .await?;
+        writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes)
+             VALUES ($1, $2, $3)",
+            [TENANT_ID.into(), Uuid::from_u128(903).into(),
+             serde_json::json!([[CHANNEL_A_ID.to_string(), "alpha", "USD"]]).into()],
+        )).await?;
+        provision_price_index_storage(&database.mutation, PRICE_INDEX_STORAGE_ID).await?;
+        provision_price_index_storage(&other.mutation, Uuid::from_u128(904)).await?;
+        let pricing = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-storage-proof"),
+            "en",
+            "m8-storage-proof",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_channel("alpha")
+        .with_deadline(Duration::from_secs(10));
+        let scope = || vec![(context.clone(), "USD".to_owned())];
+        assert!(matches!(
+            refresh_pending_base_price_index_batch(
+                &database.mutation,
+                &pricing,
+                vec![PRODUCT_A_ID],
+                scope()
+            )
+            .await,
+            Err(BasePriceIndexRefreshError::Configuration(_))
+        ));
+        writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE pricing_base_price_refresh_config SET index_storage_id = $1 WHERE tenant_id = $2",
+            [PRICE_INDEX_STORAGE_ID.into(), TENANT_ID.into()],
+        )).await?;
+        assert!(matches!(
+            refresh_pending_base_price_index_batch(
+                &other.mutation,
+                &pricing,
+                vec![PRODUCT_A_ID],
+                scope()
+            )
+            .await,
+            Err(BasePriceIndexRefreshError::Apply(
+                BasePriceIndexApplyError::Destination(_)
+            ))
+        ));
+        let wrong_namespace_rows = other
+            .query
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT COUNT(*) FROM index_schemas",
+            ))
+            .await?
+            .ok_or("missing Index schema count")?
+            .try_get::<i64>("", "count")?;
+        assert_eq!(wrong_namespace_rows, 0);
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(2)
+        );
+
+        // The correct UUID is not sufficient if the write tables would resolve
+        // outside the storage identity's schema.
+        database
+            .mutation
+            .execute_unprepared("CREATE TEMP TABLE index_inbox (wrong INTEGER)")
+            .await?;
+        assert!(matches!(
+            refresh_pending_base_price_index_batch(
+                &database.mutation,
+                &pricing,
+                vec![PRODUCT_A_ID],
+                scope()
+            )
+            .await,
+            Err(BasePriceIndexRefreshError::Apply(
+                BasePriceIndexApplyError::Destination(_)
+            ))
+        ));
+        database
+            .mutation
+            .execute_unprepared("DROP TABLE pg_temp.index_inbox")
+            .await?;
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(2)
+        );
+        assert_eq!(
+            refresh_pending_base_price_index_batch(
+                &database.mutation,
+                &pricing,
+                vec![PRODUCT_A_ID],
+                scope()
+            )
+            .await?,
+            BasePriceIndexRefreshReport {
+                candidates: 1,
+                completed: 1
+            }
+        );
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            None
+        );
         Ok(())
     }
 

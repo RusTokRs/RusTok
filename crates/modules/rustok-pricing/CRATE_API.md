@@ -51,7 +51,7 @@
   The embedded reconciler can intersect that snapshot with pending Pricing work,
   and complete the exact revisions only after all configured Index contexts
   commit. The admitted scope set must exactly match preprovisioned PostgreSQL
-  configuration; completion fences the same configuration identity. These
+  configuration and Index storage identity; completion fences both. These
   methods do not expose global SKU enumeration, a transport port,
   a new claim or an event contract. The embedded discoverer pages the
   selected Product Variant replay owner, verifies the tenant and cursor,

@@ -7,6 +7,7 @@ mod m20260806_000006_add_index_finding_lifecycle_audit;
 mod m20260806_000007_add_index_finding_repair_commands;
 mod m20260806_000008_add_index_finding_repair_recovery;
 mod m20260808_000009_add_index_job_locale_scope;
+mod m20261211_000010_create_index_storage_identity;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::prelude::*;
@@ -47,6 +48,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260806_000007_add_index_finding_repair_commands::Migration),
         Box::new(m20260806_000008_add_index_finding_repair_recovery::Migration),
         Box::new(m20260808_000009_add_index_job_locale_scope::Migration),
+        Box::new(m20261211_000010_create_index_storage_identity::Migration),
     ]
 }
 
@@ -87,6 +89,10 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         MigrationDependencyDescriptor::new(
             "m20260808_000009_add_index_job_locale_scope",
             vec!["m20260806_000008_add_index_finding_repair_recovery"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261211_000010_create_index_storage_identity",
+            vec!["m20260808_000009_add_index_job_locale_scope"],
         ),
     ]
 }

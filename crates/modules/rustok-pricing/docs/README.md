@@ -59,8 +59,9 @@ Distribution can run one explicit non-serving pass over a bounded Product page
 and a complete, fixed set of up to eight independently delegated price
 contexts. The trusted setup path must install one row in
 `pricing_base_price_refresh_config`: the exact tenant, a non-nil configuration
-UUID, and a JSON array of `[channel_uuid, canonical_slug, currency_code]` tuples
-ordered by UUID, slug and uppercase currency. The application does not install
+UUID, a JSON array of `[channel_uuid, canonical_slug, currency_code]` tuples
+ordered by UUID, slug and uppercase currency, and the explicitly provisioned
+`index_storage_id` of the target Index namespace. The application does not install
 a default from the requested contexts. It checks the installed set, tenant,
 SKU membership and revisions, intersects with exact pending versions, applies
 every context, then under a row lock completes against the same configuration
@@ -69,8 +70,13 @@ reuses the same immutable Index mutation IDs. Zero candidates is not proof of a
 drained queue: a newer revision may have superseded the snapshot.
 
 No scheduler, subscription, public endpoint or grant is installed. These rows
-confer no tenant or Product authority. Before enabling a global worker, bind
-the Index destination and reconcile the baseline. There is no live configuration replacement
+confer no tenant or Product authority. The destination must already exist in the target schema in Index's
+`index_storage_identity` singleton; neither migration silently chooses an
+identity. Existing scope configurations stay unbound until provisioned. If an
+Index database is cloned or restored as an alternate destination, give it a
+fresh identity before exposing it to the worker. Fence all in-flight work and
+reconcile the baseline before rebinding. Before enabling a global worker,
+also validate deployment configuration and readiness. There is no live configuration replacement
 API: fence running passes, use a fresh configuration ID and rebuild when
 scopes change. The row lock fences completion, not historical Index writes
 from an in-flight pass. Do not silently reuse a prior configuration ID. Do not use this single checkpoint to acknowledge fan-out consumers

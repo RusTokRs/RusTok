@@ -2285,12 +2285,9 @@ async fn postgres_locale_job_blocks_downgrade_without_weakening_its_constraint()
     let manager = SchemaManager::new(&test.db);
     let migrations = IndexModule.migrations();
     let locale_scope = migrations
-        .last()
+        .iter()
+        .find(|migration| migration.name() == "m20260808_000009_add_index_job_locale_scope")
         .expect("the locale-scope migration is registered");
-    assert_eq!(
-        locale_scope.name(),
-        "m20260808_000009_add_index_job_locale_scope"
-    );
     assert!(locale_scope.down(&manager).await.is_err());
     let saved: (String, i32, i32) = sqlx::query_as(
         "SELECT locale_key, retry_epoch, failure_count FROM index_jobs WHERE tenant_id = $1 AND job_id = $2"

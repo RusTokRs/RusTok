@@ -35,6 +35,18 @@ pub struct PendingBasePriceRefreshPage {
     pub next_after_variant_id: Option<Uuid>,
 }
 
+#[derive(Debug)]
+pub struct BasePriceRefreshConfiguration {
+    configuration_id: Uuid,
+    index_storage_id: Uuid,
+}
+
+impl BasePriceRefreshConfiguration {
+    pub fn index_storage_id(&self) -> Uuid {
+        self.index_storage_id
+    }
+}
+
 /// Tenant-bound proof for exact retired Price revisions; only Pricing can
 /// construct it after reloading Product and checking its own base rows.
 pub struct DeletedBasePriceProof {
@@ -265,23 +277,27 @@ impl PricingService {
     pub async fn require_base_price_refresh_configuration(
         &self,
         snapshots: &[StorefrontVariantBasePriceSnapshot],
-    ) -> Result<Uuid, DbErr> {
+    ) -> Result<BasePriceRefreshConfiguration, DbErr> {
         let (tenant_id, scopes) = configuration_scope(snapshots)?;
         let row = self
             .db
             .query_one_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
-                "SELECT configuration_id FROM pricing_base_price_refresh_config
-             WHERE tenant_id = $1 AND scopes = $2",
+                "SELECT configuration_id, index_storage_id FROM pricing_base_price_refresh_config
+             WHERE tenant_id = $1 AND scopes = $2 AND index_storage_id IS NOT NULL",
                 [tenant_id.into(), scopes.into()],
             ))
             .await?
             .ok_or_else(|| {
                 DbErr::Custom(
-                    "Pricing refresh scopes do not match the installed configuration".into(),
+                    "Pricing refresh scopes do not match a configuration bound to Index storage"
+                        .into(),
                 )
             })?;
-        row.try_get("", "configuration_id")
+        Ok(BasePriceRefreshConfiguration {
+            configuration_id: row.try_get("", "configuration_id")?,
+            index_storage_id: row.try_get("", "index_storage_id")?,
+        })
     }
 
     /// Intersect pending work with one owner-admitted snapshot. A newer SKU
@@ -326,7 +342,7 @@ impl PricingService {
     pub async fn complete_storefront_base_price_refreshes(
         &self,
         snapshots: &[StorefrontVariantBasePriceSnapshot],
-        configuration_id: Uuid,
+        configuration: &BasePriceRefreshConfiguration,
         pending: &BTreeSet<Uuid>,
     ) -> Result<usize, DbErr> {
         let (tenant_id, scopes) = configuration_scope(snapshots)?;
@@ -342,9 +358,9 @@ impl PricingService {
             .query_one_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "SELECT 1 FROM pricing_base_price_refresh_config
-             WHERE tenant_id = $1 AND configuration_id = $2 AND scopes = $3
+             WHERE tenant_id = $1 AND configuration_id = $2 AND scopes = $3 AND index_storage_id = $4
              FOR SHARE",
-                [tenant_id.into(), configuration_id.into(), scopes.into()],
+                [tenant_id.into(), configuration.configuration_id.into(), scopes.into(), configuration.index_storage_id.into()],
             ))
             .await?;
         if binding.is_none() {

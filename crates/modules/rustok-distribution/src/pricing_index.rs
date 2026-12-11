@@ -12,6 +12,7 @@ use rustok_index::{
     PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRef, SchemaRegistry,
     SchemaVersion, derive_index_schema_source_event_id,
 };
+use rustok_index::{IndexStorageIdentityError, lock_index_storage_identity};
 use rustok_pricing::{
     DeletedBasePriceProof, PendingBasePriceRefresh, PricingService,
     StorefrontVariantBasePriceSnapshot,
@@ -40,6 +41,8 @@ pub enum BasePriceIndexApplyError {
     InvalidEventIdentity(#[from] IndexSourceEventIdError),
     #[error(transparent)]
     Mutation(#[from] MutationStorageError),
+    #[error(transparent)]
+    Destination(#[from] IndexStorageIdentityError),
     #[error("base-price Index schema registration failed")]
     Registration(#[source] rustok_index::SchemaRegistrationError),
     #[error("base-price Index transaction failed")]
@@ -256,7 +259,7 @@ async fn refresh_base_price_index_rows(
         snapshots.push(snapshot);
     }
 
-    let configuration_id = pricing
+    let configuration = pricing
         .require_base_price_refresh_configuration(&snapshots)
         .await
         .map_err(BasePriceIndexRefreshError::Configuration)?;
@@ -285,7 +288,13 @@ async fn refresh_base_price_index_rows(
     }
     if !pending.is_empty() {
         for snapshot in &snapshots {
-            let outcomes = apply_base_price_index_rows(db, snapshot, Some(&pending)).await?;
+            let outcomes = apply_base_price_index_rows(
+                db,
+                snapshot,
+                Some(&pending),
+                Some(configuration.index_storage_id()),
+            )
+            .await?;
             if outcomes
                 .iter()
                 .any(|outcome| matches!(outcome, MutationApplyOutcome::StaleIgnored { .. }))
@@ -295,7 +304,7 @@ async fn refresh_base_price_index_rows(
         }
     }
     let completed = pricing
-        .complete_storefront_base_price_refreshes(&snapshots, configuration_id, &pending)
+        .complete_storefront_base_price_refreshes(&snapshots, &configuration, &pending)
         .await?;
     Ok(BasePriceIndexRefreshReport {
         candidates: pending.len(),
@@ -372,13 +381,14 @@ pub async fn apply_base_price_index_snapshot(
     db: &DatabaseConnection,
     snapshot: &StorefrontVariantBasePriceSnapshot,
 ) -> Result<Vec<MutationApplyOutcome>, BasePriceIndexApplyError> {
-    apply_base_price_index_rows(db, snapshot, None).await
+    apply_base_price_index_rows(db, snapshot, None, None).await
 }
 
 async fn apply_base_price_index_rows(
     db: &DatabaseConnection,
     snapshot: &StorefrontVariantBasePriceSnapshot,
     pending: Option<&BTreeSet<Uuid>>,
+    index_storage_id: Option<Uuid>,
 ) -> Result<Vec<MutationApplyOutcome>, BasePriceIndexApplyError> {
     if db.get_database_backend() != DbBackend::Postgres {
         return Err(BasePriceIndexApplyError::UnsupportedBackend);
@@ -478,12 +488,21 @@ async fn apply_base_price_index_rows(
     // Overlapping batches acquire Index entity locks in the same order.
     deliveries.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
 
-    PostgresSchemaRegistrationStore::new(db.clone())
-        .register(snapshot.tenant_id(), &schema)
-        .await
-        .map_err(BasePriceIndexApplyError::Registration)?;
-    let store = PostgresMutationStore::new(db.clone());
     let tx = db.begin().await?;
+    if let Some(expected) = index_storage_id
+        && let Err(error) = lock_index_storage_identity(&tx, expected).await
+    {
+        tx.rollback().await?;
+        return Err(error.into());
+    }
+    if let Err(error) = PostgresSchemaRegistrationStore::new(db.clone())
+        .register_in_mutation_transaction(&tx, snapshot.tenant_id(), &schema)
+        .await
+    {
+        tx.rollback().await?;
+        return Err(BasePriceIndexApplyError::Registration(error));
+    }
+    let store = PostgresMutationStore::new(db.clone());
     let mut outcomes = Vec::with_capacity(deliveries.len());
     for delivery in &deliveries {
         match store.apply_in_transaction(&tx, &registry, delivery).await {

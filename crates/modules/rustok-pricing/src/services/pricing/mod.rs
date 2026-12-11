@@ -15,7 +15,8 @@ mod storefront_card_prices;
 pub mod types;
 
 pub use base_price_refresh::{
-    DeletedBasePriceProof, PendingBasePriceRefresh, PendingBasePriceRefreshPage,
+    BasePriceRefreshConfiguration, DeletedBasePriceProof, PendingBasePriceRefresh,
+    PendingBasePriceRefreshPage,
 };
 pub(crate) use resolution::ResolutionError;
 pub use storefront_card_prices::{

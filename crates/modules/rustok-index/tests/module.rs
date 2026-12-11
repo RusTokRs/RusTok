@@ -33,11 +33,12 @@ fn module_registers_canonical_storage_migrations() {
             "m20260806_000007_add_index_finding_repair_commands",
             "m20260806_000008_add_index_finding_repair_recovery",
             "m20260808_000009_add_index_job_locale_scope",
+            "m20261211_000010_create_index_storage_identity",
         ]
     );
 
     let dependencies = module.migration_dependencies();
-    assert_eq!(dependencies.len(), 9);
+    assert_eq!(dependencies.len(), 10);
     assert_eq!(
         dependencies[0].migration,
         "m20260727_000001_create_index_records"
@@ -73,5 +74,9 @@ fn module_registers_canonical_storage_migrations() {
     assert_eq!(
         dependencies[8].migration,
         "m20260808_000009_add_index_job_locale_scope"
+    );
+    assert_eq!(
+        dependencies[9].migration,
+        "m20261211_000010_create_index_storage_identity"
     );
 }

@@ -343,3 +343,10 @@ Pricing revision and the absence of any base row in any channel or currency.
 A delayed Pricing delete leaves work pending. In the actual cascade case the
 Price tombstone commits and the checkpoint advances; an old unseen upsert
 cannot restore the price. No scheduled actor or serving route selects it.
+
+The destination regression uses two valid Index schemas in the same database.
+A missing destination binding, a different provisioned UUID, and a temporary
+shadow inbox all prevent application and leave Pricing pending. Correct routing
+commits. Identity verification, schema registration, inbox and record writes
+share the same PostgreSQL transaction. The explicit snapshot-only adapter
+remains a non-acknowledging diagnostic path; this is not a live cutover.
