@@ -118,7 +118,7 @@ mod tests {
         assert_eq!(module.dependencies(), &["index", "outbox"]);
         #[cfg(not(feature = "index"))]
         assert_eq!(module.dependencies(), &["outbox"]);
-        assert_eq!(module.migrations().len(), 4);
-        assert_eq!(module.migration_dependencies().len(), 4);
+        assert_eq!(module.migrations().len(), 5);
+        assert_eq!(module.migration_dependencies().len(), 5);
     }
 }

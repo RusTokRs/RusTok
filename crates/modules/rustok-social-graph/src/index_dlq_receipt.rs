@@ -10,6 +10,7 @@ use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, QueryResult, Statement,
     TransactionTrait, Value as SqlValue,
 };
+use sha2::{Digest, Sha256};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -178,10 +179,16 @@ impl SocialGraphIndexDlqReceiptStore {
         &self,
         identity: &SocialGraphIndexDlqIdentity,
     ) -> Result<Option<SocialGraphIndexDlqReceipt>, SocialGraphIndexDlqReceiptError> {
-        let backend = self.db.get_database_backend();
+        Self::find_on(&self.db, identity).await
+    }
+
+    pub(crate) async fn find_on<C: ConnectionTrait>(
+        connection: &C,
+        identity: &SocialGraphIndexDlqIdentity,
+    ) -> Result<Option<SocialGraphIndexDlqReceipt>, SocialGraphIndexDlqReceiptError> {
+        let backend = connection.get_database_backend();
         ensure_supported_backend(backend)?;
-        let row = self
-            .db
+        let row = connection
             .query_one_raw(Statement::from_sql_and_values(
                 backend,
                 select_receipt_sql(backend, false),
@@ -208,7 +215,7 @@ impl SocialGraphIndexDlqReceiptStore {
         Self::find_by_physical_source_on(&self.db, consumer_group, stream, topic, partition, offset, payload).await
     }
 
-    async fn find_by_physical_source_on<C: ConnectionTrait>(
+    pub(crate) async fn find_by_physical_source_on<C: ConnectionTrait>(
         connection: &C,
         consumer_group: &str,
         stream: &str,
@@ -329,6 +336,79 @@ impl SocialGraphIndexDlqReceiptStore {
             .collect()
     }
 
+    /// Enter the shared physical source fence before Index inbox/owner locks.
+    /// This method performs no broker I/O. The caller commits the projection,
+    /// Outbox ACK and physical completion together on this transaction.
+    pub(crate) async fn admit_projection(
+        transaction: &DatabaseTransaction,
+        identity: &SocialGraphIndexDlqIdentity,
+    ) -> Result<Option<SocialGraphIndexDlqReceipt>, SocialGraphIndexDlqReceiptError> {
+        fence_owner_poison_claim(
+            transaction, &identity.consumer_group, &identity.source_stream,
+            &identity.source_topic, identity.source_partition, identity.source_offset,
+        ).await.map_err(|error| match error {
+            ConsumerPoisonReceiptError::IdentityConflict => SocialGraphIndexDlqReceiptError::IdentityConflict,
+            other => storage_error(other),
+        })?;
+        if let Some(existing) = Self::find_by_physical_source_on(
+            transaction, &identity.consumer_group, &identity.source_stream,
+            &identity.source_topic, identity.source_partition, identity.source_offset,
+            &identity.payload,
+        ).await? {
+            if existing.identity != *identity || Self::projection_completed_on(transaction, identity).await? {
+                return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
+            }
+            return Ok(Some(existing.receipt));
+        }
+        // A logical receipt at other coordinates is an identity conflict,
+        // not authority to apply a second interpretation of the event.
+        Self::find_on(transaction, identity).await
+    }
+
+    /// Check a prior committed physical projection and its exact logical binding.
+    pub(crate) async fn projection_completed_on(
+        transaction: &DatabaseTransaction,
+        identity: &SocialGraphIndexDlqIdentity,
+    ) -> Result<bool, SocialGraphIndexDlqReceiptError> {
+        let Some(row) = projection_completion_row(
+            transaction, &identity.consumer_group, &identity.source_stream,
+            &identity.source_topic, identity.source_partition, identity.source_offset,
+        ).await? else { return Ok(false); };
+        let digest: Vec<u8> = row.try_get("", "payload_sha256").map_err(storage_error)?;
+        let backend = transaction.get_database_backend();
+        if digest != Sha256::digest(&identity.payload).to_vec()
+            || stored_uuid(&row, "tenant_id", backend)? != identity.tenant_id
+            || stored_uuid(&row, "event_id", backend)? != identity.event_id
+        {
+            return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
+        }
+        Ok(true)
+    }
+
+    /// Only the projection transaction may record this positive completion.
+    pub(crate) async fn record_projection_completion(
+        transaction: &DatabaseTransaction,
+        identity: &SocialGraphIndexDlqIdentity,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        let backend = transaction.get_database_backend();
+        let prefix = placeholder_prefix(backend);
+        let sql = format!(
+            "INSERT INTO social_graph_index_source_completions (consumer_group, source_stream, source_topic, source_partition, source_offset, tenant_id, event_id, payload_sha256) VALUES ({prefix}1, {prefix}2, {prefix}3, {prefix}4, {prefix}5, {prefix}6, {prefix}7, {prefix}8) ON CONFLICT (consumer_group, source_stream, source_topic, source_partition, source_offset) DO NOTHING"
+        );
+        transaction.execute_raw(Statement::from_sql_and_values(
+            backend, sql, vec![
+                identity.consumer_group.clone().into(), identity.source_stream.clone().into(),
+                identity.source_topic.clone().into(), i64::from(identity.source_partition).into(),
+                source_offset_value(identity.source_offset)?, uuid_value(identity.tenant_id, backend),
+                uuid_value(identity.event_id, backend), Sha256::digest(&identity.payload).to_vec().into(),
+            ],
+        )).await.map_err(storage_error)?;
+        if !Self::projection_completed_on(transaction, identity).await? {
+            return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
+        }
+        Ok(())
+    }
+
     pub async fn reserve_and_claim(
         &self,
         identity: &SocialGraphIndexDlqIdentity,
@@ -396,6 +476,12 @@ impl SocialGraphIndexDlqReceiptStore {
                 ConsumerPoisonReceiptError::IdentityConflict => SocialGraphIndexDlqReceiptError::IdentityConflict,
                 other => storage_error(other),
             })?;
+            if projection_completion_row(
+                transaction, &identity.consumer_group, &identity.source_stream,
+                &identity.source_topic, identity.source_partition, identity.source_offset,
+            ).await?.is_some() {
+                return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
+            }
             if let Some(existing) = Self::find_by_physical_source_on(
                 transaction, &identity.consumer_group, &identity.source_stream,
                 &identity.source_topic, identity.source_partition, identity.source_offset,
@@ -653,6 +739,14 @@ impl ConsumerPoisonClaimGuard for SocialGraphIndexDlqReceiptStore {
     ) -> Result<(), ConsumerPoisonReceiptError> {
         // Use the caller's transaction, never a second connection or a lock
         // acquired after the connector has already reserved its own receipt.
+        // A committed physical Index result excludes a new neutral choice.
+        // No decoded identity is invented for an undecodable redelivery.
+        if projection_completion_row(
+            transaction, identity.consumer_group(), identity.source_stream(),
+            identity.source_topic(), identity.source_partition(), identity.source_offset(),
+        ).await.map_err(|error| ConsumerPoisonReceiptError::Storage(error.to_string()))?.is_some() {
+            return Err(ConsumerPoisonReceiptError::IdentityConflict);
+        }
         match Self::find_by_physical_source_on(
             transaction, identity.consumer_group(), identity.source_stream(),
             identity.source_topic(), identity.source_partition(), identity.source_offset(),
@@ -664,6 +758,24 @@ impl ConsumerPoisonClaimGuard for SocialGraphIndexDlqReceiptStore {
             Err(_) => Err(ConsumerPoisonReceiptError::IdentityConflict),
         }
     }
+}
+
+async fn projection_completion_row(
+    transaction: &DatabaseTransaction,
+    group: &str,
+    stream: &str,
+    topic: &str,
+    partition: u32,
+    offset: u64,
+) -> Result<Option<QueryResult>, SocialGraphIndexDlqReceiptError> {
+    let backend = transaction.get_database_backend();
+    let prefix = placeholder_prefix(backend);
+    transaction.query_one_raw(Statement::from_sql_and_values(
+        backend,
+        format!("SELECT tenant_id, event_id, payload_sha256 FROM social_graph_index_source_completions WHERE consumer_group = {prefix}1 AND source_stream = {prefix}2 AND source_topic = {prefix}3 AND source_partition = {prefix}4 AND source_offset = {prefix}5"),
+        vec![group.to_owned().into(), stream.to_owned().into(), topic.to_owned().into(),
+            i64::from(partition).into(), source_offset_value(offset)?],
+    )).await.map_err(storage_error)
 }
 
 fn decode_and_validate_receipt(

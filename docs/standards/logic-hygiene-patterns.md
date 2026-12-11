@@ -4848,7 +4848,11 @@ exclude concurrent reservation. Take the common group/source-coordinate
 transaction fence before either receipt's row locks; read the competing owner
 through its read port on the same transaction at READ COMMITTED. Commit before
 physical publication; never hold the fence across broker I/O. Stop old writers
-before rollout. Ordinary owner mutation admission is a separate invariant.
+before rollout. Broker-delivered owner mutation admission must share the fence
+and atomically commit a positive physical completion (without duplicating raw
+payload) with the durable effect and any source retention obligations. Both
+poison stores must reject that completion. Historical logical receipts alone
+cannot reconstruct physical coordinates; independent replay is a separate scope.
 State transitions must fence exact source coordinates and bytes, not merely a
 logical owner key. Sources: [connector receipt](../../crates/modules/rustok-iggy-connector/src/consumer_poison_receipt.rs),
 [Social Graph receipt](../../crates/modules/rustok-social-graph/src/index_dlq_receipt.rs).

@@ -517,7 +517,7 @@ impl SocialGraphIndexConsumer {
         &self.projector
     }
 
-    /// Persists or recognizes the terminal owner result without acknowledging.    /// Persists or recognizes the terminal owner result without acknowledging.
+    /// Persists or recognizes the terminal owner result without acknowledging.
     ///
     /// Any existing DLQ receipt wins before projection. `published` and `acknowledged`
     /// are terminal; `reserved` and `publishing` remain retryable DLQ work and must not
@@ -540,7 +540,66 @@ impl SocialGraphIndexConsumer {
                 }
             };
         }
-        self.projector.apply_envelope(consumed.envelope()).await
+        let envelope = consumed.envelope();
+        let Some(delivery) = social_graph_index_delivery_from_envelope(envelope)? else {
+            return Ok(SocialGraphIndexProcessOutcome::IgnoredUnrelated {
+                event_type: envelope.event_type().to_string(),
+            });
+        };
+        let identity = self.dlq_identity(consumed)?;
+        // Schema registration is not an Index delivery result and takes place
+        // before the physical admission transaction.
+        self.projector.schema_store.register(envelope.tenant_id(), &self.projector.schema).await?;
+        let transaction = self.projector.db.begin().await
+            .map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+        let result = async {
+            if let Some(receipt) = SocialGraphIndexDlqReceiptStore::admit_projection(&transaction, &identity).await? {
+                return match receipt.state {
+                    SocialGraphIndexDlqReceiptState::Published | SocialGraphIndexDlqReceiptState::Acknowledged =>
+                        Ok(SocialGraphIndexProcessOutcome::DeadLettered {
+                            error_code: SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
+                        }),
+                    SocialGraphIndexDlqReceiptState::Reserved | SocialGraphIndexDlqReceiptState::Publishing =>
+                        Err(SocialGraphIndexConsumerError::DlqPublishInProgress),
+                };
+            }
+
+            // The physical completion cannot authorize a different decoded
+            // mutation after a schema upgrade. Index owns the exact hash check.
+            if SocialGraphIndexDlqReceiptStore::projection_completed_on(&transaction, &identity).await?
+                && !PostgresMutationStore::has_terminal_delivery_in_transaction(&transaction, &delivery).await?
+            {
+                return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
+            }
+            let outcome = self.projector.store
+                .apply_in_transaction(&transaction, &self.projector.registry, &delivery)
+                .await?;
+            if self.projector.source_retention == SourceRetention::Outbox {
+                if matches!(&outcome, MutationApplyOutcome::Duplicate { .. }) {
+                    // Only the exact terminal Index duplicate authorizes a
+                    // missing-source backfill inside this transaction.
+                    OutboxConsumer::backfill_contract_envelope_acknowledgement_in_transaction(
+                        &transaction, SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, envelope,
+                    ).await.map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+                } else {
+                    SocialGraphIndexProjector::acknowledge_outbox_envelope_in_transaction(
+                        &transaction, envelope,
+                    ).await.map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+                }
+            }
+            SocialGraphIndexDlqReceiptStore::record_projection_completion(&transaction, &identity).await?;
+            Ok(SocialGraphIndexProcessOutcome::Projected(outcome))
+        }.await;
+        match result {
+            Ok(outcome) => {
+                transaction.commit().await.map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+                Ok(outcome)
+            }
+            Err(error) => {
+                transaction.rollback().await.map_err(|rollback| SocialGraphIndexConsumerError::Outbox(rollback.to_string()))?;
+                Err(error)
+            }
+        }
     }
 
     /// Commits the exact broker offset after a durable decoded-event result exists.

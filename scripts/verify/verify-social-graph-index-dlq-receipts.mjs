@@ -80,7 +80,7 @@ for (const marker of [
 for (const marker of [
   "mod index_dlq_message_id;",
   "pub mod index_dlq_receipt;",
-  "migrations().len(), 4",
+  "migrations().len(), 5",
 ]) {
   requireText("Social Graph module", files.module, marker);
 }
@@ -168,7 +168,7 @@ for (const marker of [
 
 const receiptCheck = files.consumer.indexOf("self.consumed_dlq_receipt(consumed).await?");
 const projection = files.consumer.indexOf(
-  "self.projector.apply_envelope(&consumed.envelope).await",
+  "SocialGraphIndexDlqReceiptStore::admit_projection(&transaction, &identity).await?",
   receiptCheck,
 );
 if (receiptCheck < 0 || projection <= receiptCheck) {

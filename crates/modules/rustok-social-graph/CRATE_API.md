@@ -197,6 +197,9 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
 - `SocialGraphIndexConsumerPreparation::into_consumer` creates a processor
   containing only the projector, owner DLQ receipt store and publisher identity.
   It does not retain `ContractConsumer`, a cursor, or an Iggy connection.
+- For broker deliveries the physical source fence also covers Index admission;
+  the owner records the positive physical completion in the same transaction
+  (coordinates, owner identity, SHA-256). Both poison claims reject it.
 - The Index inbox/projection and exact tenant/type/payload-verified Outbox ACK
   commit in one caller-owned SQL transaction through
   `PostgresMutationStore::apply_in_transaction`.

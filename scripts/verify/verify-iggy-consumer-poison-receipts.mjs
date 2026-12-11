@@ -312,6 +312,20 @@ for (const marker of [
   requireText("Social Graph raw owner recovery", files.consumer, marker);
 }
 const ownerStore = readFileSync("crates/modules/rustok-social-graph/src/index_dlq_receipt.rs", "utf8");
+const projectionStart = files.consumer.indexOf("pub async fn project_consumed(");
+const projectionEnd = files.consumer.indexOf("pub async fn acknowledge_consumed", projectionStart);
+const projectionFlow = files.consumer.slice(projectionStart, projectionEnd);
+const projectionFence = projectionFlow.indexOf("SocialGraphIndexDlqReceiptStore::admit_projection(&transaction, &identity)");
+const indexApply = projectionFlow.indexOf(".apply_in_transaction(&transaction");
+const completionWrite = projectionFlow.indexOf("record_projection_completion(&transaction, &identity)");
+const projectionCommit = projectionFlow.indexOf("transaction.commit()", completionWrite);
+if (projectionFence < 0 || indexApply <= projectionFence || completionWrite <= indexApply || projectionCommit <= completionWrite) {
+  failures.push("Social Graph must fence physical projection and commit completion with the Index mutation");
+}
+requireText("positive completion fences both poison choices", ownerStore,
+  "social_graph_index_source_completions");
+requireText("neutral positive-result guard", ownerStore,
+  "if projection_completion_row(");
 requireText("Social Graph installs transactional owner guard", files.worker,
   "consumer.guard_neutral_poison_receipts(");
 requireText("owner reservation checks neutral choice under common fence", ownerStore,

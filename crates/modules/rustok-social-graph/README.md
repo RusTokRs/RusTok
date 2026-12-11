@@ -128,7 +128,15 @@ UI remain deferred until matching owner contracts are implemented.
   state permits a second neutral publication. Conflicting receipts fail closed.
   Canonical PostgreSQL reservations share an Events physical-source advisory
   fence before receipt row locks; the owner read guard runs on the neutral
-  reservation transaction. Stop older workers before deploying this protocol.
+  reservation transaction. Broker-delivered Index mutations now take that fence
+  before admission and commit a physical source completion with the Index inbox
+  and Outbox ACK. It retains coordinates, verified owner identity and SHA-256 of
+  source bytes, not a second payload. Both poison stores reject a completed
+  physical delivery. Raw recovery of an already projected delivery currently
+  fails closed, pending owner ACK recovery; old inbox rows have no source
+  coordinates and cannot be safely backfilled. Stop older workers before
+  deploying this protocol. Completion retention/compaction requires a proven
+  non-replayable source boundary and is not implemented.
 - Before typed projection the worker also checks the neutral receipt for the exact
   physical delivery. A decoder upgrade does not replace an existing poison choice;
   a now-validated envelope can satisfy matching Outbox retention before Events ACK.

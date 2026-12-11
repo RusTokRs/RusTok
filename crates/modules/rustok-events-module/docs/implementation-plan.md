@@ -68,7 +68,12 @@ evolves in its owning crates.
   old/new workers and direct unguarded writers are not covered; stop old
   workers for deployment. Added an independent PostgreSQL concurrency fixture
   (owner wins, neutral wins, concurrent claim) and SQLite exact-source
-  settlement/ACK regression; execution evidence remains open.
+  settlement/ACK regression. Broker-delivered Index admission also takes the
+  fence, commits its positive physical completion with Index and Outbox, and
+  both poison stores reject it. A PostgreSQL fixture covers rejection after
+  completion; actual broker projection concurrency evidence remains open.
+  Historical logical inbox rows cannot be safely mapped to physical sources,
+  and raw positive-result ACK recovery plus completion retention are pending.
   Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.
   Events admits cursor opening against shutdown for all three consumers and

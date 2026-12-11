@@ -2,6 +2,7 @@ mod m20260723_000001_create_social_graph_relations;
 mod m20260725_000002_add_follow_relation_kind;
 mod m20260726_000003_create_command_receipts;
 mod m20260727_000004_create_index_dlq_receipts;
+mod m20261211_000050_record_index_source_completions;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -12,6 +13,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260725_000002_add_follow_relation_kind::Migration),
         Box::new(m20260726_000003_create_command_receipts::Migration),
         Box::new(m20260727_000004_create_index_dlq_receipts::Migration),
+        Box::new(m20261211_000050_record_index_source_completions::Migration),
     ]
 }
 
@@ -32,6 +34,10 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         MigrationDependencyDescriptor::new(
             "m20260727_000004_create_index_dlq_receipts",
             vec!["m20260726_000003_create_command_receipts"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261211_000050_record_index_source_completions",
+            vec!["m20260727_000004_create_index_dlq_receipts"],
         ),
     ]
 }

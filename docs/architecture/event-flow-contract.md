@@ -324,8 +324,12 @@ Canonical PostgreSQL poison reservations serialize by consumer group and source
 coordinates under a shared transaction-scoped advisory fence, before receipt row
 locks. Neutral reservation invokes the owner read guard on its own transaction;
 owner reservation checks the neutral source on that same fence. Both commit
-before external publication. The check is not a broker cursor lease and does not
-serialize ordinary projection with new poison selection. Stop old workers before
+before external publication. Social Graph broker-delivered Index mutations also take the same fence before
+owner admission and commit a physical completion with the Index inbox and
+Outbox retention. Both poison stores reject completed physical sources.
+This does not fence independent replay-oriented logical projections or reconstruct
+historical inbox source coordinates. Raw positive-result ACK recovery and
+completion compaction are pending. Stop old workers before
 mixed-version rollout; unguarded maintenance/direct SQL writers are not admitted.
 The host/domain still selects poison and satisfies owner-specific ACK obligations.
 Post-ACK receipt bookkeeping

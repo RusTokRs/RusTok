@@ -13,7 +13,8 @@ use rustok_social_graph::index_dlq_receipt::{
     SocialGraphIndexDlqIdentity, SocialGraphIndexDlqPublishClaim, SocialGraphIndexDlqReceiptError,
     SocialGraphIndexDlqReceiptStore,
 };
-use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement};
+use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait};
+use sha2::Digest;
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
 
@@ -69,11 +70,15 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             .find(|migration| migration.name() == "m20260727_000004_create_index_dlq_receipts")
             .ok_or("missing Social Graph owner receipt migration")?;
         migration.up(&manager).await?;
+        let migration = SocialGraphModule::new().migrations().into_iter()
+            .find(|migration| migration.name() == "m20261211_000050_record_index_source_completions")
+            .ok_or("missing Social Graph physical completion migration")?;
+        migration.up(&manager).await?;
         let tenant = Uuid::new_v4();
         owner_db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres, "INSERT INTO tenants (id) VALUES ($1)", vec![tenant.into()],
         )).await?;
-        let owner = SocialGraphIndexDlqReceiptStore::new(owner_db);
+        let owner = SocialGraphIndexDlqReceiptStore::new(owner_db.clone());
         let neutral = ConsumerPoisonReceiptStore::new(neutral_db)
             .with_claim_guard(Arc::new(owner.clone()));
 
@@ -107,6 +112,29 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             ), "unexpected concurrent outcomes: {owner_claim:?}, {neutral_claim:?}");
             assert_ne!(owner.find(&owner_id).await?.is_some(), neutral.find(&neutral_id).await?.is_some());
         }
+        // Simulate a completion committed by the fenced projection
+        // transaction. Both poison reservation paths must now reject it.
+        let (owner_id, neutral_id) = identities(tenant, 30)?;
+        let transaction = owner_db.begin().await?;
+        rustok_iggy_connector::migrations::fence_owner_poison_claim(
+            &transaction, &owner_id.consumer_group, &owner_id.source_stream,
+            &owner_id.source_topic, owner_id.source_partition, owner_id.source_offset,
+        ).await?;
+        transaction.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_completions (consumer_group, source_stream, source_topic, source_partition, source_offset, tenant_id, event_id, payload_sha256) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
+            vec![owner_id.consumer_group.clone().into(), owner_id.source_stream.clone().into(),
+                owner_id.source_topic.clone().into(), i64::from(owner_id.source_partition).into(),
+                (owner_id.source_offset as i64).into(), tenant.into(), owner_id.event_id.into(),
+                sha2::Sha256::digest(&owner_id.payload).to_vec().into()],
+        )).await?;
+        transaction.commit().await?;
+        assert!(matches!(owner.reserve_and_claim(&owner_id, "fixture.owner", 1, Uuid::new_v4(), LEASE).await,
+            Err(SocialGraphIndexDlqReceiptError::IdentityConflict)));
+        assert!(matches!(neutral.reserve_and_claim(&neutral_id, "fixture.neutral", 1, Uuid::new_v4(), LEASE).await,
+            Err(ConsumerPoisonReceiptError::IdentityConflict)));
+        assert!(owner.find(&owner_id).await?.is_none());
+        assert!(neutral.find(&neutral_id).await?.is_none());
         Ok(())
     }.await;
     control.execute_unprepared(&format!(r#"DROP SCHEMA "{schema}" CASCADE"#)).await?;
