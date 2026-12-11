@@ -94,6 +94,9 @@ PEM, deployment paths or host credentials.
   The GraphQL filter is `UsersFilter.roleSlug`; native and GraphQL both use
   the RBAC-owned persisted membership query before paging. The column still
   shows the primary role and does not discard users whose other membership matched.
+  The native list and profile resolve the displayed role through the same
+  RBAC projection as GraphQL. A native list page loads role labels in one
+  batch; lookups never apply local role precedence or grant permissions.
   The directory queries only Active, Inactive and Banned account statuses.
   Name/email search is a literal substring, so SQL wildcard characters are
   treated as text. The native and GraphQL paths order pages by creation time,

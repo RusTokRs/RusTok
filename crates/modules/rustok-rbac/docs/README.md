@@ -108,6 +108,17 @@ artifact administration action and keeps its history. The deletion receipt
 is returned only after commit and both clients match its identity before
 removing the role locally.
 
+## Primary role projection
+
+Admin user reads use the same RBAC projection in GraphQL and native Leptos.
+It preserves the exact persisted slug: highest built-in rank first, then the
+lexicographically first custom role when no built-in role is assigned. Existing
+users without a tenant role display `customer`; that fallback grants no
+permissions. The batch operation accepts up to 100 user IDs and excludes absent
+and foreign-tenant users. A list page resolves the display roles in one query
+after paging. Role filters still match any exact tenant membership, not only
+the display role.
+
 ## Role assignment identity
 
 `assignUserRole` requires `userId`, `roleId` and `roleSlug` for built-in

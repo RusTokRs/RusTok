@@ -159,24 +159,6 @@ pub async fn list_users_native(
             _ => format!("${index}"),
         };
 
-        let role_sql = r#"
-COALESCE((
-    SELECT r.slug
-    FROM user_roles ur
-    JOIN roles r ON r.id = ur.role_id
-    WHERE ur.user_id = u.id
-      AND r.tenant_id = u.tenant_id
-    ORDER BY CASE r.slug
-        WHEN 'super_admin' THEN 1
-        WHEN 'admin' THEN 2
-        WHEN 'manager' THEN 3
-        WHEN 'customer' THEN 4
-        ELSE 5
-    END
-    LIMIT 1
-), 'customer')
-"#;
-
         let mut values = Vec::new();
         let mut conditions = Vec::new();
         if let Some(role_slug) = role_slug {
@@ -250,7 +232,6 @@ COALESCE((
                     u.id,
                     u.email,
                     u.name,
-                    {role_sql} AS role,
                     u.status,
                     u.created_at
                 FROM users u
@@ -263,29 +244,39 @@ COALESCE((
             page_statement_values(page_values),
         );
 
-        let edges = app_ctx
+        let rows = app_ctx
             .db
             .query_all_raw(page_statement)
             .await
-            .map_err(|err| server_error(err.to_string()))?
+            .map_err(|err| server_error(err.to_string()))?;
+        let user_ids = rows
+            .iter()
+            .map(|row| row.try_get::<Uuid>("", "id"))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| server_error(err.to_string()))?;
+        // Project the bounded page in one RBAC query, not once per user.
+        let mut primary_roles =
+            rustok_rbac::resolve_persisted_role_slugs_on(&app_ctx.db, tenant.id, &user_ids)
+                .await
+                .map_err(|err| server_error(err.to_string()))?;
+        let edges = rows
             .into_iter()
+            .zip(user_ids)
             .enumerate()
-            .map(|(index, row)| {
+            .map(|(index, (row, user_id))| {
+                let role = primary_roles
+                    .remove(&user_id)
+                    .ok_or_else(|| server_error("User directory changed; reload the page"))?;
                 Ok(GraphqlUserEdge {
                     node: GraphqlUser {
-                        id: row
-                            .try_get::<Uuid>("", "id")
-                            .map(|value| value.to_string())
-                            .map_err(|err| server_error(err.to_string()))?,
+                        id: user_id.to_string(),
                         email: row
                             .try_get("", "email")
                             .map_err(|err| server_error(err.to_string()))?,
                         name: row
                             .try_get("", "name")
                             .map_err(|err| server_error(err.to_string()))?,
-                        role: row
-                            .try_get("", "role")
-                            .map_err(|err| server_error(err.to_string()))?,
+                        role,
                         status: row
                             .try_get::<rustok_core::UserStatus>("", "status")
                             .map(|value| value.to_string())
@@ -376,72 +367,21 @@ pub async fn user_details_native(id: String) -> Result<UserDetailsSnapshot, Serv
         }
         let app_ctx = AuthAdminRuntime::from_host(expect_context::<HostRuntimeContext>());
 
-        let statement = match app_ctx.db.get_database_backend() {
-            DbBackend::Sqlite => Statement::from_sql_and_values(
-                DbBackend::Sqlite,
-                r#"
-                SELECT
-                    u.id,
-                    u.email,
-                    u.name,
-                    COALESCE((
-                        SELECT r.slug
-                        FROM user_roles ur
-                        JOIN roles r ON r.id = ur.role_id
-                        WHERE ur.user_id = u.id
-                          AND r.tenant_id = u.tenant_id
-                        ORDER BY CASE r.slug
-                            WHEN 'super_admin' THEN 1
-                            WHEN 'admin' THEN 2
-                            WHEN 'manager' THEN 3
-                            WHEN 'customer' THEN 4
-                            ELSE 5
-                        END
-                        LIMIT 1
-                    ), 'customer') AS role,
-                    u.status,
-                    u.created_at,
-                    t.name AS tenant_name
-                FROM users u
-                JOIN tenants t ON t.id = u.tenant_id
-                WHERE u.id = ?1
-                  AND u.tenant_id = ?2
-                "#,
-                vec![user_id.into(), tenant.id.into()],
-            ),
-            _ => Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                r#"
-                SELECT
-                    u.id,
-                    u.email,
-                    u.name,
-                    COALESCE((
-                        SELECT r.slug
-                        FROM user_roles ur
-                        JOIN roles r ON r.id = ur.role_id
-                        WHERE ur.user_id = u.id
-                          AND r.tenant_id = u.tenant_id
-                        ORDER BY CASE r.slug
-                            WHEN 'super_admin' THEN 1
-                            WHEN 'admin' THEN 2
-                            WHEN 'manager' THEN 3
-                            WHEN 'customer' THEN 4
-                            ELSE 5
-                        END
-                        LIMIT 1
-                    ), 'customer') AS role,
-                    u.status,
-                    u.created_at,
-                    t.name AS tenant_name
-                FROM users u
-                JOIN tenants t ON t.id = u.tenant_id
-                WHERE u.id = $1
-                  AND u.tenant_id = $2
-                "#,
-                vec![user_id.into(), tenant.id.into()],
-            ),
+        let backend = app_ctx.db.get_database_backend();
+        let (user_param, tenant_param) = match backend {
+            DbBackend::Sqlite => ("?1", "?2"),
+            _ => ("$1", "$2"),
         };
+        let statement = Statement::from_sql_and_values(
+            backend,
+            format!(
+                "SELECT u.email, u.name, u.status, u.created_at, t.name AS tenant_name
+                 FROM users u
+                 JOIN tenants t ON t.id = u.tenant_id
+                 WHERE u.id = {user_param} AND u.tenant_id = {tenant_param}"
+            ),
+            vec![user_id.into(), tenant.id.into()],
+        );
 
         let user = match app_ctx
             .db
@@ -449,32 +389,41 @@ pub async fn user_details_native(id: String) -> Result<UserDetailsSnapshot, Serv
             .await
             .map_err(|err| server_error(err.to_string()))?
         {
-            Some(row) => Some(GraphqlUser {
-                id: row
-                    .try_get::<Uuid>("", "id")
-                    .map(|value| value.to_string())
-                    .map_err(|err| server_error(err.to_string()))?,
-                email: row
-                    .try_get("", "email")
-                    .map_err(|err| server_error(err.to_string()))?,
-                name: row
-                    .try_get("", "name")
-                    .map_err(|err| server_error(err.to_string()))?,
-                role: row
-                    .try_get("", "role")
-                    .map_err(|err| server_error(err.to_string()))?,
-                status: row
-                    .try_get::<rustok_core::UserStatus>("", "status")
-                    .map(|value| value.to_string())
-                    .map_err(|err| server_error(err.to_string()))?,
-                created_at: row
-                    .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "created_at")
-                    .map(|value| value.to_rfc3339())
-                    .map_err(|err| server_error(err.to_string()))?,
-                tenant_name: row
-                    .try_get("", "tenant_name")
-                    .map_err(|err| server_error(err.to_string()))?,
-            }),
+            Some(row) => {
+                let mut primary_roles = rustok_rbac::resolve_persisted_role_slugs_on(
+                    &app_ctx.db,
+                    tenant.id,
+                    &[user_id],
+                )
+                .await
+                .map_err(|err| server_error(err.to_string()))?;
+                primary_roles
+                    .remove(&user_id)
+                    .map(|role| {
+                        Ok::<_, ServerFnError>(GraphqlUser {
+                            id: user_id.to_string(),
+                            email: row
+                                .try_get("", "email")
+                                .map_err(|err| server_error(err.to_string()))?,
+                            name: row
+                                .try_get("", "name")
+                                .map_err(|err| server_error(err.to_string()))?,
+                            role,
+                            status: row
+                                .try_get::<rustok_core::UserStatus>("", "status")
+                                .map(|value| value.to_string())
+                                .map_err(|err| server_error(err.to_string()))?,
+                            created_at: row
+                                .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "created_at")
+                                .map(|value| value.to_rfc3339())
+                                .map_err(|err| server_error(err.to_string()))?,
+                            tenant_name: row
+                                .try_get("", "tenant_name")
+                                .map_err(|err| server_error(err.to_string()))?,
+                        })
+                    })
+                    .transpose()?
+            }
             None => None,
         };
 

@@ -569,6 +569,8 @@ for (const marker of ["Identity & Access Control Panel", "User Accounts", "OAuth
 }
 assertContains(ui, "on_page_change=", `${uiPath}: owner pages must not be paginated again by the grid`);
 assertContains(ui, "p.set_total(total)", `${uiPath}: the grid must use the owner count`);
+assertContains(nativeTransport, "resolve_persisted_role_slugs_on", `${nativeTransportPath}: user role labels must come from the RBAC owner`);
+assertNotContains(nativeTransport, "ORDER BY CASE r.slug", `${nativeTransportPath}: role precedence must not be duplicated in the transport`);
 assertNotContains(nativeTransport, "CAST(COUNT(*) AS INTEGER)", `${nativeTransportPath}: directory count must retain the PostgreSQL bigint type`);
 assertNotContains(ui, "filter_users(", `${uiPath}: owner pages must not be filtered again in the UI`);
 for (const marker of ["page.get() <= 1", "page.get() * limit.get()", "(*value - 1).max(1)"]) {

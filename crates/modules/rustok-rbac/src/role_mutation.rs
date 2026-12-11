@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use rustok_core::{UserRole, UserStatus};
 use rustok_events::RbacRoleMutationEvent;
 use thiserror::Error;
@@ -267,6 +269,8 @@ pub enum RbacRolePersistenceError {
     RoleNotFound(String),
     #[error("active super administrator role assignment is inconsistent")]
     InconsistentAuthority,
+    #[error("RBAC primary role projection accepts at most {MAX_ROLE_PROJECTION_USERS} user IDs")]
+    RoleProjectionBatchTooLarge,
 }
 
 /// The requested change to a user's participation in the active administrator set.
@@ -776,41 +780,81 @@ pub async fn resolve_role_hierarchy_with_permissions_on<C: sea_orm::ConnectionTr
     ))
 }
 
-/// Resolve the user's primary persisted role slug in `tenant_id`.
-/// Returns the exact slug (including custom role slugs) when the user has a
-/// single canonical membership, the highest-ranked built-in slug (or
-/// lexicographically first custom slug) when multiple rows exist, and
-/// `"customer"` when the user has no persisted memberships in the tenant.
+/// Maximum number of users in a single bounded primary-role projection.
+const MAX_ROLE_PROJECTION_USERS: usize = 100;
+
+/// Resolve the primary persisted role of each existing user in this tenant.
+/// A missing or foreign user is absent, whereas an existing user with no
+/// tenant role memberships has the display label `customer`.
+///
+/// This is a read projection, not an authorization or membership check. The
+/// host must admit the read before calling it. Membership and role tenant
+/// identity are evaluated together in one database statement.
+pub async fn resolve_persisted_role_slugs_on<C: sea_orm::ConnectionTrait>(
+    db: &C,
+    tenant_id: Uuid,
+    user_ids: &[Uuid],
+) -> Result<HashMap<Uuid, String>, RbacRolePersistenceError> {
+    validate_identity("tenant_id", tenant_id)?;
+    if user_ids.len() > MAX_ROLE_PROJECTION_USERS {
+        return Err(RbacRolePersistenceError::RoleProjectionBatchTooLarge);
+    }
+    if user_ids.is_empty() {
+        return Ok(HashMap::new());
+    }
+    for &user_id in user_ids {
+        validate_identity("target_user_id", user_id)?;
+    }
+
+    let placeholders = vec!["?"; user_ids.len()].join(", ");
+    let sql = format!(
+        "SELECT u.id AS user_id, r.slug
+         FROM users u
+         LEFT JOIN user_roles ur ON ur.user_id = u.id
+         LEFT JOIN roles r ON r.id = ur.role_id AND r.tenant_id = u.tenant_id
+         WHERE u.tenant_id = ? AND u.id IN ({placeholders})"
+    );
+    let values = std::iter::once(tenant_id)
+        .chain(user_ids.iter().copied())
+        .map(sea_orm::Value::from)
+        .collect();
+    let rows = db.query_all_raw(role_statement(db, &sql, values)?).await?;
+    let mut memberships: HashMap<Uuid, Vec<String>> = HashMap::new();
+    for row in rows {
+        let user_id = row.try_get("", "user_id")?;
+        let slugs = memberships.entry(user_id).or_default();
+        if let Some(slug) = row.try_get::<Option<String>>("", "slug")? {
+            slugs.push(slug);
+        }
+    }
+    Ok(memberships
+        .into_iter()
+        .map(|(user_id, slugs)| (user_id, primary_persisted_role_slug(slugs)))
+        .collect())
+}
+
+/// Resolve the exact primary persisted slug for an already scoped user.
+/// Retains the single-user adapter's historical display fallback to `customer`.
 pub async fn resolve_persisted_role_slug_on<C: sea_orm::ConnectionTrait>(
     db: &C,
     tenant_id: Uuid,
     user_id: Uuid,
 ) -> Result<String, RbacRolePersistenceError> {
-    validate_identity("tenant_id", tenant_id)?;
-    validate_identity("target_user_id", user_id)?;
-    let memberships = load_tenant_role_memberships_on(db, tenant_id, user_id).await?;
-    if memberships.is_empty() {
-        return Ok(UserRole::Customer.to_string());
-    }
-    if memberships.len() == 1 {
-        return Ok(memberships[0].1.clone());
-    }
+    let mut roles = resolve_persisted_role_slugs_on(db, tenant_id, &[user_id]).await?;
+    Ok(roles
+        .remove(&user_id)
+        .unwrap_or_else(|| UserRole::Customer.to_string()))
+}
 
-    fn rank(role: &UserRole) -> u8 {
-        match role {
-            UserRole::Customer => 0,
-            UserRole::Manager => 1,
-            UserRole::Admin => 2,
-            UserRole::SuperAdmin => 3,
-        }
-    }
-
+fn primary_persisted_role_slug(slugs: Vec<String>) -> String {
     let mut best_builtin: Option<(u8, String)> = None;
     let mut best_custom: Option<String> = None;
-    for (_, slug) in memberships {
+    for slug in slugs {
         if let Ok(builtin) = slug.parse::<UserRole>() {
-            let r = rank(&builtin);
-            if best_builtin.as_ref().is_none_or(|(best_r, _)| r > *best_r) {
+            let r = builtin.privilege_rank();
+            if best_builtin.as_ref().is_none_or(|(best_rank, best_slug)| {
+                r > *best_rank || (r == *best_rank && slug < *best_slug)
+            }) {
                 best_builtin = Some((r, slug));
             }
         } else if best_custom.as_ref().is_none_or(|best| slug < *best) {
@@ -818,10 +862,10 @@ pub async fn resolve_persisted_role_slug_on<C: sea_orm::ConnectionTrait>(
         }
     }
 
-    Ok(best_builtin
+    best_builtin
         .map(|(_, slug)| slug)
         .or(best_custom)
-        .unwrap_or_else(|| UserRole::Customer.to_string()))
+        .unwrap_or_else(|| UserRole::Customer.to_string())
 }
 
 fn most_privileged_persisted_role(
@@ -1235,6 +1279,125 @@ pub async fn replace_persisted_user_role_by_slug_on(
 mod tests {
     use super::*;
     use rustok_events::{RBAC_EVENT_USER_ROLE_ASSIGNMENT_REPAIRED, RBAC_EVENT_USER_ROLE_REPLACED};
+
+    #[tokio::test]
+    async fn primary_role_batch_matches_single_reads_and_preserves_tenant_scope() {
+        use sea_orm::{ConnectionTrait, Database};
+
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared(
+            "CREATE TABLE users (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL);
+             CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, slug TEXT NOT NULL);
+             CREATE TABLE user_roles (user_id BLOB NOT NULL, role_id BLOB NOT NULL);",
+        )
+        .await
+        .unwrap();
+
+        let tenant = Uuid::new_v4();
+        let other_tenant = Uuid::new_v4();
+        let custom_only = Uuid::new_v4();
+        let mixed = Uuid::new_v4();
+        let without_role = Uuid::new_v4();
+        let foreign = Uuid::new_v4();
+        for (user, owner) in [
+            (custom_only, tenant),
+            (mixed, tenant),
+            (without_role, tenant),
+            (foreign, other_tenant),
+        ] {
+            db.execute_raw(
+                role_statement(
+                    &db,
+                    "INSERT INTO users VALUES (?, ?)",
+                    vec![user.into(), owner.into()],
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+        }
+
+        for (owner, slug, users) in [
+            (tenant, "z-editor", vec![custom_only, mixed]),
+            (tenant, "a-editor", vec![custom_only, mixed]),
+            (tenant, "customer", vec![mixed]),
+            (tenant, "manager", vec![mixed]),
+            (
+                other_tenant,
+                "super_admin",
+                vec![mixed, without_role, foreign],
+            ),
+        ] {
+            let role = Uuid::new_v4();
+            db.execute_raw(
+                role_statement(
+                    &db,
+                    "INSERT INTO roles VALUES (?, ?, ?)",
+                    vec![role.into(), owner.into(), slug.into()],
+                )
+                .unwrap(),
+            )
+            .await
+            .unwrap();
+            for user in users {
+                db.execute_raw(
+                    role_statement(
+                        &db,
+                        "INSERT INTO user_roles VALUES (?, ?)",
+                        vec![user.into(), role.into()],
+                    )
+                    .unwrap(),
+                )
+                .await
+                .unwrap();
+            }
+        }
+
+        let roles = resolve_persisted_role_slugs_on(
+            &db,
+            tenant,
+            &[
+                custom_only,
+                mixed,
+                without_role,
+                custom_only,
+                foreign,
+                Uuid::new_v4(),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(roles.len(), 3);
+        for (id, expected) in [
+            (custom_only, "a-editor"),
+            (mixed, "manager"),
+            (without_role, "customer"),
+        ] {
+            assert_eq!(roles.get(&id).map(String::as_str), Some(expected));
+            assert_eq!(
+                resolve_persisted_role_slug_on(&db, tenant, id)
+                    .await
+                    .unwrap(),
+                expected
+            );
+        }
+        assert!(!roles.contains_key(&foreign));
+        assert!(
+            resolve_persisted_role_slugs_on(&db, tenant, &[])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(matches!(
+            resolve_persisted_role_slugs_on(
+                &db,
+                tenant,
+                &[custom_only; MAX_ROLE_PROJECTION_USERS + 1]
+            )
+            .await,
+            Err(RbacRolePersistenceError::RoleProjectionBatchTooLarge)
+        ));
+    }
 
     #[tokio::test]
     async fn persisted_grant_validation_and_diagnostics_use_runtime_column_boundaries() {
