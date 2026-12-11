@@ -6,10 +6,10 @@ use rustok_core::{MigrationSource, ModuleRegistry};
 use rustok_index::{
     EntityKey, EntityName, FieldName, FieldPath, FilterExpr, IndexModule, IndexMutation,
     IndexQuery, IndexQueryPage, IndexQueryPort, IndexQueryScope, IndexSourceLoadRequest,
-    IndexValue, LinkName, LocaleKey, ModuleName, MutationApplyOutcome, MutationDelivery,
-    OrderDirection, OrderExpr, Pagination, PostgresMutationStore, PostgresSchemaRegistrationStore,
-    SchemaRef, SchemaVersion, SharedIndexQueryRuntime, SharedIndexSchemaRegistry,
-    SharedIndexSourceRegistry, materialize_index_source_registry,
+    IndexValue, LinkName, LocaleKey, LocalizedEntityQuery, ModuleName, MutationApplyOutcome,
+    MutationDelivery, OrderDirection, OrderExpr, Pagination, PostgresMutationStore,
+    PostgresSchemaRegistrationStore, SchemaRef, SchemaVersion, SharedIndexQueryRuntime,
+    SharedIndexSchemaRegistry, SharedIndexSourceRegistry, materialize_index_source_registry,
     materialize_postgres_index_query_runtime, materialize_postgres_index_sources,
 };
 use rustok_runtime::{HostRuntimeContext, ModuleWorkRegistrations, ModuleWorkScheduler};
@@ -187,6 +187,224 @@ async fn linked_target_availability_preserves_filter_order_count_and_runtime_res
     let cleanup = database.cleanup().await;
     result?;
     cleanup
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database"]
+async fn localized_m8_scope_uses_current_owner_links_in_a_query_only_runtime() -> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let result = run_localized_m8_scenario(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn run_localized_m8_scenario(database: &TestDatabase) -> TestResult<()> {
+    const EXTRA_VARIANT_ID: Uuid = Uuid::from_u128(203);
+    const EXTRA_SKU: &str = "zz-unmatched-sku";
+    let [attribute, axis, small, large] = [501, 502, 503, 504].map(Uuid::from_u128);
+    let (first_value, extra_value) = (Uuid::from_u128(507), Uuid::from_u128(508));
+    // Let the Product constraints derive both combination identities; inserting
+    // two default variants or writing an invented identity is not a valid fixture.
+    database
+        .writer
+        .execute_unprepared(&format!(
+            r#"
+        BEGIN;
+        INSERT INTO product_attributes (id, tenant_id, code, value_type, scope)
+            VALUES ('{attribute}', '{TENANT_ID}', 'size', 'select', 'variant');
+        INSERT INTO product_attribute_options (id, tenant_id, attribute_id, code) VALUES
+            ('{small}', '{TENANT_ID}', '{attribute}', 'small'),
+            ('{large}', '{TENANT_ID}', '{attribute}', 'large');
+        INSERT INTO product_variant_axes (id, tenant_id, product_id, attribute_id, position)
+            VALUES ('{axis}', '{TENANT_ID}', '{PRODUCT_A_ID}', '{attribute}', 0);
+        INSERT INTO product_variant_axis_values (id, tenant_id, axis_id, option_id, position) VALUES
+            ('{}', '{TENANT_ID}', '{axis}', '{small}', 0),
+            ('{}', '{TENANT_ID}', '{axis}', '{large}', 1);
+        INSERT INTO product_variant_attribute_values (id, tenant_id, variant_id, attribute_id)
+            VALUES ('{first_value}', '{TENANT_ID}', '{VARIANT_A_ID}', '{attribute}');
+        INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id)
+            VALUES ('{TENANT_ID}', '{first_value}', '{small}');
+        SET CONSTRAINTS ALL IMMEDIATE;
+        SET CONSTRAINTS ALL DEFERRED;
+        INSERT INTO product_variants (id, product_id, tenant_id, sku) VALUES
+            ('{EXTRA_VARIANT_ID}', '{PRODUCT_A_ID}', '{TENANT_ID}', '{EXTRA_SKU}');
+        INSERT INTO product_variant_attribute_values (id, tenant_id, variant_id, attribute_id)
+            VALUES ('{extra_value}', '{TENANT_ID}', '{EXTRA_VARIANT_ID}', '{attribute}');
+        INSERT INTO product_variant_attribute_value_options (tenant_id, value_id, option_id)
+            VALUES ('{TENANT_ID}', '{extra_value}', '{large}');
+        INSERT INTO product_translations (id, product_id, tenant_id, locale, title, handle) VALUES
+            ('{}', '{PRODUCT_A_ID}', '{TENANT_ID}', 'it', 'Third_locale only', 'product-a-it');
+        COMMIT;
+    "#,
+            Uuid::from_u128(505),
+            Uuid::from_u128(506),
+            Uuid::from_u128(113)
+        ))
+        .await?;
+
+    let runtime = build_runtime(database).await?;
+    run_scheduler_until_idle(&runtime.scheduler, 40).await?;
+    for product_id in [PRODUCT_A_ID, PRODUCT_B_ID] {
+        materialize_current(&runtime, PRODUCT_SOURCE, product_key(product_id)?).await?;
+    }
+    let mut italian = product_key(PRODUCT_A_ID)?;
+    italian.locale = Some(LocaleKey::new("it")?);
+    materialize_current(&runtime, PRODUCT_SOURCE, italian).await?;
+    for variant_id in [VARIANT_A_ID, VARIANT_B_ID, EXTRA_VARIANT_ID] {
+        materialize_current(&runtime, PRODUCT_VARIANT_SOURCE, variant_key(variant_id)?).await?;
+    }
+    for channel_id in [CHANNEL_A_ID, CHANNEL_B_ID] {
+        materialize_current(&runtime, SALES_CHANNEL_SOURCE, channel_key(channel_id)?).await?;
+    }
+    let query_runtime = database.fresh_query_runtime().await?;
+    let mut base = base_product_query()?;
+    let title = FieldPath::new(FieldName::new("title")?);
+    let sku = variants_sku_path()?;
+    let channel = sales_channels_name_path()?;
+    let values = |strings: [&str; 3]| {
+        strings
+            .into_iter()
+            .map(|s| IndexValue::String(s.to_owned()))
+            .collect()
+    };
+    let variant_scope = FilterExpr::AnyLinked {
+        link: LinkName::new("variants")?,
+        predicate: Box::new(FilterExpr::In(
+            sku.clone(),
+            values([VARIANT_A_OLD_SKU, VARIANT_A_CURRENT_SKU, VARIANT_B_SKU]),
+        )),
+    };
+    let channel_scope = FilterExpr::AnyLinked {
+        link: LinkName::new("sales_channels")?,
+        predicate: Box::new(FilterExpr::In(
+            channel.clone(),
+            values([CHANNEL_A_OLD_NAME, CHANNEL_A_CURRENT_NAME, CHANNEL_B_NAME]),
+        )),
+    };
+    base.scope.locale = Some(LocaleKey::new("fr")?);
+    base.fields.extend([sku.clone(), channel.clone()]);
+    base.filter = Some(FilterExpr::And(vec![variant_scope, channel_scope.clone()]));
+    base.order_by.push(OrderExpr {
+        field: sku.clone(),
+        direction: OrderDirection::MaxDesc,
+    });
+    base.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let request = LocalizedEntityQuery::new(
+        base,
+        Some(LocaleKey::new("en")?),
+        Some(FilterExpr::Or(vec![
+            FilterExpr::TextLike(title.clone(), r"Third\_locale%".to_owned()),
+            FilterExpr::Eq(title.clone(), IndexValue::String("Product B".to_owned())),
+        ])),
+    )
+    .with_localized_projection_fields([title.clone()]);
+
+    let first = query_runtime
+        .execute_localized_query(request.clone())
+        .await?;
+    let cursor = first
+        .next_cursor
+        .clone()
+        .ok_or("expected a second localized page")?;
+    assert_ids_ordered(first, &[PRODUCT_B_ID], 2);
+    let mut second_request = request.clone();
+    second_request.query.pagination = Pagination::Cursor {
+        first: 1,
+        after: Some(cursor),
+    };
+    let second = query_runtime
+        .execute_localized_query(second_request)
+        .await?;
+    assert!(second.next_cursor.is_none());
+    assert_ids_ordered(second.clone(), &[PRODUCT_A_ID], 2);
+    let product = &second.items[0];
+    assert!(
+        product.fields.iter().any(|field| field.path == title
+            && field.value == IndexValue::String("Product A".to_owned()))
+    );
+    let linked_values = |path: &FieldPath| {
+        product
+            .nested_relations
+            .iter()
+            .flat_map(|group| &group.items)
+            .flat_map(|item| &item.fields)
+            .filter(|field| &field.path == path)
+            .map(|field| match &field.value {
+                IndexValue::String(value) => value.as_str(),
+                _ => panic!("expected linked string at {path:?}"),
+            })
+            .collect::<BTreeSet<_>>()
+    };
+    assert_eq!(
+        linked_values(&sku),
+        BTreeSet::from([VARIANT_A_OLD_SKU, EXTRA_SKU])
+    );
+    assert_eq!(
+        linked_values(&channel),
+        BTreeSet::from([CHANNEL_A_OLD_NAME])
+    );
+
+    // Positive control: without the Variant scope the extra SKU puts A first.
+    let mut unscoped = request.clone();
+    unscoped.query.filter = Some(channel_scope);
+    assert_ids_ordered(
+        query_runtime.execute_localized_query(unscoped).await?,
+        &[PRODUCT_A_ID],
+        2,
+    );
+
+    update_variant_a_sku(&database.writer).await?;
+    update_channel_a_name(&database.writer).await?;
+    let stale = query_runtime
+        .execute_localized_query(request.clone())
+        .await?;
+    assert!(stale.next_cursor.is_none());
+    assert_ids_ordered(stale, &[PRODUCT_B_ID], 1);
+    materialize_current(&runtime, SALES_CHANNEL_SOURCE, channel_key(CHANNEL_A_ID)?).await?;
+    assert_ids_ordered(
+        query_runtime
+            .execute_localized_query(request.clone())
+            .await?,
+        &[PRODUCT_B_ID],
+        1,
+    );
+    materialize_current(&runtime, PRODUCT_VARIANT_SOURCE, variant_key(VARIANT_A_ID)?).await?;
+    let first = query_runtime
+        .execute_localized_query(request.clone())
+        .await?;
+    let cursor = first
+        .next_cursor
+        .clone()
+        .ok_or("refreshed Product A must return on the second page")?;
+    assert_ids_ordered(first, &[PRODUCT_B_ID], 2);
+    let mut last_request = request;
+    last_request.query.pagination = Pagination::Cursor {
+        first: 1,
+        after: Some(cursor),
+    };
+    let restored = query_runtime.execute_localized_query(last_request).await?;
+    assert_ids_ordered(restored.clone(), &[PRODUCT_A_ID], 2);
+    let fields = restored.items[0]
+        .nested_relations
+        .iter()
+        .flat_map(|group| &group.items)
+        .flat_map(|item| &item.fields);
+    for (path, expected) in [
+        (sku, VARIANT_A_CURRENT_SKU),
+        (channel, CHANNEL_A_CURRENT_NAME),
+    ] {
+        assert!(
+            fields.clone().any(|field| field.path == path
+                && field.value == IndexValue::String(expected.to_owned()))
+        );
+    }
+    Ok(())
 }
 
 async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {

@@ -525,7 +525,11 @@ needed for Direct.
       Query cursors bind the full referenced relation paths so adding a deeper
       projection cannot skip products under the current-link policy. Plain
       linked ordering, single-link-only projection, and any-locale linked
-      predicates still fail closed.
+      predicates still fail closed. The
+      [real-owner PostgreSQL regression](m7-product-materialized-query-freshness.md#m8-localized-scope-on-the-current-owner-graph)
+      runs the combined localized query through the composed query-only Product,
+      Variant, and SalesChannel runtime before and after source refresh. It proves
+      SKU-based scope/order mechanics, not effective price or storefront parity.
 - [ ] **Publish commerce inputs selectively.** Start from Product, Variant and
       Channel. Add effective display prices, sellable availability, category membership,
       brand or selected Flex attributes only as the operation needs them. Owners

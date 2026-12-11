@@ -265,3 +265,18 @@ cargo check -p rustok-index --all-targets
 cargo check -p rustok-distribution --features mod-product --all-targets
 git diff --check
 ```
+
+### M8 localized scope on the current owner graph
+
+`localized_m8_scope_uses_current_owner_links_in_a_query_only_runtime` extends
+the PostgreSQL harness with actual Product, ProductVariant and SalesChannel
+snapshots. A French request displays English fallback copy while an escaped
+root pattern can match an Italian translation. The Variant and SalesChannel
+scopes are separate Product links. A higher unmatched SKU is still projected,
+but cannot change `MAX` ordering; an unscoped control reverses that order.
+
+When one Product's Variant and SalesChannel become stale, the composed
+query-only runtime excludes the Product from its cursor and exact total.
+Refreshing only SalesChannel leaves it excluded; refreshing the Variant allows
+it back with current linked values. This is non-serving Index evidence using
+SKU order, not an effective price projection or a Storefront cutover.

@@ -27,6 +27,11 @@ const harnessPath = 'crates/modules/rustok-distribution/tests/product_linked_tar
 const harness = requireMarkers(harnessPath, [
   '#![cfg(feature = "mod-product")]',
   'linked_target_availability_preserves_filter_order_count_and_runtime_restart_parity',
+  'localized_m8_scope_uses_current_owner_links_in_a_query_only_runtime',
+  'LocalizedEntityQuery::new(',
+  'FilterExpr::AnyLinked {',
+  'zz-unmatched-sku',
+  'let mut unscoped = request.clone();',
   'rustok_channel::migrations::migrations()',
   'rustok_product::migrations::migrations()',
   'IndexModule.migrations()',
