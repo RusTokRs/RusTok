@@ -496,3 +496,11 @@ the old drain and reservation under SQL write exclusion before persisting the
 boundary. It refuses nonempty targets instead of skipping data. This is an
 offline observation only; source rebinding, commit-time revalidation and
 atomic activation are still required.
+
+The owner now has a closed SQL handover API: exact live observations of
+both routes must match saved evidence, then successor binding, paused
+initial epoch and predecessor retirement commit together under write
+exclusion. Retirement serializes with resume, and historical observations
+lose current eligibility. This is not yet an operational cutover: source
+release (including journal/publisher rebinding) and successor runtime
+admission are pending. The operator CLI exposes status only for this step.

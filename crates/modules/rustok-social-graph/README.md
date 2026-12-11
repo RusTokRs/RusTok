@@ -411,3 +411,9 @@ coordinated source-release protocol, as does runtime successor startup.
 The CLI intentionally does not expose the commit operation until those
 steps are available. The SQL handover neither rebinds a publisher nor
 modifies broker offsets. External quiescence remains mandatory throughout.
+
+The read-only `status` command now distinguishes the selected closed successor
+from its retired predecessor. Normal intake checks observe retirement and
+generation in one SQL statement; they reject all reserved successor names
+until source release exists. Retired namespaces are not eligible for new
+drain, successor selection, or target admission operations.

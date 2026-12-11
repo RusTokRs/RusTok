@@ -343,3 +343,9 @@ evidence are retained.
   revalidating the predecessor drain. Operator CLI supports admit/show-target.
   Nonempty targets and stored offsets are rejected, not seeded or reset.
   Atomic activation, source-route rebinding and live verification remain pending.
+
+- Atomic closed namespace handover is implemented at the SQL owner layer.
+  Both boundaries are re-observed before the transaction; exact stored
+  evidence and source settlement are required under locks. The predecessor
+  is retired and the successor starts closed. No operator commit command
+  or production activation is available before source-release integration.

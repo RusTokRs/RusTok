@@ -254,6 +254,13 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             Err(SocialGraphIndexDlqReceiptError::SuccessorReleaseRequired)));
         assert!(matches!(owner.bind_physical_route(next, target).await,
             Err(SocialGraphIndexDlqReceiptError::SuccessorNotActivated)));
+        assert!(matches!(owner.check_physical_route_admission(next, target, 1).await,
+            Err(SocialGraphIndexDlqReceiptError::SuccessorReleaseRequired)));
+        assert!(matches!(owner.check_physical_route_admission(fresh_group, winner, 4).await,
+            Err(SocialGraphIndexDlqReceiptError::RouteAdmissionClosed)));
+        assert!(matches!(owner.verify_paused_receipt_drain(fresh_group, winner, 5, false).await,
+            Err(SocialGraphIndexDlqReceiptError::NamespaceRetired)));
+        assert_eq!(owner.selected_physical_group().await?, SOCIAL_GRAPH_INDEX_CONSUMER_GROUP);
         assert!(!owner.physical_route_admission(next).await?.ok_or("missing closed successor")?.is_open());
         assert!(owner.current_drain_observation(fresh_group).await?.is_none());
         assert!(owner.current_successor_selection(fresh_group).await?.is_none());
@@ -374,6 +381,33 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
         owner_db.execute_unprepared("UPDATE social_graph_index_dlq_receipts SET state = 'acknowledged', published_at = CURRENT_TIMESTAMP, acknowledged_at = CURRENT_TIMESTAMP, publisher_id = NULL, lease_expires_at = NULL").await?;
         assert!(matches!(owner.verify_paused_receipt_drain(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &route, 1, false).await,
             Err(SocialGraphIndexDlqReceiptError::NeutralDrainIncomplete)));
+
+        // Synthetic canonical transition for selected-group inspection only.
+        // In production the preceding incomplete drain would block this.
+        let canonical_next = "rustok-social-graph-index-g-11111111111111111111111111111111";
+        let tx = owner_db.begin().await?;
+        tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_drain_observations (consumer_group, generation, operator_id, evidence) VALUES ($1, 1, 'fixture', '{}'::jsonb)",
+            vec![SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.into()])).await?;
+        tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_successors (predecessor_group, predecessor_generation, successor_group, target_route, operator_id) VALUES ($1, 1, $2, $3, 'fixture')",
+            vec![SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.into(), canonical_next.into(), other_route.clone().into()])).await?;
+        tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_target_admissions (successor_group, operator_id, boundary) VALUES ($1, 'fixture', '{}'::jsonb)",
+            vec![canonical_next.into()])).await?;
+        tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_routes (consumer_group, route_fingerprint) VALUES ($1, $2)",
+            vec![canonical_next.into(), other_route.clone().into()])).await?;
+        tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_admission_changes (consumer_group, generation, operator_id) VALUES ($1, 1, 'fixture')",
+            vec![canonical_next.into()])).await?;
+        tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_transitions (predecessor_group, predecessor_generation, successor_group, operator_id) VALUES ($1, 1, $2, 'fixture')",
+            vec![SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.into(), canonical_next.into()])).await?;
+        tx.commit().await?;
+        assert_eq!(owner.selected_physical_group().await?, canonical_next);
+        assert!(matches!(owner.change_physical_route_admission(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &route, 1, true, "fixture").await,
+            Err(SocialGraphIndexDlqReceiptError::NamespaceRetired)));
         Ok(())
     }.await;
     control.execute_unprepared(&format!(r#"DROP SCHEMA "{schema}" CASCADE"#)).await?;

@@ -479,3 +479,10 @@ using separate historical and target Iggy configurations. The target must
 already have the reserved idle group and an empty domain topic, with no
 stored offsets. The operation never initializes or resets offsets. The saved
 evidence is not authorization to switch publishers or activate the cursor.
+
+The Social Graph owner has an internal atomic closed namespace handover API.
+The old namespace becomes retired and the successor is bound but closed;
+status distinguishes this state from an ordinary pause. The API is not yet
+an operator transition procedure: publisher/journal source rebinding and
+successor runtime admission remain pending. Do not invoke it in a serving
+deployment or attempt to reopen either namespace manually.

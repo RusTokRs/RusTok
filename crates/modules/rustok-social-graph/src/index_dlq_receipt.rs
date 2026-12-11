@@ -321,12 +321,25 @@ impl SocialGraphIndexDlqReceiptStore {
         connection: &C,
         group: &str,
     ) -> Result<Option<PhysicalRouteAdmission>, SocialGraphIndexDlqReceiptError> {
+        Self::read_physical_route_admission_on(connection, group, true).await
+    }
+
+    async fn read_physical_route_admission_on<C: ConnectionTrait>(
+        connection: &C,
+        group: &str,
+        include_retired: bool,
+    ) -> Result<Option<PhysicalRouteAdmission>, SocialGraphIndexDlqReceiptError> {
+        let retirement_filter = if include_retired {
+            ""
+        } else {
+            " AND NOT EXISTS (SELECT 1 FROM social_graph_index_source_transitions t WHERE t.predecessor_group = r.consumer_group)"
+        };
         let backend = connection.get_database_backend();
         ensure_supported_backend(backend)?;
         let prefix = placeholder_prefix(backend);
         let row = connection.query_one_raw(Statement::from_sql_and_values(
             backend,
-            format!("SELECT r.route_fingerprint, COALESCE((SELECT MAX(c.generation) FROM social_graph_index_source_admission_changes c WHERE c.consumer_group = r.consumer_group), 0) AS generation FROM social_graph_index_source_routes r WHERE r.consumer_group = {prefix}1"),
+            format!("SELECT r.route_fingerprint, COALESCE((SELECT MAX(c.generation) FROM social_graph_index_source_admission_changes c WHERE c.consumer_group = r.consumer_group), 0) AS generation FROM social_graph_index_source_routes r WHERE r.consumer_group = {prefix}1{retirement_filter}"),
             vec![group.to_owned().into()],
         )).await.map_err(storage_error)?;
         row.map(|row| {
@@ -360,7 +373,8 @@ impl SocialGraphIndexDlqReceiptStore {
 
     /// The selected namespace may still be closed. This query is an
     /// inspection authority, not permission to open a broker cursor.
-    /// Current protocol supports the initial transition only.
+    /// Current protocol supports the initial transition only. The record
+    /// does not certify publisher readiness or a replay floor.
     pub async fn selected_physical_group(&self) -> Result<String, SocialGraphIndexDlqReceiptError> {
         use crate::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
         let backend = self.db.get_database_backend();
@@ -382,16 +396,19 @@ impl SocialGraphIndexDlqReceiptStore {
         route: &str,
         generation: i64,
     ) -> Result<(), SocialGraphIndexDlqReceiptError> {
-        let admission = self.physical_route_admission(group).await?
+        validate_identity_part("consumer_group", group)?;
+        if group.starts_with(SUCCESSOR_GROUP_PREFIX) {
+            return Err(SocialGraphIndexDlqReceiptError::SuccessorReleaseRequired);
+        }
+        // Observe retirement and admission generation in one statement.
+        // Keep the hot delivery path at one SQL read per check.
+        let admission = Self::read_physical_route_admission_on(&self.db, group, false).await?
             .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionClosed)?;
         if admission.route_fingerprint != route {
             return Err(SocialGraphIndexDlqReceiptError::RouteConflict);
         }
         if !admission.is_open() || admission.generation != generation {
             return Err(SocialGraphIndexDlqReceiptError::RouteAdmissionClosed);
-        }
-        if Self::namespace_retired_on(&self.db, group).await? {
-            return Err(SocialGraphIndexDlqReceiptError::NamespaceRetired);
         }
         Ok(())
     }
@@ -518,6 +535,9 @@ impl SocialGraphIndexDlqReceiptStore {
         ).await.map_err(storage_error)?;
         ConsumerPoisonReceiptStore::lock_receipts_for_offline_reconciliation_on(transaction)
             .await.map_err(storage_error)?;
+        if Self::namespace_retired_on(transaction, group).await? {
+            return Err(SocialGraphIndexDlqReceiptError::NamespaceRetired);
+        }
         let admission = Self::physical_route_admission_on(transaction, group).await?
             .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
         if admission.route_fingerprint != route {
@@ -741,9 +761,6 @@ impl SocialGraphIndexDlqReceiptStore {
                 return Err(SocialGraphIndexDlqReceiptError::CoordinatedDrainIncomplete);
             }
             Self::verify_paused_receipt_drain_on(&txn, group, route, generation).await?;
-            if Self::namespace_retired_on(&txn, group).await? {
-                return Err(SocialGraphIndexDlqReceiptError::NamespaceRetired);
-            }
             Self::verify_owner_receipts_within_boundary_on(
                 &txn, group, boundary.stream(), boundary.topic(), boundary.offsets(),
             ).await?;

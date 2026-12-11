@@ -432,3 +432,11 @@ requires the durable transition protocol.
   must be absent; a nonempty target is refused. `current_successor_target_admission`
   exposes evidence for the still-current pause. Operator CLI: admit-target
   and show-target. No broker mutation or runtime activation occurs.
+
+- `commit_closed_namespace_transition` implements an irreversible SQL-only
+  handover to a successor bound at paused generation 1 after matching both
+  stored broker observations and old source settlement. The previous group
+  is retired and cannot resume. `selected_physical_group` and CLI status
+  inspect the selected namespace, not intake authority. Source release and
+  runtime activation are missing; do not invoke the handover in production.
+  The commit operation is intentionally not exposed in CLI yet.

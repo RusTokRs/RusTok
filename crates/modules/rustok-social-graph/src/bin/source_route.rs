@@ -113,11 +113,19 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
         Command::Adopt { route, operator, digest } => store
             .adopt_legacy_physical_route(group, route, operator, &digest).await
             .map(|()| "Legacy route adoption recorded (or identical adoption already present).".into()),
-        Command::Status => store.physical_route_admission(group).await.map(|status| match status {
-            None => "Physical route is not bound.".into(),
-            Some(status) => format!("Route {}, generation {}, admission {}.",
-                status.route_fingerprint, status.generation, if status.is_open() { "open" } else { "paused" }),
-        }),
+        Command::Status => {
+            let selected = store.selected_physical_group().await
+                .map_err(|error| format!("Physical namespace selection lookup refused [{}].", error.stable_code()))?;
+            store.physical_route_admission(&selected).await.map(|status| match status {
+                None => format!("Selected group {selected}; physical route is not bound."),
+                Some(status) if selected != group => format!(
+                    "Selected successor {selected}, route {}, generation {}. Predecessor {group} is retired. Source release required; intake prohibited.",
+                    status.route_fingerprint, status.generation,
+                ),
+                Some(status) => format!("Group {selected}, route {}, generation {}, admission {}.",
+                    status.route_fingerprint, status.generation, if status.is_open() { "open" } else { "paused" }),
+            })
+        },
         Command::ShowDrain => store.current_drain_observation(group).await
             .map(|evidence| evidence.map_or_else(
                 || "No observation for the current paused generation.".into(),
