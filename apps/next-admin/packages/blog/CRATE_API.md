@@ -82,9 +82,9 @@ catalogs and formatter output; they do not certify DOM rendering or a browser.
 
 Moderation in Next retains one complete command per actor, tenant and post in
 session storage before dispatch. An ambiguous error or reload exposes an explicit
-retry of that frozen command; no new decision can replace it. Only a positive
-owner acknowledgement clears the exact record. Storage errors block dispatch.
-The boolean mutation does not currently distinguish durable rejection from
-uncertain failure; recovery may require operator investigation. Browser execution
+retry of that frozen command; no new decision can replace it. Only an explicit
+true acknowledgement or owner-confirmed rejection metadata clears the exact
+record. Storage errors block dispatch. Attempt-local errors and false or absent
+acknowledgements remain uncertain; recovery may require operator investigation. Browser execution
 and stale moderation revision checks remain open. Leptos now also retains the
 same logical command across its native and GraphQL paths.

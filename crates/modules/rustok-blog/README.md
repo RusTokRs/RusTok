@@ -538,8 +538,10 @@ policy is substituted.
 ## Known Limitations / Pending Implementation
 
 Both admin clients retain moderation commands across ambiguous responses and tab
-reloads. The current boolean mutation does not identify a durable rejection;
-recovery can remain blocked pending operator investigation. The owner port still
+reloads. Confirmed failed receipts now release the retained decision through
+native typed outcomes or GraphQL rejection metadata. Attempt-local failures
+(including target preflight, permission loss and receipt identity conflict)
+remain uncertain and can require operator investigation. The owner port still
 lacks a required comment revision for stale-decision admission. Blog now forwards
 the authenticated moderator and permission ceiling; signed TCP delegation covers
 user moderation, while the explicit system path retains the service bearer.

@@ -68,3 +68,9 @@ principal for the transactional status-change event. A service bearer does not
 authorize user-claimed moderation in the standard delegating resolver. Explicit
 system moderation remains a separate service-authority operation. Runtime
 acceptance of the new user path remains pending.
+
+The status-command error code `comments.moderation_rejected` certifies a
+failed receipt for the exact authenticated command; it is not a synonym for
+nonretryable errors. A failed receipt write is uncertain, and a later retry
+must retain the same idempotency key. The original domain failure remains
+in the durable receipt; the port preserves its error kind.

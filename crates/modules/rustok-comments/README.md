@@ -150,3 +150,9 @@ remains distinct from tenant lifecycle independence.
 - [Public Contract Reference (CRATE_API.md)](./CRATE_API.md)
 - [Module Architecture Contract](./docs/README.md)
 
+
+The status-command port emits `comments.moderation_rejected` only for a
+confirmed failed receipt (committed after rollback, or replayed under current
+moderation authority). Admission errors, permission loss, timeouts, failed
+receipt finalization and unconfirmed rollback are not this terminal proof.
+The original typed domain failure remains stored in the receipt.

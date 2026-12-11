@@ -78,20 +78,20 @@ export async function moderateBlogComment(
 ): Promise<ModerationOutcome> {
   try {
     const response = await graphqlRequest<
-    {
-      id: string;
-      commandId: string;
-      status: BlogModerationStatus;
-      locale: string;
-    },
-    { moderateComment: boolean }
-  >(
-    MODERATE_COMMENT_MUTATION,
-    input,
-    undefined,
-    opts.tenantSlug,
-    { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
-  );
+      {
+        id: string;
+        commandId: string;
+        status: BlogModerationStatus;
+        locale: string;
+      },
+      { moderateComment: boolean }
+    >(
+      MODERATE_COMMENT_MUTATION,
+      input,
+      undefined,
+      opts.tenantSlug,
+      { expectedSessionId: opts.expectedSessionId, locale: opts.locale }
+    );
     if (response.moderateComment !== true) {
       throw new Error('Blog comment moderation outcome is unknown');
     }

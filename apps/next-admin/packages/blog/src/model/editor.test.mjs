@@ -475,3 +475,23 @@ test('moderation journal recovers exact target, decision, locale and command ID 
   assert.throws(() => initial.clear(), /predecessor changed/);
   assert.equal(restored.prepare({ ...decision, status: 'TRASH' }, () => command).commandId, command);
 });
+
+test('moderation journal retains uncertainty but allows a new decision after a confirmed rejection', () => {
+  const storage = creationStorage();
+  const journal = new ModerationJournal(storage, actor, tenant, other);
+  const input = { id: command, status: 'APPROVED', locale: 'en' };
+  const sent = journal.prepare(input, () => command);
+  for (const error of [
+    new Error('timeout'),
+    { code: 'FORBIDDEN', retryable: false },
+    { code: 'CONFLICT', retryable: false },
+    { outcome: 'unknown' },
+    false
+  ]) {
+    assert.equal(isDurablePostRejection(error), false);
+    assert.deepEqual(new ModerationJournal(storage, actor, tenant, other).request, sent);
+  }
+  assert.equal(isDurablePostRejection({ outcome: 'rejected' }), true);
+  journal.clear();
+  assert.equal(journal.prepare({ ...input, status: 'SPAM' }, () => other).commandId, other);
+});

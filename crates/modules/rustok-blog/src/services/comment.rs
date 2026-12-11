@@ -733,6 +733,22 @@ fn comments_port_error_to_blog_error(error: PortError) -> BlogError {
 }
 
 #[cfg(test)]
+mod moderation_outcome_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_confirmed_owner_rejection_code_is_terminal() {
+        let ordinary = PortError::conflict("outbox.operation_receipt_conflict", "identity conflict");
+        assert!(!matches!(comments_port_error_to_blog_error(ordinary), BlogError::ModerationRejected(_)));
+        let permission = PortError::forbidden("comments.forbidden", "permission denied");
+        assert!(!matches!(comments_port_error_to_blog_error(permission), BlogError::ModerationRejected(_)));
+        let marker = PortError::conflict(rustok_comments::ports::MODERATION_REJECTED, "confirmed rejection");
+        assert!(matches!(comments_port_error_to_blog_error(marker.clone()), BlogError::ModerationRejected(_)));
+        assert!(!matches!(comments_port_error_to_blog_error(marker.with_retryable(true)), BlogError::ModerationRejected(_)));
+    }
+}
+
+#[cfg(test)]
 mod rich_content_tests;
 
 #[cfg(test)]

@@ -33,7 +33,7 @@ Leptos admin UI package for the `rustok-blog` module.
 - Uses `transport/native_server_adapter.rs` for the Leptos SSR/hydrate internal path and keeps `transport/graphql_adapter.rs` plus `transport/moderation_adapter.rs` as the parallel public/headless path. A failed mutation is never retried through another protocol.
 - Treats a missing `posts` GraphQL contract in reduced server builds as an unavailable list surface and renders the normal empty state instead of surfacing a dashboard-level error.
 - Treats a missing `moderationComments`, `moderateComment`, or `BlogCommentModerationStatus` contract as a moderation-only unavailable state.
-- The backend requires `blog_posts:manage`, current-tenant binding, and the Blog field-aware rate-limit policy before trusted owner-side comment reads or status changes.
+- The backend requires `comments:moderate`, current-tenant binding, and the Blog field-aware rate-limit policy before trusted owner-side comment reads or status changes.
 - Uses the shared `rustok-seo` GraphQL contract through `rustok-seo-panel` for explicit post SEO authoring.
 - Native and GraphQL adapters call the same Blog owner services and must keep their DTO, authorization, tenant, locale, and error semantics aligned.
 - The host mounts Blog Fly preview and property ports through this package's selected transport facade. Property requests compare the complete schema reference with the registered contribution; configuration and owner-data preview execute in `BlogWidgetService`.
@@ -138,5 +138,7 @@ Moderation retains one complete actor/tenant/post-scoped decision in tab session
 storage before dispatch. Native checks the expected principal against request
 authentication; GraphQL verifies the scope using the explicit bearer. Uncertain
 responses expose exact retry independently of queue membership. Storage errors
-block dispatch. The boolean response still lacks a durable rejection outcome;
+block dispatch. Native returns a typed applied/rejected outcome; GraphQL
+uses the owner-confirmed rejection extension and strict true acknowledgement.
+Only those terminal outcomes clear the journal. Target preflight recovery,
 stale revision admission and browser verification remain pending.
