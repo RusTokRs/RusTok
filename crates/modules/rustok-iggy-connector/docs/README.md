@@ -103,6 +103,11 @@ Receipt reads project the partition and delivery attempt count as `BIGINT` on
 both supported databases. This keeps initial readback, conflict checks and
 acknowledgement on the same decoder.
 
+Release, publication settlement and source acknowledgement state transitions
+match the immutable delivery UUID and exact payload bytes as well as the
+consumer group and source coordinates in the atomic update. A conflicting
+identity cannot mutate an existing receipt.
+
 ## Administration
 
 Events selects the deployment-wide delivery profile. Both admin clients embed
