@@ -62,7 +62,7 @@ remains the only owner of storage truth.
 4. Absolute/root-relative public URLs remain unchanged.
 5. Storage-relative image paths are replaced inside Media with a capability URL containing the asset id and active blob SHA-256. Consumers do not see or reconstruct the object key.
 6. Opaque or non-image references return no descriptor.
-7. The capability GET repeats tenant, lifecycle, image MIME, checksum, and object-size validation before reading bytes.
+7. The capability GET repeats tenant, lifecycle, image MIME, checksum, and object-size validation, then verifies the SHA-256 of the actual body before returning bytes. Same-size corruption is an invariant failure and cannot receive immutable cache headers or a conditional 304 response.
 8. Invalid id, checksum, tenant, lifecycle, state, or MIME combinations are exposed uniformly as not found. Storage/database failures use static unavailable responses and retain details only in logs.
 9. The URL is immutable for one active blob and carries one-year immutable cache semantics. A new active blob receives a different checksum URL; a deleted/failed asset no longer resolves.
 

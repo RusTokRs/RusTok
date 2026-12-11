@@ -62,7 +62,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
 - Expose a bounded `MediaAssetReferenceListPage` owner-read operation for deterministic consumer-reference reconciliation; results are tenant-scoped and keyed by stable reference identity, without exposing Media storage details.
 - Publish `MediaAssetWritePort` / `media.asset_write.v1` for upload preparation/completion, deletion, translations, and tenant-scoped reconciliation. Binary bodies never enter generic write-port DTOs.
 - Publish `MediaPublicImageReadPort` for public presentation through the embedded owner and implemented remote descriptor adapter. It returns the canonical `MediaItem` plus a Media-issued descriptor: direct-public URLs remain unchanged, storage-relative image paths become immutable capability URLs, and opaque references remain unavailable.
-- Serve capability URLs at `/api/media/public/images/{id}/{checksum_sha256}`. The handler verifies tenant, active asset/blob, ready state, image MIME, active-blob SHA-256, and object size before returning bytes with immutable cache headers and ETag.
+- Serve capability URLs at `/api/media/public/images/{id}/{checksum_sha256}`. The handler verifies tenant, active asset/blob, ready state, image MIME, active-blob SHA-256, object size, and the actual body SHA-256 before returning bytes with immutable cache headers and ETag.
 
 ## Interactions
 

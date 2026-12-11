@@ -4,6 +4,7 @@ use object_store::{ObjectStoreExt, path::Path};
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
 use rustok_storage::StorageRuntime;
 use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, QueryFilter};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
@@ -90,6 +91,18 @@ impl MediaPublicImageService {
             );
             return Err(PortError::invariant_violation(
                 "media.public_image_body_size_mismatch",
+                "media public image requires review",
+            ));
+        }
+
+        if hex::encode(Sha256::digest(&bytes)) != checksum_sha256 {
+            tracing::error!(
+                tenant_id = %tenant_id,
+                media_id = %media_id,
+                "Media public image body checksum does not match owner metadata"
+            );
+            return Err(PortError::invariant_violation(
+                "media.public_image_body_checksum_mismatch",
                 "media public image requires review",
             ));
         }
