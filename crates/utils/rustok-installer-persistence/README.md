@@ -94,3 +94,9 @@ returned by seed and admin provisioning before writing a successful receipt.
 Both installer transports verify the administrator's active Auth identity,
 system SuperAdmin membership, and required persisted grants from a
 single read snapshot. Verification reports drift without repairing it.
+
+Installer bootstrap assigns SuperAdmin only to an account created during the
+same transaction. An existing active SuperAdmin can be reused after
+verification without changing credentials or grants. If an ordinary account
+already owns the configured email, choose an unused installer email or
+complete an explicit RBAC recovery separately; seeding never upgrades it.

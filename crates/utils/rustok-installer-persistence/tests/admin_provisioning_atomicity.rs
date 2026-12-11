@@ -253,12 +253,71 @@ async fn installation_verifies_the_persisted_admin_role_not_just_the_email() {
         }
     }
 
-    let admin = ports
+    let error = ports
         .provision_admin(&test_plan(email), tenant_id, "strong-test-password-12345")
         .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("cannot grant SuperAdmin to an existing account")
+    );
+
+    let seed_error = ports
+        .ensure_seed_principal(
+            SeedUserRequest {
+                tenant_id,
+                email: email.into(),
+                name: "Existing user".into(),
+                password: "strong-test-password-12345".into(),
+            },
+            UserRole::SuperAdmin,
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        seed_error
+            .to_string()
+            .contains("cannot grant SuperAdmin to an existing account")
+    );
+    assert!(
+        rustok_rbac::has_system_role_membership_on(
+            &db,
+            tenant_id,
+            existing.id,
+            &UserRole::Customer,
+        )
+        .await
+        .unwrap()
+    );
+    assert!(
+        !rustok_rbac::has_system_role_membership_on(
+            &db,
+            tenant_id,
+            existing.id,
+            &UserRole::SuperAdmin,
+        )
+        .await
+        .unwrap()
+    );
+
+    let fresh_email = "fresh-installer-admin@example.test";
+    let plan = test_plan(fresh_email);
+    let admin = ports
+        .provision_admin(&plan, tenant_id, "strong-test-password-12345")
+        .await
         .unwrap();
+    assert!(admin.created);
+    let retry = ports
+        .provision_admin(&plan, tenant_id, "unused replacement password")
+        .await
+        .unwrap();
+    assert!(!retry.created);
+    assert_eq!(retry.user_id, admin.user_id);
     assert_eq!(
-        verify_installer_admin(&db, tenant_id, email).await.unwrap(),
+        verify_installer_admin(&db, tenant_id, fresh_email)
+            .await
+            .unwrap(),
         admin.user_id
     );
 }
