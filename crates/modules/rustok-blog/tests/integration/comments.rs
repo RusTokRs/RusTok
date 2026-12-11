@@ -465,6 +465,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
             parent.id,
             admin.clone(),
             UpdateCommentInput {
+                expected_revision: 1,
                 command_id: Uuid::new_v4(),
                 locale: "en".to_string(),
                 content: Some(richtext("Parent updated")),
@@ -472,6 +473,27 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
         )
         .await?;
     assert_eq!(updated.content_text, "Parent updated");
+    assert_eq!(updated.revision.as_deref(), Some("2"));
+    // Both a stale content change and a stale no-op must conflict.
+    for content in [Some(richtext("Stale body")), None] {
+        let rejected = comment_service.update_comment(
+            tenant_id, parent.id, admin.clone(),
+            UpdateCommentInput {
+                command_id: Uuid::new_v4(),
+                expected_revision: 1,
+                locale: "en".into(),
+                content,
+            },
+        ).await.expect_err("stale update must not mutate");
+        assert_eq!(rustok_blog::error::BlogPublicError::from(rejected).status, 409);
+    }
+    let stale_delete = comment_service.delete_comment(
+        tenant_id, parent.id, admin.clone(), Uuid::new_v4(), 1,
+    ).await.expect_err("stale delete must not mutate");
+    assert_eq!(rustok_blog::error::BlogPublicError::from(stale_delete).status, 409);
+    let current = comment_service.get_comment(tenant_id, admin.clone(), parent.id, "en").await?;
+    assert_eq!(current.content_text, "Parent updated");
+    assert_eq!(current.revision.as_deref(), Some("2"));
 
     let forbidden = comment_service
         .update_comment(
@@ -479,6 +501,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
             parent.id,
             outsider.clone(),
             UpdateCommentInput {
+                expected_revision: 1,
                 command_id: Uuid::new_v4(),
                 locale: "en".to_string(),
                 content: Some(richtext("Should fail")),
@@ -497,6 +520,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
             Uuid::new_v4(),
             admin.clone(),
             UpdateCommentInput {
+                expected_revision: 1,
                 command_id: Uuid::new_v4(),
                 locale: "en".to_string(),
                 content: Some(richtext("missing")),
@@ -513,6 +537,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     let edited_child = comment_service.update_comment(
         tenant_id, child.id, admin.clone(),
         UpdateCommentInput {
+            expected_revision: 1,
             command_id: child_edit,
             locale: "fr".into(),
             content: Some(richtext("Recovered edit")),
@@ -531,26 +556,41 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     ).await?;
     let delete_command = Uuid::new_v4();
     comment_service
-        .delete_comment(tenant_id, child.id, admin.clone(), delete_command)
+        .delete_comment(tenant_id, child.id, admin.clone(), delete_command, 3)
         .await?;
     // The live read now fails, but the owner receipt can acknowledge this
     // exact deletion without a new mutation or counter change.
     comment_service
-        .delete_comment(tenant_id, child.id, admin.clone(), delete_command)
+        .delete_comment(tenant_id, child.id, admin.clone(), delete_command, 3)
         .await?;
     assert!(comment_service
-        .delete_comment(tenant_id, child.id, admin.clone(), Uuid::new_v4())
+        .delete_comment(tenant_id, child.id, admin.clone(), Uuid::new_v4(), 3)
         .await.is_err());
 
     let replayed_edit = comment_service.update_comment(
         tenant_id, child.id, admin.clone(),
         UpdateCommentInput {
+            expected_revision: 1,
             command_id: child_edit,
             locale: "fr".into(),
             content: Some(richtext("Recovered edit")),
         },
     ).await?;
     assert_eq!(replayed_edit.content_text, edited_child.content_text);
+    assert_eq!(replayed_edit.revision, edited_child.revision);
+    // A changed predecessor cannot reuse a committed command ID.
+    assert!(comment_service.update_comment(
+        tenant_id, child.id, admin.clone(),
+        UpdateCommentInput {
+            expected_revision: 2,
+            command_id: child_edit,
+            locale: "fr".into(),
+            content: Some(richtext("Recovered edit")),
+        },
+    ).await.is_err());
+    assert!(comment_service.delete_comment(
+        tenant_id, child.id, admin.clone(), delete_command, 4,
+    ).await.is_err());
     let replayed_moderation = comment_service.moderate_comment(
         tenant_id, child.id, admin.clone(),
         ModerateCommentInput {
@@ -573,7 +613,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
         Some("en"),
     ).await.is_err());
     let other_admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
-    assert!(comment_service.delete_comment(tenant_id, child.id, other_admin, delete_command).await.is_err());
+    assert!(comment_service.delete_comment(tenant_id, child.id, other_admin, delete_command, 3).await.is_err());
 
     // The exact receipt cannot acknowledge a different module target.
     let provider = in_process_comments_thread_port(db.clone(), event_bus.clone());
@@ -589,12 +629,12 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     .with_deadline(std::time::Duration::from_secs(2));
     let wrong_target = provider.recover_comment_command(
         recovery_context, child.id, "page".into(),
-        rustok_comments::ports::CommentRecoveryCommand::Delete,
+        rustok_comments::ports::CommentRecoveryCommand::Delete(Some(3)),
     ).await.expect_err("recovery cannot acknowledge a foreign target");
     assert_eq!(wrong_target.code, "comments.comment_not_found");
 
     let not_found_delete = comment_service
-        .delete_comment(tenant_id, Uuid::new_v4(), admin, Uuid::new_v4())
+        .delete_comment(tenant_id, Uuid::new_v4(), admin, Uuid::new_v4(), 1)
         .await
         .expect_err("must return not found on delete");
     assert!(matches!(

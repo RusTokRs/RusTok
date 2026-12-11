@@ -588,5 +588,11 @@ Both clients release the retained command on this proof, not on arbitrary
 nonretryable errors. Failed target preflight permits only read-only recovery
 through the Comments owner, with the exact request and current authority.
 New delete receipts preserve target identity, and legacy null receipts need
-surviving tombstone evidence. Predecessor revision admission remains open.
+surviving tombstone evidence. Moderation, update and reviewed deletion require
+an exact positive owner revision. REST PUT accepts `expected_revision` in the
+body; DELETE requires it alongside `command_id` in the query. Comment detail
+returns the owner revision as an exact decimal string (nullable only for legacy
+receipt responses). A stale precondition returns HTTP 409 without a mutation.
+The existing storefront clients still mount creation only; this change does
+not add edit/delete GraphQL or native mutation surfaces.
 Receipts created under the former system actor are not transferable to a user.

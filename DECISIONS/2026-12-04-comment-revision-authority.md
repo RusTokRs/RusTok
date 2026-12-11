@@ -27,9 +27,13 @@ Identical body/status requests are no-ops only after applicable preconditions
 are satisfied. Comments publishes the observed owner revision with moderation
 queue items. Blog echoes this value as an exact command precondition, not as a
 cross-module causal frontier. Read status, revision and localized body within
-one owner database snapshot. For a new port status command, compare its positive
-expected revision with the current revision after acquiring the comment lock,
-before any status/no-op admission. A mismatch is a typed conflict and makes no
+one owner database snapshot. For every reviewed status, body update or delete
+command, compare its positive expected revision with the current revision after
+acquiring the thread and live comment locks, before any mutation or no-op admission.
+The trusted system-only compensation for an already created comment whose Blog
+target policy disappeared is not a reviewed decision and retains its original
+revision-independent delete receipt identity. A user or delegated user cannot
+omit the expected revision. A mismatch is a typed conflict and makes no
 state/event change. The expected revision participates in receipt identity;
 terminal exact replay observes the existing receipt without re-executing CAS.
 Browser-facing GraphQL transports use a decimal string to preserve BIGINT
@@ -95,7 +99,8 @@ private Comments tables.
 ## Non-goals
 
 No global event sequence, shared cross-owner database transaction, synchronous
-Blog write dependency, new event schema or public editor CAS contract is introduced.
+Blog write dependency, new event schema or new mounted public editor is introduced.
+The existing Blog REST edit/delete commands require CAS.
 
 ## Data, transaction, and concurrency boundary
 
@@ -196,8 +201,8 @@ end-to-end acceptance is claimed.
 
 The Comments owner remains the single state authority. Its revision is distinct
 from thread position and Blog's post projection generation. It is exposed for
-moderation admission through the list/command contract, never for event ordering.
-Coordinate clients and provider deployment: old unresolved moderation receipts
+moderation and edit/delete admission through the read/command contract, never for event ordering.
+Coordinate clients and provider deployment: old unresolved user write receipts
 and journals without an expected revision must be reconciled, not replayed as
 new decisions with fabricated versions. No new event schema is introduced. The Blog consumer cutover and fail-closed degraded-read policy are implemented;
 the decision remains in progress until the command has been run for every tenant

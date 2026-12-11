@@ -120,6 +120,7 @@ fn comments_tcp_server_adapter_debug_formatting() {
             &self,
             _c: rustok_api::PortContext,
             _id: uuid::Uuid,
+            _expected_revision: Option<i64>,
         ) -> Result<(), rustok_api::PortError> {
             Err(rustok_api::PortError::unavailable("dummy", "dummy"))
         }

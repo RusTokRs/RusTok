@@ -2372,3 +2372,23 @@ moderation concurrency scenarios. The standalone Comments admin direct-service
 moderation uses the same CAS; previously retained commands without a revision
 must be reconciled before switching clients/providers together. Do not fabricate
 an expected revision for an old journal or retry it as a new command.
+
+### Comment edit/delete expected-revision admission (2026-12-11)
+
+Existing Blog REST update/delete commands require a positive observed revision,
+forward it through Comments and TCP, and bind it in the original receipt and
+read-only recovery fingerprint. The owner uses one thread-before-comment lock
+and real SQLite writer fence for update, moderation and delete; no-body and
+same-body updates must pass CAS as well. Single-comment reads return status,
+body and revision from one snapshot. Stale writes do not change state or emit
+events; exact successful replay remains independent of the live revision.
+The trusted system-only creation compensation after target loss retains its
+previous revision-independent receipt identity; user deletes may never omit
+the revision. Legacy unresolved user commands without a revision need operator
+reconciliation before deployment, not a guessed version.
+
+Regression sources cover stale edit/no-op/delete, owner revision preservation,
+receipt replay with changed predecessor rejection, and PostgreSQL moderation/
+delete contention. Both storefronts still expose creation only; edit/delete
+GraphQL/native UI capabilities are not added here. No tests or compilation
+executed. Runtime TCP/DB acceptance and mounted browser checks remain open.

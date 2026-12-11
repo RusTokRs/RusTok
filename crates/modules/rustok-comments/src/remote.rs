@@ -56,6 +56,7 @@ pub enum CommentsThreadRequest {
     DeleteComment {
         context: PortContext,
         comment_id: Uuid,
+        expected_revision: Option<i64>,
     },
     RecoverCommentCommand {
         context: PortContext,
@@ -280,6 +281,7 @@ impl CommentsThreadPort for RemoteCommentsThreadPort {
         &self,
         context: PortContext,
         comment_id: Uuid,
+        expected_revision: Option<i64>,
     ) -> Result<(), PortError> {
         context.require_policy(PortCallPolicy::write())?;
         match self
@@ -287,6 +289,7 @@ impl CommentsThreadPort for RemoteCommentsThreadPort {
             .execute(CommentsThreadRequest::DeleteComment {
                 context,
                 comment_id,
+                expected_revision,
             })
             .await?
         {

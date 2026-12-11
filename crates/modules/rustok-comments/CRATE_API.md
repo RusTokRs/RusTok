@@ -38,7 +38,7 @@ Deliberate public modules and exports:
 - `GetThreadDetailFilter`: query thread summary and comments.
 
 ### Domain Invariants
-- Comments owns a positive `comments.revision` BIGINT: creation starts at 1; body changes, moderation transitions and soft deletion advance it under the owner mutation lock. Identical body/status requests are no-ops. The revision is internal owner state and is not exposed as a caller-edit token.
+- Comments owns a positive `comments.revision` BIGINT: creation starts at 1; body changes, moderation transitions and soft deletion advance it under the owner mutation lock. Identical body/status requests are no-ops only after revision admission. Live reads expose the owner revision. Status and update commands require the exact positive expected revision, and reviewed deletion requires it too. Only a trusted system compensation may omit the delete revision; a user cannot bypass CAS. All three operations use thread-before-comment locking with a SQLite write fence, and exact terminal replay bypasses new CAS.
 - Comment position allocation is strictly transactional: `comment::ActiveModelBehavior` serializes on the tenant thread row and allocates the next monotonic position.
 - Unique constraint on `(thread_id, position)` prevents gap/race duplications.
 - Thread identity uniqueness: `(tenant_id, target_type, target_id)` has persistent identity locks preventing duplicate threads.

@@ -441,10 +441,16 @@ async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() ->
     let (moderated, deleted) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::join!(
             a.set_comment_status(tenant, actor.clone(), id, CommentStatus::Spam, 2, "en", None),
-            b.delete_comment(tenant, actor.clone(), id),
+            b.delete_comment(tenant, actor.clone(), id, Some(2)),
         )
     }).await?;
-    deleted?;
+    // If moderation wins, delete sees a stale revision and must be retried
+    // only after a fresh decision; if delete wins, moderation sees no live row.
+    if matches!(&deleted, Err(CommentsError::StaleRevision { expected: 2, actual: 3 })) {
+        b.delete_comment(tenant, actor.clone(), id, Some(3)).await?;
+    } else {
+        deleted?;
+    }
     let final_row = comment::Entity::find_by_id(id).one(&test_db.db_a).await?.unwrap();
     assert!(final_row.deleted_at.is_some());
     match moderated {

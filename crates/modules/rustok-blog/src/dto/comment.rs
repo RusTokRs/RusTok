@@ -15,6 +15,8 @@ pub struct CreateCommentInput {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, ToSchema)]
 pub struct UpdateCommentInput {
+    /// Positive owner revision from the reviewed comment.
+    pub expected_revision: i64,
     /// Stable identity of this logical update command. Reuse across retries.
     pub command_id: Uuid,
     pub locale: String,
@@ -102,6 +104,8 @@ fn default_per_page() -> u64 {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CommentResponse {
     pub id: Uuid,
+    /// Exact decimal owner revision; absent only for legacy receipt responses.
+    pub revision: Option<String>,
     pub requested_locale: String,
     pub locale: String,
     pub effective_locale: String,
@@ -147,6 +151,7 @@ mod tests {
         .expect("test richtext");
         CommentResponse {
             id: Uuid::new_v4(),
+            revision: Some("9007199254740993".into()),
             requested_locale: "en".into(),
             locale: "en".into(),
             effective_locale: "en".into(),

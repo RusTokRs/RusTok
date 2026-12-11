@@ -548,7 +548,10 @@ without surviving target evidence cannot be recovered safely. Blog moderation no
 retains the observed Comments revision in both admin journals, passes it through
 GraphQL/native/REST and the Comments port (including TCP), and checks it under
 the owner row lock before status/no-op admission. Stale commands are rejected
-without a mutation; exact receipt replay does not re-run CAS. The standalone
+without a mutation; exact receipt replay does not re-run CAS. Existing REST
+comment update/delete commands now require the reviewed owner revision too;
+read detail provides it as a decimal string. The system-only create compensation
+retains its revision-independent semantics. The standalone
 Comments admin direct service path uses the same required CAS. Blog now forwards
 the authenticated moderator and permission ceiling; signed TCP delegation covers
 user moderation, while the explicit system path retains the service bearer.

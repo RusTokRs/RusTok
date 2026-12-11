@@ -76,7 +76,7 @@ impl CommentsTcpOperation {
             CommentsThreadRequest::RecoverCommentCommand { command, .. } => match command {
                 CommentRecoveryCommand::Update(_) => Self::UpdateComment,
                 CommentRecoveryCommand::Moderate(_) => Self::SetCommentStatus,
-                CommentRecoveryCommand::Delete => Self::DeleteComment,
+                CommentRecoveryCommand::Delete(_) => Self::DeleteComment,
             },
         }
     }
@@ -433,8 +433,9 @@ async fn dispatch_request(
         CommentsThreadRequest::DeleteComment {
             context,
             comment_id,
+            expected_revision,
         } => provider
-            .delete_comment(context, comment_id)
+            .delete_comment(context, comment_id, expected_revision)
             .await
             .map(|()| CommentsThreadResponse::Deleted),
         CommentsThreadRequest::RecoverCommentCommand { context, comment_id, target_type, command } => provider

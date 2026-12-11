@@ -24,6 +24,7 @@ pub struct CommentListResponse {
 #[derive(Debug, Deserialize, IntoParams)]
 pub struct DeleteCommentParams {
     pub command_id: Uuid,
+    pub expected_revision: i64,
 }
 
 #[utoipa::path(
@@ -208,7 +209,8 @@ pub async fn get_comment(
         (status = 400, description = "Invalid input"),
         (status = 401, description = "Unauthorized"),
         (status = 403, description = "Forbidden"),
-        (status = 404, description = "Comment not found")
+        (status = 404, description = "Comment not found"),
+        (status = 409, description = "Comment revision or command identity conflict")
     )
 )]
 pub async fn update_comment(
@@ -252,7 +254,8 @@ pub async fn update_comment(
         (status = 204, description = "Comment deleted"),
         (status = 401, description = "Unauthorized"),
         (status = 403, description = "Forbidden"),
-        (status = 404, description = "Comment not found")
+        (status = 404, description = "Comment not found"),
+        (status = 409, description = "Comment revision or command identity conflict")
     )
 )]
 pub async fn delete_comment(
@@ -278,7 +281,7 @@ pub async fn delete_comment(
 
     runtime
         .comment_service()
-        .delete_comment(tenant.id, id, security_context(&auth), params.command_id)
+        .delete_comment(tenant.id, id, security_context(&auth), params.command_id, params.expected_revision)
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(StatusCode::NO_CONTENT)

@@ -17,7 +17,7 @@ pub const MODERATION_REJECTED: &str = "comments.moderation_rejected";
 pub enum CommentRecoveryCommand {
     Update(UpdateCommentInput),
     Moderate(SetCommentStatusRequest),
-    Delete,
+    Delete(Option<i64>),
 }
 
 /// A read-only owner observation. Only a matching terminal receipt can
@@ -87,7 +87,7 @@ pub trait CommentsThreadPort: Send + Sync {
         request: SetCommentStatusRequest,
     ) -> Result<CommentRecord, PortError>;
 
-    async fn delete_comment(&self, context: PortContext, comment_id: Uuid)
+    async fn delete_comment(&self, context: PortContext, comment_id: Uuid, expected_revision: Option<i64>)
     -> Result<(), PortError>;
 
     /// Observe an already recorded command after a consumer's target preflight
@@ -114,7 +114,7 @@ mod in_process {
     use super::*;
     use async_trait::async_trait;
     use rustok_api::{Action, PortActor, PortCallPolicy, PortErrorKind, Resource};
-    use rustok_core::{PermissionScope, SecurityContext};
+    use rustok_core::{PermissionScope, SecurityActorKind, SecurityContext};
     use rustok_core::events::TransactionalEventBus;
     // Command receipts are distinct from the selected Events delivery profile.
     use rustok_outbox_storage::idempotency::{self, Admission, OwnerOperationScope, ReceiptObservation};
@@ -479,6 +479,7 @@ mod in_process {
             &self,
             context: PortContext,
             comment_id: Uuid,
+            expected_revision: Option<i64>,
         ) -> Result<(), PortError> {
             context.require_policy(PortCallPolicy::write())?;
             if comment_id.is_nil() {
@@ -492,7 +493,7 @@ mod in_process {
             require_action_scope(&security, Action::Delete)?;
             let idempotency_key = required_idempotency_key(&context)?;
 
-            let target_request = (comment_id,);
+            let target_request = delete_receipt_request(&security, comment_id, expected_revision)?;
             let receipt_request = bind_idempotency_actor(&context, &target_request);
             let lease = match idempotency::admit(
                 &self.db,
@@ -534,7 +535,7 @@ mod in_process {
             }
             let result = self
                 .service
-                .delete_comment_record_in_tx(&txn, tenant_id, security, comment_id)
+                .delete_comment_record_in_tx(&txn, tenant_id, security, comment_id, expected_revision)
                 .await
                 .map_err(comments_error_to_port_error);
 
@@ -712,9 +713,9 @@ mod in_process {
                     let request = (comment_id, request, &context.locale);
                     idempotency::observe_receipt(&self.db, scope, "comments", key, "set_comment_status", &bind_idempotency_actor(&context, &request)).await?
                 }
-                CommentRecoveryCommand::Delete => {
+                CommentRecoveryCommand::Delete(expected_revision) => {
                     require_action_scope(&security, Action::Delete)?;
-                    let request = (comment_id,);
+                    let request = delete_receipt_request(&security, comment_id, *expected_revision)?;
                     idempotency::observe_receipt(&self.db, scope, "comments", key, "delete_comment", &bind_idempotency_actor(&context, &request)).await?
                 }
             };
@@ -726,7 +727,7 @@ mod in_process {
                     _ => error,
                 }),
                 ReceiptObservation::Completed(value) => match command {
-                    CommentRecoveryCommand::Delete => {
+                    CommentRecoveryCommand::Delete(_) => {
                         let identity = self.deletion_receipt_identity(tenant_id, comment_id, value).await?;
                         require_recovery_target(&identity.target_type, &target_type)?;
                         self.service.enforce_owned_scope(&security, Action::Delete, identity.author_id)
@@ -836,6 +837,23 @@ mod in_process {
                     "Comments moderation outcome is unknown; retry the same command",
                 )
             }
+        }
+    }
+
+    // Preserve the existing system-compensation fingerprint. Reviewed deletes
+    // bind the exact revision in both admission and read-only recovery.
+    fn delete_receipt_request(
+        security: &SecurityContext,
+        comment_id: Uuid,
+        expected_revision: Option<i64>,
+    ) -> Result<serde_json::Value, PortError> {
+        match expected_revision {
+            Some(revision) if revision > 0 => Ok(serde_json::json!([comment_id, revision])),
+            None if security.actor_kind == SecurityActorKind::System => Ok(serde_json::json!([comment_id])),
+            _ => Err(PortError::validation(
+                "comments.invalid_expected_revision",
+                "A positive expected comment revision is required",
+            )),
         }
     }
 

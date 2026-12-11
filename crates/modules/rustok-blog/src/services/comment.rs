@@ -501,6 +501,7 @@ impl CommentService {
         let effective_locale = record.effective_locale.clone();
         Ok(CommentResponse {
             id: record.id,
+            revision: record.revision.map(|value| value.to_string()),
             requested_locale: requested_locale.clone(),
             locale: requested_locale,
             effective_locale,

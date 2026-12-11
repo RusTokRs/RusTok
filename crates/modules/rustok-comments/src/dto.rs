@@ -75,6 +75,8 @@ pub struct CreateCommentInput {
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct UpdateCommentInput {
+    /// Exact observed owner revision, including for a no-op update.
+    pub expected_revision: i64,
     pub locale: String,
     pub body: Option<RichTextDocument>,
 }

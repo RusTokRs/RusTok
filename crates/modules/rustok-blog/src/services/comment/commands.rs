@@ -177,7 +177,7 @@ impl CommentService {
             tenant_id,
             timeout,
             self.require_comments_thread_port()?
-                .delete_comment(context, comment_id),
+                .delete_comment(context, comment_id, None),
         )
         .await?;
         Ok(())
@@ -203,6 +203,7 @@ impl CommentService {
         enforce_scope(&security, Resource::Comments, Action::Update)?;
         let locale = input.locale.clone();
         let domain_input = ApiUpdateCommentInput {
+            expected_revision: input.expected_revision,
             locale: locale.clone(),
             body: input.content,
         };
@@ -307,6 +308,7 @@ impl CommentService {
         comment_id: Uuid,
         security: SecurityContext,
         command_id: Uuid,
+        expected_revision: i64,
     ) -> BlogResult<()> {
         if tenant_id.is_nil() {
             return Err(BlogError::validation("Tenant ID must not be nil"));
@@ -318,6 +320,9 @@ impl CommentService {
             return Err(BlogError::validation("Command ID must not be nil"));
         }
         enforce_scope(&security, Resource::Comments, Action::Delete)?;
+        if expected_revision <= 0 {
+            return Err(BlogError::validation("Expected comment revision must be positive"));
+        }
         let timeout = self.comments_port_timeout(tenant_id).await;
         let context = comments_write_port_context(
             tenant_id,
@@ -329,7 +334,7 @@ impl CommentService {
             timeout,
         )?;
         if let Err(error) = self.check_comment_write_target(tenant_id, comment_id, PLATFORM_FALLBACK_LOCALE, None, timeout).await {
-            return match self.recover_comment_write(tenant_id, timeout, context, comment_id, CommentRecoveryCommand::Delete).await? {
+            return match self.recover_comment_write(tenant_id, timeout, context, comment_id, CommentRecoveryCommand::Delete(Some(expected_revision))).await? {
                 CommentRecoveryOutcome::Deleted => Ok(()),
                 CommentRecoveryOutcome::NotTerminal => Err(error),
                 CommentRecoveryOutcome::Comment(_) => Err(BlogError::invariant("Unexpected Comments deletion recovery outcome")),
@@ -339,7 +344,7 @@ impl CommentService {
             tenant_id,
             timeout,
             self.require_comments_thread_port()?
-                .delete_comment(context, comment_id),
+                .delete_comment(context, comment_id, Some(expected_revision)),
         )
         .await?;
 

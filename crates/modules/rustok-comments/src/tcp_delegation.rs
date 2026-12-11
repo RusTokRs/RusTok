@@ -751,6 +751,7 @@ mod tests {
             .with_idempotency_key("idem-delegation")
             .with_deadline(Duration::from_secs(2)),
             comment_id: Uuid::new_v4(),
+            expected_revision: Some(1),
         }
     }
 
@@ -813,14 +814,14 @@ mod tests {
     #[tokio::test]
     async fn recovery_delegation_binds_original_operation_and_target() {
         use crate::ports::CommentRecoveryCommand;
-        let CommentsThreadRequest::DeleteComment { context, comment_id } = write_request() else {
+        let CommentsThreadRequest::DeleteComment { context, comment_id, expected_revision } = write_request() else {
             panic!("expected delete request");
         };
         let request = CommentsThreadRequest::RecoverCommentCommand {
             context,
             comment_id,
             target_type: "blog_post".into(),
-            command: CommentRecoveryCommand::Delete,
+            command: CommentRecoveryCommand::Delete(expected_revision),
         };
         let secret = secret("0123456789abcdef0123456789abcdef");
         let bearer = CommentsTcpBearerToken::new("comments-read-secret").unwrap();

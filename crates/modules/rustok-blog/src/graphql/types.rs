@@ -151,6 +151,7 @@ pub struct GqlPublicCommentListItem {
 #[graphql(name = "BlogComment")]
 pub struct GqlBlogComment {
     pub id: Uuid,
+    pub revision: Option<String>,
     pub requested_locale: String,
     pub effective_locale: String,
     pub post_id: Uuid,
@@ -581,6 +582,7 @@ impl From<CommentResponse> for GqlBlogComment {
     fn from(comment: CommentResponse) -> Self {
         Self {
             id: comment.id,
+            revision: comment.revision,
             requested_locale: comment.requested_locale,
             effective_locale: comment.effective_locale,
             post_id: comment.post_id,
