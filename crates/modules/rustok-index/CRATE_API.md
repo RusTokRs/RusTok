@@ -55,22 +55,25 @@ implementations remain outside the engine core.
 - `DomainError`
 
 `FilterExpr::AnyLinked { link, predicate }` matches a root only if one live,
-admitted child of the named root many-link satisfies the entire predicate.
-Use fully qualified paths through that same link in the predicate. For example,
+admitted child of the named many-link satisfies the entire predicate. A nested
+`AnyLinked` resolves its link on the currently bound child, not on the root.
+Field paths are always root-qualified and must end at the active scope. For example,
 `AnyLinked(variants, And(variants.color == "red", variants.size == 42))` does
 not match a Product with red/41 and blue/42 variants. Ordinary `And` still
 allows its independent linked comparisons to match different children.
 An empty link never satisfies `AnyLinked`; `Not(AnyLinked(...))` negates
 existence. Projection keeps returning all admitted children, not only matches.
-The contract supports ordinary queries, one-hop scopes, exact totals, and
-existing root-ordered pagination. An explicit `MIN` or `MAX` order on that
+Ordinary queries support nested scopes, exact totals, and existing root-ordered
+pagination. An explicit `MIN` or `MAX` order on that
 link uses only children matching its single mandatory positive scope (a root
 scope or a conjunct under `And`). The order still requires offset pagination.
 If the scope for that link appears under `Or` or `Not`, appears more than
 once, or the order traverses deeper than that link, aggregate ordering fails
-closed instead of selecting a scope implicitly. Nested scopes and localized
-fold queries remain unsupported. Changing the scoped predicate invalidates
-the query continuation fingerprint.
+closed instead of selecting a scope implicitly. The matching predicate may
+contain nested scopes, but the value being aggregated is still on the root
+link's child. Localized folding and owner-admitted multi-hop queries remain
+unsupported. Changing any scoped predicate invalidates the query continuation
+fingerprint.
 
 ### Application
 

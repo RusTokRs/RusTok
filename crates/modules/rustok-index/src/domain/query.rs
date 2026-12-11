@@ -30,8 +30,8 @@ pub enum FilterExpr {
     Contains(FieldPath, IndexValue),
     IsNull(FieldPath, bool),
     TextLike(FieldPath, String),
-    /// Require one live target of a root many-link to satisfy the entire predicate.
-    /// Every field path in the predicate begins with this link.
+    /// Require one live target of the named many-link on the current entity.
+    /// Field paths remain root-qualified and must name the current scope exactly.
     AnyLinked {
         link: LinkName,
         predicate: Box<FilterExpr>,
@@ -50,6 +50,13 @@ impl FilterExpr {
             | Self::AnyLinked {
                 predicate: filter, ..
             } => filter.field_paths(output),
+            leaf => output.extend(leaf.leaf_path()),
+        }
+    }
+
+    pub(crate) fn leaf_path(&self) -> Option<&FieldPath> {
+        match self {
+            Self::And(_) | Self::Or(_) | Self::Not(_) | Self::AnyLinked { .. } => None,
             Self::Eq(path, _)
             | Self::Ne(path, _)
             | Self::In(path, _)
@@ -59,7 +66,7 @@ impl FilterExpr {
             | Self::Lte(path, _)
             | Self::Contains(path, _)
             | Self::IsNull(path, _)
-            | Self::TextLike(path, _) => output.push(path),
+            | Self::TextLike(path, _) => Some(path),
         }
     }
 

@@ -298,6 +298,55 @@ impl Fixture {
             schemas,
         }
     }
+
+    // Synthetic Variant-to-Channel relation for generic graph tests, not a
+    // declaration about where Product stores channel visibility.
+    fn with_nested_channels() -> Self {
+        let mut fixture = Self::new();
+        let variant = schema_ref("variant");
+        let channel = schema_ref("channel");
+        fixture
+            .schemas
+            .iter_mut()
+            .find(|schema| schema.reference == variant)
+            .unwrap()
+            .links
+            .push(IndexLink {
+                name: link("channels"),
+                source_fields: vec![field_name("id")],
+                target_schema: channel.clone(),
+                target_fields: vec![field_name("id")],
+                cardinality: LinkCardinality::Many,
+            });
+        let mut registry = SchemaRegistry::new();
+        registry.register_batch(fixture.schemas.clone()).unwrap();
+        fixture.registry = Arc::new(registry);
+
+        for record in fixture
+            .records
+            .iter_mut()
+            .filter(|record| record.key.schema == variant)
+        {
+            let targets: &[u128] = match record.key.entity_id.as_u128() {
+                11 => &[2],
+                12 | 14 => &[1],
+                13 => &[1, 2],
+                id => panic!("unexpected fixture Variant {id}"),
+            };
+            record.links.push(IndexLinkValue {
+                name: link("channels"),
+                targets: targets
+                    .iter()
+                    .map(|id| LinkedEntityKey {
+                        schema: channel.clone(),
+                        entity_id: Uuid::from_u128(*id),
+                        locale: None,
+                    })
+                    .collect(),
+            });
+        }
+        fixture
+    }
 }
 
 fn schema_ref(entity: &str) -> SchemaRef {
@@ -484,7 +533,7 @@ async fn assert_equivalent(
 #[test]
 fn scoped_filter_rejects_unsupported_paths_and_order() {
     use crate::{AggregateOrderValidationError, QueryValidationError};
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_nested_channels();
     let scoped = |name, predicate| FilterExpr::AnyLinked {
         link: link(name),
         predicate: Box::new(predicate),
@@ -519,10 +568,28 @@ fn scoped_filter_rejects_unsupported_paths_and_order() {
         "variants",
         FilterExpr::Not(Box::new(scoped("variants", score.clone()))),
     ));
-    assert_eq!(
+    assert!(matches!(
         fixture.registry.validate_query(&candidate),
-        Err(QueryValidationError::NestedScopedFilter)
-    );
+        Err(QueryValidationError::UnknownLink { schema, .. }) if schema == schema_ref("variant")
+    ));
+
+    candidate.filter = Some(scoped("variants", scoped("channels", score.clone())));
+    assert!(matches!(
+        fixture.registry.validate_query(&candidate),
+        Err(QueryValidationError::ScopedFilterPath { .. })
+    ));
+
+    candidate.filter = Some(scoped(
+        "variants",
+        FilterExpr::Eq(
+            linked_path(&["variants", "channels"], "name"),
+            IndexValue::String("retail".to_owned()),
+        ),
+    ));
+    assert!(matches!(
+        fixture.registry.validate_query(&candidate),
+        Err(QueryValidationError::ScopedFilterPath { .. })
+    ));
 
     candidate.filter = Some(scoped("variants", score.clone()));
     let localized = crate::LocalizedEntityQuery::new(candidate.clone(), None, None);
@@ -816,6 +883,148 @@ async fn postgres_query_port_matches_reference_fixture() -> TestResult<()> {
             assert_eq!(page.has_more, offset == 0);
         }
     }
+
+    test_db.cleanup().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn postgres_nested_scopes_keep_the_same_child_chain() -> TestResult<()> {
+    let test_db = PostgresTestDb::setup().await?;
+    let mut fixture = Fixture::with_nested_channels();
+    let variant = fixture
+        .records
+        .iter_mut()
+        .find(|row| row.key.entity_id == Uuid::from_u128(11))
+        .unwrap();
+    variant
+        .fields
+        .insert(field_name("score"), IndexValue::Integer(12));
+    let registration = PostgresSchemaRegistrationStore::new(test_db.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    let mutation_store = PostgresMutationStore::new(test_db.db.clone());
+    for record in &fixture.records {
+        let delivery = MutationDelivery::from_event(
+            "m8-nested-scope-equivalence",
+            IndexMutation::Upsert {
+                event_id: Uuid::new_v4(),
+                record: record.clone(),
+            },
+        )?;
+        mutation_store.apply(&fixture.registry, &delivery).await?;
+    }
+    let port = PostgresIndexQueryPort::new(test_db.db.clone(), Arc::clone(&fixture.registry));
+    let reference = ReferenceFixture::new(&fixture.registry, &fixture.records);
+    let scope = |name, predicate| FilterExpr::AnyLinked {
+        link: link(name),
+        predicate: Box::new(predicate),
+    };
+    let retail = FilterExpr::Eq(
+        linked_path(&["variants", "channels"], "name"),
+        IndexValue::String("retail".to_owned()),
+    );
+    let score = FilterExpr::Gte(linked_path(&["variants"], "score"), IndexValue::Integer(7));
+    let request = |filter| query(vec![root_path("id")], Some(filter), Vec::new());
+    let ids = |page: &IndexQueryPage| {
+        page.items
+            .iter()
+            .map(|item| item.entity_id.as_u128())
+            .collect::<Vec<_>>()
+    };
+
+    let eligible = scope(
+        "variants",
+        FilterExpr::And(vec![score.clone(), scope("channels", retail.clone())]),
+    );
+    let mut page_query = request(eligible);
+    page_query.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let first = assert_equivalent(&port, &reference, page_query.clone()).await?;
+    // Product 101 has a high score and a retail channel on different variants.
+    assert_eq!(ids(&first), [102]);
+    assert_eq!(first.exact_count, Some(2));
+    page_query.pagination = Pagination::Cursor {
+        first: 1,
+        after: Some(first.next_cursor.expect("second match")),
+    };
+    let second = assert_equivalent(&port, &reference, page_query).await?;
+    assert_eq!(ids(&second), [103]);
+    assert_eq!(second.exact_count, Some(2));
+    assert!(!second.has_more);
+
+    // Variant 13 has both retail and channel 2, but not on the same row.
+    let wrong_channel = scope(
+        "variants",
+        scope(
+            "channels",
+            FilterExpr::And(vec![
+                retail.clone(),
+                FilterExpr::Eq(
+                    linked_path(&["variants", "channels"], "id"),
+                    IndexValue::Uuid(Uuid::from_u128(2)),
+                ),
+            ]),
+        ),
+    );
+    let empty = assert_equivalent(&port, &reference, request(wrong_channel)).await?;
+    assert_eq!(empty.exact_count, Some(0));
+    assert!(empty.items.is_empty());
+
+    let not_retail = scope(
+        "variants",
+        FilterExpr::And(vec![
+            score,
+            FilterExpr::Not(Box::new(scope("channels", retail.clone()))),
+        ]),
+    );
+    let negated = assert_equivalent(&port, &reference, request(not_retail)).await?;
+    assert_eq!(ids(&negated), [101]);
+    assert_eq!(negated.exact_count, Some(1));
+
+    let retail_variant = scope("variants", scope("channels", retail));
+    let mut ordered = request(retail_variant);
+    ordered.order_by.push(OrderExpr {
+        field: linked_path(&["variants"], "score"),
+        direction: OrderDirection::MaxDesc,
+    });
+    ordered.pagination = Pagination::Offset {
+        limit: 10,
+        offset: 0,
+    };
+    let page = assert_equivalent(&port, &reference, ordered.clone()).await?;
+    // Variant 11's unmatched score of 12 must not outrank 11 and 9.
+    assert_eq!(ids(&page), [102, 103, 101]);
+    assert_eq!(page.exact_count, Some(3));
+
+    let retail_channel = fixture
+        .records
+        .iter()
+        .find(|row| row.key.entity_id == Uuid::from_u128(1))
+        .unwrap();
+    let delivery = MutationDelivery::from_event(
+        "m8-nested-scope-equivalence",
+        IndexMutation::Delete {
+            event_id: Uuid::new_v4(),
+            key: retail_channel.key.clone(),
+            source_version: 2,
+        },
+    )?;
+    mutation_store.apply(&fixture.registry, &delivery).await?;
+    let remaining = fixture
+        .records
+        .iter()
+        .filter(|row| row.key != retail_channel.key)
+        .cloned()
+        .collect::<Vec<_>>();
+    let reference = ReferenceFixture::new(&fixture.registry, &remaining);
+    let hidden = assert_equivalent(&port, &reference, ordered).await?;
+    assert_eq!(hidden.exact_count, Some(0));
+    assert!(hidden.items.is_empty());
 
     test_db.cleanup().await?;
     Ok(())

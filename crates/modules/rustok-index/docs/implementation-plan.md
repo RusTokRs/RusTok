@@ -492,13 +492,17 @@ needed for Direct.
       negation, empty children, nulls, duplicate links and hidden targets. For red/41
       and blue/42 the scoped red/42 query returns zero. Add red/42 and expect one
       product. A cheaper unmatched variant cannot determine its matching minimum price.
-      The first ordinary-query increment is `FilterExpr::AnyLinked` over one
-      declared root many-link. It preserves independent `And`, checks page and
-      exact-count parity, and keeps nested projections unfiltered by the match.
-      For offset pages, explicit `MIN`/`MAX` on the same link uses the children
-      from one mandatory positive scope; an ambiguous scope is rejected.
-      Nested scopes and localized folding remain pending. Storefront stays
-      Direct; this work does not close the independent live M7 Events gate.
+      Ordinary queries support `FilterExpr::AnyLinked` on a declared many-link
+      of the current entity, including nested scopes. They preserve independent
+      `And`, match page and exact-count semantics, and keep projections
+      unfiltered by the match. For offset pages, explicit `MIN`/`MAX` on a root
+      link uses the children from one mandatory positive scope, including any
+      nested conditions; an ambiguous scope is rejected. The PostgreSQL
+      fixture covers split matches at both levels, nested negation, cursor/count,
+      matching aggregate order, and a tombstoned grandchild. Localized folding,
+      owner-admitted multi-hop reads, and aggregate ordering by a scoped
+      grandchild's value remain pending. Storefront stays Direct; this work
+      does not close the independent live M7 Events gate.
 - [ ] **Integrate locale and pagination.** Prove one identity per product across
       translations and links, requested/fallback display versus any-locale title match,
       wildcard and collation equivalence, exact decimal/null order and stable ties.

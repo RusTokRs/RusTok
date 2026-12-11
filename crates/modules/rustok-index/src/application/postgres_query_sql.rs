@@ -288,33 +288,35 @@ fn compile_filter(
 fn compile_filter_in_scope(
     plan: &ExecutableQueryPlan,
     filter: &FilterExpr,
-    scoped_alias: Option<&str>,
+    scope: Option<(&[LinkName], &str)>,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
+    let scoped_alias = scope.map(|(_, alias)| alias);
+    if let Some((scope_path, _)) = scope
+        && let Some(path) = filter.leaf_path()
+        && path.links() != scope_path
+    {
+        return Err(PostgresQueryCompileError::InvalidScopedFilter);
+    }
     match filter {
         FilterExpr::AnyLinked { link, predicate } => {
-            let path = std::slice::from_ref(link);
-            if scoped_alias.is_some()
-                || !plan
-                    .join_for_path(path)
-                    .is_some_and(|join| join.cardinality == LinkCardinality::Many)
+            let mut path = scope.map_or_else(Vec::new, |(path, _)| path.to_vec());
+            path.push(link.clone());
+            if !plan
+                .join_for_path(&path)
+                .is_some_and(|join| join.cardinality == LinkCardinality::Many)
             {
                 return Err(PostgresQueryCompileError::InvalidScopedFilter);
             }
-            let mut fields = Vec::new();
-            predicate.field_paths(&mut fields);
-            if fields.is_empty() || fields.iter().any(|field| field.links() != path) {
-                return Err(PostgresQueryCompileError::InvalidScopedFilter);
-            }
-            compile_path_exists(plan, path, bindings, |alias, bindings| {
-                compile_filter_in_scope(plan, predicate, Some(alias), bindings)
+            compile_path_exists(plan, &path, scope, bindings, |alias, bindings| {
+                compile_filter_in_scope(plan, predicate, Some((&path, alias)), bindings)
             })
         }
-        FilterExpr::And(children) => compile_logical(plan, children, "AND", scoped_alias, bindings),
-        FilterExpr::Or(children) => compile_logical(plan, children, "OR", scoped_alias, bindings),
+        FilterExpr::And(children) => compile_logical(plan, children, "AND", scope, bindings),
+        FilterExpr::Or(children) => compile_logical(plan, children, "OR", scope, bindings),
         FilterExpr::Not(child) => Ok(format!(
             "({}) IS NOT TRUE",
-            compile_filter_in_scope(plan, child, scoped_alias, bindings)?
+            compile_filter_in_scope(plan, child, scope, bindings)?
         )),
         FilterExpr::Eq(path, value) => compile_eq(plan, path, value, scoped_alias, bindings),
         FilterExpr::Ne(path, value) => compile_ne(plan, path, value, scoped_alias, bindings),
@@ -511,12 +513,15 @@ fn compile_logical(
     plan: &ExecutableQueryPlan,
     children: &[FilterExpr],
     operator: &str,
-    scoped_alias: Option<&str>,
+    scope: Option<(&[LinkName], &str)>,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
+    if children.is_empty() {
+        return Err(PostgresQueryCompileError::InvalidScopedFilter);
+    }
     let children = children
         .iter()
-        .map(|child| compile_filter_in_scope(plan, child, scoped_alias, bindings))
+        .map(|child| compile_filter_in_scope(plan, child, scope, bindings))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(format!("({})", children.join(&format!(" {operator} "))))
 }
@@ -527,22 +532,29 @@ fn compile_many_exists(
     bindings: &mut Bindings,
     predicate: impl FnOnce(&FieldSql, &mut Bindings) -> Result<String, PostgresQueryCompileError>,
 ) -> Result<String, PostgresQueryCompileError> {
-    compile_path_exists(plan, field.path.links(), bindings, |alias, bindings| {
-        predicate(&field_sql_for_alias(field, alias), bindings)
-    })
+    compile_path_exists(
+        plan,
+        field.path.links(),
+        None,
+        bindings,
+        |alias, bindings| predicate(&field_sql_for_alias(field, alias), bindings),
+    )
 }
 
 fn compile_path_exists(
     plan: &ExecutableQueryPlan,
     links: &[LinkName],
+    scope: Option<(&[LinkName], &str)>,
     bindings: &mut Bindings,
     predicate: impl FnOnce(&str, &mut Bindings) -> Result<String, PostgresQueryCompileError>,
 ) -> Result<String, PostgresQueryCompileError> {
-    let mut path = Vec::new();
-    let mut source_alias = plan.root_alias.clone();
-    let mut wrappers = Vec::with_capacity(links.len());
+    let (prefix, source) = scope.unwrap_or((&[], plan.root_alias.as_str()));
+    let mut path = prefix.to_vec();
+    let mut source_alias = source.to_owned();
+    let mut wrappers = Vec::with_capacity(links.len() - prefix.len());
 
-    for (index, link_name) in links.iter().enumerate() {
+    // Depth-qualified aliases keep a nested EXISTS correlated to its parent.
+    for (index, link_name) in links.iter().enumerate().skip(prefix.len()) {
         path.push(link_name.clone());
         let join = plan
             .join_for_path(&path)
@@ -649,7 +661,7 @@ fn compile_many_order_aggregate(
         predicates.push(compile_filter_in_scope(
             plan,
             predicate,
-            Some(&terminal_alias),
+            Some((field.path.links(), &terminal_alias)),
             bindings,
         )?);
     }
