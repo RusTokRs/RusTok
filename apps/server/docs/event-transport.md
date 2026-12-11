@@ -273,13 +273,14 @@ ordering, poison recovery and interruptible waits remain unchanged.
 The host retains its existing environment names and parsing rules.
 Retry policy regressions are authored, not run.
 
-Forum Search and Product Index now receive opaque contract deliveries from
-Events. The Events cursor retains exact broker ACK authority; host code
-cannot construct or mutate the token. Forum Search semantic and raw poison
-publication uses an immutable Events descriptor preserving the same
-physical identity and exact bytes. The host still owns its durable poison
-claim and ACK sequencing. Social Graph's existing owner cursor and host
-broker composition remain separate follow-up boundaries.
+Forum Search, Product Index, and Social Graph receive opaque contract
+deliveries from Events. The host opens the Social Graph cursor only after
+owner-specific retention preparation, then attaches the Events cursor to the
+owner processor. The Events cursor retains exact broker ACK authority; domain
+code cannot construct or mutate the token. Semantic and raw poison publication
+uses immutable Events descriptors preserving physical identity and exact bytes.
+The host still owns broker construction; replacing its raw Iggy handle with an
+opaque runtime capability remains the next boundary review.
 
 Settings and runtime locations:
 

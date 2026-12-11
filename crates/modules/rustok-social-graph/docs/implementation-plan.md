@@ -83,7 +83,8 @@ runtime evidence remain maintainer-run or pending.
   mutation without broker or database logic.
 - Active state maps to upsert, inactive state to revisioned tombstone, relation id to
   entity identity, and relation revision to `source_version`.
-- Feature `index-consumer` adds optional Iggy/Index runtime dependencies.
+- Feature `index-consumer` adds optional Events/Index/Outbox runtime dependencies;
+  it no longer links the Social Graph owner directly to `rustok-iggy`.
 - `SocialGraphIndexProjector` persists or exactly recognizes the tenant schema through
   Index-owned `PostgresSchemaRegistrationStore` before mutation apply.
 - Registration is tenant-scoped, exact-version idempotent, monotonic, and fail-closed
@@ -113,10 +114,11 @@ runtime evidence remain maintainer-run or pending.
 
 ## Delivered typed raw poison terminalization boundary
 
-- `PersistentContractConsumerGroup::receive_delivery` returns either a validated
-  `ConsumedContractEvent` or `ConsumedContractDecodeFailure`; neither branch commits.
-- `SocialGraphIndexConsumer::receive_delivery` exposes that typed result to the owner
-  worker; raw acknowledgement is an isolated exact-cursor adapter.
+- Events `ContractConsumer::receive_delivery` returns either a validated
+  `ContractEventDelivery` or a typed `ContractDecodeFailure`; neither branch commits.
+- The server completes owner-specific retention preparation, opens the cursor
+  through Events, and attaches the opaque `ContractConsumer` to the Social Graph
+  processor. The owner no longer imports Iggy transport or cursor types.
 - Decode/schema failures retain exact bytes, stream, topic, partition, offset, opaque
   acknowledgement metadata, bounded classification, and a deterministic connector
   delivery UUID without inventing tenant, actor, relation, or event identity.
@@ -148,9 +150,11 @@ runtime evidence remain maintainer-run or pending.
   payload and release Outbox retention only after exact source-row comparison.
   Raw deserialization failures leave the legacy hold because they have no
   usable source identity.
+- The host completes owner retention preparation before calling Events'
+  `open_contract_consumer`; Social Graph then receives the opaque
+  `ContractConsumer` handle and retains one outstanding cursor delivery.
 - `receive_delivery`, `project_consumed`, `acknowledge_consumed`, and
-  `acknowledge_decode_failure` retain one outstanding cursor delivery and expose
-  result-first decoded and raw paths.
+  `acknowledge_decode_failure` expose result-first decoded and raw paths.
 - Execution is default-off until
   `RUSTOK_SOCIAL_GRAPH_INDEX_CONSUMER_ENABLED=true` and then requires a worker host
   plus effective `iggy` or transitional `outbox_iggy` delivery.

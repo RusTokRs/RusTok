@@ -17,6 +17,7 @@ one admitted route, not parallel publication pipelines.
 - Resolve the admitted transactional publisher and expose route-specific diagnostics.
 - Expose committed SQL intake and durable consumer acknowledgement through the selected delivery backend.
 - Own physical DLQ observer configuration, profile admission and read-only scanning for the historical Iggy route.
+- Own the acknowledged module-event dispatcher and durable completion receipts; `rustok-iggy` remains the broker transport/cursor implementation and does not execute business handlers.
 - Own the acknowledged local SQL delivery target and its failure accounting; the host binds module listeners and supervises workers.
 - Delegate concrete runtime readiness and worker lifecycle to host composition.
 
