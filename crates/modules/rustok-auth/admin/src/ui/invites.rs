@@ -6,7 +6,8 @@ use rustok_grid::GridColumnDef;
 use rustok_grid_leptos::{DataGrid, GridCursorPagination};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{
-    Badge, BadgeVariant, Button as DesignButton, ButtonVariant, Input as DesignInput, Select,
+    Badge, BadgeVariant, Button as DesignButton, ButtonVariant, Dialog, DialogContent,
+    DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input as DesignInput, Select,
     SelectOption, Size,
 };
 use uuid::Uuid;
@@ -15,7 +16,7 @@ use crate::core::{
     InviteDraftError, UserDirectoryAccess, invite_is_revocable, invite_issue_matches, invite_link,
     invite_revoke_matches, prepare_invite_input, prepare_invite_ledger_filters,
 };
-use crate::i18n::{auth_transport_error_message, invite_instant_utc, t};
+use crate::i18n::{auth_transport_error_message, invite_instant_utc, invite_revoke_description, t};
 use crate::model::{
     InviteLedgerFilters, UserAdminScope, UserInvite, UserInviteLedgerPage, UserInviteStatus,
     UserRoleChoice,
@@ -209,18 +210,18 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
     let (write_pending, set_write_pending) = signal(false);
     let (issue_unconfirmed, set_issue_unconfirmed) = signal(false);
     let (issued_link, set_issued_link) = signal(Option::<String>::None);
-    let (revoke_unconfirmed, set_revoke_unconfirmed) = signal(false);
+    let revoke_draft = RwSignal::new(None::<(UserInvite, u64)>);
+    let revoke_open = Signal::derive(move || revoke_draft.with(Option::is_some));
+    let ledger_busy =
+        Signal::derive(move || write_pending.get() || show_invite_modal.get() || revoke_open.get());
+    let revoke_outcome = RwSignal::new(None::<bool>);
     let (search_draft, set_search_draft) = signal(String::new());
     let (from_draft, set_from_draft) = signal(String::new());
     let (through_draft, set_through_draft) = signal(String::new());
     let (invalid_dates, set_invalid_dates) = signal(false);
 
     let apply_filters = move |clear: bool| {
-        if !access.can_list
-            || !is_current.get_untracked()
-            || write_pending.get_untracked()
-            || show_invite_modal.get_untracked()
-        {
+        if !access.can_list || !is_current.get_untracked() || ledger_busy.get_untracked() {
             return;
         }
         let filters = if clear {
@@ -246,26 +247,18 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                 nav.restart();
             }
         });
-        set_revoke_unconfirmed.set(false);
+        revoke_outcome.set(None);
     };
 
     let refresh_invites = Callback::new(move |_| {
-        if access.can_list
-            && is_current.get_untracked()
-            && !write_pending.get_untracked()
-            && !show_invite_modal.get_untracked()
-        {
-            set_revoke_unconfirmed.set(false);
+        if access.can_list && is_current.get_untracked() && !ledger_busy.get_untracked() {
+            revoke_outcome.set(None);
             navigation.update(LedgerNavigation::restart);
         }
     });
 
     let change_filter = Callback::new(move |value: String| {
-        if !access.can_list
-            || !is_current.get_untracked()
-            || write_pending.get_untracked()
-            || show_invite_modal.get_untracked()
-        {
+        if !access.can_list || !is_current.get_untracked() || ledger_busy.get_untracked() {
             return;
         }
         let filter = match value.as_str() {
@@ -282,7 +275,7 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                 nav.restart();
             }
         });
-        set_revoke_unconfirmed.set(false);
+        revoke_outcome.set(None);
     });
 
     let filter_options = Signal::derive(move || {
@@ -303,11 +296,7 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
     });
 
     let open_invite_modal = Callback::new(move |_| {
-        if !access.can_create
-            || !is_current.get_untracked()
-            || write_pending.get_untracked()
-            || show_invite_modal.get_untracked()
-        {
+        if !access.can_create || !is_current.get_untracked() || ledger_busy.get_untracked() {
             return;
         }
         set_invite_email.set(String::new());
@@ -422,13 +411,41 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
         });
     });
 
-    let revoke_action = Callback::new(move |(invite, row_generation): (UserInvite, u64)| {
+    let open_revoke_dialog = Callback::new(move |(invite, row_generation): (UserInvite, u64)| {
+        if access.can_list
+            && access.can_manage
+            && is_current.get_untracked()
+            && !ledger_busy.get_untracked()
+            && navigation.with_untracked(|nav| nav.generation == row_generation)
+            && invite_is_revocable(&invite)
+        {
+            revoke_outcome.set(None);
+            revoke_draft.set(Some((invite, row_generation)));
+        }
+    });
+
+    let close_revoke_dialog = Callback::new(move |_| {
+        if is_current.try_get_untracked() == Some(true)
+            && write_pending.try_get_untracked() == Some(false)
+        {
+            revoke_draft.set(None);
+        }
+    });
+
+    let revoke_action = Callback::new(move |_| {
         if !access.can_manage
+            || !access.can_list
             || !is_current.get_untracked()
             || write_pending.get_untracked()
             || show_invite_modal.get_untracked()
-            || navigation.with_untracked(|nav| nav.generation != row_generation)
         {
+            return;
+        }
+        let Some((invite, row_generation)) = revoke_draft.get_untracked() else {
+            return;
+        };
+        if navigation.with_untracked(|nav| nav.generation != row_generation) {
+            revoke_draft.set(None);
             return;
         }
         let Some(id) = invite
@@ -439,7 +456,7 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
         };
         let request = scope.get_value();
         set_write_pending.set(true);
-        set_revoke_unconfirmed.set(false);
+        revoke_outcome.set(None);
         spawn_local(async move {
             let result = revoke_user_invite(
                 request.request,
@@ -453,8 +470,10 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
             {
                 return;
             }
-            set_revoke_unconfirmed
-                .set(!result.is_ok_and(|receipt| invite_revoke_matches(&invite, &receipt)));
+            revoke_outcome.set(Some(
+                result.is_ok_and(|receipt| invite_revoke_matches(&invite, &receipt)),
+            ));
+            revoke_draft.set(None);
             navigation.update(LedgerNavigation::refresh);
             set_write_pending.set(false);
         });
@@ -485,13 +504,13 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                 </h4>
                 <div class="flex flex-wrap gap-2">
                     {access.can_list.then(|| view! {
-                        <Button on_click=refresh_invites disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())
+                        <Button on_click=refresh_invites disabled=ledger_busy
                             class="border border-input bg-transparent text-foreground hover:bg-accent">
                             {t_local("users.refresh", "Refresh")}
                         </Button>
                     })}
                     {access.can_create.then(|| view! {
-                        <Button on_click=open_invite_modal disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())>
+                        <Button on_click=open_invite_modal disabled=ledger_busy>
                             {t_local("users.invites.issueButton", "Invite user")}
                         </Button>
                     })}
@@ -504,7 +523,12 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                 )}
             </p>
 
-            <Show when=move || revoke_unconfirmed.get()>
+            <Show when=move || revoke_outcome.get() == Some(true)>
+                <p role="status" class="mb-4 text-sm">
+                    {t_local("users.invites.revoked", "Revoked")}
+                </p>
+            </Show>
+            <Show when=move || revoke_outcome.get() == Some(false)>
                 <p role="alert" class="mb-4 rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
                     {t_local("users.invites.revokeUnconfirmed", "Revocation was not confirmed. Check the refreshed list before trying again.")}
                 </p>
@@ -522,27 +546,27 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                     <DesignInput id="invite-email-search" value=search_draft set_value=set_search_draft
                         placeholder=t_local("users.invites.searchPlaceholder", "Email or part of it")
                         class="w-60" attr:maxlength="254" attr:autocomplete="off"
-                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get()) />
+                        disabled=ledger_busy />
                     <label for="invite-issued-from" class="text-sm font-medium">
                         {t_local("users.invites.issuedFrom", "Issued from (UTC)")}
                     </label>
                     <DesignInput r#type="date" id="invite-issued-from" value=from_draft set_value=set_from_draft
                         class="w-40" invalid=Signal::derive(move || invalid_dates.get())
                         attr:min="0001-01-01" attr:max="9999-12-31"
-                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get()) />
+                        disabled=ledger_busy />
                     <label for="invite-issued-through" class="text-sm font-medium">
                         {t_local("users.invites.issuedThrough", "Issued through (UTC)")}
                     </label>
                     <DesignInput r#type="date" id="invite-issued-through" value=through_draft set_value=set_through_draft
                         class="w-40" invalid=Signal::derive(move || invalid_dates.get())
                         attr:min="0001-01-01" attr:max="9999-12-31"
-                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get()) />
+                        disabled=ledger_busy />
                     <DesignButton r#type="submit" variant=ButtonVariant::Outline
-                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())>
+                        disabled=ledger_busy>
                         {t_local("users.invites.searchSubmit", "Search")}
                     </DesignButton>
                     <DesignButton r#type="button" variant=ButtonVariant::Ghost
-                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get()
+                        disabled=Signal::derive(move || ledger_busy.get()
                             || (search_draft.with(String::is_empty) && from_draft.with(String::is_empty)
                                 && through_draft.with(String::is_empty) && navigation.with(|nav| nav.filters.is_empty())
                                 && !invalid_dates.get()))
@@ -561,7 +585,7 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                     </label>
                     <Select id="invite-status-filter" options=filter_options
                         default_value="all" on_change=change_filter
-                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get()) />
+                        disabled=ledger_busy />
                 </div>
                 <Suspense fallback=move || view! { <div class="h-10 animate-pulse rounded-lg bg-muted"></div> }>
                     {move || match invites_resource.get()
@@ -569,9 +593,9 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                     {
                         None => view! { <div class="h-10 animate-pulse rounded-lg bg-muted"></div> }.into_any(),
                         Some((generation, Ok(page))) => {
-                            let ready_to_navigate = !write_pending.get() && !show_invite_modal.get();
+                            let ready_to_navigate = !ledger_busy.get();
                             let still_current = move || is_current.get_untracked()
-                                && !write_pending.get_untracked() && !show_invite_modal.get_untracked();
+                                && !ledger_busy.get_untracked();
                             let (has_previous, filtered) = navigation.with(|nav| {
                                 (!nav.cursors.is_empty(), nav.status.is_some() || !nav.filters.is_empty())
                             });
@@ -618,8 +642,9 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                                     revocable.then(|| view! {
                                         <DesignButton variant=ButtonVariant::Ghost size=Size::Xs
                                             class="text-destructive hover:underline"
-                                            disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())
-                                            on_click=Box::new(move || revoke_action.run((invite.clone(), generation)))>
+                                            disabled=ledger_busy
+                                            attr:aria-haspopup="dialog"
+                                            on_click=Box::new(move || open_revoke_dialog.run((invite.clone(), generation)))>
                                             {t_local("users.invites.revoke", "Revoke")}
                                         </DesignButton>
                                     }).into_any()
@@ -652,6 +677,49 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                     }}
                 </Suspense>
             </Show>
+
+            <Dialog
+                id="user-invite-revoke"
+                open=Signal::derive(move || is_current.get() && revoke_open.get())
+                on_open_change=Callback::new(move |next: bool| {
+                    if !next {
+                        close_revoke_dialog.run(());
+                    }
+                })
+            >
+                <DialogContent aria_describedby="user-invite-revoke-description">
+                    <DialogHeader>
+                        <DialogTitle>
+                            {t_local("users.invites.revokeTitle", "Revoke invitation?")}
+                        </DialogTitle>
+                        <DialogDescription id="user-invite-revoke-description">
+                            {move || revoke_draft.with(|draft| {
+                                draft.as_ref().map(|(invite, _)| {
+                                    locale.with_value(|locale| {
+                                        invite_revoke_description(locale.as_deref(), &invite.email)
+                                    })
+                                })
+                            })}
+                        </DialogDescription>
+                    </DialogHeader>
+                    <DialogFooter>
+                        <DesignButton variant=ButtonVariant::Outline
+                            disabled=write_pending
+                            on_click=Box::new(move || close_revoke_dialog.run(()))>
+                            {t_local("users.invites.cancel", "Cancel")}
+                        </DesignButton>
+                        <DesignButton variant=ButtonVariant::Destructive
+                            disabled=write_pending
+                            on_click=Box::new(move || revoke_action.run(()))>
+                            {move || if write_pending.get() {
+                                t_local("users.invites.revoking", "Revoking…")
+                            } else {
+                                t_local("users.invites.revoke", "Revoke")
+                            }}
+                        </DesignButton>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
 
             <Show when=move || access.can_create && is_current.get() && show_invite_modal.get()>
                 <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
