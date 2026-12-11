@@ -5,8 +5,8 @@ use rustok_api::{PortActor, PortContext};
 use rustok_core::events::{MemoryTransport, TransactionalEventBus};
 use rustok_distribution::pricing_index::{
     BasePriceIndexLinkFenceError, apply_base_price_index_snapshot, base_price_index_schema,
-    lock_base_price_index_link_plan, plan_base_price_index_links,
-    register_base_price_query_admission,
+    lock_base_price_index_link_plan, lock_delivered_base_price_index_link_plan,
+    plan_base_price_index_links, register_base_price_query_admission,
 };
 use rustok_index::{
     CursorCodec, FieldCardinality, IndexField, IndexLink, IndexLinkValue, IndexRecord, IndexSchema,
@@ -151,6 +151,21 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     for schema in &graph {
         registrations.register(TENANT_ID, schema).await?;
     }
+    let destination = Uuid::from_u128(902);
+    database
+        .mutation
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO index_storage_identity (singleton, storage_id) VALUES (true, $1)",
+            [destination.into()],
+        ))
+        .await?;
+    let witness = database.work.begin().await?;
+    assert!(matches!(
+        lock_delivered_base_price_index_link_plan(&witness, destination, &frozen).await,
+        Err(BasePriceIndexLinkFenceError::NotDelivered)
+    ));
+    witness.rollback().await?;
     apply_base_price_index_snapshot(&database.mutation, &frozen).await?;
 
     let mutation_store = PostgresMutationStore::new(database.mutation.clone());
@@ -229,6 +244,41 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     assert!(usd_a.target.is_some() && eur_a.target.is_some());
     assert_ne!(usd_a.target, eur_a.target);
     assert_eq!(usd_a.price_revision, eur_a.price_revision);
+    let witness = database.work.begin().await?;
+    assert!(matches!(
+        lock_delivered_base_price_index_link_plan(&witness, Uuid::from_u128(903), &frozen).await,
+        Err(BasePriceIndexLinkFenceError::Destination(_))
+    ));
+    witness.rollback().await?;
+    let witness = database.work.begin().await?;
+    assert!(matches!(
+        lock_delivered_base_price_index_link_plan(&witness, destination, &other_currency).await,
+        Err(BasePriceIndexLinkFenceError::NotDelivered)
+    ));
+    witness.rollback().await?;
+    let witness = database.work.begin().await?;
+    assert_eq!(
+        lock_delivered_base_price_index_link_plan(&witness, destination, &frozen).await?,
+        plan
+    );
+    witness.rollback().await?;
+
+    // A persistent receipt cannot substitute for a missing or superseded entity.
+    let price_key = usd_a.target.as_ref().ok_or("missing USD target")?.entity_id;
+    for sql in [
+        format!("DELETE FROM index_entities WHERE entity_id = '{price_key}'"),
+        format!(
+            "UPDATE index_entities SET source_version = source_version + 1 WHERE entity_id = '{price_key}'"
+        ),
+    ] {
+        let witness = database.work.begin().await?;
+        assert_eq!(witness.execute_unprepared(&sql).await?.rows_affected(), 1);
+        assert!(matches!(
+            lock_delivered_base_price_index_link_plan(&witness, destination, &frozen).await,
+            Err(BasePriceIndexLinkFenceError::NotDelivered)
+        ));
+        witness.rollback().await?;
+    }
 
     let mut children = BTreeMap::<Uuid, Vec<LinkedEntityKey>>::new();
     let mut records = Vec::new();
@@ -391,13 +441,22 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
 
     // A deleted Price record is not in itself proof that the comparison graph
     // is current. Until its old edges are removed, A still cannot join the page.
+    let witness = database.work.begin().await?;
+    assert!(matches!(
+        lock_delivered_base_price_index_link_plan(&witness, destination, &absent).await,
+        Err(BasePriceIndexLinkFenceError::NotDelivered)
+    ));
+    witness.rollback().await?;
     apply_base_price_index_snapshot(&database.mutation, &absent).await?;
     assert_ids_ordered(
         port.execute_query(include_unpriced.clone()).await?,
         &[PRODUCT_B_ID],
         1,
     );
-    for row in plan_base_price_index_links(&absent)?
+    let witness = database.work.begin().await?;
+    let absent_plan =
+        lock_delivered_base_price_index_link_plan(&witness, destination, &absent).await?;
+    for row in absent_plan
         .variants()
         .iter()
         .filter(|row| row.product_id == PRODUCT_A_ID)
@@ -411,7 +470,8 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         );
         variant.source_version = 2;
         mutation_store
-            .apply(
+            .apply_in_transaction(
+                &witness,
                 &registry,
                 &MutationDelivery::from_event(
                     "m8-current-price-order",
@@ -423,6 +483,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
             )
             .await?;
     }
+    witness.commit().await?;
     assert_page_pair(
         &port,
         include_unpriced.clone(),

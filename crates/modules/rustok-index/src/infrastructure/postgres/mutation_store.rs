@@ -12,6 +12,8 @@ use crate::{EntityKey, IndexMutation, IndexValue, LocaleKey, SchemaRef, SchemaRe
 
 use super::source_job_lease::{live_lease_where, placeholder_prefix};
 
+mod current_delivery;
+
 const MAX_SOURCE_NAME_BYTES: usize = 128;
 const MAX_DELIVERY_ID_BYTES: usize = 191;
 
@@ -211,9 +213,7 @@ impl PostgresMutationStore {
         delivery: &MutationDelivery,
     ) -> Result<MutationApplyOutcome, MutationStorageError> {
         registry.validate_mutation(delivery.mutation())?;
-        let payload_bytes = serde_json::to_vec(delivery.mutation())
-            .map_err(|error| MutationStorageError::Serialization(error.to_string()))?;
-        let payload_hash = hex::encode(Sha256::digest(payload_bytes));
+        let payload_hash = delivery_payload_hash(delivery.mutation())?;
         let record_fingerprint = revision_fingerprint(delivery.mutation())?;
 
         if let Some(fence) = &self.fence {
@@ -265,9 +265,7 @@ impl PostgresMutationStore {
                 reason: "event and tenant IDs must not be nil",
             });
         }
-        let payload_bytes = serde_json::to_vec(delivery.mutation())
-            .map_err(|error| MutationStorageError::Serialization(error.to_string()))?;
-        let payload_hash = hex::encode(Sha256::digest(payload_bytes));
+        let payload_hash = delivery_payload_hash(delivery.mutation())?;
         let backend = connection.get_database_backend();
         ensure_supported_backend(backend)?;
         let (sql, values) = match backend {
@@ -783,6 +781,12 @@ pub(super) async fn lock_entity_key(
         .await
         .map_err(storage_error)?;
     Ok(())
+}
+
+fn delivery_payload_hash(mutation: &IndexMutation) -> Result<String, MutationStorageError> {
+    let payload = serde_json::to_vec(mutation)
+        .map_err(|error| MutationStorageError::Serialization(error.to_string()))?;
+    Ok(hex::encode(Sha256::digest(payload)))
 }
 
 fn revision_fingerprint(mutation: &IndexMutation) -> Result<String, MutationStorageError> {

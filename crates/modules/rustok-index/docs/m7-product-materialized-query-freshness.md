@@ -408,6 +408,14 @@ refused rather than authorized. The fixture checks that concurrent owner
 writes cannot pass the fence, a changed price or renamed Channel invalidates
 the old plan, and a refreshed Pricing plan is accepted.
 
-This is an owner-state fence, not a claim that Price delivery or graph
-publication is complete. No live graph, catalog completeness, storefront
-pricing or production routing is implied.
+The delivery fence uses the configured Index storage identity and the same
+canonical Price deliveries as the writer. In the owner-fenced transaction it
+requires both an exact terminal receipt and the current entity version and
+fingerprint. An absent price requires the current scoped tombstone. A receipt
+cannot establish readiness when its row is missing or superseded, and one
+currency cannot prove another. Tests also verify that a different destination
+is refused and use the proven tombstones in the transaction that removes
+disposable graph links.
+
+No live graph, catalog completeness, storefront pricing or production routing
+is implied.

@@ -30,7 +30,8 @@ pub use background::{
 mod link_plan;
 pub use link_plan::{
     BasePriceIndexLinkFenceError, BasePriceIndexLinkObservation, BasePriceIndexLinkPlan,
-    lock_base_price_index_link_plan, plan_base_price_index_links,
+    lock_base_price_index_link_plan, lock_delivered_base_price_index_link_plan,
+    plan_base_price_index_links,
 };
 
 mod query_admission;
@@ -463,6 +464,42 @@ async fn apply_base_price_index_rows(
     let mut registry = SchemaRegistry::new();
     registry.register_batch([schema.clone()])?;
 
+    let deliveries = snapshot_price_deliveries(snapshot, &schema.reference, pending, true)?;
+    let tx = db.begin().await?;
+    if let Some(expected) = index_storage_id
+        && let Err(error) = lock_index_storage_identity(&tx, expected).await
+    {
+        tx.rollback().await?;
+        return Err(error.into());
+    }
+    if let Err(error) = PostgresSchemaRegistrationStore::new(db.clone())
+        .register_in_mutation_transaction(&tx, snapshot.tenant_id(), &schema)
+        .await
+    {
+        tx.rollback().await?;
+        return Err(BasePriceIndexApplyError::Registration(error));
+    }
+    let store = PostgresMutationStore::new(db.clone());
+    let mut outcomes = Vec::with_capacity(deliveries.len());
+    for delivery in &deliveries {
+        match store.apply_in_transaction(&tx, &registry, delivery).await {
+            Ok(outcome) => outcomes.push(outcome),
+            Err(error) => {
+                tx.rollback().await?;
+                return Err(error.into());
+            }
+        }
+    }
+    tx.commit().await?;
+    Ok(outcomes)
+}
+
+fn snapshot_price_deliveries(
+    snapshot: &StorefrontVariantBasePriceSnapshot,
+    schema: &SchemaRef,
+    pending: Option<&BTreeSet<Uuid>>,
+    include_retained_deletions: bool,
+) -> Result<Vec<MutationDelivery>, BasePriceIndexApplyError> {
     let mut deliveries =
         Vec::with_capacity(snapshot.items().len() + snapshot.deleted_revisions().len());
     let rows = snapshot
@@ -479,6 +516,7 @@ async fn apply_base_price_index_rows(
             snapshot
                 .deleted_revisions()
                 .iter()
+                .filter(|_| include_retained_deletions)
                 .map(|(&id, &revision)| (id, revision, None)),
         );
     for (variant_id, revision, price) in rows {
@@ -486,7 +524,7 @@ async fn apply_base_price_index_rows(
             continue;
         }
         let source_version = price_source_version(revision)?;
-        let key = snapshot_price_key(snapshot, &schema.reference, variant_id);
+        let key = snapshot_price_key(snapshot, schema, variant_id);
         let event_id = derive_index_schema_source_event_id(
             EVENT_DOMAIN,
             key.tenant_id,
@@ -542,31 +580,5 @@ async fn apply_base_price_index_rows(
     // Overlapping batches acquire Index entity locks in the same order.
     deliveries.sort_unstable_by_key(|delivery| delivery.mutation().key().entity_id);
 
-    let tx = db.begin().await?;
-    if let Some(expected) = index_storage_id
-        && let Err(error) = lock_index_storage_identity(&tx, expected).await
-    {
-        tx.rollback().await?;
-        return Err(error.into());
-    }
-    if let Err(error) = PostgresSchemaRegistrationStore::new(db.clone())
-        .register_in_mutation_transaction(&tx, snapshot.tenant_id(), &schema)
-        .await
-    {
-        tx.rollback().await?;
-        return Err(BasePriceIndexApplyError::Registration(error));
-    }
-    let store = PostgresMutationStore::new(db.clone());
-    let mut outcomes = Vec::with_capacity(deliveries.len());
-    for delivery in &deliveries {
-        match store.apply_in_transaction(&tx, &registry, delivery).await {
-            Ok(outcome) => outcomes.push(outcome),
-            Err(error) => {
-                tx.rollback().await?;
-                return Err(error.into());
-            }
-        }
-    }
-    tx.commit().await?;
-    Ok(outcomes)
+    Ok(deliveries)
 }

@@ -1,5 +1,8 @@
 use rustok_channel::index_projection::POSTGRES_ACTIVE_CHANNEL_SELECTORS;
-use rustok_index::LinkedEntityKey;
+use rustok_index::{
+    IndexStorageIdentityError, LinkedEntityKey, MutationStorageError, PostgresMutationStore,
+    SchemaRegistry, lock_index_storage_identity,
+};
 use rustok_pricing::StorefrontVariantBasePriceSnapshot;
 use rustok_pricing::index_projection::POSTGRES_BASE_PRICE_REVISIONS;
 use rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES;
@@ -8,7 +11,8 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use super::{
-    BasePriceIndexApplyError, base_price_index_schema, price_source_version, snapshot_price_key,
+    BasePriceIndexApplyError, base_price_index_schema, price_source_version,
+    snapshot_price_deliveries, snapshot_price_key,
 };
 
 /// Observed membership for exactly one owner-verified tenant, Channel and currency.
@@ -96,6 +100,14 @@ pub enum BasePriceIndexLinkFenceError {
     Empty,
     #[error("a Channel, Product/Variant identity or tracked Pricing revision is no longer current")]
     NotCurrent,
+    #[error("Index does not hold all exact Price deliveries as current rows")]
+    NotDelivered,
+    #[error(transparent)]
+    Destination(#[from] IndexStorageIdentityError),
+    #[error(transparent)]
+    Preparation(#[from] BasePriceIndexApplyError),
+    #[error(transparent)]
+    Delivery(#[from] MutationStorageError),
     #[error("base-price link owner fence failed")]
     Database(#[from] DbErr),
 }
@@ -159,4 +171,35 @@ FOR SHARE OF channel, sku, price NOWAIT
         return Err(BasePriceIndexLinkFenceError::NotCurrent);
     }
     Ok(())
+}
+
+/// Lock current owner evidence and exact stored Price deliveries before using
+/// the plan in this same transaction. A missing price needs a current tombstone
+/// and its receipt, not a missing entity. Maintains the selected Index storage
+/// identity. Does not publish links, acknowledge refresh work, or authorize a
+/// serving query. Roll the transaction back on any error.
+pub async fn lock_delivered_base_price_index_link_plan(
+    transaction: &DatabaseTransaction,
+    expected_storage: Uuid,
+    snapshot: &StorefrontVariantBasePriceSnapshot,
+) -> Result<BasePriceIndexLinkPlan, BasePriceIndexLinkFenceError> {
+    let plan = plan_base_price_index_links(snapshot)?;
+    let schema = base_price_index_schema().map_err(BasePriceIndexApplyError::from)?;
+    let deliveries = snapshot_price_deliveries(snapshot, &schema.reference, None, false)?;
+    let mut registry = SchemaRegistry::new();
+    registry
+        .register_batch([schema])
+        .map_err(BasePriceIndexApplyError::from)?;
+    lock_index_storage_identity(transaction, expected_storage).await?;
+    lock_base_price_index_link_plan(transaction, &plan).await?;
+    if !PostgresMutationStore::lock_current_deliveries_in_transaction(
+        transaction,
+        &registry,
+        &deliveries,
+    )
+    .await?
+    {
+        return Err(BasePriceIndexLinkFenceError::NotDelivered);
+    }
+    Ok(plan)
 }

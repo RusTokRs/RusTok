@@ -579,8 +579,10 @@ needed for Direct.
       can verify and share-lock the active Channel, current Product/Variant
       ownership and tracked Pricing revisions in the caller's transaction.
       Untracked baseline revisions are not lockable and are refused.
-      Index delivery, graph publication, completeness and deployment
-      evidence remain pending.
+      The same transaction can now require the configured Index destination
+      and hold each exact terminal receipt plus its matching current entity
+      or tombstone. Graph publication, completeness and deployment evidence
+      remain pending.
       Contextual price-list, regional, quantity and time-window rules are not
       admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
