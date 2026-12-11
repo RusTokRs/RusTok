@@ -247,6 +247,12 @@ publication is skipped on a committed checkpoint. An incompatible bound
 route is quarantined, not silently rewritten or resolved by ordinary DLQ replay.
 Broker credentials, message counts and offsets are not part of the fingerprint.
 
+Persistent group cursors now re-observe their pinned topic before and after
+SDK initialization, after each successful poll before exposing bytes, and
+before the exact checkpoint commit. Observation failure invalidates the cursor
+rather than continuing from an advanced SDK-local position. Compilation and
+live broker restart/recreation regression evidence remain open.
+
 Metadata is an observed incarnation, not a cryptographic cluster identity,
 broker-issued fencing token or evidence of retained deduplication state.
 Metadata-preserving restore, history eviction, broker changes after the

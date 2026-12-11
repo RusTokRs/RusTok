@@ -320,7 +320,12 @@ acknowledgements in the generic Outbox ledger. The Notifications Outbox worker
 registers its requirements and backfills terminal receipts before retention
 starts. Its inbox or rejection and Outbox acknowledgement commit together.
 
-Standalone Iggy uses broker offsets and durable completion evidence. Before
+Standalone Iggy uses broker offsets and durable completion evidence. Persistent
+group cursors reject a changed or unobservable admitted topic incarnation
+before exposing polled bytes or committing an ACK; restart/reconcile rather
+than reusing an invalidated cursor. This does not authorize deleting physical
+completions: broker restores, cursor resets and source recreation remain
+separate operator-controlled risks. Before
 switching, drain work on the route that originally accepted it, including
 delivery obligations and recoverable failures. The Outbox service's
 [`--check-drained` preflight](../../../crates/modules/rustok-outbox/docs/README.md#durable-consumer-retention-contract)

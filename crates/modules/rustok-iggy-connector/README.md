@@ -109,6 +109,13 @@ keys. Embedded fanout verifies the admitted topology even when primary
 publication is skipped on a committed checkpoint. An incompatible bound
 route is quarantined, not silently rewritten or resolved by ordinary DLQ replay.
 Broker credentials, message counts and offsets are not part of the fingerprint.
+Persistent consumer-group admission now checks the pinned topic before and
+after SDK initialization. The cursor checks the same observed incarnation
+after polling a message, before exposing its bytes, and before committing
+its exact checkpoint. Any failed cursor observation permanently invalidates
+that cursor; an unexposed delivery cannot be skipped by retrying receive.
+This adds a topic metadata read per delivered message and per ACK. It is an
+observational guard, not atomic broker fencing or a durable replay floor.
 
 Metadata is an observed incarnation, not a cryptographic cluster identity,
 broker-issued fencing token or evidence of retained deduplication state.
