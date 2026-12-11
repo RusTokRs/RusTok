@@ -850,8 +850,8 @@ mod tests {
             .await
             .expect_err("a real apply has no rollout adapter");
         let message = error.to_string();
-        assert!(message.contains(DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE));
-        assert!(message.contains(DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE));
+        assert!(message.contains(rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE));
+        assert!(message.contains(rustok_installer::DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE));
     }
 
     #[tokio::test]
