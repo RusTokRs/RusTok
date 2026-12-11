@@ -55,12 +55,21 @@ A write racing completion cannot lose its newer revision. Returning false
 does not distinguish duplicate from obsolete; the worker must reread before
 deciding what remains pending.
 
-No worker, subscription, public endpoint or grant is installed. These rows
-confer no tenant or Product authority. Before enabling a worker, resolve
-membership or retained Variant deletion through the Product owner, validate
-Channel/currency scope independently, reconcile the baseline, and durably apply
-all configured projections before recording completion. Do not use this single
-checkpoint to acknowledge fan-out consumers independently.
+Distribution can run one explicit non-serving pass over a bounded Product page
+and a complete, fixed set of up to eight independently delegated price
+contexts. It checks that tenant, SKU membership and revisions agree in every
+snapshot, intersects with exact pending versions, applies every context, then
+calls Pricing completion. An error can leave earlier contexts applied; a retry
+reuses the same immutable Index mutation IDs. Zero candidates is not proof of a
+drained queue: a newer revision may have superseded the snapshot.
+
+No scheduler, subscription, public endpoint or grant is installed. These rows
+confer no tenant or Product authority. Before enabling a global worker, bind
+the complete projection scope configuration, resolve retained Variant deletion
+through the Product owner, reconcile the baseline (and rebuild when scopes
+change), and durably apply all configured projections before recording
+completion. Do not use this single checkpoint to acknowledge fan-out consumers
+independently.
 
 ## Purpose
 

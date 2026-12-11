@@ -706,7 +706,9 @@ mod m8_base_price {
 
     async fn exercise_index_price_refresh(database: &TestDatabase) -> TestResult<()> {
         use rustok_distribution::pricing_index::{
+            BasePriceIndexRefreshError, BasePriceIndexRefreshReport,
             apply_base_price_index_snapshot, base_price_index_entity_id, base_price_index_schema,
+            refresh_pending_base_price_index_batch,
         };
 
         let manager = SchemaManager::new(&database.migration);
@@ -834,7 +836,7 @@ mod m8_base_price {
             apply_base_price_index_snapshot(db, &snapshot("USD").await?).await?,
             [MutationApplyOutcome::Applied { source_version: 6 }]
         );
-        let page = port.execute_query(query).await?;
+        let page = port.execute_query(query.clone()).await?;
         assert_ids_unordered(page.clone(), &[key("EUR"), key("USD")], 2);
         let updated = page
             .items
@@ -844,6 +846,116 @@ mod m8_base_price {
         assert_eq!(
             updated.fields[0].value,
             IndexValue::Decimal(Decimal::new(2400, 2))
+        );
+        let refresh = || {
+            refresh_pending_base_price_index_batch(
+                db,
+                &pricing,
+                vec![PRODUCT_A_ID],
+                vec![
+                    (context.clone(), "USD".to_owned()),
+                    (context.clone(), "EUR".to_owned()),
+                ],
+            )
+        };
+        let duplicate_scope = refresh_pending_base_price_index_batch(
+            db,
+            &pricing,
+            vec![PRODUCT_A_ID],
+            vec![
+                (context.clone(), "USD".to_owned()),
+                (context.clone(), "usd".to_owned()),
+            ],
+        )
+        .await;
+        assert!(matches!(
+            duplicate_scope,
+            Err(BasePriceIndexRefreshError::InvalidScope)
+        ));
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(6)
+        );
+
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE prices SET amount = 2700, amount_decimal = 27.00 WHERE id = '{usd_id}'"
+            ))
+            .await?;
+        // Force the second scope to fail after the first Index mutation commits.
+        let eur_key = key("EUR");
+        writer
+            .execute_unprepared(&format!(
+                r#"
+            CREATE FUNCTION fail_eur_price_refresh() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN
+                IF NEW.entity_id = '{eur_key}' THEN
+                    RAISE EXCEPTION 'injected EUR Index failure';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE TRIGGER fail_eur_price_refresh BEFORE INSERT OR UPDATE ON index_entities
+                FOR EACH ROW EXECUTE FUNCTION fail_eur_price_refresh();
+        "#
+            ))
+            .await?;
+        assert!(matches!(
+            refresh().await,
+            Err(BasePriceIndexRefreshError::Apply(_))
+        ));
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(7)
+        );
+        let page = port.execute_query(query.clone()).await?;
+        let applied_usd = page
+            .items
+            .iter()
+            .find(|item| item.entity_id == key("USD"))
+            .ok_or("missing USD")?;
+        assert_eq!(
+            applied_usd.fields[0].value,
+            IndexValue::Decimal(Decimal::new(2700, 2))
+        );
+
+        writer.execute_unprepared(
+            "DROP TRIGGER fail_eur_price_refresh ON index_entities; DROP FUNCTION fail_eur_price_refresh()"
+        ).await?;
+        assert_eq!(
+            refresh().await?,
+            BasePriceIndexRefreshReport {
+                candidates: 1,
+                completed: 1
+            }
+        );
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            None
+        );
+        assert_eq!(
+            refresh().await?,
+            BasePriceIndexRefreshReport {
+                candidates: 0,
+                completed: 0
+            }
+        );
+
+        writer
+            .execute_unprepared(&format!("DELETE FROM prices WHERE id = '{usd_id}'"))
+            .await?;
+        assert_eq!(
+            refresh().await?,
+            BasePriceIndexRefreshReport {
+                candidates: 1,
+                completed: 1
+            }
+        );
+        let page = port.execute_query(query).await?;
+        assert_ids_unordered(page, &[key("EUR")], 1);
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            None
         );
         Ok(())
     }

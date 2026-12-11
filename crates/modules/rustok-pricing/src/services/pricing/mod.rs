@@ -5,6 +5,7 @@ use rustok_api::{PortContext, PortError, PortErrorKind};
 use rustok_commerce_foundation::error::{CommerceError, CommerceResult};
 use rustok_core::events::TransactionalEventBus;
 
+mod base_price_refresh;
 pub mod commands;
 pub mod projections;
 pub mod queries;

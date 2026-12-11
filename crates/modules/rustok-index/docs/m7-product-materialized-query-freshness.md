@@ -315,3 +315,11 @@ duplicate, a stale upsert after deletion, another currency remaining visible,
 and restoring a price at a higher revision. The adapter does not acknowledge
 the Pricing checkpoint, since one scope does not prove that every configured
 scope committed. It is not registered in the storefront or background runtime.
+
+The explicit pending-batch reconciler also verifies that snapshots in the
+fixed scope set agree on the tenant, SKU membership and exact revision. A
+fixture forces the EUR Index write to fail after USD commits. Pricing remains
+pending; the retry handles the duplicate USD mutation and completes only after
+EUR commits. A later scoped deletion also completes without touching the other
+currency. This is not automatic discovery, durable configuration fencing, or
+authority for removed Product Variants.
