@@ -1408,6 +1408,7 @@ async fn broker_only_relay_waits_for_its_module_delivery_runtime() {
     ctx.shared_insert(Arc::new(EventRuntime {
         delivery_profile: EventDeliveryProfile::OutboxIggy,
         iggy_mode: Some(rustok_iggy::IggyMode::External),
+        iggy_consumer_runtime: None,
         transport: Arc::new(OutboxTransport::new(db.clone())),
         listener_bus: EventBus::new(),
         relay_config: Some(RelayRuntimeConfig {

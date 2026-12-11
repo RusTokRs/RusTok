@@ -27,6 +27,12 @@ jobs:
           toolchain: "1.100.1"
       - name: Verify the standalone evidence contract
         run: node scripts/verify/verify-index-product-refresh-redelivery-evidence.mjs
+      - name: Compile both evidence tests before starting disposable services
+        run: >-
+          cargo test --locked -p rustok-server --no-default-features
+          --features mod-product,mod-notifications
+          --test product_index_refresh_redelivery_postgres_iggy
+          --test event_bus_runtime_guard --no-run
       - name: Run Product, ProductVariant and SalesChannel Events on disposable services
         shell: bash
         run: |

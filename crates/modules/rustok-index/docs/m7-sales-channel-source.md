@@ -137,6 +137,16 @@ It also queues a rename and deletion for one Channel before the next relay run.
 Both original event IDs are acknowledged, but the Index inbox grows by only one
 mutation: the latest tombstone. The earlier rename cannot restore a live row.
 
+### Fresh isolated replay check
+
+The [2026-12-11 PostgreSQL 16.16 / Iggy 0.10.0 run](https://github.com/RusTokRs/RusTok/actions/runs/48821309200)
+passed `product_refresh_redelivery_uses_real_postgres_and_iggy_adapters` without
+a skip. The SalesChannel test did not start: its test binary failed to compile
+because the broker-only relay fixture omitted `EventRuntime::iggy_consumer_runtime`.
+The fixture now explicitly has no Iggy consumer runtime, as required by that
+negative test. The isolated workflow builds both test binaries before starting
+services. Fresh live SalesChannel evidence remains open until the new run passes.
+
 ## Explicitly open
 
 - deployment-specific SalesChannel delivery admission and production enablement;
