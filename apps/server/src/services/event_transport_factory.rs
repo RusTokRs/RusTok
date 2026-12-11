@@ -22,7 +22,7 @@ pub use rustok_events_module::outbox_relay_worker::{
 pub use rustok_events_module::{
     EventLocalDeliveryMetricsSnapshot, event_local_delivery_metrics_snapshot,
 };
-use rustok_events_module::{LocalEventDeliveryTransport, shutdown_unpublished_iggy};
+use rustok_events_module::{IggyConsumerRuntime, LocalEventDeliveryTransport, shutdown_unpublished_iggy};
 use rustok_iggy::IggyTransport;
 use rustok_iggy::postgres_journal::ReplicationConfig;
 use rustok_modules::{
@@ -227,10 +227,12 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 broker: broker.clone(),
             });
             let iggy_mode = Some(broker.config().mode.clone());
+            let iggy_consumer_runtime = IggyConsumerRuntime::new(Arc::clone(&broker));
             iggy_transport_handle = Some(broker);
             EventRuntime {
                 delivery_profile,
                 iggy_mode,
+                iggy_consumer_runtime: Some(iggy_consumer_runtime),
                 transport,
                 listener_bus,
                 relay_config: None,
@@ -273,7 +275,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 })?;
             let local = MemoryTransport::with_capacity(channel_capacity);
             let listener_bus = local.event_bus();
-            let (relay, iggy_mode) = if delivery_profile == EventDeliveryProfile::Outbox {
+            let (relay, iggy_mode, iggy_consumer_runtime) = if delivery_profile == EventDeliveryProfile::Outbox {
                 if settings.runtime.runs_background_workers() {
                     await_worker_startup_or_stop(
                         &stop,
@@ -293,10 +295,13 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 (
                     rustok_events_module::local_outbox_relay(ctx.db(), target),
                     None,
+                    None,
                 )
             } else {
                 let iggy_transport = open_configured_iggy(ctx, &stop).await?;
                 let iggy_mode = iggy_transport.config().mode.clone();
+                let iggy_consumer_runtime =
+                    IggyConsumerRuntime::new(Arc::clone(&iggy_transport));
                 // Durable inbound consumers must reuse the exact configured connector.
                 // Creating another bundled transport would start a second native broker
                 // process on the same ports and split lifecycle ownership. Register it only
@@ -320,7 +325,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     },
                 );
                 iggy_module_delivery = Some(delivery);
-                (relay, Some(iggy_mode))
+                (relay, Some(iggy_mode), Some(iggy_consumer_runtime))
             };
             let relay_config = RelayRuntimeConfig::new(
                 Duration::from_millis(settings.events.relay_interval_ms),
@@ -331,6 +336,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             EventRuntime {
                 delivery_profile,
                 iggy_mode,
+                iggy_consumer_runtime,
                 transport: outbox_transport,
                 listener_bus,
                 relay_config: Some(relay_config),
@@ -722,6 +728,7 @@ mod tests {
         let published = Arc::new(EventRuntime {
             delivery_profile: EventDeliveryProfile::Outbox,
             iggy_mode: None,
+            iggy_consumer_runtime: None,
             transport: transport.clone(),
             listener_bus: MemoryTransport::with_capacity(8).event_bus(),
             relay_config: None,
@@ -755,6 +762,7 @@ mod tests {
         let runtime = EventRuntime {
             delivery_profile: EventDeliveryProfile::Outbox,
             iggy_mode: None,
+            iggy_consumer_runtime: None,
             transport: Arc::new(MemoryTransport::with_capacity(8)),
             listener_bus: MemoryTransport::with_capacity(8).event_bus(),
             relay_config: None,

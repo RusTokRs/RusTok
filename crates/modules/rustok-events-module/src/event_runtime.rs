@@ -22,11 +22,47 @@ use crate::outbox_relay_worker::RelayRuntimeConfig;
 use crate::outbox_retention_worker::OutboxRetentionRuntimeConfig;
 use crate::outbox_retention_worker::OwnerReceiptRetentionRuntimeConfig;
 
+#[cfg(feature = "iggy-worker")]
+#[derive(Clone)]
+pub struct IggyConsumerRuntime {
+    transport: Arc<IggyTransport>,
+}
+
+#[cfg(feature = "iggy-worker")]
+impl IggyConsumerRuntime {
+    pub fn new(transport: Arc<IggyTransport>) -> Self {
+        Self { transport }
+    }
+
+    pub async fn open_contract_consumer(
+        &self,
+        group: &str,
+        topic: &str,
+        stop: &tokio::sync::watch::Receiver<bool>,
+    ) -> std::result::Result<Option<ContractConsumer>, ConsumerOpenError<rustok_core::Error>> {
+        open_iggy_consumer(
+            stop,
+            || self.transport.open_persistent_contract_consumer_group(group, topic),
+            |consumer| async move { consumer.shutdown().await },
+        )
+        .await
+        .map(|opened| {
+            opened.map(|cursor| ContractConsumer::new(cursor, Arc::clone(&self.transport)))
+        })
+    }
+
+    async fn shutdown(&self) -> rustok_core::Result<()> {
+        self.transport.shutdown().await
+    }
+}
+
 #[derive(Clone)]
 pub struct EventRuntime {
     pub delivery_profile: EventDeliveryProfile,
     #[cfg(feature = "iggy-worker")]
     pub iggy_mode: Option<rustok_iggy::config::IggyMode>,
+    /// Opaque Events-owned broker authority for persistent contract cursors.
+    pub iggy_consumer_runtime: Option<IggyConsumerRuntime>,
     pub transport: Arc<dyn EventTransport>,
     /// Events accepted by the configured transport are delivered to module listeners on this bus.
     /// This is deliberately separate from the outbound publisher bus to avoid relay-to-outbox loops.
@@ -43,6 +79,29 @@ pub struct EventRuntime {
 }
 
 impl EventRuntime {
+    #[cfg(feature = "iggy-worker")]
+    pub async fn open_contract_consumer(
+        &self,
+        group: &str,
+        topic: &str,
+        stop: &tokio::sync::watch::Receiver<bool>,
+    ) -> std::result::Result<Option<ContractConsumer>, ConsumerOpenError<rustok_core::Error>> {
+        let Some(runtime) = self.iggy_consumer_runtime.as_ref() else {
+            return Err(ConsumerOpenError::Open(rustok_core::Error::External(
+                "Events Iggy consumer runtime is unavailable".to_string().into(),
+            )));
+        };
+        runtime.open_contract_consumer(group, topic, stop).await
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    pub async fn shutdown_iggy(&self) -> rustok_core::Result<()> {
+        match self.iggy_consumer_runtime.as_ref() {
+            Some(runtime) => runtime.shutdown().await,
+            None => Ok(()),
+        }
+    }
+
     #[cfg(feature = "outbox-publisher")]
     pub fn outbox_queue_observer(
         &self,
@@ -190,13 +249,9 @@ pub async fn open_contract_consumer(
     topic: &str,
     stop: &tokio::sync::watch::Receiver<bool>,
 ) -> std::result::Result<Option<ContractConsumer>, ConsumerOpenError<rustok_core::Error>> {
-    open_iggy_consumer(
-        stop,
-        || transport.open_persistent_contract_consumer_group(group, topic),
-        |consumer| async move { consumer.shutdown().await },
-    )
-    .await
-    .map(|opened| opened.map(|cursor| ContractConsumer::new(cursor, Arc::clone(transport))))
+    IggyConsumerRuntime::new(Arc::clone(transport))
+        .open_contract_consumer(group, topic, stop)
+        .await
 }
 
 /// Open one admitted connector for the delivery graph. A stop before
@@ -276,6 +331,8 @@ mod tests {
             delivery_profile: profile,
             #[cfg(feature = "iggy-worker")]
             iggy_mode: None,
+            #[cfg(feature = "iggy-worker")]
+            iggy_consumer_runtime: None,
             transport: Arc::new(MemoryTransport::with_capacity(8)),
             listener_bus: MemoryTransport::with_capacity(8).event_bus(),
             #[cfg(feature = "outbox-worker")]
@@ -325,6 +382,17 @@ mod tests {
         let received: Option<()> =
             receive_delivery_until_stop(&mut stop, async { panic!("receive after close") }).await;
         assert_eq!(received, None);
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn contract_consumer_open_fails_closed_without_events_runtime() {
+        let runtime = runtime(EventDeliveryProfile::Outbox);
+        let (_signal, stop) = tokio::sync::watch::channel(false);
+        let result = runtime
+            .open_contract_consumer("fixture-group", "fixture-topic", &stop)
+            .await;
+        assert!(matches!(result, Err(ConsumerOpenError::Open(_))));
     }
 
     #[cfg(feature = "iggy-worker")]

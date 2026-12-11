@@ -19,7 +19,7 @@ use rustok_core::{
 };
 use rustok_events::{ContractEventEnvelope, DomainEvent, ProductIndexRefreshEvent};
 use rustok_events_module::{
-    ContractConsumer, ContractDelivery, ContractEventDelivery, open_contract_consumer,
+    ContractConsumer, ContractDelivery, ContractEventDelivery, IggyConsumerRuntime,
 };
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, SerializationFormat, TopologyConfig,
@@ -817,8 +817,8 @@ async fn open_evidence_consumer(
     transport: &Arc<IggyTransport>,
 ) -> TestResult<Arc<ContractConsumer>> {
     let (_stop, receiver) = tokio::sync::watch::channel(false);
-    let consumer = open_contract_consumer(
-        transport,
+    let runtime = IggyConsumerRuntime::new(Arc::clone(transport));
+    let consumer = runtime.open_contract_consumer(
         PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
         PRODUCT_INDEX_REFRESH_TOPIC,
         &receiver,

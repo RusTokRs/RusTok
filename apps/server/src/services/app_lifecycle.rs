@@ -2221,10 +2221,11 @@ async fn drain_runtime_workers(
     // handlers may enqueue final events while they finish, so only after
     // their join may the forwarder observe an empty queue and exit.
     event_forwarder_drain.await;
-    if let Some(iggy) =
-        take_direct_worker_for_shutdown::<std::sync::Arc<rustok_iggy::IggyTransport>>(runtime_ctx)
+    if let Some(event_runtime) =
+        runtime_ctx.shared_get::<std::sync::Arc<crate::services::event_transport_factory::EventRuntime>>()
+        && event_runtime.iggy_consumer_runtime.is_some()
     {
-        match tokio::time::timeout(timeout_duration, iggy.shutdown()).await {
+        match tokio::time::timeout(timeout_duration, event_runtime.shutdown_iggy()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
                 failures.record("Iggy connector");
@@ -3606,6 +3607,7 @@ mod tests {
             ctx.shared_insert(Arc::new(EventRuntime {
                 delivery_profile: EventDeliveryProfile::OutboxIggy,
                 iggy_mode: Some(rustok_iggy::IggyMode::External),
+                iggy_consumer_runtime: None,
                 transport: local.clone(),
                 listener_bus: local.event_bus(),
                 relay_config,
@@ -3672,6 +3674,7 @@ mod tests {
         let runtime = Arc::new(EventRuntime {
             delivery_profile: crate::common::settings::EventDeliveryProfile::Outbox,
             iggy_mode: None,
+            iggy_consumer_runtime: None,
             transport: Arc::new(OutboxTransport::new(db.clone())),
             listener_bus: EventBus::new(),
             relay_config: Some(relay_config),

@@ -10,7 +10,6 @@ use rustok_events::{
     PRODUCT_INDEX_LOCALE_REFRESH_REQUESTED_EVENT_TYPE,
     PRODUCT_INDEX_VARIANT_REFRESH_REQUESTED_EVENT_TYPE, ProductIndexRefreshEvent,
 };
-use rustok_iggy::IggyTransport;
 use rustok_index::{
     DomainError, EntityKey, IndexMutationAcknowledgeFailure, IndexMutationEventAcknowledger,
     IndexSourceRefreshEventDelivery, IndexSourceRefreshEventError, IndexSourceRefreshEventWorker,
@@ -179,9 +178,6 @@ pub async fn start_product_index_refresh_worker_if_enabled(
             "{ENABLE_ENV}=true requires an Iggy-backed Events profile"
         )));
     }
-    let transport = ctx.shared_get::<Arc<IggyTransport>>().ok_or_else(|| {
-        Error::Message("Events runtime did not provide the configured Iggy transport".to_string())
-    })?;
 
     let extensions = require_index_runtime_extensions(ctx)?;
     let schemas = extensions
@@ -249,8 +245,7 @@ pub async fn start_product_index_refresh_worker_if_enabled(
     }
     let config = ProductIndexRefreshWorkerConfig::from_context(ctx)?;
 
-    let group = rustok_events_module::open_contract_consumer(
-        &transport,
+    let group = event_runtime.open_contract_consumer(
         PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
         PRODUCT_INDEX_REFRESH_TOPIC,
         &stop.subscribe(),

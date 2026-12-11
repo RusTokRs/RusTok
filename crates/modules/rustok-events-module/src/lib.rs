@@ -71,6 +71,8 @@ mod event_runtime;
 pub mod outbox_retention_worker;
 #[cfg(any(feature = "outbox-worker", feature = "iggy-worker"))]
 pub use event_runtime::EventRuntime;
+#[cfg(feature = "iggy-worker")]
+pub use event_runtime::IggyConsumerRuntime;
 #[cfg(feature = "profile-control")]
 pub use event_runtime::legacy_iggy_relay;
 #[cfg(feature = "iggy-worker")]

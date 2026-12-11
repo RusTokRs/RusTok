@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rustok_iggy::IggyTransport;
 use rustok_iggy_connector::migrations::{
     ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceiptError,
     ConsumerPoisonReceiptStore,
@@ -132,9 +131,6 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
             "{ENABLE_ENV}=true requires an Iggy-backed Events profile"
         )));
     }
-    let transport = ctx.shared_get::<Arc<IggyTransport>>().ok_or_else(|| {
-        Error::Message("Events runtime did not provide the configured Iggy transport".to_string())
-    })?;
     let ingress = ForumSearchContractIngress::new(ctx.db_clone());
     if !ingress.supports_persistent_ingress() {
         return Err(Error::Message(
@@ -174,8 +170,7 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
     }
     let config = ForumSearchContractWorkerConfig::from_context(ctx)?;
 
-    let group = rustok_events_module::open_contract_consumer(
-        &transport,
+    let group = event_runtime.open_contract_consumer(
         FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
         FORUM_SEARCH_CONTRACT_TOPIC,
         &stop.subscribe(),
