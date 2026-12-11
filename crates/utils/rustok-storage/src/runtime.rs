@@ -67,7 +67,7 @@ impl StorageRuntime {
             objects: Arc::new(object_store::memory::InMemory::new()),
             signer: None,
             kind: StorageKind::Local,
-            public_base_url: Some("/media".to_string()),
+            public_base_url: None,
         }
     }
 
@@ -110,11 +110,19 @@ impl StorageRuntime {
         })
     }
 
+    /// Formats a direct URL for an owner-approved object, if a delivery
+    /// base is explicitly configured. This is not an authorization check:
+    /// the owner and the serving origin must independently enforce access.
+    /// Staging and noncanonical paths have no direct public URL.
     pub fn public_url(&self, path: &object_store::path::Path) -> Option<String> {
-        // Public delivery only accepts the URL-safe alphabet of owner keys.
-        // Arbitrary ObjectStore paths remain usable for non-public operations.
         let key = path.as_ref();
-        if key.is_empty() || !key.split('/').all(safe_url_segment) {
+        let mut segments = key.split('/');
+        let namespace = segments.next()?;
+        if !safe_url_segment(namespace)
+            || segments.next() != Some("objects")
+            || segments.clone().count() < 2
+            || !segments.all(safe_url_segment)
+        {
             return None;
         }
         self.public_base_url
@@ -340,7 +348,7 @@ impl StorageConfig {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct LocalStorageConfig {
     pub base_dir: String,
-    #[serde(default = "default_local_base_url")]
+    #[serde(default)]
     pub base_url: String,
     #[serde(default)]
     pub fsync: bool,
@@ -361,14 +369,10 @@ impl Default for LocalStorageConfig {
     fn default() -> Self {
         Self {
             base_dir: "storage".to_string(),
-            base_url: default_local_base_url(),
+            base_url: String::new(),
             fsync: false,
         }
     }
-}
-
-fn default_local_base_url() -> String {
-    "/media".to_string()
 }
 
 #[derive(Clone, Serialize, Deserialize, Default)]

@@ -15,7 +15,7 @@ and not the owner of stored objects.
 - configure local and optional S3-compatible `object_store` implementations;
 - expose the direct object handle and optional native signer;
 - construct safe chronological and digest-addressed keys;
-- validate delivery bases before runtime construction; expose only URL-safe public keys and backend-kind diagnostics;
+- validate delivery bases before runtime construction; default to no direct public URLs and expose only owner-approved URL-safe object-zone keys and backend-kind diagnostics;
 - document backend durability, concurrency, and operational requirements.
 
 ## Non-responsibilities
@@ -53,7 +53,7 @@ jobs may list only their controlled namespace prefix.
 - For S3-compatible storage, configure provider versioning/retention as required
   and a lifecycle rule that aborts incomplete multipart uploads. RusToK still
   calls multipart abort on controlled failure paths.
-- Configure explicit S3 access/secret keys together (and the optional session token with that pair), or use provider/environment credentials. Explicit endpoints must use HTTPS unless HTTP is deliberately enabled, and may not contain credentials, queries or fragments. Local and S3 public delivery bases must be HTTP(S) or root-relative, without credentials, query, fragment or unsafe segments. A blank base disables direct public URLs; it does not disable storage.
+- Configure explicit S3 access/secret keys together (and the optional session token with that pair), or use provider/environment credentials. Explicit endpoints must use HTTPS unless HTTP is deliberately enabled, and may not contain credentials, queries or fragments. Local and S3 public delivery bases must be HTTP(S) or root-relative, without credentials, query, fragment or unsafe segments. A blank base (the default for all runtimes) disables direct public URLs; it does not disable storage. Direct URLs never describe staging objects. A configured delivery base is only a formatting capability, not an access grant. Do not mount the whole local storage root or grant public S3 access to all objects. Publish only explicitly authorized objects through an owner-controlled route or a separately restricted origin. An existing deployment that intentionally serves direct URLs must explicitly configure its public base and restrict origin access.
 - Rotate S3 credentials through host configuration. Presigned URLs are short
   lived and scoped to one exact object key; they are not credentials to persist.
 

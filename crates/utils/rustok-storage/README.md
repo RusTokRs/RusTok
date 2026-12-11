@@ -13,7 +13,7 @@ without hiding the external library behind a RusToK CRUD facade.
 - `Arc<dyn object_store::ObjectStore>` and optional `Signer` composition;
 - chronological and SHA-256 key construction;
 - opaque tenant/owner/instance namespace keys for isolated mutable storage;
-- public delivery-base and backend-kind diagnostics.
+- opt-in public delivery-base and backend-kind diagnostics; no implicit direct public URL.
 
 ## Interactions
 

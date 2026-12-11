@@ -21,7 +21,7 @@ This crate has no UI or cross-module business port.
 - `StorageRuntime.objects`: `Arc<dyn object_store::ObjectStore>` used directly.
 - `StorageRuntime.signer`: optional native GET/PUT presigner.
 - `StorageRuntime.kind`: diagnostics only; never persisted as domain state.
-- `StorageConfig`: Local by default; S3 support is a Cargo feature.
+- `StorageConfig`: Local by default; S3 support is a Cargo feature. No runtime implicitly advertises direct public URLs. Explicitly configured delivery bases format owner-approved object-zone paths only; staging and private origin access remain separate concerns.
 - Local base directories are caller placement. The portable installer target
   supplies `<instance-root>/storage`; `rustok-storage` persists no host path in
   object keys or domain state.

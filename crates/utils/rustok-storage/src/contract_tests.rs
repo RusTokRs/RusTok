@@ -257,12 +257,12 @@ fn test_storage_runtime_in_memory_and_options() {
     let opts = runtime.put_options("image/png");
     assert!(opts.attributes.is_empty());
 
-    // Public URL construction
-    let path = Path::from("media/test.png");
-    let url = runtime
-        .public_url(&path)
-        .expect("public url should be generated");
-    assert_eq!(url, "/media/media/test.png");
+    // Ephemeral storage is not an implicit public serving origin.
+    let path = ObjectKey::chronological(
+        "media", ObjectZone::Objects, ObjectScope::Tenant(Uuid::new_v4()),
+        Utc::now(), Uuid::new_v4(), "png",
+    ).unwrap();
+    assert!(runtime.public_url(path.as_path()).is_none());
 }
 
 #[test]
@@ -270,6 +270,7 @@ fn test_storage_config_bind_local_base_dir() {
     let mut config = StorageConfig::default();
     assert_eq!(config.driver, StorageDriver::Local);
     assert_eq!(config.local.base_dir, "storage");
+    assert!(config.local.base_url.is_empty());
 
     config.bind_local_base_dir("/var/data/rustok-storage");
     assert_eq!(config.local.base_dir, "/var/data/rustok-storage");
@@ -301,21 +302,32 @@ fn public_delivery_rejects_unsafe_base_before_creating_local_directory() {
 #[tokio::test]
 async fn public_delivery_base_and_key_contract() {
     let directory = tempfile::tempdir().unwrap();
-    for (base, expected) in [
+    let object = ObjectKey::chronological(
+        "media", ObjectZone::Objects, ObjectScope::Tenant(Uuid::new_v4()),
+        Utc::now(), Uuid::new_v4(), "png",
+    ).unwrap();
+    let staging = ObjectKey::chronological(
+        "media", ObjectZone::Staging, ObjectScope::Tenant(Uuid::new_v4()),
+        Utc::now(), Uuid::new_v4(), "upload",
+    ).unwrap();
+    for (base, normalized) in [
         ("", None),
-        ("/", Some("/media/test.png")),
-        ("/cdn/", Some("/cdn/media/test.png")),
-        ("https://cdn.example/assets/", Some("https://cdn.example/assets/media/test.png")),
+        ("/", Some("")),
+        ("/cdn/", Some("/cdn")),
+        ("https://cdn.example/assets/", Some("https://cdn.example/assets")),
     ] {
+        let expected = normalized.map(|base| format!("{base}/{object}"));
         let runtime = StorageRuntime::local_async(&crate::LocalStorageConfig {
             base_dir: directory.path().display().to_string(),
             base_url: base.to_string(),
             fsync: false,
         }).await.unwrap();
-        assert_eq!(runtime.public_url(&Path::from("media/test.png")).as_deref(), expected);
+        assert_eq!(runtime.public_url(object.as_path()), expected);
+        assert!(runtime.public_url(staging.as_path()).is_none());
         assert!(runtime.public_url(&Path::from("")).is_none());
-        assert!(runtime.public_url(&Path::from("media/a?b.png")).is_none());
-        assert!(runtime.public_url(&Path::from("media/a#b.png")).is_none());
+        assert!(runtime.public_url(&Path::from("media/test.png")).is_none());
+        assert!(runtime.public_url(&Path::from("media/objects/platform/a?b.png")).is_none());
+        assert!(runtime.public_url(&Path::from("media/objects/platform/a#b.png")).is_none());
     }
 }
 
@@ -337,4 +349,24 @@ async fn explicit_s3_credentials_and_endpoint_fail_closed() {
         assert!(!error.to_string().contains("secret-token"));
         assert!(!error.to_string().contains("user:secret"));
     }
+}
+
+
+#[tokio::test]
+async fn default_local_storage_writes_without_implicit_public_delivery() {
+    use object_store::ObjectStoreExt;
+    let directory = tempfile::tempdir().unwrap();
+    let config = crate::LocalStorageConfig {
+        base_dir: directory.path().display().to_string(),
+        ..Default::default()
+    };
+    let runtime = StorageRuntime::local_async(&config).await.unwrap();
+    let key = ObjectKey::chronological(
+        "documents", ObjectZone::Objects, ObjectScope::Tenant(Uuid::new_v4()),
+        Utc::now(), Uuid::new_v4(), "pdf",
+    ).unwrap();
+    let payload = bytes::Bytes::from_static(b"private document");
+    runtime.objects.put(key.as_path(), payload.clone().into()).await.unwrap();
+    assert_eq!(runtime.objects.get(key.as_path()).await.unwrap().bytes().await.unwrap(), payload);
+    assert!(runtime.public_url(key.as_path()).is_none());
 }
