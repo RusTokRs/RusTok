@@ -162,11 +162,7 @@ impl PostgresIndexQueryAdmissionCatalog {
         let target_owner_admission =
             owner_dispatch_for_alias(&owner_rules, AVAILABILITY_TARGET_ALIAS);
         let predicate = require_requested_link_targets_predicate(&targets, &target_owner_admission);
-        apply_root_predicate(&mut compiled.sql, &predicate)?;
-        if let Some(exact_count) = compiled.exact_count.as_mut() {
-            apply_root_predicate(&mut exact_count.sql, &predicate)?;
-        }
-        Ok(())
+        compiled.rewrite_sql_atomically(|sql| apply_root_predicate(sql, &predicate))
     }
 
     pub(crate) fn ensure_runtime_schema(
@@ -718,6 +714,27 @@ mod tests {
         assert!(sql.contains("availability_link.source_version = \"t0\".source_version"));
         assert!(sql.contains("availability_link.link_name IN ('variants')"));
         assert!(sql.contains("target.active = TRUE"));
+    }
+
+    #[test]
+    fn failed_link_admission_preserves_compiled_sql() {
+        let mut catalog = PostgresIndexQueryAdmissionCatalog::new();
+        catalog
+            .require_current_link_targets("product", schema("product"))
+            .unwrap();
+        let query = query_with_fields(vec![FieldPath::linked(
+            [LinkName::new("variants").unwrap()],
+            FieldName::new("sku").unwrap(),
+        )]);
+        let mut compiled = compiled();
+        compiled.exact_count.as_mut().unwrap().sql =
+            r#"SELECT COUNT(*) FROM index_entities AS "t0""#.to_owned();
+        let original = compiled.clone();
+        assert_eq!(
+            catalog.apply_link_target_availability(&query, &mut compiled, &registry()),
+            Err(PostgresIndexQueryLinkAvailabilityApplyError::RootAnchorMismatch { actual: 0 }),
+        );
+        assert_eq!(compiled, original);
     }
 
     #[test]

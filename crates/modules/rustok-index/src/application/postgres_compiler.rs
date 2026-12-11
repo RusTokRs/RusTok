@@ -66,6 +66,26 @@ pub struct CompiledPostgresQuery {
     pub plan_fingerprint: QueryPlanFingerprint,
 }
 
+impl CompiledPostgresQuery {
+    /// Publish both rewritten statements only after both have passed validation.
+    pub(crate) fn rewrite_sql_atomically<E>(
+        &mut self,
+        rewrite: impl Fn(&mut String) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let mut page_sql = self.sql.clone();
+        rewrite(&mut page_sql)?;
+        let mut count_sql = self.exact_count.as_ref().map(|count| count.sql.clone());
+        if let Some(sql) = count_sql.as_mut() {
+            rewrite(sql)?;
+        }
+        self.sql = page_sql;
+        if let Some((count, sql)) = self.exact_count.as_mut().zip(count_sql) {
+            count.sql = sql;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Error)]
 pub enum PostgresQueryBuildError {
     #[error(transparent)]

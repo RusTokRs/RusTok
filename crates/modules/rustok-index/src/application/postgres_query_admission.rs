@@ -43,11 +43,7 @@ impl PostgresQueryEntityAdmission {
         &self,
         compiled: &mut CompiledPostgresQuery,
     ) -> Result<(), PostgresQueryEntityAdmissionApplyError> {
-        apply_to_sql(&mut compiled.sql, self)?;
-        if let Some(exact_count) = compiled.exact_count.as_mut() {
-            apply_to_sql(&mut exact_count.sql, self)?;
-        }
-        Ok(())
+        compiled.rewrite_sql_atomically(|sql| apply_to_sql(sql, self))
     }
 
     pub fn render(&self, entity_alias: &str) -> String {
@@ -237,6 +233,31 @@ mod tests {
                 format!("\"{alias}\".is_deleted = FALSE AND (\"{alias}\".source_version > 0)");
             assert!(sql.contains(&marker), "missing {marker}");
         }
+    }
+
+    #[test]
+    fn failed_owner_admission_preserves_compiled_sql() {
+        let mut compiled = CompiledPostgresQuery {
+            sql: r#"SELECT 1 FROM index_entities AS "t0" WHERE "t0".is_deleted = FALSE"#.to_owned(),
+            binds: Vec::new(),
+            columns: Vec::new(),
+            many_relations: Vec::new(),
+            exact_count: Some(crate::CompiledPostgresCount {
+                sql: r#"SELECT COUNT(*) FROM index_entities AS "t0""#.to_owned(),
+                binds: Vec::new(),
+            }),
+            plan_fingerprint: serde_json::from_value(serde_json::to_value([0_u8; 32]).unwrap())
+                .unwrap(),
+        };
+        let original = compiled.clone();
+        let admission = PostgresQueryEntityAdmission::new("{{entity}}.source_version > 0").unwrap();
+        assert_eq!(
+            admission.apply(&mut compiled),
+            Err(PostgresQueryEntityAdmissionApplyError::EntityAnchorMissing(
+                "t0".to_owned()
+            )),
+        );
+        assert_eq!(compiled, original);
     }
 
     #[test]

@@ -29,6 +29,9 @@ Current compiler aliases covered by `PostgresQueryEntityAdmission` are:
 
 The admission changes no user binds, selected columns, plan fingerprint, or cursor contract. Unknown
 compiler alias families and missing canonical `is_deleted = FALSE` anchors fail closed.
+Each admission layer stages the page and optional exact-count SQL together.
+If either statement has an unexpected alias or anchor, the layer leaves both
+statements unchanged. Successful rewrites do not change bind values.
 
 The catalog validates the combined owner predicate before publishing a new
 rule. If the combined SQL exceeds its size limit, neither the new rule nor

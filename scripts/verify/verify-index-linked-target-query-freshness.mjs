@@ -33,7 +33,8 @@ const entityAdmission = requireMarkers(entityAdmissionPath, [
   '.strip_prefix("mo_t")',
   'is_deleted = FALSE',
   'sql.replace(&anchor, &replacement)',
-  'compiled.exact_count.as_mut()',
+  'compiled.rewrite_sql_atomically(|sql| apply_to_sql(sql, self))',
+  'failed_owner_admission_preserves_compiled_sql',
 ]);
 forbidMarkers(entityAdmissionPath, entityAdmission, [
   'rustok-product',
