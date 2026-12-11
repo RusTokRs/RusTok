@@ -378,6 +378,8 @@ mod tests {
                     decisions: vec![ModuleEffectivePolicyDecisionView {
                         module_slug: "media".into(),
                         enabled: self.enabled.load(Ordering::Relaxed),
+                        selection_source:
+                            rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
                         policy_revision: "test".into(),
                         denial_reasons: vec![],
                     }],

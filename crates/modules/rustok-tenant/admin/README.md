@@ -29,7 +29,9 @@ Leptos admin UI package for the `rustok-tenant` module.
 
 - Consumed by `apps/admin` via manifest-driven `build.rs` code generation.
 - Mounted by the Leptos admin host under `/modules/tenant`.
-- Reads tenant state and module enablement directly from the server runtime instead of going through GraphQL.
+- The native module list reads availability and its source badge from one
+  owner-resolved policy snapshot, without separately querying tenant overrides
+  or the active module manifest.
 
 ## Documentation
 

@@ -39,6 +39,8 @@ impl ModuleEffectivePolicyReader for TenantPolicy {
                         "ai_order_connector" => self.connector.load(Ordering::SeqCst),
                         _ => true,
                     },
+                    selection_source:
+                        rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
                     policy_revision: "order-test".to_owned(),
                     denial_reasons: vec![],
                 })

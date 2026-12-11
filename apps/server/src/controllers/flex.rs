@@ -523,6 +523,8 @@ mod tests {
                 decisions: vec![ModuleEffectivePolicyDecisionView {
                     module_slug: "flex".into(),
                     enabled,
+                    selection_source:
+                        rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
                     policy_revision: "test".into(),
                     denial_reasons: vec![],
                 }],

@@ -31,6 +31,7 @@ impl ModuleEffectivePolicyReader for Enabled {
             decisions: vec![ModuleEffectivePolicyDecisionView {
                 module_slug: "accounting".into(),
                 enabled: self.0,
+                selection_source: rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
                 policy_revision: "test".into(),
                 denial_reasons: vec![],
             }],

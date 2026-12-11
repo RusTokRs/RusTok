@@ -564,6 +564,8 @@ async fn graphql_workspace_lists_only_matching_tenant_documents() {
                 decisions: vec![ModuleEffectivePolicyDecisionView {
                     module_slug: "accounting".into(),
                     enabled: true,
+                    selection_source:
+                        rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
                     policy_revision: "test".into(),
                     denial_reasons: vec![],
                 }],

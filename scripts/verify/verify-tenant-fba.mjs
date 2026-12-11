@@ -162,29 +162,26 @@ for (const forbidden of [
   if (authCli.includes(forbidden)) fail(`OAuth credential creation must not infer a tenant through ${forbidden}`);
 }
 
-if (!tenantAdminCargo.includes('"dep:rustok-modules"') || !tenantAdminCargo.includes('rustok-modules = { workspace = true, optional = true }')) {
-  fail('tenant admin SSR boundary must depend on rustok-modules control-plane owner');
+if (tenantAdminCargo.includes('"dep:rustok-modules"')) {
+  fail('tenant admin must use the host-composed policy reader without a dependency on the Modules DB implementation');
 }
 for (const marker of [
-  'rustok_modules::ModuleControlPlane::new(db)',
-  '.composition()',
-  '.active_snapshot()',
-  '.shared_get::<rustok_modules::SharedModuleEffectivePolicyReader>()',
+  '.shared_get::<SharedModuleEffectivePolicyReader>()',
   '.resolve(tenant.id)',
-  '.enabled_module_slugs()',
-  'let enabled = effective_modules.contains(module.slug());',
-  '"manifest-default"',
-  '"policy-dependency"',
+  'decision.enabled, decision.selection_source',
+  'source: source.code().to_string()',
 ]) {
-  if (!tenantAdminNative.includes(marker)) fail(`tenant admin effective module-policy guard missing ${marker}`);
+  if (!tenantAdminNative.includes(marker)) fail(`tenant admin single-snapshot module-policy guard missing ${marker}`);
 }
 for (const forbidden of [
   'enabled: if is_core',
-  'explicit.unwrap_or(false)',
-  '.effective_policy(&registry, manifest.settings.default_enabled)',
-  '.resolve_enabled(tenant.id)',
+  '.list_tenant_modules(',
+  'ModuleControlPlane::new(',
+  '.active_snapshot()',
+  'manifest_defaults',
+  'RuntimeModulesManifest',
 ]) {
-  if (tenantAdminNative.includes(forbidden)) fail(`tenant admin must not treat raw tenant_modules as effective policy through ${forbidden}`);
+  if (tenantAdminNative.includes(forbidden)) fail(`tenant admin must not re-read policy input through ${forbidden}`);
 }
 
 // The storefront reads the *effective* module policy through the shared owner reader. It used to read

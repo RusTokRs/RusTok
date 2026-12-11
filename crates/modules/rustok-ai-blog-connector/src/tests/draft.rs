@@ -45,6 +45,8 @@ impl ModuleEffectivePolicyReader for TenantPolicy {
                         "ai_blog_connector" => self.connector.load(Ordering::SeqCst),
                         _ => true,
                     },
+                    selection_source:
+                        rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
                     policy_revision: "blog-test".to_owned(),
                     denial_reasons: vec![],
                 })

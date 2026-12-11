@@ -266,6 +266,8 @@ mod tests {
                         .map(|(slug, enabled)| ModuleEffectivePolicyDecisionView {
                             module_slug: slug.into(),
                             enabled,
+                            selection_source:
+                                rustok_api::ModuleEffectivePolicySelectionSource::ManifestDefault,
                             policy_revision: "test".into(),
                             denial_reasons: vec![],
                         })

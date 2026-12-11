@@ -22,6 +22,7 @@
 ### Domain Invariants
 - FFA boundary separation: `core/` contains no UI framework types.
 - Tenant context is authoritative from host runtime; package does not invent tenant credentials.
+- Availability and the source badge come from the same Modules owner decision.
 
 ### Events / Outbox Side Effects
 - UI adapter package; tenant mutations delegate events to `rustok-tenant`.

@@ -122,7 +122,7 @@ pub use module_marketplace::{
 };
 pub use module_policy::{
     ModuleEffectivePolicyDecisionView, ModuleEffectivePolicyDenialReasonView,
-    ModuleEffectivePolicyView,
+    ModuleEffectivePolicySelectionSource, ModuleEffectivePolicyView,
 };
 pub use module_registry_contract::{StaticModuleRegistryView, is_valid_module_slug};
 pub use module_transition::{

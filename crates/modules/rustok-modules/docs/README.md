@@ -962,8 +962,11 @@ Observed invalidations fence local in-flight cache fills, but delayed or missed
 events, concurrent database changes, and post-check changes remain freshness
 gaps; TTL is not a transactional authorization guarantee. Browser transports receive only
 `rustok_api::ModuleEffectivePolicyView`: its
-policy revision, per-module effective result, and stable redacted denial
-taxonomy. The host composes one `SharedModuleEffectivePolicyReader` with the
+policy revision, per-module effective result, a redacted selection source
+derived from that same decision, and stable denial taxonomy. Tenant Admin
+uses the source alongside availability without rereading defaults or overrides.
+A selection source is not proof of availability: dependencies, maintenance, or
+another denial can still block a default or an explicit override. The host composes one `SharedModuleEffectivePolicyReader` with the
 active manifest's normalized co-requisites, and native Admin and GraphQL
 transports consume that exact projection rather than recomputing availability.
 Core identity is part of the definition catalog, not a transport-side bypass of
