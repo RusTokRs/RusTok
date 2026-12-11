@@ -47,6 +47,103 @@ async fn verify_offline_source_settlement_on(
         }
 }
 
+/// Owner-specific read-only settlement port for one physical group pair.
+/// Implementations must inspect their own durable authority on the supplied
+/// READ COMMITTED transaction, acquire any required write-exclusion locks
+/// with NOWAIT, and never call the broker or another database connection.
+/// A successful check is preflight evidence, not permission to activate.
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+#[async_trait::async_trait]
+pub trait OfflineOwnerRouteSettlement: Send + Sync {
+    fn topic(&self) -> &str;
+    fn predecessor_group(&self) -> &str;
+    fn successor_group(&self) -> &str;
+
+    async fn verify_on(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        predecessor: &rustok_iggy::IggyCutoverBoundary,
+        successor: &rustok_iggy::IggyCutoverBoundary,
+    ) -> rustok_core::Result<()>;
+}
+
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+fn require_owner_inventory(
+    old: &std::collections::BTreeSet<(String, String)>,
+    new: &std::collections::BTreeSet<(String, String)>,
+    owners: &[&dyn OfflineOwnerRouteSettlement],
+) -> rustok_core::Result<()> {
+    use rustok_iggy::postgres_journal::JOURNAL_MODULE_GROUP;
+    let mut old_claimed = std::collections::BTreeSet::new();
+    let mut new_claimed = std::collections::BTreeSet::new();
+    for owner in owners {
+        let old_key = (owner.topic().to_owned(), owner.predecessor_group().to_owned());
+        let new_key = (owner.topic().to_owned(), owner.successor_group().to_owned());
+        if old_key.1 == JOURNAL_MODULE_GROUP || new_key.1 == JOURNAL_MODULE_GROUP
+            || !old.contains(&old_key) || !new.contains(&new_key)
+            || !old_claimed.insert(old_key) || !new_claimed.insert(new_key)
+        {
+            return Err(rustok_core::Error::Validation(
+                "Journal owner settlement has duplicate, unknown or host-group claims".into(),
+            ));
+        }
+    }
+    let old_expected: std::collections::BTreeSet<_> = old.iter()
+        .filter(|(_, group)| group != JOURNAL_MODULE_GROUP).cloned().collect();
+    let new_expected: std::collections::BTreeSet<_> = new.iter()
+        .filter(|(_, group)| group != JOURNAL_MODULE_GROUP).cloned().collect();
+    if old_claimed != old_expected || new_claimed != new_expected {
+        return Err(rustok_core::Error::Validation(
+            "Journal owner settlement inventory does not cover every observed non-host group".into(),
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "iggy-worker", feature = "profile-read"))]
+mod offline_owner_inventory_tests {
+    use super::*;
+
+    struct Owner(&'static str, &'static str, &'static str);
+
+    #[async_trait::async_trait]
+    impl OfflineOwnerRouteSettlement for Owner {
+        fn topic(&self) -> &str { self.0 }
+        fn predecessor_group(&self) -> &str { self.1 }
+        fn successor_group(&self) -> &str { self.2 }
+        async fn verify_on(
+            &self,
+            _: &sea_orm::DatabaseTransaction,
+            _: &rustok_iggy::IggyCutoverBoundary,
+            _: &rustok_iggy::IggyCutoverBoundary,
+        ) -> rustok_core::Result<()> {
+            panic!("inventory check must not call owner storage")
+        }
+    }
+
+    #[test]
+    fn inventory_requires_exact_non_host_bijection() {
+        use rustok_iggy::postgres_journal::JOURNAL_MODULE_GROUP;
+        let keys = |owner: &str| std::collections::BTreeSet::from([
+            ("domain".to_owned(), JOURNAL_MODULE_GROUP.to_owned()),
+            ("domain".to_owned(), owner.to_owned()),
+        ]);
+        let old = keys("old");
+        let new = keys("new");
+        let owner = Owner("domain", "old", "new");
+        let unknown = Owner("domain", "old", "missing");
+        let host = Owner("domain", JOURNAL_MODULE_GROUP, JOURNAL_MODULE_GROUP);
+        assert!(require_owner_inventory(&old, &new, &[&owner]).is_ok());
+        assert!(require_owner_inventory(&old, &new, &[]).is_err());
+        assert!(require_owner_inventory(&old, &new, &[&owner, &owner]).is_err());
+        assert!(require_owner_inventory(&old, &new, &[&unknown]).is_err());
+        assert!(require_owner_inventory(&old, &new, &[&owner, &host]).is_err());
+        let mut extra = new.clone();
+        extra.insert(("domain".to_owned(), "extra".to_owned()));
+        assert!(require_owner_inventory(&old, &extra, &[&owner]).is_err());
+    }
+}
+
 /// Operator-only composition: an already-running broker, no publisher or
 /// consumer, and the persisted Events profile rather than a user-selected
 /// SQL verification branch.
@@ -116,6 +213,7 @@ impl OfflineContractDrainObserver {
         target: &Self,
         old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
         target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
     ) -> rustok_core::Result<serde_json::Value> {
         use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
         use rustok_iggy::postgres_journal::PostgresJournalTransport;
@@ -132,9 +230,29 @@ impl OfflineContractDrainObserver {
         let new = PostgresJournalTransport::observe_offline_journal_groups(
             &target.broker, target_required_groups, true,
         ).await?;
+        let old_keys = old.iter().map(|b| (b.topic().to_owned(), b.group_name().to_owned())).collect();
+        let new_keys = new.iter().map(|b| (b.topic().to_owned(), b.group_name().to_owned())).collect();
+        require_owner_inventory(&old_keys, &new_keys, owners)?;
+        let mut owners = owners.to_vec();
+        owners.sort_by(|a, b| (a.topic(), a.predecessor_group()).cmp(&(b.topic(), b.predecessor_group())));
         let txn = db.begin().await?;
         let result = async {
             txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            // Owner locks first, before the global neutral receipt and
+            // journal locks. All checks share this transaction.
+            let mut owner_pairs = Vec::with_capacity(owners.len());
+            for owner in &owners {
+                let predecessor = old.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.predecessor_group())
+                    .ok_or_else(|| rustok_core::Error::Validation("Missing predecessor owner boundary".into()))?;
+                let successor = new.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.successor_group())
+                    .ok_or_else(|| rustok_core::Error::Validation("Missing successor owner boundary".into()))?;
+                owner.verify_on(&txn, predecessor, successor).await?;
+                owner_pairs.push(serde_json::json!({
+                    "topic": owner.topic(),
+                    "predecessor_group": owner.predecessor_group(),
+                    "successor_group": owner.successor_group(),
+                }));
+            }
             // Neutral receipt identities are global, not journal-route
             // scoped. Check every retained decision, not just the host or
             // Social Graph group, before any future route release.
@@ -171,6 +289,7 @@ impl OfflineContractDrainObserver {
                 "target_route": target.broker.route_fingerprint(),
                 "old_groups": old,
                 "target_groups": new,
+                "owner_pairs": owner_pairs,
             }))
         }.await;
         match result {

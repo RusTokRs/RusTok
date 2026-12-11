@@ -514,3 +514,12 @@ and reuse of a target physical group with neutral history are blockers.
 The existing checkpoint remains untouched; other owners' logical and
 physical receipt authorities and global publisher route release still need
 coordination. Social Graph proof alone cannot authorize a global rebind.
+
+The global offline journal preflight now requires explicit, exact owner
+coverage of every observed non-host topic/group on both routes. A port
+cannot claim a host group, duplicate a pair or leave an observed group
+unmapped. Ports inspect their own durable authority within the same SQL
+transaction as global neutral and WAL checks. Social Graph supplies a port
+backed by the current paused reservation and both saved boundaries. Forum
+Search, module build and any other additional owners need their own checks;
+no checkpoint or source release is granted by this preflight.

@@ -240,6 +240,76 @@ pub struct PhysicalSuccessorSelection {
     pub operator_id: String,
 }
 
+/// Owner-specific preflight adapter using the durable Social Graph successor
+/// reservation. Its public fields are not authority: every field and both
+/// observed boundaries are checked against SQL under the caller's locks.
+#[async_trait::async_trait]
+impl rustok_events_module::OfflineOwnerRouteSettlement for PhysicalSuccessorSelection {
+    fn topic(&self) -> &str {
+        crate::index_consumer::SOCIAL_GRAPH_INDEX_TOPIC
+    }
+
+    fn predecessor_group(&self) -> &str {
+        &self.predecessor_group
+    }
+
+    fn successor_group(&self) -> &str {
+        &self.successor_group
+    }
+
+    async fn verify_on(
+        &self,
+        txn: &DatabaseTransaction,
+        predecessor: &rustok_events_module::OfflineContractBoundary,
+        successor: &rustok_events_module::OfflineContractBoundary,
+    ) -> rustok_core::Result<()> {
+        let result: Result<(), SocialGraphIndexDlqReceiptError> = async {
+            let group = crate::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
+            let topic = crate::index_consumer::SOCIAL_GRAPH_INDEX_TOPIC;
+            if self.predecessor_group != group
+                || predecessor.group_name() != group || predecessor.topic() != topic
+                || successor.group_name() != self.successor_group || successor.topic() != topic
+                || successor.route_fingerprint() != self.target_route
+                || successor.route_fingerprint() == predecessor.route_fingerprint()
+                || successor.offsets().is_empty()
+                || successor.offsets().values().any(Option::is_some)
+            {
+                return Err(SocialGraphIndexDlqReceiptError::TargetAdmissionConflict);
+            }
+            SocialGraphIndexDlqReceiptStore::verify_paused_receipt_drain_on(
+                txn, group, predecessor.route_fingerprint(), self.predecessor_generation,
+            ).await?;
+            SocialGraphIndexDlqReceiptStore::verify_owner_receipts_within_boundary_on(
+                txn, group, predecessor.stream(), predecessor.topic(), predecessor.offsets(),
+            ).await?;
+            txn.execute_unprepared(
+                "LOCK TABLE social_graph_index_source_drain_observations, social_graph_index_source_successors, social_graph_index_source_target_admissions IN SHARE MODE NOWAIT",
+            ).await.map_err(storage_error)?;
+            let old = serde_json::to_value(predecessor).map_err(storage_error)?;
+            let new = serde_json::to_value(successor).map_err(storage_error)?;
+            let row = txn.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT s.predecessor_group, s.predecessor_generation, s.successor_group, s.target_route, s.operator_id
+                 FROM social_graph_index_source_successors s
+                 JOIN social_graph_index_source_target_admissions a ON a.successor_group = s.successor_group
+                 JOIN social_graph_index_source_drain_observations d ON d.consumer_group = s.predecessor_group AND d.generation = s.predecessor_generation
+                 WHERE s.predecessor_group = $1 AND s.predecessor_generation = $2
+                   AND d.evidence->'broker' = $3::jsonb AND a.boundary = $4::jsonb",
+                vec![group.to_owned().into(), self.predecessor_generation.into(), old.into(), new.into()],
+            )).await.map_err(storage_error)?
+                .ok_or(SocialGraphIndexDlqReceiptError::TargetAdmissionConflict)?;
+            if &SocialGraphIndexDlqReceiptStore::decode_successor(&row)? != self
+                || SocialGraphIndexDlqReceiptStore::physical_route_admission_on(txn, &self.successor_group).await?.is_some()
+                || SocialGraphIndexDlqReceiptStore::has_physical_history_on(txn, &self.successor_group).await?
+            {
+                return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
+            }
+            Ok(())
+        }.await;
+        result.map_err(|error| rustok_core::Error::Validation(error.stable_code().into()))
+    }
+}
+
 enum DrainOperation<'a> {
     Record(&'a str),
     Revalidate,

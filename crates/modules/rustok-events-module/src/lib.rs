@@ -80,7 +80,9 @@ pub use event_runtime::EventRuntime;
 #[cfg(feature = "iggy-worker")]
 pub use event_runtime::IggyConsumerRuntime;
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
-pub use event_runtime::OfflineContractDrainObserver;
+pub use event_runtime::{OfflineContractDrainObserver, OfflineOwnerRouteSettlement};
+#[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
+pub use rustok_iggy::IggyCutoverBoundary as OfflineContractBoundary;
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
 pub use rustok_iggy::IggyConfig as OfflineIggyConfig;
 #[cfg(feature = "profile-control")]

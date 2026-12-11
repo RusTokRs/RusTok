@@ -357,3 +357,11 @@ evidence are retained.
   completion coverage. It does not check every owner's semantic settlement,
   change checkpoint authority, or release publication. A deployment inventory
   and coordinated owner handovers are required before any global route change.
+
+- Journal-wide rebind preflight now requires one owner settlement port for
+  each observed non-host topic/group on both routes, with a bijective mapping.
+  Unknown, omitted, duplicate and host-group claims fail closed. All owner
+  checks run under a shared maintenance transaction before the global neutral
+  and WAL checks. Social Graph implements this port against its existing
+  durable reservation and evidence. Other owner ports and trusted host
+  composition are still required before any publisher mutation.

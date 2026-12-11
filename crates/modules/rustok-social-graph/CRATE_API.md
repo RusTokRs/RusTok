@@ -440,3 +440,10 @@ requires the durable transition protocol.
   inspect the selected namespace, not intake authority. Source release and
   runtime activation are missing; do not invoke the handover in production.
   The commit operation is intentionally not exposed in CLI yet.
+
+- `PhysicalSuccessorSelection` implements the Events
+  `OfflineOwnerRouteSettlement` preflight port. It rechecks the exact still
+  paused predecessor generation, owner receipt tails, durable reservation
+  and both saved broker boundaries on the caller's transaction. A selected
+  target with any SQL binding or receipt history is refused. This adapter
+  does not authorize publisher rebinding or commit the owner transition.
