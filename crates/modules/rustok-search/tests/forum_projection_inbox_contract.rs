@@ -116,3 +116,16 @@ fn module_registers_inbox_without_new_runtime_dependency() {
     require(test_dependencies, "rustok-forum.workspace = true");
     reject(LIB, "rustok_forum::");
 }
+
+#[test]
+fn offline_settlement_requires_exact_owner_head_and_no_unresolved_inbox() {
+    let ingress = include_str!("../src/forum_contract_ingress.rs");
+    for marker in [
+        "LOCK TABLE search_projection_inbox, search_projection_watermarks, search_projection_owner_checkpoints IN SHARE MODE NOWAIT",
+        "status NOT IN ('completed', 'skipped')",
+        "owner_revision = $2 AND event_id = $3",
+        "Offline Forum Search settlement requires READ COMMITTED",
+    ] {
+        require(ingress, marker);
+    }
+}

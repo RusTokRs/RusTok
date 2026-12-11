@@ -365,3 +365,11 @@ evidence are retained.
   and WAL checks. Social Graph implements this port against its existing
   durable reservation and evidence. Other owner ports and trusted host
   composition are still required before any publisher mutation.
+
+- Forum Search now supplies an offline owner settlement adapter in the server
+  composition layer. Forum owns the locked revision ledger/counter scan;
+  Search owns inbox and checkpoint verification. Every tenant head must
+  match the exact revision and event ID, with no extra checkpoints or
+  unresolved inbox rows. Canonical group reuse is possible only without
+  neutral receipt history under the global check. This is not yet wired into
+  an operator release workflow; module-build and other owners remain pending.

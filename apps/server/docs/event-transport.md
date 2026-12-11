@@ -494,3 +494,11 @@ consumer, global neutral receipt history and WAL/host completion settlement.
 It rejects unacknowledged or uncovered neutral history and target reuse of
 any group with neutral receipts. There is no operator source-release
 command or checkpoint mutation yet; every owner must be coordinated.
+
+Forum Search owner preflight now compares the Forum revision counter/ledger
+and Search projection checkpoints using a shared maintenance transaction.
+It rejects gaps, missing or extra checkpoints, mismatched event identities
+and unresolved inbox work. It does not create an owner route binding or
+activate a group. The server adapter is available for future trusted global
+preflight composition; the checkpoint rebind and release command remain
+intentionally unavailable.
