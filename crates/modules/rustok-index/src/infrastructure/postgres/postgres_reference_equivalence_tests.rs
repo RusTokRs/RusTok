@@ -3,6 +3,8 @@ mod hardening;
 #[path = "../../../tests/support/postgres.rs"]
 mod postgres;
 mod reference_fixture;
+#[path = "postgres_reference_equivalence_tests/timed_transport.rs"]
+mod timed_transport;
 
 use std::{collections::BTreeMap, sync::Arc};
 

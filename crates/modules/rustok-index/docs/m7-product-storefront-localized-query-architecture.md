@@ -115,6 +115,10 @@ only checkout, verifies the timeout, then releases it and verifies recovery.
 The deadline also bounds snapshot configuration and the read-only commit.
 An expired page is discarded; a commit that completes at or after the deadline
 cannot make that page available. SQL phases retain their server-side timeouts.
+The request also bounds waiting for readiness, page rows and exact count;
+a delayed PostgreSQL reply cannot hold the caller past the deadline. The
+loopback regression holds a real database lock and pauses only server replies,
+then checks the typed page timeout and a successful retry after release.
 If no time remains for synchronous rollback, dropping the unfinished read-only
 transaction leaves rollback to the driver without replacing the original error.
 This is not new Storefront serving admission.

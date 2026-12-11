@@ -45,7 +45,7 @@ const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/
   'verify_persisted_schemas(transaction, tenant_id, required_schemas, None).await',
   'async fn execute_localized_in_transaction(',
   'self.run_localized_query(query, Some(deadline)).await',
-  'cap_statement_timeout(transaction, remaining, stage).await?;',
+  'cap_statement_timeout(transaction, remaining, stage)',
   'LEAST(COALESCE(NULLIF(setting::bigint, 0), $1::bigint), $1::bigint)',
   'if remaining_ms == 0',
   'let page_rows = execute_page_rows(transaction, compiled).await?;',
@@ -56,9 +56,10 @@ const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/
   '.compile_postgres_localized_page_query(&query)?;',
   'let page_query = self.admitted_localized_page_query(&query, page_query)?;',
   'begin localized query snapshot',
-  'execute_storage_before(deadline.into(), stage, self.db.begin())',
-  'execute_storage_before(deadline.into(), STAGE, transaction.commit())',
+  'execute_storage_before(Some(deadline), stage, self.db.begin())',
+  'execute_storage_before(Some(deadline), STAGE, transaction.commit())',
   'tokio::time::timeout_at(deadline, operation)',
+  'wait_before(deadline, "page", execute_page_rows(transaction, compiled))',
   'Self::finish_transaction(transaction, result, deadline).await',
 ]);
 for (const [cap, phase] of [['PAGE', 'page'], ['COUNT', 'exact count']]) {
