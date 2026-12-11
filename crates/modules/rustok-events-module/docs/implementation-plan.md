@@ -70,8 +70,10 @@ evolves in its owning crates.
   (owner wins, neutral wins, concurrent claim) and SQLite exact-source
   settlement/ACK regression. Broker-delivered Index admission also takes the
   fence, commits its positive physical completion with Index and Outbox, and
-  both poison stores reject it. A PostgreSQL fixture covers rejection after
-  completion; actual broker projection concurrency evidence remains open.
+  both poison stores reject it. A PostgreSQL fixture holds a positive
+  completion transaction on a separate connection, checks the neutral claim
+  cannot finish before commit, then checks both poison stores reject it.
+  Actual broker projection concurrency evidence remains open.
   Historical logical inbox rows cannot be safely mapped to physical sources,
   and raw positive-result ACK recovery plus completion retention are pending.
   Events settles the three specialized cursor close results without

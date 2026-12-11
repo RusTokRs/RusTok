@@ -61,6 +61,7 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
     let result: TestResult<()> = async {
         let owner_db = connect(&url, Some(&schema)).await?;
         let neutral_db = connect(&url, Some(&schema)).await?;
+        let projection_db = connect(&url, Some(&schema)).await?;
         owner_db.execute_unprepared("CREATE TABLE tenants (id UUID PRIMARY KEY)").await?;
         let manager = SchemaManager::new(&owner_db);
         for migration in rustok_iggy_connector::migrations::migrations() {
@@ -112,10 +113,11 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             ), "unexpected concurrent outcomes: {owner_claim:?}, {neutral_claim:?}");
             assert_ne!(owner.find(&owner_id).await?.is_some(), neutral.find(&neutral_id).await?.is_some());
         }
-        // Simulate a completion committed by the fenced projection
-        // transaction. Both poison reservation paths must now reject it.
+        // Model the positive completion write on a separate connection.
+        // While its transaction holds the shared fence, the neutral claim
+        // must not complete. After commit, both poison paths must reject it.
         let (owner_id, neutral_id) = identities(tenant, 30)?;
-        let transaction = owner_db.begin().await?;
+        let transaction = projection_db.begin().await?;
         rustok_iggy_connector::migrations::fence_owner_poison_claim(
             &transaction, &owner_id.consumer_group, &owner_id.source_stream,
             &owner_id.source_topic, owner_id.source_partition, owner_id.source_offset,
@@ -128,11 +130,17 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
                 (owner_id.source_offset as i64).into(), tenant.into(), owner_id.event_id.into(),
                 sha2::Sha256::digest(&owner_id.payload).to_vec().into()],
         )).await?;
+        let neutral_claim = neutral.reserve_and_claim(
+            &neutral_id, "fixture.neutral", 1, Uuid::new_v4(), LEASE,
+        );
+        tokio::pin!(neutral_claim);
+        assert!(tokio::time::timeout(Duration::from_millis(150), &mut neutral_claim).await.is_err(),
+            "neutral claim must wait while projection owns the source fence");
         transaction.commit().await?;
+        assert!(matches!(tokio::time::timeout(Duration::from_secs(10), &mut neutral_claim).await?,
+            Err(ConsumerPoisonReceiptError::IdentityConflict)));
         assert!(matches!(owner.reserve_and_claim(&owner_id, "fixture.owner", 1, Uuid::new_v4(), LEASE).await,
             Err(SocialGraphIndexDlqReceiptError::IdentityConflict)));
-        assert!(matches!(neutral.reserve_and_claim(&neutral_id, "fixture.neutral", 1, Uuid::new_v4(), LEASE).await,
-            Err(ConsumerPoisonReceiptError::IdentityConflict)));
         assert!(owner.find(&owner_id).await?.is_none());
         assert!(neutral.find(&neutral_id).await?.is_none());
         Ok(())
