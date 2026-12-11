@@ -222,6 +222,41 @@ impl OfflineContractDrainObserver {
         target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
         owners: &[&dyn OfflineOwnerRouteSettlement],
     ) -> rustok_core::Result<serde_json::Value> {
+        self.observe_journal_source_rebind(
+            db, target, old_required_groups, target_required_groups, owners, None,
+        ).await
+    }
+
+    /// Record freshly checked, immutable audit evidence under the same owner
+    /// fences. A retained observation never authorizes checkpoint mutation.
+    pub async fn record_journal_source_rebind_observation(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+        observation_id: uuid::Uuid,
+        operator_id: uuid::Uuid,
+    ) -> rustok_core::Result<serde_json::Value> {
+        if observation_id.is_nil() || operator_id.is_nil() {
+            return Err(rustok_core::Error::Validation("Invalid journal observation or operator identity".into()));
+        }
+        self.observe_journal_source_rebind(
+            db, target, old_required_groups, target_required_groups, owners,
+            Some((observation_id, operator_id)),
+        ).await
+    }
+
+    async fn observe_journal_source_rebind(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+        record: Option<(uuid::Uuid, uuid::Uuid)>,
+    ) -> rustok_core::Result<serde_json::Value> {
         use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
         use rustok_iggy::postgres_journal::PostgresJournalTransport;
         if db.get_database_backend() != DatabaseBackend::Postgres
@@ -324,14 +359,28 @@ impl OfflineContractDrainObserver {
                     "Journal WAL boundary changed during broker re-observation".into(),
                 ));
             }
-            Ok(serde_json::json!({
+            let evidence = serde_json::json!({
+                "kind": "offline_journal_rebind_observation_v1",
                 "source": source,
                 "old_route": self.broker.route_fingerprint(),
                 "target_route": target.broker.route_fingerprint(),
                 "old_groups": old,
                 "target_groups": new,
                 "owner_pairs": owner_pairs,
-            }))
+            });
+            if let Some((observation_id, operator_id)) = record {
+                PostgresJournalTransport::record_offline_rebind_observation_on(
+                    &txn, observation_id, operator_id, &evidence,
+                ).await?;
+                Ok(serde_json::json!({
+                    "observation_id": observation_id,
+                    "operator_id": operator_id,
+                    "evidence": evidence,
+                    "authorizes_rebind": false,
+                }))
+            } else {
+                Ok(evidence)
+            }
         }.await;
         match result {
             Ok(evidence) => {

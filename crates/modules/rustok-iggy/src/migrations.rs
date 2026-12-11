@@ -272,3 +272,68 @@ impl MigrationTrait for JournalRetirementMigration {
         Ok(())
     }
 }
+
+/// Retains offline global settlement observations, never transition authority.
+pub struct JournalRebindObservationMigration;
+
+impl MigrationName for JournalRebindObservationMigration {
+    fn name(&self) -> &str {
+        "m20261211_000300_create_iggy_journal_rebind_observations"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for JournalRebindObservationMigration {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager.get_connection().execute_unprepared(
+            "CREATE TABLE iggy_journal_rebind_observations (
+                observation_id uuid PRIMARY KEY CHECK (observation_id <> '00000000-0000-0000-0000-000000000000'),
+                operator_id uuid NOT NULL CHECK (operator_id <> '00000000-0000-0000-0000-000000000000'),
+                observed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+                evidence jsonb NOT NULL CHECK ((
+                    jsonb_typeof(evidence) = 'object'
+                    AND evidence->>'kind' = 'offline_journal_rebind_observation_v1'
+                    AND evidence->>'old_route' ~ '^[0-9a-f]{64}$'
+                    AND evidence->>'target_route' ~ '^[0-9a-f]{64}$'
+                    AND evidence->>'old_route' <> evidence->>'target_route'
+                    AND jsonb_typeof(evidence->'source'->'wal') = 'object'
+                    AND jsonb_typeof(evidence->'old_groups') = 'array'
+                    AND jsonb_typeof(evidence->'target_groups') = 'array'
+                    AND jsonb_typeof(evidence->'owner_pairs') = 'array'
+                ) IS TRUE)
+            );
+            CREATE TRIGGER iggy_journal_rebind_observation_row_guard
+                BEFORE UPDATE OR DELETE ON iggy_journal_rebind_observations
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_event_evidence();
+            CREATE TRIGGER iggy_journal_rebind_observation_truncate_guard
+                BEFORE TRUNCATE ON iggy_journal_rebind_observations
+                FOR EACH STATEMENT EXECUTE FUNCTION iggy_guard_event_evidence();",
+        ).await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_journal_rebind_observations IN ACCESS EXCLUSIVE MODE;
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM iggy_journal_rebind_observations) THEN
+                    RAISE EXCEPTION 'Retain Iggy journal rebind observations during rollback';
+                END IF;
+            END;
+            $$;
+            DROP TABLE iggy_journal_rebind_observations;",
+        ).await?;
+        Ok(())
+    }
+}

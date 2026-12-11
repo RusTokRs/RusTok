@@ -292,3 +292,13 @@ an admitted but unconfirmed interval; this is not safe across broker routes.
 The global check also rejects RLS-filtered publication, completion or journal
 visibility. The narrower owner-local drain observation is unchanged. No
 checkpoint rebind or durable replay floor installation is performed here.
+
+### Retained offline rebind observations
+
+The PostgreSQL-only journal observation migration adds immutable audit history
+for versioned global preflight evidence. Storage uses exact operator and
+payload readback on the caller's fenced transaction; an ID cannot be reused
+with different evidence. It deliberately has no foreign key to the mutable
+current checkpoint or drain: observations are historical, not an admission
+fence, and must not prevent cancelling an abandoned drain. No runtime path
+consumes these records as authority. They are not a durable replay floor.

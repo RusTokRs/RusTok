@@ -48,6 +48,33 @@ fn main() -> eyre::Result<()> {
             return Ok(());
         }
     }
+    #[cfg(all(feature = "mod-forum", feature = "mod-social_graph"))]
+    if let [command, manifest, observation, operator, attestation] = args.as_slice() {
+        if command == OsStr::new("record-journal-rebind")
+            && attestation == OsStr::new("--attest-offline")
+        {
+            let parse_id = |value: &OsStr| -> eyre::Result<uuid::Uuid> {
+                value.to_str().and_then(|value| uuid::Uuid::parse_str(value).ok())
+                    .filter(|id| !id.is_nil())
+                    .ok_or_else(|| eyre::eyre!("Observation and operator IDs must be non-nil UUIDs"))
+            };
+            let observation_id = parse_id(observation)?;
+            let operator_id = parse_id(operator)?;
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let evidence = runtime.block_on(
+                rustok_server::services::journal_rebind_preflight::record_manifest(
+                    std::path::Path::new(manifest), observation_id, operator_id,
+                ),
+            )?;
+            #[allow(clippy::print_stdout)]
+            {
+                println!("{}", serde_json::to_string_pretty(&evidence)?);
+            }
+            return Ok(());
+        }
+    }
     if !args.is_empty() {
         return Err(eyre::eyre!("Unknown rustok-server command"));
     }

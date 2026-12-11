@@ -991,6 +991,55 @@ impl PostgresJournalTransport {
         Ok(())
     }
 
+    /// Persist an observation from the trusted Events offline composition.
+    /// This is audit history, NOT a rebind capability. The caller must have
+    /// freshly verified all owners and broker boundaries on this transaction,
+    /// retain their fences, and roll back on error. No runtime reads this
+    /// table to admit a publisher, release a source or initialize offsets.
+    pub async fn record_offline_rebind_observation_on(
+        txn: &DatabaseTransaction,
+        observation_id: Uuid,
+        operator_id: Uuid,
+        evidence: &serde_json::Value,
+    ) -> Result<()> {
+        if txn.get_database_backend() != DbBackend::Postgres
+            || observation_id.is_nil() || operator_id.is_nil()
+        {
+            return Err(Error::Validation("Invalid Iggy rebind observation identity or backend".into()));
+        }
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_rebind_observations IN EXCLUSIVE MODE NOWAIT",
+        ).await?;
+        let visibility = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_catalog.current_setting('transaction_isolation') = 'read committed'
+                AND pg_catalog.current_setting('synchronous_commit') <> 'off'
+                AND NOT pg_catalog.row_security_active('iggy_journal_rebind_observations'::regclass)
+                AS complete",
+        )).await?.ok_or_else(|| Error::Validation("Iggy observation visibility unavailable".into()))?;
+        if !visibility.try_get::<bool>("", "complete")? {
+            return Err(Error::Validation("Iggy observation requires current, durable and complete visibility".into()));
+        }
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO iggy_journal_rebind_observations (observation_id, operator_id, evidence)
+             VALUES ($1, $2, $3::jsonb) ON CONFLICT (observation_id) DO NOTHING",
+            [observation_id.into(), operator_id.into(), evidence.clone().into()],
+        )).await?;
+        // Exact persisted readback, not merely affected-row count. A retry
+        // may only reuse its ID for the same operator and same observation.
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT operator_id = $2 AND evidence = $3::jsonb AS exact
+             FROM iggy_journal_rebind_observations WHERE observation_id = $1",
+            [observation_id.into(), operator_id.into(), evidence.clone().into()],
+        )).await?.ok_or_else(|| Error::Validation("Iggy rebind observation was not recorded".into()))?;
+        if !row.try_get::<bool>("", "exact")? {
+            return Err(Error::Validation("Iggy rebind observation identity conflict".into()));
+        }
+        Ok(())
+    }
+
     /// Records irreversible journal retirement in the same transaction as the host profile.
     pub async fn retire_in_transaction(
         &self,

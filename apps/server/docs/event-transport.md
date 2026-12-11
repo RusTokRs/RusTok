@@ -542,3 +542,26 @@ authorization to rebind the checkpoint, release the source, or start
 successor runtimes. No HTTP server or workers are started. The command
 refuses missing owner features; all operators must keep the deployment
 offline after observation. Source regressions authored, unrun.
+
+### Durable offline observation (not source release)
+
+After applying the journal observation migration, the operator may explicitly
+record a fresh preflight instead of only printing it:
+
+```sh
+rustok-server record-journal-rebind manifest.json <observation-uuid> <operator-uuid> --attest-offline
+```
+
+The IDs are non-nil UUIDs selected by the operator. The command repeats the
+whole preflight; it does not import previously printed JSON. Under the same
+owner, neutral and journal fences it stores the versioned route, WAL, broker
+boundary and owner-pair observation in `iggy_journal_rebind_observations`.
+Identical retries of the same ID and operator must pass a fresh preflight;
+changed evidence or another operator conflicts. A new observation needs a new
+ID. UPDATE, DELETE, TRUNCATE and rollback of nonempty history are refused.
+The operator UUID is an offline attribution, not an authenticated principal.
+The result explicitly reports `authorizes_rebind: false`. A retained record
+can become stale immediately after commit and is never runtime authority.
+If observer shutdown or output delivery fails after commit, retry with the
+same ID and freshly verify the evidence; do not infer that no record exists.
+No broker offsets, checkpoint, or admission state are changed.

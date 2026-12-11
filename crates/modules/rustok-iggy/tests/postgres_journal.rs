@@ -9,7 +9,7 @@ use rustok_events::{
 };
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
-    migrations::{EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration},
+    migrations::{EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration, JournalRebindObservationMigration},
     postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
 };
 use sea_orm::{
@@ -45,6 +45,67 @@ async fn journal_writer_rejects_sqlite() -> TestResult<()> {
         .await;
     assert!(matches!(result, Err(rustok_core::Error::Validation(_))));
     txn.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL schema creation privileges"]
+async fn rebind_observation_is_immutable_and_replay_requires_exact_evidence() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let schema = format!("journal_observation_{}", Uuid::new_v4().simple());
+    let setup = db.begin().await?;
+    setup.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    EventEvidenceMigration.up(&SchemaManager::new(&setup)).await?;
+    JournalRebindObservationMigration.up(&SchemaManager::new(&setup)).await?;
+    setup.commit().await?;
+
+    let id = Uuid::new_v4();
+    let operator = Uuid::new_v4();
+    // Storage-layer fixture only: no assertion of real broker settlement.
+    let evidence = serde_json::json!({
+        "kind": "offline_journal_rebind_observation_v1",
+        "old_route": "a".repeat(64),
+        "target_route": "b".repeat(64),
+        "source": {"wal": {}},
+        "old_groups": [],
+        "target_groups": [],
+        "owner_pairs": [],
+    });
+    for _ in 0..2 {
+        let tx = db.begin().await?;
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await?;
+        PostgresJournalTransport::record_offline_rebind_observation_on(&tx, id, operator, &evidence).await?;
+        tx.commit().await?;
+    }
+    let tx = db.begin().await?;
+    tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await?;
+    assert!(PostgresJournalTransport::record_offline_rebind_observation_on(
+        &tx, id, Uuid::new_v4(), &evidence,
+    ).await.is_err());
+    tx.rollback().await?;
+    let mut changed = evidence.clone();
+    changed["target_route"] = serde_json::json!("c".repeat(64));
+    let tx = db.begin().await?;
+    tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await?;
+    assert!(PostgresJournalTransport::record_offline_rebind_observation_on(
+        &tx, id, operator, &changed,
+    ).await.is_err());
+    tx.rollback().await?;
+    for mutation in [
+        "UPDATE iggy_journal_rebind_observations SET operator_id = operator_id",
+        "DELETE FROM iggy_journal_rebind_observations",
+        "TRUNCATE iggy_journal_rebind_observations",
+    ] {
+        let tx = db.begin().await?;
+        tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await?;
+        assert!(tx.execute_unprepared(mutation).await.is_err());
+        tx.rollback().await?;
+    }
+    let tx = db.begin().await?;
+    tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}")).await?;
+    assert!(JournalRebindObservationMigration.down(&SchemaManager::new(&tx)).await.is_err());
+    tx.rollback().await?;
+    db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await?;
     Ok(())
 }
 

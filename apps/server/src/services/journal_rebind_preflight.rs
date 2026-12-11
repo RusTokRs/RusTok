@@ -100,6 +100,24 @@ fn require_manifest_inventory(
 /// Trusted CLI entry point only. All participants must remain offline; the
 /// returned observation grants no authority to change a checkpoint.
 pub async fn verify_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
+    observe_manifest(path, None).await
+}
+
+pub async fn record_manifest(
+    path: &Path,
+    observation_id: uuid::Uuid,
+    operator_id: uuid::Uuid,
+) -> eyre::Result<serde_json::Value> {
+    if observation_id.is_nil() || operator_id.is_nil() {
+        return Err(eyre::eyre!("Observation and operator IDs must be non-nil UUIDs"));
+    }
+    observe_manifest(path, Some((observation_id, operator_id))).await
+}
+
+async fn observe_manifest(
+    path: &Path,
+    record: Option<(uuid::Uuid, uuid::Uuid)>,
+) -> eyre::Result<serde_json::Value> {
     let file = File::open(path).map_err(|_| eyre::eyre!("Cannot open preflight manifest"))?;
     let metadata = file.metadata().map_err(|_| eyre::eyre!("Cannot inspect preflight manifest"))?;
     if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
@@ -148,9 +166,15 @@ pub async fn verify_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
             return Err(error.into());
         }
     };
-    let result = old.verify_journal_source_rebind_readiness(
-        &db, &target, &manifest.old_required_groups, &manifest.target_required_groups, &owners,
-    ).await;
+    let result = match record {
+        Some((observation_id, operator_id)) => old.record_journal_source_rebind_observation(
+            &db, &target, &manifest.old_required_groups, &manifest.target_required_groups,
+            &owners, observation_id, operator_id,
+        ).await,
+        None => old.verify_journal_source_rebind_readiness(
+            &db, &target, &manifest.old_required_groups, &manifest.target_required_groups, &owners,
+        ).await,
+    };
     // Close both observers even on refusal. Do not report success if cleanup failed.
     let target_shutdown = target.shutdown().await;
     let old_shutdown = old.shutdown().await;
