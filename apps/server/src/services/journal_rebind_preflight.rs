@@ -232,28 +232,28 @@ async fn observe_manifest(
             return Err(error.into());
         }
     };
-    let result = match record {
-        Some((observation_id, operator_id, true)) => old.commit_closed_journal_rebind(
+    let result = match (record, release) {
+        (Some((observation_id, operator_id, true)), None) => old.commit_closed_journal_rebind(
             &db, &target, &manifest.old_required_groups, &manifest.target_required_groups,
             &owners, observation_id, operator_id,
         ).await,
-        Some((observation_id, operator_id, false)) => old.record_journal_source_rebind_observation(
+        (Some((observation_id, operator_id, false)), None) => old.record_journal_source_rebind_observation(
             &db, &target, &manifest.old_required_groups, &manifest.target_required_groups,
             &owners, observation_id, operator_id,
         ).await,
-        None if release.is_some() => {
-            let (observation_id, operator_id) = release.expect("release checked");
+        (None, Some((observation_id, operator_id))) => {
             old.release_closed_journal_successor(
                 &db, &target, &manifest.old_required_groups, &manifest.target_required_groups,
                 &owners, observation_id, operator_id,
             ).await
         }
-        None if inspect_closed => old.verify_closed_journal_successor(
+        (None, None) if inspect_closed => old.verify_closed_journal_successor(
             &db, &target, &manifest.old_required_groups, &manifest.target_required_groups, &owners,
         ).await,
-        None => old.verify_journal_source_rebind_readiness(
+        (None, None) => old.verify_journal_source_rebind_readiness(
             &db, &target, &manifest.old_required_groups, &manifest.target_required_groups, &owners,
         ).await,
+        (Some(_), Some(_)) => Err(rustok_core::Error::Validation("Conflicting journal operator commands".into())),
     };
     // Close both observers even on refusal. Do not report success if cleanup failed.
     let target_shutdown = target.shutdown().await;

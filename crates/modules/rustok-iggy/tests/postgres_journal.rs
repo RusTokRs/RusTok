@@ -13,6 +13,7 @@ use rustok_iggy::{
         EventEvidenceMigration, JournalCheckpointMigration, JournalClosedRebindMigration,
         JournalDrainMigration, JournalPublicationGenerationMigration,
         JournalRebindObservationMigration, JournalRetirementMigration,
+        JournalSuccessorReleaseMigration,
     },
     postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
 };
@@ -128,6 +129,56 @@ async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> Test
     }
     let probe = tx.begin().await?;
     assert!(JournalClosedRebindMigration.down(&SchemaManager::new(&probe)).await.is_err());
+    probe.rollback().await?;
+
+    JournalSuccessorReleaseMigration.up(&manager).await?;
+    assert!(PostgresJournalTransport::consumer_generation(&tx, &target_route).await.is_err());
+    let probe = tx.begin().await?;
+    assert!(probe.execute_unprepared(
+        "UPDATE iggy_journal_admission SET drain_lsn = NULL WHERE singleton"
+    ).await.is_err());
+    probe.rollback().await?;
+    let release_operator = Uuid::new_v4();
+    let release = || Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO iggy_journal_successor_releases (observation_id, operator_id) VALUES ($1, $2)",
+        [observation_id.into(), release_operator.into()],
+    );
+    // The deferred constraint must reject a release without reopening.
+    let probe = tx.begin().await?;
+    probe.execute_raw(release()).await?;
+    assert!(probe.execute_unprepared(
+        "SET CONSTRAINTS iggy_successor_release_commit_guard IMMEDIATE"
+    ).await.is_err());
+    probe.rollback().await?;
+
+    // Storage-layer fixture only: production release additionally requires
+    // the live global and owner verification within the same transaction.
+    tx.execute_raw(release()).await?;
+    tx.execute_unprepared(
+        "UPDATE iggy_journal_admission SET drain_lsn = NULL WHERE singleton;
+         SET CONSTRAINTS iggy_successor_release_commit_guard IMMEDIATE"
+    ).await?;
+    assert_eq!(PostgresJournalTransport::consumer_generation(&tx, &target_route).await?, 2);
+    assert!(PostgresJournalTransport::consumer_generation(&tx, &old_route).await.is_err());
+    assert!(PostgresJournalTransport::consumer_group_generation(
+        &tx, &target_route, "not-in-inventory", "domain",
+    ).await.is_err());
+    tx.execute_unprepared("UPDATE iggy_journal_checkpoint SET admitted_lsn = '0/40' WHERE singleton").await?;
+    for mutation in [
+        "UPDATE iggy_journal_checkpoint SET admitted_lsn = '0/30' WHERE singleton",
+        "UPDATE iggy_journal_checkpoint SET generation = 1 WHERE singleton",
+        "UPDATE iggy_journal_checkpoint SET broker_route = NULL WHERE singleton",
+        "UPDATE iggy_journal_closed_rebind SET replay_floor = '0/40'",
+        "DELETE FROM iggy_journal_successor_releases",
+        "TRUNCATE iggy_journal_successor_releases",
+    ] {
+        let probe = tx.begin().await?;
+        assert!(probe.execute_unprepared(mutation).await.is_err());
+        probe.rollback().await?;
+    }
+    let probe = tx.begin().await?;
+    assert!(JournalSuccessorReleaseMigration.down(&SchemaManager::new(&probe)).await.is_err());
     probe.rollback().await?;
     tx.rollback().await?;
     Ok(())

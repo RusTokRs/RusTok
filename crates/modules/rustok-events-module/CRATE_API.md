@@ -250,3 +250,10 @@ Closed successor verification uses a distinct owner port `verify_closed_on`
 and refuses missing implementations. It checks the committed transition
 rather than treating an already retired predecessor as a fresh source.
 The check remains diagnostic; successor activation is not implemented.
+
+The operator-only first successor release reuses closed-state verification
+and invokes every owner's `release_closed_on` in the same transaction before
+opening journal write admission. Standalone contract cursor startup uses a
+database-bound runtime and checks the released route and exact topic/group
+inventory. Historical Outbox-backed cursors are unchanged. Runtime integration
+verification remains required before production use.

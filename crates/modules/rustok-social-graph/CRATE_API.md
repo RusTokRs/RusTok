@@ -451,3 +451,9 @@ retains the original logical group.
   and both saved broker boundaries on the caller's transaction. A selected
   target with any SQL binding or receipt history is refused. This adapter
   does not authorize publisher rebinding or commit the owner transition.
+
+The first standalone journal successor is admitted only if its committed
+transition, exact route, global immutable release, selected owner group and
+open owner generation 2 agree. Global release appends the owner admission
+epoch in the same transaction as journal release. Ordinary owner pause/resume
+still refuses successor groups. Further successor epochs are not supported.

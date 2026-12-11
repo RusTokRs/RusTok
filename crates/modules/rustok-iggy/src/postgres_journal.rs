@@ -256,8 +256,7 @@ impl PostgresEventJournal {
         let replay_floor = match generation {
             1 => parse_journal_position(&scope.try_get::<String>("", "initial")?)?,
             2 => {
-                // The startup admission guard still refuses generation 2.
-                // Once release is implemented, it must retain this independent
+                // Released successors retain the independent transition
                 // floor rather than inheriting the predecessor's replay window.
                 let row = startup.query_one_raw(Statement::from_sql_and_values(
                     DbBackend::Postgres,
