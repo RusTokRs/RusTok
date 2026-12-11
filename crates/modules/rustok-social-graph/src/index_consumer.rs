@@ -44,6 +44,10 @@ pub enum SocialGraphIndexConsumerError {
     Transport(String),
     #[error("Social Graph Index DLQ publication is owned by another live publisher")]
     DlqPublishInProgress,
+    #[error("Social Graph Index DLQ publication outcome is ambiguous and requires operator reconciliation")]
+    DlqPublishReconciliationRequired,
+    #[error("Social Graph Index DLQ publication was confirmed but durable receipt settlement failed")]
+    DlqPublicationConfirmed(#[source] SocialGraphIndexDlqReceiptError),
     #[error(transparent)]
     DlqReceipt(#[from] SocialGraphIndexDlqReceiptError),
     #[error(transparent)]
@@ -68,7 +72,10 @@ impl SocialGraphIndexConsumerError {
         match self {
             Self::Transport(_) => "social_graph.index.transport_unavailable",
             Self::DlqPublishInProgress => "social_graph.index.dlq_publish_in_progress",
-            Self::DlqReceipt(error) => error.stable_code(),
+            Self::DlqPublishReconciliationRequired => {
+                "social_graph.index.dlq_reconciliation_required"
+            }
+            Self::DlqPublicationConfirmed(error) | Self::DlqReceipt(error) => error.stable_code(),
             Self::Envelope(_) => "social_graph.index.envelope_invalid",
             Self::Projection(_) => "social_graph.index.projection_invalid",
             Self::Registry(_) => "social_graph.index.registry_invalid",
@@ -86,8 +93,13 @@ impl SocialGraphIndexConsumerError {
             | Self::DlqPublishInProgress
             | Self::MissingTerminalReceipt
             | Self::Outbox(_) => true,
-            Self::DlqReceipt(error) => error.is_retryable(),
-            Self::Envelope(_) | Self::Projection(_) | Self::Registry(_) => false,
+            Self::DlqPublicationConfirmed(error) | Self::DlqReceipt(error) => {
+                error.is_retryable()
+            }
+            Self::DlqPublishReconciliationRequired
+            | Self::Envelope(_)
+            | Self::Projection(_)
+            | Self::Registry(_) => false,
             Self::SchemaPersistence(error) => {
                 matches!(error, SchemaRegistrationError::Storage(_))
             }
@@ -604,11 +616,11 @@ impl SocialGraphIndexConsumer {
 
     /// Persists the owner receipt around an Events-owned physical publication.
     ///
-    /// Ok is returned only after the receipt reached published, so a later source-ack
-    /// failure or process restart recognizes the terminal DLQ result and skips publication.
-    /// A crash after broker success but before published may retry the same deterministic
-    /// broker message ID after the lease expires. Physical duplicate suppression additionally
-    /// requires an enabled Iggy deduplication window that still contains that ID.
+    /// A successful broker send is followed by durable receipt settlement. If
+    /// that settlement fails, the error records that publication was confirmed
+    /// so the caller retries only the receipt/Outbox transaction, never the send.
+    /// An ambiguous send retains its publishing claim and requires reconciliation
+    /// after lease expiry; the optional broker deduplication window is not authority.
     pub async fn publish_consumed_to_dlq<F, Fut>(
         &self,
         consumed: &ContractEventDelivery,
@@ -629,6 +641,16 @@ impl SocialGraphIndexConsumer {
             .as_ref()
             .map_or(retry_count, |receipt| receipt.projection_attempt_count);
 
+        // Validate and construct the exact poison before reserving the durable
+        // publication claim. A deterministic construction error must not strand
+        // a receipt in publishing.
+        let broker_message_id = social_graph_index_dlq_broker_message_id(&identity);
+        let poison = consumed
+            .semantic_poison(effective_error_code, effective_retry_count)
+            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?
+            .with_event_id(consumed.envelope().id())
+            .with_broker_message_id(broker_message_id);
+
         match self
             .dlq_receipts
             .reserve_and_claim(
@@ -647,47 +669,57 @@ impl SocialGraphIndexConsumer {
             SocialGraphIndexDlqPublishClaim::Busy => {
                 return Err(SocialGraphIndexConsumerError::DlqPublishInProgress);
             }
+            SocialGraphIndexDlqPublishClaim::ReconciliationRequired => {
+                return Err(SocialGraphIndexConsumerError::DlqPublishReconciliationRequired);
+            }
             SocialGraphIndexDlqPublishClaim::Claimed => {}
         }
 
-        let broker_message_id = social_graph_index_dlq_broker_message_id(&identity);
-        let poison = consumed
-            .semantic_poison(effective_error_code, effective_retry_count)
-            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?
-            .with_event_id(consumed.envelope().id())
-            .with_broker_message_id(broker_message_id);
-        if let Err(error) = publish(poison).await {
-            if let Err(release_err) = self
-                .dlq_receipts
-                .release_claim(&identity, self.dlq_publisher_id)
-                .await
-            {
-                tracing::warn!(
-                    publisher_id = %self.dlq_publisher_id,
-                    error = %release_err,
-                    "failed to release dlq claim after transport error"
-                );
-            }
-            return Err(SocialGraphIndexConsumerError::Transport(error.to_string()));
-        }
+        // A send error is ambiguous: the broker may have accepted the message
+        // before the response was lost. Keep the claim; never release or replay it.
+        publish(poison)
+            .await
+            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?;
+
+        self.mark_dlq_published(&identity, consumed)
+            .await
+            .map_err(SocialGraphIndexConsumerError::DlqPublicationConfirmed)?;
+        Ok(SocialGraphIndexDlqPublishOutcome::Published)
+    }
+
+    /// Retries only durable settlement after the caller observed a successful
+    /// physical send. The publisher identity fences this to the original claim.
+    pub async fn mark_consumed_dlq_published(
+        &self,
+        consumed: &ContractEventDelivery,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        let identity = self.dlq_identity(consumed)?;
+        self.mark_dlq_published(&identity, consumed).await?;
+        Ok(())
+    }
+
+    async fn mark_dlq_published(
+        &self,
+        identity: &SocialGraphIndexDlqIdentity,
+        consumed: &ContractEventDelivery,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
         match self.projector.source_retention {
             SourceRetention::Iggy => {
                 self.dlq_receipts
-                    .mark_published(&identity, self.dlq_publisher_id)
-                    .await?;
+                    .mark_published(identity, self.dlq_publisher_id)
+                    .await
             }
             SourceRetention::Outbox => {
                 self.dlq_receipts
                     .mark_published_and_acknowledge_outbox(
-                        &identity,
+                        identity,
                         self.dlq_publisher_id,
                         consumed.envelope(),
                         SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
                     )
-                    .await?;
+                    .await
             }
         }
-        Ok(SocialGraphIndexDlqPublishOutcome::Published)
     }
 
     pub async fn mark_consumed_dlq_acknowledged(
