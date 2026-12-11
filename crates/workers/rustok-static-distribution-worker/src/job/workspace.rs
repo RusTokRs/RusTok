@@ -72,7 +72,7 @@ pub fn materialize_native_candidate_workspace(
         ));
     }
     let (source_store, limits) = create_source_store_and_limits(config)?;
-    prepare_native_workspace(
+    let prepared = prepare_native_workspace(
         job_dir,
         &source_store,
         &input.admission().binding.platform_source_digest,
@@ -80,7 +80,28 @@ pub fn materialize_native_candidate_workspace(
         release.manifest_sha256(),
         limits,
         config.max_total_extracted_bytes,
+    )?;
+    // The CAS archive can be from a different source revision than the
+    // control plane. Never hand that workspace back as build-ready on drift.
+    let validation = read_bounded_regular(
+        &prepared.workspace.join("apps/server/Cargo.toml"),
+        MAX_CARGO_MANIFEST_BYTES,
     )
+    .and_then(|server_cargo| {
+        super::native_plan::validate_native_server_plan(
+            release.manifest_bytes(),
+            &server_cargo,
+            plan,
+            &config.build_target,
+        )
+    });
+    if let Err(error) = validation {
+        if let Some(parent) = prepared.workspace.parent() {
+            remove_owned_workspace(parent, &prepared.workspace);
+        }
+        return Err(error);
+    }
+    Ok(prepared)
 }
 
 fn prepare_native_workspace(

@@ -12,8 +12,9 @@ It is a **zero-runtime foundation library** containing no database or transport 
 
 `error`, `types`, `validation`, `native_build`. The latter owns shared
 native feature selection and package-local server feature closure
-(`ServerFeatureGraph`, `unexpected_module_features`); transitive Cargo
-dependency feature unification and runtime admission remain separate.
+(`ServerFeatureGraph`, `unexpected_module_features`). The composition root
+selector takes explicit embedded surfaces instead of inheriting Cargo defaults.
+Transitive Cargo dependency feature unification and runtime admission remain separate.
 
 ## Primary public types and functions
 

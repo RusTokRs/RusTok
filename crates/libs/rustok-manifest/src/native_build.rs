@@ -72,6 +72,27 @@ impl ServerFeatureGraph {
         Ok(selected)
     }
 
+    /// Select the explicit server roots for the requested deployment surfaces.
+    /// Cargo defaults describe the shipped distribution, not a role's embedding.
+    pub fn composition_roots<'a>(
+        &self,
+        installed: impl Fn(&str) -> bool,
+        connectors: impl IntoIterator<Item = &'a str>,
+        embed_admin: bool,
+        embed_storefront: bool,
+    ) -> Result<Vec<String>, String> {
+        let mut roots = self.select(installed)?;
+        append_connector_features(&mut roots, connectors);
+        roots.retain(|feature| !matches!(feature.as_str(), "embed-admin" | "embed-storefront"));
+        if embed_admin {
+            roots.push("embed-admin".to_owned());
+        }
+        if embed_storefront {
+            roots.push("embed-storefront".to_owned());
+        }
+        Ok(roots)
+    }
+
     /// Follow declared package-local aliases, including cycles. External
     /// dependency features and implicit optional dependencies are not
     /// package-local module declarations.

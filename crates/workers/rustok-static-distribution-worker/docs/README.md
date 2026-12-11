@@ -148,9 +148,15 @@ derived workspace.
 launcher. Given the checked Modules owner input and the pinned job config, it
 validates the explicit native server target, materializes only the exact
 reviewed platform CAS archive, and writes the admitted manifest to a new file.
-The archive's ordinary `modules.toml` is left intact. The prep result includes
-the path and SHA-256 for the release builder; it neither runs Cargo nor sends
-anything to the signer. Native claim/expiry, the deployment host adapter,
+The archive's ordinary `modules.toml` is left intact. Before returning the
+workspace, the worker resolves backend and embedded-host Cargo roots from the
+admitted TOML and the reviewed archive's server Cargo manifest. It rejects a
+different package, a non-full host mode, a mismatched profile, target, or
+feature list, and feature edges that pull in modules absent from the manifest. Failed validation
+discards only that newly prepared workspace. This does not verify transitive
+dependency-package features or browser artifacts. The result includes the
+manifest path and SHA-256; it neither runs Cargo nor sends anything to the
+signer. Native claim/expiry, the deployment host adapter,
 provenance binding, and release activation remain open.
 
 ## Verification

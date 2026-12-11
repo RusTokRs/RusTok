@@ -296,17 +296,18 @@ impl ManifestManager {
             .then(|| manifest.build.target.trim().to_string());
 
         let cargo_no_default_features = cargo_package == "rustok-server";
-        let mut cargo_features = if cargo_no_default_features {
-            server_baseline_features(manifest)
+        let cargo_features = if cargo_no_default_features {
+            server_composition_features(manifest)
         } else {
-            Vec::new()
+            [
+                (manifest.build.server.embed_admin, "embed-admin"),
+                (manifest.build.server.embed_storefront, "embed-storefront"),
+            ]
+            .into_iter()
+            .filter(|(selected, _)| *selected)
+            .map(|(_, feature)| feature.to_owned())
+            .collect()
         };
-        if manifest.build.server.embed_admin {
-            cargo_features.push("embed-admin".to_string());
-        }
-        if manifest.build.server.embed_storefront {
-            cargo_features.push("embed-storefront".to_string());
-        }
 
         let mut command_parts = vec![
             "cargo".to_string(),

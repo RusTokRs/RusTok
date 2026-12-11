@@ -433,11 +433,17 @@ endpoint, build or sign the candidate, admit a release, or perform an observed
 rollout. In particular, a queued candidate is not an installation.
 
 The signed rollout preflight still stops before deployment. The trusted worker
-can materialize the exact admitted native candidate source and manifest, but
-does not execute the managed candidate build/asset plan through its fixed
-signing and role-bundle publication path. The promoted-module publisher and
-the signed-tag platform release workflow are not evidence of a matching
-candidate bundle. Do not install an unsigned or unmatched binary as a shortcut.
+materializes the exact admitted native candidate source and manifest and
+refuses a server plan that does not match the reviewed source's feature graph.
+A local before/after check with digest-verified snapshots confirmed that the
+release resolver selects the Blog and Forum packages for embedded storefront
+and admin hydration, adds the AI ↔ Blog connector to the server, and keeps
+Content, Events and Taxonomy in both server graphs. This checked Cargo
+dependency graphs, not output artifacts. The worker still does not execute
+the candidate build and asset plan through its fixed signing and role-bundle
+publication path. Neither the promoted-module publisher nor the signed-tag
+platform release is evidence of a matching candidate bundle. Do not install
+an unsigned or unmatched binary as a shortcut.
 
 ```sh
 # Set RUSTOK_PRESET_TEST_DATABASE_URL to a disposable PostgreSQL database first.

@@ -19195,9 +19195,11 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "hex",
+ "rustok-build",
  "rustok-build-publication",
  "rustok-build-source",
  "rustok-distribution",
+ "rustok-manifest",
  "rustok-module-build-transport",
  "rustok-modules",
  "rustok-runtime",

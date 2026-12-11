@@ -16,6 +16,7 @@ use crate::{
     StaticDistributionJobReceipt, StaticDistributionJobRequest, executor::validate_evidence,
 };
 
+mod native_plan;
 mod pipeline;
 mod workspace;
 use pipeline::{CargoPipelineEvidence, run_cargo_pipeline, validate_cargo_home};
