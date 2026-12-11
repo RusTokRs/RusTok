@@ -71,6 +71,16 @@ RUSTOK_INDEX_PRODUCT_REFRESH_TEST_IGGY_USERNAME=...
 RUSTOK_INDEX_PRODUCT_REFRESH_TEST_IGGY_PASSWORD=...
 ```
 
+The [isolated M7 runner](../../../../.github/workflows/index-m7-isolated-iggy.yml)
+runs the Product/ProductVariant redelivery packet and the server SalesChannel
+Events packet on one fresh GitHub-hosted VM. It uses local PostgreSQL 16.16
+(two disposable databases) and the pinned Apache Iggy 0.10.0 release, with
+loopback connections, no external endpoints or repository secrets, and no
+kernel or container permission changes. It fails rather than admitting
+a missing broker or a skipped test. The separate external runner and its
+operator confirmation requirement are unchanged. Keep the M7 gate open
+until the isolated runner has completed both packets on the candidate SHA.
+
 There is intentionally no `DATABASE_URL`, localhost, default credential or default broker fallback. Missing PostgreSQL or Iggy settings makes a direct developer invocation report a skip and return successfully; such a skip must never be promoted as retained runtime evidence.
 
 The first evidence boundary is external TCP/non-TLS only. TLS, authentication failure, failover and multi-replica rebalance behavior remain separate work.
@@ -141,7 +151,7 @@ The static verifier pins the harness to the server worker and generic Index work
 - exact topic `domain` and group `rustok-product-index-refresh`;
 - exact `ProductIndexRefreshEvent` locale/variant mapping;
 - the Events facade's opaque `ContractEventDelivery` as the acknowledgement token;
-- `IndexSourceRefreshEventWorker` plus materialized schema/source/event registries;
+- `persist_index_source_refresh` with materialized schema/source/event registries and separate Events acknowledgement;
 - production `PostgresMutationStore`;
 - generic apply-before-ack ordering;
 - no Product refresh DLQ/fallback path;

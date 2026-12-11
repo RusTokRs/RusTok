@@ -56,10 +56,9 @@ for (const marker of [
   'IggyTransport::new(',
   'open_contract_consumer(',
   '.publish_contract(',
-  'type Token = ContractEventDelivery;',
+  'persist_index_source_refresh(',
   'ProductIndexRefreshEvent::LocaleRefreshRequested',
   'ProductIndexRefreshEvent::VariantRefreshRequested',
-  'IndexSourceRefreshEventWorker::new(',
   'product_index_refresh_delivery_from_envelope(',
   'PostgresMutationStore::new(',
   'materialize_postgres_index_sources(',
@@ -69,7 +68,9 @@ for (const marker of [
   'IndexSourceRefreshEventProcessError::Acknowledge(_)',
   'IndexSourceRefreshEventProcessError::SourceVersionBehind { .. }',
   'product_version < product_revision',
-  'return Err(failure());',
+  '.acknowledge(consumed)',
+  'if interrupt_before_ack {',
+  'IndexSourceRefreshEventDelivery<()>>',
   'assert_applied_inbox_once(',
   'assert_inbox_absent(',
   'FROM index_entities',
@@ -97,6 +98,15 @@ for (const forbidden of [
   }
 }
 
+const fixtureDelivery = harness.split('async fn process_broker_delivery(')[1]
+  ?.split('fn delivery_from_consumed(')[0] ?? '';
+const fixturePersist = fixtureDelivery.indexOf('persist_index_source_refresh(');
+const fixtureInterrupt = fixtureDelivery.indexOf('if interrupt_before_ack {');
+const fixtureAck = fixtureDelivery.indexOf('.acknowledge(consumed)');
+if (fixturePersist < 0 || fixtureInterrupt <= fixturePersist || fixtureAck <= fixtureInterrupt) {
+  fail('broker fixture must persist first, then inject interruption or acknowledge the original delivery');
+}
+
 for (const marker of [
   'source_ready_maintainer_execution_pending',
   'A successful source review or compile is not runtime evidence.',
@@ -113,10 +123,9 @@ for (const marker of [
 for (const marker of [
   'PRODUCT_INDEX_REFRESH_TOPIC: &str = "domain"',
   'PRODUCT_INDEX_REFRESH_CONSUMER_GROUP: &str = "rustok-product-index-refresh"',
-  'type Token = ContractEventDelivery;',
+  'persist_index_source_refresh(',
   'ProductIndexRefreshEvent::LocaleRefreshRequested',
   'ProductIndexRefreshEvent::VariantRefreshRequested',
-  'IndexSourceRefreshEventWorker::new(',
   'product_index_refresh_delivery_from_envelope(',
   'PostgresMutationStore::new(',
 ]) {
