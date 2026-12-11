@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     process::Command,
     time::timeout,
 };
@@ -144,33 +144,27 @@ impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
             .kill_on_drop(true)
             .spawn()
             .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-        let mut stdin = child.stdin.take().ok_or_else(|| {
+        let stdin = child.stdin.take().ok_or_else(|| {
             RegistryCredentialError::Unavailable(
                 "credential broker stdin is unavailable".to_string(),
             )
         })?;
-        stdin
-            .write_all(&request)
-            .await
-            .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-        drop(stdin);
         let stdout = child.stdout.take().ok_or_else(|| {
             RegistryCredentialError::Unavailable(
                 "credential broker stdout is unavailable".to_string(),
             )
         })?;
-        let output = tokio::spawn(read_bounded(stdout));
-        let status = timeout(minimum_ttl, child.wait())
-            .await
-            .map_err(|_| RegistryCredentialError::TimedOut)?
-            .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-        let output = output
-            .await
-            .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?
-            .map_err(|_| RegistryCredentialError::Rejected)?;
-        if !status.success() {
-            return Err(RegistryCredentialError::Rejected);
-        }
+        let wait = async {
+            let status = child
+                .wait()
+                .await
+                .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
+            if !status.success() {
+                return Err(RegistryCredentialError::Rejected);
+            }
+            Ok(())
+        };
+        let output = collect_broker_response(stdin, stdout, wait, &request, minimum_ttl).await?;
         let response: RegistryCredentialResponse =
             serde_json::from_slice(&output).map_err(|_| RegistryCredentialError::Rejected)?;
         RegistryCredentialLease::from_response(response, target, minimum_ttl_seconds)
@@ -322,6 +316,34 @@ pub fn validate_fixed_program(
     Ok(())
 }
 
+/// Bound both pipes and child completion together. Keeping all three futures
+/// in this scope closes the pipes on failure, timeout or caller cancellation.
+async fn collect_broker_response(
+    mut stdin: impl AsyncWrite + Unpin,
+    stdout: impl AsyncRead + Unpin,
+    wait: impl Future<Output = Result<(), RegistryCredentialError>>,
+    request: &[u8],
+    execution_timeout: Duration,
+) -> Result<Vec<u8>, RegistryCredentialError> {
+    let write = async move {
+        stdin
+            .write_all(request)
+            .await
+            .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))
+    };
+    let read = async move {
+        read_bounded(stdout)
+            .await
+            .map_err(|_| RegistryCredentialError::Rejected)
+    };
+    let ((), output, ()) = timeout(execution_timeout, async {
+        tokio::try_join!(write, read, wait)
+    })
+    .await
+    .map_err(|_| RegistryCredentialError::TimedOut)??;
+    Ok(output)
+}
+
 async fn read_bounded<R>(mut reader: R) -> Result<Vec<u8>, ()>
 where
     R: AsyncRead + Unpin,
@@ -357,7 +379,59 @@ fn current_unix_seconds() -> Result<u64, RegistryCredentialError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{RegistryCredentialLease, current_unix_seconds};
+    use std::time::Duration;
+
+    use super::{
+        RegistryCredentialError, RegistryCredentialLease, collect_broker_response,
+        current_unix_seconds,
+    };
+
+    #[tokio::test]
+    async fn broker_exchange_delivers_the_complete_response() {
+        let response = collect_broker_response(
+            tokio::io::sink(),
+            &b"reply"[..],
+            std::future::ready(Ok(())),
+            b"request",
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("completed exchange");
+
+        assert_eq!(response, b"reply");
+    }
+
+    #[tokio::test]
+    async fn broker_exchange_times_out_until_the_response_stream_finishes() {
+        let (reader, writer) = tokio::io::duplex(16);
+        let result = collect_broker_response(
+            tokio::io::sink(),
+            reader,
+            std::future::ready(Ok(())),
+            b"request",
+            Duration::from_millis(25),
+        )
+        .await;
+        drop(writer);
+
+        assert!(matches!(result, Err(RegistryCredentialError::TimedOut)));
+    }
+
+    #[tokio::test]
+    async fn broker_exchange_times_out_under_request_backpressure() {
+        let (writer, reader) = tokio::io::duplex(1);
+        let result = collect_broker_response(
+            writer,
+            tokio::io::empty(),
+            std::future::ready(Ok(())),
+            b"request",
+            Duration::from_millis(25),
+        )
+        .await;
+        drop(reader);
+
+        assert!(matches!(result, Err(RegistryCredentialError::TimedOut)));
+    }
 
     #[tokio::test]
     async fn cancelling_cosign_staging_removes_both_private_inputs() {

@@ -16,7 +16,7 @@ Key responsibilities:
 To eliminate ambient credentials and secret sprawl in worker processes:
 1. **Digest-Pinned Broker Execution**:
    - The credential broker program must be an absolute, regular, non-symlink file matching its pre-configured SHA-256 hash (`validate_fixed_program`).
-   - Broker execution runs in an isolated subprocess with `env_clear()`, standard streams piped or nulled, and `kill_on_drop(true)`.
+   - Broker execution runs in an isolated subprocess with `env_clear()`, standard streams piped or nulled, and `kill_on_drop(true)`. Its pipe I/O and process exit share one deadline, without a detached reader.
 2. **Short-Lived Ephemeral Leases**:
    - `RegistryCredentialLease` holds in-memory credentials bounded by `MAX_CREDENTIAL_LEASE_SECONDS` (15 minutes).
    - Generates temporary, single-use `config.json` directories (`0700` permission on Unix) for Cosign authentication, owned by the signer and cleaned on completion, error or cancellation.

@@ -20,7 +20,9 @@ duration. It returns only `rustok.registry_credential.response` for the same
 destination, a bounded username/password pair, and an expiry no more than
 fifteen minutes in the future. Unknown fields, cross-repository responses,
 expired leases, oversized output, command failure, and timeout fail closed.
-The broker environment and stderr are discarded.
+The broker environment and stderr are discarded. One exchange deadline covers
+request writing, bounded response reading and process exit. Timeout, failure
+or cancellation closes the pipes and drops the broker child.
 
 Cosign accepts only approved cloud/HSM KMS URI schemes. Registry credentials
 are materialized into a private per-command Docker configuration, passed
