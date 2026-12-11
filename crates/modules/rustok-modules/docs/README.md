@@ -1082,6 +1082,25 @@ admission, and final-publication joins.
 That receipt records build-service signature evidence only; author signatures
 and marketplace approvals remain separate owner-governance facts.
 
+To rehearse upload and independent read-back, run the ignored
+`disposable_registry_round_trips_published_rhai_workspace_by_digest` test
+against a throwaway OCI Distribution registry on a loopback IP and port.
+Use HTTPS with a certificate trusted by the test process (a disposable CA
+in the Linux test process's `SSL_CERT_FILE` is sufficient); do not disable
+certificate verification. The test requires anonymous write access to that
+throwaway instance, writes under a unique `rustok-smoke/workspace-*` repository,
+and must not target an existing registry or proxy. Delete the throwaway
+registry's storage after the run.
+
+```sh
+RUSTOK_TEST_OCI_LOOPBACK=127.0.0.1:5543 SSL_CERT_FILE=/path/to/disposable-ca.pem \
+  cargo test --locked -p rustok-modules --lib disposable_registry_round_trips_published_rhai_workspace_by_digest -- --ignored
+```
+
+The test checks manifest identity, canonical descriptor, media type, and exact
+returned executable bytes. It does not run Cosign or attestations, prove KMS
+identity, or admit a release.
+
 Global artifact security is a separate owner aggregate. Registry yanking is an
 ordinary discovery/install state and does not silently disable an already
 admitted tenant intent. `ModuleControlPlane::artifact_security` owns explicit
