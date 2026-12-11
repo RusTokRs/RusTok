@@ -27,3 +27,6 @@ tenant-languages-add = Добавить язык
 tenant-languages-edit = Изменить названия
 tenant-languages-save = Сохранить названия
 tenant-languages-cancel = Отмена
+tenant-languages-saveUnknown = Не удалось подтвердить сохранение. Повторите тот же запрос или обновите список, чтобы проверить результат.
+tenant-languages-retrySave = Повторить сохранение
+tenant-languages-reload = Обновить список

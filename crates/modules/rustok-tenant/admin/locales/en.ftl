@@ -27,3 +27,6 @@ tenant-languages-add = Add language
 tenant-languages-edit = Edit names
 tenant-languages-save = Save names
 tenant-languages-cancel = Cancel
+tenant-languages-saveUnknown = The save could not be confirmed. Retry the same request, or reload to check the current languages.
+tenant-languages-retrySave = Retry save
+tenant-languages-reload = Reload languages

@@ -15,6 +15,9 @@
 
 ### Input DTOs/Commands
 - Tenant configuration view models, active module summaries, and tenant status indicators.
+- Native language policy commands bind the tenant, actor and session returned
+  with the policy to the expected revision, idempotency key and exact language
+  changes; the server checks the binding after authentication.
 
 ### Domain Invariants
 - FFA boundary separation: `core/` contains no UI framework types.
@@ -24,4 +27,6 @@
 - UI adapter package; tenant mutations delegate events to `rustok-tenant`.
 
 ### Errors / Failure Codes
-- Tenancy and auth errors are captured and presented through Leptos error notice signals.
+- Settled language saves and definitive policy rejections use a typed outcome.
+  Request errors with no confirmed outcome retain the original command for
+  explicit retry instead of being interpreted as a rollback.

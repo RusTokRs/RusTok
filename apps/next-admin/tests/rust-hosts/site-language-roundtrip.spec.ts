@@ -72,8 +72,28 @@ test('site languages survive reload and gate published Product translations', as
     await codeField.fill('fr');
     await nameField.fill('French');
     await nativeNameField.fill('Français');
+    const replaceRoute = '**/api/fn/tenant/languages/replace';
+    let originalBody: string | null = null;
+    await page.route(replaceRoute, async (route) => {
+      originalBody = route.request().postData();
+      const response = await route.fetch();
+      expect(response.ok(), 'original command reached the native owner').toBe(true);
+      await route.abort('connectionreset');
+    }, { times: 1 });
     await panel.getByRole('button', { name: 'Add language', exact: true }).click();
+    const retry = panel.getByRole('button', { name: 'Retry save', exact: true });
+    await expect(retry).toBeVisible();
+    await expect(panel.getByRole('button', { name: 'Add language', exact: true })).toBeDisabled();
+    expect((await tenant()).siteLanguageSelection.enabledLanguages.map(({ locale }) => locale)).toContain('fr');
+    expect(originalBody, 'captured payload of the committed request').not.toBeNull();
+    const retryRequest = page.waitForRequest((request) =>
+      new URL(request.url()).pathname.endsWith('/api/fn/tenant/languages/replace') &&
+      request.method() === 'POST',
+    );
+    await retry.click();
+    expect((await retryRequest).postData(), 'retry keeps the payload, revision and key').toBe(originalBody);
     await expect(localeRow('fr').getByText('Français · fr', { exact: true })).toBeVisible();
+    await expect(retry).toHaveCount(0);
 
     await rowButton('fr', 'Edit names').click();
     await expect(codeField).toBeDisabled();

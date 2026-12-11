@@ -14,6 +14,12 @@ Leptos admin UI package for the `rustok-tenant` module.
 - Participates in the manifest-driven admin UI composition path through `rustok-module.toml`.
 - Uses authenticated native Leptos server functions for the bootstrap and site language settings.
 - Reads the site-wide Tenant locale policy and allows Tenant managers to add, rename, enable, disable, and choose a default language. A rename changes the labels, not the locale code. Hiding a locale does not remove any content translations. This does not depend on the optional Translation workspace.
+- If a save cannot be confirmed, the panel blocks new edits until the operator
+  retries the exact outstanding command or reloads to check the current policy.
+  In-page retry preserves the original payload, expected revision and key. It
+  requires the same verified tenant, user and server session and never runs
+  automatically. Definitive validation/conflict responses release the attempt
+  and refresh the view; a successful retry also refreshes the current policy.
 
 ## Entry Points
 
