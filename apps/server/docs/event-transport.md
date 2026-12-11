@@ -658,3 +658,19 @@ and delivery checks use the same prepared group. A closed successor is
 refused without falling back to the retired predecessor. The historical
 Outbox-backed path remains pinned to the original logical obligation.
 This wiring does not itself authorize successor release.
+
+### First successor release
+
+After full binary and migration upgrade, and while all external participants
+remain stopped, the explicit offline operator command
+`rustok-server release-closed-journal-successor manifest.json <transition-observation-uuid> <release-operator-uuid> --attest-offline`
+revalidates the complete closed successor evidence, appends the Social Graph
+open epoch, persists the immutable release and clears the live drain marker
+in one transaction. The historical transition retains its exact replay floor.
+The release is one-shot; a failed response after commit requires inspecting
+the durable release, not repeating the mutation. Runtime admission is restricted
+to the released route and topic/group inventory. No old group fallback.
+This is a maintenance cutover, not a live switch. Generation 2 reverse cutover,
+further route changes, ordinary cancel-drain and completion compaction are not
+supported yet. Do not perform production release until the migration and
+multi-owner runtime integration tests have passed.

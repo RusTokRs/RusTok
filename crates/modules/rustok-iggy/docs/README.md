@@ -367,3 +367,12 @@ not the original checkpoint initial LSN. Generation 2 startup remains
 disabled until the successor release protocol and owner startup are wired.
 The new per-event SQL read and transaction add overhead; this is intentional
 to enforce provenance before broker side effects.
+
+The first successor release records immutable authorization tied to the closed
+transition observation. The live drain marker can only be cleared once the
+release exists, and a deferred constraint requires both in one transaction.
+The historical floor remains fixed; generation 2 checkpoint updates are
+monotonic and cannot change route or slot identity. Publisher and consumers
+require the release, and the consumer group inventory is checked at startup.
+Further route transitions and generation 2 retirement/resume require their
+own settlement protocol. External deployment quiescence is still required.

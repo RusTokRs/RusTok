@@ -103,7 +103,7 @@ impl IggyModuleBuildDeliverySource {
         {
             transport.verify_admitted_route().await.map_err(|error| error.to_string())?;
             let route = transport.admitted_route_fingerprint().to_owned();
-            let generation = PostgresJournalTransport::consumer_generation(&db, &route)
+            let generation = PostgresJournalTransport::consumer_group_generation(&db, &route, MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC)
                 .await.map_err(|error| error.to_string())?;
             Some(JournalDeliveryScope { db, route, generation })
         } else {

@@ -81,6 +81,18 @@ impl OfflineOwnerRouteSettlement for ModuleBuildOfflineRouteSettlement {
         self.verify_on(txn, predecessor, successor).await
     }
 
+    async fn release_closed_on(
+        &self,
+        txn: &DatabaseTransaction,
+        predecessor: &OfflineContractBoundary,
+        successor: &OfflineContractBoundary,
+        source: &serde_json::Value,
+        transition_operator: uuid::Uuid,
+        _release_operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        self.verify_closed_on(txn, predecessor, successor, source, transition_operator).await
+    }
+
     async fn commit_closed_on(
         &self,
         txn: &DatabaseTransaction,
@@ -125,7 +137,7 @@ fn require_manifest_inventory(
 /// Trusted CLI entry point only. All participants must remain offline; the
 /// returned observation grants no authority to change a checkpoint.
 pub async fn verify_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
-    observe_manifest(path, None, false).await
+    observe_manifest(path, None, false, None).await
 }
 
 pub async fn record_manifest(
@@ -136,7 +148,7 @@ pub async fn record_manifest(
     if observation_id.is_nil() || operator_id.is_nil() {
         return Err(eyre::eyre!("Observation and operator IDs must be non-nil UUIDs"));
     }
-    observe_manifest(path, Some((observation_id, operator_id, false)), false).await
+    observe_manifest(path, Some((observation_id, operator_id, false)), false, None).await
 }
 
 pub async fn commit_closed_manifest(
@@ -147,17 +159,27 @@ pub async fn commit_closed_manifest(
     if observation_id.is_nil() || operator_id.is_nil() {
         return Err(eyre::eyre!("Observation and operator IDs must be non-nil UUIDs"));
     }
-    observe_manifest(path, Some((observation_id, operator_id, true)), false).await
+    observe_manifest(path, Some((observation_id, operator_id, true)), false, None).await
 }
 
 pub async fn verify_closed_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
-    observe_manifest(path, None, true).await
+    observe_manifest(path, None, true, None).await
+}
+
+pub async fn release_closed_manifest(
+    path: &Path, observation_id: uuid::Uuid, operator_id: uuid::Uuid,
+) -> eyre::Result<serde_json::Value> {
+    if observation_id.is_nil() || operator_id.is_nil() {
+        return Err(eyre::eyre!("Invalid successor release identity"));
+    }
+    observe_manifest(path, None, true, Some((observation_id, operator_id))).await
 }
 
 async fn observe_manifest(
     path: &Path,
     record: Option<(uuid::Uuid, uuid::Uuid, bool)>,
     inspect_closed: bool,
+    release: Option<(uuid::Uuid, uuid::Uuid)>,
 ) -> eyre::Result<serde_json::Value> {
     let file = File::open(path).map_err(|_| eyre::eyre!("Cannot open preflight manifest"))?;
     let metadata = file.metadata().map_err(|_| eyre::eyre!("Cannot inspect preflight manifest"))?;
@@ -219,6 +241,13 @@ async fn observe_manifest(
             &db, &target, &manifest.old_required_groups, &manifest.target_required_groups,
             &owners, observation_id, operator_id,
         ).await,
+        None if release.is_some() => {
+            let (observation_id, operator_id) = release.expect("release checked");
+            old.release_closed_journal_successor(
+                &db, &target, &manifest.old_required_groups, &manifest.target_required_groups,
+                &owners, observation_id, operator_id,
+            ).await
+        }
         None if inspect_closed => old.verify_closed_journal_successor(
             &db, &target, &manifest.old_required_groups, &manifest.target_required_groups, &owners,
         ).await,

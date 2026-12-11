@@ -61,7 +61,7 @@ impl IggyModuleConsumer {
             .await?;
         broker.verify_admitted_route().await?;
         let route = broker.admitted_route_fingerprint().to_owned();
-        let generation = PostgresJournalTransport::consumer_generation(&db, &route).await?;
+        let generation = PostgresJournalTransport::consumer_group_generation(&db, &route, group_name, topic).await?;
         // Refuse missing publication-scope migration before joining.
         db.execute_unprepared(
             "SELECT publication_hash, journal_generation, journal_route, journal_topic FROM iggy_event_publications LIMIT 0",

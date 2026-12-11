@@ -81,6 +81,20 @@ pub trait OfflineOwnerRouteSettlement: Send + Sync {
         Err(rustok_core::Error::Validation("Journal owner does not verify closed successor state".into()))
     }
 
+    /// Release the already verified owner in the global transaction. An
+    /// owner that cannot safely open refuses the entire release.
+    async fn release_closed_on(
+        &self,
+        _txn: &sea_orm::DatabaseTransaction,
+        _predecessor: &rustok_iggy::IggyCutoverBoundary,
+        _successor: &rustok_iggy::IggyCutoverBoundary,
+        _source: &serde_json::Value,
+        _transition_operator: uuid::Uuid,
+        _release_operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        Err(rustok_core::Error::Validation("Journal owner does not implement successor release".into()))
+    }
+
     /// Run only after fresh global settlement and final broker observation,
     /// under the same maintenance transaction. Bind any owner-specific
     /// closed successor namespace; never activate it. Missing adapters
@@ -252,6 +266,35 @@ impl OfflineContractDrainObserver {
         target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
         owners: &[&dyn OfflineOwnerRouteSettlement],
     ) -> rustok_core::Result<serde_json::Value> {
+        self.inspect_closed_journal_successor(db, target, old_required_groups, target_required_groups, owners, None).await
+    }
+
+    pub async fn release_closed_journal_successor(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+        observation_id: uuid::Uuid,
+        operator_id: uuid::Uuid,
+    ) -> rustok_core::Result<serde_json::Value> {
+        if observation_id.is_nil() || operator_id.is_nil() {
+            return Err(rustok_core::Error::Validation("Invalid successor release identity".into()));
+        }
+        self.inspect_closed_journal_successor(db, target, old_required_groups, target_required_groups, owners,
+            Some((observation_id, operator_id))).await
+    }
+
+    async fn inspect_closed_journal_successor(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+        release: Option<(uuid::Uuid, uuid::Uuid)>,
+    ) -> rustok_core::Result<serde_json::Value> {
         use rustok_core::Error;
         use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
         use rustok_iggy::postgres_journal::{PostgresJournalTransport, JOURNAL_MODULE_GROUP};
@@ -348,10 +391,26 @@ impl OfflineContractDrainObserver {
             {
                 return Err(Error::Validation("Closed successor changed under maintenance fences".into()));
             }
+            if let Some((observation_id, release_operator)) = release {
+                if transition.get("observation_id") != Some(&serde_json::json!(observation_id)) {
+                    return Err(Error::Validation("Successor release references another observation".into()));
+                }
+                for owner in &owners {
+                    let predecessor = old.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.predecessor_group())
+                        .ok_or_else(|| Error::Validation("Closed predecessor boundary missing".into()))?;
+                    let successor = new.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.successor_group())
+                        .ok_or_else(|| Error::Validation("Closed successor boundary missing".into()))?;
+                    owner.release_closed_on(&txn, predecessor, successor, source, operator, release_operator).await?;
+                }
+                PostgresJournalTransport::release_closed_successor_on(
+                    &txn, self.broker.route_fingerprint(), target.broker.route_fingerprint(),
+                    observation_id, release_operator,
+                ).await?;
+            }
             Ok(serde_json::json!({
                 "transition": transition,
                 "closed_successor_verified": true,
-                "successor_activation_admitted": false,
+                "successor_activation_admitted": release.is_some(),
             }))
         }.await;
         match result {
@@ -600,12 +659,17 @@ impl OfflineContractDrainObserver {
 #[derive(Clone)]
 pub struct IggyConsumerRuntime {
     transport: Arc<IggyTransport>,
+    journal_db: Option<sea_orm::DatabaseConnection>,
 }
 
 #[cfg(feature = "iggy-worker")]
 impl IggyConsumerRuntime {
     pub fn new(transport: Arc<IggyTransport>) -> Self {
-        Self { transport }
+        Self { transport, journal_db: None }
+    }
+
+    pub fn new_journal(transport: Arc<IggyTransport>, db: sea_orm::DatabaseConnection) -> Self {
+        Self { transport, journal_db: Some(db) }
     }
 
     pub async fn open_contract_consumer(
@@ -614,6 +678,12 @@ impl IggyConsumerRuntime {
         topic: &str,
         stop: &tokio::sync::watch::Receiver<bool>,
     ) -> std::result::Result<Option<ContractConsumer>, ConsumerOpenError<rustok_core::Error>> {
+        if let Some(db) = &self.journal_db {
+            self.transport.verify_admitted_route().await.map_err(ConsumerOpenError::Open)?;
+            rustok_iggy::postgres_journal::PostgresJournalTransport::consumer_group_generation(
+                db, self.transport.admitted_route_fingerprint(), group, topic,
+            ).await.map_err(ConsumerOpenError::Open)?;
+        }
         open_iggy_consumer(
             stop,
             || self.transport.open_persistent_contract_consumer_group(group, topic),

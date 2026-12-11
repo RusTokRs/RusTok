@@ -383,6 +383,31 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for PhysicalSuccessorSele
         result.map_err(|error| rustok_core::Error::Validation(error.stable_code().into()))
     }
 
+    async fn release_closed_on(
+        &self,
+        txn: &DatabaseTransaction,
+        predecessor: &rustok_events_module::OfflineContractBoundary,
+        successor: &rustok_events_module::OfflineContractBoundary,
+        source: &serde_json::Value,
+        transition_operator: Uuid,
+        release_operator: Uuid,
+    ) -> rustok_core::Result<()> {
+        self.verify_closed_on(txn, predecessor, successor, source, transition_operator).await?;
+        txn.execute_unprepared(
+            "LOCK TABLE social_graph_index_source_admission_changes IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+        ).await.map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+        let result = txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_admission_changes (consumer_group, generation, operator_id)
+             VALUES ($1, 2, $2)",
+            vec![self.successor_group.clone().into(), release_operator.to_string().into()],
+        )).await.map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+        if result.rows_affected() != 1 {
+            return Err(rustok_core::Error::Validation("Social Graph successor release failed".into()));
+        }
+        Ok(())
+    }
+
     async fn commit_closed_on(
         &self,
         txn: &DatabaseTransaction,
@@ -443,7 +468,13 @@ impl SocialGraphIndexDlqReceiptStore {
     ) -> Result<i64, SocialGraphIndexDlqReceiptError> {
         validate_identity_part("consumer_group", group)?;
         if group.starts_with(SUCCESSOR_GROUP_PREFIX) {
-            return Err(SocialGraphIndexDlqReceiptError::SuccessorNotActivated);
+            // Never create a successor binding on startup. Only the exact
+            // globally released namespace can be admitted.
+            if self.db.get_database_backend() != DbBackend::Postgres {
+                return Err(SocialGraphIndexDlqReceiptError::SuccessorNotActivated);
+            }
+            self.check_released_successor(group, route, 2).await?;
+            return Ok(2);
         }
         validate_fingerprint("route_fingerprint", route)?;
         let backend = self.db.get_database_backend();
@@ -586,7 +617,7 @@ impl SocialGraphIndexDlqReceiptStore {
     ) -> Result<(), SocialGraphIndexDlqReceiptError> {
         validate_identity_part("consumer_group", group)?;
         if group.starts_with(SUCCESSOR_GROUP_PREFIX) {
-            return Err(SocialGraphIndexDlqReceiptError::SuccessorReleaseRequired);
+            return self.check_released_successor(group, route, generation).await;
         }
         // Observe retirement and admission generation in one statement.
         // Keep the hot delivery path at one SQL read per check.
@@ -597,6 +628,42 @@ impl SocialGraphIndexDlqReceiptStore {
         }
         if !admission.is_open() || admission.generation != generation {
             return Err(SocialGraphIndexDlqReceiptError::RouteAdmissionClosed);
+        }
+        Ok(())
+    }
+
+    async fn check_released_successor(
+        &self,
+        group: &str,
+        route: &str,
+        generation: i64,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        if self.db.get_database_backend() != DbBackend::Postgres || generation != 2 {
+            return Err(SocialGraphIndexDlqReceiptError::SuccessorReleaseRequired);
+        }
+        let row = self.db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT 1 FROM social_graph_index_source_routes s
+             JOIN social_graph_index_source_transitions t ON t.successor_group = s.consumer_group
+             JOIN iggy_journal_closed_rebind r ON r.target_route = s.route_fingerprint
+             JOIN iggy_journal_successor_releases u USING (observation_id)
+             JOIN iggy_journal_rebind_observations o USING (observation_id)
+             JOIN iggy_journal_checkpoint c ON c.singleton = r.singleton
+             WHERE t.predecessor_group = $1 AND s.consumer_group = $2 AND s.route_fingerprint = $3
+               AND c.generation = 2 AND c.broker_route = r.target_route
+               AND c.admitted_lsn >= r.replay_floor
+               AND (SELECT MAX(a.generation) FROM social_graph_index_source_admission_changes a WHERE a.consumer_group = s.consumer_group) = 2
+               AND EXISTS (SELECT 1 FROM social_graph_index_source_admission_changes a
+                   WHERE a.consumer_group = s.consumer_group AND a.generation = 2 AND a.operator_id = u.operator_id::text)
+               AND o.evidence->'owner_pairs' @> jsonb_build_array(jsonb_build_object(
+                   'topic', $4::text, 'predecessor_group', $1::text, 'successor_group', $2::text))
+               AND NOT EXISTS (SELECT 1 FROM social_graph_index_source_transitions retired WHERE retired.predecessor_group = s.consumer_group)
+               AND NOT EXISTS (SELECT 1 FROM iggy_journal_retirement)",
+            vec![crate::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.to_owned().into(), group.to_owned().into(),
+                route.to_owned().into(), crate::index_consumer::SOCIAL_GRAPH_INDEX_TOPIC.to_owned().into()],
+        )).await.map_err(storage_error)?;
+        if row.is_none() {
+            return Err(SocialGraphIndexDlqReceiptError::SuccessorReleaseRequired);
         }
         Ok(())
     }

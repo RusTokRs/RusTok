@@ -378,10 +378,14 @@ impl PostgresEventJournal {
     ) -> Result<bool> {
         let active = db.query_one_raw(Statement::from_string(
             DbBackend::Postgres,
-            "SELECT 1 FROM iggy_journal_checkpoint WHERE singleton AND generation = 1",
-        )).await?;
-        if active.is_none() {
-            return Err(Error::Validation("Iggy successor publisher activation is not admitted".into()));
+            "SELECT generation FROM iggy_journal_checkpoint WHERE singleton",
+        )).await?.ok_or_else(|| Error::Validation("Iggy publisher checkpoint missing".into()))?;
+        let generation = active.try_get::<i64>("", "generation")?;
+        if generation != 1 {
+            let floor = PostgresJournalTransport::released_successor_floor(db, route).await?;
+            if generation != 2 || parse_journal_position(&slot.confirmed_lsn)? < floor {
+                return Err(Error::Validation("Iggy successor publisher is outside its released replay floor".into()));
+            }
         }
         match self.checkpoint_broker_route(db, slot).await?.as_deref() {
             None => Ok(false),
@@ -1010,7 +1014,7 @@ impl PostgresJournalTransport {
         let row = db.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "SELECT generation FROM iggy_journal_checkpoint
-             WHERE singleton AND broker_route = $1 AND generation = 1
+             WHERE singleton AND broker_route = $1
                AND NOT EXISTS (SELECT 1 FROM iggy_journal_retirement)
                AND NOT pg_catalog.row_security_active('iggy_journal_checkpoint'::regclass)
                AND NOT pg_catalog.row_security_active('iggy_journal_retirement'::regclass)",
@@ -1019,8 +1023,52 @@ impl PostgresJournalTransport {
             "Iggy consumer route is not the active journal route".into(),
         ))?;
         let generation = row.try_get::<i64>("", "generation")?;
-        if generation <= 0 {
-            return Err(Error::Validation("Invalid Iggy journal generation".into()));
+        match generation {
+            1 => Ok(generation),
+            2 => {
+                Self::released_successor_floor(db, route).await?;
+                Ok(generation)
+            }
+            _ => Err(Error::Validation("Invalid Iggy journal generation".into())),
+        }
+    }
+
+    async fn released_successor_floor(db: &impl ConnectionTrait, route: &str) -> Result<Lsn> {
+        let row = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT r.replay_floor::text AS floor
+             FROM iggy_journal_closed_rebind r JOIN iggy_journal_successor_releases u USING (observation_id)
+             JOIN iggy_journal_checkpoint c USING (singleton)
+             WHERE r.singleton AND c.generation = 2 AND c.broker_route = r.target_route
+               AND r.target_route = $1 AND c.admitted_lsn >= r.replay_floor
+               AND NOT pg_catalog.row_security_active('iggy_journal_successor_releases'::regclass)
+               AND NOT pg_catalog.row_security_active('iggy_journal_closed_rebind'::regclass)",
+            [route.into()],
+        )).await?.ok_or_else(|| Error::Validation("Iggy successor release is not admitted".into()))?;
+        parse_journal_position(&row.try_get::<String>("", "floor")?)
+    }
+
+    /// Check that the selected topic/group is in the released inventory.
+    /// Generation 1 keeps the existing deployment-owned group contract.
+    pub async fn consumer_group_generation(
+        db: &impl ConnectionTrait, route: &str, group: &str, topic: &str,
+    ) -> Result<i64> {
+        let generation = Self::consumer_generation(db, route).await?;
+        if generation == 2 {
+            let row = db.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT o.evidence->'target_groups' AS groups
+                 FROM iggy_journal_closed_rebind r JOIN iggy_journal_successor_releases u USING (observation_id)
+                 JOIN iggy_journal_rebind_observations o USING (observation_id)
+                 WHERE r.singleton AND r.target_route = $1",
+                [route.into()],
+            )).await?.ok_or_else(|| Error::Validation("Iggy successor inventory unavailable".into()))?;
+            let boundaries: Vec<IggyCutoverBoundary> = serde_json::from_value(row.try_get::<serde_json::Value>("", "groups")?)?;
+            if boundaries.iter().filter(|b| b.route_fingerprint() == route
+                && b.topic() == topic && b.group_name() == group).count() != 1
+            {
+                return Err(Error::Validation("Iggy consumer is outside the released group inventory".into()));
+            }
         }
         Ok(generation)
     }
@@ -1327,6 +1375,48 @@ impl PostgresJournalTransport {
             "operator_id": row.try_get::<Uuid>("", "operator_id")?,
             "evidence": evidence,
         }))
+    }
+
+    /// Trusted Events composition only, after closed successor verification
+    /// and explicit owner releases in this transaction. Recheck the exact
+    /// stopped WAL floor before writing the immutable release and opening
+    /// admission; the previous transition remains historical authority.
+    pub async fn release_closed_successor_on(
+        txn: &DatabaseTransaction,
+        old_route: &str,
+        target_route: &str,
+        observation_id: Uuid,
+        operator_id: Uuid,
+    ) -> Result<()> {
+        if observation_id.is_nil() || operator_id.is_nil() {
+            return Err(Error::Validation("Invalid successor release identity".into()));
+        }
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN EXCLUSIVE MODE NOWAIT",
+        ).await?;
+        txn.execute_unprepared("LOCK TABLE iggy_journal_successor_releases IN EXCLUSIVE MODE NOWAIT").await?;
+        let exact = Self::verify_closed_successor_on(txn, old_route, target_route).await?;
+        if exact.get("observation_id") != Some(&serde_json::json!(observation_id)) {
+            return Err(Error::Validation("Iggy successor release observation changed".into()));
+        }
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO iggy_journal_successor_releases (observation_id, operator_id) VALUES ($1, $2)",
+            [observation_id.into(), operator_id.into()],
+        )).await?;
+        let opened = txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE iggy_journal_admission a SET drain_lsn = NULL
+             FROM iggy_journal_closed_rebind r
+             WHERE a.singleton AND r.singleton AND r.observation_id = $1
+               AND a.drain_lsn = r.drain_lsn
+               AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
+            [observation_id.into()],
+        )).await?;
+        if opened.rows_affected() != 1 {
+            return Err(Error::Validation("Iggy successor write admission did not open".into()));
+        }
+        Ok(())
     }
 
     /// Commit the first route change while leaving successor admission closed.

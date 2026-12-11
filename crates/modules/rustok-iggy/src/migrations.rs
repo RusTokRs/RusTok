@@ -523,3 +523,211 @@ impl MigrationTrait for JournalClosedRebindMigration {
         Ok(())
     }
 }
+
+
+/// Preserve the historical drain boundary while authorizing exactly one
+/// release of the first successor. All runtime scope remains generation-bound.
+pub struct JournalSuccessorReleaseMigration;
+
+impl MigrationName for JournalSuccessorReleaseMigration {
+    fn name(&self) -> &str {
+        "m20261211_000303_create_iggy_journal_successor_release"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for JournalSuccessorReleaseMigration {
+    fn use_transaction(&self) -> Option<bool> { Some(true) }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_closed_rebind IN ACCESS EXCLUSIVE MODE NOWAIT;
+            CREATE TABLE iggy_journal_successor_releases (
+                observation_id uuid PRIMARY KEY REFERENCES iggy_journal_closed_rebind(observation_id),
+                operator_id uuid NOT NULL CHECK (operator_id <> '00000000-0000-0000-0000-000000000000'),
+                released_at timestamptz NOT NULL DEFAULT clock_timestamp()
+            );
+            CREATE TRIGGER iggy_successor_release_row_guard BEFORE UPDATE OR DELETE ON iggy_journal_successor_releases
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_event_evidence();
+            CREATE TRIGGER iggy_successor_release_truncate_guard BEFORE TRUNCATE ON iggy_journal_successor_releases
+                FOR EACH STATEMENT EXECUTE FUNCTION iggy_guard_event_evidence();
+            ALTER TABLE iggy_journal_closed_rebind
+                DROP CONSTRAINT iggy_journal_closed_rebind_singleton_drain_lsn_fkey,
+                ADD FOREIGN KEY (singleton) REFERENCES iggy_journal_admission(singleton);
+            CREATE FUNCTION iggy_guard_closed_rebind_boundary() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+            DECLARE exact boolean;
+            BEGIN
+                EXECUTE format('SELECT drain_lsn = $1 FROM %I.iggy_journal_admission WHERE singleton FOR SHARE', TG_TABLE_SCHEMA)
+                    INTO exact USING NEW.drain_lsn;
+                IF exact IS DISTINCT FROM true THEN
+                    RAISE EXCEPTION 'Iggy closed handover requires exact current drain';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE TRIGGER iggy_closed_rebind_boundary_guard BEFORE INSERT ON iggy_journal_closed_rebind
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_closed_rebind_boundary();
+            CREATE FUNCTION iggy_guard_successor_release_admission() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+            DECLARE closed boolean;
+            BEGIN
+                EXECUTE format(
+                    'SELECT EXISTS (SELECT 1 FROM %I.iggy_journal_closed_rebind r
+                        WHERE r.singleton AND NOT EXISTS
+                        (SELECT 1 FROM %I.iggy_journal_successor_releases u WHERE u.observation_id = r.observation_id))',
+                    TG_TABLE_SCHEMA, TG_TABLE_SCHEMA
+                ) INTO closed;
+                IF closed AND NEW.drain_lsn IS DISTINCT FROM OLD.drain_lsn THEN
+                    RAISE EXCEPTION 'Iggy closed successor requires committed release';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE TRIGGER iggy_successor_admission_guard BEFORE UPDATE ON iggy_journal_admission
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_successor_release_admission();
+            CREATE FUNCTION iggy_guard_successor_release_insert() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+            DECLARE exact boolean;
+            BEGIN
+                EXECUTE format(
+                    'SELECT EXISTS (SELECT 1 FROM %I.iggy_journal_closed_rebind r
+                    JOIN %I.iggy_journal_checkpoint c USING (singleton)
+                    JOIN %I.iggy_journal_admission a USING (singleton)
+                    WHERE r.observation_id = $1 AND c.generation = 2
+                      AND c.broker_route = r.target_route AND c.admitted_lsn = r.replay_floor
+                      AND a.drain_lsn = r.drain_lsn)',
+                    TG_TABLE_SCHEMA, TG_TABLE_SCHEMA, TG_TABLE_SCHEMA
+                ) INTO exact USING NEW.observation_id;
+                IF exact IS DISTINCT FROM true THEN
+                    RAISE EXCEPTION 'Iggy successor release requires exact closed checkpoint';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE TRIGGER iggy_successor_release_insert_guard BEFORE INSERT ON iggy_journal_successor_releases
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_successor_release_insert();
+            CREATE FUNCTION iggy_guard_successor_release_commit() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+            DECLARE opened boolean;
+            BEGIN
+                EXECUTE format('SELECT drain_lsn IS NULL FROM %I.iggy_journal_admission WHERE singleton', TG_TABLE_SCHEMA)
+                    INTO opened;
+                IF opened IS DISTINCT FROM true THEN
+                    RAISE EXCEPTION 'Iggy successor release must open admission in the same transaction';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            CREATE CONSTRAINT TRIGGER iggy_successor_release_commit_guard
+                AFTER INSERT ON iggy_journal_successor_releases DEFERRABLE INITIALLY DEFERRED
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_successor_release_commit();
+            REVOKE ALL ON FUNCTION iggy_guard_closed_rebind_boundary(), iggy_guard_successor_release_admission(),
+                iggy_guard_successor_release_insert(), iggy_guard_successor_release_commit() FROM PUBLIC;
+            CREATE OR REPLACE FUNCTION iggy_guard_checkpoint_generation() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+            DECLARE authorized boolean;
+            BEGIN
+                IF OLD.generation = 2 THEN
+                    EXECUTE format(
+                        'SELECT EXISTS (SELECT 1 FROM %I.iggy_journal_successor_releases u
+                         JOIN %I.iggy_journal_closed_rebind r USING (observation_id)
+                         WHERE r.singleton AND r.target_route = $1 AND $2 >= r.replay_floor)',
+                        TG_TABLE_SCHEMA, TG_TABLE_SCHEMA
+                    ) INTO authorized USING OLD.broker_route, OLD.admitted_lsn;
+                    IF authorized IS DISTINCT FROM true OR NEW.generation <> 2
+                       OR NEW.broker_route IS DISTINCT FROM OLD.broker_route
+                       OR NEW.admitted_lsn < OLD.admitted_lsn
+                       OR NEW.initial_lsn IS DISTINCT FROM OLD.initial_lsn
+                       OR NEW.slot_name IS DISTINCT FROM OLD.slot_name
+                       OR NEW.system_id IS DISTINCT FROM OLD.system_id
+                       OR NEW.database_oid IS DISTINCT FROM OLD.database_oid
+                       OR NEW.publication_oid IS DISTINCT FROM OLD.publication_oid THEN
+                        RAISE EXCEPTION 'Iggy successor checkpoint scope or replay floor violation';
+                    END IF;
+                    RETURN NEW;
+                ELSIF OLD.generation <> 1 THEN
+                    RAISE EXCEPTION 'Unsupported Iggy journal generation';
+                END IF;
+                IF NEW.generation = OLD.generation AND
+                   (NEW.broker_route IS NOT DISTINCT FROM OLD.broker_route OR
+                    (OLD.broker_route IS NULL AND NEW.broker_route IS NOT NULL)) THEN
+                    RETURN NEW;
+                END IF;
+                EXECUTE format(
+                    'SELECT EXISTS (SELECT 1 FROM %I.iggy_journal_closed_rebind r
+                      WHERE r.singleton AND r.old_route = $1 AND r.target_route = $2
+                        AND r.replay_floor = $3)',
+                    TG_TABLE_SCHEMA
+                ) INTO authorized USING OLD.broker_route, NEW.broker_route, OLD.admitted_lsn;
+                IF NEW.generation <> 2 OR authorized IS DISTINCT FROM true
+                   OR NEW.admitted_lsn IS DISTINCT FROM OLD.admitted_lsn
+                   OR NEW.initial_lsn IS DISTINCT FROM OLD.initial_lsn
+                   OR NEW.slot_name IS DISTINCT FROM OLD.slot_name
+                   OR NEW.system_id IS DISTINCT FROM OLD.system_id
+                   OR NEW.database_oid IS DISTINCT FROM OLD.database_oid
+                   OR NEW.publication_oid IS DISTINCT FROM OLD.publication_oid THEN
+                    RAISE EXCEPTION 'Iggy journal route change requires exact closed transition';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;",
+        ).await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_closed_rebind, iggy_journal_successor_releases IN ACCESS EXCLUSIVE MODE NOWAIT;
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM iggy_journal_successor_releases) THEN
+                    RAISE EXCEPTION 'Retain the committed Iggy successor release';
+                END IF;
+            END;
+            $$;
+            DROP TRIGGER iggy_closed_rebind_boundary_guard ON iggy_journal_closed_rebind;
+            DROP TRIGGER iggy_successor_admission_guard ON iggy_journal_admission;
+            DROP FUNCTION iggy_guard_closed_rebind_boundary();
+            DROP FUNCTION iggy_guard_successor_release_admission();
+            DROP TABLE iggy_journal_successor_releases;
+            DROP FUNCTION iggy_guard_successor_release_insert();
+            DROP FUNCTION iggy_guard_successor_release_commit();
+            ALTER TABLE iggy_journal_closed_rebind DROP CONSTRAINT iggy_journal_closed_rebind_singleton_fkey,
+                ADD FOREIGN KEY (singleton, drain_lsn) REFERENCES iggy_journal_admission(singleton, drain_lsn);
+            CREATE OR REPLACE FUNCTION iggy_guard_checkpoint_generation() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+            DECLARE authorized boolean;
+            BEGIN
+                IF OLD.generation <> 1 THEN
+                    RAISE EXCEPTION 'Iggy successor journal is closed pending activation';
+                END IF;
+                IF NEW.generation = OLD.generation AND
+                   (NEW.broker_route IS NOT DISTINCT FROM OLD.broker_route OR
+                    (OLD.broker_route IS NULL AND NEW.broker_route IS NOT NULL)) THEN
+                    RETURN NEW;
+                END IF;
+                EXECUTE format(
+                    'SELECT EXISTS (SELECT 1 FROM %I.iggy_journal_closed_rebind r
+                      WHERE r.singleton AND r.old_route = $1 AND r.target_route = $2
+                        AND r.replay_floor = $3)',
+                    TG_TABLE_SCHEMA
+                ) INTO authorized USING OLD.broker_route, NEW.broker_route, OLD.admitted_lsn;
+                IF NEW.generation <> 2 OR authorized IS DISTINCT FROM true
+                   OR NEW.admitted_lsn IS DISTINCT FROM OLD.admitted_lsn
+                   OR NEW.initial_lsn IS DISTINCT FROM OLD.initial_lsn
+                   OR NEW.slot_name IS DISTINCT FROM OLD.slot_name
+                   OR NEW.system_id IS DISTINCT FROM OLD.system_id
+                   OR NEW.database_oid IS DISTINCT FROM OLD.database_oid
+                   OR NEW.publication_oid IS DISTINCT FROM OLD.publication_oid THEN
+                    RAISE EXCEPTION 'Iggy journal route change requires exact closed transition';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;",
+        ).await?;
+        Ok(())
+    }
+}

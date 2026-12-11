@@ -137,6 +137,18 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for ForumSearchOfflineRou
         self.verify_on(txn, predecessor, successor).await
     }
 
+    async fn release_closed_on(
+        &self,
+        txn: &DatabaseTransaction,
+        predecessor: &rustok_events_module::OfflineContractBoundary,
+        successor: &rustok_events_module::OfflineContractBoundary,
+        source: &serde_json::Value,
+        transition_operator: uuid::Uuid,
+        _release_operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        self.verify_closed_on(txn, predecessor, successor, source, transition_operator).await
+    }
+
     async fn commit_closed_on(
         &self,
         txn: &DatabaseTransaction,
