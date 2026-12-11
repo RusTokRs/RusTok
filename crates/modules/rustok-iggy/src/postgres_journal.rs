@@ -1254,10 +1254,21 @@ impl PostgresJournalTransport {
         boundaries: &[IggyCutoverBoundary],
         build_group_declared: bool,
     ) -> Result<()> {
+        Self::verify_completion_boundaries_in(db, route, boundaries, build_group_declared, false).await
+    }
+
+    async fn verify_completion_boundaries_in(
+        db: &impl ConnectionTrait,
+        route: &str,
+        boundaries: &[IggyCutoverBoundary],
+        build_group_declared: bool,
+        include_compacted: bool,
+    ) -> Result<()> {
+        let relation = if include_compacted { "iggy_host_completion_evidence" } else { "iggy_module_completions" };
         let occupied = db.query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT topic, partition, max(first_offset) AS last_seen FROM iggy_module_completions
-             WHERE route = $1 AND consumer_group = $2 GROUP BY topic, partition",
+            format!("SELECT topic, partition, max(first_offset) AS last_seen FROM {relation}
+             WHERE route = $1 AND consumer_group = $2 GROUP BY topic, partition"),
             [route.into(), JOURNAL_MODULE_GROUP.into()],
         )).await?;
         for row in occupied {
@@ -1516,12 +1527,19 @@ impl PostgresJournalTransport {
     async fn verify_two_generation_host_history_on(
         txn: &DatabaseTransaction, old_route: &str, route: &str,
     ) -> Result<()> {
+        Self::verify_two_generation_host_history_in(txn, old_route, route, false).await
+    }
+
+    async fn verify_two_generation_host_history_in(
+        txn: &DatabaseTransaction, old_route: &str, route: &str, include_compacted: bool,
+    ) -> Result<()> {
+        let relation = if include_compacted { "iggy_host_completion_evidence" } else { "iggy_module_completions" };
         if old_route == route {
             return Err(Error::Validation("Iggy settlement requires distinct generation routes".into()));
         }
         let row = txn.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT
+            format!("SELECT
                 NOT EXISTS (
                     SELECT 1 FROM iggy_event_publications p
                     WHERE NOT ((
@@ -1533,26 +1551,26 @@ impl PostgresJournalTransport {
                 NOT EXISTS (
                     SELECT 1 FROM iggy_event_publications p
                     WHERE NOT EXISTS (
-                        SELECT 1 FROM iggy_module_completions c
+                        SELECT 1 FROM {relation} c
                         WHERE c.event_id = p.event_id AND c.consumer_group = $3
                           AND c.route = COALESCE(p.journal_route, $1)
                           AND (p.journal_topic IS NULL OR c.topic = p.journal_topic)
                     )
                 ) AS covered,
                 NOT EXISTS (
-                    SELECT 1 FROM iggy_module_completions c
+                    SELECT 1 FROM {relation} c
                     LEFT JOIN iggy_event_publications p ON p.event_id = c.event_id
                     WHERE p.event_id IS NULL OR c.consumer_group <> $3
                        OR c.route <> COALESCE(p.journal_route, $1)
                        OR (p.journal_topic IS NOT NULL AND c.topic <> p.journal_topic)
                 ) AS owned,
                 NOT EXISTS (
-                    SELECT 1 FROM iggy_module_completions GROUP BY event_id HAVING COUNT(*) > 1
+                    SELECT 1 FROM {relation} GROUP BY event_id HAVING COUNT(*) > 1
                 ) AS unique_event,
                 NOT EXISTS (
-                    SELECT 1 FROM iggy_module_completions
+                    SELECT 1 FROM {relation}
                     GROUP BY route, consumer_group, topic, partition, first_offset HAVING COUNT(*) > 1
-                ) AS unique_position",
+                ) AS unique_position"),
             [old_route.into(), route.into(), JOURNAL_MODULE_GROUP.into()],
         )).await?.ok_or_else(|| Error::Validation("Iggy two-generation host history unavailable".into()))?;
         for (column, message) in [
@@ -1699,6 +1717,130 @@ impl PostgresJournalTransport {
         let through = exact.pointer("/wal/drain_lsn").and_then(serde_json::Value::as_str)
             .ok_or_else(|| Error::Validation("Iggy successor drain missing".into()))?;
         Self::record_retirement_on(txn, through, route, actor, current).await
+    }
+
+    /// Compact a bounded batch of host completions only after the released
+    /// successor is permanently retired. The Events caller holds the profile
+    /// fence and checks the persisted Outbox profile. No broker is needed.
+    pub async fn compact_retired_completions_on(
+        txn: &DatabaseTransaction,
+        observation_id: Uuid,
+        max_rows: u32,
+    ) -> Result<u64> {
+        if txn.get_database_backend() != DbBackend::Postgres
+            || observation_id.is_nil() || !(1..=4096).contains(&max_rows)
+        {
+            return Err(Error::Validation("Invalid retired Iggy completion compaction scope".into()));
+        }
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement,
+                        iggy_journal_closed_rebind, iggy_journal_rebind_observations, iggy_journal_successor_releases
+             IN SHARE MODE NOWAIT",
+        ).await?;
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_event_publications, iggy_module_completions IN EXCLUSIVE MODE NOWAIT",
+        ).await?;
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT r.old_route, r.target_route, r.replay_floor::text AS floor,
+                    o.evidence, t.consumer_boundaries
+             FROM iggy_journal_closed_rebind r
+             JOIN iggy_journal_successor_releases u USING (observation_id)
+             JOIN iggy_journal_rebind_observations o USING (observation_id)
+             JOIN iggy_journal_checkpoint c USING (singleton)
+             JOIN iggy_journal_admission a USING (singleton)
+             JOIN iggy_journal_retirement t USING (singleton)
+             WHERE r.singleton AND r.observation_id = $1
+               AND c.generation = 2 AND c.broker_route = r.target_route
+               AND t.route = r.target_route AND t.drain_lsn = a.drain_lsn
+               AND t.drain_lsn > r.replay_floor AND c.admitted_lsn >= t.drain_lsn
+               AND pg_catalog.current_setting('transaction_isolation') = 'read committed'
+               AND pg_catalog.current_setting('row_security') = 'off'
+               AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
+            [observation_id.into()],
+        )).await?.ok_or_else(|| Error::Validation("Iggy retired successor compaction authority unavailable".into()))?;
+        let old_route: String = row.try_get("", "old_route")?;
+        let route: String = row.try_get("", "target_route")?;
+        let evidence: serde_json::Value = row.try_get("", "evidence")?;
+        if evidence.get("kind").and_then(serde_json::Value::as_str) != Some("offline_journal_rebind_observation_v1")
+            || evidence.get("old_route").and_then(serde_json::Value::as_str) != Some(old_route.as_str())
+            || evidence.get("target_route").and_then(serde_json::Value::as_str) != Some(route.as_str())
+            || evidence.pointer("/source/wal/confirmed_lsn").and_then(serde_json::Value::as_str)
+                != Some(row.try_get::<String>("", "floor")?.as_str())
+        {
+            return Err(Error::Validation("Iggy retired transition identity mismatch".into()));
+        }
+        let decode = |key: &str| -> Result<Vec<IggyCutoverBoundary>> {
+            Ok(serde_json::from_value(evidence.get(key).cloned()
+                .ok_or_else(|| Error::Validation("Iggy retired transition inventory missing".into()))?)?)
+        };
+        let old = decode("old_groups")?;
+        let released = decode("target_groups")?;
+        let current: Vec<IggyCutoverBoundary> =
+            serde_json::from_value(row.try_get::<serde_json::Value>("", "consumer_boundaries")?)?;
+        verify_settlement_inventory(&old, &old_route)?;
+        verify_settlement_inventory(&released, &route)?;
+        verify_settlement_inventory(&current, &route)?;
+        if released.len() != current.len() || released.iter().any(|saved|
+            saved.offsets().values().any(Option::is_some)
+                || current.iter().filter(|observed| saved.same_incarnation(observed)).count() != 1)
+        {
+            return Err(Error::Validation("Iggy retired successor inventory mismatch".into()));
+        }
+        let verify = || async {
+            Self::verify_two_generation_host_history_in(txn, &old_route, &route, true).await?;
+            for (route, boundaries) in [(&old_route, &old), (&route, &current)] {
+                let build_declared = boundaries.iter().any(|b|
+                    b.topic() == crate::MODULE_BUILD_TOPIC && b.group_name() != JOURNAL_MODULE_GROUP);
+                Self::verify_completion_boundaries_in(txn, route, boundaries, build_declared, true).await?;
+            }
+            Ok::<(), Error>(())
+        };
+        verify().await?;
+        let rows = txn.query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT event_id, route, topic, partition, first_offset, payload_hash
+             FROM iggy_module_completions ORDER BY event_id LIMIT $1",
+            [i64::from(max_rows).into()],
+        )).await?;
+        // Full evidence is retained by the database trigger. Require exact
+        // per-event transfer and absence of the original row before commit.
+        for row in &rows {
+            let id: Uuid = row.try_get("", "event_id")?;
+            let updated = txn.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "UPDATE iggy_event_publications p SET
+                    completion_partition = c.partition, completion_offset = c.first_offset,
+                    completion_hash = c.payload_hash,
+                    completion_legacy_topic = CASE WHEN p.journal_topic IS NULL THEN c.topic ELSE NULL END
+                 FROM iggy_module_completions c
+                 WHERE p.event_id = $1 AND c.event_id = p.event_id AND p.completion_partition IS NULL",
+                [id.into()],
+            )).await?;
+            if updated.rows_affected() != 1 {
+                return Err(Error::Validation("Iggy completion transfer did not update exactly one publication".into()));
+            }
+            let exact = txn.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM iggy_host_completion_evidence c WHERE c.event_id = $1
+                 AND c.route = $2 AND c.topic = $3 AND c.partition = $4
+                 AND c.first_offset = $5 AND c.payload_hash = $6
+                 AND NOT EXISTS (SELECT 1 FROM iggy_module_completions source WHERE source.event_id = c.event_id)",
+                [
+                    id.into(),
+                    row.try_get::<String>("", "route")?.into(),
+                    row.try_get::<String>("", "topic")?.into(),
+                    row.try_get::<i64>("", "partition")?.into(),
+                    row.try_get::<i64>("", "first_offset")?.into(),
+                    row.try_get::<Vec<u8>>("", "payload_hash")?.into(),
+                ],
+            )).await?;
+            if exact.is_none() {
+                return Err(Error::Validation("Iggy completion transfer readback mismatch".into()));
+            }
+        }
+        verify().await?;
+        Ok(rows.len() as u64)
     }
 
     async fn record_retirement_on(

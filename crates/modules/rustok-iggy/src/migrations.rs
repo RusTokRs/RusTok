@@ -731,3 +731,194 @@ impl MigrationTrait for JournalSuccessorReleaseMigration {
         Ok(())
     }
 }
+
+/// Losslessly folds retired host completions into their permanent publication
+/// identities. No owner or neutral receipt lifecycle is changed.
+pub struct JournalCompletionCompactionMigration;
+
+impl MigrationName for JournalCompletionCompactionMigration {
+    fn name(&self) -> &str {
+        "m20261211_000304_compact_retired_iggy_completions"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for JournalCompletionCompactionMigration {
+    fn use_transaction(&self) -> Option<bool> { Some(true) }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement,
+                        iggy_event_publications, iggy_module_completions IN ACCESS EXCLUSIVE MODE NOWAIT;
+            ALTER TABLE iggy_event_publications
+                ADD COLUMN completion_partition bigint,
+                ADD COLUMN completion_offset bigint,
+                ADD COLUMN completion_hash bytea,
+                ADD COLUMN completion_legacy_topic varchar(255),
+                ADD CONSTRAINT iggy_compacted_completion_complete CHECK (
+                    (completion_partition IS NULL AND completion_offset IS NULL
+                        AND completion_hash IS NULL AND completion_legacy_topic IS NULL)
+                    OR ((completion_partition > 0 AND completion_offset >= 0
+                        AND octet_length(completion_hash) = 32
+                        AND ((journal_topic IS NULL AND completion_legacy_topic IN ('domain', 'system', 'module-build'))
+                             OR (journal_topic IS NOT NULL AND completion_legacy_topic IS NULL))) IS TRUE)
+                );
+            CREATE VIEW iggy_host_completion_evidence WITH (security_invoker = true) AS
+                SELECT route, consumer_group, topic, event_id, partition, first_offset, payload_hash
+                FROM iggy_module_completions
+                UNION ALL
+                SELECT COALESCE(p.journal_route, r.old_route), 'rustok-events-journal',
+                       COALESCE(p.journal_topic, p.completion_legacy_topic),
+                       p.event_id, p.completion_partition, p.completion_offset, p.completion_hash
+                FROM iggy_event_publications p CROSS JOIN iggy_journal_closed_rebind r
+                WHERE r.singleton AND p.completion_partition IS NOT NULL;
+
+            CREATE FUNCTION iggy_guard_publication_compaction() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog SET row_security = off AS $$
+            DECLARE
+                predecessor text;
+                exact boolean;
+            BEGIN
+                IF TG_OP = 'INSERT' THEN
+                    IF NEW.completion_partition IS NOT NULL OR NEW.completion_offset IS NOT NULL
+                       OR NEW.completion_hash IS NOT NULL OR NEW.completion_legacy_topic IS NOT NULL THEN
+                        RAISE EXCEPTION 'Iggy publication cannot insert compacted evidence';
+                    END IF;
+                    RETURN NEW;
+                END IF;
+                IF OLD.completion_partition IS NOT NULL
+                   OR NEW.completion_partition IS NULL
+                   OR ROW(NEW.event_id, NEW.publication_hash, NEW.journal_generation, NEW.journal_route, NEW.journal_topic)
+                      IS DISTINCT FROM ROW(OLD.event_id, OLD.publication_hash, OLD.journal_generation, OLD.journal_route, OLD.journal_topic) THEN
+                    RAISE EXCEPTION 'Iggy publication identity and compacted evidence are immutable';
+                END IF;
+                EXECUTE format(
+                    'SELECT r.old_route FROM %1$I.iggy_journal_closed_rebind r
+                     JOIN %1$I.iggy_journal_successor_releases u USING (observation_id)
+                     JOIN %1$I.iggy_journal_checkpoint c USING (singleton)
+                     JOIN %1$I.iggy_journal_admission a USING (singleton)
+                     JOIN %1$I.iggy_journal_retirement t USING (singleton)
+                     WHERE r.singleton AND c.generation = 2 AND c.broker_route = r.target_route
+                       AND t.route = r.target_route AND t.drain_lsn = a.drain_lsn
+                       AND t.drain_lsn > r.replay_floor AND c.admitted_lsn >= t.drain_lsn',
+                    TG_TABLE_SCHEMA
+                ) INTO predecessor;
+                IF predecessor IS NULL THEN
+                    RAISE EXCEPTION 'Iggy completion compaction requires a retired released successor';
+                END IF;
+                EXECUTE format(
+                    'SELECT EXISTS (SELECT 1 FROM %I.iggy_module_completions
+                     WHERE event_id = $1 AND route = $2 AND consumer_group = ''rustok-events-journal''
+                       AND topic = $3 AND partition = $4 AND first_offset = $5 AND payload_hash = $6)',
+                    TG_TABLE_SCHEMA
+                ) INTO exact USING NEW.event_id, COALESCE(NEW.journal_route, predecessor),
+                    COALESCE(NEW.journal_topic, NEW.completion_legacy_topic),
+                    NEW.completion_partition, NEW.completion_offset, NEW.completion_hash;
+                IF exact IS DISTINCT FROM true THEN
+                    RAISE EXCEPTION 'Iggy compacted evidence must exactly match its completion';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+
+            CREATE FUNCTION iggy_guard_completion_mutation() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog SET row_security = off AS $$
+            DECLARE
+                fenced boolean;
+                exact boolean;
+            BEGIN
+                IF TG_OP = 'INSERT' THEN
+                    EXECUTE format('SELECT singleton FROM %I.iggy_journal_admission WHERE singleton FOR SHARE NOWAIT',
+                                   TG_TABLE_SCHEMA) INTO fenced;
+                    EXECUTE format('SELECT EXISTS (SELECT 1 FROM %I.iggy_journal_retirement)',
+                                   TG_TABLE_SCHEMA) INTO exact;
+                    IF fenced IS DISTINCT FROM true OR exact IS DISTINCT FROM false THEN
+                        RAISE EXCEPTION 'Iggy retired journal cannot record new completions';
+                    END IF;
+                    RETURN NEW;
+                END IF;
+                EXECUTE format(
+                    'SELECT EXISTS (SELECT 1 FROM %1$I.iggy_event_publications p
+                     CROSS JOIN %1$I.iggy_journal_closed_rebind r
+                     WHERE r.singleton AND p.event_id = $1 AND COALESCE(p.journal_route, r.old_route) = $2
+                       AND $3 = ''rustok-events-journal'' AND COALESCE(p.journal_topic, p.completion_legacy_topic) = $4
+                       AND p.completion_partition = $5 AND p.completion_offset = $6 AND p.completion_hash = $7)',
+                    TG_TABLE_SCHEMA
+                ) INTO exact USING OLD.event_id, OLD.route, OLD.consumer_group, OLD.topic,
+                    OLD.partition, OLD.first_offset, OLD.payload_hash;
+                IF exact IS DISTINCT FROM true THEN
+                    RAISE EXCEPTION 'Iggy completion deletion requires exact permanent compacted evidence';
+                END IF;
+                RETURN OLD;
+            END;
+            $$;
+
+            CREATE FUNCTION iggy_finish_completion_compaction() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog SET row_security = off AS $$
+            DECLARE removed bigint;
+            BEGIN
+                EXECUTE format(
+                    'DELETE FROM %1$I.iggy_module_completions c USING %1$I.iggy_journal_closed_rebind r
+                     WHERE r.singleton AND c.event_id = $1 AND c.route = COALESCE($2, r.old_route)
+                       AND c.consumer_group = ''rustok-events-journal'' AND c.topic = $3
+                       AND c.partition = $4 AND c.first_offset = $5 AND c.payload_hash = $6',
+                    TG_TABLE_SCHEMA
+                ) USING NEW.event_id, NEW.journal_route, COALESCE(NEW.journal_topic, NEW.completion_legacy_topic),
+                    NEW.completion_partition, NEW.completion_offset, NEW.completion_hash;
+                GET DIAGNOSTICS removed = ROW_COUNT;
+                IF removed <> 1 THEN
+                    RAISE EXCEPTION 'Iggy completion transfer did not delete exactly one matching row';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+
+            DROP TRIGGER iggy_event_publication_row_guard ON iggy_event_publications;
+            CREATE TRIGGER iggy_event_publication_row_guard BEFORE DELETE ON iggy_event_publications
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_event_evidence();
+            CREATE TRIGGER iggy_publication_compaction_guard BEFORE INSERT OR UPDATE ON iggy_event_publications
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_publication_compaction();
+            CREATE TRIGGER iggy_publication_compaction_finish AFTER UPDATE ON iggy_event_publications
+                FOR EACH ROW EXECUTE FUNCTION iggy_finish_completion_compaction();
+            DROP TRIGGER iggy_module_completion_row_guard ON iggy_module_completions;
+            CREATE TRIGGER iggy_module_completion_row_guard BEFORE UPDATE ON iggy_module_completions
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_event_evidence();
+            CREATE TRIGGER iggy_completion_mutation_guard BEFORE INSERT OR DELETE ON iggy_module_completions
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_completion_mutation();
+            REVOKE ALL ON FUNCTION iggy_guard_publication_compaction(), iggy_guard_completion_mutation(),
+                iggy_finish_completion_compaction() FROM PUBLIC;",
+        ).await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_event_publications, iggy_module_completions IN ACCESS EXCLUSIVE MODE NOWAIT;
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM iggy_event_publications WHERE completion_partition IS NOT NULL) THEN
+                    RAISE EXCEPTION 'Retain compacted Iggy completion evidence during rollback';
+                END IF;
+            END;
+            $$;
+            DROP VIEW iggy_host_completion_evidence;
+            DROP TRIGGER iggy_publication_compaction_guard ON iggy_event_publications;
+            DROP TRIGGER iggy_publication_compaction_finish ON iggy_event_publications;
+            DROP TRIGGER iggy_completion_mutation_guard ON iggy_module_completions;
+            DROP FUNCTION iggy_guard_publication_compaction(), iggy_guard_completion_mutation(),
+                iggy_finish_completion_compaction();
+            DROP TRIGGER iggy_event_publication_row_guard ON iggy_event_publications;
+            CREATE TRIGGER iggy_event_publication_row_guard BEFORE UPDATE OR DELETE ON iggy_event_publications
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_event_evidence();
+            DROP TRIGGER iggy_module_completion_row_guard ON iggy_module_completions;
+            CREATE TRIGGER iggy_module_completion_row_guard BEFORE UPDATE OR DELETE ON iggy_module_completions
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_event_evidence();
+            ALTER TABLE iggy_event_publications DROP CONSTRAINT iggy_compacted_completion_complete,
+                DROP COLUMN completion_partition, DROP COLUMN completion_offset,
+                DROP COLUMN completion_hash, DROP COLUMN completion_legacy_topic;",
+        ).await?;
+        Ok(())
+    }
+}

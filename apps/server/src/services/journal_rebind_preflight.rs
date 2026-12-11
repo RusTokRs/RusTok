@@ -313,6 +313,27 @@ async fn load_manifest(path: &Path) -> eyre::Result<(Manifest, sea_orm::Database
     {
         return Err(eyre::eyre!("Invalid preflight route or Module Build inventory budget"));
     }
+    let db = connect_writer_database().await?;
+    Ok((manifest, db))
+}
+
+pub async fn compact_retired_journal(
+    observation_id: uuid::Uuid,
+    max_rows: u32,
+) -> eyre::Result<serde_json::Value> {
+    if observation_id.is_nil() || !(1..=4096).contains(&max_rows) {
+        return Err(eyre::eyre!("Invalid compaction identity or batch size"));
+    }
+    let db = connect_writer_database().await?;
+    let count = rustok_events_module::compact_retired_journal_completions(&db, observation_id, max_rows).await?;
+    Ok(serde_json::json!({
+        "observation_id": observation_id,
+        "compacted_host_completions": count,
+        "complete": count == 0,
+    }))
+}
+
+async fn connect_writer_database() -> eyre::Result<sea_orm::DatabaseConnection> {
     let url = std::env::var(DATABASE_URL_ENV)
         .map_err(|_| eyre::eyre!("Set {DATABASE_URL_ENV} to the writer PostgreSQL URL"))?;
     if !url.starts_with("postgres://") && !url.starts_with("postgresql://") {
@@ -325,7 +346,7 @@ async fn load_manifest(path: &Path) -> eyre::Result<(Manifest, sea_orm::Database
         .sqlx_logging(false);
     let db = Database::connect(options).await
         .map_err(|_| eyre::eyre!("Could not connect using {DATABASE_URL_ENV}"))?;
-    Ok((manifest, db))
+    Ok(db)
 }
 
 async fn observe_loaded_manifest(

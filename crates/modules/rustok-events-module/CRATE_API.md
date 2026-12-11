@@ -278,3 +278,8 @@ and operator IDs and the configured Outbox relay policy. The immutable
 retirement receipt and owner profile write/readback commit together. The
 ordinary single-generation profile-save path cannot retire generation 2.
 External quiescence remains mandatory, and runtime verification is pending.
+
+`compact_retired_journal_completions` is a bounded offline operation requiring
+persisted Outbox, the profile fence and the exact released transition ID. It
+delegates lossless host evidence transfer to Iggy; no owner or neutral receipt
+retention policy changes. It is not an active-generation cleanup operation.

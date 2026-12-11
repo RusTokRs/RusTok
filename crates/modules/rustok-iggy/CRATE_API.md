@@ -225,3 +225,10 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
   in the caller transaction. The Events owner must already hold global owner,
   neutral receipt, profile and Outbox admission fences and persist Outbox in
   that transaction; standalone host diagnostics are not operator authority.
+
+- `compact_retired_completions_on` transfers a bounded batch of exact host completion
+  facts into their existing publication records only after generation 2 retirement.
+  The read-only `iggy_host_completion_evidence` projection preserves the original
+  full completion shape. Events must hold its profile fence and require persisted
+  Outbox; publication UUIDs, hashes, replay floor and all other owner/neutral
+  receipts remain permanent. Runtime verification is pending.

@@ -336,6 +336,10 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
 
 ## Known Limitations / Pending Implementation
 
+- Atomic successor retirement and lossless retired host completion compaction
+  are source-wired offline operations. Multi-owner PostgreSQL/broker runtime
+  verification remains pending; owner and neutral poison receipts remain
+  under their existing retention authority. See [event transport](docs/event-transport.md).
 - Host GraphQL availability uses the same effective tenant policy as module
   navigation. Some Blog/Forum HTTP and native adapters, Search eligibility,
   and background consumers still check the stored tenant override directly.

@@ -406,3 +406,13 @@ the original release floor. This diagnostic is not authority for generation 2
 retirement or completion deletion. Events uses its full global settlement
 transaction to call the Iggy-owned retirement primitive and persist Outbox;
 see the [server operator procedure](../../../../apps/server/docs/event-transport.md#atomic-retirement-of-the-released-successor-to-outbox). Runtime verification remains pending.
+
+### Retired host completion compaction
+
+After the released successor is permanently retired into Outbox, the Events
+operator can losslessly fold host completion rows into publication identities.
+The `iggy_host_completion_evidence` projection reconstructs both retained and
+transferred records. No publication identity, owner/neutral receipt or replay
+floor is removed. See the
+[server operator procedure](../../../../apps/server/docs/event-transport.md#safe-host-completion-compaction).
+Storage regression and live runtime verification remain pending.

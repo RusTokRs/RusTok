@@ -45,6 +45,10 @@ with an initialized journal. Outbox supports SQLite and PostgreSQL. See the
 [operator guide](../../../apps/server/docs/event-transport.md)
 and the [separate delivery profiles decision](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
 
+The offline retired-host completion compaction path preserves publication
+identity and exact evidence; it does not expire shared owner/neutral receipts.
+Full PostgreSQL and end-to-end broker execution remain pending.
+
 ## Documentation
 
 - See [CRATE_API.md](CRATE_API.md) for full contract specification.

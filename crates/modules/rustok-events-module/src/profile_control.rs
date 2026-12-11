@@ -216,6 +216,37 @@ pub(crate) async fn persist_profile_on(
     Ok(())
 }
 
+/// Offline, bounded host evidence compaction. The retired journal may have
+/// been decommissioned; the immutable transition and retirement remain.
+pub async fn compact_retired_journal_completions(
+    db: &DatabaseConnection,
+    observation_id: Uuid,
+    max_rows: u32,
+) -> rustok_core::Result<u64> {
+    use rustok_core::Error;
+    if db.get_database_backend() != DbBackend::Postgres
+        || observation_id.is_nil() || !(1..=4096).contains(&max_rows)
+    {
+        return Err(Error::Validation("Invalid journal compaction scope".into()));
+    }
+    let txn = db.begin().await?;
+    let result = async {
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+        txn.execute_unprepared("SET LOCAL row_security = off").await?;
+        lock_offline_profile_on(&txn).await?;
+        // Require an explicit persisted profile; absence must not default to Outbox.
+        let profile = Entity::find_by_id(SINGLETON_ID).one(&txn).await?;
+        if !profile.is_some_and(|row| row.profile == EventDeliveryProfile::Outbox.as_str()) {
+            return Err(Error::Validation("Journal compaction requires persisted Outbox profile".into()));
+        }
+        PostgresJournalTransport::compact_retired_completions_on(&txn, observation_id, max_rows).await
+    }.await;
+    match result {
+        Ok(count) => { txn.commit().await?; Ok(count) }
+        Err(error) => { txn.rollback().await?; Err(error) }
+    }
+}
+
 fn reverse_error(error: impl std::fmt::Display) -> EventDeliverySettingsError {
     tracing::warn!(%error, "Iggy journal reverse cutover refused");
     EventDeliverySettingsError::ReverseCutoverRequired

@@ -183,6 +183,13 @@ transaction locks. It binds the relay execution policy and commits immutable
 retirement evidence and the desired Outbox profile in that transaction. A
 retired journal remains closed and cannot be selected again. Another Iggy
 activation after retirement requires a new journal generation and route.
+After permanent successor retirement, an explicit bounded offline compaction
+may fold canonical host completion rows into the existing publication
+identities without loss of either hash, physical coordinate or route scope.
+The immutable transition, release, retirement and publication identity remain;
+a read-only projection preserves the full evidence shape. This is not
+owner-operation or neutral poison receipt expiry, and active generations
+cannot compact. The database must enforce exact transfer and atomic deletion.
 
 Independent processes sharing the writer database obtain the publisher from
 Events and follow the admitted journal. Pause these writers before initializing

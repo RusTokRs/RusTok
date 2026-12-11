@@ -670,8 +670,8 @@ in one transaction. The historical transition retains its exact replay floor.
 The release is one-shot; a failed response after commit requires inspecting
 the durable release, not repeating the mutation. Runtime admission is restricted
 to the released route and topic/group inventory. No old group fallback.
-This is a maintenance cutover, not a live switch. Further route changes and
-completion compaction are not supported yet. Do not perform production release
+This is a maintenance cutover, not a live switch. Further route changes
+are not supported. Host completion compaction requires permanent retirement. Do not perform production release
 until the migration and multi-owner runtime integration tests have passed.
 
 Successor cursor admission verifies the saved physical broker group ID,
@@ -775,4 +775,35 @@ row when the profile write is suppressed, then checks the successful storage
 pair in a rollback-only fixture. A separate journal fixture rejects a forged
 host report. Neither fixture proves full multi-owner broker settlement.
 Full multi-owner PostgreSQL/broker execution and final runtime verification
-remain pending; completion compaction is a separate phase.
+remain pending.
+
+### Safe host completion compaction
+
+After irreversible successor retirement and persisted Outbox selection, apply
+the completion-compaction migration and keep all external participants stopped.
+Use the same writer database URL; the old and successor brokers and replication
+slot need not remain available.
+
+```sh
+rustok-server compact-retired-journal-completions <transition-observation-uuid> 1024 --attest-offline
+```
+
+Each transaction transfers at most 4096 exact canonical host completions into
+their existing permanent publication records. The publication UUID, publication
+hash, generation, scope, completion payload hash and physical coordinates
+remain reconstructable through `iggy_host_completion_evidence`. The legacy
+unscoped topic is retained explicitly; its route comes from the immutable
+predecessor identity. The operation verifies the complete combined history and
+both sealed inventories before and after each batch. The mutation count is
+bounded, but those evidence scans are global; size the offline window accordingly. Run until a batch reports
+zero; retry after an uncertain result does not transfer a row twice. A database
+trigger permits only an exact one-time transfer and deletes the source in the
+same statement; direct deletion, rewriting evidence and new retired journal
+completions are refused. Rollback of the migration after compaction is refused.
+
+This is lossless reduction of host rows and indexes, not expiry of publication
+identity. It deliberately retains owner-specific and neutral poison receipts,
+the replay floor, checkpoint, transition and retirement. Their lifetimes are
+not implied by host retirement. Physical disk reclamation follows ordinary
+PostgreSQL vacuum policy. PostgreSQL regressions and live end-to-end execution
+remain unverified.
