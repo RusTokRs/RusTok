@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 use thiserror::Error;
 
@@ -36,9 +36,9 @@ impl PostgresQueryEntityAdmission {
     /// cursor semantics.
     ///
     /// Relation aliases are discovered only from compiler-owned `index_entities AS "..."` clauses
-    /// and must match one of the canonical compiler alias families. Every discovered alias must have
-    /// at least one canonical `is_deleted = FALSE` anchor. Compiler drift therefore fails closed
-    /// instead of silently bypassing owner admission on one query path.
+    /// and must match one of the canonical compiler alias families. For each alias, the number
+    /// of canonical `is_deleted = FALSE` anchors must match the number of relation declarations,
+    /// including repeated aliases in independent subqueries.
     pub fn apply(
         &self,
         compiled: &mut CompiledPostgresQuery,
@@ -87,6 +87,14 @@ pub enum PostgresQueryEntityAdmissionApplyError {
     InvalidEntityAlias(String),
     #[error("compiled PostgreSQL query has no canonical admission anchor for entity alias {0}")]
     EntityAnchorMissing(String),
+    #[error(
+        "compiled PostgreSQL query has {actual} admission anchors for entity alias {alias}, expected {expected}"
+    )]
+    EntityAnchorCountMismatch {
+        alias: String,
+        expected: usize,
+        actual: usize,
+    },
 }
 
 fn validate_template(template: &str) -> Result<(), PostgresQueryEntityAdmissionError> {
@@ -118,8 +126,10 @@ fn validate_template(template: &str) -> Result<(), PostgresQueryEntityAdmissionE
     Ok(())
 }
 
-fn entity_aliases(sql: &str) -> Result<BTreeSet<String>, PostgresQueryEntityAdmissionApplyError> {
-    let mut aliases = BTreeSet::new();
+fn entity_aliases(
+    sql: &str,
+) -> Result<BTreeMap<&str, usize>, PostgresQueryEntityAdmissionApplyError> {
+    let mut aliases = BTreeMap::new();
     let mut remainder = sql;
     while let Some(offset) = remainder.find(INDEX_ENTITY_ALIAS_MARKER) {
         let after_marker = &remainder[offset + INDEX_ENTITY_ALIAS_MARKER.len()..];
@@ -130,7 +140,7 @@ fn entity_aliases(sql: &str) -> Result<BTreeSet<String>, PostgresQueryEntityAdmi
         };
         let alias = &after_marker[..end];
         validate_relation_alias(alias)?;
-        aliases.insert(alias.to_owned());
+        *aliases.entry(alias).or_default() += 1;
         remainder = &after_marker[end + 1..];
     }
     if aliases.is_empty() {
@@ -174,19 +184,31 @@ fn apply_to_sql(
     let aliases = entity_aliases(sql)?;
     let mut predicates = Vec::with_capacity(aliases.len());
     let mut insertions = Vec::new();
-    for alias in aliases {
-        let alias_q = quote_identifier(&alias);
+    for (alias, expected) in aliases {
+        let alias_q = quote_identifier(alias);
         let anchor = format!("{alias_q}.is_deleted = FALSE");
-        let mut anchors = sql.match_indices(&anchor).peekable();
-        if anchors.peek().is_none() {
+        let previous = insertions.len();
+        insertions.extend(
+            sql.match_indices(&anchor)
+                .map(|(start, matched)| (start + matched.len(), predicates.len())),
+        );
+        let actual = insertions.len() - previous;
+        if actual == 0 {
             return Err(PostgresQueryEntityAdmissionApplyError::EntityAnchorMissing(
-                alias,
+                alias.to_owned(),
             ));
         }
-        insertions
-            .extend(anchors.map(|(start, matched)| (start + matched.len(), predicates.len())));
-        let rendered = admission.render(&alias);
-        predicates.push(match (alias.as_str(), root_predicate) {
+        if actual != expected {
+            return Err(
+                PostgresQueryEntityAdmissionApplyError::EntityAnchorCountMismatch {
+                    alias: alias.to_owned(),
+                    expected,
+                    actual,
+                },
+            );
+        }
+        let rendered = admission.render(alias);
+        predicates.push(match (alias, root_predicate) {
             ("t0", Some(predicate)) => format!(" AND ({predicate}) AND ({rendered})"),
             _ => format!(" AND ({rendered})"),
         });
@@ -262,6 +284,40 @@ mod tests {
             let marker =
                 format!("\"{alias}\".is_deleted = FALSE AND (\"{alias}\".source_version > 0)");
             assert!(sql.contains(&marker), "missing {marker}");
+        }
+    }
+
+    #[test]
+    fn repeated_entity_alias_requires_one_anchor_per_relation() {
+        let statement = concat!(
+            r#"SELECT 1 FROM index_entities AS "t0" WHERE "t0".is_deleted = FALSE "#,
+            r#"AND EXISTS (SELECT 1 FROM index_entities AS "mx_t1" WHERE "mx_t1".is_deleted = FALSE) "#,
+            r#"AND EXISTS (SELECT 1 FROM index_entities AS "mx_t1" WHERE "mx_t1".is_deleted = FALSE)"#,
+        );
+        let anchor = r#""mx_t1".is_deleted = FALSE"#;
+        let admission = PostgresQueryEntityAdmission::new("{{entity}}.source_version > 0").unwrap();
+
+        let mut valid = statement.to_owned();
+        apply_to_sql(&mut valid, &admission, None).unwrap();
+        assert_eq!(valid.matches(r#""mx_t1".source_version > 0"#).count(), 2);
+
+        for (substitute, actual) in [
+            ("TRUE".to_owned(), 1),
+            (format!("{anchor} AND {anchor}"), 3),
+        ] {
+            let original = statement.replacen(anchor, &substitute, 1);
+            let mut sql = original.clone();
+            assert_eq!(
+                apply_to_sql(&mut sql, &admission, None),
+                Err(
+                    PostgresQueryEntityAdmissionApplyError::EntityAnchorCountMismatch {
+                        alias: "mx_t1".to_owned(),
+                        expected: 2,
+                        actual,
+                    }
+                ),
+            );
+            assert_eq!(sql, original);
         }
     }
 

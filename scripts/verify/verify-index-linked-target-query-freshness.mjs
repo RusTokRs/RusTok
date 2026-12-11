@@ -26,7 +26,7 @@ const forbidMarkers = (relative, source, markers) => {
 const entityAdmissionPath = 'crates/modules/rustok-index/src/application/postgres_query_admission.rs';
 const entityAdmission = requireMarkers(entityAdmissionPath, [
   'index_entities AS \\"',
-  'BTreeSet<String>',
+  'BTreeMap<&str, usize>',
   'numeric_suffix(alias, "t")',
   'remainder.split_once("_t")',
   '.strip_prefix("mx_t")',

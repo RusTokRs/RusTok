@@ -33,6 +33,8 @@ const admission = requireMarkers(admissionPath, [
   'MissingEntityRelation',
   'InvalidEntityAlias',
   'EntityAnchorMissing',
+  'EntityAnchorCountMismatch',
+  'repeated_entity_alias_requires_one_anchor_per_relation',
   'compiled.rewrite_sql_atomically(|sql| apply_to_sql(sql, self, None))',
   'failed_owner_admission_preserves_compiled_sql',
   'entity_aliases(sql)?',

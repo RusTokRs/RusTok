@@ -29,6 +29,8 @@ Current compiler aliases covered by `PostgresQueryEntityAdmission` are:
 
 The admission changes no user binds, selected columns, plan fingerprint, or cursor contract. Unknown
 compiler alias families and missing canonical `is_deleted = FALSE` anchors fail closed.
+An alias reused by independent subqueries needs as many anchors as relation
+declarations; one valid subquery cannot mask a missing anchor in another.
 Index stages owner admission and link availability together for page and exact-count SQL.
 It locates insertion points in compiler SQL before adding either predicate,
 so an owner subquery can use a local alias without being rewritten again.
