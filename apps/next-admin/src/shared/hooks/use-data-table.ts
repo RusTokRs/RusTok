@@ -441,23 +441,15 @@ export function useDataTable<TData extends RowData = any>(
         pendingLocalColumnFilterSignature.current =
           columnFiltersSignature(next);
 
-        const filterUpdates = next.reduce<
-          Record<string, string | string[] | null>
-        >((acc, filter) => {
-          if (
-            filterableColumns.find(
-              (column: ColumnDef<StockFeatures, TData, any>) =>
-                column.id === filter.id
-            )
-          ) {
-            acc[filter.id] = filter.value as string | string[];
-          }
-          return acc;
-        }, {});
-
-        for (const prevFilter of prev) {
-          if (!next.some((filter) => filter.id === prevFilter.id)) {
-            filterUpdates[prevFilter.id] = null;
+        // A debounce replaces the pending write. Include clears for every
+        // registered filter so a later edit also commits earlier removals.
+        const filterUpdates: Record<string, string | string[] | null> =
+          Object.fromEntries(
+            Object.keys(filterParsers).map((id) => [id, null])
+          );
+        for (const { id, value } of next) {
+          if (Object.hasOwn(filterUpdates, id)) {
+            filterUpdates[id] = value as string | string[];
           }
         }
 
@@ -468,7 +460,7 @@ export function useDataTable<TData extends RowData = any>(
         return next;
       });
     },
-    [debouncedSetFilterValues, filterableColumns, enableAdvancedFilter]
+    [debouncedSetFilterValues, filterParsers, enableAdvancedFilter]
   );
 
   const clientFeatures = React.useMemo(

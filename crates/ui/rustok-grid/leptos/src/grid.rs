@@ -1,9 +1,11 @@
+use std::collections::HashMap;
+
 use leptos::prelude::*;
 
 use crate::{
     header::GridHeader,
     pagination::{GridCursorPagination, GridCursorPaginationBar, GridPaginationBar},
-    row::GridRow,
+    row::GridRowView,
     toolbar::GridToolbar,
     use_grid_locale,
 };
@@ -179,6 +181,9 @@ where
         items[start..end].to_vec()
     };
 
+    let visible_rows = visible_row_values(display_items, key_fn);
+    let page_row_ids = Memo::new(move |_| visible_rows.with(|rows| rows.ids.clone()));
+
     // Sorting is advertised only when it can actually reorder rows: the grid
     // sorts client-side, or the caller applies the order through `on_sort_change`.
     let sort_enabled =
@@ -264,15 +269,8 @@ where
 
     // "Select all" is scoped to the rows currently on screen, which is what
     // the checkbox in the header claims to do.
-    let page_row_ids = move || {
-        display_items()
-            .iter()
-            .map(|item| key_fn(item).to_string())
-            .collect::<Vec<_>>()
-    };
-
     let handle_toggle_all_select = Callback::new(move |check_all: bool| {
-        let current_ids = page_row_ids();
+        let current_ids = page_row_ids.get();
         local_selection.update(|selection| {
             if check_all {
                 selection.select_all(current_ids.clone());
@@ -284,9 +282,12 @@ where
     });
 
     let all_selected =
-        Signal::derive(move || local_selection.get().is_all_selected(page_row_ids()));
-    let some_selected =
-        Signal::derive(move || local_selection.get().is_partially_selected(page_row_ids()));
+        Signal::derive(move || local_selection.get().is_all_selected(page_row_ids.get()));
+    let some_selected = Signal::derive(move || {
+        local_selection
+            .get()
+            .is_partially_selected(page_row_ids.get())
+    });
 
     let handle_page_change = Callback::new(move |requested: usize| {
         let mut effective = requested;
@@ -395,16 +396,16 @@ where
 
                     <tbody class="divide-y divide-border/40 bg-background">
                         <For
-                            each=move || display_items()
-                            key=move |item: &T| key_fn(item).to_string()
-                            children=move |item: T| {
-                                let row_id = key_fn(&item).to_string();
+                            each=move || page_row_ids.get()
+                            key=|id: &String| id.clone()
+                            children=move |row_id: String| {
+                                let item = row_value(visible_rows, row_id.clone());
                                 let is_selected = {
                                     let id = row_id.clone();
                                     Signal::derive(move || local_selection.get().is_selected(&id))
                                 };
                                 view! {
-                                    <GridRow
+                                    <GridRowView
                                         item=item
                                         row_id=row_id
                                         columns=local_columns.into()
@@ -418,7 +419,7 @@ where
                         />
 
                         {move || {
-                            if !display_items().is_empty() {
+                            if !page_row_ids.with(Vec::is_empty) {
                                 return ().into_any();
                             }
                             let loading = loading_signal.get();
@@ -467,5 +468,66 @@ where
                 }.into_any()
             }}
         </div>
+    }
+}
+
+struct VisibleRows<T> {
+    ids: Vec<String>,
+    by_id: HashMap<String, T>,
+}
+
+fn visible_row_values<T, K>(
+    rows: impl Fn() -> Vec<T> + Send + Sync + 'static,
+    key: impl Fn(&T) -> K + Send + Sync + 'static,
+) -> Memo<VisibleRows<T>>
+where
+    T: Send + Sync + 'static,
+    K: std::fmt::Display,
+{
+    Memo::new_with_compare(
+        move |_| {
+            let rows = rows();
+            let mut ids = Vec::with_capacity(rows.len());
+            let mut by_id = HashMap::with_capacity(rows.len());
+            for row in rows {
+                let id = key(&row).to_string();
+                ids.push(id.clone());
+                by_id.insert(id, row);
+            }
+            VisibleRows { ids, by_id }
+        },
+        |_, _| true,
+    )
+}
+
+// A mounted keyed row keeps its identity while reading renewed values.
+fn row_value<T: Clone + Send + Sync + 'static>(
+    rows: Memo<VisibleRows<T>>,
+    id: String,
+) -> Signal<Option<T>> {
+    Signal::derive(move || rows.with(|rows| rows.by_id.get(&id).cloned()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn row_identity_follows_replacement_reorder_and_removal() {
+        let owner = Owner::new();
+        owner.with(|| {
+            let rows = RwSignal::new(vec![(1, "available"), (2, "issued")]);
+            let visible = visible_row_values(move || rows.get(), |row| row.0);
+            let first = row_value(visible, "1".into());
+            assert_eq!(first.get(), Some((1, "available")));
+
+            rows.set(vec![(2, "issued"), (1, "issued")]);
+            assert_eq!(visible.with(|rows| rows.ids.clone()), ["2", "1"]);
+            assert_eq!(first.get(), Some((1, "issued")));
+
+            rows.set(vec![(2, "issued")]);
+            assert_eq!(first.get(), None);
+        });
+        owner.cleanup();
     }
 }

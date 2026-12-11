@@ -14,10 +14,31 @@ pub fn GridRow<T: Send + Sync + Clone + 'static>(
     on_row_click: Option<Callback<T>>,
     cell_renderer: Callback<(T, String), AnyView>,
 ) -> impl IntoView {
-    let messages = StoredValue::new(use_context::<rustok_grid::GridMessages>().unwrap_or_default());
-    // `StoredValue` keeps the row payload alive for the reactive cell closure
-    // without cloning it once per column on every re-render.
     let item = StoredValue::new(item);
+    view! {
+        <GridRowView
+            item=Signal::derive(move || Some(item.get_value()))
+            row_id=row_id
+            columns=columns
+            is_selected=is_selected
+            on_toggle_select=on_toggle_select
+            on_row_click=on_row_click
+            cell_renderer=cell_renderer
+        />
+    }
+}
+
+#[component]
+pub(crate) fn GridRowView<T: Send + Sync + Clone + 'static>(
+    item: Signal<Option<T>>,
+    row_id: String,
+    columns: Signal<Vec<GridColumnDef>>,
+    is_selected: Signal<bool>,
+    on_toggle_select: Callback<String>,
+    on_row_click: Option<Callback<T>>,
+    cell_renderer: Callback<(T, String), AnyView>,
+) -> impl IntoView {
+    let messages = StoredValue::new(use_context::<rustok_grid::GridMessages>().unwrap_or_default());
     let row_id = StoredValue::new(row_id);
     let clickable = on_row_click.is_some();
 
@@ -55,7 +76,9 @@ pub fn GridRow<T: Send + Sync + Clone + 'static>(
                             }
                                 .into_any()
                         } else {
-                            cell_renderer.run((item.get_value(), col_id))
+                            let col_id = StoredValue::new(col_id);
+                            (move || item.get().map(|value| cell_renderer.run((value, col_id.get_value()))))
+                                .into_any()
                         };
 
                         let interactive = clickable && !is_checkbox;
@@ -69,8 +92,9 @@ pub fn GridRow<T: Send + Sync + Clone + 'static>(
                                 on:click=move |_| {
                                     if interactive
                                         && let Some(on_click) = on_row_click
+                                        && let Some(value) = item.get_untracked()
                                     {
-                                        on_click.run(item.get_value());
+                                        on_click.run(value);
                                     }
                                 }
                             >

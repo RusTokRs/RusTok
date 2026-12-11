@@ -18,6 +18,7 @@
 - `GridRow`: Table row component rendering cell values and selections.
 - `GridPaginationBar`: Bottom pagination bar rendering page numbers, navigation buttons, and page-size selector.
 - `GridCursorPagination`: Previous/next callbacks for a server page without a known total. Pass it to `DataGrid` via `cursor_pagination`.
+- `DataGrid` retains mounted rows by owner ID and resolves cell data and row actions against the current visible page.
 - `GridToolbar`: Grid action bar for global search, bulk selection actions, and facet toggles.
 - `ColumnResizeHandle`: Pointer and keyboard accessible resize gripper.
 

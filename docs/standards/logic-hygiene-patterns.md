@@ -4058,6 +4058,20 @@ envelope, releases all queue permits, and exits before the shutdown deadline.
 
 - **Fast detection:** compare every `DataTableShell` caller with its owner query. For a local collection, set a filter from the last page and confirm the page, count and first visible row all change. For an owner page, confirm the owner response supplies its filtered total, page and size.
 
+### P-GRID-FILTER-SNAPSHOT — Debounce the full registered filter state
+
+- **Category / logic dimensions:** UI state, ordering and side-effect completeness.
+- **Observed failure:** clearing one Next grid filter and editing another before the debounce fired lost the first removal. The remaining URL value reapplied the cleared filter.
+- **Canonical remediation:** derive every pending write from the full registered filter state, including `null` for inactive filter keys. Commit the page reset and filter settings together while preserving unrelated route keys.
+- **Fast detection:** run `npm --prefix apps/next-admin run test:grid`. The filter navigation test clears a facet and edits a text filter within one debounce window.
+
+### P-GRID-KEYED-ROW-PAYLOAD — Bind retained rows to their current data
+
+- **Category / logic dimensions:** UI state, identity and mutation-target integrity.
+- **Observed failure:** Leptos retained a keyed grid row with the payload it received when it mounted. Replacing the record under the same ID left both the cells and the row action bound to the old value.
+- **Canonical remediation:** retain the row by stable ID and resolve its payload reactively from the current visible rows. Resolve the same ID again when invoking a row action and skip the action if the row has left the page.
+- **Fast detection:** run `cargo test -p rustok-grid-leptos --lib row_identity_follows_replacement_reorder_and_removal`.
+
 ### P-POSTGRES-BLOCK-DELIMITERS — Run procedural SQL fixtures against PostgreSQL
 
 - **Category / logic dimensions:** migration and fixture integrity, branch completeness.

@@ -169,7 +169,9 @@ const isHostPrimitive = (relative) =>
 /** All rules; returns a list of human readable failures (empty means the gate passes). */
 export function evaluateHostRules({ files, manifests }) {
   const failures = [];
-  const nextFiles = [...files.entries()];
+  const nextFiles = [...files.entries()].filter(
+    ([relative]) => !relative.includes("/tests/") && !/\.(?:test|spec)\.[cm]?tsx?$/.test(relative),
+  );
   const source = (relative) => files.get(relative);
   const filesMatching = (pattern) =>
     nextFiles.filter(([, content]) => pattern.test(content)).map(([relative]) => relative);
