@@ -45,6 +45,16 @@ profile was drained. This exercises the Events host profile selection, not the
 Product Index consumer. The forward and reverse fixtures used separate disposable
 PostgreSQL clusters to isolate the cluster-wide journal replication slot.
 
+## Transport-neutral Events → Index regression
+
+The ProductVariant regression in the Distribution linked-target replay harness
+uses real Events envelopes, the selected owner source and PostgreSQL Index
+Inbox, with a test acknowledger instead of either delivery transport. A lost
+acknowledgement leaves the newest mutation durable. Retrying the original
+opaque token, then acknowledging a distinct Events occurrence for the same
+revision, returns `Duplicate` for the same Index mutation. The Events IDs are
+not Inbox mutation IDs. This regression does not exercise Iggy or Outbox.
+
 ## Required services
 
 Provide explicit, evidence-scoped settings:
