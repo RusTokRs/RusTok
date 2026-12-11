@@ -51,8 +51,8 @@ mod role_assignment_history;
 pub use role_assignment_history::RoleAssignmentHistoryCapture;
 #[cfg(feature = "graphql")]
 pub use role_assignment_history::{
-    HistoricalRole, RoleAssignmentHistoryEntry, RoleAssignmentHistoryPage,
-    RoleAssignmentHistoryReadError, read_role_assignment_history_on,
+    HistoricalRole, RoleAssignmentHistoryEntry, RoleAssignmentHistoryFilters,
+    RoleAssignmentHistoryPage, RoleAssignmentHistoryReadError, read_role_assignment_history_on,
 };
 mod role_grant_revision;
 mod role_mutation;

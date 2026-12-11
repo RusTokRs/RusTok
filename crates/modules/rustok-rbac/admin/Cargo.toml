@@ -29,6 +29,7 @@ ssr = [
 ]
 
 [dependencies]
+chrono.workspace = true
 rustok-ui-core.workspace = true
 leptos.workspace = true
 leptos_axum = { workspace = true, optional = true }

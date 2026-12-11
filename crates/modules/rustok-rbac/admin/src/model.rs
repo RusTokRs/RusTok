@@ -223,19 +223,51 @@ pub struct RoleAssignmentHistoryPage {
     pub next_after: Option<String>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleAssignmentHistoryFilters {
+    pub user_id: Option<Uuid>,
+    pub occurred_from: Option<chrono::NaiveDate>,
+    pub occurred_through: Option<chrono::NaiveDate>,
+}
+
+impl RoleAssignmentHistoryFilters {
+    pub(crate) fn is_empty(self) -> bool {
+        self.user_id.is_none() && self.occurred_from.is_none() && self.occurred_through.is_none()
+    }
+
+    // Tenant, optional user and date segments, and at most 28 base64 bytes.
+    fn cursor_max_len(self) -> usize {
+        65 + usize::from(self.user_id.is_some()) * 37
+            + usize::from(self.occurred_from.is_some() || self.occurred_through.is_some()) * 28
+    }
+}
+
 impl RoleAssignmentHistoryPage {
-    pub(crate) fn matches_request(&self, user_id: Option<Uuid>, after: Option<&str>) -> bool {
+    pub(crate) fn matches_request(
+        &self,
+        filters: RoleAssignmentHistoryFilters,
+        after: Option<&str>,
+    ) -> bool {
         let mut seen = std::collections::HashSet::new();
         self.items.len() <= 20
             && self.items.iter().all(|entry| {
                 !entry.cursor.is_empty()
-                    && entry.cursor.len() <= if user_id.is_some() { 102 } else { 65 }
+                    && entry.cursor.len() <= filters.cursor_max_len()
                     && Some(entry.cursor.as_str()) != after
                     && seen.insert(entry.cursor.as_str())
                     && !entry.actor_id.is_nil()
                     && !entry.user_id.is_nil()
-                    && user_id.is_none_or(|expected| entry.user_id == expected)
-                    && !entry.occurred_at.is_empty()
+                    && filters
+                        .user_id
+                        .is_none_or(|expected| entry.user_id == expected)
+                    && chrono::DateTime::parse_from_rfc3339(&entry.occurred_at).is_ok_and(|time| {
+                        let day = time.to_utc().date_naive();
+                        filters.occurred_from.is_none_or(|from| day >= from)
+                            && filters
+                                .occurred_through
+                                .is_none_or(|through| day <= through)
+                    })
                     && !entry.assigned_role.id.is_nil()
                     && entry
                         .previous_roles

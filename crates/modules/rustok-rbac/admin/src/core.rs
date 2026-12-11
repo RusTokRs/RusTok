@@ -577,3 +577,65 @@ fn role_history_filter_distinguishes_clear_from_invalid_uuid() {
         Err(InvalidHistoryUserId)
     );
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InvalidHistoryFilters {
+    User,
+    Dates,
+}
+
+pub(crate) fn parse_history_filters(
+    user: &str,
+    from: &str,
+    through: &str,
+) -> Result<crate::model::RoleAssignmentHistoryFilters, InvalidHistoryFilters> {
+    use chrono::{Datelike, NaiveDate};
+
+    let user_id = parse_history_user_filter(user).map_err(|_| InvalidHistoryFilters::User)?;
+    let date = |draft: &str| {
+        if draft.is_empty() {
+            return Ok(None);
+        }
+        let day = NaiveDate::parse_from_str(draft, "%Y-%m-%d")
+            .map_err(|_| InvalidHistoryFilters::Dates)?;
+        if !(1..=9999).contains(&day.year()) || day.format("%Y-%m-%d").to_string() != draft {
+            return Err(InvalidHistoryFilters::Dates);
+        }
+        Ok(Some(day))
+    };
+    let occurred_from = date(from)?;
+    let occurred_through = date(through)?;
+    if occurred_from
+        .zip(occurred_through)
+        .is_some_and(|(from, through)| from > through)
+    {
+        return Err(InvalidHistoryFilters::Dates);
+    }
+    Ok(crate::model::RoleAssignmentHistoryFilters {
+        user_id,
+        occurred_from,
+        occurred_through,
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn role_history_dates_preserve_open_and_inclusive_bounds() {
+    let exact = parse_history_filters("", "2024-02-29", "2024-02-29").unwrap();
+    assert_eq!(exact.occurred_from, exact.occurred_through);
+    assert!(!exact.is_empty());
+    let until = parse_history_filters("", "", "2024-02-29").unwrap();
+    assert_eq!(until.occurred_from, None);
+    assert!(until.occurred_through.is_some());
+    for (from, through) in [
+        ("2025-02-29", ""),
+        ("0000-01-01", ""),
+        ("2024-2-29", ""),
+        ("2024-03-01", "2024-02-29"),
+    ] {
+        assert_eq!(
+            parse_history_filters("", from, through),
+            Err(InvalidHistoryFilters::Dates)
+        );
+    }
+}

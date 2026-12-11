@@ -170,7 +170,7 @@ pub async fn fetch_role_assignment_history(
     tenant_slug: Option<String>,
     locale: Option<String>,
     scope: RbacMutationScope,
-    user_id: Option<uuid::Uuid>,
+    filters: crate::model::RoleAssignmentHistoryFilters,
     after: Option<String>,
 ) -> UiTransportResult<crate::model::RoleAssignmentHistoryPage> {
     let native_scope = scope.clone();
@@ -183,8 +183,10 @@ pub async fn fetch_role_assignment_history(
         || {
             native_server_adapter::role_assignment_history_native(
                 native_scope,
-                user_id,
+                filters.user_id,
                 native_after,
+                filters.occurred_from,
+                filters.occurred_through,
             )
         },
         || {
@@ -193,7 +195,7 @@ pub async fn fetch_role_assignment_history(
                 tenant_slug,
                 locale,
                 scope,
-                user_id,
+                filters,
                 after,
             )
         },

@@ -43,7 +43,7 @@ pub trait RbacGraphqlRoleWriter: Send + Sync {
         _tenant_id: Uuid,
         _actor_id: Uuid,
         _session_id: Uuid,
-        _user_id: Option<Uuid>,
+        _filters: crate::RoleAssignmentHistoryFilters,
         _after: Option<String>,
     ) -> Result<crate::RoleAssignmentHistoryPage, RbacGraphqlRoleWriteError> {
         Err(RbacGraphqlRoleWriteError::Internal(

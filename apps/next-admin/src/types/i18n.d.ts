@@ -2036,24 +2036,30 @@ export type AppMessageKey =
   | 'rbac.history.actor'
   | 'rbac-history-after'
   | 'rbac.history.after'
-  | 'rbac-history-applyUser'
-  | 'rbac.history.applyUser'
+  | 'rbac-history-applyFilters'
+  | 'rbac.history.applyFilters'
   | 'rbac-history-before'
   | 'rbac.history.before'
-  | 'rbac-history-clearUser'
-  | 'rbac.history.clearUser'
+  | 'rbac-history-clearFilters'
+  | 'rbac.history.clearFilters'
   | 'rbac-history-empty'
   | 'rbac.history.empty'
   | 'rbac-history-error'
   | 'rbac.history.error'
   | 'rbac-history-filterUser'
   | 'rbac.history.filterUser'
+  | 'rbac-history-invalidDates'
+  | 'rbac.history.invalidDates'
   | 'rbac-history-invalidUser'
   | 'rbac.history.invalidUser'
   | 'rbac-history-loading'
   | 'rbac.history.loading'
-  | 'rbac-history-noUserMatches'
-  | 'rbac.history.noUserMatches'
+  | 'rbac-history-noMatches'
+  | 'rbac.history.noMatches'
+  | 'rbac-history-occurredFrom'
+  | 'rbac.history.occurredFrom'
+  | 'rbac-history-occurredThrough'
+  | 'rbac.history.occurredThrough'
   | 'rbac-history-refresh'
   | 'rbac.history.refresh'
   | 'rbac-history-time'
@@ -5374,24 +5380,30 @@ export interface AppMessageArgs {
   'rbac.history.actor'?: Record<string, never>;
   'rbac-history-after'?: Record<string, never>;
   'rbac.history.after'?: Record<string, never>;
-  'rbac-history-applyUser'?: Record<string, never>;
-  'rbac.history.applyUser'?: Record<string, never>;
+  'rbac-history-applyFilters'?: Record<string, never>;
+  'rbac.history.applyFilters'?: Record<string, never>;
   'rbac-history-before'?: Record<string, never>;
   'rbac.history.before'?: Record<string, never>;
-  'rbac-history-clearUser'?: Record<string, never>;
-  'rbac.history.clearUser'?: Record<string, never>;
+  'rbac-history-clearFilters'?: Record<string, never>;
+  'rbac.history.clearFilters'?: Record<string, never>;
   'rbac-history-empty'?: Record<string, never>;
   'rbac.history.empty'?: Record<string, never>;
   'rbac-history-error'?: Record<string, never>;
   'rbac.history.error'?: Record<string, never>;
   'rbac-history-filterUser'?: Record<string, never>;
   'rbac.history.filterUser'?: Record<string, never>;
+  'rbac-history-invalidDates'?: Record<string, never>;
+  'rbac.history.invalidDates'?: Record<string, never>;
   'rbac-history-invalidUser'?: Record<string, never>;
   'rbac.history.invalidUser'?: Record<string, never>;
   'rbac-history-loading'?: Record<string, never>;
   'rbac.history.loading'?: Record<string, never>;
-  'rbac-history-noUserMatches'?: Record<string, never>;
-  'rbac.history.noUserMatches'?: Record<string, never>;
+  'rbac-history-noMatches'?: Record<string, never>;
+  'rbac.history.noMatches'?: Record<string, never>;
+  'rbac-history-occurredFrom'?: Record<string, never>;
+  'rbac.history.occurredFrom'?: Record<string, never>;
+  'rbac-history-occurredThrough'?: Record<string, never>;
+  'rbac.history.occurredThrough'?: Record<string, never>;
   'rbac-history-refresh'?: Record<string, never>;
   'rbac.history.refresh'?: Record<string, never>;
   'rbac-history-time'?: Record<string, never>;
@@ -8713,24 +8725,30 @@ export interface AppMessages {
   'rbac.history.actor': Record<string, never>;
   'rbac-history-after': Record<string, never>;
   'rbac.history.after': Record<string, never>;
-  'rbac-history-applyUser': Record<string, never>;
-  'rbac.history.applyUser': Record<string, never>;
+  'rbac-history-applyFilters': Record<string, never>;
+  'rbac.history.applyFilters': Record<string, never>;
   'rbac-history-before': Record<string, never>;
   'rbac.history.before': Record<string, never>;
-  'rbac-history-clearUser': Record<string, never>;
-  'rbac.history.clearUser': Record<string, never>;
+  'rbac-history-clearFilters': Record<string, never>;
+  'rbac.history.clearFilters': Record<string, never>;
   'rbac-history-empty': Record<string, never>;
   'rbac.history.empty': Record<string, never>;
   'rbac-history-error': Record<string, never>;
   'rbac.history.error': Record<string, never>;
   'rbac-history-filterUser': Record<string, never>;
   'rbac.history.filterUser': Record<string, never>;
+  'rbac-history-invalidDates': Record<string, never>;
+  'rbac.history.invalidDates': Record<string, never>;
   'rbac-history-invalidUser': Record<string, never>;
   'rbac.history.invalidUser': Record<string, never>;
   'rbac-history-loading': Record<string, never>;
   'rbac.history.loading': Record<string, never>;
-  'rbac-history-noUserMatches': Record<string, never>;
-  'rbac.history.noUserMatches': Record<string, never>;
+  'rbac-history-noMatches': Record<string, never>;
+  'rbac.history.noMatches': Record<string, never>;
+  'rbac-history-occurredFrom': Record<string, never>;
+  'rbac.history.occurredFrom': Record<string, never>;
+  'rbac-history-occurredThrough': Record<string, never>;
+  'rbac.history.occurredThrough': Record<string, never>;
   'rbac-history-refresh': Record<string, never>;
   'rbac.history.refresh': Record<string, never>;
   'rbac-history-time': Record<string, never>;

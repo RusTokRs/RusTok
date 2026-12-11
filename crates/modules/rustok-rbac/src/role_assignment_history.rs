@@ -110,7 +110,7 @@ impl<'tx> RoleAssignmentHistoryCapture<'tx> {
             durable_generation,
             actor_id: self.actor_id,
             user_id: self.user_id,
-            occurred_at,
+            occurred_at: occurred_at.to_utc().fixed_offset(),
             previous_roles,
             assigned_role_id: *role_id,
             assigned_role_slug: role_slug.clone(),
@@ -141,7 +141,8 @@ impl<'tx> RoleAssignmentHistoryCapture<'tx> {
 
 #[cfg(feature = "graphql")]
 mod read {
-    use super::{Column, Entity, HistoricalRole, Model};
+    use super::{Column, DbBackend, Entity, HistoricalRole, Model};
+    use chrono::{Datelike, NaiveDate, NaiveTime};
     use rustok_api::graphql::{decode_cursor, encode_cursor};
     use sea_orm::{
         ColumnTrait, ConnectionTrait, DbErr, EntityTrait, QueryFilter, QueryOrder, QuerySelect,
@@ -166,21 +167,44 @@ mod read {
         pub next_after: Option<String>,
     }
 
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct RoleAssignmentHistoryFilters {
+        pub user_id: Option<Uuid>,
+        pub occurred_from: Option<NaiveDate>,
+        pub occurred_through: Option<NaiveDate>,
+    }
+
     #[derive(Debug, thiserror::Error)]
     pub enum RoleAssignmentHistoryReadError {
         #[error("Invalid role assignment history cursor")]
         InvalidCursor,
         #[error("Role assignment history user ID must not be nil")]
         InvalidUser,
+        #[error("Invalid role assignment history date range; use inclusive UTC dates")]
+        InvalidDates,
         #[error(transparent)]
         Storage(#[from] DbErr),
     }
 
-    fn cursor_prefix(tenant_id: Uuid, user_id: Option<Uuid>) -> String {
-        match user_id {
+    fn cursor_prefix(tenant_id: Uuid, filters: RoleAssignmentHistoryFilters) -> String {
+        let mut scope = match filters.user_id {
             Some(user_id) => format!("{tenant_id}.{user_id}."),
             None => format!("{tenant_id}."),
+        };
+        if filters.occurred_from.is_some() || filters.occurred_through.is_some() {
+            let segment = |bound: Option<NaiveDate>| {
+                bound.map_or_else(
+                    || "-".to_owned(),
+                    |date| date.format("%Y-%m-%d").to_string(),
+                )
+            };
+            scope.push_str(&format!(
+                "dates.{}.{}.",
+                segment(filters.occurred_from),
+                segment(filters.occurred_through)
+            ));
         }
+        scope
     }
 
     fn parse_after(prefix: &str, after: &str) -> Result<i64, RoleAssignmentHistoryReadError> {
@@ -230,21 +254,58 @@ mod read {
     pub async fn read_role_assignment_history_on(
         db: &impl ConnectionTrait,
         tenant_id: Uuid,
-        user_id: Option<Uuid>,
+        filters: RoleAssignmentHistoryFilters,
         after: Option<&str>,
     ) -> Result<RoleAssignmentHistoryPage, RoleAssignmentHistoryReadError> {
         if tenant_id.is_nil() {
             return Err(RoleAssignmentHistoryReadError::InvalidCursor);
         }
+        let RoleAssignmentHistoryFilters {
+            user_id,
+            occurred_from,
+            occurred_through,
+        } = filters;
         if user_id.is_some_and(|id| id.is_nil()) {
             return Err(RoleAssignmentHistoryReadError::InvalidUser);
         }
-        let prefix = cursor_prefix(tenant_id, user_id);
+        if [occurred_from, occurred_through]
+            .into_iter()
+            .flatten()
+            .any(|date| !(1..=9999).contains(&date.year()))
+            || occurred_from
+                .zip(occurred_through)
+                .is_some_and(|(from, through)| from > through)
+        {
+            return Err(RoleAssignmentHistoryReadError::InvalidDates);
+        }
+        let prefix = cursor_prefix(tenant_id, filters);
         let mut query = Entity::find().filter(Column::TenantId.eq(tenant_id));
         if let Some(user_id) = user_id {
             // Match the retained history directly. Deleted users still have
             // usable records; no live account or actor lookup owns this filter.
             query = query.filter(Column::UserId.eq(user_id));
+        }
+        if db.get_database_backend() == DbBackend::Sqlite {
+            // Appends store UTC RFC3339 text. Use lexical day bounds to
+            // preserve every fraction of the last second without rounding.
+            if let Some(from) = occurred_from {
+                query = query.filter(Column::OccurredAt.gte(from.format("%Y-%m-%d").to_string()));
+            }
+            if let Some(through) = occurred_through {
+                query =
+                    query.filter(Column::OccurredAt.lt(through.format("%Y-%m-%dT24").to_string()));
+            }
+        } else {
+            let midnight = |day: NaiveDate| day.and_time(NaiveTime::MIN).and_utc().fixed_offset();
+            if let Some(from) = occurred_from {
+                query = query.filter(Column::OccurredAt.gte(midnight(from)));
+            }
+            if let Some(through) = occurred_through {
+                let next = through
+                    .succ_opt()
+                    .ok_or(RoleAssignmentHistoryReadError::InvalidDates)?;
+                query = query.filter(Column::OccurredAt.lt(midnight(next)));
+            }
         }
         if let Some(after) = after {
             query = query.filter(Column::DurableGeneration.lt(parse_after(&prefix, after)?));
@@ -273,10 +334,11 @@ mod read {
     #[test]
     fn history_cursor_rejects_cross_tenant_or_invalid_positions() {
         let tenant = Uuid::new_v4();
-        let prefix = cursor_prefix(tenant, None);
+        let filters = RoleAssignmentHistoryFilters::default();
+        let prefix = cursor_prefix(tenant, filters);
         let encoded = format!("{prefix}{}", encode_cursor(i64::MAX));
         assert_eq!(parse_after(&prefix, &encoded).unwrap(), i64::MAX);
-        assert!(parse_after(&cursor_prefix(Uuid::new_v4(), None), &encoded).is_err());
+        assert!(parse_after(&cursor_prefix(Uuid::new_v4(), filters), &encoded).is_err());
         assert!(parse_after(&prefix, &format!("{prefix}{}", encode_cursor(0))).is_err());
         assert!(parse_after(&prefix, &format!("{prefix}42")).is_err());
     }
@@ -284,8 +346,8 @@ mod read {
 
 #[cfg(feature = "graphql")]
 pub use read::{
-    RoleAssignmentHistoryEntry, RoleAssignmentHistoryPage, RoleAssignmentHistoryReadError,
-    read_role_assignment_history_on,
+    RoleAssignmentHistoryEntry, RoleAssignmentHistoryFilters, RoleAssignmentHistoryPage,
+    RoleAssignmentHistoryReadError, read_role_assignment_history_on,
 };
 
 #[cfg(test)]
@@ -339,6 +401,10 @@ mod tests {
             other_user,
             role,
         ] = std::array::from_fn(|_| Uuid::new_v4());
+        let day = chrono::NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+        let start = day.and_time(chrono::NaiveTime::MIN).and_utc();
+        let end = start + chrono::Duration::days(1);
+        let last_instant = end - chrono::Duration::nanoseconds(1);
         // The fixture has no users table. A historical row must be retrievable
         // after deletion, and a matching UUID in a different tenant stays out.
         for (tenant, actor) in [(tenant, actor), (foreign, foreign_actor)] {
@@ -349,7 +415,9 @@ mod tests {
                     durable_generation: Set(generation),
                     actor_id: Set(actor),
                     user_id: Set(if generation == 22 { other_user } else { user }),
-                    occurred_at: Set(chrono::Utc::now().fixed_offset()),
+                    occurred_at: Set(
+                        if generation == 1 { start } else { last_instant }.fixed_offset()
+                    ),
                     previous_roles: Set(serde_json::json!([])),
                     assigned_role_id: Set(role),
                     assigned_role_slug: Set("tenant-editor".into()),
@@ -359,11 +427,15 @@ mod tests {
                 .unwrap();
             }
         }
-        let all = read_role_assignment_history_on(&db, tenant, None, None)
+        let scope = |user_id| RoleAssignmentHistoryFilters {
+            user_id,
+            ..Default::default()
+        };
+        let all = read_role_assignment_history_on(&db, tenant, scope(None), None)
             .await
             .unwrap();
         assert_eq!(all.items[0].user_id, other_user);
-        let page = read_role_assignment_history_on(&db, tenant, Some(user), None)
+        let page = read_role_assignment_history_on(&db, tenant, scope(Some(user)), None)
             .await
             .unwrap();
         assert_eq!(page.items.len(), 20);
@@ -374,7 +446,7 @@ mod tests {
         );
         let after = page.next_after.as_deref().unwrap();
         assert_eq!(page.items.last().unwrap().cursor, after);
-        let rest = read_role_assignment_history_on(&db, tenant, Some(user), Some(after))
+        let rest = read_role_assignment_history_on(&db, tenant, scope(Some(user)), Some(after))
             .await
             .unwrap();
         assert_eq!(rest.items.len(), 1);
@@ -387,28 +459,105 @@ mod tests {
         );
         assert!(rest.next_after.is_none());
         assert!(matches!(
-            read_role_assignment_history_on(&db, foreign, Some(user), Some(after)).await,
+            read_role_assignment_history_on(&db, foreign, scope(Some(user)), Some(after)).await,
             Err(RoleAssignmentHistoryReadError::InvalidCursor)
         ));
         for different_scope in [Some(other_user), None] {
             assert!(matches!(
-                read_role_assignment_history_on(&db, tenant, different_scope, Some(after)).await,
+                read_role_assignment_history_on(&db, tenant, scope(different_scope), Some(after))
+                    .await,
                 Err(RoleAssignmentHistoryReadError::InvalidCursor)
             ));
         }
         assert!(matches!(
-            read_role_assignment_history_on(&db, tenant, Some(user), all.next_after.as_deref())
-                .await,
+            read_role_assignment_history_on(
+                &db,
+                tenant,
+                scope(Some(user)),
+                all.next_after.as_deref()
+            )
+            .await,
             Err(RoleAssignmentHistoryReadError::InvalidCursor)
         ));
         assert!(matches!(
-            read_role_assignment_history_on(&db, tenant, Some(Uuid::nil()), None).await,
+            read_role_assignment_history_on(&db, tenant, scope(Some(Uuid::nil())), None).await,
             Err(RoleAssignmentHistoryReadError::InvalidUser)
         ));
-        let no_match = read_role_assignment_history_on(&db, tenant, Some(Uuid::new_v4()), None)
+        let no_match =
+            read_role_assignment_history_on(&db, tenant, scope(Some(Uuid::new_v4())), None)
+                .await
+                .unwrap();
+        assert!(no_match.items.is_empty() && no_match.next_after.is_none());
+
+        // Date filters must exclude both adjacent days before the lookahead
+        // while retaining exactly midnight and the last fractional second.
+        for (generation, occurred_at) in [(23, start - chrono::Duration::nanoseconds(1)), (24, end)]
+        {
+            Entity::insert(ActiveModel {
+                tenant_id: Set(tenant),
+                durable_generation: Set(generation),
+                actor_id: Set(actor),
+                user_id: Set(user),
+                occurred_at: Set(occurred_at.fixed_offset()),
+                previous_roles: Set(serde_json::json!([])),
+                assigned_role_id: Set(role),
+                assigned_role_slug: Set("tenant-editor".into()),
+            })
+            .exec_without_returning(&db)
             .await
             .unwrap();
-        assert!(no_match.items.is_empty() && no_match.next_after.is_none());
+        }
+        let exact_day = RoleAssignmentHistoryFilters {
+            user_id: Some(user),
+            occurred_from: Some(day),
+            occurred_through: Some(day),
+        };
+        let filtered = read_role_assignment_history_on(&db, tenant, exact_day, None)
+            .await
+            .unwrap();
+        assert_eq!(filtered.items.len(), 20);
+        assert!(
+            filtered
+                .items
+                .iter()
+                .all(|row| row.user_id == user && row.occurred_at == last_instant)
+        );
+        let after = filtered.next_after.as_deref().unwrap();
+        let last = read_role_assignment_history_on(&db, tenant, exact_day, Some(after))
+            .await
+            .unwrap();
+        assert_eq!(last.items.len(), 1);
+        assert_eq!(last.items[0].occurred_at, start);
+        assert!(last.next_after.is_none());
+
+        let open_end = RoleAssignmentHistoryFilters {
+            occurred_through: None,
+            ..exact_day
+        };
+        assert!(matches!(
+            read_role_assignment_history_on(&db, tenant, open_end, Some(after)).await,
+            Err(RoleAssignmentHistoryReadError::InvalidCursor)
+        ));
+        let later = read_role_assignment_history_on(&db, tenant, open_end, None)
+            .await
+            .unwrap();
+        assert_eq!(later.items[0].occurred_at, end);
+
+        for invalid in [
+            RoleAssignmentHistoryFilters {
+                occurred_from: day.succ_opt(),
+                ..exact_day
+            },
+            RoleAssignmentHistoryFilters {
+                occurred_through: chrono::NaiveDate::from_ymd_opt(10000, 1, 1),
+                ..exact_day
+            },
+        ] {
+            assert!(matches!(
+                read_role_assignment_history_on(&db, tenant, invalid, None).await,
+                Err(RoleAssignmentHistoryReadError::InvalidDates)
+            ));
+        }
     }
 
     #[tokio::test]

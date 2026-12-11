@@ -33,8 +33,9 @@ The read-only shared grid appears only for a direct session with both
 owner query without fallback. The section fetches when opened, passes the
 original bound tenant and session, hides old rows on context changes, and
 uses the owner's cursor for each page. The optional exact user UUID matches
-the recorded target even after account deletion. Applying or clearing a
-changed filter returns to its first page and does not alter the page URL.
+the recorded target even after account deletion. Optional date bounds are
+inclusive UTC calendar days and combine with the UUID. Applying or clearing
+changed filters returns to the first page and does not alter the page URL.
 
 ## Interactions
 

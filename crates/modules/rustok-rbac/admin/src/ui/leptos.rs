@@ -1155,7 +1155,7 @@ fn RbacPermissionsGridSection(
 #[derive(Default)]
 struct RoleHistoryNavigation {
     revision: u64,
-    user_id: Option<uuid::Uuid>,
+    filters: crate::model::RoleAssignmentHistoryFilters,
     cursors: Vec<String>,
 }
 
@@ -1174,6 +1174,7 @@ fn RoleAssignmentHistory(
     locale: Option<String>,
     is_current: Signal<bool>,
 ) -> impl IntoView {
+    use crate::core::InvalidHistoryFilters;
     use crate::model::RoleAssignmentHistoryEntry;
     let request = StoredValue::new((scope, token, tenant, locale.clone()));
     let loc = StoredValue::new(locale);
@@ -1181,7 +1182,9 @@ fn RoleAssignmentHistory(
         move |key: &str, fallback: &str| loc.with_value(|loc| t(loc.as_deref(), key, fallback));
     let navigation = RwSignal::new(RoleHistoryNavigation::default());
     let (user_draft, set_user_draft) = signal(String::new());
-    let invalid_user = RwSignal::new(false);
+    let (from_draft, set_from_draft) = signal(String::new());
+    let (through_draft, set_through_draft) = signal(String::new());
+    let filter_error = RwSignal::new(None::<InvalidHistoryFilters>);
     let open = RwSignal::new(false);
     let data = loaded_resource(
         move || {
@@ -1189,24 +1192,24 @@ fn RoleAssignmentHistory(
                 (
                     nav.revision,
                     nav.cursors.last().cloned(),
-                    nav.user_id,
+                    nav.filters,
                     open.get() && is_current.get(),
                 )
             })
         },
-        move |(revision, after, user_id, admitted)| {
+        move |(revision, after, filters, admitted)| {
             let request = admitted.then(|| request.get_value());
             async move {
                 let expected_after = after.clone();
                 let page = match request {
                     Some((scope, token, tenant, locale)) => {
                         transport::fetch_role_assignment_history(
-                            token, tenant, locale, scope, user_id, after,
+                            token, tenant, locale, scope, filters, after,
                         )
                         .await
                         .map_err(|error| error.to_string())
                         .and_then(|page| {
-                            if page.matches_request(user_id, expected_after.as_deref()) {
+                            if page.matches_request(filters, expected_after.as_deref()) {
                                 Ok(Some(page))
                             } else {
                                 Err("Invalid RBAC role history response".into())
@@ -1227,19 +1230,43 @@ fn RoleAssignmentHistory(
         GridColumnDef::new("after", label("rbac.history.after", "Assigned role")).width(225),
     ]);
     let reset = move || navigation.update(RoleHistoryNavigation::restart);
-    let apply_user = move |draft: String| {
+    let apply_filters = move |clear: bool| {
         if !is_current.get_untracked() {
             return;
         }
-        let Ok(user_id) = crate::core::parse_history_user_filter(&draft) else {
-            invalid_user.set(true);
-            return;
+        let parsed = if clear {
+            Ok(crate::model::RoleAssignmentHistoryFilters::default())
+        } else {
+            crate::core::parse_history_filters(
+                &user_draft.get_untracked(),
+                &from_draft.get_untracked(),
+                &through_draft.get_untracked(),
+            )
         };
-        invalid_user.set(false);
-        set_user_draft.set(user_id.map(|id| id.to_string()).unwrap_or_default());
+        let filters = match parsed {
+            Ok(filters) => filters,
+            Err(error) => {
+                filter_error.set(Some(error));
+                return;
+            }
+        };
+        filter_error.set(None);
+        set_user_draft.set(filters.user_id.map(|id| id.to_string()).unwrap_or_default());
+        set_from_draft.set(
+            filters
+                .occurred_from
+                .map(|date| date.to_string())
+                .unwrap_or_default(),
+        );
+        set_through_draft.set(
+            filters
+                .occurred_through
+                .map(|date| date.to_string())
+                .unwrap_or_default(),
+        );
         navigation.update(|nav| {
-            if nav.user_id != user_id {
-                nav.user_id = user_id;
+            if nav.filters != filters {
+                nav.filters = filters;
                 nav.restart();
             }
         });
@@ -1262,30 +1289,46 @@ fn RoleAssignmentHistory(
                 <Show when=move || open.get()>
                     <form class="flex flex-wrap items-end gap-3" on:submit=move |event| {
                         event.prevent_default();
-                        apply_user(user_draft.get_untracked());
+                        apply_filters(false);
                     }>
                         <div class="space-y-1">
                             <Label r#for="rbac-history-user-filter">{label("rbac.history.userFilter", "User UUID")}</Label>
                             <Input id="rbac-history-user-filter" value=user_draft set_value=set_user_draft
                                 class="w-80 max-w-full" attr:autocomplete="off" attr:maxlength="64"
-                                invalid=Signal::derive(move || invalid_user.get()) />
+                                invalid=Signal::derive(move || filter_error.get() == Some(InvalidHistoryFilters::User)) />
                         </div>
-                        <Button r#type="submit" variant=ButtonVariant::Outline>{label("rbac.history.applyUser", "Filter")}</Button>
+                        <div class="space-y-1">
+                            <Label r#for="rbac-history-from">{label("rbac.history.occurredFrom", "From (UTC)")}</Label>
+                            <Input id="rbac-history-from" r#type="date" class="w-40" value=from_draft set_value=set_from_draft
+                                attr:min="0001-01-01" attr:max="9999-12-31"
+                                invalid=Signal::derive(move || filter_error.get() == Some(InvalidHistoryFilters::Dates)) />
+                        </div>
+                        <div class="space-y-1">
+                            <Label r#for="rbac-history-through">{label("rbac.history.occurredThrough", "Through (UTC)")}</Label>
+                            <Input id="rbac-history-through" r#type="date" class="w-40" value=through_draft set_value=set_through_draft
+                                attr:min="0001-01-01" attr:max="9999-12-31"
+                                invalid=Signal::derive(move || filter_error.get() == Some(InvalidHistoryFilters::Dates)) />
+                        </div>
+                        <Button r#type="submit" variant=ButtonVariant::Outline>{label("rbac.history.applyFilters", "Filter")}</Button>
                         <Button r#type="button" variant=ButtonVariant::Ghost
                             disabled=Signal::derive(move || user_draft.with(String::is_empty)
-                                && navigation.with(|nav| nav.user_id.is_none()) && !invalid_user.get())
-                            on_click=Box::new(move || apply_user(String::new()))>
-                            {label("rbac.history.clearUser", "Clear")}
+                                && from_draft.with(String::is_empty) && through_draft.with(String::is_empty)
+                                && navigation.with(|nav| nav.filters.is_empty()) && filter_error.get().is_none())
+                            on_click=Box::new(move || apply_filters(true))>
+                            {label("rbac.history.clearFilters", "Clear filters")}
                         </Button>
                     </form>
-                    <Show when=move || invalid_user.get()>
+                    {move || filter_error.get().map(|error| view! {
                         <p role="alert" class="text-destructive">
-                            {label("rbac.history.invalidUser", "Enter a valid user UUID. The current filter has not changed.")}
+                            {match error {
+                                InvalidHistoryFilters::User => label("rbac.history.invalidUser", "Enter a valid user UUID. The current filters have not changed."),
+                                InvalidHistoryFilters::Dates => label("rbac.history.invalidDates", "Enter valid dates with the start on or before the end."),
+                            }}
                         </p>
-                    </Show>
+                    })}
                     <Suspense fallback=move || view! { <p role="status">{label("rbac.history.loading", "Loading history…")}</p> }>
                         {move || {
-                            let (generation, filtered) = navigation.with(|nav| (nav.revision, nav.user_id.is_some()));
+                            let (generation, filtered) = navigation.with(|nav| (nav.revision, !nav.filters.is_empty()));
                             match data.get().filter(|(revision, _)| *revision == generation && is_current.get()) {
                                 Some((_, Ok(Some(page)))) => {
                                     let has_previous = navigation.with(|nav| !nav.cursors.is_empty());
@@ -1333,7 +1376,7 @@ fn RoleAssignmentHistory(
                                             key_fn=|row: &RoleAssignmentHistoryEntry| row.cursor.clone()
                                             cell_renderer=cells cursor_pagination=pager allow_infinite_scroll=false
                                             empty_message=if filtered {
-                                                label("rbac.history.noUserMatches", "No recorded role changes for this user.")
+                                                label("rbac.history.noMatches", "No recorded role changes match these filters.")
                                             } else {
                                                 label("rbac.history.empty", "No recorded role changes.")
                                             }

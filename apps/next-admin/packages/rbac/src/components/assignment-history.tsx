@@ -10,9 +10,11 @@ import { Label } from '@/shared/ui/shadcn/label';
 import { DataTableShell } from '@/widgets/data-table/data-table-shell';
 import { DataTableCursorPagination } from '@/widgets/data-table/data-table-pagination';
 import {
+  EMPTY_HISTORY_FILTERS,
   loadRoleAssignmentHistory,
-  parseHistoryUserFilter,
+  parseHistoryFilters,
   type AssignmentHistoryEntry,
+  type HistoryFilters,
   type HistoryRole
 } from '../api/assignment-history';
 
@@ -31,21 +33,28 @@ export function AssignmentHistory({
 }) {
   const t = useTranslations('rbac');
   const formatter = useFormatter();
-  const [{ userId, cursors }, setNavigation] = useState<{
-    userId: string | null;
+  const [{ filters, cursors }, setNavigation] = useState<{
+    filters: HistoryFilters;
     cursors: (string | null)[];
-  }>({ userId: null, cursors: [null] });
+  }>({ filters: EMPTY_HISTORY_FILTERS, cursors: [null] });
   const [userDraft, setUserDraft] = useState('');
-  const [invalidUser, setInvalidUser] = useState(false);
+  const [fromDraft, setFromDraft] = useState('');
+  const [throughDraft, setThroughDraft] = useState('');
+  const [filterError, setFilterError] = useState<'user' | 'dates' | null>(null);
+  const filtered = !!(
+    filters.userId ||
+    filters.occurredFrom ||
+    filters.occurredThrough
+  );
   const after = cursors.at(-1) ?? null;
   const load = useCallback(
     () =>
       loadRoleAssignmentHistory(
         { tenantId, tenantSlug, expectedSessionId },
-        userId,
+        filters,
         after
       ),
-    [tenantId, tenantSlug, expectedSessionId, userId, after]
+    [tenantId, tenantSlug, expectedSessionId, filters, after]
   );
   const { result, reload } = useAdminQuery(load, {
     retainResultOnReload: false
@@ -53,16 +62,25 @@ export function AssignmentHistory({
   const page = result.status === 'ready' ? result.data : null;
   const next = page?.nextAfter;
 
-  function applyUserFilter(draft: string) {
-    const user = parseHistoryUserFilter(draft);
-    if (user === undefined) {
-      setInvalidUser(true);
+  function applyFilters(clear = false) {
+    const parsed = clear
+      ? { filters: EMPTY_HISTORY_FILTERS }
+      : parseHistoryFilters(userDraft, fromDraft, throughDraft);
+    if ('error' in parsed) {
+      setFilterError(parsed.error);
       return;
     }
-    setInvalidUser(false);
-    setUserDraft(user ?? '');
+    const nextFilters = parsed.filters;
+    setFilterError(null);
+    setUserDraft(nextFilters.userId ?? '');
+    setFromDraft(nextFilters.occurredFrom ?? '');
+    setThroughDraft(nextFilters.occurredThrough ?? '');
     setNavigation((current) =>
-      current.userId === user ? current : { userId: user, cursors: [null] }
+      current.filters.userId === nextFilters.userId &&
+      current.filters.occurredFrom === nextFilters.occurredFrom &&
+      current.filters.occurredThrough === nextFilters.occurredThrough
+        ? current
+        : { filters: nextFilters, cursors: [null] }
     );
   }
 
@@ -141,7 +159,7 @@ export function AssignmentHistory({
         className='flex flex-wrap items-end gap-3'
         onSubmit={(event) => {
           event.preventDefault();
-          applyUserFilter(userDraft);
+          applyFilters();
         }}
       >
         <div className='space-y-1'>
@@ -155,24 +173,62 @@ export function AssignmentHistory({
             autoComplete='off'
             value={userDraft}
             onChange={(event) => setUserDraft(event.target.value)}
-            aria-invalid={invalidUser}
+            aria-invalid={filterError === 'user'}
+          />
+        </div>
+        <div className='space-y-1'>
+          <Label htmlFor='rbac-history-from'>{t('history-occurredFrom')}</Label>
+          <Input
+            id='rbac-history-from'
+            type='date'
+            className='w-40'
+            min='0001-01-01'
+            max='9999-12-31'
+            value={fromDraft}
+            onChange={(event) => setFromDraft(event.target.value)}
+            aria-invalid={filterError === 'dates'}
+          />
+        </div>
+        <div className='space-y-1'>
+          <Label htmlFor='rbac-history-through'>
+            {t('history-occurredThrough')}
+          </Label>
+          <Input
+            id='rbac-history-through'
+            type='date'
+            className='w-40'
+            min='0001-01-01'
+            max='9999-12-31'
+            value={throughDraft}
+            onChange={(event) => setThroughDraft(event.target.value)}
+            aria-invalid={filterError === 'dates'}
           />
         </div>
         <Button type='submit' variant='outline'>
-          {t('history-applyUser')}
+          {t('history-applyFilters')}
         </Button>
         <Button
           type='button'
           variant='ghost'
-          onClick={() => applyUserFilter('')}
-          disabled={!userDraft && !userId && !invalidUser}
+          onClick={() => applyFilters(true)}
+          disabled={
+            !userDraft &&
+            !fromDraft &&
+            !throughDraft &&
+            !filtered &&
+            !filterError
+          }
         >
-          {t('history-clearUser')}
+          {t('history-clearFilters')}
         </Button>
       </form>
-      {invalidUser && (
+      {filterError && (
         <p role='alert' className='text-destructive'>
-          {t('history-invalidUser')}
+          {t(
+            filterError === 'user'
+              ? 'history-invalidUser'
+              : 'history-invalidDates'
+          )}
         </p>
       )}
       {result.status === 'loading' && (
@@ -186,7 +242,7 @@ export function AssignmentHistory({
       {page && (
         <DataTableShell
           ariaLabel={t('history-title')}
-          emptyMessage={t(userId ? 'history-noUserMatches' : 'history-empty')}
+          emptyMessage={t(filtered ? 'history-noMatches' : 'history-empty')}
           columns={columns}
           enableSorting={false}
           data={page.items}
@@ -197,7 +253,7 @@ export function AssignmentHistory({
                 cursors.length > 1
                   ? () =>
                       setNavigation((current) =>
-                        current.userId === userId &&
+                        current.filters === filters &&
                         current.cursors.length > 1 &&
                         current.cursors.at(-1) === after
                           ? {
@@ -212,7 +268,7 @@ export function AssignmentHistory({
                 next && !cursors.includes(next)
                   ? () =>
                       setNavigation((current) =>
-                        current.userId === userId &&
+                        current.filters === filters &&
                         current.cursors.at(-1) === after &&
                         !current.cursors.includes(next)
                           ? { ...current, cursors: [...current.cursors, next] }

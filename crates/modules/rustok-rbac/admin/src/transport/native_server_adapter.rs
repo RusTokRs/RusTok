@@ -492,13 +492,20 @@ pub async fn role_assignment_history_native(
     scope: RbacMutationScope,
     user_id: Option<uuid::Uuid>,
     after: Option<String>,
+    occurred_from: Option<chrono::NaiveDate>,
+    occurred_through: Option<chrono::NaiveDate>,
 ) -> Result<crate::model::RoleAssignmentHistoryPage, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use super::documents::{ROLE_ASSIGNMENT_HISTORY_QUERY, RoleAssignmentHistoryData};
         let data = execute_scoped_owner_request(
             ROLE_ASSIGNMENT_HISTORY_QUERY,
-            serde_json::json!({ "after": after, "userId": user_id }),
+            serde_json::json!({
+                "after": after,
+                "userId": user_id,
+                "occurredFrom": occurred_from,
+                "occurredThrough": occurred_through,
+            }),
             scope,
         )
         .await?;
@@ -508,7 +515,7 @@ pub async fn role_assignment_history_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (scope, user_id, after);
+        let _ = (scope, user_id, after, occurred_from, occurred_through);
         Err(ServerFnError::new(
             "Native RBAC reads require the SSR adapter",
         ))

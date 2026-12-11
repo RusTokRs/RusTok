@@ -84,15 +84,21 @@ each page. It neither refreshes nor widens the caller's authority. The
 credential context is not copied into history. Channel and locale do not
 affect the assignment scope; timestamps are UTC.
 
-Both admin hosts use `rbacRoleAssignmentHistory(after: String, userId: UUID)`
-through their verified session transport. The optional exact user UUID
-matches the historical target, not the actor. A nil UUID is invalid. A
-deleted user can still match: the filter reads the journal only, with no
-join to live users or roles. The owner applies the tenant and user
-predicates before reading up to 20 entries plus lookahead, ordered by
-generation descending using the existing ordering key. The cursor identifies
-a position in the same tenant and user filter and is not an authorization
-proof. An unfiltered cursor remains valid only for the unfiltered journal.
+Both admin hosts use `rbacRoleAssignmentHistory` through their verified
+session transport. The optional exact `userId` UUID matches the historical
+target, not the actor. A nil UUID is invalid. A deleted user can still match:
+the filter reads the journal only, with no join to live users or roles.
+Optional `occurredFrom` and `occurredThrough` are inclusive UTC calendar dates
+(`NaiveDate`, ISO `YYYY-MM-DD`, years 0001–9999). Either bound can be empty.
+The filter compares the recorded transition time, not wall-clock time at
+read or a database commit timestamp. Reversed ranges are invalid.
+
+The owner applies all predicates before reading up to 20 entries plus
+lookahead, ordered by generation descending using the existing ordering key.
+The full last UTC day is included at database precision. The `after`
+cursor identifies a position in the same tenant and same effective filters;
+it is not an authorization proof. Existing requests without dates retain
+their original cursor representation.
 
 ## Events and projections
 
