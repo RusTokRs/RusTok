@@ -472,6 +472,14 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             crate::services::event_bus::transactional_event_bus_from_context(&runtime_ctx),
         ));
     extensions.insert(tenant_locale_policies);
+    // Search listeners, workers and the serving host must capture the same
+    // deployment-selected Profiles reader from this extension generation.
+    #[cfg(feature = "mod-profiles")]
+    if registry.contains("profiles") {
+        let reader: Arc<dyn rustok_profiles::ProfileSummaryReader> =
+            Arc::new(rustok_profiles::ProfilePresentationService::new(db.clone()));
+        extensions.insert(reader);
+    }
     // Finalize the selected Media presentation port before any capability factory,
     // event listener, scheduler, or API captures this extension generation.
     crate::services::profile_media_public_image_runtime::register_profile_media_public_image_provider(
@@ -1077,6 +1085,52 @@ mod tests {
 
         let expected = usize::from(cfg!(feature = "mod-workflow"));
         assert_eq!(dispatcher.handler_count(), expected);
+    }
+
+    #[cfg(feature = "mod-profiles")]
+    #[tokio::test]
+    async fn profiles_summary_reader_matches_selected_distribution() {
+        use rustok_profiles::{ProfileSummaryReader, ProfilesModule};
+        use std::sync::Arc;
+
+        let settings = RustokSettings::default();
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite should connect");
+        for selected in [false, true] {
+            let registry = ModuleRegistry::new();
+            let registry = if selected {
+                registry.register(ProfilesModule::new())
+            } else {
+                registry
+            };
+            let runtime_ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+                db.clone(),
+                settings.clone(),
+            );
+            let extensions = build_shared_runtime_extensions_with_host_providers(
+                &registry,
+                &settings,
+                runtime_ctx,
+                crate::auth::test_auth_config(
+                    "test-secret-key-for-unit-tests-only-32bytes!".to_string(),
+                ),
+            )
+            .expect("host runtime extensions should initialize");
+            let from_extensions = extensions.get::<Arc<dyn ProfileSummaryReader>>();
+            let host = extensions
+                .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+            let in_host = host.shared_get::<Arc<dyn ProfileSummaryReader>>();
+            if selected {
+                assert!(Arc::ptr_eq(
+                    from_extensions.expect("selected Profiles must publish a reader"),
+                    &in_host.expect("host must propagate the registered reader"),
+                ));
+            } else {
+                assert!(from_extensions.is_none());
+                assert!(in_host.is_none());
+            }
+        }
     }
 
     #[tokio::test]

@@ -9,6 +9,7 @@ use rustok_core::search_projection::{
     SearchProjectionRefreshScope, SearchProjectionSource, SearchProjectionSourceFactory,
 };
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
+use rustok_profiles_ports::ProfileSummaryReader;
 use sea_orm::{
     ColumnTrait, Condition, DatabaseConnection, DatabaseTransaction, EntityTrait, QueryFilter,
     QueryOrder, QuerySelect,
@@ -51,6 +52,8 @@ impl SearchProjectionSourceFactory for ForumSearchProjectionSourceFactory {
         Arc::new(ForumSearchProjectionSource::new(
             db,
             ForumSettingsProviders::default(),
+            Arc::new(NoopForumTaxonomyPort),
+            None,
         ))
     }
 
@@ -70,10 +73,12 @@ impl SearchProjectionSourceFactory for ForumSearchProjectionSourceFactory {
             .get::<Arc<dyn ForumTaxonomyPort>>()
             .cloned()
             .unwrap_or_else(|| Arc::new(NoopForumTaxonomyPort));
-        Arc::new(ForumSearchProjectionSource::with_taxonomy_port(
+        let profiles_reader = extensions.get::<Arc<dyn ProfileSummaryReader>>().cloned();
+        Arc::new(ForumSearchProjectionSource::new(
             db,
             settings,
             taxonomy_port,
+            profiles_reader,
         ))
     }
 }
@@ -83,17 +88,15 @@ struct ForumSearchProjectionSource {
     db: DatabaseConnection,
     discovery: Arc<ForumPublicDiscoveryService>,
     taxonomy_port: Arc<dyn ForumTaxonomyPort>,
+    profiles_reader: Option<Arc<dyn ProfileSummaryReader>>,
 }
 
 impl ForumSearchProjectionSource {
-    fn new(db: DatabaseConnection, settings: ForumSettingsProviders) -> Self {
-        Self::with_taxonomy_port(db, settings, Arc::new(NoopForumTaxonomyPort))
-    }
-
-    fn with_taxonomy_port(
+    fn new(
         db: DatabaseConnection,
         settings: ForumSettingsProviders,
         taxonomy_port: Arc<dyn ForumTaxonomyPort>,
+        profiles_reader: Option<Arc<dyn ProfileSummaryReader>>,
     ) -> Self {
         Self {
             discovery: Arc::new(
@@ -103,6 +106,7 @@ impl ForumSearchProjectionSource {
             ),
             db,
             taxonomy_port,
+            profiles_reader,
         }
     }
 
@@ -385,8 +389,13 @@ impl ForumSearchProjectionSource {
         let Some(category) = category else {
             return Ok(None);
         };
-        let author =
-            load_public_author_summary(&self.db, tenant_id, topic.author_id, locale).await?;
+        let author = load_public_author_summary(
+            self.profiles_reader.as_deref(),
+            tenant_id,
+            topic.author_id,
+            locale,
+        )
+        .await?;
         let author_id = public_author_id(author.as_ref());
         let author_handle = public_author_handle(author.as_ref());
         let author_keywords = public_author_keywords(author.as_ref());
@@ -490,8 +499,13 @@ impl ForumSearchProjectionSource {
         let Some(category) = category else {
             return Ok(None);
         };
-        let author =
-            load_public_author_summary(&self.db, tenant_id, reply.author_id, locale).await?;
+        let author = load_public_author_summary(
+            self.profiles_reader.as_deref(),
+            tenant_id,
+            reply.author_id,
+            locale,
+        )
+        .await?;
         let author_id = public_author_id(author.as_ref());
         let author_handle = public_author_handle(author.as_ref());
         let author_keywords = public_author_keywords(author.as_ref());

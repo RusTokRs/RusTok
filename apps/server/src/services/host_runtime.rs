@@ -159,11 +159,6 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
         host
     };
 
-    #[cfg(feature = "mod-profiles")]
-    let host = host.with_shared_value(Arc::new(rustok_profiles::ProfilePresentationService::new(
-        ctx.db_clone(),
-    )) as Arc<dyn rustok_profiles::ProfileSummaryReader>);
-
     if stop.is_stopping() {
         return Err(Error::Message(
             "server shutdown started during host capability composition".to_string(),

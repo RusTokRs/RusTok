@@ -87,7 +87,17 @@ solution reconciliation uses the same topic visibility rule.
 - uses `rustok-taxonomy` as the canonical Category owner (identity, localized copy, hierarchy, routes and presentation);
 - uses `rustok-taxonomy` as a shared dictionary for tag identity;
 - uses the Media owner port for attachment reference retention/release; Forum does not read Media tables.
-- uses `rustok-profiles` for the author presentation contract;
+- Forum Search takes its optional `rustok-profiles-ports::ProfileSummaryReader` from
+  the distribution's runtime extensions. The selected Profiles owner decides what an
+  anonymous reader may see for the exact tenant, author and document locale. Topics
+  and replies omit author identity, handle and search terms when the provider is
+  absent or the author is not admitted; no raw account fields are used as a fallback.
+  With a configured provider, read failures and inconsistent author IDs fail
+  projection instead of replacing an indexed author with an empty result.
+  This changes projection composition, not account-redaction events or existing index
+  data. Rebuild affected indexes before serving a distribution that removed Profiles
+  if its indexes still contain previously projected author fields.
+- The remaining author presentation and mention paths still depend on the Profiles owner;
 - uses `rustok-channel` for visibility and SEO gating;
 - the canonical `use_reactions` engagement setting is persisted in static module
   settings and consumed through the tenant-module runtime API. Forum never imports

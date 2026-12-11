@@ -57,6 +57,8 @@ function requireOrder(source, markers, label) {
 const paths = {
   source: "crates/modules/rustok-forum/src/search_projection.rs",
   author: "crates/modules/rustok-forum/src/search_projection_author.rs",
+  dispatcher: "apps/server/src/services/module_event_dispatcher.rs",
+  host: "apps/server/src/services/host_runtime.rs",
   forumLib: "crates/modules/rustok-forum/src/lib.rs",
   presentation: "crates/modules/rustok-profiles/src/presentation.rs",
   profilesLib: "crates/modules/rustok-profiles/src/lib.rs",
@@ -83,11 +85,13 @@ const paths = {
   deletionContract:
     "crates/modules/rustok-forum/contracts/forum-search-account-deletion-redaction.json",
   contract: "crates/modules/rustok-forum/contracts/forum-search-public-author-summary.json",
-  note: "crates/modules/rustok-forum/docs/forum-23a-search-public-author-summary.md",
+  note: "crates/modules/rustok-forum/docs/README.md",
 };
 
 const source = read(paths.source);
 const author = read(paths.author);
+const dispatcher = read(paths.dispatcher);
+const host = read(paths.host);
 const forumLib = read(paths.forumLib);
 const presentation = read(paths.presentation);
 const profilesLib = read(paths.profilesLib);
@@ -115,8 +119,10 @@ const contract = parseJson(paths.contract);
 requireAll(
   author,
   [
-    "ProfilePresentationService::new(db.clone())",
-    ".find_profile_summary(tenant_id, author_id, Some(locale), None)",
+    "rustok_profiles_ports::{ProfileSummary, ProfileSummaryAudience, ProfileSummaryReader}",
+    ".find_profile_summaries(",
+    "ProfileSummaryAudience::Anonymous",
+    "summary.user_id != author_id",
     "public_author_payload",
     '"user_id": summary.user_id',
     '"handle": summary.handle',
@@ -130,6 +136,8 @@ requireAll(
 rejectAll(
   author,
   [
+    "ProfilePresentationService",
+    "sea_orm",
     '"tags": summary.tags',
     '"preferred_locale": summary.preferred_locale',
     '"visibility": summary.visibility',
@@ -141,7 +149,9 @@ rejectAll(
 requireAll(
   source,
   [
+    ".get::<Arc<dyn ProfileSummaryReader>>()",
     "load_public_author_summary",
+    "self.profiles_reader.as_deref()",
     "handle: author_handle",
     "public_author_keywords",
     '"author": author_payload',
@@ -152,6 +162,21 @@ requireAll(
 );
 rejectAll(source, ['"author_id": topic.author_id', '"author_id": reply.author_id'], paths.source);
 requireMarker(forumLib, "mod search_projection_author;", paths.forumLib);
+
+requireOrder(
+  dispatcher,
+  [
+    "pub fn build_shared_runtime_extensions_with_host_providers(",
+    'if registry.contains("profiles") {',
+    "let reader: Arc<dyn rustok_profiles::ProfileSummaryReader>",
+    "ProfilePresentationService::new(db.clone())",
+    "extensions.insert(reader);",
+    "Ok(Arc::new(extensions))",
+  ],
+  paths.dispatcher,
+);
+requireMarker(host, ".apply_to_host_runtime(host)", paths.host);
+rejectMarker(host, "ProfilePresentationService::new", paths.host);
 
 requireAll(
   presentation,
@@ -244,7 +269,17 @@ for (const [helperPath, helper] of [
   );
   requireOrder(helper, ["db.begin().await?", "publish_profile_updated_in_tx", "txn.commit().await?"], helperPath);
 }
-rejectMarker(localeWrite, "profile_translation", paths.localeWrite);
+requireMarker(localeWrite, "profile_translation::Entity::find()", paths.localeWrite);
+rejectAll(
+  localeWrite,
+  [
+    "profile_translation::ActiveModel",
+    "profile_translation::Entity::insert",
+    "profile_translation::Entity::update",
+    "profile_translation::Entity::delete",
+  ],
+  paths.localeWrite,
+);
 requireAll(
   upsertWrite,
   [
@@ -266,7 +301,8 @@ requireAll(
   cli,
   [
     "let emit_events = !dry_run;",
-    "TransactionalEventBus::new(",
+    "TransactionalEventBus::read_only()",
+    "runtime_publisher(host).await",
     "ProfileMutationService::new(&db, &event_bus)",
     ".backfill_profile_with_event(",
     "let event_published = result.created;",
@@ -290,8 +326,7 @@ requireAll(
 requireAll(
   authDelete,
   [
-    "TransactionalEventBus::new(",
-    "OutboxTransport::new(self.db.clone())",
+    "let event_bus = &self.event_bus;",
     "AuthLifecycleService::deactivate_user_in_tx",
     "redact_profile_for_account_deactivation_in_tx(",
     "revoke_active_sessions(&tx",
@@ -300,7 +335,7 @@ requireAll(
     "Some(context.actor_id)",
     "DomainEvent::UserDeleted { user_id: user.id }",
     "tx.rollback().await.err()",
-    "tx.commit()",
+    'commit_auth_transaction(tx, "delete_user")',
   ],
   paths.authDelete,
 );
@@ -314,8 +349,9 @@ requireOrder(
     "reserve_rbac_invalidation_generation(&tx)",
     ".publish_in_tx(",
     "DomainEvent::UserDeleted { user_id: user.id }",
-    "tx.commit()",
-    "publish_committed_user_invalidation(context.tenant_id, user.id, durable_generation).await",
+    'commit_auth_transaction(tx, "delete_user")',
+    "fence_unconfirmed_user_rbac_commit(settlement, &context.tenant_id, &user.id, true)",
+    "publish_committed_user_invalidation(",
   ],
   paths.authDelete,
 );
@@ -368,17 +404,10 @@ if (deletionContract?.task !== "FORUM-23A11") {
 requireAll(
   note,
   [
-    "Latest slice: `FORUM-23A11`",
-    "ProfilePresentationService",
-    "raw `payload.author_id`",
-    "FORUM-23A11: canonical account deletion redaction",
-    "redact_profile_for_account_deactivation_in_tx",
-    "DomainEvent::UserDeleted",
-    "authenticated administrator",
-    "forum_author:<user_id>",
-    "arbitrary `update_user` status changes",
-    "owner-issued monotonic",
-    "Not run by the implementation agent",
+    "rustok-profiles-ports::ProfileSummaryReader",
+    "no raw account fields are used as a fallback",
+    "read failures and inconsistent author IDs fail",
+    "not account-redaction events or existing index",
   ],
   paths.note,
 );
@@ -407,6 +436,9 @@ if (contract) {
   }
   for (const key of [
     "anonymous_profiles_presentation_is_authoritative",
+    "profiles_reader_is_selected_through_runtime_extensions",
+    "no_reader_projects_null_author",
+    "inconsistent_summary_identity_is_a_projection_error",
     "forum_does_not_copy_profile_privacy_policy",
     "missing_or_denied_profile_projects_null_author",
     "profile_owner_failure_is_retryable_not_empty",
