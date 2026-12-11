@@ -34,7 +34,7 @@ pub const SOCIAL_GRAPH_INDEX_SOURCE: &str = "social_graph.relation.state_changed
 /// Stable bounded outcome code used when a durable DLQ receipt is recovered on redelivery.
 pub const SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE: &str =
     "social_graph.index.dlq_receipt_recovered";
-/// A crashed publisher may be reclaimed after this bounded durable lease.
+/// The lease bounds publisher observation; expiry requires reconciliation, never replay.
 pub const SOCIAL_GRAPH_INDEX_DLQ_PUBLISH_LEASE: Duration = Duration::from_secs(30);
 const OUTBOX_BACKFILL_PAGE_SIZE: usize = 500;
 
