@@ -211,7 +211,9 @@ async fn lock_poison_choice(
         "SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array('rustok.iggy.poison-choice.v1', $1::text, $2::text, $3::text, $4::bigint, $5::bigint)::text, 0))",
         vec![group.to_owned().into(), stream.to_owned().into(), topic.to_owned().into(),
             i64::from(partition).into(), source_offset_value(offset)?],
-    )).await.map_err(storage_error)?;
+    )).await.map_err(storage_error)?.ok_or_else(|| {
+        ConsumerPoisonReceiptError::Storage("poison choice fence returned no row".to_owned())
+    })?;
     Ok(())
 }
 

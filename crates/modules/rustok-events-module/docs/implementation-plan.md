@@ -66,7 +66,9 @@ evolves in its owning crates.
   transaction-scoped physical-source fence and check the competing store on
   the reservation transaction. No broker I/O occurs under the fence. Mixed
   old/new workers and direct unguarded writers are not covered; stop old
-  workers for deployment. Concurrent PostgreSQL proof remains open.
+  workers for deployment. Added an independent PostgreSQL concurrency fixture
+  (owner wins, neutral wins, concurrent claim) and SQLite exact-source
+  settlement/ACK regression; execution evidence remains open.
   Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.
   Events admits cursor opening against shutdown for all three consumers and

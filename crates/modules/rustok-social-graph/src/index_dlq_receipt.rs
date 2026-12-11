@@ -548,6 +548,7 @@ impl SocialGraphIndexDlqReceiptStore {
         let result = async {
             let mut values = vec![uuid_value(publisher_id, backend)];
             values.extend(receipt_key_values(identity, backend));
+            values.extend(exact_source_values(identity)?);
             let updated = transaction
                 .execute_raw(Statement::from_sql_and_values(
                     backend,
@@ -622,12 +623,14 @@ impl SocialGraphIndexDlqReceiptStore {
     ) -> Result<(), SocialGraphIndexDlqReceiptError> {
         let backend = self.db.get_database_backend();
         ensure_supported_backend(backend)?;
+        let mut values = receipt_key_values(identity, backend);
+        values.extend(exact_source_values(identity)?);
         let updated = self
             .db
             .execute_raw(Statement::from_sql_and_values(
                 backend,
                 mark_acknowledged_sql(backend),
-                receipt_key_values(identity, backend),
+                values,
             ))
             .await
             .map_err(storage_error)?;
@@ -830,6 +833,18 @@ fn receipt_key_values(identity: &SocialGraphIndexDlqIdentity, backend: DbBackend
     ]
 }
 
+// A logical owner key locates the receipt; exact physical source authorizes
+// its transition. Never mutate first and validate only when no rows changed.
+fn exact_source_values(identity: &SocialGraphIndexDlqIdentity) -> Result<Vec<SqlValue>, SocialGraphIndexDlqReceiptError> {
+    Ok(vec![
+        identity.source_stream.clone().into(),
+        identity.source_topic.clone().into(),
+        i64::from(identity.source_partition).into(),
+        source_offset_value(identity.source_offset)?,
+        identity.payload.clone().into(),
+    ])
+}
+
 fn insert_receipt_sql(backend: DbBackend) -> String {
     let prefix = placeholder_prefix(backend);
     format!(
@@ -874,14 +889,14 @@ fn claim_receipt_sql(backend: DbBackend) -> String {
 fn mark_published_sql(backend: DbBackend) -> String {
     let prefix = placeholder_prefix(backend);
     format!(
-        "UPDATE social_graph_index_dlq_receipts SET state = 'published', published_at = COALESCE(published_at, CURRENT_TIMESTAMP), publisher_id = NULL, lease_expires_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE publisher_id = {prefix}1 AND tenant_id = {prefix}2 AND consumer_group = {prefix}3 AND event_id = {prefix}4 AND state = 'publishing'"
+        "UPDATE social_graph_index_dlq_receipts SET state = 'published', published_at = COALESCE(published_at, CURRENT_TIMESTAMP), publisher_id = NULL, lease_expires_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE publisher_id = {prefix}1 AND tenant_id = {prefix}2 AND consumer_group = {prefix}3 AND event_id = {prefix}4 AND source_stream = {prefix}5 AND source_topic = {prefix}6 AND source_partition = {prefix}7 AND source_offset = {prefix}8 AND payload = {prefix}9 AND state = 'publishing'"
     )
 }
 
 fn mark_acknowledged_sql(backend: DbBackend) -> String {
     let prefix = placeholder_prefix(backend);
     format!(
-        "UPDATE social_graph_index_dlq_receipts SET state = 'acknowledged', acknowledged_at = COALESCE(acknowledged_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE tenant_id = {prefix}1 AND consumer_group = {prefix}2 AND event_id = {prefix}3 AND state IN ('published', 'acknowledged')"
+        "UPDATE social_graph_index_dlq_receipts SET state = 'acknowledged', acknowledged_at = COALESCE(acknowledged_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE tenant_id = {prefix}1 AND consumer_group = {prefix}2 AND event_id = {prefix}3 AND source_stream = {prefix}4 AND source_topic = {prefix}5 AND source_partition = {prefix}6 AND source_offset = {prefix}7 AND payload = {prefix}8 AND state IN ('published', 'acknowledged')"
     )
 }
 
@@ -1345,6 +1360,29 @@ mod tests {
             .try_get::<i64>("", "count")
             .unwrap();
         assert_eq!(ack_count, 1);
+    }
+
+    #[tokio::test]
+    async fn receipt_acknowledgement_cannot_change_a_conflicting_physical_source() {
+        let (_, store) = standalone_sqlite_store().await;
+        let original = identity(Uuid::new_v4(), Uuid::new_v4(), vec![1, 2, 3]);
+        let publisher = Uuid::new_v4();
+        store.reserve_and_claim(&original, "fixture.poison", 1, publisher, Duration::from_secs(30)).await.unwrap();
+        let mut conflicting = original.clone();
+        conflicting.payload = vec![9];
+        assert!(matches!(
+            store.mark_published(&conflicting, publisher).await,
+            Err(SocialGraphIndexDlqReceiptError::IdentityConflict),
+        ));
+        assert_eq!(store.find(&original).await.unwrap().unwrap().state, SocialGraphIndexDlqReceiptState::Publishing);
+        store.mark_published(&original, publisher).await.unwrap();
+        assert!(matches!(
+            store.mark_acknowledged(&conflicting).await,
+            Err(SocialGraphIndexDlqReceiptError::IdentityConflict),
+        ));
+        assert_eq!(store.find(&original).await.unwrap().unwrap().state, SocialGraphIndexDlqReceiptState::Published);
+        store.mark_acknowledged(&original).await.unwrap();
+        assert_eq!(store.find(&original).await.unwrap().unwrap().state, SocialGraphIndexDlqReceiptState::Acknowledged);
     }
 
     #[tokio::test]

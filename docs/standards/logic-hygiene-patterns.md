@@ -4838,3 +4838,18 @@ on every error. Owner-side build/deployment admission remains separate.
 Source: [manifest mutations](../../apps/server/src/modules/manifest/mod.rs),
 [Forum regression](../../apps/server/src/modules/manifest/tests.rs).
 Regression source authored, not executed.
+
+### P-POISON-CHOICE-ATOMICITY — cross-store terminal choice before external send
+
+Category: durable consumers. Dimensions: concurrency, identity, external effects.
+An owner receipt and a neutral exact-byte receipt are alternative terminal
+choices for the same physical source. An unlocked pair of lookups cannot
+exclude concurrent reservation. Take the common group/source-coordinate
+transaction fence before either receipt's row locks; read the competing owner
+through its read port on the same transaction at READ COMMITTED. Commit before
+physical publication; never hold the fence across broker I/O. Stop old writers
+before rollout. Ordinary owner mutation admission is a separate invariant.
+State transitions must fence exact source coordinates and bytes, not merely a
+logical owner key. Sources: [connector receipt](../../crates/modules/rustok-iggy-connector/src/consumer_poison_receipt.rs),
+[Social Graph receipt](../../crates/modules/rustok-social-graph/src/index_dlq_receipt.rs).
+PostgreSQL concurrency and SQLite exact transition regression sources authored, unrun.
