@@ -177,7 +177,7 @@ fn next_reconciliation_time(row: &blob::Model) -> chrono::DateTime<chrono::Fixed
     let next = row.last_reconciled_at
         .checked_add_signed(chrono::Duration::microseconds(1))
         .unwrap_or(row.last_reconciled_at);
-    Utc::now().fixed_offset().max(next)
+    std::cmp::max(Utc::now().fixed_offset(), next)
 }
 
 const OBJECT_WRITE_WRITING: &str = "writing";
@@ -2614,9 +2614,13 @@ impl MediaService {
             report.inspected += 1;
             let claimed = WriteIntentEntity::update_many()
                 .col_expr(WriteIntentCol::State, sea_orm::sea_query::Expr::value(OBJECT_WRITE_CLEANUP_PENDING))
-                .col_expr(WriteIntentCol::UpdatedAt, sea_orm::sea_query::Expr::value(Utc::now().fixed_offset().max(
-                    intent.updated_at.checked_add_signed(chrono::Duration::microseconds(1)).unwrap_or(intent.updated_at)
-                )))
+                .col_expr(
+                    WriteIntentCol::UpdatedAt,
+                    sea_orm::sea_query::Expr::value(std::cmp::max(
+                        Utc::now().fixed_offset(),
+                        intent.updated_at.checked_add_signed(chrono::Duration::microseconds(1)).unwrap_or(intent.updated_at),
+                    )),
+                )
                 .filter(WriteIntentCol::Id.eq(intent.id))
                 .filter(WriteIntentCol::TenantId.eq(intent.tenant_id))
                 .filter(WriteIntentCol::State.eq(&intent.state))
@@ -3013,7 +3017,7 @@ impl MediaService {
             UploadSessionEntity::update_many()
                 .col_expr(UploadSessionCol::State, sea_orm::sea_query::Expr::value(state.as_str()))
                 .col_expr(UploadSessionCol::AttemptId, sea_orm::sea_query::Expr::value(Option::<Uuid>::None))
-                .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::value(Utc::now().fixed_offset().max(session.updated_at)))
+                .col_expr(UploadSessionCol::UpdatedAt, sea_orm::sea_query::Expr::value(std::cmp::max(Utc::now().fixed_offset(), session.updated_at)))
                 .col_expr(UploadSessionCol::CompletedAt, sea_orm::sea_query::Expr::value(completed.then_some(session.completed_at.unwrap_or(now))))
                 .filter(UploadSessionCol::Id.eq(session.id))
                 .filter(UploadSessionCol::TenantId.eq(session.tenant_id))
