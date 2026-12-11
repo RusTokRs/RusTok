@@ -7,7 +7,7 @@ use rustok_api::{
     has_effective_permission,
 };
 use rustok_core::SecurityContext;
-use rustok_profiles::GqlProfileSummary;
+use rustok_profiles_ports::GqlProfileSummary;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 

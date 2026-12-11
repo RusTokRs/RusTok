@@ -6,7 +6,7 @@ use rustok_api::{
 use rustok_blog_ports::{BlogPublishedPostReadPort, ReadBlogPublishedPost};
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext};
-use rustok_profiles::{GqlProfileSummary, ProfileSummaryAudience};
+use rustok_profiles_ports::{GqlProfileSummary, ProfileSummaryAudience};
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
 use std::collections::{HashMap, HashSet};

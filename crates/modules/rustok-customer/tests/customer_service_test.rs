@@ -1,15 +1,18 @@
 use std::time::Duration;
 
 use rustok_api::{PortActor, PortContext, PortErrorKind};
-use rustok_customer::dto::{CreateCustomerInput, ListCustomersInput, UpdateCustomerInput};
+use rustok_customer::dto::{
+    CreateCustomerInput, ListCustomersInput, ProfileEnrichment, UpdateCustomerInput,
+};
 use rustok_customer::error::CustomerError;
 use rustok_customer::ports::{
     CustomerListProjectionRequest, CustomerProjectionRequest, CustomerReadPort,
 };
 use rustok_customer::services::CustomerService;
 use rustok_outbox::SysEventsMigration;
+use rustok_profiles::ProfilePresentationService;
 use rustok_profiles::dto::{ProfileVisibility, UpsertProfileInput};
-use rustok_profiles::services::ProfileService;
+use rustok_profiles_ports::ProfileSummaryAudience;
 use rustok_test_utils::db::setup_test_db;
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use uuid::Uuid;
@@ -337,7 +340,7 @@ async fn upsert_customer_for_user_updates_existing_profile() {
 }
 
 #[tokio::test]
-async fn customer_bridge_returns_profile_summary_when_linked_user_has_profile() {
+async fn customer_bridge_reads_private_profile_only_for_its_owner() {
     let db = setup_test_db().await;
     support::ensure_customer_schema(&db).await;
     SysEventsMigration
@@ -345,7 +348,7 @@ async fn customer_bridge_returns_profile_summary_when_linked_user_has_profile() 
         .await
         .expect("outbox schema should be available for profile mutation");
     let customer_service = CustomerService::new(db.clone());
-    let profile_service = ProfileService::new(db.clone());
+    let profile_service = ProfilePresentationService::new(db.clone());
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
 
@@ -379,7 +382,7 @@ async fn customer_bridge_returns_profile_summary_when_linked_user_has_profile() 
                 avatar_media_id: None,
                 banner_media_id: None,
                 preferred_locale: Some("en".to_string()),
-                visibility: ProfileVisibility::Public,
+                visibility: ProfileVisibility::Private,
             },
         )
         .await
@@ -387,7 +390,10 @@ async fn customer_bridge_returns_profile_summary_when_linked_user_has_profile() 
 
     let bridged = customer_service
         .get_customer_with_profile(
-            &profile_service,
+            Some(ProfileEnrichment {
+                reader: &profile_service,
+                audience: ProfileSummaryAudience::Authenticated { actor_id: user_id },
+            }),
             tenant_id,
             customer.id,
             Some("en"),
@@ -404,6 +410,21 @@ async fn customer_bridge_returns_profile_summary_when_linked_user_has_profile() 
             .map(|profile| profile.handle.as_str()),
         Some("customer-user")
     );
+    let anonymous = customer_service
+        .get_customer_with_profile(
+            Some(ProfileEnrichment {
+                reader: &profile_service,
+                audience: ProfileSummaryAudience::Anonymous,
+            }),
+            tenant_id,
+            customer.id,
+            Some("en"),
+            Some("en"),
+        )
+        .await
+        .unwrap();
+    assert_eq!(anonymous.customer.id, customer.id);
+    assert!(anonymous.profile.is_none());
 }
 
 #[tokio::test]
@@ -411,7 +432,7 @@ async fn customer_bridge_returns_none_when_profile_is_missing() {
     let db = setup_test_db().await;
     support::ensure_customer_schema(&db).await;
     let service = CustomerService::new(db.clone());
-    let profile_service = ProfileService::new(db);
+    let profile_service = ProfilePresentationService::new(db);
     let tenant_id = Uuid::new_v4();
     let user_id = Uuid::new_v4();
 
@@ -428,7 +449,10 @@ async fn customer_bridge_returns_none_when_profile_is_missing() {
 
     let bridged = service
         .get_customer_with_profile(
-            &profile_service,
+            Some(ProfileEnrichment {
+                reader: &profile_service,
+                audience: ProfileSummaryAudience::Anonymous,
+            }),
             tenant_id,
             customer.id,
             Some("en"),
@@ -439,6 +463,36 @@ async fn customer_bridge_returns_none_when_profile_is_missing() {
 
     assert_eq!(bridged.customer.id, customer.id);
     assert!(bridged.profile.is_none());
+}
+
+#[tokio::test]
+async fn customer_detail_without_profiles_provider_preserves_customer() {
+    let service = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let user_id = Uuid::new_v4();
+    let customer = service
+        .create_customer(
+            tenant_id,
+            CreateCustomerInput {
+                user_id: Some(user_id),
+                ..create_input()
+            },
+        )
+        .await
+        .unwrap();
+
+    let by_customer = service
+        .get_customer_with_profile(None, tenant_id, customer.id, Some("en"), Some("en"))
+        .await
+        .unwrap();
+    let by_user = service
+        .get_customer_by_user_with_profile(None, tenant_id, user_id, Some("en"), Some("en"))
+        .await
+        .unwrap();
+    for detail in [by_customer, by_user] {
+        assert_eq!(detail.customer.id, customer.id);
+        assert!(detail.profile.is_none());
+    }
 }
 
 #[tokio::test]

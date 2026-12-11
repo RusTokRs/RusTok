@@ -1,0 +1,19 @@
+[package]
+name = "rustok-profiles-ports"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Profiles-owned audience and summary read contracts"
+readme = "README.md"
+
+[dependencies]
+async-graphql.workspace = true
+async-trait.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+
+[lints]
+workspace = true

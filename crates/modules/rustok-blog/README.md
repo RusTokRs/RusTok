@@ -216,7 +216,7 @@ copy must use the canonical Taxonomy owner contract.
   and effective availability must be resolved through an owner contract rather than
   by reading another module's lifecycle row.
 - Profiles is optional presentation enrichment. Blog consumes the neutral
-  `rustok-profiles-api` reader contract through host-composed GraphQL runtime data.
+  `rustok-profiles-ports` reader contract through host-composed GraphQL runtime data.
   When the provider is not composed or becomes unavailable, Blog returns posts with
   `author_profile = null` and never queries Profiles-owned tables directly.
 - Depends on `rustok-taxonomy` for the shared tag dictionary and canonical Blog

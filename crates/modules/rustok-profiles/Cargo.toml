@@ -32,6 +32,7 @@ server = [
 ports = []
 
 [dependencies]
+rustok-profiles-ports.workspace = true
 async-graphql = { workspace = true, features = ["dataloader"] }
 async-trait.workspace = true
 chrono = { workspace = true, optional = true }

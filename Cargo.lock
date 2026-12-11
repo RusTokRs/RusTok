@@ -14910,7 +14910,7 @@ dependencies = [
  "rustok-modules",
  "rustok-outbox",
  "rustok-outbox-storage",
- "rustok-profiles",
+ "rustok-profiles-ports",
  "rustok-reactions",
  "rustok-runtime",
  "rustok-seo-targets",
@@ -15019,7 +15019,7 @@ dependencies = [
  "rustok-comments-storefront-support",
  "rustok-core",
  "rustok-graphql",
- "rustok-profiles",
+ "rustok-profiles-ports",
  "rustok-reactions-storefront",
  "rustok-search-storefront",
  "rustok-tenant",
@@ -15835,6 +15835,7 @@ dependencies = [
  "rustok-core",
  "rustok-outbox",
  "rustok-profiles",
+ "rustok-profiles-ports",
  "rustok-test-utils",
  "sea-orm",
  "sea-orm-migration",
@@ -15860,7 +15861,7 @@ dependencies = [
  "rustok-customer",
  "rustok-grid",
  "rustok-grid-leptos",
- "rustok-profiles",
+ "rustok-profiles-ports",
  "rustok-ui-core",
  "rustok-ui-i18n",
  "serde",
@@ -18389,6 +18390,7 @@ dependencies = [
  "rustok-events",
  "rustok-media",
  "rustok-outbox",
+ "rustok-profiles-ports",
  "rustok-social-graph",
  "rustok-storage",
  "rustok-taxonomy",
@@ -18419,6 +18421,17 @@ dependencies = [
  "rustok-runtime",
  "rustok-tenant",
  "serde_json",
+ "uuid",
+]
+
+[[package]]
+name = "rustok-profiles-ports"
+version = "0.1.0"
+dependencies = [
+ "async-graphql",
+ "async-trait",
+ "serde",
+ "thiserror 2.0.21",
  "uuid",
 ]
 
@@ -18716,7 +18729,7 @@ dependencies = [
  "rustok-events",
  "rustok-forum",
  "rustok-outbox",
- "rustok-profiles",
+ "rustok-profiles-ports",
  "rustok-taxonomy",
  "rustok-telemetry",
  "sea-orm",

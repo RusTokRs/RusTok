@@ -64,13 +64,13 @@ for (const marker of [
   'async fn list_profile_enrichment(',
   'self.get_customer(tenant_id, request.customer_id)',
   'self.get_customer_by_user(tenant_id, request.user_id)',
-  'self.list_customers(',
   'crate::CustomerService::list_profile_enrichment(self, tenant_id, &request.user_ids)',
   'require_customer_read_policy(&context, owner_operation)?;',
   'validate_customer_list_projection_request(&context, owner_operation, &request)?;',
   'let tenant_id = parse_port_tenant_id(&context, owner_operation)?;',
   'customer_error_to_port_error(&context, owner_operation, error)',
 ]) requireText(ports, marker, `${paths.ports}: preserved read contract`);
+if (!/self\s*\.list_customers\(/.test(ports)) failures.push(`${paths.ports}: missing delegated list query`);
 
 for (const marker of [
   'Validation(String)',
@@ -78,7 +78,7 @@ for (const marker of [
   'CustomerByUserNotFound(Uuid)',
   'DuplicateEmail(String)',
   'DuplicateUserLink(Uuid)',
-  'Profile(#[from] rustok_profiles::ProfileError)',
+  'Profile(#[from] rustok_profiles_ports::ProfileSummaryReadError)',
   'Database(#[from] DbErr)',
 ]) requireText(errorSource, marker, `${paths.error}: owner error shape`);
 

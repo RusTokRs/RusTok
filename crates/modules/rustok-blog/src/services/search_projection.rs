@@ -15,7 +15,7 @@ use rustok_core::search_projection::{
     SearchProjectionSource, SearchProjectionSourceFactory,
 };
 use rustok_core::{Error, ModuleRuntimeExtensions, Result};
-use rustok_profiles::{ProfileSummaryAudience, ProfileSummaryReader};
+use rustok_profiles_ports::{ProfileSummaryAudience, ProfileSummaryReader};
 
 use crate::domain::state_machine::BlogPostStatus;
 use crate::dto::PublishedPostCursor;

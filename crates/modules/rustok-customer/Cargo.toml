@@ -17,7 +17,7 @@ async-trait.workspace = true
 chrono.workspace = true
 rustok-core.workspace = true
 rustok-api.workspace = true
-rustok-profiles = { workspace = true, features = ["server"] }
+rustok-profiles-ports.workspace = true
 sea-orm.workspace = true
 sea-orm-migration.workspace = true
 serde.workspace = true
@@ -29,6 +29,7 @@ uuid.workspace = true
 validator.workspace = true
 
 [dev-dependencies]
+rustok-profiles = { workspace = true, features = ["server"] }
 tokio.workspace = true
 rustok-test-utils.workspace = true
 rustok-outbox.workspace = true

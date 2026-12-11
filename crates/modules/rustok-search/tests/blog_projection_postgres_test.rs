@@ -20,7 +20,7 @@ use async_trait::async_trait;
 use rustok_blog::BlogSearchProjectionSource;
 use rustok_core::{MigrationSource, events::EventHandler};
 use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope};
-use rustok_profiles::api::{
+use rustok_profiles_ports::{
     ProfileSummary, ProfileSummaryAudience, ProfileSummaryReadResult, ProfileSummaryReader,
     ProfileSummaryVisibility,
 };

@@ -21,7 +21,7 @@
 - Separates customer identity from admin/runtime users while allowing tenant-scoped optional linkage by `user_id`.
 - Provides `CustomerReadPort` as transport-neutral read-projection provider for commerce checkout and order customer snapshots.
 - Implements `InProcessCustomerReadPort` with retained local outcome diagnostics and policy admission enforcement.
-- Optional profile enrichment via `rustok-profiles` integration.
+- Optional profile enrichment via `ProfileEnrichment` and `rustok-profiles-ports`; no provider returns the customer without a profile.
 - Leptos admin package in `admin/` (`rustok-customer-admin`).
 
 ## Minimum Contract Set

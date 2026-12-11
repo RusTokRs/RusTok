@@ -11,11 +11,11 @@ use validator::Validate;
 
 use rustok_api::normalize_locale_tag;
 use rustok_core::generate_id;
-use rustok_profiles::ProfilesReader;
+use rustok_profiles_ports::ProfileSummary;
 
 use crate::dto::{
     CreateCustomerInput, CustomerResponse, CustomerWithProfileResponse, ListCustomersInput,
-    UpdateCustomerInput,
+    ProfileEnrichment, UpdateCustomerInput,
 };
 use crate::entities;
 use crate::error::{CustomerError, CustomerResult};
@@ -220,9 +220,9 @@ impl CustomerService {
         Ok((items, total))
     }
 
-    pub async fn get_customer_with_profile<R: ProfilesReader>(
+    pub async fn get_customer_with_profile(
         &self,
-        reader: &R,
+        enrichment: Option<ProfileEnrichment<'_>>,
         tenant_id: Uuid,
         customer_id: Uuid,
         requested_locale: Option<&str>,
@@ -230,7 +230,7 @@ impl CustomerService {
     ) -> CustomerResult<CustomerWithProfileResponse> {
         let customer = self.get_customer(tenant_id, customer_id).await?;
         let profile = load_customer_profile(
-            reader,
+            enrichment,
             tenant_id,
             customer.user_id,
             requested_locale,
@@ -241,9 +241,9 @@ impl CustomerService {
         Ok(CustomerWithProfileResponse { customer, profile })
     }
 
-    pub async fn get_customer_by_user_with_profile<R: ProfilesReader>(
+    pub async fn get_customer_by_user_with_profile(
         &self,
-        reader: &R,
+        enrichment: Option<ProfileEnrichment<'_>>,
         tenant_id: Uuid,
         user_id: Uuid,
         requested_locale: Option<&str>,
@@ -251,7 +251,7 @@ impl CustomerService {
     ) -> CustomerResult<CustomerWithProfileResponse> {
         let customer = self.get_customer_by_user(tenant_id, user_id).await?;
         let profile = load_customer_profile(
-            reader,
+            enrichment,
             tenant_id,
             customer.user_id,
             requested_locale,
@@ -505,19 +505,26 @@ fn map_customer(customer: entities::customer::Model) -> CustomerResponse {
     }
 }
 
-async fn load_customer_profile<R: ProfilesReader>(
-    reader: &R,
+async fn load_customer_profile(
+    enrichment: Option<ProfileEnrichment<'_>>,
     tenant_id: Uuid,
     user_id: Option<Uuid>,
     requested_locale: Option<&str>,
     tenant_default_locale: Option<&str>,
-) -> CustomerResult<Option<rustok_profiles::ProfileSummary>> {
-    let Some(user_id) = user_id else {
+) -> CustomerResult<Option<ProfileSummary>> {
+    let (Some(enrichment), Some(user_id)) = (enrichment, user_id) else {
         return Ok(None);
     };
 
-    reader
-        .find_profile_summary(tenant_id, user_id, requested_locale, tenant_default_locale)
-        .await
-        .map_err(CustomerError::from)
+    let mut summaries = enrichment
+        .reader
+        .find_profile_summaries(
+            tenant_id,
+            &[user_id],
+            requested_locale,
+            tenant_default_locale,
+            enrichment.audience,
+        )
+        .await?;
+    Ok(summaries.remove(&user_id))
 }
