@@ -21,8 +21,8 @@ pub use crate::tcp_protocol::DEFAULT_MAX_COMMENTS_FRAME_BYTES;
 /// Each operation opens one channel, wraps the typed request in a versioned
 /// credential envelope, applies the port deadline to preparation and the complete
 /// exchange, and closes the channel after one typed reply. Reads and the
-/// host-owned system moderation path use the configured service bearer. User-
-/// owned writes use a short-lived signed delegation when a signer is configured.
+/// host-owned system moderation path use the configured service bearer. User
+/// writes, including moderation, use a short-lived signed delegation when a signer is configured.
 ///
 /// The default connector is the built-in plaintext loopback-only compatibility
 /// channel. A host may inject an authenticated encrypted connector without

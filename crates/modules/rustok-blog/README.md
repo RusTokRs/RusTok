@@ -540,9 +540,12 @@ policy is substituted.
 Both admin clients retain moderation commands across ambiguous responses and tab
 reloads. The current boolean mutation does not identify a durable rejection;
 recovery can remain blocked pending operator investigation. The owner port still
-lacks a required comment revision for stale-decision admission and the TCP
-moderation path still uses system attribution instead of a verified human actor.
-Mounted browser and owner/transport acceptance remain unverified. See the
+lacks a required comment revision for stale-decision admission. Blog now forwards
+the authenticated moderator and permission ceiling; signed TCP delegation covers
+user moderation, while the explicit system path retains the service bearer.
+Receipts recorded under the previous system actor cannot be safely adopted by a
+user; investigate unresolved pre-cutover commands rather than resubmitting them
+with a new key. Mounted browser and owner/transport acceptance remain unverified. See the
 [moderation recovery plan](docs/implementation-plan.md#moderation-command-recovery-2026-12-11).
 
 Complete reference certification remains pending. Blog's shared test schema now

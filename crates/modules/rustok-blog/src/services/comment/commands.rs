@@ -299,30 +299,18 @@ impl CommentService {
         self.ensure_post_exists(tenant_id, post_id).await?;
 
         let timeout = self.comments_port_timeout(tenant_id).await;
-        let context = match security.user_id {
-            // The write crosses into the Comments owner under system delegation
-            // (Blog already enforced `comments:moderate` above), but the human
-            // moderator must stay attributable in the audit trail.
-            Some(moderator_id) => comments_write_port_context(
-                tenant_id,
-                &SecurityContext::system(),
-                locale,
-                "moderate",
-                comment_id,
-                input.command_id,
-                timeout,
-            )?
-            .with_claim(format!("blog_moderator:{moderator_id}")),
-            None => comments_write_port_context(
-                tenant_id,
-                &SecurityContext::system(),
-                locale,
-                "moderate",
-                comment_id,
-                input.command_id,
-                timeout,
-            )?,
-        };
+        // Preserve the authenticated principal and its effective permission ceiling.
+        // Comments authorizes this actor again, binds the receipt to it, and
+        // publishes the status-change event with its user identity.
+        let context = comments_write_port_context(
+            tenant_id,
+            &security,
+            locale,
+            "moderate",
+            comment_id,
+            input.command_id,
+            timeout,
+        )?;
         let record = call_comments_port(
             tenant_id,
             timeout,

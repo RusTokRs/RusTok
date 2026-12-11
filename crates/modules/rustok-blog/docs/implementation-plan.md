@@ -2289,7 +2289,8 @@ checks were executed. Leptos now has a corresponding scoped session journal and
 verifies the expected principal on native and explicit-bearer GraphQL dispatch.
 Both clients expose explicit same-command retry. Rust regression source covers
 scope, target and serialization. Typed terminal rejection, moderation revision
-preconditions, TCP user attribution and browser verification remain open.
+preconditions and browser verification remain open. TCP user attribution is
+implemented at source level below.
 
 Queue provenance is now checked against post, actor, tenant, page and refresh
 generation before Leptos renders or starts a new moderation decision. A page
@@ -2299,3 +2300,16 @@ commands outside the displayed page. The retained-command retry remains
 independent of queue membership. This is UI snapshot fencing, not owner-level
 optimistic concurrency; that precondition is still pending. The regression
 source is unrun.
+
+Blog now passes the real moderator and effective permission claims through the
+Comments port. The existing signed TCP user delegation accepts status changes;
+the complete request digest, principal replacement, deadline, replay nonce and
+owner authorization remain unchanged. Explicit system moderation retains its
+service bearer. Both fixed and reloadable TCP profiles use the same signer and
+verification implementation. The owner receipt binds the real user instead of
+the system actor, and the existing transactional status event uses that user ID.
+Pre-cutover system receipts have no trustworthy human attribution and must not
+be adopted by a different principal; unresolved commands need operator review.
+Regression sources cover signed authority, tampering, bearer rejection for a
+user request, nonce replay, fresh delegation for the same logical command and
+cross-moderator receipt rejection. No tests or compilation were executed.

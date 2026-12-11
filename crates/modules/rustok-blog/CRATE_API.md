@@ -578,5 +578,9 @@ Blog delegates moderation to Comments. The Comments port fences its active owner
 Both administrative clients retain the moderation command UUID, target, decision
 and requested locale in actor/tenant/post-scoped tab session storage. Explicit
 retry does not depend on queue membership. Positive acknowledgement clears the
-exact retained predecessor. Typed durable rejection, predecessor revision
-admission and TCP human actor attribution remain open owner/transport gaps.
+exact retained predecessor. Blog moderation forwards the actual authenticated
+actor and effective permissions to Comments. The signed TCP delegation binds
+the user, tenant, operation and complete request; the owner rechecks permissions
+and binds the receipt and status event to that actor. Typed durable rejection
+and predecessor revision admission remain open owner/transport gaps. Receipts
+created under the former system actor are not transferable to a user.

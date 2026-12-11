@@ -651,13 +651,14 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
         Some(Uuid::new_v4()),
         [Permission::COMMENTS_MODERATE],
     );
+    let command_id = Uuid::new_v4();
     let moderated = comment_service
         .moderate_comment(
             tenant_id,
             comment.id,
-            comment_moderator,
+            comment_moderator.clone(),
             ModerateCommentInput {
-                command_id: Uuid::new_v4(),
+                command_id,
                 status: ModerateCommentStatus::Approved,
                 locale: Some("en".to_string()),
             },
@@ -665,6 +666,43 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
         )
         .await?;
     assert_eq!(moderated.status, "approved");
+
+    // Exact replay by the original authenticated moderator succeeds.
+    let replay = comment_service
+        .moderate_comment(
+            tenant_id,
+            comment.id,
+            comment_moderator,
+            ModerateCommentInput {
+                command_id,
+                status: ModerateCommentStatus::Approved,
+                locale: Some("en".to_string()),
+            },
+            Some("en"),
+        )
+        .await?;
+    assert_eq!(replay.status, "approved");
+
+    // A second moderator cannot adopt the first moderator's receipt.
+    let other_moderator = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::COMMENTS_MODERATE],
+    );
+    assert!(comment_service
+        .moderate_comment(
+            tenant_id,
+            comment.id,
+            other_moderator,
+            ModerateCommentInput {
+                command_id,
+                status: ModerateCommentStatus::Approved,
+                locale: Some("en".to_string()),
+            },
+            Some("en"),
+        )
+        .await
+        .is_err());
 
     let without_grant = SecurityContext::from_permissions(
         UserRole::Manager,

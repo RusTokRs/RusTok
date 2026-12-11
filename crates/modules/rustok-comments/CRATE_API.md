@@ -58,3 +58,13 @@ Deliberate public modules and exports:
 - `CommentsError::ThreadClosed`: attempts to add comments to a closed thread.
 - `CommentsError::Database`: underlying persistence failure.
 - `CommentsError::Conflict`: thread identity conflict.
+
+### Moderation principal
+
+User moderation uses the authenticated user actor, including signed TCP
+delegation bound to the complete status request. The Comments owner enforces
+its own moderation permission before receipt admission/replay and uses that
+principal for the transactional status-change event. A service bearer does not
+authorize user-claimed moderation in the standard delegating resolver. Explicit
+system moderation remains a separate service-authority operation. Runtime
+acceptance of the new user path remains pending.
