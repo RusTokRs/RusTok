@@ -322,8 +322,8 @@ pub struct AssignableRolesData {
 }
 
 pub(super) const ROLE_ASSIGNMENT_HISTORY_QUERY: &str = r#"
-query RbacRoleAssignmentHistory($after: String) {
-  rbacRoleAssignmentHistory(after: $after) {
+query RbacRoleAssignmentHistory($after: String, $userId: UUID) {
+  rbacRoleAssignmentHistory(after: $after, userId: $userId) {
     items { cursor actorId userId occurredAt previousRoles { id slug } assignedRole { id slug } }
     nextAfter
   }

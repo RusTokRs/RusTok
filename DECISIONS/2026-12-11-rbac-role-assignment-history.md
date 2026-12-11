@@ -84,12 +84,15 @@ each page. It neither refreshes nor widens the caller's authority. The
 credential context is not copied into history. Channel and locale do not
 affect the assignment scope; timestamps are UTC.
 
-Both admin hosts use `rbacRoleAssignmentHistory(after: String)` through
-their verified session transport. The owner returns at most 20 rows from the
-routed tenant ordered by irreversible generation descending. The cursor
-identifies a position and is tenant-bound, not an authorization proof.
-The query uses the existing primary key. No lookup in live user or role
-tables rewrites the historical snapshot.
+Both admin hosts use `rbacRoleAssignmentHistory(after: String, userId: UUID)`
+through their verified session transport. The optional exact user UUID
+matches the historical target, not the actor. A nil UUID is invalid. A
+deleted user can still match: the filter reads the journal only, with no
+join to live users or roles. The owner applies the tenant and user
+predicates before reading up to 20 entries plus lookahead, ordered by
+generation descending using the existing ordering key. The cursor identifies
+a position in the same tenant and user filter and is not an authorization
+proof. An unfiltered cursor remains valid only for the unfiltered journal.
 
 ## Events and projections
 
@@ -122,7 +125,8 @@ multi-membership repair, no-op, rollback on append/outbox failure, and tenant
 cascade behavior. The SQLite owner regression covers exact snapshots, rollback,
 suppressed writes, live role deletion, and tenant cascade. PostgreSQL rollout
 and contention verification remain pending. Focused read regressions cover
-tenant-bound continuations and the need for both permissions.
+tenant- and user-bound continuations, target filtering without a live account
+join, and the need for both permissions.
 
 
 ## Consequences

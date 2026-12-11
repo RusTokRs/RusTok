@@ -5,10 +5,13 @@ import type { ColumnDef, StockFeatures } from '@tanstack/react-table';
 import { useFormatter, useTranslations } from '@rustok/next-fluent/client';
 import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { Button } from '@/shared/ui/shadcn/button';
+import { Input } from '@/shared/ui/shadcn/input';
+import { Label } from '@/shared/ui/shadcn/label';
 import { DataTableShell } from '@/widgets/data-table/data-table-shell';
 import { DataTableCursorPagination } from '@/widgets/data-table/data-table-pagination';
 import {
   loadRoleAssignmentHistory,
+  parseHistoryUserFilter,
   type AssignmentHistoryEntry,
   type HistoryRole
 } from '../api/assignment-history';
@@ -28,21 +31,41 @@ export function AssignmentHistory({
 }) {
   const t = useTranslations('rbac');
   const formatter = useFormatter();
-  const [cursors, setCursors] = useState<(string | null)[]>([null]);
+  const [{ userId, cursors }, setNavigation] = useState<{
+    userId: string | null;
+    cursors: (string | null)[];
+  }>({ userId: null, cursors: [null] });
+  const [userDraft, setUserDraft] = useState('');
+  const [invalidUser, setInvalidUser] = useState(false);
   const after = cursors.at(-1) ?? null;
   const load = useCallback(
     () =>
       loadRoleAssignmentHistory(
         { tenantId, tenantSlug, expectedSessionId },
+        userId,
         after
       ),
-    [tenantId, tenantSlug, expectedSessionId, after]
+    [tenantId, tenantSlug, expectedSessionId, userId, after]
   );
   const { result, reload } = useAdminQuery(load, {
     retainResultOnReload: false
   });
   const page = result.status === 'ready' ? result.data : null;
   const next = page?.nextAfter;
+
+  function applyUserFilter(draft: string) {
+    const user = parseHistoryUserFilter(draft);
+    if (user === undefined) {
+      setInvalidUser(true);
+      return;
+    }
+    setInvalidUser(false);
+    setUserDraft(user ?? '');
+    setNavigation((current) =>
+      current.userId === user ? current : { userId: user, cursors: [null] }
+    );
+  }
+
   const columns = useMemo<
     ColumnDef<StockFeatures, AssignmentHistoryEntry, unknown>[]
   >(
@@ -107,13 +130,51 @@ export function AssignmentHistory({
           variant='outline'
           size='sm'
           onClick={() => {
-            setCursors([null]);
+            setNavigation((current) => ({ ...current, cursors: [null] }));
             reload();
           }}
         >
           {t('history-refresh')}
         </Button>
       </div>
+      <form
+        className='flex flex-wrap items-end gap-3'
+        onSubmit={(event) => {
+          event.preventDefault();
+          applyUserFilter(userDraft);
+        }}
+      >
+        <div className='space-y-1'>
+          <Label htmlFor='rbac-history-user-filter'>
+            {t('history-filterUser')}
+          </Label>
+          <Input
+            id='rbac-history-user-filter'
+            className='w-80 max-w-full'
+            maxLength={64}
+            autoComplete='off'
+            value={userDraft}
+            onChange={(event) => setUserDraft(event.target.value)}
+            aria-invalid={invalidUser}
+          />
+        </div>
+        <Button type='submit' variant='outline'>
+          {t('history-applyUser')}
+        </Button>
+        <Button
+          type='button'
+          variant='ghost'
+          onClick={() => applyUserFilter('')}
+          disabled={!userDraft && !userId && !invalidUser}
+        >
+          {t('history-clearUser')}
+        </Button>
+      </form>
+      {invalidUser && (
+        <p role='alert' className='text-destructive'>
+          {t('history-invalidUser')}
+        </p>
+      )}
       {result.status === 'loading' && (
         <p role='status'>{t('history-loading')}</p>
       )}
@@ -125,7 +186,7 @@ export function AssignmentHistory({
       {page && (
         <DataTableShell
           ariaLabel={t('history-title')}
-          emptyMessage={t('history-empty')}
+          emptyMessage={t(userId ? 'history-noUserMatches' : 'history-empty')}
           columns={columns}
           enableSorting={false}
           data={page.items}
@@ -135,9 +196,14 @@ export function AssignmentHistory({
               onPrevious={
                 cursors.length > 1
                   ? () =>
-                      setCursors((current) =>
-                        current.length > 1 && current.at(-1) === after
-                          ? current.slice(0, -1)
+                      setNavigation((current) =>
+                        current.userId === userId &&
+                        current.cursors.length > 1 &&
+                        current.cursors.at(-1) === after
+                          ? {
+                              ...current,
+                              cursors: current.cursors.slice(0, -1)
+                            }
                           : current
                       )
                   : undefined
@@ -145,9 +211,11 @@ export function AssignmentHistory({
               onNext={
                 next && !cursors.includes(next)
                   ? () =>
-                      setCursors((current) =>
-                        current.at(-1) === after && !current.includes(next)
-                          ? [...current, next]
+                      setNavigation((current) =>
+                        current.userId === userId &&
+                        current.cursors.at(-1) === after &&
+                        !current.cursors.includes(next)
+                          ? { ...current, cursors: [...current.cursors, next] }
                           : current
                       )
                   : undefined

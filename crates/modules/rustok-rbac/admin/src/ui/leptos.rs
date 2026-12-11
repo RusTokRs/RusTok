@@ -1152,6 +1152,20 @@ fn RbacPermissionsGridSection(
     }
 }
 
+#[derive(Default)]
+struct RoleHistoryNavigation {
+    revision: u64,
+    user_id: Option<uuid::Uuid>,
+    cursors: Vec<String>,
+}
+
+impl RoleHistoryNavigation {
+    fn restart(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.cursors.clear();
+    }
+}
+
 #[component]
 fn RoleAssignmentHistory(
     scope: RbacMutationScope,
@@ -1165,31 +1179,34 @@ fn RoleAssignmentHistory(
     let loc = StoredValue::new(locale);
     let label =
         move |key: &str, fallback: &str| loc.with_value(|loc| t(loc.as_deref(), key, fallback));
-    let navigation = RwSignal::new((0u64, Vec::<String>::new()));
+    let navigation = RwSignal::new(RoleHistoryNavigation::default());
+    let (user_draft, set_user_draft) = signal(String::new());
+    let invalid_user = RwSignal::new(false);
     let open = RwSignal::new(false);
     let data = loaded_resource(
         move || {
-            navigation.with(|(revision, cursors)| {
+            navigation.with(|nav| {
                 (
-                    *revision,
-                    cursors.last().cloned(),
+                    nav.revision,
+                    nav.cursors.last().cloned(),
+                    nav.user_id,
                     open.get() && is_current.get(),
                 )
             })
         },
-        move |(revision, after, admitted)| {
+        move |(revision, after, user_id, admitted)| {
             let request = admitted.then(|| request.get_value());
             async move {
                 let expected_after = after.clone();
                 let page = match request {
                     Some((scope, token, tenant, locale)) => {
                         transport::fetch_role_assignment_history(
-                            token, tenant, locale, scope, after,
+                            token, tenant, locale, scope, user_id, after,
                         )
                         .await
                         .map_err(|error| error.to_string())
                         .and_then(|page| {
-                            if page.matches_request(expected_after.as_deref()) {
+                            if page.matches_request(user_id, expected_after.as_deref()) {
                                 Ok(Some(page))
                             } else {
                                 Err("Invalid RBAC role history response".into())
@@ -1209,11 +1226,23 @@ fn RoleAssignmentHistory(
         GridColumnDef::new("before", label("rbac.history.before", "Previous roles")).width(245),
         GridColumnDef::new("after", label("rbac.history.after", "Assigned role")).width(225),
     ]);
-    let reset = move || {
-        navigation.update(|(generation, cursors)| {
-            *generation = generation.wrapping_add(1);
-            cursors.clear();
-        })
+    let reset = move || navigation.update(RoleHistoryNavigation::restart);
+    let apply_user = move |draft: String| {
+        if !is_current.get_untracked() {
+            return;
+        }
+        let Ok(user_id) = crate::core::parse_history_user_filter(&draft) else {
+            invalid_user.set(true);
+            return;
+        };
+        invalid_user.set(false);
+        set_user_draft.set(user_id.map(|id| id.to_string()).unwrap_or_default());
+        navigation.update(|nav| {
+            if nav.user_id != user_id {
+                nav.user_id = user_id;
+                nav.restart();
+            }
+        });
     };
     view! {
         <Show when=move || is_current.get()>
@@ -1231,28 +1260,51 @@ fn RoleAssignmentHistory(
                     </Button>
                 </div>
                 <Show when=move || open.get()>
+                    <form class="flex flex-wrap items-end gap-3" on:submit=move |event| {
+                        event.prevent_default();
+                        apply_user(user_draft.get_untracked());
+                    }>
+                        <div class="space-y-1">
+                            <Label r#for="rbac-history-user-filter">{label("rbac.history.userFilter", "User UUID")}</Label>
+                            <Input id="rbac-history-user-filter" value=user_draft set_value=set_user_draft
+                                class="w-80 max-w-full" attr:autocomplete="off" attr:maxlength="64"
+                                invalid=Signal::derive(move || invalid_user.get()) />
+                        </div>
+                        <Button r#type="submit" variant=ButtonVariant::Outline>{label("rbac.history.applyUser", "Filter")}</Button>
+                        <Button r#type="button" variant=ButtonVariant::Ghost
+                            disabled=Signal::derive(move || user_draft.with(String::is_empty)
+                                && navigation.with(|nav| nav.user_id.is_none()) && !invalid_user.get())
+                            on_click=Box::new(move || apply_user(String::new()))>
+                            {label("rbac.history.clearUser", "Clear")}
+                        </Button>
+                    </form>
+                    <Show when=move || invalid_user.get()>
+                        <p role="alert" class="text-destructive">
+                            {label("rbac.history.invalidUser", "Enter a valid user UUID. The current filter has not changed.")}
+                        </p>
+                    </Show>
                     <Suspense fallback=move || view! { <p role="status">{label("rbac.history.loading", "Loading history…")}</p> }>
                         {move || {
-                            let generation = navigation.with(|nav| nav.0);
+                            let (generation, filtered) = navigation.with(|nav| (nav.revision, nav.user_id.is_some()));
                             match data.get().filter(|(revision, _)| *revision == generation && is_current.get()) {
                                 Some((_, Ok(Some(page)))) => {
-                                    let has_previous = navigation.with(|nav| !nav.1.is_empty());
+                                    let has_previous = navigation.with(|nav| !nav.cursors.is_empty());
                                     let pager = GridCursorPagination {
                                         on_previous: has_previous.then(|| Callback::new(move |_| {
                                             if is_current.get_untracked() {
-                                                navigation.update(|(revision, cursors)| {
-                                                    if *revision == generation && cursors.pop().is_some() {
-                                                        *revision = revision.wrapping_add(1);
+                                                navigation.update(|nav| {
+                                                    if nav.revision == generation && nav.cursors.pop().is_some() {
+                                                        nav.revision = nav.revision.wrapping_add(1);
                                                     }
                                                 });
                                             }
                                         })),
                                         on_next: page.next_after.map(|after| Callback::new(move |_| {
                                             if is_current.get_untracked() {
-                                                navigation.update(|(revision, cursors)| {
-                                                    if *revision == generation && !cursors.contains(&after) {
-                                                        cursors.push(after.clone());
-                                                        *revision = revision.wrapping_add(1);
+                                                navigation.update(|nav| {
+                                                    if nav.revision == generation && !nav.cursors.contains(&after) {
+                                                        nav.cursors.push(after.clone());
+                                                        nav.revision = nav.revision.wrapping_add(1);
                                                     }
                                                 });
                                             }
@@ -1280,7 +1332,11 @@ fn RoleAssignmentHistory(
                                             data=Signal::derive(move || rows.get_value())
                                             key_fn=|row: &RoleAssignmentHistoryEntry| row.cursor.clone()
                                             cell_renderer=cells cursor_pagination=pager allow_infinite_scroll=false
-                                            empty_message=label("rbac.history.empty", "No recorded role changes.")
+                                            empty_message=if filtered {
+                                                label("rbac.history.noUserMatches", "No recorded role changes for this user.")
+                                            } else {
+                                                label("rbac.history.empty", "No recorded role changes.")
+                                            }
                                             aria_label=label("rbac.history.title", "Role assignment history")
                                         />
                                     }.into_any()

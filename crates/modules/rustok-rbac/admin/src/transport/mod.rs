@@ -170,6 +170,7 @@ pub async fn fetch_role_assignment_history(
     tenant_slug: Option<String>,
     locale: Option<String>,
     scope: RbacMutationScope,
+    user_id: Option<uuid::Uuid>,
     after: Option<String>,
 ) -> UiTransportResult<crate::model::RoleAssignmentHistoryPage> {
     let native_scope = scope.clone();
@@ -179,8 +180,23 @@ pub async fn fetch_role_assignment_history(
         selected_transport_path(),
         UiTransportRetrySafety::SafeToRetry,
         false,
-        || native_server_adapter::role_assignment_history_native(native_scope, native_after),
-        || graphql_adapter::fetch_role_assignment_history(token, tenant_slug, locale, scope, after),
+        || {
+            native_server_adapter::role_assignment_history_native(
+                native_scope,
+                user_id,
+                native_after,
+            )
+        },
+        || {
+            graphql_adapter::fetch_role_assignment_history(
+                token,
+                tenant_slug,
+                locale,
+                scope,
+                user_id,
+                after,
+            )
+        },
     )
     .await
 }

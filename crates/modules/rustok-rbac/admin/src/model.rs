@@ -224,16 +224,17 @@ pub struct RoleAssignmentHistoryPage {
 }
 
 impl RoleAssignmentHistoryPage {
-    pub(crate) fn matches_request(&self, after: Option<&str>) -> bool {
+    pub(crate) fn matches_request(&self, user_id: Option<Uuid>, after: Option<&str>) -> bool {
         let mut seen = std::collections::HashSet::new();
         self.items.len() <= 20
             && self.items.iter().all(|entry| {
                 !entry.cursor.is_empty()
-                    && entry.cursor.len() <= 65
+                    && entry.cursor.len() <= if user_id.is_some() { 102 } else { 65 }
                     && Some(entry.cursor.as_str()) != after
                     && seen.insert(entry.cursor.as_str())
                     && !entry.actor_id.is_nil()
                     && !entry.user_id.is_nil()
+                    && user_id.is_none_or(|expected| entry.user_id == expected)
                     && !entry.occurred_at.is_empty()
                     && !entry.assigned_role.id.is_nil()
                     && entry

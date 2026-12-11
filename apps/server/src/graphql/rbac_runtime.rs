@@ -56,6 +56,7 @@ impl RbacGraphqlRoleWriter for ServerRbacGraphqlRoleWriter {
         tenant_id: Uuid,
         actor_id: Uuid,
         session_id: Uuid,
+        user_id: Option<Uuid>,
         after: Option<String>,
     ) -> Result<rustok_rbac::RoleAssignmentHistoryPage, RbacGraphqlRoleWriteError> {
         use crate::services::rbac_request_scope::{
@@ -93,12 +94,17 @@ impl RbacGraphqlRoleWriter for ServerRbacGraphqlRoleWriter {
                 .map_err(|_| denied())
         };
         verify().await?;
-        let page =
-            rustok_rbac::read_role_assignment_history_on(&self.db, tenant_id, after.as_deref())
-                .await;
+        let page = rustok_rbac::read_role_assignment_history_on(
+            &self.db,
+            tenant_id,
+            user_id,
+            after.as_deref(),
+        )
+        .await;
         verify().await?;
         page.map_err(|error| match error {
-            RoleAssignmentHistoryReadError::InvalidCursor => {
+            RoleAssignmentHistoryReadError::InvalidCursor
+            | RoleAssignmentHistoryReadError::InvalidUser => {
                 RbacGraphqlRoleWriteError::Conflict(error.to_string())
             }
             RoleAssignmentHistoryReadError::Storage(error) => {

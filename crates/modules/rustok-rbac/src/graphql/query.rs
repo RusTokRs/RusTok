@@ -61,16 +61,18 @@ impl RbacQuery {
     }
 
     /// Newest committed operator replacements in this tenant (up to 20).
-    /// Continue with the returned nextAfter in the same tenant.
+    /// Optionally filter by the historical target user UUID, not the actor.
+    /// Continue with nextAfter in the same tenant and with the same user filter.
     async fn rbac_role_assignment_history(
         &self,
         ctx: &Context<'_>,
         after: Option<String>,
+        user_id: Option<uuid::Uuid>,
     ) -> Result<crate::RoleAssignmentHistoryPage> {
         let (auth, tenant) = history_principal(ctx)?;
         ctx.data::<super::RbacGraphqlRoleWriterHandle>()?
             .0
-            .list_role_assignment_history(tenant, auth.user_id, auth.session_id, after)
+            .list_role_assignment_history(tenant, auth.user_id, auth.session_id, user_id, after)
             .await
             .map_err(super::mutation::map_role_write_error)
     }

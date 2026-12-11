@@ -534,3 +534,46 @@ mod tests {
         assert_eq!(filtered_search.len(), 1);
     }
 }
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct InvalidHistoryUserId;
+
+pub(crate) fn parse_history_user_filter(
+    value: &str,
+) -> Result<Option<uuid::Uuid>, InvalidHistoryUserId> {
+    let value = value.trim();
+    if value.is_empty() {
+        return Ok(None);
+    }
+    if value.len() != 36 {
+        return Err(InvalidHistoryUserId);
+    }
+    uuid::Uuid::parse_str(value)
+        .ok()
+        .filter(|id| !id.is_nil() && id.to_string().eq_ignore_ascii_case(value))
+        .map(Some)
+        .ok_or(InvalidHistoryUserId)
+}
+
+#[cfg(test)]
+#[test]
+fn role_history_filter_distinguishes_clear_from_invalid_uuid() {
+    let id = uuid::Uuid::new_v4();
+    assert_eq!(parse_history_user_filter(" "), Ok(None));
+    assert_eq!(
+        parse_history_user_filter(&format!(" {} ", id.to_string().to_uppercase())),
+        Ok(Some(id))
+    );
+    assert_eq!(
+        parse_history_user_filter("bad uuid"),
+        Err(InvalidHistoryUserId)
+    );
+    assert_eq!(
+        parse_history_user_filter(&id.simple().to_string()),
+        Err(InvalidHistoryUserId)
+    );
+    assert_eq!(
+        parse_history_user_filter(&uuid::Uuid::nil().to_string()),
+        Err(InvalidHistoryUserId)
+    );
+}

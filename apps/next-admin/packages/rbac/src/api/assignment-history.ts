@@ -3,8 +3,8 @@ import { isCanonicalSessionId } from '@/shared/api/auth-session';
 import type { GqlOpts } from './roles';
 
 const HISTORY_QUERY = `
-query RbacRoleAssignmentHistory($after: String) {
-  rbacRoleAssignmentHistory(after: $after) {
+query RbacRoleAssignmentHistory($after: String, $userId: UUID) {
+  rbacRoleAssignmentHistory(after: $after, userId: $userId) {
     items { cursor actorId userId occurredAt previousRoles { id slug } assignedRole { id slug } }
     nextAfter
   }
@@ -36,24 +36,35 @@ function isRole(value: unknown): value is HistoryRole {
   );
 }
 
-function isCursor(value: unknown, tenantId: string): value is string {
+// Null means clear the filter; undefined means retain the prior filter.
+export function parseHistoryUserFilter(
+  value: string
+): string | null | undefined {
+  const uuid = value.trim().toLowerCase();
+  if (!uuid) return null;
+  return isCanonicalSessionId(uuid) ? uuid : undefined;
+}
+
+function isCursor(value: unknown, prefix: string): value is string {
   return (
     typeof value === 'string' &&
-    value.startsWith(tenantId + '.') &&
-    value.length <= 65 &&
-    /^[A-Za-z0-9+/]+={0,2}$/.test(value.slice(37))
+    value.startsWith(prefix) &&
+    value.length <= prefix.length + 28 &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(value.slice(prefix.length))
   );
 }
 
 function isEntry(
   value: unknown,
-  tenantId: string
+  cursorPrefix: string,
+  userId: string | null
 ): value is AssignmentHistoryEntry {
   return (
     isRecord(value) &&
-    isCursor(value.cursor, tenantId) &&
+    isCursor(value.cursor, cursorPrefix) &&
     isCanonicalSessionId(value.actorId) &&
     isCanonicalSessionId(value.userId) &&
+    (userId === null || value.userId === userId) &&
     typeof value.occurredAt === 'string' &&
     Number.isFinite(Date.parse(value.occurredAt)) &&
     isRole(value.assignedRole) &&
@@ -64,6 +75,7 @@ function isEntry(
 
 export async function loadRoleAssignmentHistory(
   scope: Scope,
+  userId: string | null,
   after: string | null
 ) {
   if (
@@ -73,10 +85,16 @@ export async function loadRoleAssignmentHistory(
   ) {
     throw new Error('Invalid RBAC history scope');
   }
+  if (userId !== null && !isCanonicalSessionId(userId)) {
+    throw new Error('Invalid role history user UUID');
+  }
+  const cursorPrefix = userId
+    ? `${scope.tenantId}.${userId}.`
+    : `${scope.tenantId}.`;
   const { rbacRoleAssignmentHistory: page } = await graphqlRequest<
-    { after: string | null },
+    { after: string | null; userId: string | null },
     { rbacRoleAssignmentHistory?: unknown }
-  >(HISTORY_QUERY, { after }, null, scope.tenantSlug, {
+  >(HISTORY_QUERY, { after, userId }, null, scope.tenantSlug, {
     tenantId: scope.tenantId,
     expectedSessionId: scope.expectedSessionId
   });
@@ -87,7 +105,7 @@ export async function loadRoleAssignmentHistory(
   const seen = new Set<string>();
   for (const item of page.items as unknown[]) {
     if (
-      !isEntry(item, scope.tenantId) ||
+      !isEntry(item, cursorPrefix, userId) ||
       item.cursor === after ||
       seen.has(item.cursor)
     ) {
@@ -99,7 +117,7 @@ export async function loadRoleAssignmentHistory(
   const nextAfter = page.nextAfter;
   if (
     nextAfter !== null &&
-    (!isCursor(nextAfter, scope.tenantId) ||
+    (!isCursor(nextAfter, cursorPrefix) ||
       items.length !== 20 ||
       items.at(-1)?.cursor !== nextAfter)
   ) {

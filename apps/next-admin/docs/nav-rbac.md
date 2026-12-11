@@ -42,7 +42,10 @@ The Roles workspace shows a read-only history tab only for a direct session
 with both `logs:list` and `users:manage`. The shared grid requests one page
 from `rbacRoleAssignmentHistory` in the original tenant/session. It shows
 the recorded actor and target IDs, UTC time and exact previous/new roles.
-Refresh starts from the newest page. No current name or role lookup is used.
+An optional exact user UUID filters the historical target, including deleted
+accounts. Applying or clearing a changed filter resets pagination; refresh
+restarts the current filter from its newest page. The UUID is not placed in
+the page URL. No current name or role lookup is used.
 
 ## Filtering
 

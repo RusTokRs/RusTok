@@ -341,13 +341,14 @@ pub(super) async fn fetch_role_assignment_history(
     tenant_slug: Option<String>,
     locale: Option<String>,
     scope: RbacMutationScope,
+    user_id: Option<uuid::Uuid>,
     after: Option<String>,
 ) -> Result<crate::model::RoleAssignmentHistoryPage, String> {
     use super::documents::{ROLE_ASSIGNMENT_HISTORY_QUERY, RoleAssignmentHistoryData};
     let response: RoleAssignmentHistoryData = execute_scoped_graphql_request(
         &scope,
         ROLE_ASSIGNMENT_HISTORY_QUERY,
-        json!({ "after": after }),
+        json!({ "after": after, "userId": user_id }),
         token,
         tenant_slug,
         locale,

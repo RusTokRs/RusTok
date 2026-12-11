@@ -170,34 +170,31 @@ mod read {
     pub enum RoleAssignmentHistoryReadError {
         #[error("Invalid role assignment history cursor")]
         InvalidCursor,
+        #[error("Role assignment history user ID must not be nil")]
+        InvalidUser,
         #[error(transparent)]
         Storage(#[from] DbErr),
     }
 
-    fn cursor(tenant_id: Uuid, generation: i64) -> String {
-        format!("{tenant_id}.{}", encode_cursor(generation))
+    fn cursor_prefix(tenant_id: Uuid, user_id: Option<Uuid>) -> String {
+        match user_id {
+            Some(user_id) => format!("{tenant_id}.{user_id}."),
+            None => format!("{tenant_id}."),
+        }
     }
 
-    fn parse_after(tenant_id: Uuid, after: &str) -> Result<i64, RoleAssignmentHistoryReadError> {
-        // UUID + separator + at most 28 base64 bytes for a positive i64.
-        if after.len() > 65 {
-            return Err(RoleAssignmentHistoryReadError::InvalidCursor);
-        }
-        let (tenant, value) = after
-            .split_once('.')
+    fn parse_after(prefix: &str, after: &str) -> Result<i64, RoleAssignmentHistoryReadError> {
+        let value = after
+            .strip_prefix(prefix)
+            .filter(|value| value.len() <= 28) // base64 of a positive i64
             .ok_or(RoleAssignmentHistoryReadError::InvalidCursor)?;
-        if tenant != tenant_id.to_string() {
-            return Err(RoleAssignmentHistoryReadError::InvalidCursor);
-        }
         decode_cursor(value)
             .filter(|position| *position > 0 && encode_cursor(*position) == value)
             .ok_or(RoleAssignmentHistoryReadError::InvalidCursor)
     }
 
-    impl TryFrom<Model> for RoleAssignmentHistoryEntry {
-        type Error = DbErr;
-
-        fn try_from(row: Model) -> Result<Self, Self::Error> {
+    impl RoleAssignmentHistoryEntry {
+        fn from_row(row: Model, prefix: &str) -> Result<Self, DbErr> {
             let corrupt = || DbErr::Custom("Invalid persisted role assignment history".into());
             let previous_roles: Vec<HistoricalRole> =
                 serde_json::from_value(row.previous_roles).map_err(|_| corrupt())?;
@@ -216,7 +213,7 @@ mod read {
                 return Err(corrupt());
             }
             Ok(Self {
-                cursor: cursor(row.tenant_id, row.durable_generation),
+                cursor: format!("{prefix}{}", encode_cursor(row.durable_generation)),
                 actor_id: row.actor_id,
                 user_id: row.user_id,
                 occurred_at: row.occurred_at.to_utc(),
@@ -233,14 +230,24 @@ mod read {
     pub async fn read_role_assignment_history_on(
         db: &impl ConnectionTrait,
         tenant_id: Uuid,
+        user_id: Option<Uuid>,
         after: Option<&str>,
     ) -> Result<RoleAssignmentHistoryPage, RoleAssignmentHistoryReadError> {
         if tenant_id.is_nil() {
             return Err(RoleAssignmentHistoryReadError::InvalidCursor);
         }
+        if user_id.is_some_and(|id| id.is_nil()) {
+            return Err(RoleAssignmentHistoryReadError::InvalidUser);
+        }
+        let prefix = cursor_prefix(tenant_id, user_id);
         let mut query = Entity::find().filter(Column::TenantId.eq(tenant_id));
+        if let Some(user_id) = user_id {
+            // Match the retained history directly. Deleted users still have
+            // usable records; no live account or actor lookup owns this filter.
+            query = query.filter(Column::UserId.eq(user_id));
+        }
         if let Some(after) = after {
-            query = query.filter(Column::DurableGeneration.lt(parse_after(tenant_id, after)?));
+            query = query.filter(Column::DurableGeneration.lt(parse_after(&prefix, after)?));
         }
         let mut rows = query
             .order_by_desc(Column::DurableGeneration)
@@ -252,7 +259,7 @@ mod read {
         rows.truncate(limit);
         let items = rows
             .into_iter()
-            .map(RoleAssignmentHistoryEntry::try_from)
+            .map(|row| RoleAssignmentHistoryEntry::from_row(row, &prefix))
             .collect::<Result<Vec<_>, _>>()?;
         let next_after = if has_more {
             items.last().map(|entry| entry.cursor.clone())
@@ -266,11 +273,12 @@ mod read {
     #[test]
     fn history_cursor_rejects_cross_tenant_or_invalid_positions() {
         let tenant = Uuid::new_v4();
-        let encoded = cursor(tenant, i64::MAX);
-        assert_eq!(parse_after(tenant, &encoded).unwrap(), i64::MAX);
-        assert!(parse_after(Uuid::new_v4(), &encoded).is_err());
-        assert!(parse_after(tenant, &cursor(tenant, 0)).is_err());
-        assert!(parse_after(tenant, &format!("{tenant}.42")).is_err());
+        let prefix = cursor_prefix(tenant, None);
+        let encoded = format!("{prefix}{}", encode_cursor(i64::MAX));
+        assert_eq!(parse_after(&prefix, &encoded).unwrap(), i64::MAX);
+        assert!(parse_after(&cursor_prefix(Uuid::new_v4(), None), &encoded).is_err());
+        assert!(parse_after(&prefix, &format!("{prefix}{}", encode_cursor(0))).is_err());
+        assert!(parse_after(&prefix, &format!("{prefix}42")).is_err());
     }
 }
 
@@ -313,7 +321,7 @@ mod tests {
 
     #[cfg(feature = "graphql")]
     #[tokio::test]
-    async fn history_pages_do_not_cross_tenants_or_repeat_rows() {
+    async fn history_pages_bind_tenant_and_user_without_repeating_rows() {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared("CREATE TABLE tenants (id BLOB PRIMARY KEY)")
             .await
@@ -322,16 +330,25 @@ mod tests {
             .up(&SchemaManager::new(&db))
             .await
             .unwrap();
-        let [tenant, foreign, actor, foreign_actor, user, role] =
-            std::array::from_fn(|_| Uuid::new_v4());
+        let [
+            tenant,
+            foreign,
+            actor,
+            foreign_actor,
+            user,
+            other_user,
+            role,
+        ] = std::array::from_fn(|_| Uuid::new_v4());
+        // The fixture has no users table. A historical row must be retrievable
+        // after deletion, and a matching UUID in a different tenant stays out.
         for (tenant, actor) in [(tenant, actor), (foreign, foreign_actor)] {
             execute(&db, "INSERT INTO tenants VALUES (?1)", vec![tenant.into()]).await;
-            for generation in 1..=21 {
+            for generation in 1..=22 {
                 Entity::insert(ActiveModel {
                     tenant_id: Set(tenant),
                     durable_generation: Set(generation),
                     actor_id: Set(actor),
-                    user_id: Set(user),
+                    user_id: Set(if generation == 22 { other_user } else { user }),
                     occurred_at: Set(chrono::Utc::now().fixed_offset()),
                     previous_roles: Set(serde_json::json!([])),
                     assigned_role_id: Set(role),
@@ -342,14 +359,22 @@ mod tests {
                 .unwrap();
             }
         }
-        let page = read_role_assignment_history_on(&db, tenant, None)
+        let all = read_role_assignment_history_on(&db, tenant, None, None)
+            .await
+            .unwrap();
+        assert_eq!(all.items[0].user_id, other_user);
+        let page = read_role_assignment_history_on(&db, tenant, Some(user), None)
             .await
             .unwrap();
         assert_eq!(page.items.len(), 20);
-        assert!(page.items.iter().all(|entry| entry.actor_id == actor));
+        assert!(
+            page.items
+                .iter()
+                .all(|entry| entry.actor_id == actor && entry.user_id == user)
+        );
         let after = page.next_after.as_deref().unwrap();
         assert_eq!(page.items.last().unwrap().cursor, after);
-        let rest = read_role_assignment_history_on(&db, tenant, Some(after))
+        let rest = read_role_assignment_history_on(&db, tenant, Some(user), Some(after))
             .await
             .unwrap();
         assert_eq!(rest.items.len(), 1);
@@ -362,9 +387,28 @@ mod tests {
         );
         assert!(rest.next_after.is_none());
         assert!(matches!(
-            read_role_assignment_history_on(&db, foreign, Some(after)).await,
+            read_role_assignment_history_on(&db, foreign, Some(user), Some(after)).await,
             Err(RoleAssignmentHistoryReadError::InvalidCursor)
         ));
+        for different_scope in [Some(other_user), None] {
+            assert!(matches!(
+                read_role_assignment_history_on(&db, tenant, different_scope, Some(after)).await,
+                Err(RoleAssignmentHistoryReadError::InvalidCursor)
+            ));
+        }
+        assert!(matches!(
+            read_role_assignment_history_on(&db, tenant, Some(user), all.next_after.as_deref())
+                .await,
+            Err(RoleAssignmentHistoryReadError::InvalidCursor)
+        ));
+        assert!(matches!(
+            read_role_assignment_history_on(&db, tenant, Some(Uuid::nil()), None).await,
+            Err(RoleAssignmentHistoryReadError::InvalidUser)
+        ));
+        let no_match = read_role_assignment_history_on(&db, tenant, Some(Uuid::new_v4()), None)
+            .await
+            .unwrap();
+        assert!(no_match.items.is_empty() && no_match.next_after.is_none());
     }
 
     #[tokio::test]
