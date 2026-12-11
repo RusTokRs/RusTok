@@ -34,7 +34,7 @@ jobs may list only their controlled namespace prefix.
 
 - Readiness performs a bounded write/delete probe under
   `platform-health/staging/platform/...` and exports backend kind plus health;
-  it never creates domain rows.
+  it never creates domain rows. All runtime hosts probe shared storage regardless of Media compilation; registry-only hosts skip it. Cleanup verifies absence by HEAD before reporting healthy.
 - Alert on a failed storage readiness check, Media reconciliation `retry_later`,
   growing `delete_pending` blobs, or staging sessions that remain uncleaned.
 - Treat the database as the authoritative index. Never repair an incident by

@@ -48,7 +48,6 @@ fn storage_health_probe_key(
 }
 
 /// Resolve the live storage capability from the runtime for both health transports.
-#[cfg(feature = "mod-media")]
 pub(crate) async fn check_storage_backend(
     ctx: &ServerRuntimeContext,
 ) -> std::result::Result<(), String> {
@@ -109,9 +108,19 @@ async fn probe_storage_io(
 
     // A failed or timed-out write may have created an object, and a failed
     // read does not remove it. Reserve a separate cleanup budget in all cases.
-    let cleanup =
-        tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT, storage.objects.delete(probe)).await;
-    if !matches!(cleanup, Ok(Ok(()))) {
+    let cleanup = tokio::time::timeout(STORAGE_PROBE_IO_TIMEOUT, async {
+        match storage.objects.delete(probe).await {
+            Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+            Err(error) => return Err(error),
+        }
+        // A successful delete response alone does not prove the object is gone.
+        match storage.objects.head(probe).await {
+            Err(object_store::Error::NotFound { .. }) => Ok(true),
+            Ok(_) => Ok(false),
+            Err(error) => Err(error),
+        }
+    }).await;
+    if !matches!(cleanup, Ok(Ok(true))) {
         if let Err(reason) = round_trip {
             tracing::warn!(
                 error_code = "storage_health_probe_cleanup_after_failure",

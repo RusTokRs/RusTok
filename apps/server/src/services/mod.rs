@@ -751,7 +751,6 @@ pub mod social_graph_index_worker;
 pub mod static_module_registry;
 pub(crate) mod static_module_settings_admin;
 pub mod stop_handle;
-#[cfg(feature = "mod-media")]
 pub mod storage_health_probe;
 pub mod tenant_cache_generation;
 pub mod tenant_cache_generation_status;
