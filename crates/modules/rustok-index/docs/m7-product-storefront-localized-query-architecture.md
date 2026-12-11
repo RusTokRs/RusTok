@@ -113,6 +113,9 @@ connection. PostgreSQL's zero setting means unlimited; it does not disable the
 Index cap. Changes are transaction-local. The PostgreSQL regression holds real
 locks on schema readiness and page storage, expects typed cancellation under a
 stricter session setting, and verifies both query paths recover after release.
+The request deadline also gates preparation: an already expired request
+does not validate or compile SQL. A preparation result that finishes after
+the deadline is discarded before database acquisition.
 The same deadline also covers opening the database snapshot: if the pool has
 no free connection before expiry, the request returns a typed budget error
 without running the page. A single-connection PostgreSQL regression holds the

@@ -335,13 +335,20 @@ impl PostgresIndexQueryPort {
             return Err(IndexQueryExecutionError::UnsupportedBackend);
         }
 
-        let required_schemas = required_schema_contracts(&self.registry, &query.query)?;
-        let page_query = self
-            .registry
-            .compile_postgres_localized_page_query(&query)?;
-        // Trusted owner/link admission is applied to every physical fold alias before the read-only
-        // transaction begins. A malformed admission contract therefore cannot execute page/count SQL.
-        let page_query = self.admitted_localized_page_query(&query, page_query)?;
+        // Do not start synchronous preparation for an expired request. If it
+        // consumes the remaining budget, discard its result before opening PostgreSQL.
+        let (required_schemas, page_query) =
+            wait_before(deadline, "prepare localized query", async {
+                let required_schemas = required_schema_contracts(&self.registry, &query.query)?;
+                let page_query = self
+                    .registry
+                    .compile_postgres_localized_page_query(&query)?;
+                // Apply trusted owner/link admission to every physical fold alias
+                // before either statement can execute.
+                let page_query = self.admitted_localized_page_query(&query, page_query)?;
+                Ok::<_, IndexQueryExecutionError>((required_schemas, page_query))
+            })
+            .await??;
         let stage = "begin localized query snapshot";
         let transaction = if let Some(deadline) = deadline {
             remaining_statement_ms(deadline, PAGE_STATEMENT_TIMEOUT_MS, stage)?;
@@ -494,8 +501,9 @@ async fn execute_storage_before<T>(
         .map_err(|error| query_error(stage, error))
 }
 
-/// Bound waiting for the response independently of PostgreSQL's statement
-/// timeout, which cancels SQL on the server but cannot bound network delivery.
+/// Check the absolute deadline both before dispatch and after completion.
+/// This bounds response waits independently of PostgreSQL's statement timeout.
+/// Synchronous work cannot be interrupted mid-poll, but its late result is discarded.
 async fn wait_before<T>(
     deadline: Option<Instant>,
     stage: &'static str,

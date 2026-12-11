@@ -143,6 +143,26 @@ async fn postgres_localized_query_deadline_includes_pool_acquisition() -> TestRe
             .register(TENANT, schema)
             .await?;
         let port = PostgresIndexQueryPort::new(reader.clone(), fixture.registry);
+        let mut invalid = localized.clone();
+        invalid.query.fields = vec![root_path("unknown_field")];
+        assert!(matches!(
+            port.execute_localized_query(invalid.clone()).await,
+            Err(IndexQueryExecutionError::Plan(_))
+        ));
+        for expired in [invalid, localized.clone()] {
+            let result = port
+                .execute_localized_query_before(expired, Instant::now())
+                .await;
+            assert!(
+                matches!(
+                    result,
+                    Err(IndexQueryExecutionError::BudgetExceeded {
+                        stage: "prepare localized query"
+                    })
+                ),
+                "{result:?}"
+            );
+        }
         let held = reader.begin().await?;
         let result = tokio::time::timeout(
             Duration::from_secs(2),

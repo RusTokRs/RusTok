@@ -52,6 +52,7 @@ const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/
   'execute_exact_count(transaction, count).await?',
   '.decode_postgres_localized_query_page(query, page_query, page_rows, exact_count_row)',
   'async fn execute_localized_query(',
+  'wait_before(deadline, "prepare localized query", async {',
   'let required_schemas = required_schema_contracts(&self.registry, &query.query)?;',
   '.compile_postgres_localized_page_query(&query)?;',
   'let page_query = self.admitted_localized_page_query(&query, page_query)?;',
@@ -69,10 +70,11 @@ for (const [cap, phase] of [['PAGE', 'page'], ['COUNT', 'exact count']]) {
 if (!/Self::configure_snapshot_and_verify\(\s*transaction,\s*query\.query\.scope\.tenant_id,\s*required_schemas,?\s*\)\s*\.await\?;/.test(postgres)) {
   fail('localized queries must verify persisted schemas in the request tenant snapshot');
 }
+const preparePosition = postgres.indexOf('wait_before(deadline, "prepare localized query", async {');
 const admissionPosition = postgres.indexOf('let page_query = self.admitted_localized_page_query(&query, page_query)?;');
 const beginPosition = postgres.indexOf('begin localized query snapshot');
-if (admissionPosition < 0 || beginPosition < 0 || admissionPosition > beginPosition) {
-  fail('localized owner admission must be prepared before the storage transaction begins');
+if (preparePosition < 0 || admissionPosition <= preparePosition || beginPosition <= admissionPosition) {
+  fail('localized owner admission must honor the preparation deadline before storage begins');
 }
 
 requireMarkers('crates/modules/rustok-index/docs/m7-product-storefront-localized-query-architecture.md', [
