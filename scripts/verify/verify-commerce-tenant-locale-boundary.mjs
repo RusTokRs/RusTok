@@ -20,8 +20,12 @@ const tests = read('crates/modules/rustok-commerce/tests/context_service_test.rs
 const support = read('crates/modules/rustok-commerce/tests/support/mod.rs');
 const evidence = read('crates/modules/rustok-commerce/docs/tenant-locale-owner-cutover.md');
 
-if (!cargo.includes('rustok-tenant.workspace = true')) {
-  fail('commerce must depend on the tenant owner module in production');
+const serverFeatures = cargo.match(/^server\s*=\s*\[([^\]]*)\]/m)?.[1] ?? '';
+if (
+  !/^rustok-tenant\s*=\s*\{[^}]*\bworkspace\s*=\s*true\b[^}]*\}/m.test(cargo) ||
+  !serverFeatures.includes('"dep:rustok-tenant"')
+) {
+  fail('commerce server must enable its workspace dependency on the tenant owner module');
 }
 if (!manifest.includes('tenant = { version_req = ">=0.1.0" }')) {
   fail('commerce module manifest must declare the tenant owner dependency');
@@ -47,13 +51,19 @@ for (const marker of [
   'policy.default_locale.into_inner()',
   '.filter(|locale| locale.is_enabled)',
   'TenantLocale::new(value)',
-  'tenant.locale_policy_default_mismatch',
+  'tenant.read_identity_mismatch',
+  'tenant.locale_policy_identity_mismatch',
+  'tenant.locale_policy_invalid_default',
+  '.filter(|locale| available_locales.contains(locale))',
+  'requested_locale: admitted_locale.map(str::to_string)',
   'StoreContextError::TenantBoundary',
 ]) {
   if (!context.includes(marker)) fail(`commerce tenant locale owner boundary missing ${marker}`);
 }
 
 for (const forbidden of [
+  'tenant.default_locale',
+  'tenant.locale_policy_default_mismatch',
   'SELECT default_locale FROM tenants',
   'SELECT locale FROM tenant_locales',
   'fn load_default_locale(',
@@ -67,6 +77,8 @@ for (const forbidden of [
 
 for (const marker of [
   'resolve_context_uses_owner_canonical_locale_tags',
+  'resolve_context_uses_current_policy_after_a_tenant_default_switch',
+  'resolve_context_rejects_foreign_or_invalid_locale_policy',
   'locale: Some("pt_br".to_string())',
   'assert_eq!(resolved.locale, "pt-BR")',
   'policy_revision',

@@ -3,6 +3,11 @@ use rustok_commerce::dto::ResolveStoreContextInput;
 use rustok_commerce::services::StoreContextService;
 use rustok_region::dto::{CreateRegionInput, RegionTranslationInput};
 use rustok_region::services::RegionService;
+use rustok_tenant::{
+    PortContext, PortError, TenantLocale, TenantLocalePolicyEntry, TenantLocalePolicyPort,
+    TenantLocalePolicyProjection, TenantReadPort, TenantReadProjection, TenantReadRequest,
+    TenantReadSelector,
+};
 use rustok_test_utils::db::setup_test_db;
 use sea_orm::{ConnectionTrait, DatabaseBackend, DatabaseConnection, Statement};
 use std::str::FromStr;
@@ -98,6 +103,174 @@ async fn resolve_context_uses_owner_canonical_locale_tags() {
     assert!(resolved.available_locales.contains(&"pt-BR".to_string()));
 }
 
+struct AdmittedTenant(TenantReadProjection);
+
+#[async_trait::async_trait]
+impl TenantReadPort for AdmittedTenant {
+    async fn read_tenant(
+        &self,
+        context: PortContext,
+        request: TenantReadRequest,
+    ) -> Result<TenantReadProjection, PortError> {
+        let requested_id = Uuid::parse_str(&context.tenant_id).unwrap();
+        assert_eq!(request.selector, TenantReadSelector::Id(requested_id));
+        assert!(!request.include_inactive);
+        Ok(self.0.clone())
+    }
+
+    async fn read_default_active_tenant(
+        &self,
+        _context: PortContext,
+    ) -> Result<TenantReadProjection, PortError> {
+        panic!("store context must admit the requested tenant, not pick an active default")
+    }
+}
+
+struct CurrentLocalePolicy(TenantLocalePolicyProjection);
+
+#[async_trait::async_trait]
+impl TenantLocalePolicyPort for CurrentLocalePolicy {
+    async fn read_locale_policy(
+        &self,
+        context: PortContext,
+    ) -> Result<TenantLocalePolicyProjection, PortError> {
+        assert_eq!(context.locale, rustok_api::PLATFORM_FALLBACK_LOCALE);
+        Ok(self.0.clone())
+    }
+}
+
+fn admitted_tenant(tenant_id: Uuid, is_active: bool) -> AdmittedTenant {
+    AdmittedTenant(TenantReadProjection {
+        id: tenant_id,
+        name: "Context tenant".into(),
+        slug: "context".into(),
+        domain: None,
+        is_active,
+        default_locale: "en".into(),
+        settings: serde_json::json!({}),
+    })
+}
+
+fn french_locale_policy(tenant_id: Uuid) -> TenantLocalePolicyProjection {
+    let french = TenantLocale::new("fr").unwrap();
+    TenantLocalePolicyProjection {
+        tenant_id,
+        revision: 2,
+        default_locale: french.clone(),
+        locales: vec![TenantLocalePolicyEntry {
+            locale: french,
+            name: "French".into(),
+            native_name: "Français".into(),
+            is_default: true,
+            is_enabled: true,
+            fallback_locale: None,
+        }],
+    }
+}
+
+fn english_store_context_request() -> ResolveStoreContextInput {
+    ResolveStoreContextInput {
+        locale: Some("en".into()),
+        region_id: None,
+        country_code: None,
+        currency_code: None,
+    }
+}
+
+#[tokio::test]
+async fn resolve_context_uses_current_policy_after_a_tenant_default_switch() {
+    let (_, _, regions) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let service = StoreContextService::with_ports(
+        std::sync::Arc::new(admitted_tenant(tenant_id, true)),
+        std::sync::Arc::new(CurrentLocalePolicy(french_locale_policy(tenant_id))),
+        std::sync::Arc::new(regions),
+    );
+    let result = service
+        .resolve_context(tenant_id, english_store_context_request())
+        .await
+        .expect("a newer valid locale policy is not a failed tenant admission");
+
+    assert_eq!(result.default_locale, "fr");
+    assert_eq!(result.locale, "fr");
+    assert_eq!(result.available_locales, vec!["fr".to_string()]);
+    assert_eq!(
+        service.load_tenant_default_locale(tenant_id).await.unwrap(),
+        "fr"
+    );
+}
+
+#[tokio::test]
+async fn resolve_context_preserves_default_for_the_legacy_empty_locale_policy() {
+    let (_, _, regions) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let mut legacy_policy = french_locale_policy(tenant_id);
+    legacy_policy.revision = 0;
+    legacy_policy.locales.clear();
+    let service = StoreContextService::with_ports(
+        std::sync::Arc::new(admitted_tenant(tenant_id, true)),
+        std::sync::Arc::new(CurrentLocalePolicy(legacy_policy)),
+        std::sync::Arc::new(regions),
+    );
+
+    let result = service
+        .resolve_context(tenant_id, english_store_context_request())
+        .await
+        .unwrap();
+    assert_eq!(result.locale, "fr");
+    assert_eq!(result.available_locales, vec!["fr".to_string()]);
+}
+
+#[tokio::test]
+async fn resolve_context_rejects_foreign_or_invalid_locale_policy() {
+    let (db, _, _) = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let mut disabled_default = french_locale_policy(tenant_id);
+    disabled_default.locales[0].is_enabled = false;
+
+    for (policy, expected_code) in [
+        (
+            french_locale_policy(Uuid::new_v4()),
+            "tenant.locale_policy_identity_mismatch",
+        ),
+        (disabled_default, "tenant.locale_policy_invalid_default"),
+    ] {
+        let service = StoreContextService::with_ports(
+            std::sync::Arc::new(admitted_tenant(tenant_id, true)),
+            std::sync::Arc::new(CurrentLocalePolicy(policy)),
+            std::sync::Arc::new(RegionService::new(db.clone())),
+        );
+        assert!(matches!(
+            service
+                .resolve_context(tenant_id, english_store_context_request())
+                .await
+                .unwrap_err(),
+            rustok_commerce::StoreContextError::TenantBoundary { code, .. } if code == expected_code
+        ));
+    }
+
+    let foreign = StoreContextService::with_ports(
+        std::sync::Arc::new(admitted_tenant(Uuid::new_v4(), true)),
+        std::sync::Arc::new(CurrentLocalePolicy(french_locale_policy(tenant_id))),
+        std::sync::Arc::new(RegionService::new(db.clone())),
+    );
+    assert!(matches!(
+        foreign.load_tenant_default_locale(tenant_id).await,
+        Err(rustok_commerce::StoreContextError::TenantBoundary { code, .. })
+            if code == "tenant.read_identity_mismatch"
+    ));
+
+    let inactive = StoreContextService::with_ports(
+        std::sync::Arc::new(admitted_tenant(tenant_id, false)),
+        std::sync::Arc::new(CurrentLocalePolicy(french_locale_policy(tenant_id))),
+        std::sync::Arc::new(RegionService::new(db)),
+    );
+    assert!(matches!(
+        inactive.load_tenant_default_locale(tenant_id).await,
+        Err(rustok_commerce::StoreContextError::TenantNotFound(id)) if id == tenant_id
+    ));
+}
+
 #[tokio::test]
 async fn resolve_context_rejects_currency_mismatch_for_region() {
     let (db, service, regions) = setup().await;
@@ -152,10 +325,16 @@ async fn resolve_context_falls_back_to_default_locale_when_requested_locale_disa
         .create_region(
             tenant_id,
             CreateRegionInput {
-                translations: vec![RegionTranslationInput {
-                    locale: "en".to_string(),
-                    name: "Europe".to_string(),
-                }],
+                translations: vec![
+                    RegionTranslationInput {
+                        locale: "en".into(),
+                        name: "Europe".into(),
+                    },
+                    RegionTranslationInput {
+                        locale: "de".into(),
+                        name: "Europa".into(),
+                    },
+                ],
                 currency_code: "eur".to_string(),
                 tax_provider_id: None,
                 tax_rate: Decimal::from_str("20.00").expect("valid decimal"),
@@ -184,6 +363,9 @@ async fn resolve_context_falls_back_to_default_locale_when_requested_locale_disa
     assert_eq!(resolved.locale, "en");
     assert_eq!(resolved.default_locale, "en");
     assert_eq!(resolved.available_locales, vec!["en".to_string()]);
+    let region = resolved.region.expect("region still resolves");
+    assert_eq!(region.name, "Europe");
+    assert_eq!(region.effective_locale.as_deref(), Some("en"));
 }
 
 async fn seed_tenant_context(db: &DatabaseConnection, tenant_id: Uuid) {

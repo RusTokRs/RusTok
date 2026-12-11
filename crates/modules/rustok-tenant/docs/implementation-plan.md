@@ -51,7 +51,9 @@ same-SHA execution is still required.
 
 Commerce `StoreContextService` consumes `TenantReadPort`,
 `TenantLocalePolicyPort` and canonical `TenantLocale`; it no longer queries
-owner tables or normalizes locales independently. The native storefront module-
+owner tables or normalizes locales independently. The active tenant projection
+admits the request; the policy projection independently supplies the default
+and enabled locales, even when a change commits between the two reads. The native storefront module-
 state adapter extracts `TenantContext` and never accepts a client tenant slug.
 
 The cross-owner trust sweep also found host-global Events/System/Settings
