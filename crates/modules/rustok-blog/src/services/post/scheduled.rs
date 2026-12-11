@@ -109,7 +109,8 @@ impl PostService {
             };
             last_attempted = Some((scheduled_at, post.id));
 
-            // Same transition and version CAS as a manual publish.
+            // Same transition as manual publishing, with an additional exact
+            // schedule predicate: a stale scan cannot consume a changed intent.
             if let Err(error) = apply_status_transition_in_tx(
                 &txn,
                 post.tenant_id,
@@ -120,6 +121,7 @@ impl PostService {
                 BlogPostStatus::Published,
                 Some(post.published_at.map(Into::into).unwrap_or(now)),
                 None,
+                Some(scheduled_at),
             )
             .await
             {

@@ -349,7 +349,8 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   tenant has a permanently failing draft. This fairness cursor is an
   in-memory scheduling hint, **not** durable retry state or a lease; other host
   instances may claim the same tenant. The authoritative owner command scans
-  due drafts and uses post-version CAS to reject concurrent edits.
+  due drafts and uses post-version CAS plus an exact scheduled timestamp
+  predicate to reject concurrent edits, cancellations, and rescheduling.
 - `PostService::publish_scheduled_posts(tenant_id, limit)` attempts at most
   `limit.clamp(1, MAX_SCHEDULED_PUBLISH_BATCH)` = 200 due drafts per call,
   including failed attempts. The runtime worker resumes by `(scheduled_at, id)`

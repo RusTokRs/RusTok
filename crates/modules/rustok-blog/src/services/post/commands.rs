@@ -474,6 +474,7 @@ impl PostService {
             // published_at records the first publication and is never reset.
             Some(post.published_at.map(Into::into).unwrap_or(now)),
             None,
+            None,
         )
         .await?;
 
@@ -533,6 +534,7 @@ impl PostService {
             current,
             BlogPostStatus::Draft,
             post.published_at.map(Into::into),
+            None,
             None,
         )
         .await?;
@@ -603,6 +605,7 @@ impl PostService {
             BlogPostStatus::Archived,
             post.published_at.map(Into::into),
             Some(now),
+            None,
         )
         .await?;
 
@@ -662,6 +665,7 @@ impl PostService {
             current,
             BlogPostStatus::Draft,
             post.published_at.map(Into::into),
+            None,
             None,
         )
         .await?;
@@ -849,7 +853,9 @@ fn ensure_transition(current: BlogPostStatus, next: BlogPostStatus) -> BlogResul
 
 /// Applies a lifecycle transition. `published_at` is the first-publication
 /// timestamp to persist; callers carry it over from the stored post unless the
-/// post is being published for the first time.
+/// post is being published for the first time. A scheduled publication also
+/// requires the exact due timestamp observed by its scan; manual lifecycle
+/// commands do not depend on a schedule.
 pub(super) async fn apply_status_transition_in_tx(
     txn: &DatabaseTransaction,
     tenant_id: Uuid,
@@ -860,6 +866,7 @@ pub(super) async fn apply_status_transition_in_tx(
     next: BlogPostStatus,
     published_at: Option<chrono::DateTime<chrono::Utc>>,
     archived_at: Option<chrono::DateTime<chrono::Utc>>,
+    expected_schedule: Option<chrono::DateTime<chrono::FixedOffset>>,
 ) -> BlogResult<()> {
     if !expected_status.can_transition_to(next) {
         return Err(BlogError::invalid_transition(expected_status, next));
@@ -894,6 +901,10 @@ pub(super) async fn apply_status_transition_in_tx(
             blog_post::Column::ScheduledAt,
             sea_orm::sea_query::Expr::value(Option::<chrono::DateTime<chrono::FixedOffset>>::None),
         );
+    }
+
+    if let Some(expected_schedule) = expected_schedule {
+        update = update.filter(blog_post::Column::ScheduledAt.eq(expected_schedule));
     }
 
     let result = update

@@ -743,6 +743,7 @@ async fn lifecycle_transition_write_enforces_the_source_state_and_transition_gra
         BlogPostStatus::Archived,
         None,
         Some(chrono::Utc::now()),
+        None,
     )
     .await;
     assert!(
@@ -778,6 +779,7 @@ async fn lifecycle_transition_write_enforces_the_source_state_and_transition_gra
         BlogPostStatus::Published,
         Some(chrono::Utc::now()),
         None,
+        None,
     )
     .await;
     assert!(
@@ -794,4 +796,100 @@ async fn lifecycle_transition_write_enforces_the_source_state_and_transition_gra
         .expect("post should remain readable");
     assert_eq!(after.status, "archived");
     assert_eq!(after.version, post.version);
+}
+
+#[tokio::test]
+async fn scheduled_transition_rejects_changed_intent_even_at_the_same_revision() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let service = PostService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    );
+    let tenant_id = Uuid::new_v4();
+    let admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let post_id = service
+        .create_post(
+            tenant_id,
+            admin.clone(),
+            CreatePostInput {
+                command_id: Uuid::new_v4(),
+                locale: "en".into(),
+                title: "Schedule transition guard".into(),
+                content: crate::richtext::article_document_from_plain_text("Body"),
+                excerpt: None,
+                slug: Some("schedule-transition-guard".into()),
+                publish: false,
+                tags: vec![],
+                category_id: None,
+                featured_image_url: None,
+                seo_title: None,
+                seo_description: None,
+                channel_slugs: None,
+                metadata: None,
+                scheduled_at: Some(chrono::Utc::now() + chrono::Duration::hours(2)),
+            },
+        )
+        .await
+        .unwrap();
+
+    let due_at = (chrono::Utc::now() - chrono::Duration::hours(1)).fixed_offset();
+    blog_post::Entity::update_many()
+        .col_expr(
+            blog_post::Column::ScheduledAt,
+            sea_orm::sea_query::Expr::value(Some(due_at)),
+        )
+        .filter(blog_post::Column::Id.eq(post_id))
+        .exec(&db)
+        .await
+        .unwrap();
+    let snapshot = service.find_post(tenant_id, post_id).await.unwrap();
+    let observed_schedule = snapshot.scheduled_at.unwrap();
+
+    // A canonical cancellation advances the owner revision, which must fence
+    // a previously scanned candidate.
+    service
+        .update_post(
+            tenant_id,
+            post_id,
+            admin,
+            UpdatePostInput {
+                scheduled_at: Patch::Clear,
+                ..post_edit_input(snapshot.version)
+            },
+        )
+        .await
+        .unwrap();
+    let cancelled = service.find_post(tenant_id, post_id).await.unwrap();
+    assert!(cancelled.scheduled_at.is_none());
+    assert!(cancelled.version > snapshot.version);
+
+    // Both a stale owner revision and schedule drift with the current version
+    // must reject the old scheduled intent. No transition or event is committed.
+    for expected_version in [snapshot.version, cancelled.version] {
+        let txn = db.begin().await.unwrap();
+        let result = apply_status_transition_in_tx(
+            &txn,
+            tenant_id,
+            post_id,
+            snapshot.author_id,
+            expected_version,
+            BlogPostStatus::Draft,
+            BlogPostStatus::Published,
+            Some(chrono::Utc::now()),
+            None,
+            Some(observed_schedule),
+        )
+        .await;
+        assert!(matches!(result, Err(BlogError::Conflict(_))));
+        txn.rollback().await.unwrap();
+    }
+
+    let report = service.publish_scheduled_posts(tenant_id, 1).await.unwrap();
+    assert!(report.published_ids.is_empty());
+    assert!(!report.needs_retry());
+    let after = service.find_post(tenant_id, post_id).await.unwrap();
+    assert_eq!(after.status, status_to_storage(BlogPostStatus::Draft));
+    assert_eq!(after.version, cancelled.version);
+    assert!(after.scheduled_at.is_none());
 }
