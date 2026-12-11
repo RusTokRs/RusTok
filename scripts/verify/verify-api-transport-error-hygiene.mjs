@@ -82,6 +82,19 @@ requireText(tenantNameLoader, 'tenants::Column::Id.is_in(keys)', 'TenantNameLoad
 requireText(tenantNameLoader, 'fn tenant_name_loader_error(', 'TenantNameLoader redacted error helper');
 requireText(tenantNameLoader, '"Tenant name lookup failed"', 'TenantNameLoader safe message');
 
+const primaryRoleLoader = tenantNameLoader;
+requireText(primaryRoleLoader, 'impl Extension for PrimaryUserRoleBatching', 'request-owned primary role loader');
+requireText(primaryRoleLoader, 'DataLoader::new(loader, tokio::spawn)', 'uncached primary role batching');
+requireText(primaryRoleLoader, 'keys.chunks(rustok_rbac::MAX_ROLE_PROJECTION_USERS)', 'bounded primary role queries');
+requireText(primaryRoleLoader, 'GraphQL primary user role lookup failed', 'redacted primary role lookup error');
+requireText(read('apps/server/src/graphql/schema.rs'), '.extension(PrimaryUserRoleBatching)', 'primary role batching registration');
+const userRoleField = read('apps/server/src/graphql/types.rs').split('async fn role(&self')[1]?.split('async fn can(&self')[0] ?? '';
+const roleRead = userRoleField.indexOf('loader.load_one(self.id).await?');
+const liveCheck = 'require_live_graphql_read(ctx, self.tenant_id).await?';
+if (roleRead < 0 || !userRoleField.slice(0, roleRead).includes(liveCheck) || !userRoleField.slice(roleRead).includes(liveCheck)) {
+  failures.push('GraphQL User.role must revalidate live authority before and after the batched read');
+}
+
 const profileLoader = read('crates/modules/rustok-profiles/src/loader.rs');
 requireText(profileLoader, 'pub struct ProfileSummaryLoaderKey {', 'rustok-profiles ProfileSummaryLoaderKey');
 requireText(profileLoader, 'pub tenant_id: Uuid,', 'ProfileSummaryLoaderKey tenant_id isolation');

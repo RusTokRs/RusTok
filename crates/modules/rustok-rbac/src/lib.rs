@@ -94,8 +94,8 @@ pub use repair::{
     RbacSystemRoleRepairReport,
 };
 pub use role_mutation::{
-    RbacCustomRoleAssignmentPlan, RbacCustomRoleAssignmentRequest, RbacRoleMutationChange,
-    RbacRoleMutationFacts, RbacRoleMutationOutcome, RbacRoleMutationPlan,
+    MAX_ROLE_PROJECTION_USERS, RbacCustomRoleAssignmentPlan, RbacCustomRoleAssignmentRequest,
+    RbacRoleMutationChange, RbacRoleMutationFacts, RbacRoleMutationOutcome, RbacRoleMutationPlan,
     RbacRoleMutationPolicyError, RbacRolePersistenceError, RbacUserAuthorityChange,
     RbacUserRoleMutationRequest, count_remaining_active_super_admins_on,
     ensure_role_artifact_delegation_on, ensure_user_artifact_management_on,

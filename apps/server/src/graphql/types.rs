@@ -17,7 +17,7 @@ use std::str::FromStr;
 use uuid::Uuid;
 
 use crate::common::RequestContext;
-use crate::graphql::loaders::TenantNameLoader;
+use crate::graphql::loaders::{PrimaryUserRoleLoader, TenantNameLoader};
 use crate::models::users;
 use crate::services::flex_attached_values::FlexAttachedValuesService;
 use crate::services::module_lifecycle::ModuleLifecycleStateSnapshot;
@@ -351,12 +351,21 @@ impl User {
             return Ok(role.clone());
         }
         rustok_api::graphql::require_live_graphql_read(ctx, self.tenant_id).await?;
-        let db = ctx.data::<DatabaseConnection>()?;
-        let role = RbacService::get_user_role_slug(db, &self.tenant_id, &self.id)
-            .await
-            .map_err(|error| graphql_internal_error("Unable to resolve user role", error))?;
+        let loader = ctx
+            .data::<DataLoader<PrimaryUserRoleLoader>>()
+            .map_err(|_| {
+                <async_graphql::Error as GraphQLError>::internal_error(
+                    "Unable to resolve user role",
+                )
+            })?;
+        if loader.loader().tenant_id() != self.tenant_id {
+            return Err(<async_graphql::Error as GraphQLError>::permission_denied(
+                "Read must use the authenticated tenant",
+            ));
+        }
+        let role = loader.load_one(self.id).await?;
         rustok_api::graphql::require_live_graphql_read(ctx, self.tenant_id).await?;
-        Ok(role)
+        Ok(role.unwrap_or_else(|| UserRole::Customer.to_string()))
     }
 
     async fn can(&self, ctx: &Context<'_>, action: String) -> Result<bool> {

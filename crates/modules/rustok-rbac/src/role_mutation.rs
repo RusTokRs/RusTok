@@ -781,7 +781,7 @@ pub async fn resolve_role_hierarchy_with_permissions_on<C: sea_orm::ConnectionTr
 }
 
 /// Maximum number of users in a single bounded primary-role projection.
-const MAX_ROLE_PROJECTION_USERS: usize = 100;
+pub const MAX_ROLE_PROJECTION_USERS: usize = 100;
 
 /// Resolve the primary persisted role of each existing user in this tenant.
 /// A missing or foreign user is absent, whereas an existing user with no

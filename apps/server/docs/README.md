@@ -1006,15 +1006,22 @@ commit, and process telemetry.
 Request permission snapshots enter through an authenticated host adapter; HTTP
 `RequestContext` consumes upstream trusted tenant/locale/channel/auth extensions.
 A valid request snapshot preserves its permission ceiling, and persisted role-user
-membership filters use the RBAC-owned `tenant_role_user_ids_query` subquery. Request-scope fast paths
-also evaluate membership in `RbacService`. After invalidation of a matching
+membership filters use the RBAC-owned `tenant_role_user_ids_query` subquery.
+GraphQL `User.role` loads display slugs on demand through an uncached,
+tenant-bound loader created per operation. Pending users share bounded RBAC
+projections instead of issuing a membership query per row. The resolver
+revalidates the original request authority before enqueueing and after the
+result, while committed mutation receipts keep their recorded role.
+
+Request-scope fast paths also evaluate membership in `RbacService`. After invalidation of a matching
 snapshot, its scope-aware permission and role fallbacks now report unavailable
 authority instead of using unscoped grants. Credential-bearing scopes also
 expire terminally at their exclusive deadline or a failed Auth local clock
 observation. This is not durable reauthorization; retry needs a freshly authenticated
 scope, and a mutation may already have committed. The GraphQL schema also checks
-the matching task-local scope before starting a normal root resolver; nested
-fields of an already admitted root are not rechecked. GraphQL role-grant
+the matching task-local scope before starting a normal root resolver. Nested
+fields are not blanket-checked by that hook; protected fields such as `User.role`
+perform their own revalidation. GraphQL role-grant
 replacements advance the durable generation transactionally; after commit the
 server role writer clears the local cache, invalidates the calling snapshot, and
 attempts all-users fan-out. The compatibility role-membership invalidation path
