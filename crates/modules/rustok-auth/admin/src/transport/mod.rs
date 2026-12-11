@@ -1050,8 +1050,8 @@ mutation RevokeUserInvite($id: UUID!) {
 "#;
 
 const USER_INVITE_LEDGER_QUERY: &str = r#"
-query UserInviteLedger($limit: Int, $status: UserInviteStatus, $after: UUID) {
-    userInviteLedger(limit: $limit, status: $status, after: $after) {
+query UserInviteLedger($limit: Int, $status: UserInviteStatus, $after: UUID, $search: String) {
+    userInviteLedger(limit: $limit, status: $status, after: $after, search: $search) {
         items { id email role issuedBy expiresAt revokedAt createdAt status }
         nextAfter
     }
@@ -1085,6 +1085,7 @@ struct InviteLedgerVariables {
     limit: usize,
     status: Option<crate::model::UserInviteStatus>,
     after: Option<uuid::Uuid>,
+    search: Option<String>,
 }
 
 #[derive(serde::Deserialize)]
@@ -1171,10 +1172,11 @@ pub async fn fetch_invite_ledger(
     tenant: Option<String>,
     status: Option<crate::model::UserInviteStatus>,
     after: Option<uuid::Uuid>,
+    search: Option<String>,
 ) -> Result<crate::model::UserInviteLedgerPage, ApiError> {
     let page = match selected_transport_path() {
         UiTransportPath::NativeServer => {
-            native_server_adapter::user_invite_ledger_native(scope, status, after)
+            native_server_adapter::user_invite_ledger_native(scope, status, after, search)
                 .await
                 .map_err(ApiError::from)?
         }
@@ -1186,6 +1188,7 @@ pub async fn fetch_invite_ledger(
                     limit: crate::model::INVITE_LEDGER_PAGE_SIZE,
                     status,
                     after,
+                    search,
                 },
                 token,
                 tenant,

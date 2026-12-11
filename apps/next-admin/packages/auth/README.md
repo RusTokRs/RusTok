@@ -40,7 +40,10 @@ On **Users → Invitations**, `users:list` can read the paginated tenant ledger,
 and `users:manage` can also request explicit roles and revoke. The shared
 `DataTableShell` uses the owner-supplied cursor; navigating this grid does
 not change the users table's URL or pagination. A status filter restarts
-the journal from its first server page. Only managers
+the journal from its first server page. Searching by invitee email sends
+a literal, case-insensitive fragment with the current status filter. It
+restarts the cursor, and the fragment stays in scope-bound UI state, not
+in the browser URL. Only managers
 opening the issue form read the Auth owner's `inviteRoleChoices`. An explicit
 choice sends the exact UUID and slug to `issueUserInvite`; an unavailable
 explicit choice never falls back to Customer. The owner applies live policy

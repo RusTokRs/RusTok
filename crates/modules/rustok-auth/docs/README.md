@@ -265,10 +265,12 @@ snapshot. No additional credential admission or ledger writes are needed to
 read status. An Issued row does not establish present-day eligibility to
 accept. Deploy the status field on the server before upgrading the editors.
 
-Both admin hosts query `userInviteLedger(limit, status, after)` (or the
-equivalent Leptos server function). This read applies the status filter in
-SQL before looking ahead one row and sorts by creation time and UUID, newest
-first. The returned `nextAfter` is the last shown UUID only when an additional
+Both admin hosts query `userInviteLedger(limit, status, after, search)` (or
+the equivalent Leptos server function). The optional search matches a
+case-insensitive literal substring of invitee email; it is bounded, and
+SQL wildcard characters are treated literally. Status and search are
+applied together in SQL before cursor pagination and lookahead. Results
+are ordered by creation time and UUID, newest first. The returned `nextAfter` is the last shown UUID only when an additional
 row was observed. A continuation must resolve inside the same tenant even if
 the anchor no longer matches the filter; a pruned anchor requires a refresh.
 Each page reobserves current status; traversal is live, not a pinned archive.

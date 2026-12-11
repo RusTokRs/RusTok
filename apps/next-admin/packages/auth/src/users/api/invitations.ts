@@ -12,8 +12,8 @@ import { readUserRoleChoices } from '../model/user-role-choice';
 import { requestInUsersScope } from './session-scope';
 
 const INVITATIONS = `
-query UserInviteLedger($limit: Int, $status: UserInviteStatus, $after: UUID) {
-  userInviteLedger(limit: $limit, status: $status, after: $after) {
+query UserInviteLedger($limit: Int, $status: UserInviteStatus, $after: UUID, $search: String) {
+  userInviteLedger(limit: $limit, status: $status, after: $after, search: $search) {
     items { id email role expiresAt revokedAt status }
     nextAfter
   }
@@ -40,12 +40,18 @@ mutation RevokeInvitation($id: UUID!) {
 export async function loadUserInvitations(
   scope: DashboardSessionScope,
   status: UserInviteStatus | null,
-  after: string | null
+  after: string | null,
+  search: string | null
 ) {
   const { userInviteLedger } = await requestInUsersScope<
-    { limit: number; status: UserInviteStatus | null; after: string | null },
+    {
+      limit: number;
+      status: UserInviteStatus | null;
+      after: string | null;
+      search: string | null;
+    },
     { userInviteLedger?: unknown }
-  >(scope, INVITATIONS, { limit: INVITE_PAGE_SIZE, status, after });
+  >(scope, INVITATIONS, { limit: INVITE_PAGE_SIZE, status, after, search });
   return readInviteLedger(userInviteLedger, after, status);
 }
 

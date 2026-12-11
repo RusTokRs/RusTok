@@ -3222,6 +3222,14 @@ export type AppMessageKey =
   | 'users.invites.rolesLoading'
   | 'users-invites-rolesUnavailable'
   | 'users.invites.rolesUnavailable'
+  | 'users-invites-searchClear'
+  | 'users.invites.searchClear'
+  | 'users-invites-searchLabel'
+  | 'users.invites.searchLabel'
+  | 'users-invites-searchPlaceholder'
+  | 'users.invites.searchPlaceholder'
+  | 'users-invites-searchSubmit'
+  | 'users.invites.searchSubmit'
   | 'users-invites-selectRole'
   | 'users.invites.selectRole'
   | 'users-invites-status'
@@ -6512,6 +6520,14 @@ export interface AppMessageArgs {
   'users.invites.rolesLoading'?: Record<string, never>;
   'users-invites-rolesUnavailable'?: Record<string, never>;
   'users.invites.rolesUnavailable'?: Record<string, never>;
+  'users-invites-searchClear'?: Record<string, never>;
+  'users.invites.searchClear'?: Record<string, never>;
+  'users-invites-searchLabel'?: Record<string, never>;
+  'users.invites.searchLabel'?: Record<string, never>;
+  'users-invites-searchPlaceholder'?: Record<string, never>;
+  'users.invites.searchPlaceholder'?: Record<string, never>;
+  'users-invites-searchSubmit'?: Record<string, never>;
+  'users.invites.searchSubmit'?: Record<string, never>;
   'users-invites-selectRole'?: Record<string, never>;
   'users.invites.selectRole'?: Record<string, never>;
   'users-invites-status'?: Record<string, never>;
@@ -9803,6 +9819,14 @@ export interface AppMessages {
   'users.invites.rolesLoading': Record<string, never>;
   'users-invites-rolesUnavailable': Record<string, never>;
   'users.invites.rolesUnavailable': Record<string, never>;
+  'users-invites-searchClear': Record<string, never>;
+  'users.invites.searchClear': Record<string, never>;
+  'users-invites-searchLabel': Record<string, never>;
+  'users.invites.searchLabel': Record<string, never>;
+  'users-invites-searchPlaceholder': Record<string, never>;
+  'users.invites.searchPlaceholder': Record<string, never>;
+  'users-invites-searchSubmit': Record<string, never>;
+  'users.invites.searchSubmit': Record<string, never>;
   'users-invites-selectRole': Record<string, never>;
   'users.invites.selectRole': Record<string, never>;
   'users-invites-status': Record<string, never>;

@@ -1164,6 +1164,7 @@ impl RootQuery {
                     limit: limit.clamp(1, 100) as u64,
                     status: None,
                     after: None,
+                    search: None,
                 },
             )
             .await
@@ -1171,13 +1172,15 @@ impl RootQuery {
             .map_err(crate::graphql::mutations::map_user_mutation_error)
     }
 
-    /// Status-filtered invitation ledger. Continue with the previous page's nextAfter.
+    /// Search invitee email and filter by status before pagination.
+    /// Continue with the previous page's nextAfter and the same filters.
     async fn user_invite_ledger(
         &self,
         ctx: &Context<'_>,
         #[graphql(default = 20)] limit: i32,
         status: Option<super::types::GqlUserInviteStatus>,
         after: Option<uuid::Uuid>,
+        search: Option<String>,
     ) -> Result<super::types::UserInviteLedgerPage> {
         use super::mutations::{
             effective_request_locale, map_user_mutation_error, user_mutation_context,
@@ -1197,6 +1200,7 @@ impl RootQuery {
                     limit: limit.clamp(1, 100) as u64,
                     status: status.map(Into::into),
                     after,
+                    search,
                 },
             )
             .await

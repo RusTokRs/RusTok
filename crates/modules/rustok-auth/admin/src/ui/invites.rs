@@ -6,7 +6,8 @@ use rustok_grid::GridColumnDef;
 use rustok_grid_leptos::{DataGrid, GridCursorPagination};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{
-    Badge, BadgeVariant, Button as DesignButton, ButtonVariant, Select, SelectOption, Size,
+    Badge, BadgeVariant, Button as DesignButton, ButtonVariant, Input as DesignInput, Select,
+    SelectOption, Size,
 };
 use uuid::Uuid;
 
@@ -112,6 +113,7 @@ pub fn UserInvites() -> impl IntoView {
 struct LedgerNavigation {
     generation: u64,
     status: Option<UserInviteStatus>,
+    search: Option<String>,
     // A previous page is requested using its original start cursor.
     cursors: Vec<Uuid>,
 }
@@ -149,8 +151,17 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
     // A create-only operator may issue a Customer link without reading the ledger.
     // Use a server-resolvable Resource inside the Async admin layout.
     let invites_resource = Resource::new(
-        move || navigation.with(|nav| (nav.generation, nav.status, nav.cursors.last().copied())),
-        move |(generation, status, after)| {
+        move || {
+            navigation.with(|nav| {
+                (
+                    nav.generation,
+                    nav.status,
+                    nav.cursors.last().copied(),
+                    nav.search.clone(),
+                )
+            })
+        },
+        move |(generation, status, after, search)| {
             let request = scope
                 .try_get_value()
                 .filter(|_| access.can_list && is_current.try_get_untracked() == Some(true));
@@ -162,6 +173,7 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                         Some(request.tenant),
                         status,
                         after,
+                        search,
                     )
                     .await
                     .map_err(|error| error.to_string()),
@@ -182,6 +194,27 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
     let (issue_unconfirmed, set_issue_unconfirmed) = signal(false);
     let (issued_link, set_issued_link) = signal(Option::<String>::None);
     let (revoke_unconfirmed, set_revoke_unconfirmed) = signal(false);
+    let (search_draft, set_search_draft) = signal(String::new());
+
+    let apply_search = move |value: String| {
+        if !access.can_list
+            || !is_current.get_untracked()
+            || write_pending.get_untracked()
+            || show_invite_modal.get_untracked()
+        {
+            return;
+        }
+        let trimmed = value.trim();
+        let search = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        navigation.update(|nav| {
+            if nav.search != search {
+                nav.search = search;
+                nav.restart();
+            }
+        });
+        set_search_draft.set(trimmed.to_owned());
+        set_revoke_unconfirmed.set(false);
+    };
 
     let refresh_invites = Callback::new(move |_| {
         if access.can_list
@@ -438,6 +471,29 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
             </Show>
 
             <Show when=move || access.can_list && is_current.get()>
+                <form class="mb-3 flex flex-wrap items-center gap-3"
+                    on:submit=move |event| {
+                        event.prevent_default();
+                        apply_search(search_draft.get_untracked());
+                    }>
+                    <label for="invite-email-search" class="text-sm font-medium">
+                        {t_local("users.invites.searchLabel", "Invitee email")}
+                    </label>
+                    <DesignInput id="invite-email-search" value=search_draft set_value=set_search_draft
+                        placeholder=t_local("users.invites.searchPlaceholder", "Email or part of it")
+                        class="w-60" attr:maxlength="254" attr:autocomplete="off"
+                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get()) />
+                    <DesignButton r#type="submit" variant=ButtonVariant::Outline
+                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())>
+                        {t_local("users.invites.searchSubmit", "Search")}
+                    </DesignButton>
+                    <DesignButton r#type="button" variant=ButtonVariant::Ghost
+                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get()
+                            || (search_draft.with(String::is_empty) && navigation.with(|nav| nav.search.is_none())))
+                        on_click=Box::new(move || apply_search(String::new()))>
+                        {t_local("users.invites.searchClear", "Clear search")}
+                    </DesignButton>
+                </form>
                 <div class="mb-3 flex flex-wrap items-center gap-3">
                     <label for="invite-status-filter" class="text-sm font-medium">
                         {t_local("users.invites.status", "Status")}

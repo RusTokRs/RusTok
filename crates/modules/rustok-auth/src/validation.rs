@@ -62,6 +62,37 @@ pub fn literal_user_search_pattern(search: &str) -> String {
     pattern
 }
 
+/// Prepare a literal invitation email substring for SQL LIKE with the pipe escape.
+/// Unlike an email command, a fragment needs neither a local part nor a domain.
+pub fn invite_email_search_pattern(raw: &str) -> Result<Option<String>> {
+    let fragment = raw.trim();
+    if fragment.is_empty() {
+        return Ok(None);
+    }
+    let too_long = || {
+        AuthError::Validation(format!(
+            "Email search must be at most {MAX_EMAIL_LENGTH_CHARS} characters"
+        ))
+    };
+    // At most four UTF-8 bytes per scalar. Bound work before case conversion.
+    if fragment.len() > MAX_EMAIL_LENGTH_CHARS * 4 {
+        return Err(too_long());
+    }
+    if fragment
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return Err(AuthError::Validation(
+            "Email search must be a single fragment".into(),
+        ));
+    }
+    let fragment = fragment.to_lowercase();
+    if fragment.chars().count() > MAX_EMAIL_LENGTH_CHARS {
+        return Err(too_long());
+    }
+    Ok(Some(literal_user_search_pattern(&fragment)))
+}
+
 /// Canonicalize and validate an account email address.
 ///
 /// Trims surrounding whitespace, lowercases the whole address (the storage
@@ -113,6 +144,25 @@ pub fn normalize_display_name(raw: Option<&str>) -> Result<Option<String>> {
         )));
     }
     Ok(Some(trimmed.to_string()))
+}
+
+#[cfg(test)]
+#[test]
+fn invitation_email_fragment_is_case_normalized_bounded_and_literal() {
+    assert_eq!(invite_email_search_pattern("   ").unwrap(), None);
+    assert_eq!(
+        invite_email_search_pattern("  Team_Ops%|  ")
+            .unwrap()
+            .as_deref(),
+        Some("%team|_ops|%||%")
+    );
+    assert_eq!(
+        invite_email_search_pattern("Éx").unwrap().as_deref(),
+        Some("%éx%")
+    );
+    assert!(invite_email_search_pattern("team ops").is_err());
+    assert!(invite_email_search_pattern("team\0ops").is_err());
+    assert!(invite_email_search_pattern(&"x".repeat(MAX_EMAIL_LENGTH_CHARS + 1)).is_err());
 }
 
 #[cfg(test)]

@@ -354,6 +354,10 @@ signing-activated = The server confirmed activation. Refresh to see the new acti
 signing-notStarted = Activation did not start. Refresh and check the key again.
 signing-unknown = Activation was not confirmed. Refresh status before trying again.
 
+users-invites-searchLabel = Invitee email
+users-invites-searchPlaceholder = Email or part of it
+users-invites-searchSubmit = Search
+users-invites-searchClear = Clear search
 users-invites-allStatuses = All statuses
 users-invites-status = Status
 users-invites-roleColumn = Role

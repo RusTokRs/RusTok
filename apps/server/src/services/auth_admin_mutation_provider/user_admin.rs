@@ -192,8 +192,13 @@ async fn read_invite_ledger(
     use auth_invites::{Column as Invite, Entity as InviteTable};
     use sea_orm::{
         ExprTrait,
-        sea_query::{Alias, Func},
+        sea_query::{Alias, Func, LikeExpr},
     };
+
+    let search = rustok_auth::validation::invite_email_search_pattern(
+        query.search.as_deref().unwrap_or_default(),
+    )
+    .map_err(|error| AuthAdminMutationError::Validation(error.to_string()))?;
 
     // Read the lifecycle evidence in one snapshot. No recipient or digest
     // columns are projected. The same expression filters and labels rows.
@@ -237,6 +242,11 @@ async fn read_invite_ledger(
         .filter(Invite::TenantId.eq(tenant_id));
     if let Some(filter) = query.status {
         rows = rows.filter(Expr::Case(Box::new(status)).eq(filter.ledger_key()));
+    }
+    if let Some(pattern) = search {
+        // The owner stores normalized email; LOWER also tolerates old ASCII case.
+        let email = Expr::from(Func::lower(Expr::col((InviteTable, Invite::Email))));
+        rows = rows.filter(email.like(LikeExpr::new(pattern).escape('|')));
     }
     if let Some(after) = query.after {
         if after.is_nil() {
@@ -4283,6 +4293,7 @@ mod tests {
             limit,
             status,
             after: None,
+            search: None,
         };
         let page = super::read_invite_ledger(&db, tenant.id, first(100, None), later)
             .await
@@ -4349,6 +4360,32 @@ mod tests {
             expired.items[0].status,
             rustok_auth::UserInviteStatus::Expired
         );
+
+        for (digest_char, email) in [
+            ('d', "team_ops%tag@example.test"),
+            ('e', "teamxops-tag@example.test"),
+        ] {
+            let mut entry: auth_invites::ActiveModel = consumed_invite.clone().into();
+            entry.id = Set(Uuid::new_v4());
+            entry.tenant_id = Set(other_tenant.id);
+            entry.token_hash = Set(digest_char.to_string().repeat(64));
+            entry.email = Set(email.into());
+            entry.insert(&db).await.unwrap();
+        }
+        let matches = super::read_invite_ledger(
+            &db,
+            other_tenant.id,
+            rustok_auth::UserInviteLedgerQuery {
+                search: Some(" TEAM_OPS%TAG ".into()),
+                ..first(1, Some(rustok_auth::UserInviteStatus::Issued))
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(matches.items.len(), 1);
+        assert_eq!(matches.items[0].email, "team_ops%tag@example.test");
+        assert_eq!(matches.next_after, None, "lookahead is filtered too");
 
         // Losing the account fence also denies a previously idempotent retry.
         users::ActiveModel {

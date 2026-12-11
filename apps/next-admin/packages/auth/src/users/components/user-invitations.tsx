@@ -80,6 +80,8 @@ export function UserInvitations({
   const t = useTranslations('users');
   const [action, setAction] = useState<Action | null>(null);
   const [status, setStatus] = useState<UserInviteStatus | null>(null);
+  const [searchDraft, setSearchDraft] = useState('');
+  const [search, setSearch] = useState<string | null>(null);
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const after = cursors.at(-1) ?? null;
   const [revocation, setRevocation] = useState<'confirmed' | 'unknown' | null>(
@@ -88,9 +90,9 @@ export function UserInvitations({
   const load = useCallback(
     () =>
       canList
-        ? loadUserInvitations(scope, status, after)
+        ? loadUserInvitations(scope, status, after, search)
         : Promise.resolve(null),
-    [canList, scope, status, after]
+    [canList, scope, status, after, search]
   );
   const { result, reload } = useAdminQuery(load, {
     retainResultOnReload: false
@@ -157,6 +159,18 @@ export function UserInvitations({
     }
     return fields;
   }, [t, canManage, action]);
+
+  function applySearch(value: string) {
+    if (action || !canList) return;
+    const trimmed = value.trim();
+    setSearchDraft(trimmed);
+    const next = trimmed || null;
+    if (next !== search) {
+      setSearch(next);
+      setCursors([null]);
+    }
+    setRevocation(null);
+  }
 
   function selectStatus(value: string) {
     if (
@@ -226,6 +240,44 @@ export function UserInvitations({
       </CardHeader>
       {canList && (
         <CardContent className='space-y-3'>
+          <form
+            className='flex flex-wrap items-center gap-2'
+            onSubmit={(event) => {
+              event.preventDefault();
+              applySearch(searchDraft);
+            }}
+          >
+            <Label htmlFor='invite-email-search'>
+              {t('invites.searchLabel')}
+            </Label>
+            <Input
+              id='invite-email-search'
+              className='w-60'
+              maxLength={254}
+              autoComplete='off'
+              value={searchDraft}
+              onChange={(event) => setSearchDraft(event.target.value)}
+              placeholder={t('invites.searchPlaceholder')}
+              disabled={action !== null}
+            />
+            <Button
+              type='submit'
+              variant='outline'
+              size='sm'
+              disabled={action !== null}
+            >
+              {t('invites.searchSubmit')}
+            </Button>
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              disabled={action !== null || (!searchDraft && !search)}
+              onClick={() => applySearch('')}
+            >
+              {t('invites.searchClear')}
+            </Button>
+          </form>
           <div className='flex flex-wrap items-center gap-2'>
             <Label htmlFor='invite-status-filter'>{t('invites.status')}</Label>
             <Select

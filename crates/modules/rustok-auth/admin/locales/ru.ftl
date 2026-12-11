@@ -354,6 +354,10 @@ signing-activated = Сервер подтвердил активацию. Обн
 signing-notStarted = Активация не началась. Обновите статус и проверьте ключ снова.
 signing-unknown = Активация не подтверждена. Проверьте текущий статус, прежде чем повторять.
 
+users-invites-searchLabel = Email получателя
+users-invites-searchPlaceholder = Email или часть адреса
+users-invites-searchSubmit = Найти
+users-invites-searchClear = Сбросить поиск
 users-invites-allStatuses = Все статусы
 users-invites-status = Статус
 users-invites-roleColumn = Роль

@@ -813,6 +813,7 @@ pub async fn user_invite_ledger_native(
     scope: UserAdminScope,
     status: Option<crate::model::UserInviteStatus>,
     after: Option<uuid::Uuid>,
+    search: Option<String>,
 ) -> Result<crate::model::UserInviteLedgerPage, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -831,6 +832,7 @@ pub async fn user_invite_ledger_native(
                         UserInviteStatus::Revoked => rustok_auth::UserInviteStatus::Revoked,
                     }),
                     after,
+                    search,
                 },
             )
             .await
@@ -842,7 +844,7 @@ pub async fn user_invite_ledger_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (scope, status, after);
+        let _ = (scope, status, after, search);
         Err(ServerFnError::new(
             "admin/user-invite-ledger requires the `ssr` feature",
         ))

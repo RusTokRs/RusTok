@@ -347,11 +347,13 @@ impl UserInviteStatus {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UserInviteLedgerQuery {
     pub limit: u64,
     pub status: Option<UserInviteStatus>,
     pub after: Option<Uuid>,
+    /// Optional literal substring of the invitee email, never a LIKE pattern.
+    pub search: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
