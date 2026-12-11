@@ -61,13 +61,14 @@ impl RbacQuery {
     }
 
     /// Newest committed operator replacements in this tenant (up to 20).
-    /// Optionally filter by the historical target UUID and inclusive UTC dates.
+    /// Optionally filter by the historical target UUID, actor UUID, and inclusive UTC dates.
     /// Continue with nextAfter in the same tenant and with the same filters.
     async fn rbac_role_assignment_history(
         &self,
         ctx: &Context<'_>,
         after: Option<String>,
         user_id: Option<uuid::Uuid>,
+        actor_id: Option<uuid::Uuid>,
         occurred_from: Option<chrono::NaiveDate>,
         occurred_through: Option<chrono::NaiveDate>,
     ) -> Result<crate::RoleAssignmentHistoryPage> {
@@ -80,6 +81,7 @@ impl RbacQuery {
                 auth.session_id,
                 crate::RoleAssignmentHistoryFilters {
                     user_id,
+                    actor_id,
                     occurred_from,
                     occurred_through,
                 },

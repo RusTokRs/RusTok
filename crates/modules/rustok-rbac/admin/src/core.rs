@@ -536,62 +536,60 @@ mod tests {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct InvalidHistoryUserId;
+pub(crate) struct InvalidHistoryUuid;
 
-pub(crate) fn parse_history_user_filter(
-    value: &str,
-) -> Result<Option<uuid::Uuid>, InvalidHistoryUserId> {
+pub(crate) fn parse_history_uuid(value: &str) -> Result<Option<uuid::Uuid>, InvalidHistoryUuid> {
     let value = value.trim();
     if value.is_empty() {
         return Ok(None);
     }
     if value.len() != 36 {
-        return Err(InvalidHistoryUserId);
+        return Err(InvalidHistoryUuid);
     }
     uuid::Uuid::parse_str(value)
         .ok()
         .filter(|id| !id.is_nil() && id.to_string().eq_ignore_ascii_case(value))
         .map(Some)
-        .ok_or(InvalidHistoryUserId)
+        .ok_or(InvalidHistoryUuid)
 }
 
 #[cfg(test)]
 #[test]
 fn role_history_filter_distinguishes_clear_from_invalid_uuid() {
     let id = uuid::Uuid::new_v4();
-    assert_eq!(parse_history_user_filter(" "), Ok(None));
+    assert_eq!(parse_history_uuid(" "), Ok(None));
     assert_eq!(
-        parse_history_user_filter(&format!(" {} ", id.to_string().to_uppercase())),
+        parse_history_uuid(&format!(" {} ", id.to_string().to_uppercase())),
         Ok(Some(id))
     );
+    assert_eq!(parse_history_uuid("bad uuid"), Err(InvalidHistoryUuid));
     assert_eq!(
-        parse_history_user_filter("bad uuid"),
-        Err(InvalidHistoryUserId)
+        parse_history_uuid(&id.simple().to_string()),
+        Err(InvalidHistoryUuid)
     );
     assert_eq!(
-        parse_history_user_filter(&id.simple().to_string()),
-        Err(InvalidHistoryUserId)
-    );
-    assert_eq!(
-        parse_history_user_filter(&uuid::Uuid::nil().to_string()),
-        Err(InvalidHistoryUserId)
+        parse_history_uuid(&uuid::Uuid::nil().to_string()),
+        Err(InvalidHistoryUuid)
     );
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum InvalidHistoryFilters {
     User,
+    Actor,
     Dates,
 }
 
 pub(crate) fn parse_history_filters(
     user: &str,
+    actor: &str,
     from: &str,
     through: &str,
 ) -> Result<crate::model::RoleAssignmentHistoryFilters, InvalidHistoryFilters> {
     use chrono::{Datelike, NaiveDate};
 
-    let user_id = parse_history_user_filter(user).map_err(|_| InvalidHistoryFilters::User)?;
+    let user_id = parse_history_uuid(user).map_err(|_| InvalidHistoryFilters::User)?;
+    let actor_id = parse_history_uuid(actor).map_err(|_| InvalidHistoryFilters::Actor)?;
     let date = |draft: &str| {
         if draft.is_empty() {
             return Ok(None);
@@ -613,6 +611,7 @@ pub(crate) fn parse_history_filters(
     }
     Ok(crate::model::RoleAssignmentHistoryFilters {
         user_id,
+        actor_id,
         occurred_from,
         occurred_through,
     })
@@ -621,10 +620,19 @@ pub(crate) fn parse_history_filters(
 #[cfg(test)]
 #[test]
 fn role_history_dates_preserve_open_and_inclusive_bounds() {
-    let exact = parse_history_filters("", "2024-02-29", "2024-02-29").unwrap();
+    let exact = parse_history_filters("", "", "2024-02-29", "2024-02-29").unwrap();
     assert_eq!(exact.occurred_from, exact.occurred_through);
     assert!(!exact.is_empty());
-    let until = parse_history_filters("", "", "2024-02-29").unwrap();
+    let actor = uuid::Uuid::new_v4();
+    let actor_only = parse_history_filters("", &actor.to_string(), "", "").unwrap();
+    assert_eq!(actor_only.actor_id, Some(actor));
+    assert_eq!(actor_only.user_id, None);
+    assert!(!actor_only.is_empty());
+    assert_eq!(
+        parse_history_filters("", &uuid::Uuid::nil().to_string(), "", ""),
+        Err(InvalidHistoryFilters::Actor)
+    );
+    let until = parse_history_filters("", "", "", "2024-02-29").unwrap();
     assert_eq!(until.occurred_from, None);
     assert!(until.occurred_through.is_some());
     for (from, through) in [
@@ -634,7 +642,7 @@ fn role_history_dates_preserve_open_and_inclusive_bounds() {
         ("2024-03-01", "2024-02-29"),
     ] {
         assert_eq!(
-            parse_history_filters("", from, through),
+            parse_history_filters("", "", from, through),
             Err(InvalidHistoryFilters::Dates)
         );
     }

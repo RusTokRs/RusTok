@@ -184,6 +184,7 @@ pub async fn fetch_role_assignment_history(
             native_server_adapter::role_assignment_history_native(
                 native_scope,
                 filters.user_id,
+                filters.actor_id,
                 native_after,
                 filters.occurred_from,
                 filters.occurred_through,

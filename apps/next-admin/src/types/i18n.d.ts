@@ -2046,8 +2046,12 @@ export type AppMessageKey =
   | 'rbac.history.empty'
   | 'rbac-history-error'
   | 'rbac.history.error'
+  | 'rbac-history-filterActor'
+  | 'rbac.history.filterActor'
   | 'rbac-history-filterUser'
   | 'rbac.history.filterUser'
+  | 'rbac-history-invalidActor'
+  | 'rbac.history.invalidActor'
   | 'rbac-history-invalidDates'
   | 'rbac.history.invalidDates'
   | 'rbac-history-invalidUser'
@@ -5392,8 +5396,12 @@ export interface AppMessageArgs {
   'rbac.history.empty'?: Record<string, never>;
   'rbac-history-error'?: Record<string, never>;
   'rbac.history.error'?: Record<string, never>;
+  'rbac-history-filterActor'?: Record<string, never>;
+  'rbac.history.filterActor'?: Record<string, never>;
   'rbac-history-filterUser'?: Record<string, never>;
   'rbac.history.filterUser'?: Record<string, never>;
+  'rbac-history-invalidActor'?: Record<string, never>;
+  'rbac.history.invalidActor'?: Record<string, never>;
   'rbac-history-invalidDates'?: Record<string, never>;
   'rbac.history.invalidDates'?: Record<string, never>;
   'rbac-history-invalidUser'?: Record<string, never>;
@@ -8739,8 +8747,12 @@ export interface AppMessages {
   'rbac.history.empty': Record<string, never>;
   'rbac-history-error': Record<string, never>;
   'rbac.history.error': Record<string, never>;
+  'rbac-history-filterActor': Record<string, never>;
+  'rbac.history.filterActor': Record<string, never>;
   'rbac-history-filterUser': Record<string, never>;
   'rbac.history.filterUser': Record<string, never>;
+  'rbac-history-invalidActor': Record<string, never>;
+  'rbac.history.invalidActor': Record<string, never>;
   'rbac-history-invalidDates': Record<string, never>;
   'rbac.history.invalidDates': Record<string, never>;
   'rbac-history-invalidUser': Record<string, never>;

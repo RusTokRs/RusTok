@@ -32,9 +32,9 @@ The read-only shared grid appears only for a direct session with both
 `logs:list` and `users:manage`. Native and standalone clients execute the same
 owner query without fallback. The section fetches when opened, passes the
 original bound tenant and session, hides old rows on context changes, and
-uses the owner's cursor for each page. The optional exact user UUID matches
-the recorded target even after account deletion. Optional date bounds are
-inclusive UTC calendar days and combine with the UUID. Applying or clearing
+uses the owner's cursor for each page. Optional exact UUIDs match the recorded
+target and the author of the change, even after account deletion. Optional
+date bounds are inclusive UTC calendar days and combine with both UUIDs. Applying or clearing
 changed filters returns to the first page and does not alter the page URL.
 The user profile can link to `/modules/rbac?history_user_id=<uuid>` under
 the current admin mount. The journal opens with that user only after its

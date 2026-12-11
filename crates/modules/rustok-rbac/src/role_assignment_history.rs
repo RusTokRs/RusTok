@@ -170,6 +170,7 @@ mod read {
     #[derive(Clone, Copy, Debug, Default)]
     pub struct RoleAssignmentHistoryFilters {
         pub user_id: Option<Uuid>,
+        pub actor_id: Option<Uuid>,
         pub occurred_from: Option<NaiveDate>,
         pub occurred_through: Option<NaiveDate>,
     }
@@ -180,6 +181,8 @@ mod read {
         InvalidCursor,
         #[error("Role assignment history user ID must not be nil")]
         InvalidUser,
+        #[error("Role assignment history actor ID must not be nil")]
+        InvalidActor,
         #[error("Invalid role assignment history date range; use inclusive UTC dates")]
         InvalidDates,
         #[error(transparent)]
@@ -191,6 +194,9 @@ mod read {
             Some(user_id) => format!("{tenant_id}.{user_id}."),
             None => format!("{tenant_id}."),
         };
+        if let Some(actor_id) = filters.actor_id {
+            scope.push_str(&format!("actor.{actor_id}."));
+        }
         if filters.occurred_from.is_some() || filters.occurred_through.is_some() {
             let segment = |bound: Option<NaiveDate>| {
                 bound.map_or_else(
@@ -262,11 +268,15 @@ mod read {
         }
         let RoleAssignmentHistoryFilters {
             user_id,
+            actor_id,
             occurred_from,
             occurred_through,
         } = filters;
         if user_id.is_some_and(|id| id.is_nil()) {
             return Err(RoleAssignmentHistoryReadError::InvalidUser);
+        }
+        if actor_id.is_some_and(|id| id.is_nil()) {
+            return Err(RoleAssignmentHistoryReadError::InvalidActor);
         }
         if [occurred_from, occurred_through]
             .into_iter()
@@ -284,6 +294,9 @@ mod read {
             // Match the retained history directly. Deleted users still have
             // usable records; no live account or actor lookup owns this filter.
             query = query.filter(Column::UserId.eq(user_id));
+        }
+        if let Some(actor_id) = actor_id {
+            query = query.filter(Column::ActorId.eq(actor_id));
         }
         if db.get_database_backend() == DbBackend::Sqlite {
             // Appends store UTC RFC3339 text. Use lexical day bounds to
@@ -491,12 +504,15 @@ mod tests {
 
         // Date filters must exclude both adjacent days before the lookahead
         // while retaining exactly midnight and the last fractional second.
-        for (generation, occurred_at) in [(23, start - chrono::Duration::nanoseconds(1)), (24, end)]
-        {
+        for (generation, occurred_at, recorded_actor) in [
+            (23, start - chrono::Duration::nanoseconds(1), actor),
+            (24, end, actor),
+            (25, start, foreign_actor),
+        ] {
             Entity::insert(ActiveModel {
                 tenant_id: Set(tenant),
                 durable_generation: Set(generation),
-                actor_id: Set(actor),
+                actor_id: Set(recorded_actor),
                 user_id: Set(user),
                 occurred_at: Set(occurred_at.fixed_offset()),
                 previous_roles: Set(serde_json::json!([])),
@@ -509,6 +525,7 @@ mod tests {
         }
         let exact_day = RoleAssignmentHistoryFilters {
             user_id: Some(user),
+            actor_id: Some(actor),
             occurred_from: Some(day),
             occurred_through: Some(day),
         };
@@ -529,6 +546,41 @@ mod tests {
         assert_eq!(last.items.len(), 1);
         assert_eq!(last.items[0].occurred_at, start);
         assert!(last.next_after.is_none());
+
+        for changed_actor in [None, Some(foreign_actor)] {
+            let changed = RoleAssignmentHistoryFilters {
+                actor_id: changed_actor,
+                ..exact_day
+            };
+            assert!(matches!(
+                read_role_assignment_history_on(&db, tenant, changed, Some(after)).await,
+                Err(RoleAssignmentHistoryReadError::InvalidCursor)
+            ));
+        }
+        let other_actor = RoleAssignmentHistoryFilters {
+            actor_id: Some(foreign_actor),
+            ..Default::default()
+        };
+        let other = read_role_assignment_history_on(&db, tenant, other_actor, None)
+            .await
+            .unwrap();
+        assert_eq!(other.items.len(), 1);
+        assert_eq!(other.items[0].actor_id, foreign_actor);
+        assert_eq!(other.items[0].occurred_at, start);
+        assert!(other.next_after.is_none());
+        assert!(matches!(
+            read_role_assignment_history_on(
+                &db,
+                tenant,
+                RoleAssignmentHistoryFilters {
+                    actor_id: Some(Uuid::nil()),
+                    ..exact_day
+                },
+                None
+            )
+            .await,
+            Err(RoleAssignmentHistoryReadError::InvalidActor)
+        ));
 
         let open_end = RoleAssignmentHistoryFilters {
             occurred_through: None,

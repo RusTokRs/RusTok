@@ -86,8 +86,10 @@ affect the assignment scope; timestamps are UTC.
 
 Both admin hosts use `rbacRoleAssignmentHistory` through their verified
 session transport. The optional exact `userId` UUID matches the historical
-target, not the actor. A nil UUID is invalid. A deleted user can still match:
-the filter reads the journal only, with no join to live users or roles.
+target. The optional exact `actorId` UUID matches the recorded author of the
+assignment, not the target or the current reader. Either filter rejects nil.
+The filters combine and still match deleted accounts: the query reads the
+journal only, with no join to live users or roles.
 Optional `occurredFrom` and `occurredThrough` are inclusive UTC calendar dates
 (`NaiveDate`, ISO `YYYY-MM-DD`, years 0001–9999). Either bound can be empty.
 The filter compares the recorded transition time, not wall-clock time at
@@ -97,8 +99,8 @@ The owner applies all predicates before reading up to 20 entries plus
 lookahead, ordered by generation descending using the existing ordering key.
 The full last UTC day is included at database precision. The `after`
 cursor identifies a position in the same tenant and same effective filters;
-it is not an authorization proof. Existing requests without dates retain
-their original cursor representation.
+it is not an authorization proof. Existing requests without an actor keep
+their cursor representation, with or without dates.
 
 An admitted user profile may deep-link to the mounted RBAC history view with
 `history_user_id`, a validated target UUID only. The destination performs its

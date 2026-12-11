@@ -105,6 +105,7 @@ impl RbacGraphqlRoleWriter for ServerRbacGraphqlRoleWriter {
         page.map_err(|error| match error {
             RoleAssignmentHistoryReadError::InvalidCursor
             | RoleAssignmentHistoryReadError::InvalidUser
+            | RoleAssignmentHistoryReadError::InvalidActor
             | RoleAssignmentHistoryReadError::InvalidDates => {
                 RbacGraphqlRoleWriteError::Conflict(error.to_string())
             }

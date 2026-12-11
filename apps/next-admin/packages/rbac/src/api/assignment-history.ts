@@ -4,10 +4,12 @@ import type { GqlOpts } from './roles';
 
 const HISTORY_QUERY = `
 query RbacRoleAssignmentHistory(
-  $after: String, $userId: UUID, $occurredFrom: NaiveDate, $occurredThrough: NaiveDate
+  $after: String, $userId: UUID, $actorId: UUID,
+  $occurredFrom: NaiveDate, $occurredThrough: NaiveDate
 ) {
   rbacRoleAssignmentHistory(
-    after: $after, userId: $userId, occurredFrom: $occurredFrom, occurredThrough: $occurredThrough
+    after: $after, userId: $userId, actorId: $actorId,
+    occurredFrom: $occurredFrom, occurredThrough: $occurredThrough
   ) {
     items { cursor actorId userId occurredAt previousRoles { id slug } assignedRole { id slug } }
     nextAfter
@@ -19,12 +21,14 @@ type Scope = Required<
 >;
 export type HistoryFilters = {
   userId: string | null;
+  actorId: string | null;
   occurredFrom: string | null;
   occurredThrough: string | null;
 };
 
 export const EMPTY_HISTORY_FILTERS: HistoryFilters = {
   userId: null,
+  actorId: null,
   occurredFrom: null,
   occurredThrough: null
 };
@@ -64,11 +68,14 @@ function isCalendarDate(value: string): boolean {
 
 export function parseHistoryFilters(
   user: string,
+  actor: string,
   from: string,
   through: string
-): { filters: HistoryFilters } | { error: 'user' | 'dates' } {
+): { filters: HistoryFilters } | { error: 'user' | 'actor' | 'dates' } {
   const userId = user.trim().toLowerCase();
   if (userId && !isCanonicalSessionId(userId)) return { error: 'user' };
+  const actorId = actor.trim().toLowerCase();
+  if (actorId && !isCanonicalSessionId(actorId)) return { error: 'actor' };
   if (
     (from && !isCalendarDate(from)) ||
     (through && !isCalendarDate(through)) ||
@@ -79,6 +86,7 @@ export function parseHistoryFilters(
   return {
     filters: {
       userId: userId || null,
+      actorId: actorId || null,
       occurredFrom: from || null,
       occurredThrough: through || null
     }
@@ -119,6 +127,7 @@ function isEntry(
     isCanonicalSessionId(value.actorId) &&
     isCanonicalSessionId(value.userId) &&
     (filters.userId === null || value.userId === filters.userId) &&
+    (filters.actorId === null || value.actorId === filters.actorId) &&
     matchesDate(value.occurredAt, filters) &&
     isRole(value.assignedRole) &&
     Array.isArray(value.previousRoles) &&
@@ -138,14 +147,17 @@ export async function loadRoleAssignmentHistory(
   ) {
     throw new Error('Invalid RBAC history scope');
   }
-  const { userId, occurredFrom, occurredThrough } = filters;
+  const { userId, actorId, occurredFrom, occurredThrough } = filters;
   const tenantPrefix = userId
     ? `${scope.tenantId}.${userId}.`
     : `${scope.tenantId}.`;
+  const actorPrefix = actorId
+    ? `${tenantPrefix}actor.${actorId}.`
+    : tenantPrefix;
   const cursorPrefix =
     occurredFrom || occurredThrough
-      ? `${tenantPrefix}dates.${occurredFrom ?? '-'}.${occurredThrough ?? '-'}.`
-      : tenantPrefix;
+      ? `${actorPrefix}dates.${occurredFrom ?? '-'}.${occurredThrough ?? '-'}.`
+      : actorPrefix;
   const { rbacRoleAssignmentHistory: page } = await graphqlRequest<
     { after: string | null } & HistoryFilters,
     { rbacRoleAssignmentHistory?: unknown }

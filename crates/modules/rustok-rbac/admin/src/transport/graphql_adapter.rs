@@ -351,6 +351,7 @@ pub(super) async fn fetch_role_assignment_history(
         json!({
             "after": after,
             "userId": filters.user_id,
+            "actorId": filters.actor_id,
             "occurredFrom": filters.occurred_from,
             "occurredThrough": filters.occurred_through,
         }),

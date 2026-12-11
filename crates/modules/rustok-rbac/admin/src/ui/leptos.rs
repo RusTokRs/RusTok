@@ -117,7 +117,7 @@ pub fn RbacAdmin() -> impl IntoView {
                             let role_tenant = tenant.get();
                             let observed_client = client_scope.get();
                             let initial_history_user = history_user_query.with(|query| {
-                                query.as_deref().and_then(|value| crate::core::parse_history_user_filter(value).ok().flatten())
+                                query.as_deref().and_then(|value| crate::core::parse_history_uuid(value).ok().flatten())
                             });
                             let history = mutation_scope.clone().filter(|scope| {
                                 observed_client.is_ready() && data.role_assignment_history_allowed
@@ -1196,6 +1196,7 @@ fn RoleAssignmentHistory(
     });
     let (user_draft, set_user_draft) =
         signal(initial_user_id.map(|id| id.to_string()).unwrap_or_default());
+    let (actor_draft, set_actor_draft) = signal(String::new());
     let (from_draft, set_from_draft) = signal(String::new());
     let (through_draft, set_through_draft) = signal(String::new());
     let filter_error = RwSignal::new(None::<InvalidHistoryFilters>);
@@ -1253,6 +1254,7 @@ fn RoleAssignmentHistory(
         } else {
             crate::core::parse_history_filters(
                 &user_draft.get_untracked(),
+                &actor_draft.get_untracked(),
                 &from_draft.get_untracked(),
                 &through_draft.get_untracked(),
             )
@@ -1266,6 +1268,12 @@ fn RoleAssignmentHistory(
         };
         filter_error.set(None);
         set_user_draft.set(filters.user_id.map(|id| id.to_string()).unwrap_or_default());
+        set_actor_draft.set(
+            filters
+                .actor_id
+                .map(|id| id.to_string())
+                .unwrap_or_default(),
+        );
         set_from_draft.set(
             filters
                 .occurred_from
@@ -1312,6 +1320,12 @@ fn RoleAssignmentHistory(
                                 invalid=Signal::derive(move || filter_error.get() == Some(InvalidHistoryFilters::User)) />
                         </div>
                         <div class="space-y-1">
+                            <Label r#for="rbac-history-actor-filter">{label("rbac.history.actorFilter", "Changed by (UUID)")}</Label>
+                            <Input id="rbac-history-actor-filter" value=actor_draft set_value=set_actor_draft
+                                class="w-80 max-w-full" attr:autocomplete="off" attr:maxlength="64"
+                                invalid=Signal::derive(move || filter_error.get() == Some(InvalidHistoryFilters::Actor)) />
+                        </div>
+                        <div class="space-y-1">
                             <Label r#for="rbac-history-from">{label("rbac.history.occurredFrom", "From (UTC)")}</Label>
                             <Input id="rbac-history-from" r#type="date" class="w-40" value=from_draft set_value=set_from_draft
                                 attr:min="0001-01-01" attr:max="9999-12-31"
@@ -1326,7 +1340,7 @@ fn RoleAssignmentHistory(
                         <Button r#type="submit" variant=ButtonVariant::Outline>{label("rbac.history.applyFilters", "Filter")}</Button>
                         <Button r#type="button" variant=ButtonVariant::Ghost
                             disabled=Signal::derive(move || user_draft.with(String::is_empty)
-                                && from_draft.with(String::is_empty) && through_draft.with(String::is_empty)
+                                && actor_draft.with(String::is_empty) && from_draft.with(String::is_empty) && through_draft.with(String::is_empty)
                                 && navigation.with(|nav| nav.filters.is_empty()) && filter_error.get().is_none())
                             on_click=Box::new(move || apply_filters(true))>
                             {label("rbac.history.clearFilters", "Clear filters")}
@@ -1336,6 +1350,7 @@ fn RoleAssignmentHistory(
                         <p role="alert" class="text-destructive">
                             {match error {
                                 InvalidHistoryFilters::User => label("rbac.history.invalidUser", "Enter a valid user UUID. The current filters have not changed."),
+                                InvalidHistoryFilters::Actor => label("rbac.history.invalidActor", "Enter a valid actor UUID. The current filters have not changed."),
                                 InvalidHistoryFilters::Dates => label("rbac.history.invalidDates", "Enter valid dates with the start on or before the end."),
                             }}
                         </p>

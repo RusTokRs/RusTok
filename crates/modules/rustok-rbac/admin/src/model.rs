@@ -227,18 +227,23 @@ pub struct RoleAssignmentHistoryPage {
 #[serde(rename_all = "camelCase")]
 pub struct RoleAssignmentHistoryFilters {
     pub user_id: Option<Uuid>,
+    pub actor_id: Option<Uuid>,
     pub occurred_from: Option<chrono::NaiveDate>,
     pub occurred_through: Option<chrono::NaiveDate>,
 }
 
 impl RoleAssignmentHistoryFilters {
     pub(crate) fn is_empty(self) -> bool {
-        self.user_id.is_none() && self.occurred_from.is_none() && self.occurred_through.is_none()
+        self.user_id.is_none()
+            && self.actor_id.is_none()
+            && self.occurred_from.is_none()
+            && self.occurred_through.is_none()
     }
 
-    // Tenant, optional user and date segments, and at most 28 base64 bytes.
+    // Tenant, optional user, actor and date segments, and at most 28 base64 bytes.
     fn cursor_max_len(self) -> usize {
         65 + usize::from(self.user_id.is_some()) * 37
+            + usize::from(self.actor_id.is_some()) * 43
             + usize::from(self.occurred_from.is_some() || self.occurred_through.is_some()) * 28
     }
 }
@@ -261,6 +266,9 @@ impl RoleAssignmentHistoryPage {
                     && filters
                         .user_id
                         .is_none_or(|expected| entry.user_id == expected)
+                    && filters
+                        .actor_id
+                        .is_none_or(|expected| entry.actor_id == expected)
                     && chrono::DateTime::parse_from_rfc3339(&entry.occurred_at).is_ok_and(|time| {
                         let day = time.to_utc().date_naive();
                         filters.occurred_from.is_none_or(|from| day >= from)

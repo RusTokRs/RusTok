@@ -43,11 +43,15 @@ export function AssignmentHistory({
     cursors: [null]
   });
   const [userDraft, setUserDraft] = useState(initialUserId ?? '');
+  const [actorDraft, setActorDraft] = useState('');
   const [fromDraft, setFromDraft] = useState('');
   const [throughDraft, setThroughDraft] = useState('');
-  const [filterError, setFilterError] = useState<'user' | 'dates' | null>(null);
+  const [filterError, setFilterError] = useState<
+    'user' | 'actor' | 'dates' | null
+  >(null);
   const filtered = !!(
     filters.userId ||
+    filters.actorId ||
     filters.occurredFrom ||
     filters.occurredThrough
   );
@@ -70,7 +74,7 @@ export function AssignmentHistory({
   function applyFilters(clear = false) {
     const parsed = clear
       ? { filters: EMPTY_HISTORY_FILTERS }
-      : parseHistoryFilters(userDraft, fromDraft, throughDraft);
+      : parseHistoryFilters(userDraft, actorDraft, fromDraft, throughDraft);
     if ('error' in parsed) {
       setFilterError(parsed.error);
       return;
@@ -78,10 +82,12 @@ export function AssignmentHistory({
     const nextFilters = parsed.filters;
     setFilterError(null);
     setUserDraft(nextFilters.userId ?? '');
+    setActorDraft(nextFilters.actorId ?? '');
     setFromDraft(nextFilters.occurredFrom ?? '');
     setThroughDraft(nextFilters.occurredThrough ?? '');
     setNavigation((current) =>
       current.filters.userId === nextFilters.userId &&
+      current.filters.actorId === nextFilters.actorId &&
       current.filters.occurredFrom === nextFilters.occurredFrom &&
       current.filters.occurredThrough === nextFilters.occurredThrough
         ? current
@@ -182,6 +188,20 @@ export function AssignmentHistory({
           />
         </div>
         <div className='space-y-1'>
+          <Label htmlFor='rbac-history-actor-filter'>
+            {t('history-filterActor')}
+          </Label>
+          <Input
+            id='rbac-history-actor-filter'
+            className='w-80 max-w-full'
+            maxLength={64}
+            autoComplete='off'
+            value={actorDraft}
+            onChange={(event) => setActorDraft(event.target.value)}
+            aria-invalid={filterError === 'actor'}
+          />
+        </div>
+        <div className='space-y-1'>
           <Label htmlFor='rbac-history-from'>{t('history-occurredFrom')}</Label>
           <Input
             id='rbac-history-from'
@@ -218,6 +238,7 @@ export function AssignmentHistory({
           onClick={() => applyFilters(true)}
           disabled={
             !userDraft &&
+            !actorDraft &&
             !fromDraft &&
             !throughDraft &&
             !filtered &&
@@ -232,7 +253,9 @@ export function AssignmentHistory({
           {t(
             filterError === 'user'
               ? 'history-invalidUser'
-              : 'history-invalidDates'
+              : filterError === 'actor'
+                ? 'history-invalidActor'
+                : 'history-invalidDates'
           )}
         </p>
       )}
