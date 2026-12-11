@@ -337,3 +337,88 @@ impl MigrationTrait for JournalRebindObservationMigration {
         Ok(())
     }
 }
+
+/// Record the publication's admitted route, generation and canonical topic.
+/// Existing rows remain explicitly unscoped; never infer historical origin.
+pub struct JournalPublicationGenerationMigration;
+
+impl MigrationName for JournalPublicationGenerationMigration {
+    fn name(&self) -> &str {
+        "m20261211_000301_scope_iggy_journal_publications"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for JournalPublicationGenerationMigration {
+    fn use_transaction(&self) -> Option<bool> {
+        Some(true)
+    }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_event_publications, iggy_journal_checkpoint IN ACCESS EXCLUSIVE MODE NOWAIT;
+            ALTER TABLE iggy_journal_checkpoint
+                ADD COLUMN generation bigint NOT NULL DEFAULT 1 CHECK (generation > 0);
+            ALTER TABLE iggy_event_publications
+                ADD COLUMN journal_generation bigint,
+                ADD COLUMN journal_route varchar(64),
+                ADD COLUMN journal_topic varchar(255),
+                ADD CONSTRAINT iggy_publication_scope_complete CHECK (
+                    (journal_generation IS NULL AND journal_route IS NULL AND journal_topic IS NULL)
+                    OR ((journal_generation > 0 AND journal_route ~ '^[0-9a-f]{64}$'
+                        AND journal_topic IN ('domain', 'system', 'module-build')) IS TRUE)
+                );
+            CREATE FUNCTION iggy_guard_publication_scope() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+            DECLARE
+                current_generation bigint;
+                current_route text;
+            BEGIN
+                EXECUTE format(
+                    'SELECT generation, broker_route FROM %I.iggy_journal_checkpoint WHERE singleton',
+                    TG_TABLE_SCHEMA
+                ) INTO current_generation, current_route;
+                IF current_generation IS NULL OR current_route IS NULL
+                   OR NEW.journal_topic IS NULL
+                   OR NEW.journal_topic NOT IN ('domain', 'system', 'module-build')
+                   OR NEW.journal_generation IS DISTINCT FROM current_generation
+                   OR NEW.journal_route IS DISTINCT FROM current_route THEN
+                    RAISE EXCEPTION 'Iggy publication requires its admitted journal scope' USING ERRCODE = '55000';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            REVOKE ALL ON FUNCTION iggy_guard_publication_scope() FROM PUBLIC;
+            CREATE TRIGGER iggy_event_publication_scope
+                BEFORE INSERT ON iggy_event_publications
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_publication_scope();",
+        ).await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres {
+            return Ok(());
+        }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_event_publications, iggy_journal_checkpoint IN ACCESS EXCLUSIVE MODE NOWAIT;
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM iggy_event_publications WHERE journal_generation IS NOT NULL)
+                   OR EXISTS (SELECT 1 FROM iggy_journal_checkpoint WHERE generation <> 1) THEN
+                    RAISE EXCEPTION 'Retain Iggy journal publication scope during rollback';
+                END IF;
+            END;
+            $$;
+            DROP TRIGGER iggy_event_publication_scope ON iggy_event_publications;
+            DROP FUNCTION iggy_guard_publication_scope();
+            ALTER TABLE iggy_event_publications DROP CONSTRAINT iggy_publication_scope_complete,
+                DROP COLUMN journal_generation, DROP COLUMN journal_route, DROP COLUMN journal_topic;
+            ALTER TABLE iggy_journal_checkpoint DROP COLUMN generation;",
+        ).await?;
+        Ok(())
+    }
+}

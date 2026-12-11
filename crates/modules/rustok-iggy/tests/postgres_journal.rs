@@ -9,7 +9,7 @@ use rustok_events::{
 };
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
-    migrations::{EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration, JournalRebindObservationMigration},
+    migrations::{EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration, JournalPublicationGenerationMigration, JournalRebindObservationMigration},
     postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
 };
 use sea_orm::{
@@ -45,6 +45,57 @@ async fn journal_writer_rejects_sqlite() -> TestResult<()> {
         .await;
     assert!(matches!(result, Err(rustok_core::Error::Validation(_))));
     txn.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL schema creation privileges"]
+async fn journal_publication_scope_preserves_legacy_and_rejects_unscoped_new_rows() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let tx = db.begin().await?;
+    let schema = format!("journal_scope_{}", Uuid::new_v4().simple());
+    tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    let manager = SchemaManager::new(&tx);
+    EventEvidenceMigration.up(&manager).await?;
+    JournalCheckpointMigration.up(&manager).await?;
+    JournalDrainMigration.up(&manager).await?;
+    let legacy = Uuid::new_v4();
+    tx.execute_unprepared(&format!(
+        "INSERT INTO iggy_event_publications VALUES ('{legacy}', decode(repeat('01', 32), 'hex'))"
+    )).await?;
+    JournalPublicationGenerationMigration.up(&manager).await?;
+    let route = "a".repeat(64);
+    tx.execute_unprepared(&format!(
+        "INSERT INTO iggy_journal_checkpoint (slot_name, system_id, database_oid, publication_oid, broker_route, initial_lsn, admitted_lsn)
+         VALUES ('fixture', 'system', 1, 1, '{route}', '0/10', '0/10')"
+    )).await?;
+    let row = tx.query_one_raw(Statement::from_string(DbBackend::Postgres,
+        "SELECT journal_generation IS NULL AND journal_route IS NULL AND journal_topic IS NULL AS unscoped FROM iggy_event_publications"
+    )).await?.ok_or("legacy row missing")?;
+    assert!(row.try_get::<bool>("", "unscoped")?);
+    let new_id = Uuid::new_v4();
+    for sql in [
+        format!("INSERT INTO iggy_event_publications (event_id, publication_hash) VALUES ('{new_id}', decode(repeat('01', 32), 'hex'))"),
+        format!("INSERT INTO iggy_event_publications VALUES ('{new_id}', decode(repeat('01', 32), 'hex'), 2, '{route}', 'domain')"),
+        format!("INSERT INTO iggy_event_publications VALUES ('{new_id}', decode(repeat('01', 32), 'hex'), 1, '{}', 'domain')", "b".repeat(64)),
+        format!("INSERT INTO iggy_event_publications VALUES ('{new_id}', decode(repeat('01', 32), 'hex'), 1, '{route}', 'invalid')"),
+    ] {
+        let probe = tx.begin().await?;
+        assert!(probe.execute_unprepared(&sql).await.is_err());
+        probe.rollback().await?;
+    }
+    tx.execute_unprepared(&format!(
+        "INSERT INTO iggy_event_publications VALUES ('{new_id}', decode(repeat('01', 32), 'hex'), 1, '{route}', 'domain')"
+    )).await?;
+    let probe = tx.begin().await?;
+    assert!(probe.execute_unprepared(&format!(
+        "INSERT INTO iggy_event_publications VALUES ('{legacy}', decode(repeat('01', 32), 'hex'), 1, '{route}', 'domain')"
+    )).await.is_err());
+    probe.rollback().await?;
+    let probe = tx.begin().await?;
+    assert!(JournalPublicationGenerationMigration.down(&SchemaManager::new(&probe)).await.is_err());
+    probe.rollback().await?;
+    tx.rollback().await?;
     Ok(())
 }
 
@@ -133,6 +184,7 @@ async fn initialized_journal_refuses_writes_before_first_broker_admission() -> T
         ))
         .await?;
     restricted.rollback().await?;
+    JournalPublicationGenerationMigration.up(&manager).await?;
 
     const SLOT: &str = "unbound_journal";
     db.execute_unprepared("CREATE PUBLICATION unbound_journal")
@@ -296,6 +348,7 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         EventEvidenceMigration.up(&SchemaManager::new(&db)).await?;
         JournalCheckpointMigration.up(&SchemaManager::new(&db)).await?;
         JournalDrainMigration.up(&SchemaManager::new(&db)).await?;
+        JournalPublicationGenerationMigration.up(&SchemaManager::new(&db)).await?;
         let missing_slot = db.begin().await?;
         let no_retention = journal
             .append_root(&missing_slot, product_updated(Uuid::new_v4()))

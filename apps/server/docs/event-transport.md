@@ -573,3 +573,11 @@ This intentionally refuses mixed-generation histories until the publication
 owner has a durable generation-aware settlement floor. The current opaque
 publication hash is not a broker payload hash and cannot establish topic
 provenance. Observations still do not authorize changing the checkpoint.
+
+New journal publications now persist their immutable generation, route and topic
+in the existing publication ledger, retaining globally unique event IDs. Apply
+the publication-scope migration with all journal writers stopped; old binaries
+cannot append new unscoped rows afterward. Legacy records stay unscoped and
+remain subject to the exact first-generation inventory check. The global
+preflight additionally checks scoped topic/route against host completion.
+Generation advancement and successor runtime admission remain unavailable.

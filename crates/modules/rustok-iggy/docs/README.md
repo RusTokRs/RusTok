@@ -317,3 +317,19 @@ with the completion's raw broker payload hash. A durable generation-aware
 replay/settlement floor and successor admission are prerequisites to actually
 changing the route. The standalone retirement path retains its existing
 contract. Source PostgreSQL regression authored, unrun.
+
+### Publication generation provenance
+
+The PostgreSQL publication-scope migration adds checkpoint generation (initially
+1) and immutable generation, route and canonical topic to every new publication
+reservation. The existing global event-ID primary key and semantic digest remain
+authoritative across all generations. Exact historical replays do not emit new
+WAL. Existing rows remain explicitly unscoped; no guessed backfill is applied.
+The insertion guard rejects missing/mismatched scope and the existing admission
+guard remains in force. Apply with writers stopped and upgrade all journal
+writers together: older binaries cannot create new unscoped reservations after
+the migration. Rollback is blocked once scoped publications exist or generation
+has advanced. Global first-rebind preflight additionally compares scoped
+publication topic and route with canonical host completions and rejects any
+checkpoint generation other than 1. This does not advance the generation,
+change the checkpoint route, install a replay floor or activate successors.

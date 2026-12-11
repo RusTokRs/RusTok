@@ -85,31 +85,31 @@ impl PostgresEventJournal {
         let content = serde_json::to_vec(envelope)?;
         let id = envelope.id();
         let hash = publication_hash(envelope)?;
+        let topic = crate::producer::event_topic(envelope.event_type());
         let emitted = txn
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
                 "WITH reservation AS (
-                    INSERT INTO iggy_event_publications (event_id, publication_hash)
-                    SELECT $4, $5
+                    INSERT INTO iggy_event_publications
+                        (event_id, publication_hash, journal_generation, journal_route, journal_topic)
+                    SELECT $4, $5, checkpoint.generation, checkpoint.broker_route, $6
+                    FROM pg_catalog.pg_replication_slots slot
+                    JOIN iggy_journal_checkpoint checkpoint
+                      ON checkpoint.slot_name = slot.slot_name AND checkpoint.database_oid = slot.datoid
                     WHERE pg_catalog.current_setting('wal_level') = 'logical'
                       AND pg_catalog.current_setting('synchronous_commit') <> 'off'
-                      AND EXISTS (
-                        SELECT 1 FROM pg_catalog.pg_replication_slots slot
-                        JOIN iggy_journal_checkpoint checkpoint
-                          ON checkpoint.slot_name = slot.slot_name
-                         AND checkpoint.database_oid = slot.datoid
-                        WHERE slot.slot_name::text = $3::text
-                          AND slot.database = pg_catalog.current_database()
-                          AND slot.slot_type = 'logical' AND slot.plugin = 'pgoutput'
-                          AND NOT slot.temporary AND slot.wal_status IN ('reserved', 'extended')
-                          AND checkpoint.broker_route IS NOT NULL
-                          AND slot.confirmed_flush_lsn BETWEEN checkpoint.initial_lsn
-                                                         AND checkpoint.admitted_lsn
-                      )
+                      AND checkpoint.singleton
+                      AND slot.slot_name::text = $3::text
+                      AND slot.database = pg_catalog.current_database()
+                      AND slot.slot_type = 'logical' AND slot.plugin = 'pgoutput'
+                      AND NOT slot.temporary AND slot.wal_status IN ('reserved', 'extended')
+                      AND checkpoint.broker_route IS NOT NULL
+                      AND slot.confirmed_flush_lsn BETWEEN checkpoint.initial_lsn
+                                                     AND checkpoint.admitted_lsn
                     ON CONFLICT (event_id) DO NOTHING
-                    RETURNING event_id, publication_hash
+                    RETURNING event_id, publication_hash, journal_generation, journal_route, journal_topic
                  )
-                 SELECT event_id, publication_hash,
+                 SELECT event_id, publication_hash, journal_generation, journal_route, journal_topic,
                         pg_catalog.pg_logical_emit_message(true, $1::text, $2::bytea)::text AS position
                  FROM reservation",
                 [
@@ -118,12 +118,16 @@ impl PostgresEventJournal {
                     self.slot.clone().into(),
                     id.into(),
                     hash.clone().into(),
+                    topic.into(),
                 ],
             ))
             .await?;
         if let Some(emitted) = emitted {
             if emitted.try_get::<Uuid>("", "event_id")? != id
                 || emitted.try_get::<Vec<u8>>("", "publication_hash")? != hash
+                || emitted.try_get::<i64>("", "journal_generation")? <= 0
+                || emitted.try_get::<String>("", "journal_route")?.len() != 64
+                || emitted.try_get::<String>("", "journal_topic")? != topic
             {
                 return Err(Error::External(
                     "Iggy publication reservation changed".into(),
@@ -135,7 +139,7 @@ impl PostgresEventJournal {
         let stored = txn
             .query_one_raw(Statement::from_sql_and_values(
                 DbBackend::Postgres,
-                "SELECT publication_hash FROM iggy_event_publications WHERE event_id = $1",
+                "SELECT publication_hash, journal_topic FROM iggy_event_publications WHERE event_id = $1",
                 [id.into()],
             ))
             .await?
@@ -145,7 +149,11 @@ impl PostgresEventJournal {
                     self.slot
                 ))
             })?;
-        if stored.try_get::<Vec<u8>>("", "publication_hash")? == hash {
+        if stored.try_get::<Vec<u8>>("", "publication_hash")? == hash
+            && stored.try_get::<Option<String>>("", "journal_topic")?.is_none_or(|saved| saved == topic)
+        {
+            // Identity remains global across generations. A historical exact
+            // replay must not reserve a new publication on the current route.
             Ok(AppendStatus::Replay)
         } else {
             Ok(AppendStatus::Conflict)
@@ -803,6 +811,7 @@ impl PostgresJournalTransport {
         // Until a durable generation floor exists, only a proven single
         // generation can be admitted to global rebind preflight.
         Self::verify_first_rebind_host_history_on(txn, route).await?;
+        Self::verify_first_rebind_publication_scope_on(txn, route).await?;
         Self::verify_completion_boundaries(
             txn, route, boundaries,
             required_groups.get(crate::MODULE_BUILD_TOPIC)
@@ -996,6 +1005,35 @@ impl PostgresJournalTransport {
             if !row.try_get::<bool>("", column)? {
                 return Err(Error::Validation(message.into()));
             }
+        }
+        Ok(())
+    }
+
+    /// New publications carry exact scope. Historical unscoped publications
+    /// still require the separate exact first-generation host bijection;
+    /// do not synthesize scope from their opaque hashes or completion rows.
+    async fn verify_first_rebind_publication_scope_on(
+        txn: &DatabaseTransaction,
+        route: &str,
+    ) -> Result<()> {
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT checkpoint.generation = 1 AND checkpoint.broker_route = $1
+                AND NOT EXISTS (
+                    SELECT 1 FROM iggy_event_publications p
+                    WHERE p.journal_generation IS NOT NULL
+                      AND (p.journal_generation <> checkpoint.generation OR p.journal_route <> $1
+                        OR NOT EXISTS (
+                            SELECT 1 FROM iggy_module_completions c
+                            WHERE c.event_id = p.event_id AND c.route = p.journal_route
+                              AND c.consumer_group = $2 AND c.topic = p.journal_topic
+                        ))
+                ) AS exact
+             FROM iggy_journal_checkpoint checkpoint WHERE singleton",
+            [route.into(), JOURNAL_MODULE_GROUP.into()],
+        )).await?.ok_or_else(|| Error::Validation("Iggy journal generation unavailable".into()))?;
+        if !row.try_get::<bool>("", "exact")? {
+            return Err(Error::Validation("Iggy publication scope or completion topic does not match the first journal generation".into()));
         }
         Ok(())
     }
