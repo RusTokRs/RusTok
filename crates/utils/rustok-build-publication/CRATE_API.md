@@ -45,7 +45,7 @@ To eliminate ambient credentials and secret sprawl in worker processes:
 
 1. **Preconditions & Bounds**:
    - Program binaries and digests validated prior to execution; rejects symlinks and invalid SHA-256 strings.
-   - Credential lease TTL clamped to $[1, 900]$ seconds; broker output bounded to 16 KiB.
+   - Minimum TTL rounds up to whole seconds; requests above the 15-minute ceiling are rejected, not shortened. Broker output is bounded to 16 KiB. Before the OCI upload, the actual lease lifetime must cover the remaining monotonic deadline.
    - Timeouts strictly non-zero and tracked via monotonic deadlines.
 2. **Branch Completeness & Anti-Swallowing**:
    - Malformed SLSA statements or invalid CycloneDX JSON rejected immediately before calling Cosign.

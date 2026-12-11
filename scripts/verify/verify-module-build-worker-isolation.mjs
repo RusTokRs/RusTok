@@ -331,7 +331,7 @@ try {
     !jobLauncher.includes('publication_target\n            .validate()') ||
     !jobLauncher.includes('publish_signed_oci_artifact(') ||
     !sharedPublication.includes('target\n        .validate()') ||
-    !sharedPublication.includes('.ensure_valid()')
+    !sharedPublication.includes('.ensure_valid_for(remaining(deadline)?)')
   ) {
     fail('worker must validate its fixed publication target and credential lease before OCI publication');
   }

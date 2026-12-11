@@ -128,7 +128,7 @@ impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
         target
             .validate()
             .map_err(|_| RegistryCredentialError::Rejected)?;
-        let minimum_ttl_seconds = minimum_ttl.as_secs().clamp(1, MAX_CREDENTIAL_LEASE_SECONDS);
+        let minimum_ttl_seconds = request_ttl_seconds(minimum_ttl)?;
         let request = serde_json::to_vec(&RegistryCredentialRequest {
             contract: CREDENTIAL_REQUEST_CONTRACT,
             registry: &target.registry,
@@ -181,7 +181,7 @@ impl RegistryCredentialLease {
         target: &OciArtifactPublicationTarget,
         minimum_ttl_seconds: u64,
     ) -> Result<Self, RegistryCredentialError> {
-        let now = current_unix_seconds()?;
+        let now = current_unix_time()?.as_secs();
         if response.contract != CREDENTIAL_RESPONSE_CONTRACT
             || response.registry != target.registry
             || response.repository != target.repository
@@ -207,7 +207,28 @@ impl RegistryCredentialLease {
     }
 
     pub fn ensure_valid(&self) -> Result<(), RegistryCredentialError> {
-        if self.expires_at_unix_seconds <= current_unix_seconds()? {
+        self.ensure_valid_for(Duration::ZERO)
+    }
+
+    /// Verify the actual lifetime, without rounding the current time down to
+    /// the registry broker's whole-second wire representation.
+    pub(crate) fn ensure_valid_for(
+        &self,
+        required: Duration,
+    ) -> Result<(), RegistryCredentialError> {
+        self.ensure_valid_for_at(required, current_unix_time()?)
+    }
+
+    fn ensure_valid_for_at(
+        &self,
+        required: Duration,
+        now_since_epoch: Duration,
+    ) -> Result<(), RegistryCredentialError> {
+        let remaining = Duration::from_secs(self.expires_at_unix_seconds)
+            .checked_sub(now_since_epoch)
+            .filter(|remaining| !remaining.is_zero() && *remaining >= required)
+            .ok_or(RegistryCredentialError::Rejected)?;
+        if remaining > Duration::from_secs(MAX_CREDENTIAL_LEASE_SECONDS) {
             return Err(RegistryCredentialError::Rejected);
         }
         Ok(())
@@ -370,10 +391,18 @@ fn valid_digest(value: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
-fn current_unix_seconds() -> Result<u64, RegistryCredentialError> {
+fn request_ttl_seconds(minimum: Duration) -> Result<u64, RegistryCredentialError> {
+    minimum
+        .as_secs()
+        .checked_add(u64::from(minimum.subsec_nanos() > 0))
+        .filter(|seconds| *seconds <= MAX_CREDENTIAL_LEASE_SECONDS)
+        .map(|seconds| seconds.max(1))
+        .ok_or(RegistryCredentialError::Rejected)
+}
+
+fn current_unix_time() -> Result<Duration, RegistryCredentialError> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
         .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))
 }
 
@@ -383,8 +412,44 @@ mod tests {
 
     use super::{
         RegistryCredentialError, RegistryCredentialLease, collect_broker_response,
-        current_unix_seconds,
+        current_unix_time, request_ttl_seconds,
     };
+
+    #[test]
+    fn lease_requests_round_up_and_never_clamp_to_an_insufficient_ttl() {
+        assert_eq!(request_ttl_seconds(Duration::from_millis(1501)).unwrap(), 2);
+        assert_eq!(request_ttl_seconds(Duration::from_secs(900)).unwrap(), 900);
+        for minimum in [Duration::from_millis(900_001), Duration::MAX] {
+            assert!(matches!(
+                request_ttl_seconds(minimum),
+                Err(RegistryCredentialError::Rejected)
+            ));
+        }
+    }
+
+    #[test]
+    fn live_lease_must_cover_the_full_remaining_publication_time() {
+        let lease = RegistryCredentialLease {
+            username: "test-user".into(),
+            password: "not-a-real-secret".into(),
+            expires_at_unix_seconds: 100,
+        };
+        let now = Duration::from_millis(98_750);
+        assert!(lease.ensure_valid_for_at(Duration::ZERO, now).is_ok());
+        assert!(
+            lease
+                .ensure_valid_for_at(Duration::from_millis(1250), now)
+                .is_ok()
+        );
+        assert!(matches!(
+            lease.ensure_valid_for_at(Duration::from_millis(1251), now),
+            Err(RegistryCredentialError::Rejected)
+        ));
+        assert!(matches!(
+            lease.ensure_valid_for_at(Duration::ZERO, Duration::from_secs(100)),
+            Err(RegistryCredentialError::Rejected)
+        ));
+    }
 
     #[tokio::test]
     async fn broker_exchange_delivers_the_complete_response() {
@@ -440,7 +505,7 @@ mod tests {
             let lease = RegistryCredentialLease {
                 username: "test-user".into(),
                 password: "not-a-real-secret".into(),
-                expires_at_unix_seconds: current_unix_seconds().expect("clock") + 60,
+                expires_at_unix_seconds: current_unix_time().expect("clock").as_secs() + 60,
             };
             let dir = lease
                 .write_cosign_docker_config("registry.example")

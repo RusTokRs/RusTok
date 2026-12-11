@@ -18,7 +18,10 @@ The broker receives one bounded JSON request with contract
 `rustok.registry_credential.request`, registry, repository, and minimum lease
 duration. It returns only `rustok.registry_credential.response` for the same
 destination, a bounded username/password pair, and an expiry no more than
-fifteen minutes in the future. Unknown fields, cross-repository responses,
+fifteen minutes in the future. Fractional minimums round up, and minimums that
+exceed the ceiling fail closed. Before OCI writes, the publisher checks that
+the actual remaining lease lifetime covers the rest of the publication budget.
+Unknown fields, cross-repository responses,
 expired leases, oversized output, command failure, and timeout fail closed.
 The broker environment and stderr are discarded. One exchange deadline covers
 request writing, bounded response reading and process exit. Timeout, failure
