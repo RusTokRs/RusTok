@@ -231,12 +231,6 @@ pub struct GraphqlUsersResponse {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct UserListSnapshot {
-    pub users: GraphqlUsersConnection,
-    pub scope: Option<UserAdminScope>,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GraphqlUsersConnection {
     pub edges: Vec<GraphqlUserEdge>,
     #[serde(rename = "pageInfo")]

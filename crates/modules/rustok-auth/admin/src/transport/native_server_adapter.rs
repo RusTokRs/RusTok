@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::{
-    CreateOAuthAppInput, GraphqlUser, OAuthApp, UpdateOAuthAppInput, UserAdminScope,
-    UserDetailsSnapshot, UserListSnapshot,
+    CreateOAuthAppInput, GraphqlUser, GraphqlUsersResponse, OAuthApp, UpdateOAuthAppInput,
+    UserAdminScope, UserDetailsSnapshot,
 };
 
 #[cfg(feature = "ssr")]
@@ -119,7 +119,7 @@ pub async fn list_users_native(
     search: String,
     role: String,
     status: String,
-) -> Result<UserListSnapshot, ServerFnError> {
+) -> Result<GraphqlUsersResponse, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use base64::{Engine, engine::general_purpose::STANDARD};
@@ -292,11 +292,7 @@ pub async fn list_users_native(
             })
             .collect::<Result<Vec<_>, ServerFnError>>()?;
 
-        Ok(UserListSnapshot {
-            scope: (!auth.session_id.is_nil()).then_some(UserAdminScope::Native {
-                tenant_id: tenant.id,
-                session_id: auth.session_id,
-            }),
+        Ok(GraphqlUsersResponse {
             users: GraphqlUsersConnection {
                 edges,
                 page_info: GraphqlPageInfo { total_count },

@@ -77,3 +77,11 @@ The SSR Auth refresh envelope and transition ownership are documented in
 [the host session contract](./docs/README.md#ssr-auth-cookie-transition-ownership).
 Native cookie cutover requires old session revocation and fresh sign-in;
 mounted browser and replica tests remain pending.
+
+### Users navigation
+
+The Auth manifest declares the Users shell audience with
+`nav_permissions_any = ["users:list", "users:create"]`. The Leptos shell and
+route use the verified Auth permission projection; the server still
+authorizes each read and write. A create-only operator does not receive the
+directory list. Other management links keep their existing admission rules.

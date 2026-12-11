@@ -30,12 +30,17 @@ fn optional_shell_links_round_trip_without_changing_empty_manifests() {
         label = "Users"
         label_key = "users.title"
         detail_label_key = "users.detail.title"
+        nav_permissions_any = ["users:list", "users:create"]
     "#,
     )
     .expect("parse owner shell link");
     assert_eq!(
         config.shell_links[0].section,
         AdminShellLinkSection::Management
+    );
+    assert_eq!(
+        config.shell_links[0].nav_permissions_any,
+        Some(vec!["users:list".into(), "users:create".into()])
     );
     let serialized = toml::to_string(&config).expect("serialize owner shell link");
     let round_trip: ModuleUiProvides = toml::from_str(&serialized).expect("read owner shell link");

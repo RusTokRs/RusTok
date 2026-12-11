@@ -44,6 +44,7 @@ pub struct ModuleShellLink {
     pub label: &'static str,
     pub label_key: &'static str,
     pub detail_label_key: Option<&'static str>,
+    pub nav_permissions_any: Option<&'static [&'static str]>,
     pub translate: fn(Option<&str>, &str, &str) -> String,
 }
 

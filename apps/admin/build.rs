@@ -79,6 +79,7 @@ struct ShellLinkContract {
     label: String,
     label_key: String,
     detail_label_key: Option<String>,
+    nav_permissions_any: Option<Vec<String>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -467,7 +468,7 @@ fn render_admin_registry_codegen(
     for entry in entries {
         for link in &entry.shell_links {
             out.push_str(&format!(
-                "    super::ModuleShellLink {{ module_slug: {slug:?}, section: super::ShellLinkSection::{section:?}, href: {href:?}, icon: {icon:?}, label: {label:?}, label_key: {label_key:?}, detail_label_key: {detail}, translate: {module}::translate_ui }},\n",
+                "    super::ModuleShellLink {{ module_slug: {slug:?}, section: super::ShellLinkSection::{section:?}, href: {href:?}, icon: {icon:?}, label: {label:?}, label_key: {label_key:?}, detail_label_key: {detail}, nav_permissions_any: {nav_permissions_any}, translate: {module}::translate_ui }},\n",
                 slug = entry.slug,
                 section = link.section,
                 href = link.href,
@@ -476,6 +477,10 @@ fn render_admin_registry_codegen(
                 label_key = link.label_key,
                 detail = link.detail_label_key.as_ref().map_or_else(
                     || "None".to_string(), |key| format!("Some({key:?})"),
+                ),
+                nav_permissions_any = link.nav_permissions_any.as_ref().map_or_else(
+                    || "None".to_string(),
+                    |keys| format!("Some(&{keys:?})"),
                 ),
                 module = entry.crate_ident,
             ));

@@ -9,9 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use crate::model::{CreateOAuthAppInput, UpdateOAuthAppInput};
-use crate::model::{
-    USER_ADMIN_SCOPE_CHANGED, UserAdminScope, UserDetailsSnapshot, UserListSnapshot,
-};
+use crate::model::{USER_ADMIN_SCOPE_CHANGED, UserAdminScope, UserDetailsSnapshot};
 
 #[cfg(feature = "ssr")]
 pub(crate) const SIGN_IN_FORM: &str = "/api/fn/auth/sign-in-form";
@@ -390,7 +388,7 @@ pub async fn fetch_users(
     status: String,
     token: Option<String>,
     tenant_slug: Option<String>,
-) -> Result<UserListSnapshot, String> {
+) -> Result<GraphqlUsersResponse, String> {
     match selected_transport_path() {
         UiTransportPath::NativeServer => {
             native_server_adapter::list_users_native(page, limit, search, role, status)
@@ -398,16 +396,32 @@ pub async fn fetch_users(
                 .map_err(|err| err.to_string())
         }
         UiTransportPath::Graphql => {
-            let scope = graphql_admin_scope(token.as_deref(), tenant_slug.clone());
-            let response =
-                fetch_users_graphql(page, limit, search, role, status, token, tenant_slug)
-                    .await
-                    .map_err(|err| err.to_string())?;
-            Ok(UserListSnapshot {
-                users: response.users,
-                scope,
+            fetch_users_graphql(page, limit, search, role, status, token, tenant_slug)
+                .await
+                .map_err(|err| err.to_string())
+        }
+    }
+}
+
+/// Pin creation to the original browser credential without a directory read.
+/// None of these claims grants authority: the selected transport must
+/// independently authenticate and validate this tenant/session at the write.
+pub fn user_creation_scope(
+    token: Option<&str>,
+    tenant_slug: Option<String>,
+) -> Option<UserAdminScope> {
+    match selected_transport_path() {
+        UiTransportPath::NativeServer => {
+            let tenant_id = rustok_auth_ui::core::tenant_id_from_access_token(token?)?
+                .parse::<uuid::Uuid>()
+                .ok()
+                .filter(|id| !id.is_nil())?;
+            Some(UserAdminScope::Native {
+                tenant_id,
+                session_id: admin_bearer_session(token)?,
             })
         }
+        UiTransportPath::Graphql => graphql_admin_scope(token, tenant_slug),
     }
 }
 

@@ -3,19 +3,20 @@ use leptos::task::spawn_local;
 use leptos_router::components::A;
 use leptos_router::hooks::{use_navigate, use_query_map};
 use leptos_use::use_debounce_fn;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::model::ClientAuthScope;
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_grid_leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Badge, BadgeVariant, Select, SelectOption};
 
 use crate::core::{
-    CreateUserInputError, GraphqlUserViewModel, graphql_user_view, prepare_create_user_input,
-    selected_user_role, user_grid_columns, user_list_page, user_list_page_size,
-    user_list_query_params, user_list_status,
+    CreateUserInputError, GraphqlUserViewModel, UserDirectoryAccess, graphql_user_view,
+    prepare_create_user_input, selected_user_role, user_grid_columns, user_list_page,
+    user_list_page_size, user_list_query_params, user_list_status,
 };
 use crate::i18n::{auth_transport_error_message, t};
 use crate::model::{UserAdminScope, UserRoleChoice};
-use crate::transport::{create_user, fetch_user_role_choices, fetch_users};
+use crate::transport::{create_user, fetch_user_role_choices, fetch_users, user_creation_scope};
 use crate::ui::components::{Button, Input, PageHeader};
 
 /// Builds a resource the response resolves.
@@ -63,15 +64,54 @@ struct CreateUserIntent {
     tenant: Option<String>,
     token: Option<String>,
     revision: u64,
+    client_scope: ClientAuthScope,
+    can_manage: bool,
+}
+
+pub(super) fn use_user_directory_access() -> Signal<UserDirectoryAccess> {
+    let auth = use_auth();
+    Signal::derive(move || {
+        if !auth.client_scope().is_ready() {
+            return UserDirectoryAccess::default();
+        }
+        auth.user().with(|user| {
+            user.as_ref()
+                .filter(|user| !user.email_verification_required)
+                .map(|user| UserDirectoryAccess::from_permission_keys(&user.permissions))
+                .unwrap_or_default()
+        })
+    })
 }
 
 #[component]
 pub fn Users() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = StoredValue::new(route_context.locale);
+    let access = use_user_directory_access();
+    view! {
+        <Show
+            when=move || access.get().can_open()
+            fallback=move || view! {
+                <p role="alert" class="text-sm">
+                    {locale.with_value(|locale| t(locale.as_deref(), "users.accessDenied",
+                        "You do not have permission to view or create users in this workspace."))}
+                </p>
+            }
+        >
+            <UsersDirectory access=access />
+        </Show>
+    }
+}
+
+#[component]
+fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
+    let route_context = use_context::<UiRouteContext>().unwrap_or_default();
+    let locale = StoredValue::new(route_context.locale);
     let t_local =
         move |key: &str, fallback: &str| locale.with_value(|l| t(l.as_deref(), key, fallback));
 
+    let auth = use_auth();
+    let client_scope = Signal::derive(move || auth.client_scope());
     let token = use_token();
     let tenant = use_tenant();
     let navigate = use_navigate();
@@ -142,6 +182,7 @@ pub fn Users() -> impl IntoView {
         move || {
             let (page, size) = page_window.get();
             (
+                access.get().can_list,
                 refresh_counter.get(),
                 page as i64,
                 size as i64,
@@ -153,6 +194,7 @@ pub fn Users() -> impl IntoView {
             )
         },
         move |(
+            can_list,
             _,
             page_val,
             limit_val,
@@ -163,6 +205,9 @@ pub fn Users() -> impl IntoView {
             tenant_value,
         )| {
             async move {
+                if !can_list {
+                    return Ok(None);
+                }
                 fetch_users(
                     page_val,
                     limit_val,
@@ -173,6 +218,7 @@ pub fn Users() -> impl IntoView {
                     tenant_value,
                 )
                 .await
+                .map(Some)
             }
         },
     );
@@ -180,7 +226,7 @@ pub fn Users() -> impl IntoView {
     let refresh = Callback::new(move |_| set_refresh_counter.update(|value| *value += 1));
 
     let is_ru = locale.with_value(|l| l.as_deref().map(|s| s.starts_with("ru")).unwrap_or(false));
-    let columns = locale.with_value(|l| user_grid_columns(l.as_deref()));
+    let columns = StoredValue::new(locale.with_value(|l| user_grid_columns(l.as_deref())));
     let mut initial_filters = ColumnFilters::new();
     if !initial_role.trim().is_empty() {
         initial_filters.set("role", FilterValue::Text(initial_role));
@@ -292,6 +338,7 @@ pub fn Users() -> impl IntoView {
     let (new_status, set_new_status) = signal(String::new());
     let (create_error, set_create_error) = signal(Option::<String>::None);
     let (is_creating, set_is_creating) = signal(false);
+    let (created, set_created) = signal(false);
     let (role_choices, set_role_choices) = signal(None::<Vec<UserRoleChoice>>);
     let (loading_choices, set_loading_choices) = signal(false);
 
@@ -301,6 +348,10 @@ pub fn Users() -> impl IntoView {
                 .as_ref()
                 .is_some_and(|draft| draft.revision == intent.revision)
         }) == Some(true)
+            && client_scope.try_get_untracked() == Some(intent.client_scope)
+            && access
+                .try_get_untracked()
+                .is_some_and(|access| access.can_create && access.can_manage == intent.can_manage)
             && token.try_get_untracked().as_ref() == Some(&intent.token)
             && tenant.try_get_untracked().as_ref() == Some(&intent.tenant)
     };
@@ -320,6 +371,8 @@ pub fn Users() -> impl IntoView {
     Effect::new(move |_| {
         token.track();
         tenant.track();
+        access.track();
+        client_scope.track();
         if create_intent
             .get_untracked()
             .as_ref()
@@ -333,11 +386,14 @@ pub fn Users() -> impl IntoView {
         if create_intent.get_untracked().is_some() || is_creating.get_untracked() {
             return;
         }
-        let Some(scope) = users_resource
-            .get_untracked()
-            .and_then(Result::ok)
-            .and_then(|snapshot| snapshot.scope)
-        else {
+        let access = access.get_untracked();
+        let client_scope = client_scope.get_untracked();
+        let token_value = token.get_untracked();
+        let tenant_value = tenant.get_untracked();
+        if !access.can_create || !client_scope.is_ready() {
+            return;
+        }
+        let Some(scope) = user_creation_scope(token_value.as_deref(), tenant_value.clone()) else {
             return;
         };
         let revision = create_revision.get_untracked().wrapping_add(1);
@@ -345,9 +401,12 @@ pub fn Users() -> impl IntoView {
         let intent = CreateUserIntent {
             scope,
             revision,
-            token: token.get_untracked(),
-            tenant: tenant.get_untracked(),
+            token: token_value,
+            tenant: tenant_value,
+            client_scope,
+            can_manage: access.can_manage,
         };
+        set_created.set(false);
         set_new_email.set(String::new());
         set_new_password.set(String::new());
         set_new_name.set(String::new());
@@ -355,8 +414,11 @@ pub fn Users() -> impl IntoView {
         set_new_status.set(String::new());
         set_create_error.set(None);
         set_role_choices.set(None);
-        set_loading_choices.set(true);
+        set_loading_choices.set(intent.can_manage);
         set_create_intent.set(Some(intent.clone()));
+        if !intent.can_manage {
+            return;
+        }
 
         spawn_local(async move {
             let choices = fetch_user_role_choices(
@@ -431,7 +493,11 @@ pub fn Users() -> impl IntoView {
             new_password.get_untracked(),
             new_name.get_untracked(),
             role_target,
-            new_status.get_untracked(),
+            if intent.can_manage {
+                new_status.get_untracked()
+            } else {
+                String::new()
+            },
         ) {
             Ok(input) => input,
             Err(CreateUserInputError::MissingCredentials) => {
@@ -459,7 +525,10 @@ pub fn Users() -> impl IntoView {
             match result {
                 Ok(_) => {
                     clear_draft();
-                    set_refresh_counter.update(|value| *value = value.wrapping_add(1));
+                    if access.get_untracked().can_list {
+                        set_refresh_counter.update(|value| *value = value.wrapping_add(1));
+                    }
+                    set_created.set(true);
                 }
                 Err(error) => {
                     set_create_error.set(Some(locale.with_value(|locale| {
@@ -477,25 +546,33 @@ pub fn Users() -> impl IntoView {
                 subtitle=t_local("users.subtitle", "GraphQL API user management. View, create, and manage users.")
                 eyebrow=t_local("app.nav.users", "Users")
                 actions=view! {
-                    <Button
-                        on_click=refresh
-                        class="border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
-                    >
-                        {t_local("users.refresh", "Refresh")}
-                    </Button>
-                    <Suspense fallback=|| ()>
-                    <Show when=move || users_resource.with(|result| result.as_ref().is_some_and(
-                        |result| result.as_ref().is_ok_and(|snapshot| snapshot.scope.is_some())
-                    ))>
+                    <Show when=move || access.get().can_list>
+                        <Button
+                            on_click=refresh
+                            class="border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
+                        >
+                            {t_local("users.refresh", "Refresh")}
+                        </Button>
+                    </Show>
+                    <Show when=move || access.get().can_create &&
+                        token.with(|token| user_creation_scope(token.as_deref(), tenant.get()).is_some())>
                         <Button disabled=Signal::derive(move || create_intent.with(Option::is_some)) on_click=open_create_modal>
                             {t_local("users.create.button", "Create user")}
                         </Button>
                     </Show>
-                    </Suspense>
                 }
                 .into_any()
             />
 
+            <Show when=move || created.get()>
+                <p role="status" class="text-sm">{t_local("users.create.confirmed", "User created.")}</p>
+            </Show>
+            <Show when=move || !access.get().can_list>
+                <p role="status" class="text-sm">
+                    {t_local("users.listDenied", "You can create users, but you do not have access to the user list.")}
+                </p>
+            </Show>
+            <Show when=move || access.get().can_list>
             <div class="rounded-xl border border-border bg-card p-6 shadow-sm">
                 <h4 class="mb-4 text-lg font-semibold text-card-foreground">
                     {t_local("users.graphql.title", "GraphQL: users")}
@@ -505,7 +582,8 @@ pub fn Users() -> impl IntoView {
                 >
                     {move || match users_resource.get() {
                         None => view! { <div>{users_table_skeleton()}</div> }.into_any(),
-                        Some(Ok(response)) => {
+                        Some(Ok(None)) => ().into_any(),
+                        Some(Ok(Some(response))) => {
                             let total_count = response.users.page_info.total_count;
                             let total = u64::try_from(total_count).unwrap_or_default();
                             if pagination.get_untracked().total != total
@@ -554,7 +632,7 @@ pub fn Users() -> impl IntoView {
                                         </div>
                                     </div>
                                     <DataGrid
-                                        columns=columns.clone()
+                                        columns=columns.get_value()
                                         data=Signal::derive(move || user_items.clone())
                                         key_fn=|item: &GraphqlUserViewModel| item.id.clone()
                                         cell_renderer=cell_renderer
@@ -584,6 +662,7 @@ pub fn Users() -> impl IntoView {
             </div>
 
             <crate::ui::invites::UserInvites />
+            </Show>
 
             <Show when=move || create_intent.with(Option::is_some)>
                 <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
@@ -618,6 +697,14 @@ pub fn Users() -> impl IntoView {
                                 type_="password"
                                 label=t_local("users.create.passwordLabel", "Password")
                             />
+                            <Show
+                                when=move || access.get().can_manage
+                                fallback=move || view! {
+                                    <p class="text-xs text-muted-foreground">
+                                        {t_local("users.create.defaultOnly", "The account will be created as an active Customer.")}
+                                    </p>
+                                }
+                            >
                             <div class="space-y-2">
                                 <label for="create-user-role" class="text-sm font-medium">
                                     {t_local("users.create.roleLabel", "Role (optional)")}
@@ -650,6 +737,7 @@ pub fn Users() -> impl IntoView {
                                     placeholder="ACTIVE, INACTIVE"
                                     label=t_local("users.create.statusLabel", "Status (optional)")
                                 />
+                            </Show>
                             </Show>
                         </fieldset>
 

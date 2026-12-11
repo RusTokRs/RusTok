@@ -102,6 +102,13 @@ PEM, deployment paths or host credentials.
   treated as text. The native and GraphQL paths order pages by creation time,
   then user ID. The grid renders the returned page and count unchanged, and
   requests a new server page when the operator changes filters or page size.
+- The Users shell link and direct route use effective `users:list` or
+  `users:create`, including the implication from `users:manage`, not a role
+  label. A create-only operator mounts the default Customer form without
+  loading the directory or invitation ledger. Creation pins the tenant and
+  session from the observed Auth credential independently of listing; the
+  parsed claims do not grant authority. Both write transports still
+  authenticate and recheck the permission and tenant before applying changes.
 - The Leptos creation dialog reads server-eligible explicit roles through
   `userRoleChoices` without a target UUID (GraphQL) or the same Auth owner
   port (native). The advisory read requires `users:manage` and checks the

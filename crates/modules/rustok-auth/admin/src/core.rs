@@ -8,6 +8,34 @@ use crate::model::{
     UpdateUserInput,
 };
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct UserDirectoryAccess {
+    pub can_list: bool,
+    pub can_create: bool,
+    pub can_manage: bool,
+}
+
+impl UserDirectoryAccess {
+    /// A presentation hint from the verified Auth projection. Reads and
+    /// mutations must still authorize against the routed server principal.
+    pub fn from_permission_keys(keys: &[String]) -> Self {
+        use rustok_api::{Permission, has_effective_permission};
+        let permissions = keys
+            .iter()
+            .filter_map(|key| key.parse().ok())
+            .collect::<Vec<_>>();
+        Self {
+            can_list: has_effective_permission(&permissions, &Permission::USERS_LIST),
+            can_create: has_effective_permission(&permissions, &Permission::USERS_CREATE),
+            can_manage: has_effective_permission(&permissions, &Permission::USERS_MANAGE),
+        }
+    }
+
+    pub fn can_open(self) -> bool {
+        self.can_list || self.can_create
+    }
+}
+
 // Leptos-free copy definitions and auth UI helpers.
 pub struct AuthCopy {
     pub title: String,
@@ -855,6 +883,20 @@ mod tests {
         assert!(
             user_list_query_params(String::new(), String::new(), String::new(), 1, 12).is_empty()
         );
+    }
+
+    #[test]
+    fn user_directory_separates_create_and_list_access() {
+        let access = |key: &str| super::UserDirectoryAccess::from_permission_keys(&[key.into()]);
+        let create = access("users:create");
+        assert!(create.can_open() && create.can_create && !create.can_list && !create.can_manage);
+        let list = access("users:list");
+        assert!(list.can_open() && !list.can_create && list.can_list && !list.can_manage);
+        let manage = access("users:manage");
+        assert!(manage.can_open() && manage.can_create && manage.can_list && manage.can_manage);
+        for denied in ["users:read", "posts:manage", "admin", "invalid"] {
+            assert!(!access(denied).can_open());
+        }
     }
 
     #[test]
