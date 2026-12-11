@@ -332,3 +332,10 @@ present in the same database. The foreign SKU cannot enter the page. The
 Product's later deletion appears as a retained hint with no live parent, and
 the Pricing checkpoint stays pending. No scheduler or delete application is
 implied by the discovery hint.
+
+A one-page runner passes only the discovered live SKU/parent/revision tuples
+to the existing configured-scope refresh. The PostgreSQL regression proves
+that a racing newer price stays pending, another SKU under the same Product
+is not written or acknowledged until its own page, an empty work page preserves progression, a foreign scope
+is refused, and a retained deletion is reported without being applied. This
+runner is explicit; no scheduled actor or serving read path selects it.

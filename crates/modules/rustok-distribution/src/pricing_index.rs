@@ -12,7 +12,8 @@ use rustok_index::{
     PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRef, SchemaRegistry,
     SchemaVersion, derive_index_schema_source_event_id,
 };
-use rustok_pricing::{PricingService, StorefrontVariantBasePriceSnapshot};
+use rustok_pricing::{PendingBasePriceRefresh, PricingService, StorefrontVariantBasePriceSnapshot};
+use rustok_product::{ProductVariantReplayPort, ProductVariantReplayScan};
 use sea_orm::{DatabaseConnection, DbBackend, DbErr, TransactionTrait};
 use thiserror::Error;
 use uuid::Uuid;
@@ -70,6 +71,106 @@ pub struct BasePriceIndexRefreshReport {
     pub completed: usize,
 }
 
+/// One bounded non-serving pass. Both the scan and per-scope reads use
+/// existing delegated contexts for the same tenant.
+pub struct BasePriceIndexDiscoveryRequest {
+    pub context: PortContext,
+    pub scan: ProductVariantReplayScan,
+    pub scopes: Vec<(PortContext, String)>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct BasePriceIndexDiscoveryReport {
+    pub refresh: BasePriceIndexRefreshReport,
+    pub deferred_live: usize,
+    pub retained_deletions: Vec<PendingBasePriceRefresh>,
+    pub next_after_variant_id: Option<Uuid>,
+}
+
+/// Discover and process only the exact live SKU revisions on this Product
+/// page. A newer revision or a sibling outside the page is left pending.
+/// Retained deletions are reported separately and are never acknowledged here.
+pub async fn refresh_discovered_base_price_index_page(
+    db: &DatabaseConnection,
+    pricing: &PricingService,
+    product: &dyn ProductVariantReplayPort,
+    request: BasePriceIndexDiscoveryRequest,
+) -> Result<BasePriceIndexDiscoveryReport, BasePriceIndexRefreshError> {
+    let budget = refresh_budget(db, &request.scopes)?.min(context_budget(&request.context)?);
+    let tenant = Uuid::parse_str(&request.context.tenant_id)
+        .ok()
+        .filter(|id| !id.is_nil())
+        .ok_or(BasePriceIndexRefreshError::InconsistentScopes)?;
+    if request
+        .scopes
+        .iter()
+        .any(|(context, _)| Uuid::parse_str(&context.tenant_id).ok() != Some(tenant))
+    {
+        return Err(BasePriceIndexRefreshError::InconsistentScopes);
+    }
+    tokio::time::timeout(Duration::from_millis(budget), async move {
+        let page = pricing
+            .discover_pending_base_price_refreshes(product, request.context, request.scan)
+            .await?;
+        let mut selected = BTreeMap::new();
+        let mut products = BTreeSet::new();
+        let mut retained_deletions = Vec::new();
+        for row in page.items {
+            if let Some(product_id) = row.product_id {
+                products.insert(product_id);
+                selected.insert(row.variant_id, (product_id, row.base_price_revision));
+            } else {
+                retained_deletions.push(row);
+            }
+        }
+        let refresh = if products.is_empty() {
+            BasePriceIndexRefreshReport {
+                candidates: 0,
+                completed: 0,
+            }
+        } else {
+            refresh_base_price_index_rows(
+                db,
+                pricing,
+                products.into_iter().collect(),
+                request.scopes,
+                Some(&selected),
+            )
+            .await?
+        };
+        Ok(BasePriceIndexDiscoveryReport {
+            deferred_live: selected.len() - refresh.completed,
+            refresh,
+            retained_deletions,
+            next_after_variant_id: page.next_after_variant_id,
+        })
+    })
+    .await
+    .map_err(|_| BasePriceIndexRefreshError::Deadline)?
+}
+
+fn context_budget(context: &PortContext) -> Result<u64, BasePriceIndexRefreshError> {
+    context
+        .deadline_ms
+        .filter(|ms| (1..=30_000).contains(ms))
+        .ok_or(BasePriceIndexRefreshError::InvalidScope)
+}
+
+fn refresh_budget(
+    db: &DatabaseConnection,
+    scopes: &[(PortContext, String)],
+) -> Result<u64, BasePriceIndexRefreshError> {
+    if db.get_database_backend() != DbBackend::Postgres {
+        return Err(BasePriceIndexApplyError::UnsupportedBackend.into());
+    }
+    if scopes.is_empty() || scopes.len() > MAX_REFRESH_SCOPES {
+        return Err(BasePriceIndexRefreshError::InvalidScope);
+    }
+    scopes.iter().try_fold(30_000, |budget, (context, _)| {
+        Ok(budget.min(context_budget(context)?))
+    })
+}
+
 /// Process one bounded Product page for the complete, fixed set of price scopes
 /// installed for the tenant. Each scope carries its own existing delegated
 /// context; the adapter creates no authority. All scopes must agree on SKU
@@ -82,75 +183,86 @@ pub async fn refresh_pending_base_price_index_batch(
     product_ids: Vec<Uuid>,
     scopes: Vec<(PortContext, String)>,
 ) -> Result<BasePriceIndexRefreshReport, BasePriceIndexRefreshError> {
-    if db.get_database_backend() != DbBackend::Postgres {
-        return Err(BasePriceIndexApplyError::UnsupportedBackend.into());
-    }
-    if scopes.is_empty() || scopes.len() > MAX_REFRESH_SCOPES {
-        return Err(BasePriceIndexRefreshError::InvalidScope);
-    }
-    let budget = scopes.iter().try_fold(30_000, |budget, (context, _)| {
-        let scope_budget = context
-            .deadline_ms
-            .filter(|ms| (1..=30_000).contains(ms))
-            .ok_or(BasePriceIndexRefreshError::InvalidScope)?;
-        Ok::<_, BasePriceIndexRefreshError>(budget.min(scope_budget))
-    })?;
-    tokio::time::timeout(Duration::from_millis(budget), async move {
-        let mut snapshots = Vec::<StorefrontVariantBasePriceSnapshot>::with_capacity(scopes.len());
-        let mut scope_keys = BTreeSet::new();
-        for (context, currency) in scopes {
-            let snapshot = pricing
-                .read_storefront_variant_base_price_snapshot(context, product_ids.clone(), currency)
-                .await?;
-            if !scope_keys.insert((
-                snapshot.channel_id(),
-                snapshot.channel_slug().to_owned(),
-                snapshot.currency_code().to_owned(),
-            )) {
-                return Err(BasePriceIndexRefreshError::InvalidScope);
-            }
-            if let Some(first) = snapshots.first()
-                && (first.tenant_id() != snapshot.tenant_id()
-                    || !first
-                        .items()
-                        .iter()
-                        .map(revision_key)
-                        .eq(snapshot.items().iter().map(revision_key)))
-            {
-                return Err(BasePriceIndexRefreshError::InconsistentScopes);
-            }
-            snapshots.push(snapshot);
-        }
-
-        let configuration_id = pricing
-            .require_base_price_refresh_configuration(&snapshots)
-            .await
-            .map_err(BasePriceIndexRefreshError::Configuration)?;
-        let first = &snapshots[0];
-        let pending = pricing
-            .pending_storefront_base_price_refreshes(first)
-            .await?;
-        if !pending.is_empty() {
-            for snapshot in &snapshots {
-                let outcomes = apply_base_price_index_rows(db, snapshot, Some(&pending)).await?;
-                if outcomes
-                    .iter()
-                    .any(|outcome| matches!(outcome, MutationApplyOutcome::StaleIgnored { .. }))
-                {
-                    return Err(BasePriceIndexRefreshError::NewerIndexRevision);
-                }
-            }
-        }
-        let completed = pricing
-            .complete_storefront_base_price_refreshes(&snapshots, configuration_id, &pending)
-            .await?;
-        Ok(BasePriceIndexRefreshReport {
-            candidates: pending.len(),
-            completed,
-        })
-    })
+    let budget = refresh_budget(db, &scopes)?;
+    tokio::time::timeout(
+        Duration::from_millis(budget),
+        refresh_base_price_index_rows(db, pricing, product_ids, scopes, None),
+    )
     .await
     .map_err(|_| BasePriceIndexRefreshError::Deadline)?
+}
+
+async fn refresh_base_price_index_rows(
+    db: &DatabaseConnection,
+    pricing: &PricingService,
+    product_ids: Vec<Uuid>,
+    scopes: Vec<(PortContext, String)>,
+    selected: Option<&BTreeMap<Uuid, (Uuid, i64)>>,
+) -> Result<BasePriceIndexRefreshReport, BasePriceIndexRefreshError> {
+    let mut snapshots = Vec::<StorefrontVariantBasePriceSnapshot>::with_capacity(scopes.len());
+    let mut scope_keys = BTreeSet::new();
+    for (context, currency) in scopes {
+        let snapshot = pricing
+            .read_storefront_variant_base_price_snapshot(context, product_ids.clone(), currency)
+            .await?;
+        if !scope_keys.insert((
+            snapshot.channel_id(),
+            snapshot.channel_slug().to_owned(),
+            snapshot.currency_code().to_owned(),
+        )) {
+            return Err(BasePriceIndexRefreshError::InvalidScope);
+        }
+        if let Some(first) = snapshots.first()
+            && (first.tenant_id() != snapshot.tenant_id()
+                || !first
+                    .items()
+                    .iter()
+                    .map(revision_key)
+                    .eq(snapshot.items().iter().map(revision_key)))
+        {
+            return Err(BasePriceIndexRefreshError::InconsistentScopes);
+        }
+        snapshots.push(snapshot);
+    }
+
+    let configuration_id = pricing
+        .require_base_price_refresh_configuration(&snapshots)
+        .await
+        .map_err(BasePriceIndexRefreshError::Configuration)?;
+    let first = &snapshots[0];
+    let mut pending = pricing
+        .pending_storefront_base_price_refreshes(first)
+        .await?;
+    if let Some(selected) = selected {
+        pending = first
+            .items()
+            .iter()
+            .filter_map(|row| {
+                let (product_id, variant_id, revision) = revision_key(row);
+                (pending.contains(&variant_id)
+                    && selected.get(&variant_id) == Some(&(product_id, revision)))
+                .then_some(variant_id)
+            })
+            .collect();
+    }
+    if !pending.is_empty() {
+        for snapshot in &snapshots {
+            let outcomes = apply_base_price_index_rows(db, snapshot, Some(&pending)).await?;
+            if outcomes
+                .iter()
+                .any(|outcome| matches!(outcome, MutationApplyOutcome::StaleIgnored { .. }))
+            {
+                return Err(BasePriceIndexRefreshError::NewerIndexRevision);
+            }
+        }
+    }
+    let completed = pricing
+        .complete_storefront_base_price_refreshes(&snapshots, configuration_id, &pending)
+        .await?;
+    Ok(BasePriceIndexRefreshReport {
+        candidates: pending.len(),
+        completed,
+    })
 }
 
 fn revision_key(

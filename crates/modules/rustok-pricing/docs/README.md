@@ -85,6 +85,11 @@ continuation belongs to the Product scan even on an empty work page. Repeat
 from the beginning on later sweeps to catch writes behind a previous cursor.
 A retained Product deletion is surfaced as a separate hint with no live
 Product ID; discovery never applies a delete or acknowledges any work.
+Distribution can process an explicit, bounded page directly: it rereads the
+selected Products in every configured scope, then applies only the live SKU,
+parent and Pricing revision tuples actually discovered on that page. A
+pending sibling outside the page or a newer revision waits for a later scan.
+Retained deletions are returned to the caller and are not acknowledged.
 
 ## Purpose
 
