@@ -1,12 +1,11 @@
-use std::{fs::OpenOptions, io::Write, path::PathBuf, time::Duration};
+use std::{path::PathBuf, time::Duration};
 
 use rustok_modules::OciArtifactReference;
 use thiserror::Error;
 use tokio::{process::Command, time::timeout};
 
 use crate::credentials::{
-    RegistryCredentialError, RegistryCredentialLease, remove_private_directory,
-    remove_private_file, validate_fixed_program,
+    RegistryCredentialError, RegistryCredentialLease, validate_fixed_program,
 };
 
 /// Fixed predicate classes emitted by the publication boundary. Arbitrary
@@ -95,30 +94,25 @@ impl CosignArtifactSigner {
             return Err(CosignSigningError::TimedOut);
         }
         let docker_config = credentials.write_cosign_docker_config(&artifact.registry)?;
-        let result = async {
-            let mut command = Command::new(&self.program);
-            command
-                .env_clear()
-                .args(["sign", "--yes", "--key", &self.key_reference])
-                .arg(artifact.canonical())
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .kill_on_drop(true)
-                .env("DOCKER_CONFIG", &docker_config);
-            let status = timeout(execution_timeout, command.status())
-                .await
-                .map_err(|_| CosignSigningError::TimedOut)?
-                .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(CosignSigningError::Rejected)
-            }
+        let mut command = Command::new(&self.program);
+        command
+            .env_clear()
+            .args(["sign", "--yes", "--key", &self.key_reference])
+            .arg(artifact.canonical())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .env("DOCKER_CONFIG", docker_config.path());
+        let status = timeout(execution_timeout, command.status())
+            .await
+            .map_err(|_| CosignSigningError::TimedOut)?
+            .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(CosignSigningError::Rejected)
         }
-        .await;
-        remove_private_directory(&docker_config);
-        result
     }
 
     /// Creates one signed in-toto attestation for the exact artifact subject.
@@ -148,48 +142,38 @@ impl CosignArtifactSigner {
             return Err(CosignSigningError::TimedOut);
         }
         let normalized_predicate = normalize_cosign_predicate(predicate, predicate_bytes)?;
-        let predicate_path = write_predicate_file(&normalized_predicate)?;
-        let docker_config = match credentials.write_cosign_docker_config(&artifact.registry) {
-            Ok(directory) => directory,
-            Err(error) => {
-                remove_private_file(&predicate_path);
-                return Err(error.into());
-            }
-        };
-        let result = async {
-            let mut command = Command::new(&self.program);
-            command
-                .env_clear()
-                .args([
-                    "attest",
-                    "--yes",
-                    "--key",
-                    &self.key_reference,
-                    "--type",
-                    predicate.cosign_type(),
-                    "--predicate",
-                ])
-                .arg(&predicate_path)
-                .arg(artifact.canonical())
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .kill_on_drop(true)
-                .env("DOCKER_CONFIG", &docker_config);
-            let status = timeout(execution_timeout, command.status())
-                .await
-                .map_err(|_| CosignSigningError::TimedOut)?
-                .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(CosignSigningError::Rejected)
-            }
+        let docker_config = credentials.write_cosign_docker_config(&artifact.registry)?;
+        let predicate_path = docker_config
+            .write_file("predicate.json", &normalized_predicate)
+            .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
+        let mut command = Command::new(&self.program);
+        command
+            .env_clear()
+            .args([
+                "attest",
+                "--yes",
+                "--key",
+                &self.key_reference,
+                "--type",
+                predicate.cosign_type(),
+                "--predicate",
+            ])
+            .arg(&predicate_path)
+            .arg(artifact.canonical())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .env("DOCKER_CONFIG", docker_config.path());
+        let status = timeout(execution_timeout, command.status())
+            .await
+            .map_err(|_| CosignSigningError::TimedOut)?
+            .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(CosignSigningError::Rejected)
         }
-        .await;
-        remove_private_directory(&docker_config);
-        remove_private_file(&predicate_path);
-        result
     }
 }
 
@@ -245,28 +229,6 @@ fn normalize_cosign_predicate(
     }
 }
 
-fn write_predicate_file(predicate_bytes: &[u8]) -> Result<PathBuf, CosignSigningError> {
-    let path = std::env::temp_dir().join(format!(
-        "rustok-cosign-predicate-{}.json",
-        uuid::Uuid::new_v4()
-    ));
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
-        file.write_all(predicate_bytes)
-            .and_then(|_| file.sync_all())
-            .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
-        Ok(path.clone())
-    })();
-    if result.is_err() {
-        remove_private_file(&path);
-    }
-    result
-}
-
 fn is_kms_key_reference(value: &str) -> bool {
     let value = value.trim();
     !value.is_empty()
@@ -280,8 +242,7 @@ fn is_kms_key_reference(value: &str) -> bool {
 mod tests {
     use serde_json::json;
 
-    use super::{CosignAttestationPredicate, normalize_cosign_predicate, write_predicate_file};
-    use crate::credentials::remove_private_file;
+    use super::{CosignAttestationPredicate, normalize_cosign_predicate};
 
     #[test]
     fn attestation_predicates_use_explicit_current_standard_uris() {
@@ -293,18 +254,6 @@ mod tests {
             CosignAttestationPredicate::CycloneDx.cosign_type(),
             "https://cyclonedx.org/bom"
         );
-    }
-
-    #[test]
-    fn predicate_file_is_create_only_and_removed_by_the_private_cleanup_guard() {
-        let path =
-            write_predicate_file(br#"{"predicate":"value"}"#).expect("create predicate file");
-        assert_eq!(
-            std::fs::read(&path).expect("read predicate file"),
-            br#"{"predicate":"value"}"#
-        );
-        remove_private_file(&path);
-        assert!(!path.exists());
     }
 
     #[test]

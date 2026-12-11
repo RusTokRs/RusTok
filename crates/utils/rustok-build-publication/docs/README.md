@@ -23,10 +23,12 @@ expired leases, oversized output, command failure, and timeout fail closed.
 The broker environment and stderr are discarded.
 
 Cosign accepts only approved cloud/HSM KMS URI schemes. Registry credentials
-are materialized into a private job-scoped Docker configuration, passed through
-an otherwise cleared environment, and removed after the command. The shared
-contract has no raw-key, environment-secret, alternate executable, or
-generation-suffixed path.
+are materialized into a private per-command Docker configuration, passed
+through an otherwise cleared environment. The configuration and optional
+predicate are create-only files in one private directory, cleaned on return
+or task cancellation. This does not guarantee cleanup after abrupt process
+termination. The shared contract has no raw-key, environment-secret,
+alternate executable, or generation-suffixed path.
 
 Target verification includes broker framing, expiry/repository rejection,
 program mutation, KMS-reference rejection, bounded command behavior, and

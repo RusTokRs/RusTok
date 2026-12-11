@@ -19,7 +19,7 @@ To eliminate ambient credentials and secret sprawl in worker processes:
    - Broker execution runs in an isolated subprocess with `env_clear()`, standard streams piped or nulled, and `kill_on_drop(true)`.
 2. **Short-Lived Ephemeral Leases**:
    - `RegistryCredentialLease` holds in-memory credentials bounded by `MAX_CREDENTIAL_LEASE_SECONDS` (15 minutes).
-   - Generates temporary, single-use `config.json` directories (`0700` permission on Unix) for Cosign authentication, immediately deleted upon sign/attest completion via cleanup guards.
+   - Generates temporary, single-use `config.json` directories (`0700` permission on Unix) for Cosign authentication, owned by the signer and cleaned on completion, error or cancellation.
    - `Debug` implementation redacts password strings (`<redacted>`).
 
 ## 3. Cosign Signing & In-Toto Attestation Normalization
@@ -31,7 +31,7 @@ To eliminate ambient credentials and secret sprawl in worker processes:
 - **Predicate Normalization**:
   - Validates that SLSA evidence contains valid `_type == "https://in-toto.io/Statement/v1"`, matching predicate type, and non-empty subject.
   - Extracts the inner predicate payload so that `cosign attest --predicate` constructs the final canonical in-toto statement over the OCI manifest subject without nested double-enveloping.
-  - Temporary predicate files are written with `create_new(true)` and cleaned up immediately after invocation.
+  - Temporary predicate files are written create-only inside the same private work directory as the Docker configuration.
 
 ## 4. Hermetic OCI Publication Pipeline
 
@@ -52,9 +52,9 @@ To eliminate ambient credentials and secret sprawl in worker processes:
    - Process spawn, I/O pipe, and exit status failures map to explicit, typed `RegistryCredentialError` or `CosignSigningError`.
 3. **State Transition Integrity**:
    - Subprocesses managed with `kill_on_drop(true)` to prevent zombie processes on task cancellation.
-   - Temporary auth directories and predicate files reliably unlinked in both success and error paths.
+   - One directory guard attempts cleanup on success, error and task cancellation; a process killed without running destructors cannot guarantee cleanup.
 4. **Side-Effect Completeness**:
-   - Temporary auth and predicate directories created in system temp with randomized UUIDs and restrictive permissions (`0700`/`0600`).
+   - One private working directory per Cosign invocation is created in system temp with a random UUID and restrictive Unix permissions (`0700` directory, `0600` input files).
    - Clean unlinking prevents credential persistence across build jobs.
 5. **Algorithmic Correctness**:
    - Strict SHA-256 streaming verification of binaries before launch.

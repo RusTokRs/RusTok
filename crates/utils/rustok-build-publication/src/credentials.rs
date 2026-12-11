@@ -219,10 +219,10 @@ impl RegistryCredentialLease {
         Ok(())
     }
 
-    pub fn write_cosign_docker_config(
+    pub(crate) fn write_cosign_docker_config(
         &self,
         registry: &str,
-    ) -> Result<PathBuf, RegistryCredentialError> {
+    ) -> Result<CosignWorkDirectory, RegistryCredentialError> {
         self.ensure_valid()?;
         if registry.trim().is_empty()
             || registry.trim() != registry
@@ -230,40 +230,59 @@ impl RegistryCredentialLease {
         {
             return Err(RegistryCredentialError::Rejected);
         }
-        let directory = std::env::temp_dir().join(format!("rustok-cosign-auth-{}", Uuid::new_v4()));
-        #[cfg(unix)]
-        let mut directory_builder = DirBuilder::new();
-        #[cfg(unix)]
-        directory_builder.mode(0o700);
-        #[cfg(not(unix))]
-        let directory_builder = DirBuilder::new();
-        directory_builder
-            .create(&directory)
+        let directory = CosignWorkDirectory::create()
             .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-        let result = (|| {
-            let auth = STANDARD.encode(format!("{}:{}", self.username, self.password));
-            let mut auths = serde_json::Map::new();
-            auths.insert(registry.to_string(), serde_json::json!({ "auth": auth }));
-            let bytes = serde_json::to_vec(&serde_json::json!({ "auths": auths }))
-                .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-            let config_path = directory.join("config.json");
-            let mut config_options = OpenOptions::new();
-            config_options.write(true).create_new(true);
-            #[cfg(unix)]
-            config_options.mode(0o600);
-            let mut config = config_options
-                .open(&config_path)
-                .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-            config
-                .write_all(&bytes)
-                .and_then(|_| config.sync_all())
-                .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-            Ok(directory.clone())
-        })();
-        if result.is_err() {
-            remove_private_directory(&directory);
-        }
-        result
+        let auth = STANDARD.encode(format!("{}:{}", self.username, self.password));
+        let mut auths = serde_json::Map::new();
+        auths.insert(registry.to_string(), serde_json::json!({ "auth": auth }));
+        let bytes = serde_json::to_vec(&serde_json::json!({ "auths": auths }))
+            .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
+        directory
+            .write_file("config.json", &bytes)
+            .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
+        Ok(directory)
+    }
+}
+
+/// Owns a freshly created directory. Keep it live while Cosign is running so
+/// partial setup, normal completion and a dropped signing future all clean up.
+pub(crate) struct CosignWorkDirectory(PathBuf);
+
+impl CosignWorkDirectory {
+    pub(crate) fn create() -> std::io::Result<Self> {
+        let path = std::env::temp_dir().join(format!("rustok-cosign-auth-{}", Uuid::new_v4()));
+        #[cfg(unix)]
+        let mut builder = DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        #[cfg(not(unix))]
+        let builder = DirBuilder::new();
+        builder.create(&path)?;
+        Ok(Self(path))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub(crate) fn write_file(&self, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+        let path = self.0.join(name);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(path)
+    }
+}
+
+impl Drop for CosignWorkDirectory {
+    fn drop(&mut self) {
+        // remove_dir_all does not follow symlinks; the path is create-only
+        // and privately owned by this guard.
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -303,34 +322,6 @@ pub fn validate_fixed_program(
     Ok(())
 }
 
-pub(crate) fn remove_private_directory(path: &Path) {
-    if path.is_absolute()
-        && path.parent() == Some(std::env::temp_dir().as_path())
-        && path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("rustok-cosign-auth-"))
-        && std::fs::symlink_metadata(path)
-            .is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
-    {
-        drop(std::fs::remove_dir_all(path));
-    }
-}
-
-pub(crate) fn remove_private_file(path: &Path) {
-    if path.is_absolute()
-        && path.parent() == Some(std::env::temp_dir().as_path())
-        && path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("rustok-cosign-predicate-"))
-        && std::fs::symlink_metadata(path)
-            .is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
-    {
-        drop(std::fs::remove_file(path));
-    }
-}
-
 async fn read_bounded<R>(mut reader: R) -> Result<Vec<u8>, ()>
 where
     R: AsyncRead + Unpin,
@@ -362,4 +353,49 @@ fn current_unix_seconds() -> Result<u64, RegistryCredentialError> {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
         .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RegistryCredentialLease, current_unix_seconds};
+
+    #[tokio::test]
+    async fn cancelling_cosign_staging_removes_both_private_inputs() {
+        let (staged, observe) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let lease = RegistryCredentialLease {
+                username: "test-user".into(),
+                password: "not-a-real-secret".into(),
+                expires_at_unix_seconds: current_unix_seconds().expect("clock") + 60,
+            };
+            let dir = lease
+                .write_cosign_docker_config("registry.example")
+                .expect("stage Docker config");
+            let predicate = br#"{"bomFormat":"CycloneDX"}"#;
+            let predicate_path = dir
+                .write_file("predicate.json", predicate)
+                .expect("stage predicate");
+            assert_eq!(
+                dir.write_file("predicate.json", b"other")
+                    .expect_err("must not overwrite the predicate")
+                    .kind(),
+                std::io::ErrorKind::AlreadyExists
+            );
+            assert_eq!(
+                std::fs::read(&predicate_path).expect("predicate"),
+                predicate
+            );
+            staged
+                .send(dir.path().to_owned())
+                .expect("publish staged directory");
+            std::future::pending::<()>().await;
+            drop(dir);
+        });
+        let dir = observe.await.expect("staged inputs");
+        assert!(dir.join("config.json").is_file());
+        assert!(dir.join("predicate.json").is_file());
+        task.abort();
+        assert!(task.await.expect_err("task was cancelled").is_cancelled());
+        assert!(!dir.exists());
+    }
 }

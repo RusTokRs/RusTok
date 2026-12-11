@@ -355,7 +355,7 @@ try {
   if (
     !signing.includes('CosignArtifactSigner') ||
     !signing.includes('.env_clear()') ||
-    !signing.includes('.env("DOCKER_CONFIG", &docker_config)')
+    !signing.includes('.env("DOCKER_CONFIG", docker_config.path())')
   ) {
     fail('Cosign signing must clear its environment and use only the private Docker configuration');
   }
