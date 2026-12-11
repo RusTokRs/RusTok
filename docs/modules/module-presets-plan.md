@@ -395,6 +395,17 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   host-selected Product catalogue; matched read and write authority is
   required to save localized copy with a predecessor revision.
 
+- The four native AI connectors passed committed tenant enable/disable
+  verification on PostgreSQL 17.12. The integration test uses the real Modules
+  lifecycle writer and canonical Modules/Outbox migrations with fixture module
+  registrations. Owner changes affect connector availability without changing
+  its override or lifecycle revision. Explicit opt-out survives re-enabling the
+  owner; an enabled ordinary consumer still blocks owner disablement. This does
+  not verify HTTP entry points, full server startup, or deployment.
+  Run against a disposable PostgreSQL instance with
+  `RUSTOK_MODULES_TEST_DATABASE_URL` and a role allowed to create a database:
+  `cargo test -p rustok-modules --test policy_commit_guard_sqlite postgres_native_ai_connectors_follow_committed_owner_toggles -- --ignored --exact`.
+
 
 ## 7. Existing blockers to carry forward
 

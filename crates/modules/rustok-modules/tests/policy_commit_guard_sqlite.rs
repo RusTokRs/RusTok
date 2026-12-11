@@ -236,6 +236,193 @@ async fn assert_native_ai_connector_lifecycle(
 }
 
 #[tokio::test]
+#[ignore = "requires disposable PostgreSQL via RUSTOK_MODULES_TEST_DATABASE_URL"]
+async fn postgres_native_ai_connectors_follow_committed_owner_toggles() {
+    use rustok_modules::{
+        ModuleCommandContext, ModuleLifecycleDbWriterError, ModuleLifecycleExecutionError,
+        ModuleLifecycleToggleCommand, ModuleToggleValidationError,
+    };
+    use sea_orm_migration::SchemaManager;
+
+    let url = std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL")
+        .expect("a disposable PostgreSQL database is required");
+    let mut test_url = url::Url::parse(&url).unwrap();
+    let admin = Database::connect(&url).await.unwrap();
+    assert_eq!(admin.get_database_backend(), DbBackend::Postgres);
+
+    // Production settings triggers set their search path to public. Run the
+    // actual migrations in a new database instead of replacing those triggers.
+    let database_name = format!("connector_lifecycle_{}", Uuid::new_v4().simple());
+    admin
+        .execute_unprepared(&format!(
+            "CREATE DATABASE {database_name} TEMPLATE template0 ENCODING 'UTF8'"
+        ))
+        .await
+        .unwrap();
+    test_url.set_path(&format!("/{database_name}"));
+    let mut options = ConnectOptions::new(test_url.to_string());
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
+    let db = Database::connect(options).await.unwrap();
+    let connected_database: String = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_database() AS name",
+        ))
+        .await
+        .unwrap()
+        .unwrap()
+        .try_get("", "name")
+        .unwrap();
+    assert_eq!(connected_database, database_name);
+    db.execute_unprepared("SET search_path TO public")
+        .await
+        .unwrap();
+    db.execute_unprepared(
+        "CREATE TABLE tenants (id UUID PRIMARY KEY);
+         CREATE VIEW tenant_identity_keys AS SELECT id FROM tenants;
+         CREATE TABLE platform_state (id TEXT PRIMARY KEY, revision BIGINT NOT NULL);",
+    )
+    .await
+    .unwrap();
+    let migration_tx = db.begin().await.unwrap();
+    let manager = SchemaManager::new(&migration_tx);
+    rustok_outbox::SysEventsMigration
+        .up(&manager)
+        .await
+        .unwrap();
+    for migration in ModulesModule.migrations() {
+        migration
+            .up(&manager)
+            .await
+            .unwrap_or_else(|error| panic!("migration {}: {error}", migration.name()));
+    }
+
+    migration_tx.commit().await.unwrap();
+
+    for (owner, connector) in [
+        ("media", "ai_media_connector"),
+        ("blog", "ai_blog_connector"),
+        ("product", "ai_product_connector"),
+        ("order", "ai_order_connector"),
+    ] {
+        let tenant_id = Uuid::new_v4();
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO tenants (id) VALUES ($1)",
+            [tenant_id.into()],
+        ))
+        .await
+        .unwrap();
+        let registry = ModuleRegistry::new()
+            .register(ConnectorTestModule("ai", vec![]))
+            .register(ConnectorTestModule(owner, vec![]))
+            .register(ConnectorTestModule(connector, vec!["ai", owner]))
+            .register(ConnectorTestModule("connector_consumer", vec![connector]));
+        let writer =
+            ModuleLifecycleDbWriter::new(db.clone(), &registry, vec![connector.to_owned()]);
+        let actor_id = Uuid::new_v4();
+
+        let toggle = |slug: &'static str, enabled| {
+            let writer = &writer;
+            async move {
+                let snapshot = writer
+                    .static_lifecycle_snapshot(tenant_id, slug)
+                    .await
+                    .unwrap();
+                let command_id = Uuid::new_v4();
+                writer
+                    .toggle(ModuleLifecycleToggleCommand {
+                        tenant_id,
+                        module_slug: slug.to_owned(),
+                        enabled,
+                        context: ModuleCommandContext {
+                            actor_id,
+                            tenant_id: Some(tenant_id),
+                            trace_id: format!("test:connector-lifecycle:{command_id}"),
+                            correlation_id: command_id,
+                            idempotency_key: command_id,
+                        },
+                        expected_revision: snapshot.revision,
+                    })
+                    .await
+            }
+        };
+
+        let mut connector_revision = 0;
+        for (slug, enabled, connector_effective, connector_override) in [
+            (owner, true, true, None),
+            (owner, false, false, None),
+            (owner, true, true, None),
+            (connector, false, false, Some(false)),
+            (owner, false, false, Some(false)),
+            (owner, true, false, Some(false)),
+            (connector, true, true, Some(true)),
+            ("connector_consumer", true, true, Some(true)),
+        ] {
+            toggle(slug, enabled)
+                .await
+                .unwrap_or_else(|error| panic!("{connector}: toggle {slug} to {enabled}: {error}"));
+            if slug == connector {
+                connector_revision += 1;
+            }
+            assert_eq!(
+                writer
+                    .static_lifecycle_snapshot(tenant_id, connector)
+                    .await
+                    .unwrap()
+                    .revision,
+                connector_revision,
+                "{connector}: only explicit connector commands advance its lifecycle revision"
+            );
+            assert_eq!(
+                writer
+                    .effective_policy(tenant_id)
+                    .await
+                    .unwrap()
+                    .contains(connector),
+                connector_effective,
+                "{connector}: toggle {slug} to {enabled}"
+            );
+            assert_eq!(
+                writer
+                    .tenant_override_enabled(tenant_id, connector)
+                    .await
+                    .unwrap(),
+                connector_override,
+                "{connector}: derived state must not rewrite tenant override"
+            );
+        }
+        assert!(
+            matches!(
+                toggle(owner, false).await,
+                Err(ModuleLifecycleDbWriterError::Lifecycle(
+                    ModuleLifecycleExecutionError::Validation(
+                        ModuleToggleValidationError::HasDependents(dependents)
+                    )
+                )) if dependents == ["connector_consumer"]
+            ),
+            "{connector}: an ordinary dependent must still block owner disablement"
+        );
+        assert!(
+            writer
+                .effective_policy(tenant_id)
+                .await
+                .unwrap()
+                .contains(connector)
+        );
+    }
+
+    db.close().await.unwrap();
+    admin
+        .execute_unprepared(&format!("DROP DATABASE {database_name}"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn sqlite_aggregate_writes_follow_parent_uuid_and_fence_claims() {
     let mut options = ConnectOptions::new("sqlite::memory:");
     options
