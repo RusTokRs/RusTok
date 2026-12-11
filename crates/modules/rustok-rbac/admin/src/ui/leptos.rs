@@ -434,6 +434,7 @@ fn RbacRolesGridSection(
                 }
                 Err(error) => {
                     set_error.set(Some(error.to_string()));
+                    set_assignment_role_id.set(String::new());
                     set_preview_revision.update(|revision| *revision = revision.wrapping_add(1));
                 }
             }

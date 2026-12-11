@@ -20,6 +20,10 @@ GraphQL, and server actions must perform their own access checks.
 
 - Legacy role-filtered routes use `session.user.role`. RBAC inspection instead uses the owner-issued `rbacReadAllowed` decision via the browser GraphQL BFF, keyed to the current session/tenant and route observation.
 - The same dashboard observation carries the owner’s separate `assignUserRoles` hint for the Users table and profile. A read hint, a role name, or an absent assignment hint cannot enable role assignment. The owner still authorizes each mutation.
+- The shared assignment dialog reads the owner’s role choices for the exact
+  target in the current session and tenant. An unconfirmed write clears the
+  selection and disables assignment until the refreshed catalog loads and
+  the operator chooses a role again. Only the read is refreshed automatically.
 - Enabled modules are read via the host hook `useEnabledModules()`.
 - Module-owned navigation must come from the module/package entrypoint, not from
   a host-owned feature folder.

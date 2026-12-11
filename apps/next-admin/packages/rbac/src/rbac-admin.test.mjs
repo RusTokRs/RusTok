@@ -635,3 +635,60 @@ test('both Users entry points use a single role dialog after the owner capabilit
   assert.match(cell, /onAssigned=\{onRoleAssigned\}/);
   assert.doesNotMatch(cell, /router\.refresh/);
 });
+
+test('a fresh-only admin query does not expose choices from a previous read', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { createElement, act } = await import('react');
+  const { useAdminQuery } = await import('../../../src/shared/hooks/use-admin-query.ts');
+  const dom = new JSDOM('<div id="root"></div>');
+  const globals = {
+    window: dom.window,
+    document: dom.window.document,
+    IS_REACT_ACT_ENVIRONMENT: true
+  };
+  const descriptors = Object.fromEntries(
+    Object.keys(globals).map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)])
+  );
+  Object.assign(globalThis, globals);
+  let root;
+  try {
+    const { createRoot } = await import('react-dom/client');
+    root = createRoot(document.getElementById('root'));
+    const requests = [];
+    const load = () => new Promise((resolve, reject) => requests.push({ resolve, reject }));
+    let reload;
+    function Probe() {
+      const query = useAdminQuery(load, { retainResultOnReload: false });
+      reload = query.reload;
+      const { result } = query;
+      const text = result.status === 'ready' ? result.data.join(',') : result.status;
+      return createElement('output', null, text);
+    }
+    const output = () => document.querySelector('output').textContent;
+
+    await act(async () => root.render(createElement(Probe)));
+    assert.equal(output(), 'loading');
+    await act(async () => requests[0].resolve(['old-role']));
+    assert.equal(output(), 'old-role');
+
+    await act(async () => reload());
+    assert.equal(output(), 'loading', 'previous choices must not remain actionable');
+    await act(async () => reload());
+    await act(async () => requests[1].resolve(['superseded-role']));
+    assert.equal(output(), 'loading', 'late responses cannot reactivate the catalog');
+    await act(async () => requests[2].reject(new Error('read denied')));
+    assert.equal(output(), 'error');
+
+    await act(async () => reload());
+    assert.equal(output(), 'loading', 'a retry clears the previous error while loading');
+    await act(async () => requests[3].resolve(['current-role']));
+    assert.equal(output(), 'current-role');
+  } finally {
+    if (root) await act(async () => root.unmount());
+    for (const [key, descriptor] of Object.entries(descriptors)) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+      else delete globalThis[key];
+    }
+    dom.window.close();
+  }
+});

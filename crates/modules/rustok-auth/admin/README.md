@@ -115,6 +115,10 @@ PEM, deployment paths or host credentials.
   lookup never prevents profile-only changes. Selecting “Keep current role”
   omits the role field. The server validates the chosen ID and slug together;
   stale selections cannot redirect the update to a replacement role.
+  If a write including a role change is not confirmed, the editor clears the
+  role selection and refreshes the read-only choices without replaying the
+  write or discarding other fields. The operator must choose a role again
+  or explicitly keep the current role before saving.
   Role choices, profile saves and deletion confirmations keep the tenant and
   session from the user observation. Native dispatch compares the routed tenant
   UUID and authenticated session; standalone GraphQL checks the original tenant

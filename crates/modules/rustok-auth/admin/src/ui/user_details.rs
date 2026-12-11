@@ -183,6 +183,48 @@ pub fn UserDetails() -> impl IntoView {
         }
     });
 
+    let refresh_role_choices =
+        Callback::new(move |(intent, revision): (UserDetailsIntent, u64)| {
+            set_role_choices.set(RoleChoicesState::Loading);
+            spawn_local(async move {
+                let result = match uuid::Uuid::parse_str(&intent.id) {
+                    Ok(user_id) => fetch_user_role_choices(
+                        intent.token.clone(),
+                        intent.tenant.clone(),
+                        intent.scope.clone(),
+                        Some(user_id),
+                    )
+                    .await
+                    .ok(),
+                    Err(_) => None,
+                };
+                let current = edit_baseline.try_with_untracked(|baseline| {
+                    baseline
+                        .as_ref()
+                        .is_some_and(|baseline| baseline.revision == revision)
+                }) == Some(true);
+                if current && intent_is_current(&intent) {
+                    set_role_choices.set(match result {
+                        Some(choices) => RoleChoicesState::Ready(choices),
+                        None => RoleChoicesState::Unavailable,
+                    });
+                }
+            });
+        });
+
+    let retry_role_choices = Callback::new(move |_| {
+        if form_state.get_untracked().is_submitting
+            || !role_choices.with_untracked(|state| matches!(state, RoleChoicesState::Unavailable))
+        {
+            return;
+        }
+        if let Some(baseline) = edit_baseline.get_untracked()
+            && intent_is_current(&baseline.intent)
+        {
+            refresh_role_choices.run((baseline.intent, baseline.revision));
+        }
+    });
+
     let save_user = Callback::new(move |_| {
         if form_state.get_untracked().is_submitting || delete_intent.get_untracked().is_some() {
             return;
@@ -211,6 +253,7 @@ pub fn UserDetails() -> impl IntoView {
             };
             Some(target)
         };
+        let role_change_requested = role_target.is_some();
         let Some(input) = prepare_update_user_input(
             &baseline.form,
             edit_name.0.get_untracked(),
@@ -250,6 +293,11 @@ pub fn UserDetails() -> impl IntoView {
                     user_resource.refetch();
                 }
                 Err(e) => {
+                    if role_change_requested {
+                        // Do not reuse the role draft, even if the refreshed list still contains it.
+                        edit_role.1.set(String::new());
+                        refresh_role_choices.run((intent, revision));
+                    }
                     set_form_state.set(FormState::with_form_error(locale.with_value(|locale| {
                         auth_transport_error_message(locale.as_deref(), &e.to_string())
                     })));
@@ -350,27 +398,9 @@ pub fn UserDetails() -> impl IntoView {
                                         form: user.edit_form,
                                         revision,
                                     }));
-                                    set_role_choices.set(RoleChoicesState::Loading);
                                     set_form_state.set(FormState::idle());
                                     set_is_editing.set(true);
-                                    spawn_local(async move {
-                                        let result = match uuid::Uuid::parse_str(&intent.id) {
-                                            Ok(user_id) => fetch_user_role_choices(
-                                                intent.token.clone(), intent.tenant.clone(), intent.scope.clone(),
-                                                Some(user_id),
-                                            ).await.ok(),
-                                            Err(_) => None,
-                                        };
-                                        let current = edit_baseline.try_with_untracked(|baseline|
-                                            baseline.as_ref().is_some_and(|baseline| baseline.revision == revision)
-                                        ) == Some(true);
-                                        if current && intent_is_current(&intent) {
-                                            set_role_choices.set(match result {
-                                                Some(choices) => RoleChoicesState::Ready(choices),
-                                                None => RoleChoicesState::Unavailable,
-                                            });
-                                        }
-                                    });
+                                    refresh_role_choices.run((intent, revision));
                                 }
                             }
                             class="border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
@@ -388,7 +418,7 @@ pub fn UserDetails() -> impl IntoView {
                     <Show when=move || is_editing.get()>
                         <Button
                             on_click=save_user
-                            disabled=Signal::derive(move || form_state.get().is_submitting)
+                            disabled=Signal::derive(move || form_state.get().is_submitting || edit_role.0.with(String::is_empty))
                         >
                             {move || if form_state.get().is_submitting {
                                 t_local("users.detail.saving", "Saving...")
@@ -544,17 +574,34 @@ pub fn UserDetails() -> impl IntoView {
                                                             options
                                                         })
                                                         disabled=Signal::derive(move || role_choices.with(|state|
-                                                            !matches!(state, RoleChoicesState::Ready(_))
+                                                            matches!(state, RoleChoicesState::Loading)
                                                         ) || form_state.get().is_submitting)
+                                                        placeholder=t_local("users.detail.chooseRoleOrKeep", "Select a role or keep the current role")
                                                         value=edit_role.0
                                                         set_value=edit_role.1
                                                     />
                                                     <Show when=move || role_choices.with(|state|
+                                                        matches!(state, RoleChoicesState::Loading)
+                                                    )>
+                                                        <p role="status" class="mt-1 text-xs text-muted-foreground">
+                                                            {t_local("users.detail.loadingRoleChoices", "Checking available roles...")}
+                                                        </p>
+                                                    </Show>
+                                                    <Show when=move || role_choices.with(|state|
                                                         matches!(state, RoleChoicesState::Unavailable)
                                                     )>
-                                                        <p class="mt-1 text-xs text-muted-foreground">
-                                                            {t_local("users.detail.roleChoicesUnavailable", "Role changes are unavailable. Other fields can still be saved.")}
-                                                        </p>
+                                                        <div class="mt-1 flex items-center gap-2">
+                                                            <p role="status" class="text-xs text-muted-foreground">
+                                                                {t_local("users.detail.roleChoicesUnavailable", "Role choices are unavailable. Choose “Keep current role” to save other fields.")}
+                                                            </p>
+                                                            <Button
+                                                                on_click=retry_role_choices
+                                                                disabled=Signal::derive(move || form_state.get().is_submitting)
+                                                                class="border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
+                                                            >
+                                                                {t_local("users.detail.retryRoleChoices", "Retry")}
+                                                            </Button>
+                                                        </div>
                                                     </Show>
                                                 </div>
                                             </Show>

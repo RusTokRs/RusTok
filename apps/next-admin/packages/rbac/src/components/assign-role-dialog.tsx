@@ -73,7 +73,7 @@ function AssignRoleForm({
       : Promise.resolve([]),
     [validUser, targetId, token, tenantSlug, tenantId, expectedSessionId]
   );
-  const { result, reload } = useAdminQuery(loadRoles);
+  const { result, reload } = useAdminQuery(loadRoles, { retainResultOnReload: false });
   const catalogStatus = validUser ? result.status : 'idle';
   const eligibleRoles = validUser && result.status === 'ready' ? result.data : [];
   const selectedRole = eligibleRoles.find((role) => role.id === (draftRoleId ?? defaultRoleId));
@@ -107,7 +107,8 @@ function AssignRoleForm({
         onSuccess?.(receipt);
       } catch (err: unknown) {
         if (!mounted.current) return;
-        // Refresh only the read projection. Never resubmit an uncertain write.
+        // Require a fresh catalog and explicit selection after an unconfirmed write.
+        setRoleId('');
         reload();
         if (err instanceof Error) {
           toast.error(t('assign.toast.error', { error: err.message }));

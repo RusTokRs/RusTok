@@ -7,6 +7,10 @@
 
 Leptos admin UI adapter package for the `rustok-rbac` module.
 
+The assignment dialog discards the selected role after an unconfirmed write.
+It refreshes only the target-scoped choices; an operator must select a role
+from that fresh list to send another command.
+
 ## Responsibilities
 
 - Exposes the RBAC runtime overview, tenant-persisted role catalog, and role create/update/delete and assignment controls used by `apps/admin`.
