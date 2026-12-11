@@ -44,6 +44,10 @@ impl IggyCutoverBoundary {
         &self.route
     }
 
+    pub fn stream(&self) -> &str {
+        self.group.stream()
+    }
+
     pub fn topic(&self) -> &str {
         self.group.topic()
     }

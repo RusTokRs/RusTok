@@ -306,6 +306,39 @@ impl ConsumerPoisonReceiptStore {
         )).await.map_err(storage_error)?.is_some())
     }
 
+    /// Verify that retained physical neutral decisions are covered by the
+    /// observed source tails. The caller must already hold receipt write
+    /// exclusion. This does not prove the bytes of a broker message.
+    pub async fn verify_receipts_within_boundary_on(
+        transaction: &DatabaseTransaction,
+        group: &str,
+        stream: &str,
+        topic: &str,
+        tails: &std::collections::BTreeMap<u32, Option<u64>>,
+    ) -> Result<(), ConsumerPoisonReceiptError> {
+        validate_identity_part("consumer_group", group)?;
+        let backend = transaction.get_database_backend();
+        ensure_supported_backend(backend)?;
+        let prefix = placeholder_prefix(backend);
+        let rows = transaction.query_all_raw(Statement::from_sql_and_values(
+            backend,
+            format!("SELECT source_stream, source_topic, CAST(source_partition AS BIGINT) AS partition_number, MAX(source_offset) AS last_offset FROM iggy_consumer_poison_receipts WHERE consumer_group = {prefix}1 GROUP BY source_stream, source_topic, source_partition"),
+            vec![group.to_owned().into()],
+        )).await.map_err(storage_error)?;
+        for row in rows {
+            let stored_stream: String = row.try_get("", "source_stream").map_err(storage_error)?;
+            let stored_topic: String = row.try_get("", "source_topic").map_err(storage_error)?;
+            let partition: i64 = row.try_get("", "partition_number").map_err(storage_error)?;
+            let offset: i64 = row.try_get("", "last_offset").map_err(storage_error)?;
+            let covered = u32::try_from(partition).ok().and_then(|p| tails.get(&p).copied().flatten())
+                .zip(u64::try_from(offset).ok()).is_some_and(|(tail, offset)| offset <= tail);
+            if stored_stream != stream || stored_topic != topic || !covered {
+                return Err(ConsumerPoisonReceiptError::IdentityConflict);
+            }
+        }
+        Ok(())
+    }
+
     /// Install the owner-side read port at runtime composition, not at send time.
     pub fn with_claim_guard(mut self, guard: Arc<dyn ConsumerPoisonClaimGuard>) -> Self {
         self.claim_guard = Some(guard);

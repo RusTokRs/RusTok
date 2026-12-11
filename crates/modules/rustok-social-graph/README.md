@@ -290,7 +290,9 @@ The owner maintenance API `record_coordinated_drain_observation` accepts the
 host's existing Events runtime, exact route and paused generation, and an
 operator audit label. It first observes strict broker drain without joining
 or initializing a group, then checks the same paused generation and all
-poison receipts under PostgreSQL write-exclusion locks. Events checks the
+poison receipts under PostgreSQL write-exclusion locks. Every retained
+physical decision must also refer to the observed stream/topic and a
+nonempty partition at or below its captured tail. Events checks the
 actual runtime source profile: canonical global Outbox settlement for legacy
 Outbox-Iggy, or the closed journal's bound idle replication slot, confirmed
 WAL and route (plus any existing Outbox queue) for standalone Iggy. Evidence

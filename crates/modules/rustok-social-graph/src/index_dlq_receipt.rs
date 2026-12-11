@@ -159,6 +159,8 @@ pub enum SocialGraphIndexDlqReceiptError {
     OutboxDrainIncomplete,
     #[error("Social Graph Index coordinated drain observation failed")]
     CoordinatedDrainIncomplete,
+    #[error("Social Graph Index physical receipt coordinates exceed or contradict the observed broker boundary")]
+    DrainBoundaryConflict,
     #[error("Social Graph Index drain evidence already exists with different contents")]
     DrainEvidenceConflict,
     #[error("stored Social Graph Index DLQ receipt state is invalid: {0}")]
@@ -184,6 +186,7 @@ impl SocialGraphIndexDlqReceiptError {
             Self::OutboxDrainIncomplete => "social_graph.index.outbox_drain_incomplete",
             Self::CoordinatedDrainIncomplete => "social_graph.index.coordinated_drain_incomplete",
             Self::DrainEvidenceConflict => "social_graph.index.drain_evidence_conflict",
+            Self::DrainBoundaryConflict => "social_graph.index.drain_boundary_conflict",
             Self::InvalidStoredState(_) => "social_graph.index.dlq_receipt_state_invalid",
             Self::ClaimLost => "social_graph.index.dlq_receipt_claim_lost",
             Self::Storage(_) => "social_graph.index.dlq_receipt_storage_failed",
@@ -535,6 +538,15 @@ impl SocialGraphIndexDlqReceiptStore {
                 return Err(SocialGraphIndexDlqReceiptError::CoordinatedDrainIncomplete);
             }
             Self::verify_paused_receipt_drain_on(&txn, group, route, generation).await?;
+            Self::verify_owner_receipts_within_boundary_on(
+                &txn, group, boundary.stream(), boundary.topic(), boundary.offsets(),
+            ).await?;
+            ConsumerPoisonReceiptStore::verify_receipts_within_boundary_on(
+                &txn, group, boundary.stream(), boundary.topic(), boundary.offsets(),
+            ).await.map_err(|error| match error {
+                ConsumerPoisonReceiptError::IdentityConflict => SocialGraphIndexDlqReceiptError::DrainBoundaryConflict,
+                other => storage_error(other),
+            })?;
             let source = runtime.verify_offline_contract_source_drain_on(&txn, route)
                 .await.map_err(|error| {
                     tracing::warn!(%error, "SQL source drain observation failed");
@@ -550,6 +562,37 @@ impl SocialGraphIndexDlqReceiptStore {
                 Err(error)
             }
         }
+    }
+
+    // The caller has already excluded owner/neutral receipt mutations.
+    // Check grouped physical coordinates rather than loading payloads.
+    async fn verify_owner_receipts_within_boundary_on(
+        txn: &DatabaseTransaction,
+        group: &str,
+        stream: &str,
+        topic: &str,
+        tails: &std::collections::BTreeMap<u32, Option<u64>>,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        let rows = txn.query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT source_stream, source_topic, CAST(source_partition AS BIGINT) AS partition_number, MAX(source_offset) AS last_offset
+             FROM (
+                 SELECT source_stream, source_topic, source_partition, source_offset FROM social_graph_index_dlq_receipts WHERE consumer_group = $1
+                 UNION ALL
+                 SELECT source_stream, source_topic, source_partition, source_offset FROM social_graph_index_source_completions WHERE consumer_group = $1
+             ) physical_history GROUP BY source_stream, source_topic, source_partition",
+            vec![group.to_owned().into()],
+        )).await.map_err(storage_error)?;
+        for row in rows {
+            let stored_stream: String = row.try_get("", "source_stream").map_err(storage_error)?;
+            let stored_topic: String = row.try_get("", "source_topic").map_err(storage_error)?;
+            let partition: i64 = row.try_get("", "partition_number").map_err(storage_error)?;
+            let offset: i64 = row.try_get("", "last_offset").map_err(storage_error)?;
+            if stored_stream != stream || stored_topic != topic || !drain_tail_covers(tails, partition, offset) {
+                return Err(SocialGraphIndexDlqReceiptError::DrainBoundaryConflict);
+            }
+        }
+        Ok(())
     }
 
     // The only production caller has already verified broker and SQL source
@@ -1387,6 +1430,27 @@ fn publishing_claim_expired(
 ) -> Result<bool, SocialGraphIndexDlqReceiptError> {
     row.try_get("", "publishing_claim_expired")
         .map_err(storage_error)
+}
+
+fn drain_tail_covers(
+    tails: &std::collections::BTreeMap<u32, Option<u64>>,
+    partition: i64,
+    offset: i64,
+) -> bool {
+    u32::try_from(partition).ok().and_then(|p| tails.get(&p).copied().flatten())
+        .zip(u64::try_from(offset).ok()).is_some_and(|(tail, offset)| offset <= tail)
+}
+
+#[cfg(test)]
+#[test]
+fn drain_tail_requires_known_nonempty_partition_and_representable_offset() {
+    let tails = std::collections::BTreeMap::from([(1, Some(0)), (2, Some(10)), (3, None)]);
+    assert!(drain_tail_covers(&tails, 1, 0));
+    assert!(drain_tail_covers(&tails, 2, 9));
+    assert!(drain_tail_covers(&tails, 2, 10));
+    for (partition, offset) in [(1, 1), (2, 11), (3, 0), (4, 0), (-1, 0), (2, -1)] {
+        assert!(!drain_tail_covers(&tails, partition, offset));
+    }
 }
 
 fn validate_fingerprint(field: &'static str, value: &str) -> Result<(), SocialGraphIndexDlqReceiptError> {

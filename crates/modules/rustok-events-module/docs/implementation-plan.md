@@ -91,8 +91,11 @@ evolves in its owning crates.
   The Events facade now exposes a strict read-only paused group drain
   observation: zero members, complete retained history, exact tail ACKs,
   repeated identity/offset checks and persisted message/offset policy.
-  This is the broker component of old-route drain, not a durable cutover
-  proof; SQL obligations and continued quiescence must still be established.
+  The owner now records generation-bound coordinated observations through
+  the existing runtime, combining broker tails, receipt coordinate coverage,
+  owner/neutral settlement and canonical Outbox or closed journal WAL checks.
+  The record is historical, not a cutover capability; offline operator
+  composition, live revalidation and external quiescence remain necessary.
   Retain positive completions without TTL until a replay boundary is proven.
   Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.

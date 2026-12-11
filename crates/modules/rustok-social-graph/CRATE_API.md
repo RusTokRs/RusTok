@@ -216,6 +216,13 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
   `verify_paused_receipt_drain` optionally includes the canonical global
   Outbox drain in that transaction. Neither operation changes receipts or
   proves standalone journal/broker drain; the caller owns quiescence.
+- `record_coordinated_drain_observation` observes the broker via the existing
+  Events runtime, then rechecks the exact paused generation, physical receipt
+  coordinates and source-specific Outbox/WAL settlement under SQL locks.
+  Records immutable evidence for that pause with synchronous commit enabled.
+  `current_drain_observation` exposes only the still-current pause's evidence.
+  These are offline historical observations, not transition authority or a
+  replay floor; operator invocation and live revalidation remain necessary.
 - `adopt_legacy_physical_route` is the offline owner maintenance operation,
   exposed by the `rustok-social-graph-source-route` binary. It records the
   independently attested historical route, operator label and evidence SHA-256

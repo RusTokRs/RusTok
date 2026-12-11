@@ -345,7 +345,12 @@ Resume requires a newly admitted worker generation. The owner
 checks the paused generation and poison settlements, plus the global Outbox
 drain for the historical Outbox profile. Events separately exposes strict
 paused broker drain. Neither component certifies the other or the standalone
-journal boundary, and there is no durable coordinated transition proof yet.
+journal boundary. The owner now exposes a coordinated drain observation
+API using the existing Events runtime and source-specific settlement checks
+under SQL locks. It records evidence for one paused generation and checks
+retained receipt coordinate coverage. There is no operator command or
+transition authority for this API yet; continued quiescence and live
+revalidation remain required.
 Before switching, drain work on the route that originally accepted it, including
 delivery obligations and recoverable failures. The Outbox service's
 [`--check-drained` preflight](../../../crates/modules/rustok-outbox/docs/README.md#durable-consumer-retention-contract)
