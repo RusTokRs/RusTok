@@ -4886,3 +4886,10 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
 - **Observed defect:** Media originals and renditions wrote bytes before the SQL transaction that first recorded their identity. Process death or an unavailable database could leave an unindexed object. Compensation based on an absent blob read could not fence an uncertain commit.
 - **Remediation:** Persist the owner-local identity before conditional create, acknowledge completed writes separately, consume the written intent atomically with publication, and claim the same intent before compensation. Only reclaim confirmed writes; preserve ambiguous PUT evidence and require a canonical exact key, no published blob, and HEAD absence before removing the intent. This is not a global ledger or a provider quiescence certificate. Regression sources unrun.
 - **Detect:** `rg -n 'write_unpublished_object|consume_object_write_intent|reconcile_object_write_intents' crates/modules/rustok-media/src/service.rs`.
+
+### P-STORAGE-PROCESSING-ATTEMPT-FENCE — transient conflicts must not poison retry receipts
+
+- **Category:** recovery, state transitions, and command idempotency.
+- **Observed defect:** Media Finalizing uploads could not be reclaimed while unexpired. Failure settlement lacked attempt identity, and a temporary in-progress conflict could be persisted as a terminal owner receipt. Renditions previously fenced settlement by timestamp rather than a distinct attempt identity.
+- **Remediation:** Grant a new UUID per claim, allow stale takeover within the owner lifecycle, require the exact tenant and attempt in success/failure updates, and mark processing conflicts retryable so the same command receipt can resume. Retain terminal expiry and validation. Takeover does not revoke already dispatched I/O; use distinct object keys and owner-local write intents. Source regressions unrun.
+- **Detect:** `rg -n 'AttemptId|UPLOAD_FINALIZATION_LEASE_SECONDS|RenditionInProgress' crates/modules/rustok-media/src`.

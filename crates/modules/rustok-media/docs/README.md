@@ -175,5 +175,8 @@ continue I/O, but its UUID cannot publish or settle a replacement. Object-write
 intents protect separately keyed output. Retryable staging/storage/DB failures
 release the exact upload claim to Pending; content validation stays terminal.
 Recovery is request-driven; there is no autonomous rendition re-encoder.
+The write port marks in-progress conflicts retryable and releases the owner
+operation receipt, so the same idempotency key can resume the exact request.
+Expired sessions remain terminal conflicts.
 Drain older binaries before enabling this protocol, and before rollback; old
 writers do not enforce the new attempt fence. Apply the schema migration first.

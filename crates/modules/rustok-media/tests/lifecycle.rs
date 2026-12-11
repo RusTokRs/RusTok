@@ -660,11 +660,23 @@ async fn presigned_finalization_retries_missing_staging_and_reclaims_stale_attem
     assert!(matches!(service.complete_upload_session(tenant_id, prepared.id).await,
         Err(MediaError::RenditionInProgress(id)) if id == prepared.id));
 
+    // A temporary conflict must release the command receipt, so callers
+    // may resume using the exact same idempotency key after takeover.
+    use rustok_media::MediaAssetWritePort;
+    let context = || PortContext::new(tenant_id.to_string(), PortActor::system(), "en", "media-recovery")
+        .with_deadline(Duration::from_secs(5))
+        .with_idempotency_key("complete-stale-media-upload");
+    let conflict = service.complete_upload(context(), prepared.id).await.unwrap_err();
+    assert_eq!(conflict.kind, PortErrorKind::Conflict);
+    assert_eq!(conflict.code, "media.rendition_in_progress");
+    assert!(conflict.retryable);
+
     upload_session::Entity::update_many()
         .col_expr(upload_session::Column::UpdatedAt, sea_orm::sea_query::Expr::value((chrono::Utc::now() - chrono::Duration::seconds(61)).fixed_offset()))
         .filter(upload_session::Column::Id.eq(prepared.id))
         .exec(&database).await.unwrap();
-    let published = service.complete_upload_session(tenant_id, prepared.id).await.unwrap();
+    let published = service.complete_upload(context(), prepared.id).await.unwrap();
+    assert_eq!(service.complete_upload(context(), prepared.id).await.unwrap().id, published.id);
     let completed = upload_session::Entity::find_by_id(prepared.id).one(&database).await.unwrap().unwrap();
     assert_eq!(completed.state, UploadState::Completed.as_str());
     assert!(completed.attempt_id.is_none());
