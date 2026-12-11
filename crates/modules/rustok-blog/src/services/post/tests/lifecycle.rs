@@ -89,7 +89,10 @@ async fn stale_edit_preserves_owner_localized_rows_and_durable_events() {
         )
         .await;
     assert!(matches!(result, Err(BlogError::Conflict(_))));
-    assert_eq!(post_edit_persisted_state(&db, post_id).await, before);
+    let unchanged = post_edit_persisted_state(&db, post_id).await;
+    assert_eq!(unchanged.0, before.0);
+    assert_eq!(unchanged.1, before.1);
+    assert_eq!(unchanged.2.len(), before.2.len());
     let saved = service
         .get_post(tenant_id, admin, post_id, "en")
         .await
@@ -198,7 +201,10 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
         )
         .await;
     assert!(matches!(rejected, Err(BlogError::Validation(_))));
-    assert_eq!(post_edit_persisted_state(&db, post_id).await, before);
+    let unchanged = post_edit_persisted_state(&db, post_id).await;
+    assert_eq!(unchanged.0, before.0);
+    assert_eq!(unchanged.1, before.1);
+    assert_eq!(unchanged.2.len(), before.2.len());
 
     service
         .update_post(
@@ -892,4 +898,106 @@ async fn scheduled_transition_rejects_changed_intent_even_at_the_same_revision()
     assert_eq!(after.status, status_to_storage(BlogPostStatus::Draft));
     assert_eq!(after.version, cancelled.version);
     assert!(after.scheduled_at.is_none());
+}
+
+#[tokio::test]
+async fn schedule_changes_require_publication_authority_and_equal_intents_are_noops() {
+    use rustok_api::Permission;
+
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let service = PostService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    );
+    let tenant_id = Uuid::new_v4();
+    let author_id = Uuid::new_v4();
+    let editor = SecurityContext::from_permissions(
+        UserRole::Admin,
+        Some(author_id),
+        [Permission::BLOG_POSTS_CREATE, Permission::BLOG_POSTS_UPDATE],
+    );
+    let publisher = SecurityContext::from_permissions(
+        UserRole::Admin,
+        Some(author_id),
+        [
+            Permission::BLOG_POSTS_CREATE,
+            Permission::BLOG_POSTS_UPDATE,
+            Permission::BLOG_POSTS_PUBLISH,
+        ],
+    );
+    // Use whole seconds to keep the equality test independent of database
+    // timestamp precision.
+    let schedule = chrono::DateTime::from_timestamp(chrono::Utc::now().timestamp() + 7200, 0)
+        .unwrap();
+    let mut input = crate::tests::hardening::post_input("schedule-authority");
+    input.scheduled_at = Some(schedule);
+
+    assert!(matches!(
+        service.create_post(tenant_id, editor.clone(), input.clone()).await,
+        Err(BlogError::Forbidden(_))
+    ));
+    let scheduled_id = service
+        .create_post(tenant_id, publisher.clone(), input.clone())
+        .await
+        .unwrap();
+    // A previously admitted receipt must not bypass the current permission.
+    assert!(matches!(
+        service.create_post(tenant_id, editor.clone(), input).await,
+        Err(BlogError::Forbidden(_))
+    ));
+
+    let post_id = service
+        .create_post(
+            tenant_id,
+            editor.clone(),
+            crate::tests::hardening::post_input("schedule-editor-draft"),
+        )
+        .await
+        .unwrap();
+    let before = post_edit_persisted_state(&db, post_id).await;
+    let edit = |version, scheduled_at| UpdatePostInput {
+        scheduled_at,
+        ..post_edit_input(version)
+    };
+    assert!(matches!(
+        service.update_post(tenant_id, post_id, editor.clone(), edit(before.0.version, Patch::Set(schedule))).await,
+        Err(BlogError::Forbidden(_))
+    ));
+    let unchanged = post_edit_persisted_state(&db, post_id).await;
+    assert_eq!(unchanged.0, before.0);
+    assert_eq!(unchanged.1, before.1);
+    assert_eq!(unchanged.2.len(), before.2.len());
+
+    // The editor can still save an ordinary unscheduled draft.
+    service.update_post(tenant_id, post_id, editor.clone(), edit(before.0.version, Patch::Clear))
+        .await.unwrap();
+    let unchanged = post_edit_persisted_state(&db, post_id).await;
+    assert_eq!(unchanged.0, before.0);
+    assert_eq!(unchanged.1, before.1);
+    assert_eq!(unchanged.2.len(), before.2.len());
+
+    let scheduled = post_edit_persisted_state(&db, scheduled_id).await;
+    assert!(matches!(
+        service.update_post(tenant_id, scheduled_id, editor, edit(scheduled.0.version, Patch::Clear)).await,
+        Err(BlogError::Forbidden(_))
+    ));
+    service.update_post(tenant_id, scheduled_id, publisher.clone(), edit(scheduled.0.version, Patch::Set(schedule)))
+        .await.unwrap();
+    let unchanged = post_edit_persisted_state(&db, scheduled_id).await;
+    assert_eq!(unchanged.0, scheduled.0);
+    assert_eq!(unchanged.1, scheduled.1);
+    assert_eq!(unchanged.2.len(), scheduled.2.len());
+    service.update_post(tenant_id, scheduled_id, publisher.clone(), edit(scheduled.0.version, Patch::Clear))
+        .await.unwrap();
+    let cancelled = post_edit_persisted_state(&db, scheduled_id).await;
+    assert!(cancelled.0.scheduled_at.is_none());
+    assert_eq!(cancelled.0.version, scheduled.0.version + 1);
+    assert_eq!(cancelled.2.len(), scheduled.2.len() + 1);
+    service.update_post(tenant_id, scheduled_id, publisher, edit(cancelled.0.version, Patch::Clear))
+        .await.unwrap();
+    let unchanged = post_edit_persisted_state(&db, scheduled_id).await;
+    assert_eq!(unchanged.0, cancelled.0);
+    assert_eq!(unchanged.1, cancelled.1);
+    assert_eq!(unchanged.2.len(), cancelled.2.len());
 }

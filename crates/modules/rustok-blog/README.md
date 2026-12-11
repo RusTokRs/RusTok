@@ -381,6 +381,11 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   with `publish: true` is rejected; on update, a `Set` patch is refused unless the row is a
   draft, and a past timestamp is refused on both. Publishing clears the schedule it consumed,
   so a published post never carries one.
+- Scheduling, rescheduling and cancelling an existing schedule require the
+  same owner-scoped publication permission as immediate publication, in
+  addition to the respective create/update permission. Scheduling authority
+  is checked before creation receipt replay. Equal schedule intents are
+  no-ops: they do not advance the revision or announce a new fact.
 - Setting a schedule announces `BlogPostScheduled` in the same transaction (on create and on a
   `Set` patch); clearing it announces `BlogPostScheduleCancelled`. A `Keep` patch publishes
   neither event. A schedule-only update publishes no content event at all: the search corpus

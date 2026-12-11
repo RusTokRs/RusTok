@@ -172,7 +172,21 @@ impl PostService {
             || metadata_changed;
         // Scheduling is bookkeeping, not content: drafts are excluded from the
         // search corpus anyway, so a schedule-only edit must not trigger reindex.
+        // Schedule mutation is publication authority, not ordinary editing.
+        // Ignore equal intents so a repeated Set/Clear cannot emit a false
+        // scheduling fact or increment the revision. The existing version
+        // fence still applies to both no-op and actual changes.
+        let scheduled_at = match scheduled_at {
+            Patch::Set(value) if post.scheduled_at.is_some_and(|stored| stored == value.fixed_offset()) => {
+                Patch::Keep
+            }
+            Patch::Clear if post.scheduled_at.is_none() => Patch::Keep,
+            patch => patch,
+        };
         let has_schedule_change = scheduled_at.is_changed();
+        if has_schedule_change {
+            enforce_owned_scope(&security, Resource::BlogPosts, Action::Publish, post.author_id)?;
+        }
         let has_relation_change = tags.is_some();
         if !has_owner_change
             && !has_schedule_change
