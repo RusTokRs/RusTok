@@ -107,12 +107,13 @@ pub(super) async fn fetch_moderation_comments(
 }
 
 pub(super) async fn moderate_comment(
+    scope: CreationScope,
     comment_id: String,
     command_id: String,
     status: BlogModerationStatus,
     locale: Option<String>,
 ) -> Result<bool, ServerFnError> {
-    blog_admin_moderate_comment_native(comment_id, command_id, status, locale).await
+    blog_admin_moderate_comment_native(scope, comment_id, command_id, status, locale).await
 }
 
 #[cfg(feature = "ssr")]
@@ -888,6 +889,7 @@ async fn blog_admin_moderation_comments_native(
 
 #[server(prefix = "/api/fn", endpoint = "blog/admin/moderate-comment", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
 async fn blog_admin_moderate_comment_native(
+    scope: CreationScope,
     comment_id: String,
     command_id: String,
     status: BlogModerationStatus,
@@ -898,6 +900,9 @@ async fn blog_admin_moderate_comment_native(
         use rustok_blog::{ModerateCommentInput, ModerateCommentStatus};
 
         let context = native_context().await?;
+        if scope.actor_id != context.auth.user_id || scope.tenant_id != context.tenant.id {
+            return Err(ServerFnError::new("Blog moderation scope changed"));
+        }
         require_moderation_permission(&context.auth)?;
         let comment_id = parse_uuid(&comment_id, "comment_id")?;
         let command_id = parse_uuid(&command_id, "command_id")?;
@@ -924,7 +929,7 @@ async fn blog_admin_moderate_comment_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (comment_id, command_id, status, locale);
+        let _ = (scope, comment_id, command_id, status, locale);
         Err(ServerFnError::new(
             "blog/admin/moderate-comment requires the `ssr` feature",
         ))

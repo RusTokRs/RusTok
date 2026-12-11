@@ -120,3 +120,38 @@ pub(crate) fn clear_edit(
     if read(&key)?.is_some() { return Err(JournalError::Changed); }
     Ok(())
 }
+
+fn moderation_key(scope: CreationScope, post_id: &str) -> String {
+    format!("rustok:blog:moderation:leptos:{}:{}:{}", scope.tenant_id, scope.actor_id, post_id)
+}
+
+pub(crate) fn load_moderation(scope: CreationScope, post_id: &str) -> Result<Option<crate::core::ModerationRequest>, JournalError> {
+    read(&moderation_key(scope, post_id))?
+        .map(|raw| crate::core::decode_moderation(scope, post_id, &raw))
+        .transpose()
+}
+
+pub(crate) fn retain_moderation(scope: CreationScope, request: &crate::core::ModerationRequest, retry: bool) -> Result<(), JournalError> {
+    let post_id = request.post_id().ok_or(JournalError::Invalid)?;
+    let saved = load_moderation(scope, post_id)?;
+    match (retry, saved) {
+        (true, Some(saved)) if saved == *request => Ok(()),
+        (false, None) => {
+            let raw = crate::core::encode_moderation(scope, request)?;
+            write(&moderation_key(scope, post_id), Some(&raw))?;
+            if load_moderation(scope, post_id)?.as_ref() == Some(request) { Ok(()) } else { Err(JournalError::Changed) }
+        }
+        _ => Err(JournalError::Changed),
+    }
+}
+
+pub(crate) fn clear_moderation(scope: CreationScope, request: &crate::core::ModerationRequest) -> Result<(), JournalError> {
+    let post_id = request.post_id().ok_or(JournalError::Invalid)?;
+    if load_moderation(scope, post_id)?.as_ref() != Some(request) {
+        return Err(JournalError::Changed);
+    }
+    let key = moderation_key(scope, post_id);
+    write(&key, None)?;
+    if read(&key)?.is_some() { return Err(JournalError::Changed); }
+    Ok(())
+}

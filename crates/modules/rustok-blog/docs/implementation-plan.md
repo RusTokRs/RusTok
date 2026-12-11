@@ -2285,5 +2285,8 @@ session storage before dispatch and exposes explicit same-command retry even
 when a refreshed queue no longer contains the comment. The API adapter no
 longer allocates command IDs. Positive acknowledgement clears only the exact
 journal predecessor. Regression source covers reload and scope isolation; no
-checks were executed. Leptos retained-command parity, typed terminal rejection,
-moderation revision preconditions and TCP user attribution remain open.
+checks were executed. Leptos now has a corresponding scoped session journal and
+verifies the expected principal on native and explicit-bearer GraphQL dispatch.
+Both clients expose explicit same-command retry. Rust regression source covers
+scope, target and serialization. Typed terminal rejection, moderation revision
+preconditions, TCP user attribution and browser verification remain open.

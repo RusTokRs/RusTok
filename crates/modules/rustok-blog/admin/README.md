@@ -133,3 +133,10 @@ compilation and scoped Clippy also passed. The
 [owner reference plan](../docs/implementation-plan.md#integrated-client-and-widget-verification-2026-11-06)
 records the exact combined commands, Next results and remaining acceptance gates.
 These results do not certify mounted browser workflows.
+
+Moderation retains one complete actor/tenant/post-scoped decision in tab session
+storage before dispatch. Native checks the expected principal against request
+authentication; GraphQL verifies the scope using the explicit bearer. Uncertain
+responses expose exact retry independently of queue membership. Storage errors
+block dispatch. The boolean response still lacks a durable rejection outcome;
+stale revision admission and browser verification remain pending.

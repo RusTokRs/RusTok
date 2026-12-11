@@ -354,9 +354,10 @@ pub async fn fetch_moderation_comments(
     .await
 }
 
-pub async fn moderate_comment(
+pub(crate) async fn moderate_comment(
     token: Option<String>,
     tenant_slug: Option<String>,
+    scope: CreationScope,
     comment_id: String,
     command_id: String,
     status: BlogModerationStatus,
@@ -370,13 +371,17 @@ pub async fn moderate_comment(
         selected_transport_path(),
         move || {
             native_server_adapter::moderate_comment(
+                scope,
                 native_comment_id,
                 native_command_id,
                 status,
                 native_locale,
             )
         },
-        move || {
+        move || async move {
+            if graphql_adapter::fetch_creation_scope(token.clone(), tenant_slug.clone()).await? != scope {
+                return Err(rustok_graphql::GraphqlHttpError::Graphql("Blog moderation scope changed".into()));
+            }
             moderation_adapter::moderate_comment(
                 token,
                 tenant_slug,
@@ -384,7 +389,7 @@ pub async fn moderate_comment(
                 command_id,
                 status,
                 locale,
-            )
+            ).await
         },
     )
     .await

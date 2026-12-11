@@ -1,23 +1,31 @@
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+use super::creation::{CreationScope, JournalError};
+use crate::model::BlogModerationStatus;
 
 /// Identifies one in-flight comment moderation command.
 ///
 /// The comment and post identify the command's target; the UUID identifies this
 /// particular attempt so a late completion cannot release or overwrite a newer
 /// request that happens to target the same comment.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
 pub struct ModerationRequest {
     id: Uuid,
     post_id: Option<String>,
     comment_id: String,
+    status: BlogModerationStatus,
+    locale: Option<String>,
 }
 
 impl ModerationRequest {
-    pub fn new(post_id: Option<String>, comment_id: String) -> Self {
+    pub(crate) fn new(post_id: Option<String>, comment_id: String, status: BlogModerationStatus, locale: Option<String>) -> Self {
         Self {
             id: Uuid::new_v4(),
             post_id,
             comment_id,
+            status,
+            locale,
         }
     }
 
@@ -29,6 +37,12 @@ impl ModerationRequest {
         &self.comment_id
     }
 
+    pub(crate) fn post_id(&self) -> Option<&str> { self.post_id.as_deref() }
+
+    pub(crate) fn status(&self) -> BlogModerationStatus { self.status }
+
+    pub(crate) fn locale(&self) -> Option<String> { self.locale.clone() }
+
     pub fn can_start(current: Option<&Self>) -> bool {
         current.is_none()
     }
@@ -38,10 +52,44 @@ impl ModerationRequest {
     }
 
     pub fn is_current(&self, current: Option<&Self>) -> bool {
-        current.is_some_and(|current| current.id == self.id)
+        current.is_some_and(|current| current == self)
     }
 
     pub fn targets_post(&self, post_id: Option<&str>) -> bool {
         self.post_id.as_deref() == post_id
     }
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct ModerationRecord {
+    scope: CreationScope,
+    request: ModerationRequest,
+}
+
+pub(crate) fn moderation_post_id(value: Option<String>) -> Option<String> {
+    value.and_then(|value| Uuid::parse_str(value.trim()).ok())
+        .filter(|id| !id.is_nil())
+        .map(|id| id.to_string())
+}
+
+pub(crate) fn encode_moderation(scope: CreationScope, request: &ModerationRequest) -> Result<String, JournalError> {
+    if scope.actor_id.is_nil() || scope.tenant_id.is_nil() || request.id.is_nil()
+        || request.post_id.is_none()
+        || moderation_post_id(request.post_id.clone()) != request.post_id
+        || moderation_post_id(Some(request.comment_id.clone())).as_deref() != Some(request.comment_id())
+    {
+        return Err(JournalError::Invalid);
+    }
+    serde_json::to_string(&ModerationRecord { scope, request: request.clone() })
+        .map_err(|_| JournalError::Invalid)
+}
+
+pub(crate) fn decode_moderation(scope: CreationScope, post_id: &str, raw: &str) -> Result<ModerationRequest, JournalError> {
+    let record: ModerationRecord = serde_json::from_str(raw).map_err(|_| JournalError::Invalid)?;
+    if record.scope != scope || !record.request.targets_post(Some(post_id)) {
+        return Err(JournalError::Changed);
+    }
+    encode_moderation(scope, &record.request)?;
+    Ok(record.request)
 }

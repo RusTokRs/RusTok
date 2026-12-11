@@ -125,7 +125,7 @@ export function BlogModerationPanel({
         expectedSessionId,
         tenantSlug,
         tenantId,
-        locale
+        locale: request.locale
       });
       // Acknowledge the exact retained predecessor, not a new UI decision.
       try {
