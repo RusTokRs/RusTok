@@ -9,6 +9,7 @@ use rustok_iggy_connector::migrations::{
 };
 use sea_orm::{
     ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    TransactionTrait,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -89,6 +90,79 @@ impl PostgresPoisonReceiptTestDb {
             .await?;
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn released_neutral_settlement_never_falls_back_to_historical_tails() -> TestResult<()> {
+    use std::collections::{BTreeMap, BTreeSet};
+    let Some(test_db) = PostgresPoisonReceiptTestDb::setup("released_settlement").await? else {
+        return Ok(());
+    };
+    let store = ConsumerPoisonReceiptStore::new(test_db.db.clone());
+    let historical = ConsumerPoisonIdentity::new(
+        Uuid::new_v4(), "retired-group", "rustok", "domain", 1, 9, vec![1],
+    )?;
+    let current = ConsumerPoisonIdentity::new(
+        Uuid::new_v4(), "reused-group", "rustok", "domain", 1, 3, vec![2],
+    )?;
+    for receipt in [&historical, &current] {
+        let publisher = Uuid::new_v4();
+        assert_eq!(store.reserve_and_claim(
+            receipt, "iggy.contract.decode_invalid", 1, publisher, Duration::from_secs(30),
+        ).await?, ConsumerPoisonPublishClaim::Claimed);
+        store.mark_published(receipt, publisher).await?;
+        store.mark_acknowledged(receipt).await?;
+    }
+
+    let key = |group: &str, stream: &str| {
+        (group.to_owned(), stream.to_owned(), "domain".to_owned(), 1_u32)
+    };
+    let old = BTreeMap::from([
+        (key("retired-group", "rustok"), 9),
+        (key("reused-group", "rustok"), 100),
+    ]);
+    let mut new = BTreeMap::from([(key("reused-group", "rustok"), 3)]);
+    let groups = BTreeSet::from(["reused-group".to_owned()]);
+    let txn = test_db.db.begin().await?;
+    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+    ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await?;
+    // Even though the historical tail covers offset 3, it is not
+    // authority for the reused group once the successor is released.
+    new.insert(key("reused-group", "rustok"), 2);
+    assert!(ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await.is_err());
+    new.clear();
+    assert!(ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await.is_err());
+    new.insert(key("reused-group", "wrong-stream"), 100);
+    assert!(ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await.is_err());
+    new = BTreeMap::from([(key("reused-group", "rustok"), 3)]);
+    assert!(ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(
+        &txn, &BTreeMap::new(), &new, &groups,
+    ).await.is_err());
+    txn.rollback().await?;
+
+    let pending = ConsumerPoisonIdentity::new(
+        Uuid::new_v4(), "reused-group", "rustok", "domain", 1, 2, vec![3],
+    )?;
+    let publisher = Uuid::new_v4();
+    assert_eq!(store.reserve_and_claim(
+        &pending, "iggy.contract.decode_invalid", 1, publisher, Duration::from_secs(30),
+    ).await?, ConsumerPoisonPublishClaim::Claimed);
+    store.mark_published(&pending, publisher).await?;
+    let txn = test_db.db.begin().await?;
+    assert!(ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await.is_err());
+    txn.rollback().await?;
+    store.mark_acknowledged(&pending).await?;
+
+    let txn = test_db.db.begin().await?;
+    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
+    assert!(ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await.is_err());
+    txn.rollback().await?;
+
+    let txn = test_db.db.begin().await?;
+    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+    ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(&txn, &old, &new, &groups).await?;
+    txn.rollback().await?;
+    test_db.cleanup().await
 }
 
 #[tokio::test]

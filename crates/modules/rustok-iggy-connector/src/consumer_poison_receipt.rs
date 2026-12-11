@@ -382,6 +382,87 @@ impl ConsumerPoisonReceiptStore {
         Ok(())
     }
 
+    /// Verify all neutral receipts after the first successor release.
+    ///
+    /// The closed transition and release must have enforced the original
+    /// rebind rule: no historical receipts for ANY target group name.
+    /// Because physical keys do not encode a route, a reused group is
+    /// attributed exclusively to the current generation, never to whichever
+    /// historical tail happens to cover an offset. Old-only groups retain
+    /// their sealed tails. This is not a substitute for runtime quiescence
+    /// or proof of broker message bytes.
+    pub async fn verify_released_rebind_receipts_on(
+        transaction: &DatabaseTransaction,
+        historical_tails: &std::collections::BTreeMap<(String, String, String, u32), u64>,
+        current_tails: &std::collections::BTreeMap<(String, String, String, u32), u64>,
+        current_groups: &std::collections::BTreeSet<String>,
+    ) -> Result<(), ConsumerPoisonReceiptError> {
+        Self::lock_receipts_for_offline_reconciliation_on(transaction).await?;
+        let backend = transaction.get_database_backend();
+        let visibility = transaction.query_one_raw(Statement::from_string(
+            backend,
+            "SELECT pg_catalog.current_setting('transaction_isolation') = 'read committed'
+                AND NOT pg_catalog.row_security_active('iggy_consumer_poison_receipts'::regclass)
+                AS complete".to_owned(),
+        )).await.map_err(storage_error)?.ok_or_else(|| {
+            ConsumerPoisonReceiptError::Storage("neutral receipt visibility unavailable".into())
+        })?;
+        let complete: bool = visibility.try_get("", "complete").map_err(storage_error)?;
+        if !complete {
+            return Err(ConsumerPoisonReceiptError::Storage(
+                "neutral receipt settlement requires complete READ COMMITTED visibility".into(),
+            ));
+        }
+        if current_groups.is_empty()
+            || current_tails.keys().any(|(group, _, _, _)| !current_groups.contains(group))
+        {
+            return Err(ConsumerPoisonReceiptError::IdentityConflict);
+        }
+        let pending = transaction.query_one_raw(Statement::from_string(
+            backend,
+            "SELECT 1 FROM iggy_consumer_poison_receipts
+             WHERE state IS DISTINCT FROM 'acknowledged'
+                OR published_at IS NULL OR acknowledged_at IS NULL
+                OR publisher_id IS NOT NULL OR lease_expires_at IS NOT NULL
+                OR source_partition <= 0 OR source_offset < 0
+             LIMIT 1".to_owned(),
+        )).await.map_err(storage_error)?;
+        if pending.is_some() {
+            return Err(ConsumerPoisonReceiptError::IdentityConflict);
+        }
+        // All rows in each coordinate prefix have nonnegative offsets;
+        // its maximum covers the complete prefix without materializing
+        // payloads or an unbounded list of individual deliveries.
+        let rows = transaction.query_all_raw(Statement::from_string(
+            backend,
+            "SELECT consumer_group, source_stream, source_topic,
+                    CAST(source_partition AS BIGINT) AS partition_number,
+                    MAX(source_offset) AS last_offset
+             FROM iggy_consumer_poison_receipts
+             GROUP BY consumer_group, source_stream, source_topic, source_partition".to_owned(),
+        )).await.map_err(storage_error)?;
+        for row in rows {
+            let group: String = row.try_get("", "consumer_group").map_err(storage_error)?;
+            let stream: String = row.try_get("", "source_stream").map_err(storage_error)?;
+            let topic: String = row.try_get("", "source_topic").map_err(storage_error)?;
+            let partition: i64 = row.try_get("", "partition_number").map_err(storage_error)?;
+            let offset: i64 = row.try_get("", "last_offset").map_err(storage_error)?;
+            let tails = if current_groups.contains(&group) {
+                current_tails
+            } else {
+                historical_tails
+            };
+            let covered = u32::try_from(partition).ok().zip(u64::try_from(offset).ok())
+                .is_some_and(|(partition, offset)| {
+                    tails.get(&(group, stream, topic, partition)).is_some_and(|tail| offset <= *tail)
+                });
+            if !covered {
+                return Err(ConsumerPoisonReceiptError::IdentityConflict);
+            }
+        }
+        Ok(())
+    }
+
     /// Install the owner-side read port at runtime composition, not at send time.
     pub fn with_claim_guard(mut self, guard: Arc<dyn ConsumerPoisonClaimGuard>) -> Self {
         self.claim_guard = Some(guard);

@@ -216,6 +216,17 @@ pub async fn verify_successor_host_manifest(path: &Path) -> eyre::Result<serde_j
 
 /// Verify all supported owners and host history in one offline transaction.
 pub async fn verify_successor_owner_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
+    verify_successor_settlement_manifest(path, false).await
+}
+
+pub async fn verify_successor_global_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
+    verify_successor_settlement_manifest(path, true).await
+}
+
+async fn verify_successor_settlement_manifest(
+    path: &Path,
+    verify_neutral: bool,
+) -> eyre::Result<serde_json::Value> {
     let (manifest, db) = load_manifest(path).await?;
     let social = SocialGraphIndexDlqReceiptStore::new(db.clone())
         .committed_successor_selection(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP).await
@@ -230,7 +241,11 @@ pub async fn verify_successor_owner_manifest(path: &Path) -> eyre::Result<serde_
     require_manifest_inventory(&manifest.old_required_groups, &owners, false)?;
     require_manifest_inventory(&manifest.target_required_groups, &owners, true)?;
     let target = OfflineContractDrainObserver::connect(&db, manifest.target_config, &manifest.target_route).await?;
-    let result = target.verify_successor_owner_settlement(&db, &manifest.target_required_groups, &owners).await;
+    let result = if verify_neutral {
+        target.verify_successor_global_settlement(&db, &manifest.target_required_groups, &owners).await
+    } else {
+        target.verify_successor_owner_settlement(&db, &manifest.target_required_groups, &owners).await
+    };
     let shutdown = target.shutdown().await;
     let evidence = result?;
     shutdown?;

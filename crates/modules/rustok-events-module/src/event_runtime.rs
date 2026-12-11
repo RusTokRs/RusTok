@@ -279,7 +279,7 @@ impl OfflineContractDrainObserver {
         db: &sea_orm::DatabaseConnection,
         required_groups: &std::collections::BTreeMap<String, Vec<String>>,
     ) -> rustok_core::Result<serde_json::Value> {
-        self.inspect_successor_settlement(db, required_groups, None).await
+        self.inspect_successor_settlement(db, required_groups, None, false).await
     }
 
     /// Owner and host settlement under one maintenance transaction. Neutral
@@ -290,7 +290,18 @@ impl OfflineContractDrainObserver {
         required_groups: &std::collections::BTreeMap<String, Vec<String>>,
         owners: &[&dyn OfflineOwnerRouteSettlement],
     ) -> rustok_core::Result<serde_json::Value> {
-        self.inspect_successor_settlement(db, required_groups, Some(owners)).await
+        self.inspect_successor_settlement(db, required_groups, Some(owners), false).await
+    }
+
+    /// Full read-only successor settlement, including the complete neutral
+    /// receipt inventory. No retirement or profile mutation is authorized.
+    pub async fn verify_successor_global_settlement(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+    ) -> rustok_core::Result<serde_json::Value> {
+        self.inspect_successor_settlement(db, required_groups, Some(owners), true).await
     }
 
     async fn inspect_successor_settlement(
@@ -298,6 +309,7 @@ impl OfflineContractDrainObserver {
         db: &sea_orm::DatabaseConnection,
         required_groups: &std::collections::BTreeMap<String, Vec<String>>,
         owners: Option<&[&dyn OfflineOwnerRouteSettlement]>,
+        verify_neutral: bool,
     ) -> rustok_core::Result<serde_json::Value> {
         use rustok_core::Error;
         use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
@@ -317,6 +329,9 @@ impl OfflineContractDrainObserver {
             txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
             txn.execute_unprepared("SET LOCAL row_security = off").await?;
             let mut owner_evidence = None;
+            if verify_neutral && owners.is_none() {
+                return Err(Error::Validation("Global receipt settlement requires owner inventory".into()));
+            }
             if let Some(owners) = owners {
                 // Read immutable identity first, then acquire owner fences
                 // in canonical order before the profile/journal fences.
@@ -364,6 +379,32 @@ impl OfflineContractDrainObserver {
                 if saved.get("owner_pairs") != Some(&serde_json::json!(pairs)) {
                     return Err(Error::Validation("Owner settlement differs from committed owner pairs".into()));
                 }
+                if verify_neutral {
+                    // Include every current group, even pristine partitions
+                    // with no tail. A reused name must never fall back to
+                    // the historical coordinate space.
+                    let current_groups = current.iter().map(|b| b.group_name().to_owned()).collect();
+                    let tails = |boundaries: &[rustok_iggy::IggyCutoverBoundary]| -> rustok_core::Result<_> {
+                        let mut coordinates = std::collections::BTreeMap::new();
+                        let mut seen = std::collections::BTreeSet::new();
+                        for boundary in boundaries {
+                            for (&partition, &tail) in boundary.offsets() {
+                                let key = (boundary.group_name().to_owned(), boundary.stream().to_owned(),
+                                    boundary.topic().to_owned(), partition);
+                                if partition == 0 || !seen.insert(key.clone()) {
+                                    return Err(Error::Validation("Invalid or duplicate neutral receipt boundary".into()));
+                                }
+                                if let Some(tail) = tail {
+                                    coordinates.insert(key, tail);
+                                }
+                            }
+                        }
+                        Ok(coordinates)
+                    };
+                    rustok_iggy_connector::migrations::ConsumerPoisonReceiptStore::verify_released_rebind_receipts_on(
+                        &txn, &tails(&old)?, &tails(&current)?, &current_groups,
+                    ).await.map_err(|error| Error::Validation(error.stable_code().into()))?;
+                }
                 owner_evidence = Some((observation_id, pairs));
             }
             let source = self.verify_offline_contract_source_drain_on(&txn, route).await?;
@@ -385,7 +426,7 @@ impl OfflineContractDrainObserver {
                 "current_groups": current,
                 "owner_settlement_verified": owner_evidence.is_some(),
                 "owner_pairs": owner_evidence.map(|(_, pairs)| pairs),
-                "neutral_receipt_settlement_verified": false,
+                "neutral_receipt_settlement_verified": verify_neutral,
                 "retirement_authorized": false,
             }))
         }.await;

@@ -33,7 +33,8 @@ fn main() -> eyre::Result<()> {
         if (command == OsStr::new("verify-journal-rebind")
             || command == OsStr::new("verify-closed-journal-successor")
             || command == OsStr::new("verify-successor-host-settlement")
-            || command == OsStr::new("verify-successor-owner-settlement"))
+            || command == OsStr::new("verify-successor-owner-settlement")
+            || command == OsStr::new("verify-successor-global-settlement"))
             && attestation == OsStr::new("--attest-offline")
         {
             let runtime = tokio::runtime::Builder::new_current_thread()
@@ -41,7 +42,9 @@ fn main() -> eyre::Result<()> {
                 .build()?;
             let evidence = runtime.block_on(async {
                 use rustok_server::services::journal_rebind_preflight;
-                if command == OsStr::new("verify-successor-owner-settlement") {
+                if command == OsStr::new("verify-successor-global-settlement") {
+                    journal_rebind_preflight::verify_successor_global_manifest(std::path::Path::new(manifest)).await
+                } else if command == OsStr::new("verify-successor-owner-settlement") {
                     journal_rebind_preflight::verify_successor_owner_manifest(std::path::Path::new(manifest)).await
                 } else if command == OsStr::new("verify-successor-host-settlement") {
                     journal_rebind_preflight::verify_successor_host_manifest(std::path::Path::new(manifest)).await

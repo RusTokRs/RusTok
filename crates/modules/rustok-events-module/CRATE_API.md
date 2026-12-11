@@ -264,3 +264,10 @@ target. Missing implementations fail closed. Owner fences precede the host
 settlement check and remain held through final broker/WAL re-observation.
 The result expressly does not attest global neutral receipt settlement or
 authorize retirement.
+
+`verify_successor_global_settlement` adds complete neutral receipt settlement
+after owner verification and before profile/journal settlement under the same
+transaction. Reused group names are exclusively current-generation receipt
+scope, relying on the no-history target-group rule verified at release.
+Old-only group coordinates are checked against sealed predecessor tails.
+The result is read-only and explicitly does not authorize retirement.

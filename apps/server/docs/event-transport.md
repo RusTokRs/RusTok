@@ -723,3 +723,19 @@ under their existing owner fences. Module Build's manifest row budget still
 limits the exhaustive scan; exceeding it refuses settlement. This is a
 read-only diagnostic, not neutral receipt settlement or retirement authority.
 External worker quiescence remains mandatory.
+
+### Two-generation global neutral receipt settlement
+
+Run `rustok-server verify-successor-global-settlement manifest.json --attest-offline`
+with the released successor fully drained and every external participant
+stopped. In the same maintenance transaction as owner and host checks, the
+neutral receipt store rejects incomplete ACK bookkeeping, incomplete SQL
+visibility and any physical coordinate outside its permitted boundary.
+Because neutral receipt keys have no route field, retired-only groups use
+sealed predecessor tails; every released group name uses only current tails,
+including reused names and empty partitions. This relies on the original
+closed transition/release rule that every target group had no neutral
+history at handover. There is no fallback to a historical tail, no timestamp
+inference, and no deletion of evidence. Broker identity and WAL are
+re-observed before returning. This remains diagnostic: it does not fence
+external broker administrators or authorize retirement/profile changes.
