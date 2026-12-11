@@ -36,8 +36,8 @@ pub enum IndexQueryRuntimeCompositionError {
 
 /// Materializes the canonical PostgreSQL-backed query runtime from the complete source registry.
 ///
-/// Absence of a source registry is represented as `Ok(None)` and never produces an empty or
-/// partially useful runtime. Trusted schema-scoped entity admission rules and generic link-target
+/// Absence of a schema registry is represented as `Ok(None)`. Replay sources and scheduler
+/// are not required to compose this read-only runtime. Trusted entity admission and link-target
 /// availability policies are snapshotted into the immutable runtime at materialization time. Every
 /// owner rule/policy must target a schema present in the same complete immutable registry; dangling
 /// registrations fail composition rather than silently never applying. When any admission or

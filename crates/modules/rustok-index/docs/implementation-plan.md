@@ -917,7 +917,9 @@ Use the [first parity regression](#preparation-under-the-current-decision) and
       the selected PostgreSQL 16 / C.UTF-8 / standalone gRPC profile. The [bounded
       Direct run](m7-product-storefront-parity-gate.md#selected-direct-profile--isolated-run-passed)
       does not admit materialized serving or authorize a production rollout.
-- [ ] Prove no source-module filtering fan-out.
+- [x] Prove no per-source filtering calls for the isolated PostgreSQL
+      Product/Variant/SalesChannel materialized graph through a
+      [query-only runtime](m7-product-materialized-query-freshness.md#filterordercountruntime-equivalence-packet).
 
 The current [Product schema promotion](m7-product-current-schema-promotion.md) uses
 Product routing key 4. Earlier keys describe historical evidence. Follow the

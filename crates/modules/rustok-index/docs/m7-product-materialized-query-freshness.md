@@ -154,6 +154,14 @@ For SalesChannel target lag:
   count 1;
 - applying only the current SalesChannel mutation restores both Products and exact count 2.
 
+A combined Variant SKU and SalesChannel name query uses a fresh read runtime
+with no replay source registry. It selects both linked fields, filters and
+paginates through the same PostgreSQL read port. Lag in either target alone
+excludes Product A; after both refreshes the two Products, exact total, and
+new linked values agree with the original runtime. This proves the isolated
+materialized read needs no per-source filter calls, not that the production
+owners may be moved to separate databases or that Storefront serving is admitted.
+
 The linked filters also run with a one-item cursor page ordered by root Product
 title. While a linked target is stale, the unaffected Product is the only row,
 the exact total is one, and there is no continuation. A root-only query still

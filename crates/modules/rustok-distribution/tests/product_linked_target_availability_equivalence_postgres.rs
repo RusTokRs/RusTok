@@ -142,8 +142,13 @@ impl TestDatabase {
             .register(rustok_channel::ChannelModule)
             .register(rustok_product::ProductModule);
         let mut extensions = rustok_distribution::build_runtime_extensions(&registry)?;
-        materialize_postgres_index_query_runtime(&mut extensions, query)?
-            .ok_or_else(|| std::io::Error::other("fresh Index query runtime is missing").into())
+        // Compose only the read boundary. Reconciliation and source loading
+        // must not be available from this query-only runtime.
+        assert!(!extensions.contains::<SharedIndexSourceRegistry>());
+        let runtime = materialize_postgres_index_query_runtime(&mut extensions, query)?
+            .ok_or("fresh Index query runtime is missing")?;
+        assert!(!extensions.contains::<SharedIndexSourceRegistry>());
+        Ok(runtime)
     }
 
     async fn cleanup(self) -> TestResult<()> {
@@ -261,6 +266,8 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
     // Recompose the immutable query runtime on a fresh PostgreSQL session while the target is stale.
     // The same availability boundary must survive runtime restart without owner-specific recovery state.
     let restarted_query = database.fresh_query_runtime().await?;
+    let combined = combined_link_query()?;
+    assert_link_filter_cursor(&restarted_query, combined.clone(), &[PRODUCT_B_ID]).await?;
     assert_ids_unordered(
         restarted_query
             .execute_query(variant_stale_match_query()?)
@@ -366,6 +373,7 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
     )
     .await?;
 
+    assert_link_filter_cursor(&restarted_query, combined.clone(), &[PRODUCT_B_ID]).await?;
     let applied_channel =
         materialize_current(&runtime, SALES_CHANNEL_SOURCE, channel_key(CHANNEL_A_ID)?).await?;
     assert_eq!(applied_channel, channel_a_current);
@@ -388,6 +396,35 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
         &[PRODUCT_A_ID, PRODUCT_B_ID],
     )
     .await?;
+    assert_link_filter_cursor(
+        &restarted_query,
+        combined.clone(),
+        &[PRODUCT_A_ID, PRODUCT_B_ID],
+    )
+    .await?;
+    let page = restarted_query.execute_query(combined.clone()).await?;
+    assert_eq!(page, runtime.query.execute_query(combined).await?);
+    let product = page
+        .items
+        .iter()
+        .find(|item| item.entity_id == PRODUCT_A_ID)
+        .ok_or("refreshed Product A missing from the combined graph")?;
+    let linked_fields = product
+        .nested_relations
+        .iter()
+        .flat_map(|relation| &relation.items)
+        .flat_map(|item| &item.fields);
+    for (path, expected) in [
+        (variants_sku_path()?, VARIANT_A_CURRENT_SKU),
+        (sales_channels_name_path()?, CHANNEL_A_CURRENT_NAME),
+    ] {
+        assert!(
+            linked_fields.clone().any(|field| {
+                field.path == path && field.value == IndexValue::String(expected.to_owned())
+            }),
+            "missing refreshed linked value: {path:?}"
+        );
+    }
     Ok(())
 }
 
@@ -626,6 +663,32 @@ fn channel_order_query() -> TestResult<IndexQuery> {
         field: sales_channels_name_path()?,
         direction: OrderDirection::MinAsc,
     }];
+    Ok(query)
+}
+
+fn combined_link_query() -> TestResult<IndexQuery> {
+    let mut query = base_product_query()?;
+    let variant = variants_sku_path()?;
+    let channel = sales_channels_name_path()?;
+    query.fields.extend([variant.clone(), channel.clone()]);
+    // Include both old and new values so the test isolates the availability
+    // check rather than letting the filter itself eliminate stale records.
+    let values = |values: [&str; 3]| {
+        values
+            .into_iter()
+            .map(|value| IndexValue::String(value.to_owned()))
+            .collect()
+    };
+    query.filter = Some(FilterExpr::And(vec![
+        FilterExpr::In(
+            variant,
+            values([VARIANT_A_OLD_SKU, VARIANT_A_CURRENT_SKU, VARIANT_B_SKU]),
+        ),
+        FilterExpr::In(
+            channel,
+            values([CHANNEL_A_OLD_NAME, CHANNEL_A_CURRENT_NAME, CHANNEL_B_NAME]),
+        ),
+    ]));
     Ok(query)
 }
 
