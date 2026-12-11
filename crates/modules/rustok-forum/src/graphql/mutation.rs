@@ -1,13 +1,10 @@
-use async_graphql::{Context, FieldError, Object, Result, dataloader::DataLoader};
+use async_graphql::{Context, FieldError, Object, Result};
 use rustok_api::Permission;
 use rustok_api::graphql::{GraphQLError, require_module_enabled};
 use rustok_api::{AuthContext, RequestContext, TenantContext};
 use rustok_core::events::TransactionalEventBus;
 use rustok_moderation::ModerationReasonCode;
-use rustok_profiles::{
-    ProfileService, ProfileSummaryLoader, ProfileSummaryLoaderKey, ProfilesReader,
-    graphql::GqlProfileSummary,
-};
+use rustok_profiles_ports::GqlProfileSummary;
 use sea_orm::DatabaseConnection;
 use uuid::Uuid;
 
@@ -24,6 +21,7 @@ use crate::{
     topic_read_audience_port_context,
 };
 
+use super::author_profiles::load_mutation_author_profile;
 use super::{ForumGraphqlRuntimeData, require_forum_permission, resolve_tenant_scope, types::*};
 
 const MODULE_SLUG: &str = "forum";
@@ -82,9 +80,8 @@ impl ForumContentMutation {
                 },
             )
             .await?;
-        let author_profile = load_author_profile(
+        let author_profile = load_mutation_author_profile(
             ctx,
-            db,
             tenant_id,
             topic.author_id,
             topic.effective_locale.as_str(),
@@ -148,9 +145,8 @@ impl ForumContentMutation {
                 },
             )
             .await?;
-        let author_profile = load_author_profile(
+        let author_profile = load_mutation_author_profile(
             ctx,
-            db,
             tenant_id,
             topic.author_id,
             topic.effective_locale.as_str(),
@@ -764,9 +760,8 @@ impl ForumContentMutation {
                 },
             )
             .await?;
-        let author_profile = load_author_profile(
+        let author_profile = load_mutation_author_profile(
             ctx,
-            db,
             tenant_id,
             reply.author_id,
             reply.effective_locale.as_str(),
@@ -1284,45 +1279,14 @@ async fn subscription_topic_response(
             Some(tenant_default_locale),
         )
         .await?;
-    let author_profile = load_author_profile(
+    let author_profile = load_mutation_author_profile(
         ctx,
-        db,
         tenant_id,
         topic.author_id,
         topic.effective_locale.as_str(),
     )
     .await;
     Ok(map_topic(topic, author_profile))
-}
-
-async fn load_author_profile(
-    ctx: &Context<'_>,
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    author_id: Option<Uuid>,
-    requested_locale: &str,
-) -> Option<GqlProfileSummary> {
-    let author_id = author_id?;
-
-    if let Some(loader) = ctx.data_opt::<DataLoader<ProfileSummaryLoader>>()
-        && let Ok(profile) = loader
-            .load_one(ProfileSummaryLoaderKey {
-                tenant_id,
-                user_id: author_id,
-                requested_locale: Some(requested_locale.to_string()),
-                tenant_default_locale: None,
-            })
-            .await
-    {
-        return profile.map(Into::into);
-    }
-
-    ProfileService::new(db.clone())
-        .find_profile_summary(tenant_id, author_id, Some(requested_locale), None)
-        .await
-        .ok()
-        .flatten()
-        .map(Into::into)
 }
 
 fn map_category(category: CategoryResponse) -> GqlForumCategory {

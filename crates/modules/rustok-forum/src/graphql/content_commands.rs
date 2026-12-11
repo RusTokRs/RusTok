@@ -2,7 +2,7 @@ use async_graphql::{Context, InputObject, Object, Result};
 use rustok_api::graphql::require_module_enabled;
 use rustok_api::{AuthContext, Permission, RichTextDocument, TenantContext};
 use rustok_core::events::TransactionalEventBus;
-use rustok_profiles::{ProfileService, ProfilesReader, graphql::GqlProfileSummary};
+use rustok_profiles_ports::GqlProfileSummary;
 use sea_orm::DatabaseConnection;
 use serde_json::Value;
 use uuid::Uuid;
@@ -22,6 +22,7 @@ use crate::{
     UpdateTopicCommandInput,
 };
 
+use super::author_profiles::load_mutation_author_profile;
 use super::{
     ForumGraphqlRuntimeData, GqlForumQuoteReferenceInput, GqlForumQuoteTargetKind, GqlForumReply,
     GqlForumTopic,
@@ -124,7 +125,8 @@ impl ForumContentCommandMutation {
             )
             .await?;
         let author_profile =
-            load_author_profile(db, tenant_id, topic.author_id, &topic.effective_locale).await?;
+            load_mutation_author_profile(ctx, tenant_id, topic.author_id, &topic.effective_locale)
+                .await;
         Ok(map_topic(topic, author_profile))
     }
 
@@ -178,7 +180,8 @@ impl ForumContentCommandMutation {
             )
             .await?;
         let author_profile =
-            load_author_profile(db, tenant_id, topic.author_id, &topic.effective_locale).await?;
+            load_mutation_author_profile(ctx, tenant_id, topic.author_id, &topic.effective_locale)
+                .await;
         Ok(map_topic(topic, author_profile))
     }
 
@@ -226,7 +229,8 @@ impl ForumContentCommandMutation {
             )
             .await?;
         let author_profile =
-            load_author_profile(db, tenant_id, reply.author_id, &reply.effective_locale).await?;
+            load_mutation_author_profile(ctx, tenant_id, reply.author_id, &reply.effective_locale)
+                .await;
         Ok(map_reply(reply, author_profile))
     }
 
@@ -274,7 +278,8 @@ impl ForumContentCommandMutation {
             )
             .await?;
         let author_profile =
-            load_author_profile(db, tenant_id, reply.author_id, &reply.effective_locale).await?;
+            load_mutation_author_profile(ctx, tenant_id, reply.author_id, &reply.effective_locale)
+                .await;
         Ok(map_reply(reply, author_profile))
     }
 }
@@ -295,22 +300,6 @@ fn map_quotes(input: Vec<GqlForumQuoteReferenceInput>) -> Vec<ForumQuoteReferenc
             revision_id: quote.revision_id,
         })
         .collect()
-}
-
-async fn load_author_profile(
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    author_id: Option<Uuid>,
-    locale: &str,
-) -> Result<Option<GqlProfileSummary>> {
-    let Some(author_id) = author_id else {
-        return Ok(None);
-    };
-    Ok(ProfileService::new(db.clone())
-        .find_profile_summary(tenant_id, author_id, Some(locale), None)
-        .await
-        .map_err(|error| async_graphql::Error::new(error.to_string()))?
-        .map(Into::into))
 }
 
 fn map_topic(topic: TopicResponse, author_profile: Option<GqlProfileSummary>) -> GqlForumTopic {

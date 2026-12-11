@@ -1,4 +1,4 @@
-use async_graphql::{Context, Object, Result, dataloader::DataLoader};
+use async_graphql::{Context, Object, Result};
 use rustok_api::Permission;
 use rustok_api::{
     AuthContext, RequestContext, TenantContext,
@@ -6,13 +6,9 @@ use rustok_api::{
 };
 use rustok_core::SecurityContext;
 use rustok_core::events::TransactionalEventBus;
-use rustok_profiles::{
-    ProfilePresentationService, ProfileSummaryLoader, ProfileSummaryLoaderKey,
-    graphql::GqlProfileSummary,
-};
+use rustok_profiles_ports::GqlProfileSummary;
 use rustok_telemetry::metrics;
 use sea_orm::DatabaseConnection;
-use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 use uuid::Uuid;
 
@@ -28,6 +24,8 @@ use crate::{
 use super::{
     ForumGraphqlRuntimeData, ForumReplyPage, ForumTopicPage, GqlForumCategoryTree, types::*,
 };
+
+use super::author_profiles::load_author_profiles_map;
 
 const MODULE_SLUG: &str = "forum";
 const PUBLIC_REPLY_STATUSES: [ReplyStatus; 1] = [ReplyStatus::Approved];
@@ -190,11 +188,10 @@ impl ForumContentQuery {
 
         let author_profiles = load_author_profiles_map(
             ctx,
-            db,
             tenant_id,
             topics.iter().map(|topic| topic.author_id),
             locale.as_str(),
-            tenant.default_locale.as_str(),
+            Some(tenant.default_locale.as_str()),
         )
         .await?;
         let items = topics
@@ -305,11 +302,10 @@ impl ForumContentQuery {
         };
         let author_profiles = load_author_profiles_map(
             ctx,
-            db,
             tenant_id,
             [topic.author_id],
             locale.as_str(),
-            tenant.default_locale.as_str(),
+            Some(tenant.default_locale.as_str()),
         )
         .await?;
         let author_profile = topic
@@ -387,11 +383,10 @@ impl ForumContentQuery {
 
         let author_profiles = load_author_profiles_map(
             ctx,
-            db,
             tenant_id,
             replies.iter().map(|reply| reply.author_id),
             locale.as_str(),
-            tenant.default_locale.as_str(),
+            Some(tenant.default_locale.as_str()),
         )
         .await?;
         let items = replies
@@ -685,11 +680,10 @@ impl ForumContentQuery {
 
         let author_profiles = load_author_profiles_map(
             ctx,
-            db,
             tenant_id,
             replies.iter().map(|reply| reply.author_id),
             locale.as_str(),
-            tenant.default_locale.as_str(),
+            Some(tenant.default_locale.as_str()),
         )
         .await?;
         let items = replies
@@ -890,59 +884,6 @@ fn map_widget_catalog(catalog: ForumWidgetCatalogResponse) -> GqlForumWidgetCata
             })
             .collect(),
     }
-}
-
-async fn load_author_profiles_map<I>(
-    ctx: &Context<'_>,
-    db: &DatabaseConnection,
-    tenant_id: Uuid,
-    author_ids: I,
-    requested_locale: &str,
-    tenant_default_locale: &str,
-) -> Result<HashMap<Uuid, GqlProfileSummary>>
-where
-    I: IntoIterator<Item = Option<Uuid>>,
-{
-    let user_ids = author_ids
-        .into_iter()
-        .flatten()
-        .collect::<HashSet<_>>()
-        .into_iter()
-        .collect::<Vec<_>>();
-    if user_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    if let Some(loader) = ctx.data_opt::<DataLoader<ProfileSummaryLoader>>() {
-        let keys = user_ids
-            .iter()
-            .map(|user_id| ProfileSummaryLoaderKey {
-                tenant_id,
-                user_id: *user_id,
-                requested_locale: Some(requested_locale.to_string()),
-                tenant_default_locale: Some(tenant_default_locale.to_string()),
-            })
-            .collect::<Vec<_>>();
-        let profiles = loader.load_many(keys).await?;
-        return Ok(profiles
-            .into_iter()
-            .map(|(key, summary)| (key.user_id, summary.into()))
-            .collect());
-    }
-
-    let profiles = ProfilePresentationService::new(db.clone())
-        .find_profile_summaries(
-            tenant_id,
-            &user_ids,
-            Some(requested_locale),
-            Some(tenant_default_locale),
-        )
-        .await
-        .map_err(|error| async_graphql::Error::new(error.to_string()))?;
-    Ok(profiles
-        .into_iter()
-        .map(|(user_id, summary)| (user_id, summary.into()))
-        .collect())
 }
 
 fn public_channel_slug(ctx: &Context<'_>) -> Option<String> {

@@ -113,6 +113,10 @@ impl ForumGraphqlRuntimeData {
             .await
     }
 
+    pub(super) fn profile_summary_reader(&self) -> Option<&dyn ProfileSummaryReader> {
+        self.profile_summary_reader.as_deref()
+    }
+
     pub(crate) fn member_card_service(
         &self,
         db: DatabaseConnection,

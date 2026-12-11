@@ -17,7 +17,7 @@ workspace = true
 
 [dependencies]
 anyhow = { workspace = true, optional = true }
-async-graphql = { workspace = true, features = ["dataloader"], optional = true }
+async-graphql = { workspace = true, optional = true }
 async-graphql-value = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }

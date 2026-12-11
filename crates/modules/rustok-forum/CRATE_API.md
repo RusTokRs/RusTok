@@ -360,6 +360,19 @@ setting is only a prerequisite: status, category, channel and richer audience
 checks still apply. Authenticated storefront and owner reads retain their
 existing admission rules.
 
+### GraphQL author presentation
+
+The GraphQL paths that already return author profiles use the deployment-selected
+`rustok-profiles-ports::ProfileSummaryReader`. Queries batch exact author IDs
+for the routed tenant and locale, using the request's host-bound Profiles
+audience. Detached requests without that audience use anonymous presentation.
+The provider decides visibility; Forum never substitutes raw account data.
+A missing provider or a denied summary leaves the nullable author field empty.
+A failing configured reader remains a typed error on read queries. On mutation
+responses the author summary is optional: a presentation failure is logged
+without obscuring the successful owner command. The GraphQL type and field
+names are unchanged.
+
 ### Historical quote content read
 - `ForumQuoteContentReadService` is the single Forum owner for exact historical quote-body resolution. It accepts a target kind/ID, relation revision ID and exact locale; transports never read snapshot tables directly.
 - `resolve_public_storefront_visible` enforces anonymous-read settings, open-topic status, route-channel visibility, inherited category/topic audience and publication proof.

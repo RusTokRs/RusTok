@@ -1,3 +1,4 @@
+mod author_profiles;
 mod category_command_mutation;
 mod category_lifecycle_mutation;
 mod category_policy;
