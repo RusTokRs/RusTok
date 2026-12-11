@@ -27,6 +27,7 @@
 ### Domain Invariants
 - Bounded batch operations enforced (`DEFAULT_LIMIT`, `MAX_LIMIT`).
 - Preserves structured outcome logs and machine-readable data.
+- Conflicting or invalid UUID aliases are rejected before runtime admission; both spellings must resolve to the same UUID when supplied together.
 - Tenant isolation respected: commands operate either per explicitly specified tenant or iteratively across distinct tenants with pending work.
 - Dry-run mode evaluates and reports pending actions without executing mutations or emitting events.
 

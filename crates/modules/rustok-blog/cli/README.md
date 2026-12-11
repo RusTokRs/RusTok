@@ -16,6 +16,11 @@ journal initialization. Count reconciliation requires the host-composed Comments
 owner port; it never reads Comments-owned tables. Dry runs do not mutate Blog or
 Comments state.
 
+UUID option aliases in programmatically supplied requests must identify the same
+UUID when both spellings are present (`tenant_id` / `tenant-id`,
+`after_post_id` / `after-post-id`). Invalid or conflicting values are rejected
+before runtime admission, including on dry runs.
+
 ## Publish scheduled posts
 
 `blog publish-scheduled` reports confirmed committed IDs in

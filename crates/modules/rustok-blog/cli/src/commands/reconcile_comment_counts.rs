@@ -3,7 +3,7 @@ use rustok_cli_core::{CliCoreError, CliCoreResult, CommandOutcome, CommandReques
 use rustok_runtime::RuntimeComposition;
 use uuid::Uuid;
 
-use super::options::{parse_limit, parse_optional_tenant_id};
+use super::options::{parse_limit, parse_optional_tenant_id, parse_optional_uuid};
 use crate::runtime::{comments_thread_port, owner_resources};
 
 const RECONCILIATION_DEFAULT_LIMIT: u32 = 100;
@@ -32,32 +32,7 @@ pub fn parse_reconcile_comment_counts_options(
         parse_optional_tenant_id(options)?.ok_or_else(|| CliCoreError::InvalidInput {
             message: "blog reconcile-comment-counts requires --tenant-id".to_string(),
         })?;
-    let after_post_id = match options
-        .get("after_post_id")
-        .or_else(|| options.get("after-post-id"))
-    {
-        None => None,
-        Some(value) => {
-            let raw = value.as_str().ok_or_else(|| CliCoreError::InvalidInput {
-                message: "--after-post-id must be a UUID string".to_string(),
-            })?;
-            let trimmed = raw.trim();
-            if trimmed.is_empty() {
-                return Err(CliCoreError::InvalidInput {
-                    message: "--after-post-id cannot be empty".to_string(),
-                });
-            }
-            let id = Uuid::parse_str(trimmed).map_err(|_| CliCoreError::InvalidInput {
-                message: format!("--after-post-id '{trimmed}' must be a valid UUID"),
-            })?;
-            if id.is_nil() {
-                return Err(CliCoreError::InvalidInput {
-                    message: "--after-post-id cannot be nil UUID".to_string(),
-                });
-            }
-            Some(id)
-        }
-    };
+    let after_post_id = parse_optional_uuid(options, "after_post_id", "after-post-id")?;
     let limit = parse_limit(
         options,
         RECONCILIATION_DEFAULT_LIMIT,
