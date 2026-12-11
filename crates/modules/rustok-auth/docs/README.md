@@ -245,6 +245,17 @@ issuer-delete/FK SET NULL lock order; committed consumption is rejected before
 module/RBAC locks, with the unique receipt insert retained as final authority.
 SQLite starts with the user write fence. PostgreSQL contention is unverified.
 
+Administrative invitation choices are a read-only tenant projection for
+`users:manage` (`inviteRoleChoices` in GraphQL). It excludes dynamic artifact
+grants, requires current invite settings and an eligible issuer, and checks
+both the request's and the persisted issuer's permission ceilings. Customer
+is the implicit issuance path; it does not require the role-choice query.
+New callers send `IssueUserInviteInput.roleTarget` with the displayed role UUID
+and canonical slug. Issuance verifies the UUID while holding the exact
+destination binding and re-authorizes the role under the transaction. The
+legacy GraphQL `role` slug remains supported on its own; supplying both is
+invalid. Deploy the owner before the updated editor.
+
 Administrative invite revocation checks the request permission ceiling and
 re-reads the active revoker and current module-filtered static `users:manage`
 under actor -> invite -> module policy -> ordered actor-role fences. The

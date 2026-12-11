@@ -82,6 +82,12 @@ pub(super) fn scope_live_admin_permissions(
 /// delivery by an administrator, short enough to bound exposure.
 const INVITE_TOKEN_TTL_SECS: u64 = 7 * 24 * 60 * 60;
 
+fn is_eligible_invite_issuer(user: &users::Model, require_email_verification: bool) -> bool {
+    user.is_active()
+        && user.recovery_revision >= 0
+        && (!require_email_verification || user.is_email_verified())
+}
+
 fn invite_expiration_from_token(
     config: &AuthConfig,
     token: &str,
@@ -160,6 +166,11 @@ struct RequestedRoleAuthority<'a> {
     slug: &'a str,
     builtin: Option<&'a UserRole>,
     expected_id: Option<Uuid>,
+}
+
+enum RoleChoicePurpose {
+    Account { target_user_id: Option<Uuid> },
+    Invitation,
 }
 
 /// A validated role change inside `update_user`: canonical built-in roles go
@@ -818,14 +829,25 @@ impl ServerAuthAdminMutationProvider {
         Ok((target, role, permissions, credential_deadline, availability))
     }
 
-    /// Project explicit destinations for creating a user (no target) or
-    /// replacing an existing user's roles. This read never bootstraps a role.
+    /// Project explicit destinations without bootstrapping roles. Invitations
+    /// can never delegate artifact authority, even under an artifact admin.
     async fn eligible_user_role_choices(
         &self,
         context: &AuthAdminMutationContext,
-        target_user_id: Option<Uuid>,
+        purpose: RoleChoicePurpose,
     ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError> {
         use crate::services::rbac_request_scope::ensure_scope_authority;
+
+        let runtime = self.runtime()?;
+        let (target_user_id, for_invite) = match purpose {
+            RoleChoicePurpose::Account { target_user_id } => (target_user_id, false),
+            RoleChoicePurpose::Invitation => (None, true),
+        };
+        if for_invite && !runtime.settings().features.invites_enabled {
+            return Err(AuthAdminMutationError::Forbidden(
+                "User invitations are disabled".into(),
+            ));
+        }
 
         if target_user_id.is_some_and(|id| id.is_nil()) {
             return Err(AuthAdminMutationError::Validation(
@@ -848,17 +870,21 @@ impl ServerAuthAdminMutationProvider {
         let request_role = self.actor_role(context).await?;
         let admitted = self.request_permissions(context)?;
         let principal = credential_for_admin(context)?.map(|evidence| evidence.principal_kind);
-        let availability =
-            crate::services::rbac_module_availability::authoritative_permission_availability_for(
-                &self.runtime()?,
+        let policy = if for_invite {
+            crate::services::rbac_module_availability::observe_invite_module_policy(
+                &self.db,
+                self.invite_registry.as_ref(),
                 tenant_id,
-                false,
             )
             .await
-            .map_err(super::internal_admin_error)?;
-        let availability = availability
-            .as_ref()
-            .map(|snapshot| snapshot.availability());
+        } else {
+            crate::services::rbac_module_availability::authoritative_permission_availability_for(
+                &runtime, tenant_id, false,
+            )
+            .await
+        }
+        .map_err(super::internal_admin_error)?;
+        let availability = policy.as_ref().map(|snapshot| snapshot.availability());
 
         let tx = match self.db.get_database_backend() {
             DbBackend::Postgres => {
@@ -873,15 +899,22 @@ impl ServerAuthAdminMutationProvider {
         }
         .map_err(super::internal_admin_error)?;
         let roles = async {
-            let actor_exists = users::Entity::find_by_id(actor_id)
+            let actor = users::Entity::find_by_id(actor_id)
                 .filter(users::Column::TenantId.eq(tenant_id))
                 .filter(users::Column::Status.eq(UserStatus::Active))
                 .one(&tx)
                 .await
                 .map_err(super::internal_admin_error)?
-                .is_some();
-            if !actor_exists {
-                return Err(AuthAdminMutationError::Unauthorized);
+                .ok_or(AuthAdminMutationError::Unauthorized)?;
+            if for_invite
+                && !is_eligible_invite_issuer(
+                    &actor,
+                    runtime.settings().features.email_verification,
+                )
+            {
+                return Err(AuthAdminMutationError::Forbidden(
+                    "eligible invitation issuer is required".into(),
+                ));
             }
             let live = RbacService::get_user_permissions_authoritative(&tx, &tenant_id, &actor_id)
                 .await
@@ -944,9 +977,9 @@ impl ServerAuthAdminMutationProvider {
                 false
             };
 
-            let protected_roles = if rustok_rbac::has_artifact_administration_authority(
-                principal, &admitted, &live,
-            ) {
+            let protected_roles = if !for_invite
+                && rustok_rbac::has_artifact_administration_authority(principal, &admitted, &live)
+            {
                 std::collections::HashSet::new()
             } else {
                 let (role_ids, protected_target) =
@@ -975,7 +1008,10 @@ impl ServerAuthAdminMutationProvider {
                 let Some(id) = role.id.filter(|id| !id.is_nil()) else {
                     continue;
                 };
-                if protected_roles.contains(&id) || (last_admin && role.slug != "super_admin") {
+                if protected_roles.contains(&id)
+                    || (last_admin && role.slug != "super_admin")
+                    || (for_invite && role.slug == "customer")
+                {
                     continue;
                 }
                 let (builtin, custom) = match parse_requested_role(&role.slug) {
@@ -1030,6 +1066,17 @@ impl ServerAuthAdminMutationProvider {
         .await;
         tx.rollback().await.map_err(super::internal_admin_error)?;
         let roles = roles?;
+        if for_invite
+            && let Some(policy) = policy
+            && !policy
+                .is_current(&self.db, tenant_id, &[])
+                .await
+                .map_err(super::internal_admin_error)?
+        {
+            return Err(AuthAdminMutationError::Conflict(
+                "Invitation policy changed; reload role choices".into(),
+            ));
+        }
         revalidate().await?;
         Ok(roles)
     }
@@ -1165,7 +1212,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             "users:manage required to list role destinations",
         )
         .await?;
-        self.eligible_user_role_choices(context, target_user_id)
+        self.eligible_user_role_choices(context, RoleChoicePurpose::Account { target_user_id })
             .await
     }
 
@@ -2170,6 +2217,20 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
         }
     }
 
+    async fn list_invite_role_choices(
+        &self,
+        context: &AuthAdminMutationContext,
+    ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError> {
+        self.authorize_user(
+            context,
+            &[Permission::USERS_MANAGE],
+            "users:manage required to list invitation roles",
+        )
+        .await?;
+        self.eligible_user_role_choices(context, RoleChoicePurpose::Invitation)
+            .await
+    }
+
     async fn issue_user_invite(
         &self,
         context: &AuthAdminMutationContext,
@@ -2189,8 +2250,17 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             // A discarded attempt never publishes its token or ledger identity.
             let request_permissions = self.request_permissions(context)?;
             let request_role = self.actor_role(context).await?;
-            let (role, custom_slug) =
-                parse_requested_role(command.role.as_deref().unwrap_or("customer"))?;
+            let (role, custom_slug) = parse_requested_role(command.requested_role()?)?;
+            let target_slug = custom_slug.clone().unwrap_or_else(|| role.to_string());
+            if command
+                .role_target
+                .as_ref()
+                .is_some_and(|target| target.slug != target_slug)
+            {
+                return Err(AuthAdminMutationError::Validation(
+                    "Invitation role target must use its canonical slug".into(),
+                ));
+            }
             if !issuer_may_issue_invite(&request_permissions, &role, custom_slug.is_some()) {
                 return Err(AuthAdminMutationError::Forbidden(
                     "current invitation permission is required".to_string(),
@@ -2212,9 +2282,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .await
             .map_err(super::internal_admin_error)?
             .filter(|user| {
-                user.is_active()
-                    && user.recovery_revision >= 0
-                    && (!runtime.settings().features.email_verification || user.is_email_verified())
+                is_eligible_invite_issuer(user, runtime.settings().features.email_verification)
             })
             .ok_or_else(|| {
                 AuthAdminMutationError::Forbidden(
@@ -2249,7 +2317,6 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                 .await
                 .map_err(super::internal_admin_error)?;
             }
-            let target_slug = custom_slug.clone().unwrap_or_else(|| role.to_string());
             let role_binding = rustok_rbac::lock_invite_role_grant_binding_on(
                 &tx,
                 context.tenant_id,
@@ -2259,6 +2326,15 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             .await
             .map_err(super::internal_admin_error)?
             .ok_or_else(|| AuthAdminMutationError::NotFound("invitation role".to_string()))?;
+            if command
+                .role_target
+                .as_ref()
+                .is_some_and(|target| target.id != role_binding.target_role_id())
+            {
+                return Err(AuthAdminMutationError::Conflict(
+                    "Invitation role changed; reopen the invitation form".into(),
+                ));
+            }
             let mut persisted_permissions = RbacService::get_user_permissions_authoritative(
                 &tx,
                 &context.tenant_id,
@@ -2810,6 +2886,32 @@ mod tests {
                 .iter()
                 .any(|choice| choice.id == restricted_role.id)
         );
+        let invite_choices = with_rbac_request_scope(Some(scope()), async {
+            guarded.list_invite_role_choices(&context).await
+        })
+        .await
+        .unwrap();
+        assert!(
+            invite_choices
+                .iter()
+                .any(|choice| choice.id == target_role.id && choice.slug == target_role.slug)
+        );
+        assert!(!invite_choices.iter().any(|choice| {
+            choice.id == restricted_role.id
+                || matches!(choice.slug.as_str(), "customer" | "admin" | "super_admin")
+        }));
+        let create_only = RbacRequestScope::new(
+            tenant.id,
+            actor.id,
+            vec![Permission::USERS_CREATE],
+            UserRole::Admin,
+        );
+        let denied = with_rbac_request_scope(Some(create_only), async {
+            guarded.list_invite_role_choices(&context).await
+        })
+        .await;
+        assert!(matches!(denied, Err(AuthAdminMutationError::Forbidden(_))));
+
         assert_eq!(
             roles::Entity::find().count(&db).await.unwrap(),
             definitions_before
@@ -2859,6 +2961,37 @@ mod tests {
         })
         .await;
         assert!(matches!(denied, Err(AuthAdminMutationError::Forbidden(_))));
+
+        // A choice is tied to the role UUID that was displayed, not just
+        // to a slug an operator could encounter again after replacement.
+        let stale_invite = with_rbac_request_scope(Some(scope()), async {
+            guarded
+                .issue_user_invite(
+                    &context,
+                    rustok_auth::IssueUserInviteCommand {
+                        email: "invitee@example.test".into(),
+                        role: None,
+                        role_target: Some(rustok_auth::UserRoleTarget {
+                            id: second_role.id,
+                            slug: target_role.slug.clone(),
+                        }),
+                    },
+                )
+                .await
+        })
+        .await;
+        assert!(matches!(
+            stale_invite,
+            Err(AuthAdminMutationError::Conflict(_))
+        ));
+        assert_eq!(
+            crate::models::auth_invites::Entity::find()
+                .filter(crate::models::auth_invites::Column::TenantId.eq(tenant.id))
+                .count(&db)
+                .await
+                .unwrap(),
+            0,
+        );
 
         let mut mismatched_role = command();
         mismatched_role.role_target = Some(rustok_auth::UserRoleTarget {
@@ -3595,6 +3728,7 @@ mod tests {
                 IssueUserInviteCommand {
                     email: "invitee@example.test".to_string(),
                     role: Some("customer".to_string()),
+                    role_target: None,
                 },
             )
             .await;
@@ -3717,6 +3851,7 @@ mod tests {
                         IssueUserInviteCommand {
                             email: "invitee@example.test".to_string(),
                             role: Some("customer".to_string()),
+                            role_target: None,
                         },
                     )
                     .await

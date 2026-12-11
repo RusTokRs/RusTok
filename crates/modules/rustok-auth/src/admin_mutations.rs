@@ -277,7 +277,47 @@ impl std::fmt::Debug for OAuthAppSecretResult {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IssueUserInviteCommand {
     pub email: String,
+    /// Slug-only GraphQL compatibility, mutually exclusive with role_target.
     pub role: Option<String>,
+    pub role_target: Option<UserRoleTarget>,
+}
+
+impl IssueUserInviteCommand {
+    pub fn requested_role(&self) -> Result<&str, AuthAdminMutationError> {
+        match (&self.role, &self.role_target) {
+            (Some(_), Some(_)) => Err(AuthAdminMutationError::Validation(
+                "Specify role or roleTarget, not both".into(),
+            )),
+            (None, Some(target)) if target.id.is_nil() || target.slug.is_empty() => Err(
+                AuthAdminMutationError::Validation("Invalid invitation role target".into()),
+            ),
+            (None, Some(target)) => Ok(&target.slug),
+            (Some(slug), None) => Ok(slug),
+            (None, None) => Ok("customer"),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn invite_role_arguments_keep_default_legacy_and_exact_targets_distinct() {
+    let mut command = IssueUserInviteCommand {
+        email: "invitee@example.test".into(),
+        role: None,
+        role_target: None,
+    };
+    assert_eq!(command.requested_role().unwrap(), "customer");
+    command.role = Some("manager".into());
+    assert_eq!(command.requested_role().unwrap(), "manager");
+    command.role_target = Some(UserRoleTarget {
+        id: Uuid::new_v4(),
+        slug: "editor".into(),
+    });
+    assert!(command.requested_role().is_err());
+    command.role = None;
+    assert_eq!(command.requested_role().unwrap(), "editor");
+    command.role_target.as_mut().unwrap().id = Uuid::nil();
+    assert!(command.requested_role().is_err());
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -378,6 +418,13 @@ pub trait UserAdminMutationPort: Send + Sync {
         context: &AuthAdminMutationContext,
         user_id: Uuid,
     ) -> Result<(), AuthAdminMutationError>;
+
+    /// Requires users:manage. Advisory, non-default invitation destinations;
+    /// dynamic artifact authority cannot be delegated by an invite.
+    async fn list_invite_role_choices(
+        &self,
+        context: &AuthAdminMutationContext,
+    ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError>;
 
     async fn issue_user_invite(
         &self,

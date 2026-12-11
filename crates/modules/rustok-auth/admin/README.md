@@ -112,9 +112,15 @@ PEM, deployment paths or host credentials.
 - Invitation controls on **Users** follow the server grants independently.
   With `users:list` the ledger is read-only; `users:create` allows a default
   Customer link without loading the ledger; `users:manage` adds explicit
-  role requests and revocation. An explicit slug is a request, not an
-  authorization preview. The Auth owner still enforces live invitation
-  settings and role grants. Read, issue and revoke use the observed
+  role selection and revocation. The invitation form reads advisory
+  non-default roles from the Auth owner's `inviteRoleChoices` query (or
+  native `admin/invite-role-choices`) for the current tenant and session.
+  The list excludes roles carrying artifact grants, even for their
+  administrators, and cannot widen either the admitted or live permission
+  set. Loading it does not create roles or issue invitations. The default
+  Customer request omits the role and remains available without the list.
+  An explicit selection carries the exact UUID and slug; the owner rechecks
+  it against the locked role during issuance. Read, issue and revoke use the observed
   tenant/session; update the Leptos server and client together because the
   native functions now require this scope. A session/tenant change discards
   drafts, old rows and one-time links. An unconfirmed write never exposes a

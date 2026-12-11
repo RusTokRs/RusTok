@@ -3,17 +3,20 @@ use leptos::task::spawn_local;
 use rustok_auth_ui::model::ClientAuthScope;
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
-use rustok_ui_leptos::{Badge, BadgeVariant, Button as DesignButton, ButtonVariant, Size};
+use rustok_ui_leptos::{
+    Badge, BadgeVariant, Button as DesignButton, ButtonVariant, Select, SelectOption, Size,
+};
 use uuid::Uuid;
 
 use crate::core::{
-    UserDirectoryAccess, invite_identity, invite_issue_matches, invite_link, invite_revoke_matches,
-    prepare_invite_input,
+    InviteDraftError, UserDirectoryAccess, invite_identity, invite_issue_matches, invite_link,
+    invite_revoke_matches, prepare_invite_input,
 };
 use crate::i18n::{auth_transport_error_message, t};
-use crate::model::UserAdminScope;
+use crate::model::{UserAdminScope, UserRoleChoice};
 use crate::transport::{
-    fetch_user_invites, issue_user_invite, revoke_user_invite, user_creation_scope,
+    fetch_invite_role_choices, fetch_user_invites, issue_user_invite, revoke_user_invite,
+    user_creation_scope,
 };
 use crate::ui::components::{Button, Input};
 
@@ -137,7 +140,10 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
     let (show_invite_modal, set_show_invite_modal) = signal(false);
     let (invite_email, set_invite_email) = signal(String::new());
     let (invite_role, set_invite_role) = signal(String::new());
-    let (email_required, set_email_required) = signal(false);
+    let (draft_error, set_draft_error) = signal(None::<InviteDraftError>);
+    let (draft_id, set_draft_id) = signal(0u64);
+    let (role_choices, set_role_choices) = signal(None::<Vec<UserRoleChoice>>);
+    let (loading_roles, set_loading_roles) = signal(false);
     let (write_pending, set_write_pending) = signal(false);
     let (issue_unconfirmed, set_issue_unconfirmed) = signal(false);
     let (issued_link, set_issued_link) = signal(Option::<String>::None);
@@ -153,10 +159,34 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
         }
         set_invite_email.set(String::new());
         set_invite_role.set(String::new());
-        set_email_required.set(false);
+        set_draft_error.set(None);
+        let Some(generation) = draft_id.get_untracked().checked_add(1) else {
+            return;
+        };
+        set_draft_id.set(generation);
+        set_role_choices.set(None);
         set_issue_unconfirmed.set(false);
         set_issued_link.set(None);
         set_show_invite_modal.set(true);
+        if access.can_manage {
+            set_loading_roles.set(true);
+            let request = scope.get_value();
+            spawn_local(async move {
+                let choices = fetch_invite_role_choices(
+                    request.request,
+                    Some(request.token),
+                    Some(request.tenant),
+                )
+                .await;
+                if is_current.try_get_untracked() == Some(true)
+                    && show_invite_modal.try_get_untracked() == Some(true)
+                    && draft_id.try_get_untracked() == Some(generation)
+                {
+                    set_role_choices.set(choices.ok());
+                    set_loading_roles.set(false);
+                }
+            });
+        }
     });
 
     let close_invite_modal = Callback::new(move |_| {
@@ -164,6 +194,24 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
             set_show_invite_modal.set(false);
             set_issued_link.set(None);
         }
+    });
+
+    let role_options = Signal::derive(move || {
+        let mut options = vec![SelectOption::new(
+            "",
+            t_local("users.invites.defaultRole", "Default (Customer)"),
+        )];
+        role_choices.with(|choices| {
+            if let Some(choices) = choices {
+                options.extend(choices.iter().map(|choice| {
+                    SelectOption::new(
+                        choice.id.to_string(),
+                        format!("{} ({})", choice.display_name, choice.slug),
+                    )
+                }));
+            }
+        });
+        options
     });
 
     let issue_action = Callback::new(move |_| {
@@ -176,18 +224,25 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
         {
             return;
         }
-        let Some(input) = prepare_invite_input(
-            access,
-            &invite_email.get_untracked(),
-            &invite_role.get_untracked(),
-        ) else {
-            set_email_required.set(true);
-            return;
+        let input = role_choices.with_untracked(|choices| {
+            prepare_invite_input(
+                access,
+                &invite_email.get_untracked(),
+                &invite_role.get_untracked(),
+                choices.as_deref().unwrap_or_default(),
+            )
+        });
+        let input = match input {
+            Ok(input) => input,
+            Err(error) => {
+                set_draft_error.set(Some(error));
+                return;
+            }
         };
         let request = scope.get_value();
 
         set_write_pending.set(true);
-        set_email_required.set(false);
+        set_draft_error.set(None);
         spawn_local(async move {
             let result = issue_user_invite(
                 request.request,
@@ -369,11 +424,14 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                             {t_local("users.invites.issueTitle", "Invite a user")}
                         </h3>
 
-                        <Show when=move || email_required.get()>
+                        {move || draft_error.get().map(|error| view! {
                             <p role="alert" class="mb-4 text-sm text-destructive">
-                                {t_local("users.invites.errorRequired", "Email is required.")}
+                                {match error {
+                                    InviteDraftError::MissingEmail => t_local("users.invites.errorRequired", "Email is required."),
+                                    InviteDraftError::RoleUnavailable => t_local("users.invites.roleUnavailable", "This role is not available. Choose another role or reopen the form."),
+                                }}
                             </p>
-                        </Show>
+                        })}
 
                         {move || match issued_link.get() {
                             Some(link) => {
@@ -416,12 +474,23 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                                             label=t_local("users.invites.emailLabel", "Email")
                                         />
                                         {access.can_manage.then(|| view! {
-                                            <Input
-                                                value=invite_role
-                                                set_value=set_invite_role
-                                                placeholder=t_local("users.invites.rolePlaceholder", "Defaults to Customer")
-                                                label=t_local("users.invites.roleLabel", "Role slug (optional)")
-                                            />
+                                            <label for="invite-role" class="text-sm font-medium">
+                                                {t_local("users.invites.roleLabel", "Role (optional)")}
+                                            </label>
+                                            <Select id="invite-role" options=role_options
+                                                value=invite_role set_value=set_invite_role
+                                                disabled=Signal::derive(move || write_pending.get() ||
+                                                    role_choices.with(|roles| roles.as_ref().is_none_or(Vec::is_empty))) />
+                                            {move || {
+                                                let status = if loading_roles.get() {
+                                                    Some(t_local("users.invites.rolesLoading", "Checking which roles can be invited..."))
+                                                } else if role_choices.with(Option::is_none) {
+                                                    Some(t_local("users.invites.rolesUnavailable", "Role choices are unavailable. You can still request a default Customer invite."))
+                                                } else {
+                                                    None
+                                                };
+                                                status.map(|message| view! { <p role="status" class="text-xs text-muted-foreground">{message}</p> })
+                                            }}
                                         })}
                                         <div class="mt-6 flex gap-3">
                                             <Button

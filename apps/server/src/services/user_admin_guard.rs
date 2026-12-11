@@ -219,6 +219,18 @@ impl UserAdminMutationPort for GuardedUserAdminMutationProvider {
         self.inner.delete_user(context, user_id).await
     }
 
+    async fn list_invite_role_choices(
+        &self,
+        context: &AuthAdminMutationContext,
+    ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError> {
+        Self::require_any(
+            context,
+            &[Permission::USERS_MANAGE],
+            "users:manage required to list invitation roles",
+        )?;
+        self.inner.list_invite_role_choices(context).await
+    }
+
     async fn issue_user_invite(
         &self,
         context: &AuthAdminMutationContext,
@@ -229,7 +241,7 @@ impl UserAdminMutationPort for GuardedUserAdminMutationProvider {
             &[Permission::USERS_CREATE, Permission::USERS_MANAGE],
             "users:create or users:manage required",
         )?;
-        match Self::parse_role(command.role.as_deref().unwrap_or("customer")) {
+        match Self::parse_role(command.requested_role()?) {
             Ok(role) => {
                 if role != UserRole::Customer {
                     if !has_effective_permission(&authority, &Permission::USERS_MANAGE) {

@@ -996,6 +996,42 @@ pub async fn delete_user_details(
     }
 }
 
+const INVITE_ROLE_CHOICES_QUERY: &str = r#"
+query InviteRoleChoices {
+    inviteRoleChoices { id slug displayName }
+}
+"#;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct InviteRoleChoicesResponse {
+    invite_role_choices: Vec<crate::model::UserRoleChoice>,
+}
+
+pub async fn fetch_invite_role_choices(
+    scope: UserAdminScope,
+    token: Option<String>,
+    tenant: Option<String>,
+) -> Result<Vec<crate::model::UserRoleChoice>, ApiError> {
+    match selected_transport_path() {
+        UiTransportPath::NativeServer => native_server_adapter::invite_role_choices_native(scope)
+            .await
+            .map_err(ApiError::from),
+        UiTransportPath::Graphql => {
+            require_graphql_admin_scope(&scope, token.as_deref(), tenant.as_deref())?;
+            request::<Value, InviteRoleChoicesResponse>(
+                INVITE_ROLE_CHOICES_QUERY,
+                serde_json::json!({}),
+                token,
+                tenant,
+            )
+            .await
+            .map(|response| response.invite_role_choices)
+            .map_err(|error| ApiError::Graphql(error.to_string()))
+        }
+    }
+}
+
 pub const ISSUE_USER_INVITE_MUTATION: &str = r#"
 mutation IssueUserInvite($input: IssueUserInviteInput!) {
     issueUserInvite(input: $input) {

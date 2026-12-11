@@ -200,6 +200,23 @@ pub(super) async fn resolve_permission_availability(
     Ok(PermissionAvailability::new(ownership.clone(), enabled))
 }
 
+/// Advisory invitation reads must use the same explicitly composed
+/// registry as issuance, without bootstrapping composition or taking locks.
+pub(crate) async fn observe_invite_module_policy(
+    db: &sea_orm::DatabaseConnection,
+    registry: Option<&ModuleRegistry>,
+    tenant_id: uuid::Uuid,
+) -> Result<Option<Arc<RequestModulePolicyAuthority>>> {
+    let Some(registry) = registry else {
+        return Ok(None);
+    };
+    let ownership = Arc::new(build_permission_ownership(db, registry)?);
+    RequestModulePolicyAuthority::resolve(db, registry.clone(), ownership, tenant_id, false)
+        .await
+        .map(Arc::new)
+        .map(Some)
+}
+
 /// Initialize composition before checking out the credential transaction.
 pub(crate) async fn prepare_invite_module_policy(
     db: &sea_orm::DatabaseConnection,

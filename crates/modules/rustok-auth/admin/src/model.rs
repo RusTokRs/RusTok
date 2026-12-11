@@ -358,9 +358,11 @@ pub struct RevokeAllSessionsPayload {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct IssueUserInviteInput {
     pub email: String,
-    pub role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role_target: Option<UserRoleTarget>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

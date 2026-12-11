@@ -623,6 +623,45 @@ pub async fn user_role_choices_native(
     }
 }
 
+#[server(prefix = "/api/fn", endpoint = "admin/invite-role-choices")]
+pub async fn invite_role_choices_native(
+    scope: UserAdminScope,
+) -> Result<Vec<crate::model::UserRoleChoice>, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        let (context, runtime) = user_mutation_context(&scope).await?;
+        runtime
+            .port()
+            .list_invite_role_choices(&context)
+            .await
+            .map(|roles| {
+                roles
+                    .into_iter()
+                    .map(|role| crate::model::UserRoleChoice {
+                        id: role.id,
+                        slug: role.slug,
+                        display_name: role.display_name,
+                    })
+                    .collect()
+            })
+            .map_err(|error| {
+                if matches!(error, rustok_auth::AuthAdminMutationError::Internal(_)) {
+                    tracing::error!(%error, "Invitation role choices lookup failed");
+                    server_error("Invitation role choices are temporarily unavailable")
+                } else {
+                    server_error(error.to_string())
+                }
+            })
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = scope;
+        Err(ServerFnError::new(
+            "admin/invite-role-choices requires the `ssr` feature",
+        ))
+    }
+}
+
 #[server(prefix = "/api/fn", endpoint = "admin/update-user")]
 pub async fn update_user_native(
     scope: UserAdminScope,
@@ -711,7 +750,11 @@ pub async fn issue_user_invite_native(
                 &context,
                 rustok_auth::IssueUserInviteCommand {
                     email: input.email,
-                    role: input.role,
+                    role: None,
+                    role_target: input.role_target.map(|target| rustok_auth::UserRoleTarget {
+                        id: target.id,
+                        slug: target.slug,
+                    }),
                 },
             )
             .await

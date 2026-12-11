@@ -904,6 +904,7 @@ impl RootMutation {
                 IssueUserInviteCommand {
                     email: input.email,
                     role: input.role,
+                    role_target: input.role_target.map(Into::into),
                 },
             )
             .await

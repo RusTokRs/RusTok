@@ -163,9 +163,10 @@ pub struct CreateUserInput {
 #[derive(InputObject, Debug, Clone)]
 pub struct IssueUserInviteInput {
     pub email: String,
-    /// Built-in role name (e.g. `admin`) or a tenant-defined custom
-    /// role slug; validated by the user-administration provider.
+    /// Legacy slug-only invocation. New clients should send roleTarget instead.
     pub role: Option<String>,
+    /// Exact UUID and canonical slug from inviteRoleChoices. Omit both fields for Customer.
+    pub role_target: Option<UserRoleTargetInput>,
 }
 
 #[derive(SimpleObject, Debug, Clone)]
@@ -206,6 +207,16 @@ pub struct UserRoleChoice {
     pub id: uuid::Uuid,
     pub slug: String,
     pub display_name: String,
+}
+
+impl From<rustok_auth::UserRoleChoice> for UserRoleChoice {
+    fn from(role: rustok_auth::UserRoleChoice) -> Self {
+        Self {
+            id: role.id,
+            slug: role.slug,
+            display_name: role.display_name,
+        }
+    }
 }
 
 #[derive(InputObject, Debug, Clone)]

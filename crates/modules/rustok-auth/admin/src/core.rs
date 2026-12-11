@@ -36,20 +36,41 @@ impl UserDirectoryAccess {
     }
 }
 
-/// Use the owner's default role unless the operator can request an explicit one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InviteDraftError {
+    MissingEmail,
+    RoleUnavailable,
+}
+
+/// Empty selection intentionally omits roleTarget. An unavailable explicit
+/// selection is rejected rather than silently issuing a Customer invitation.
 pub(crate) fn prepare_invite_input(
     access: UserDirectoryAccess,
     email: &str,
-    role: &str,
-) -> Option<IssueUserInviteInput> {
+    selected: &str,
+    choices: &[crate::model::UserRoleChoice],
+) -> Result<IssueUserInviteInput, InviteDraftError> {
     let email = email.trim();
-    if !access.can_create || email.is_empty() {
-        return None;
+    if !access.can_create {
+        return Err(InviteDraftError::RoleUnavailable);
     }
-    let role = role.trim();
-    Some(IssueUserInviteInput {
-        email: email.to_string(),
-        role: (access.can_manage && !role.is_empty()).then(|| role.to_lowercase()),
+    if email.is_empty() {
+        return Err(InviteDraftError::MissingEmail);
+    }
+    let role_target = if selected.is_empty() {
+        None
+    } else {
+        Some(
+            access
+                .can_manage
+                .then(|| selected_user_role(choices, selected))
+                .flatten()
+                .ok_or(InviteDraftError::RoleUnavailable)?,
+        )
+    };
+    Ok(IssueUserInviteInput {
+        email: email.to_owned(),
+        role_target,
     })
 }
 
@@ -62,7 +83,11 @@ pub(crate) fn invite_issue_matches(
         && invite_identity(&issued.invite).is_some()
         && issued.invite.revoked_at.is_none()
         && issued.invite.email == input.email.to_lowercase()
-        && issued.invite.role == input.role.as_deref().unwrap_or("customer")
+        && issued.invite.role
+            == input
+                .role_target
+                .as_ref()
+                .map_or("customer", |target| target.slug.as_str())
         && issued
             .invite
             .issued_by
@@ -959,24 +984,41 @@ mod tests {
     }
 
     #[test]
-    fn invite_drafts_respect_list_create_and_manage_capabilities() {
-        let access = |key: &str| super::UserDirectoryAccess::from_permission_keys(&[key.into()]);
-        let draft =
-            |key, role| super::prepare_invite_input(access(key), "  Invitee@example.test ", role);
-        assert!(draft("users:list", "").is_none());
-        assert!(draft("users:read", "").is_none());
-        let create_only = draft("users:create", "admin").expect("Customer invite");
+    fn invite_drafts_never_replace_a_stale_role_with_customer() {
+        use super::{InviteDraftError, UserDirectoryAccess, prepare_invite_input};
+        let access = |key: &str| UserDirectoryAccess::from_permission_keys(&[key.into()]);
+        let id = uuid::Uuid::new_v4();
+        let selected = id.to_string();
+        let roles = [crate::model::UserRoleChoice {
+            id,
+            slug: "editor".into(),
+            display_name: "Editor".into(),
+        }];
+        let email = " Invitee@example.test ";
+        let create_only = prepare_invite_input(access("users:create"), email, "", &[]).unwrap();
         assert_eq!(create_only.email, "Invitee@example.test");
-        assert_eq!(create_only.role, None);
+        assert_eq!(create_only.role_target, None);
         assert_eq!(
-            draft("users:manage", " Custom_Role ")
-                .unwrap()
-                .role
-                .as_deref(),
-            Some("custom_role")
+            prepare_invite_input(access("users:list"), email, "", &[]),
+            Err(InviteDraftError::RoleUnavailable)
         );
-        assert_eq!(draft("users:manage", " ").unwrap().role, None);
-        assert!(super::prepare_invite_input(access("users:manage"), " ", "").is_none());
+        assert_eq!(
+            prepare_invite_input(access("users:create"), email, &selected, &roles),
+            Err(InviteDraftError::RoleUnavailable)
+        );
+        assert_eq!(
+            prepare_invite_input(access("users:manage"), email, &selected, &[]),
+            Err(InviteDraftError::RoleUnavailable)
+        );
+        let target = prepare_invite_input(access("users:manage"), email, &selected, &roles)
+            .unwrap()
+            .role_target
+            .unwrap();
+        assert_eq!((target.id, target.slug.as_str()), (id, "editor"));
+        assert_eq!(
+            prepare_invite_input(access("users:manage"), " ", "", &[]),
+            Err(InviteDraftError::MissingEmail)
+        );
     }
 
     #[test]
@@ -987,7 +1029,7 @@ mod tests {
         let actor = Uuid::new_v4();
         let input = IssueUserInviteInput {
             email: "Invitee@example.test".into(),
-            role: None,
+            role_target: None,
         };
         let mut issued = IssuedUserInvite {
             invite: UserInvite {
