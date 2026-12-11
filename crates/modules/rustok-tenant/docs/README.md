@@ -67,6 +67,10 @@ domain contract and must not dissolve into middleware or host-specific logic.
   lifecycle revisions and receipts. `TenantService` exposes no low-level
   module-state or module-settings writer; SEO defaults use the host-composed
   lifecycle path rather than editing the tenant module row directly;
+- PostgreSQL Pages writes obtain a nonblocking shared Modules slug gate
+  before reading tenant-module settings, including the absent-override case.
+  The settings query runs after admission at READ COMMITTED; SQLite callers
+  retain their existing early write reservation;
 - locale-policy writes lock the tenant before looking up the durable receipt or
   comparing revisions. PostgreSQL/MySQL lock the parent row; SQLite reserves
   its writer slot before any reads. Identical concurrent commands replay the

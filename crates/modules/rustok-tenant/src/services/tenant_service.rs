@@ -467,11 +467,12 @@ impl TenantService {
             .map_err(Into::into)
     }
 
-    /// Returns one tenant module configuration while holding a shared row lock
-    /// for the caller's transaction.
+    /// Returns one tenant module configuration for a consumer write transaction.
     ///
-    /// Owner modules use this boundary when a tenant-module capability must
-    /// remain stable for the duration of a cross-module write transaction.
+    /// PostgreSQL shares the Modules slug gate, including when no override
+    /// exists. The caller must use READ COMMITTED and retry the whole write on
+    /// contention; acquiring the gate cannot wait behind an owner writer.
+    /// SQLite callers must already hold a writer reservation.
     #[instrument(skip(txn), fields(tenant_id = %tenant_id, module_slug = %module_slug))]
     pub async fn find_tenant_module_locked_in_tx(
         txn: &DatabaseTransaction,
@@ -497,7 +498,15 @@ impl TenantService {
         };
         let module = match txn.get_database_backend() {
             DbBackend::Sqlite => query().one(txn).await?,
-            DbBackend::Postgres | DbBackend::MySql => query().lock_shared().one(txn).await?,
+            DbBackend::Postgres => {
+                if !rustok_core::module::try_lock_postgres_module_slug_for_read(txn, module_slug)
+                    .await?
+                {
+                    return Err(TenantError::ModuleSettingsBusy);
+                }
+                query().lock_shared().one(txn).await?
+            }
+            DbBackend::MySql => query().lock_shared().one(txn).await?,
             backend => {
                 return Err(DbErr::Custom(format!(
                     "tenant module locking is unsupported for {backend:?}"

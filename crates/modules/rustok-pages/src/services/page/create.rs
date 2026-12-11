@@ -203,7 +203,7 @@ impl PageService {
             )));
         }
         let now = body_revision_timestamp(Utc::now());
-        let txn = self.begin_page_write_transaction().await?;
+        let txn = self.begin_page_settings_write_transaction().await?;
         // PostgreSQL isolation must be selected before receipt reads or writes,
         // including creation requests that may turn out to be replays.
         if template != "default" && txn.get_database_backend() == DatabaseBackend::Postgres {

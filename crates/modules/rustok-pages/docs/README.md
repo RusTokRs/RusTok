@@ -276,3 +276,13 @@ Route resolution and immutable route-history recording batch tenant-scoped reads
 - [Immutable Artifact Integrity Audit Transport](./immutable-artifact-integrity-audit-transport.md)
 - [Immutable Artifact Integrity Audit](./immutable-artifact-integrity-audit.md)
 - [Immutable Artifact Rebuild Provenance](./immutable-artifact-rebuild-provenance.md)
+
+### Concurrent Page Builder settings changes
+
+PostgreSQL Page Builder mutations use READ COMMITTED and share the Modules
+owner's existing slug gate before reading tenant settings. This covers an
+absent override row as well as an existing one. If a settings writer holds
+the gate, the mutation returns the retryable conflict
+`PAGE_MODULE_SETTINGS_BUSY`; retry the whole command with its original
+idempotency key. A settled receipt can still be replayed without re-admitting
+a write. SQLite continues to use its existing immediate transaction.

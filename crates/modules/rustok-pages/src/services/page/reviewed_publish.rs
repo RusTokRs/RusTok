@@ -166,7 +166,7 @@ impl PageService {
             )
             .await;
 
-        let txn = self.begin_page_write_transaction().await?;
+        let txn = self.begin_page_settings_write_transaction().await?;
         let existing_page = self.find_page_for_update(&txn, tenant_id, page_id).await?;
         if let Some(claim) = claim {
             ensure_publish_job_claim_in_tx(&txn, claim).await?;

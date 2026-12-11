@@ -3,12 +3,13 @@ use std::{error::Error, io, time::Duration};
 use rustok_core::events::TransactionalEventBus;
 use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration};
 use rustok_tenant::{
-    CreateTenantInput, TenantService, UpdateTenantInput,
+    CreateTenantInput, TenantError, TenantService, UpdateTenantInput,
     entities::{tenant, tenant_locale},
 };
 use sea_orm::{
     ColumnTrait, ConnectOptions, ConnectionTrait, Database, DatabaseBackend, DatabaseConnection,
-    EntityTrait, PaginatorTrait, QueryFilter, QuerySelect, Statement, TransactionTrait,
+    EntityTrait, IsolationLevel, PaginatorTrait, QueryFilter, QuerySelect, Statement,
+    TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
 use std::sync::Arc;
@@ -262,6 +263,75 @@ async fn postgres_concurrent_equivalent_tenant_updates_emit_one_event() -> TestR
                 .count(),
             1
         );
+        Ok(())
+    }
+    .await;
+
+    test_db.cleanup().await?;
+    outcome
+}
+
+#[tokio::test]
+async fn postgres_missing_module_settings_are_admitted_under_the_owner_slug_gate() -> TestResult<()>
+{
+    let Some(test_db) = PostgresTenantTestDb::setup("module_settings").await? else {
+        return Ok(());
+    };
+
+    let outcome = async {
+        test_db
+            .db_a
+            .execute_unprepared(
+                "CREATE TABLE tenant_modules (
+                id UUID PRIMARY KEY, tenant_id UUID NOT NULL, module_slug TEXT NOT NULL,
+                enabled BOOLEAN NULL, settings JSONB NOT NULL,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+                UNIQUE (tenant_id, module_slug)
+            )",
+            )
+            .await?;
+        let tenant = Uuid::new_v4();
+        // Advisory keys are database-wide, not scoped to the test schema.
+        let slug = format!("pages-{}", Uuid::new_v4().simple());
+        let unrelated_slug = format!("{slug}-other");
+        let reader = test_db
+            .db_a
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await?;
+        let writer = test_db.db_b.begin().await?;
+        rustok_core::module::lock_postgres_module_slug_for_write(&writer, &slug).await?;
+
+        let denied = TenantService::find_tenant_module_locked_in_tx(&reader, tenant, &slug).await;
+        assert!(matches!(denied, Err(TenantError::ModuleSettingsBusy)));
+        assert!(
+            TenantService::find_tenant_module_locked_in_tx(&reader, tenant, &unrelated_slug)
+                .await?
+                .is_none()
+        );
+        reader.rollback().await?;
+
+        writer
+            .execute_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                r#"INSERT INTO tenant_modules (id, tenant_id, module_slug, settings)
+             VALUES ($1, $2, $3, '{"builder":{"enabled":false}}'::jsonb)"#,
+                [Uuid::new_v4().into(), tenant.into(), slug.as_str().into()],
+            ))
+            .await?;
+        writer.commit().await?;
+
+        let reader = test_db
+            .db_a
+            .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+            .await?;
+        let settings = TenantService::find_tenant_module_locked_in_tx(&reader, tenant, &slug)
+            .await?
+            .ok_or_else(|| {
+                test_error("first committed module settings must be visible on retry")
+            })?;
+        assert_eq!(settings.settings["builder"]["enabled"], false);
+        reader.commit().await?;
         Ok(())
     }
     .await;

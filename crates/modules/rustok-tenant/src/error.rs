@@ -22,6 +22,8 @@ pub enum TenantError {
     LocalePolicyInvariant(String),
     #[error("failed to publish tenant event: {0}")]
     EventPublish(String),
+    #[error("tenant module settings are being changed")]
+    ModuleSettingsBusy,
     #[error("database error: {0}")]
     Database(#[from] sea_orm::DbErr),
 }

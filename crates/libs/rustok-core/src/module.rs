@@ -3,13 +3,55 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use sea_orm::DatabaseConnection;
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, Statement,
+};
 pub use sea_orm_migration::MigrationTrait;
 
 use crate::events::EventHandler;
 use crate::migrations::{MigrationDependencyDescriptor, MigrationSafetyMetadata};
 use rustok_api::Permission;
 use serde_json::Value;
+
+// Keep this key compatible with the Modules activation-fence migrations.
+const POSTGRES_MODULE_SLUG_KEY: &str =
+    "hashtextextended('rustok:module-artifact-platform:' || CAST($1 AS TEXT), 0)";
+
+/// Exclusive PostgreSQL slug gate used by the Modules owner before it changes
+/// serving state or static settings. Call on the owner's active transaction.
+pub async fn lock_postgres_module_slug_for_write<C: ConnectionTrait>(
+    transaction: &C,
+    module_slug: &str,
+) -> Result<(), DbErr> {
+    transaction
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!("SELECT pg_advisory_xact_lock({POSTGRES_MODULE_SLUG_KEY})"),
+            [module_slug.into()],
+        ))
+        .await?;
+    Ok(())
+}
+
+/// Shares the same transaction gate, including when a tenant has no override
+/// row yet. A consumer must perform its settings read in a separate READ
+/// COMMITTED statement. Never wait while holding another owner's row locks.
+pub async fn try_lock_postgres_module_slug_for_read(
+    transaction: &DatabaseTransaction,
+    module_slug: &str,
+) -> Result<bool, DbErr> {
+    let result = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                "SELECT pg_try_advisory_xact_lock_shared({POSTGRES_MODULE_SLUG_KEY}) AS acquired"
+            ),
+            [module_slug.into()],
+        ))
+        .await?
+        .ok_or_else(|| DbErr::Custom("module slug read gate returned no result".into()))?;
+    result.try_get("", "acquired")
+}
 
 pub struct ModuleContext<'a> {
     pub db: &'a DatabaseConnection,
