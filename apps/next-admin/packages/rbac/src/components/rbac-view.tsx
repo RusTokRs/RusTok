@@ -15,7 +15,7 @@ import {
   IconUserPlus,
   IconPlus
 } from '@tabler/icons-react';
-import type { PlatformPermissionItem, RoleInfo } from '../api/roles';
+import type { PlatformPermissionItem, RbacWriteCapabilities, RoleInfo } from '../api/roles';
 import { RolesTable } from './roles-table';
 import { PermissionsTable } from './permissions-table';
 import { AssignRoleDialog } from './assign-role-dialog';
@@ -26,6 +26,8 @@ import { DeleteRoleDialog } from './delete-role-dialog';
 interface RbacViewProps {
   roles: RoleInfo[];
   platformPermissions: PlatformPermissionItem[];
+  writeCapabilities: RbacWriteCapabilities;
+  onAuthorityChanged: () => void;
   token?: string | null;
   tenantSlug: string;
   tenantId: string;
@@ -35,12 +37,15 @@ interface RbacViewProps {
 export function RbacView({
   roles: initialRoles,
   platformPermissions,
+  writeCapabilities,
+  onAuthorityChanged,
   token,
   tenantSlug,
   tenantId,
   expectedSessionId
 }: RbacViewProps) {
   const t = useTranslations('rbac');
+  const { manageRoleDefinitions, assignUserRoles } = writeCapabilities;
   const [roles, setRoles] = React.useState<RoleInfo[]>(initialRoles);
   // Dialog states
   const [createDialogOpen, setCreateDialogOpen] = React.useState(false);
@@ -61,6 +66,7 @@ export function RbacView({
     setRoles((prev) =>
       prev.map((r) => (r.id && r.id === updatedRole.id ? updatedRole : r))
     );
+    onAuthorityChanged();
   };
 
   const handleRoleDeleted = (deletedId: string) => {
@@ -101,7 +107,7 @@ export function RbacView({
           </TabsList>
 
           <div className='flex items-center gap-2'>
-            <Button
+            {assignUserRoles && <Button
               size='sm'
               variant='outline'
               disabled={!roles.some((role) => role.id)}
@@ -110,25 +116,25 @@ export function RbacView({
             >
               <IconUserPlus className='h-4 w-4' />
               <span>{t('btn-assign-role')}</span>
-            </Button>
-            <Button
+            </Button>}
+            {manageRoleDefinitions && <Button
               size='sm'
               onClick={() => setCreateDialogOpen(true)}
               className='flex items-center gap-1.5'
             >
               <IconPlus className='h-4 w-4' />
               <span>{t('btn-create-role')}</span>
-            </Button>
+            </Button>}
           </div>
         </div>
 
         <TabsContent value='roles' className='mt-4 space-y-4'>
           <RolesTable
             roles={roles}
-            onAssignRole={handleOpenAssign}
-            onEditRole={handleOpenEdit}
-            onDeleteRole={handleOpenDelete}
-            onCreateRole={() => setCreateDialogOpen(true)}
+            onAssignRole={assignUserRoles ? handleOpenAssign : undefined}
+            onEditRole={manageRoleDefinitions ? handleOpenEdit : undefined}
+            onDeleteRole={manageRoleDefinitions ? handleOpenDelete : undefined}
+            onCreateRole={manageRoleDefinitions ? () => setCreateDialogOpen(true) : undefined}
           />
         </TabsContent>
 
@@ -142,7 +148,7 @@ export function RbacView({
 
       {/* Create Custom Role Dialog */}
       <CreateRoleDialog
-        open={createDialogOpen}
+        open={manageRoleDefinitions && createDialogOpen}
         onOpenChange={setCreateDialogOpen}
         platformPermissions={platformPermissions}
         onCreated={handleRoleCreated}
@@ -155,7 +161,7 @@ export function RbacView({
       {/* Edit Role & Permissions Dialog */}
       <EditRoleDialog
         role={selectedRole}
-        open={editDialogOpen}
+        open={manageRoleDefinitions && editDialogOpen}
         onOpenChange={setEditDialogOpen}
         platformPermissions={platformPermissions}
         onUpdated={handleRoleUpdated}
@@ -168,7 +174,7 @@ export function RbacView({
       {/* Delete Role Confirmation Dialog */}
       <DeleteRoleDialog
         role={selectedRole}
-        open={deleteDialogOpen}
+        open={manageRoleDefinitions && deleteDialogOpen}
         onOpenChange={setDeleteDialogOpen}
         onDeleted={handleRoleDeleted}
         token={token}
@@ -179,10 +185,11 @@ export function RbacView({
 
       {/* Assign Role to User Dialog */}
       <AssignRoleDialog
-        open={assignDialogOpen}
+        open={assignUserRoles && assignDialogOpen}
         onOpenChange={setAssignDialogOpen}
         roles={roles}
         defaultRoleId={assignRoleId}
+        onSuccess={onAuthorityChanged}
         token={token}
         tenantSlug={tenantSlug}
         tenantId={tenantId}

@@ -14,7 +14,9 @@ This package provides the administration interface for tenant roles, permissions
 ## Mutation and loading behavior
 
 The dashboard has one overview loader and retries that whole GraphQL operation
-on failure. Empty roles or catalog arrays are valid results. Role dialogs allow
+on failure. Empty roles or catalog arrays are valid results. The same overview
+loads separate owner hints for role definitions and user assignment; clients
+do not derive write visibility from role names or read access. Role dialogs allow
 only one submission at a time and stay open while it is pending. An unchanged
 edit closes without sending a mutation. Creation requires a matching receipt
 with the new role UUID and both edit snapshots before adding a row locally.

@@ -8,12 +8,12 @@ use rustok_ui_leptos::{Button, ButtonVariant, Input, Label, Select, SelectOption
 
 use crate::core::{
     RbacPermissionRowViewModel, build_rbac_admin_overview_view_model, build_rbac_permission_rows,
-    build_role_update, filter_rbac_permission_rows, filter_rbac_roles,
+    build_role_assignment, build_role_update, filter_rbac_permission_rows, filter_rbac_roles,
     format_rbac_admin_bootstrap_error, parse_role_permission_text, rbac_permission_grid_columns,
     rbac_role_grid_columns, role_permissions_for_edit,
 };
 use crate::i18n::t;
-use crate::model::{RbacRoleDeletion, RbacRoleInfo};
+use crate::model::{RbacAssignmentScope, RbacRoleDeletion, RbacRoleInfo};
 use crate::transport;
 
 fn loaded_resource<S, Fut, T>(
@@ -36,6 +36,7 @@ pub fn RbacAdmin() -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let locale_source = locale.clone();
     let (refresh_epoch, set_refresh_epoch) = signal(0_u64);
+    let (assignment_confirmed, set_assignment_confirmed) = signal(false);
 
     let bootstrap = loaded_resource(
         move || {
@@ -55,6 +56,15 @@ pub fn RbacAdmin() -> impl IntoView {
         set_refresh_epoch.update(|epoch| *epoch = epoch.wrapping_add(1));
     });
 
+    let on_assigned = Callback::new(move |_| {
+        set_assignment_confirmed.set(true);
+        on_mutated.run(());
+    });
+    let confirmation = StoredValue::new(t(
+        locale.as_deref(),
+        "rbac.roles.assignSuccess",
+        "Role assigned.",
+    ));
     let rbac_bootstrap = bootstrap;
     view! {
         <div class="space-y-6">
@@ -72,23 +82,21 @@ pub fn RbacAdmin() -> impl IntoView {
                 </div>
             </header>
 
+            <Show when=move || assignment_confirmed.get()>
+                <p role="status" class="text-sm text-muted-foreground">{confirmation.get_value()}</p>
+            </Show>
+
             <Suspense fallback=move || view! { <div class="h-32 animate-pulse rounded-2xl bg-muted"></div> }>
                 {move || {
                     let loc = locale.clone();
                     rbac_bootstrap.get().map(move |result| match result {
                         Ok(data) => {
-                            let current_permissions = data
-                                .granted_permissions
-                                .iter()
-                                .filter_map(|permission| permission.parse::<rustok_api::Permission>().ok())
-                                .collect::<Vec<_>>();
-                            let can_manage_roles = rustok_api::has_any_effective_permission(
-                                &current_permissions,
-                                &[
-                                    rustok_api::Permission::SETTINGS_MANAGE,
-                                    rustok_api::Permission::USERS_MANAGE,
-                                ],
-                            );
+                            let can_manage_roles = data.write_capabilities.manage_role_definitions;
+                            let assignment_scope = if data.write_capabilities.assign_user_roles {
+                                transport::assignment_scope_for_selected_path(data.assignment_scope.clone())
+                            } else {
+                                None
+                            };
                             let loc_str = loc.as_deref();
                             let view_model = build_rbac_admin_overview_view_model(loc_str, data.clone());
                             let granted_permissions = view_model.granted_permissions;
@@ -138,6 +146,9 @@ pub fn RbacAdmin() -> impl IntoView {
                                     token=role_token
                                     tenant=role_tenant
                                     can_manage_roles=can_manage_roles
+                                    assignment_scope=assignment_scope
+                                    on_assign_started=Callback::new(move |_| set_assignment_confirmed.set(false))
+                                    on_assigned=on_assigned
                                     on_mutated=on_mutated
                                 />
 
@@ -175,13 +186,17 @@ fn RbacRolesGridSection(
     token: Option<String>,
     tenant: Option<String>,
     can_manage_roles: bool,
+    assignment_scope: Option<RbacAssignmentScope>,
+    on_assign_started: Callback<()>,
+    on_assigned: Callback<()>,
     on_mutated: Callback<()>,
 ) -> impl IntoView {
     let loc_str = locale.as_deref();
     let is_ru = loc_str
         .map(|locale| locale.starts_with("ru"))
         .unwrap_or(false);
-    let columns = rbac_role_grid_columns(loc_str, can_manage_roles);
+    let can_assign_role = assignment_scope.is_some();
+    let columns = rbac_role_grid_columns(loc_str, can_manage_roles || can_assign_role);
 
     let (search, set_search) = signal(String::new());
     let roles = RwSignal::new(roles);
@@ -201,6 +216,9 @@ fn RbacRolesGridSection(
     let (permissions_text, set_permissions_text) = signal(String::new());
     let (pending_delete, set_pending_delete) = signal(None::<RbacRoleDeletion>);
     let (saving, set_saving) = signal(false);
+    let (assignment_open, set_assignment_open) = signal(false);
+    let (assignment_role_id, set_assignment_role_id) = signal(String::new());
+    let (assignment_user_id, set_assignment_user_id) = signal(String::new());
     let (error, set_error) = signal(None::<String>);
 
     let filtered_roles = Memo::new(move |_| {
@@ -241,11 +259,92 @@ fn RbacRolesGridSection(
     let delete_confirm = StoredValue::new(t(loc_str, "rbac.roles.deleteConfirm", "Confirm delete"));
     let create_title = StoredValue::new(create_label.clone());
 
+    let assign_label = StoredValue::new(t(loc_str, "rbac.roles.assign", "Assign role"));
+    let assignment_hint = StoredValue::new(t(
+        loc_str,
+        "rbac.roles.assignHelp",
+        "This replaces the user's roles for this tenant.",
+    ));
+    let assignment_user_label =
+        StoredValue::new(t(loc_str, "rbac.roles.assignUserId", "User UUID"));
+    let assignment_role_label = StoredValue::new(t(loc_str, "rbac.roles.assignRole", "Role"));
+    let assignment_placeholder =
+        StoredValue::new(t(loc_str, "rbac.roles.assignSelect", "Choose a role"));
+    let assignment_invalid = StoredValue::new(t(
+        loc_str,
+        "rbac.roles.assignInvalid",
+        "Enter a valid user UUID and select a persisted role.",
+    ));
+    let assignment_options = Signal::derive(move || {
+        roles
+            .get()
+            .into_iter()
+            .filter_map(|role| {
+                let id = role.id?;
+                Some(SelectOption::new(
+                    id,
+                    format!("{} ({})", role.display_name, role.slug),
+                ))
+            })
+            .collect::<Vec<_>>()
+    });
+    let open_assignment = Callback::new(move |role_id: String| {
+        if saving.get_untracked() || !can_assign_role {
+            return;
+        }
+        set_pending_delete.set(None);
+        set_editor_open.set(false);
+        set_editing_role.set(None);
+        set_assignment_user_id.set(String::new());
+        set_assignment_role_id.set(role_id);
+        set_error.set(None);
+        on_assign_started.run(());
+        set_assignment_open.set(true);
+    });
+    let token_for_assignment = token.clone();
+    let tenant_for_assignment = tenant.clone();
+    let locale_for_assignment = locale.clone();
+    let submit_assignment = Callback::new(move |_| {
+        if saving.get_untracked() || !assignment_open.get_untracked() {
+            return;
+        }
+        let Some(scope) = assignment_scope.clone() else {
+            return;
+        };
+        let Some(intent) = build_role_assignment(
+            &roles.get_untracked(),
+            &assignment_role_id.get_untracked(),
+            &assignment_user_id.get_untracked(),
+        ) else {
+            set_error.set(Some(assignment_invalid.get_value()));
+            return;
+        };
+        let token = token_for_assignment.clone();
+        let tenant = tenant_for_assignment.clone();
+        let locale = locale_for_assignment.clone();
+        set_saving.set(true);
+        set_error.set(None);
+        spawn_local(async move {
+            let result = transport::assign_user_role(token, tenant, locale, scope, intent).await;
+            if set_saving.try_set(false).is_some() {
+                return;
+            }
+            match result {
+                Ok(()) => {
+                    set_assignment_open.set(false);
+                    on_assigned.run(());
+                }
+                Err(error) => set_error.set(Some(error.to_string())),
+            }
+        });
+    });
+
     let open_create = Callback::new(move |_| {
         if saving.get_untracked() {
             return;
         }
         set_editing_role.set(None);
+        set_assignment_open.set(false);
         set_name.set(String::new());
         set_slug.set(String::new());
         set_description.set(String::new());
@@ -259,6 +358,7 @@ fn RbacRolesGridSection(
         if saving.get_untracked() || role.id.is_none() {
             return;
         }
+        set_assignment_open.set(false);
         set_name.set(role.display_name.clone());
         set_slug.set(role.slug.clone());
         set_description.set(role.description.clone().unwrap_or_default());
@@ -273,6 +373,7 @@ fn RbacRolesGridSection(
         if saving.get_untracked() {
             return;
         }
+        set_assignment_open.set(false);
         set_pending_delete.set(Some(target));
         set_error.set(None);
         set_editor_open.set(false);
@@ -415,6 +516,7 @@ fn RbacRolesGridSection(
         });
     });
 
+    let editor_disabled = Signal::derive(move || saving.get());
     let cell_renderer = Callback::new(move |(item, col_id): (RbacRoleInfo, String)| {
         match col_id.as_str() {
             "name" => view! {
@@ -474,23 +576,39 @@ fn RbacRolesGridSection(
             "actions" => {
                 let role_for_edit = item.clone();
                 let missing_role_id = item.id.is_none();
-                let delete_target = RbacRoleDeletion::from_role(item);
+                let assignment_target = item.id.clone().filter(|_| can_assign_role);
+                let delete_target = can_manage_roles
+                    .then(|| RbacRoleDeletion::from_role(item))
+                    .flatten();
                 let edit_callback = open_edit;
                 let delete_callback = request_delete;
                 view! {
                     <div class="flex items-center justify-center gap-2">
-                        <Button
-                            variant=ButtonVariant::Outline
-                            size=Size::Sm
-                            disabled=missing_role_id
-                            on_click=Box::new(move || edit_callback.run(role_for_edit.clone()))
-                        >
-                            {edit_label.get_value()}
-                        </Button>
+                        {can_manage_roles.then(|| view! {
+                            <Button
+                                variant=ButtonVariant::Outline
+                                size=Size::Sm
+                                disabled=Signal::derive(move || missing_role_id || saving.get())
+                                on_click=Box::new(move || edit_callback.run(role_for_edit.clone()))
+                            >
+                                {edit_label.get_value()}
+                            </Button>
+                        })}
+                        {assignment_target.map(|id| view! {
+                            <Button
+                                variant=ButtonVariant::Outline
+                                size=Size::Sm
+                                disabled=editor_disabled
+                                on_click=Box::new(move || open_assignment.run(id.clone()))
+                            >
+                                {assign_label.get_value()}
+                            </Button>
+                        })}
                         {delete_target.map(|target| view! {
                             <Button
                                 variant=ButtonVariant::Destructive
                                 size=Size::Sm
+                                disabled=editor_disabled
                                 on_click=Box::new(move || delete_callback.run(target.clone()))
                             >
                                 {delete_label.get_value()}
@@ -509,7 +627,6 @@ fn RbacRolesGridSection(
     } else {
         "No roles found".to_string()
     };
-    let editor_disabled = Signal::derive(move || saving.get());
     let slug_disabled = Signal::derive(move || saving.get() || editing_role.get().is_some());
     let permissions_disabled = Signal::derive(move || {
         saving.get()
@@ -534,6 +651,15 @@ fn RbacRolesGridSection(
                         placeholder=if is_ru { "Поиск ролей..." } else { "Search roles..." }
                         class="w-full sm:w-64"
                     />
+                    {can_assign_role.then(|| view! {
+                        <Button
+                            variant=ButtonVariant::Outline
+                            disabled=Signal::derive(move || saving.get() || assignment_options.get().is_empty())
+                            on_click=Box::new(move || open_assignment.run(String::new()))
+                        >
+                            {assign_label.get_value()}
+                        </Button>
+                    })}
                     {can_manage_roles.then(|| view! {
                         <Button disabled=editor_disabled on_click=Box::new(move || open_create.run(()))>
                             {create_label.clone()}
@@ -541,6 +667,51 @@ fn RbacRolesGridSection(
                     })}
                 </div>
             </div>
+
+            <Show when=move || assignment_open.get()>
+                <form
+                    class="rounded-xl border border-border bg-background p-4 space-y-4"
+                    on:submit=move |event| {
+                        event.prevent_default();
+                        submit_assignment.run(());
+                    }
+                >
+                    <h3 class="text-base font-semibold">{assign_label.get_value()}</h3>
+                    <p class="text-sm text-muted-foreground">{assignment_hint.get_value()}</p>
+                    <div class="grid gap-4 md:grid-cols-2">
+                        <div class="space-y-2">
+                            <Label r#for="rbac-assignment-user">{assignment_user_label.get_value()}</Label>
+                            <Input id="rbac-assignment-user" value=assignment_user_id set_value=set_assignment_user_id required=true disabled=editor_disabled />
+                        </div>
+                        <div class="space-y-2">
+                            <Label r#for="rbac-assignment-role">{assignment_role_label.get_value()}</Label>
+                            <Select id="rbac-assignment-role" options=assignment_options
+                                placeholder=assignment_placeholder.get_value() value=assignment_role_id
+                                set_value=set_assignment_role_id required=true disabled=editor_disabled />
+                        </div>
+                    </div>
+                    <Show when=move || error.get().is_some()>
+                        <p role="alert" class="text-sm text-destructive">{move || error.get().unwrap_or_default()}</p>
+                    </Show>
+                    <div class="flex items-center gap-2">
+                        <Button
+                            r#type="submit"
+                            disabled=editor_disabled
+                            loading=Signal::derive(move || saving.get())
+                        >{assign_label.get_value()}</Button>
+                        <Button
+                            variant=ButtonVariant::Outline
+                            disabled=editor_disabled
+                            on_click=Box::new(move || {
+                                if !saving.get_untracked() {
+                                    set_assignment_open.set(false);
+                                    set_error.set(None);
+                                }
+                            })
+                        >{cancel_label.get_value()}</Button>
+                    </div>
+                </form>
+            </Show>
 
             <Show when=move || editor_open.get()>
                 <div class="rounded-xl border border-border bg-background p-4 space-y-4">

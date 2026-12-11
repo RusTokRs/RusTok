@@ -6,12 +6,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::{
-    RbacAdminBootstrap, RbacModulePermissionGroup, RbacRoleDeletion, RbacRoleInfo, RbacRoleUpdate,
+    RbacAdminBootstrap, RbacAssignmentScope, RbacModulePermissionGroup, RbacRoleAssignment,
+    RbacRoleDeletion, RbacRoleInfo, RbacRoleUpdate, RbacWriteCapabilities,
 };
 
 use super::documents::{
-    CREATE_ROLE_MUTATION, DELETE_ROLE_MUTATION, DeleteRoleData, RBAC_ADMIN_BOOTSTRAP_QUERY,
-    UPDATE_ROLE_MUTATION,
+    ASSIGN_USER_ROLE_MUTATION, AssignUserRoleData, CREATE_ROLE_MUTATION, DELETE_ROLE_MUTATION,
+    DeleteRoleData, RBAC_ADMIN_BOOTSTRAP_QUERY, UPDATE_ROLE_MUTATION,
 };
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +60,7 @@ struct GraphqlPermissionItem {
 struct GraphqlBootstrapData {
     roles: Vec<GraphqlRoleInfo>,
     platform_permissions: Vec<GraphqlPermissionItem>,
+    rbac_write_capabilities: RbacWriteCapabilities,
 }
 
 #[derive(Debug, Deserialize)]
@@ -112,6 +114,11 @@ pub async fn fetch_bootstrap(
     user: Option<AuthUser>,
 ) -> Result<RbacAdminBootstrap, String> {
     let user = user.ok_or_else(|| "Authenticated user context is unavailable".to_string())?;
+    let assignment_scope =
+        session_id(token.as_deref()).map(|session_id| RbacAssignmentScope::Graphql {
+            tenant_slug: tenant_slug.clone(),
+            session_id,
+        });
     let response: GraphqlBootstrapData = execute_graphql(
         RBAC_ADMIN_BOOTSTRAP_QUERY,
         None::<serde_json::Value>,
@@ -151,6 +158,8 @@ pub async fn fetch_bootstrap(
     roles.sort_by(|left, right| left.slug.cmp(&right.slug));
 
     Ok(RbacAdminBootstrap {
+        write_capabilities: response.rbac_write_capabilities,
+        assignment_scope,
         tenant_slug: tenant_slug.unwrap_or_default(),
         current_user_id: user.id,
         inferred_role: user.role,
@@ -262,4 +271,36 @@ mod tests {
         assert_eq!(role.slug, "support");
         assert_eq!(role.permissions, vec!["users:read"]);
     }
+}
+
+fn session_id(token: Option<&str>) -> Option<uuid::Uuid> {
+    token
+        .and_then(rustok_auth_ui::core::session_id_from_access_token)
+        .and_then(|id| uuid::Uuid::parse_str(&id).ok())
+        .filter(|id| !id.is_nil())
+}
+
+pub async fn assign_user_role(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    scope: RbacAssignmentScope,
+    intent: RbacRoleAssignment,
+) -> Result<(), String> {
+    if !matches!(
+        scope,
+        RbacAssignmentScope::Graphql { tenant_slug: ref expected_tenant, session_id: expected_session }
+            if *expected_tenant == tenant_slug && Some(expected_session) == session_id(token.as_deref())
+    ) {
+        return Err("Reload RBAC before assigning a role in the current session".to_string());
+    }
+    let response: AssignUserRoleData = execute_graphql(
+        ASSIGN_USER_ROLE_MUTATION,
+        Some(json!({ "input": &intent })),
+        token,
+        tenant_slug,
+        locale,
+    )
+    .await?;
+    response.confirm(&intent)
 }

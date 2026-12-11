@@ -229,10 +229,6 @@ lock ordering; compile and contention evidence remain pending.
   fit within the actor's effective permissions. Target-management and
   last-super-administrator continuity rules still apply. The read path unions
   all persisted memberships, but assignment converges them to one tenant role.
-- **Leptos RBAC role assignment is not wired.** The RBAC page can create,
-  edit, and delete role definitions but does not expose the identity-bound
-  user assignment available in Next Admin. The [local plan](docs/implementation-plan.md)
-  records the remaining native and GraphQL adapter work.
 - **`BuiltinTenantRbacCatalog` publishes platform defaults, not tenant
   state.** The synchronous `TenantRbacCatalog` contract cannot read the
   database, so it exposes the built-in role vocabulary. Tenant-persisted

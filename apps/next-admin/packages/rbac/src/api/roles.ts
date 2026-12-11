@@ -107,6 +107,7 @@ query Roles {
 
 export const RBAC_OVERVIEW_QUERY = `
 query RbacOverview {
+  rbacWriteCapabilities { manageRoleDefinitions assignUserRoles }
   roles { ${ROLE_FIELDS} }
   platformPermissions { ${PERMISSION_FIELDS} }
 }
@@ -162,7 +163,13 @@ interface RolesQueryResponse {
   roles: RoleInfo[];
 }
 
+export interface RbacWriteCapabilities {
+  manageRoleDefinitions: boolean;
+  assignUserRoles: boolean;
+}
+
 export interface RbacOverview {
+  rbacWriteCapabilities: RbacWriteCapabilities;
   roles: RoleInfo[];
   platformPermissions: PlatformPermissionItem[];
 }
@@ -178,7 +185,13 @@ export async function loadRbacOverview(opts: GqlOpts = {}): Promise<RbacOverview
   if (!Array.isArray(data.roles) || !Array.isArray(data.platformPermissions)) {
     throw new Error('Invalid RBAC overview');
   }
-  return data;
+  return {
+    ...data,
+    rbacWriteCapabilities: {
+      manageRoleDefinitions: data.rbacWriteCapabilities?.manageRoleDefinitions === true,
+      assignUserRoles: data.rbacWriteCapabilities?.assignUserRoles === true
+    }
+  };
 }
 
 interface CreateRoleResponse {

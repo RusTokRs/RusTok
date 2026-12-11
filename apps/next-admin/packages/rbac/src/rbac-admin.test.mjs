@@ -200,10 +200,24 @@ test('RBAC overview accepts an authoritative empty catalog without a second read
     calls += 1;
     return { roles: [], platformPermissions: [] };
   });
-  assert.deepEqual(await api.loadRbacOverview(), { roles: [], platformPermissions: [] });
+  assert.deepEqual(await api.loadRbacOverview(), {
+    roles: [], platformPermissions: [],
+    rbacWriteCapabilities: { manageRoleDefinitions: false, assignUserRoles: false }
+  });
   assert.equal(calls, 1);
   const view = readFileSync(new URL('./components/rbac-view.tsx', import.meta.url), 'utf8');
   assert.doesNotMatch(view, /listRoles|listPlatformPermissions|useEffect/);
+});
+
+test('RBAC overview does not infer assignment from role-definition management', async () => {
+  const api = createApiModule(async () => ({
+    roles: [],
+    platformPermissions: [],
+    rbacWriteCapabilities: { manageRoleDefinitions: true, assignUserRoles: 'true' }
+  }));
+  assert.deepEqual((await api.loadRbacOverview()).rbacWriteCapabilities, {
+    manageRoleDefinitions: true, assignUserRoles: false
+  });
 });
 
 test('updateRole validates slug and preserves super_admin permission immutability', async () => {

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RbacAdminBootstrap {
@@ -8,6 +9,36 @@ pub struct RbacAdminBootstrap {
     pub granted_permissions: Vec<String>,
     pub module_permissions: Vec<RbacModulePermissionGroup>,
     pub roles: Vec<RbacRoleInfo>,
+    pub write_capabilities: RbacWriteCapabilities,
+    pub assignment_scope: Option<RbacAssignmentScope>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RbacWriteCapabilities {
+    pub manage_role_definitions: bool,
+    pub assign_user_roles: bool,
+}
+
+/// Carries the observed tenant/session boundary, never a credential.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum RbacAssignmentScope {
+    Native {
+        tenant_id: Uuid,
+        session_id: Uuid,
+    },
+    Graphql {
+        tenant_slug: Option<String>,
+        session_id: Uuid,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RbacRoleAssignment {
+    pub user_id: Uuid,
+    pub role_id: Uuid,
+    pub role_slug: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

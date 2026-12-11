@@ -8,8 +8,8 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use uuid::Uuid;
 
 use crate::control_plane::{
-    ROLE_PRESENTATION_COLUMNS, ROLE_PRESENTATION_JOINS, RoleCopyObservation,
-    project_role_display_name, role_metadata_snapshot,
+    ROLE_DEFINITION_PERMISSIONS, ROLE_PRESENTATION_COLUMNS, ROLE_PRESENTATION_JOINS,
+    RbacWriteCapabilities, RoleCopyObservation, project_role_display_name, role_metadata_snapshot,
 };
 use crate::presentation::{RoleCopyPatch, RoleCopyWriteError, SeaOrmRbacPresentationStore};
 use crate::services::relation_permission_resolver::decode_permission;
@@ -54,8 +54,6 @@ fn map_role_write_error(error: RbacGraphqlRoleWriteError) -> FieldError {
     }
 }
 
-const ROLE_MANAGEMENT: &[Permission] = &[Permission::SETTINGS_MANAGE, Permission::USERS_MANAGE];
-
 async fn prepare_role_authority(ctx: &Context<'_>) -> Result<RbacMutationAuthorityHandle> {
     let handle = ctx
         .data_opt::<RbacMutationAuthorityHandle>()
@@ -76,12 +74,18 @@ async fn lock_role_authority(
 ) -> Result<RbacLockedMutationAuthority> {
     let mut authority = handle
         .0
-        .lock(tx, tenant_id, auth.user_id, target_role_id, ROLE_MANAGEMENT)
+        .lock(
+            tx,
+            tenant_id,
+            auth.user_id,
+            target_role_id,
+            ROLE_DEFINITION_PERMISSIONS,
+        )
         .await
         .map_err(map_role_write_error)?;
     // Enforce the owner contract even if an adapter returns raw live grants.
     authority.restrict_to(&auth.permissions);
-    if !ROLE_MANAGEMENT
+    if !ROLE_DEFINITION_PERMISSIONS
         .iter()
         .any(|p| has_effective_permission(&authority.permissions, p))
     {
@@ -566,8 +570,8 @@ impl RbacMutation {
 
         require_direct_control_plane_user(auth, *principal_context, tenant.id)?;
 
-        if !has_effective_permission(&auth.permissions, &Permission::SETTINGS_MANAGE)
-            && !has_effective_permission(&auth.permissions, &Permission::USERS_MANAGE)
+        if !RbacWriteCapabilities::from_admitted_permissions(&auth.permissions)
+            .manage_role_definitions
         {
             return Err(<FieldError as GraphQLError>::permission_denied(
                 "settings:manage or users:manage required to create roles",
@@ -791,8 +795,8 @@ impl RbacMutation {
 
         require_direct_control_plane_user(auth, *principal_context, tenant.id)?;
 
-        if !has_effective_permission(&auth.permissions, &Permission::SETTINGS_MANAGE)
-            && !has_effective_permission(&auth.permissions, &Permission::USERS_MANAGE)
+        if !RbacWriteCapabilities::from_admitted_permissions(&auth.permissions)
+            .manage_role_definitions
         {
             return Err(<FieldError as GraphQLError>::permission_denied(
                 "settings:manage or users:manage required to update roles",
@@ -1283,8 +1287,8 @@ impl RbacMutation {
 
         require_direct_control_plane_user(auth, *principal_context, tenant.id)?;
 
-        if !has_effective_permission(&auth.permissions, &Permission::SETTINGS_MANAGE)
-            && !has_effective_permission(&auth.permissions, &Permission::USERS_MANAGE)
+        if !RbacWriteCapabilities::from_admitted_permissions(&auth.permissions)
+            .manage_role_definitions
         {
             return Err(<FieldError as GraphQLError>::permission_denied(
                 "settings:manage or users:manage required to delete roles",
@@ -1499,7 +1503,7 @@ impl RbacMutation {
             ));
         }
 
-        if !has_effective_permission(&auth.permissions, &Permission::USERS_MANAGE) {
+        if !RbacWriteCapabilities::from_admitted_permissions(&auth.permissions).assign_user_roles {
             return Err(<FieldError as GraphQLError>::permission_denied(
                 "users:manage required to assign roles",
             ));

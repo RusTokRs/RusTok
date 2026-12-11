@@ -30,7 +30,7 @@
 ### API & Data Fetching
 
 - `ROLES_QUERY`: GraphQL query returning all roles with active and dormant permission lists.
-- `RBAC_OVERVIEW_QUERY`: Loads roles and the platform permission catalog, including module status, in one GraphQL operation.
+- `RBAC_OVERVIEW_QUERY`: Loads roles the platform permission catalog with module status, and the two owner-issued write-visibility hints in one GraphQL operation.
 - `CREATE_ROLE_MUTATION`: GraphQL mutation to create custom roles.
 - `UPDATE_ROLE_MUTATION`: GraphQL mutation to update role metadata and permission grants.
 - `DELETE_ROLE_MUTATION`: GraphQL mutation to delete a role by slug.

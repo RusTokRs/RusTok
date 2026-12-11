@@ -2,7 +2,7 @@
 
 import * as React from 'react';
 import { useTranslations } from '@rustok/next-fluent/client';
-import { DataTableStatic } from '@/widgets/data-table';
+import { DataTableStatic, type DataTableStaticColumn } from '@/widgets/data-table';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
@@ -92,6 +92,8 @@ export function RolesTable({
         ).some((p) => p.toLowerCase().includes(q))
     );
   }, [roles, search]);
+
+  const hasActions = Boolean(onEditRole || onAssignRole || onDeleteRole);
 
   return (
     <div className='space-y-6'>
@@ -348,12 +350,12 @@ export function RolesTable({
               );
             }
           },
-          {
+          ...(hasActions ? [{
             id: 'actions',
             header: t('table-actions'),
             headerClassName: 'w-[220px] text-right',
             cellClassName: 'text-right',
-            cell: (role) => {
+            cell: (role: RoleInfo) => {
               const isSuperAdmin = role.slug === 'super_admin';
               return (
                 <div className='flex items-center justify-end gap-1.5'>
@@ -403,7 +405,7 @@ export function RolesTable({
                 </div>
               );
             }
-          }
+          } satisfies DataTableStaticColumn<RoleInfo>] : [])
         ]}
       />
     </div>

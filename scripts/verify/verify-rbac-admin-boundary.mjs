@@ -116,6 +116,7 @@ for (const [operation, handler, safety, fallback, document] of [
   ["create_role", "create_role", "AtMostOnce", false, "CREATE_ROLE_MUTATION"],
   ["update_role", "update_role", "AtMostOnce", false, "UPDATE_ROLE_MUTATION"],
   ["delete_role", "delete_role", "AtMostOnce", false, "DELETE_ROLE_MUTATION"],
+  ["assign_user_role", "assign_user_role", "AtMostOnce", false, "ASSIGN_USER_ROLE_MUTATION"],
 ]) {
   const operationStart = transportMod.indexOf(`pub async fn ${handler}(`);
   const nextOperation = transportMod.indexOf("pub async fn ", operationStart + 1);

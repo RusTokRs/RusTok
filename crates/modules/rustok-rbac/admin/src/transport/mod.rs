@@ -7,10 +7,14 @@ use rustok_ui_transport::{
     UiTransportPath, UiTransportResult, UiTransportRetrySafety, execute_transport_policy,
 };
 
-use crate::model::{RbacAdminBootstrap, RbacRoleDeletion, RbacRoleInfo, RbacRoleUpdate};
+use crate::model::{
+    RbacAdminBootstrap, RbacAssignmentScope, RbacRoleAssignment, RbacRoleDeletion, RbacRoleInfo,
+    RbacRoleUpdate,
+};
 
 pub use native_server_adapter::{
-    create_role_native, delete_role_native, fetch_bootstrap_native, update_role_native,
+    assign_user_role_native, create_role_native, delete_role_native, fetch_bootstrap_native,
+    update_role_native,
 };
 
 fn selected_transport_path() -> UiTransportPath {
@@ -117,6 +121,44 @@ pub async fn delete_role(
         false,
         || delete_role_native(native_target),
         || graphql_adapter::delete_role(token, tenant_slug, locale, target),
+    )
+    .await
+}
+
+/// Read fallback can render the catalog, but it cannot authorize a different write transport.
+pub fn assignment_scope_for_selected_path(
+    scope: Option<RbacAssignmentScope>,
+) -> Option<RbacAssignmentScope> {
+    scope.filter(|scope| {
+        matches!(
+            (selected_transport_path(), scope),
+            (
+                UiTransportPath::NativeServer,
+                RbacAssignmentScope::Native { .. }
+            ) | (
+                UiTransportPath::Graphql,
+                RbacAssignmentScope::Graphql { .. }
+            )
+        )
+    })
+}
+
+pub async fn assign_user_role(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    scope: RbacAssignmentScope,
+    intent: RbacRoleAssignment,
+) -> UiTransportResult<()> {
+    let native_scope = scope.clone();
+    let native_intent = intent.clone();
+    execute_transport_policy(
+        "rbac.assign_user_role",
+        selected_transport_path(),
+        UiTransportRetrySafety::AtMostOnce,
+        false,
+        || assign_user_role_native(native_scope, native_intent),
+        || graphql_adapter::assign_user_role(token, tenant_slug, locale, scope, intent),
     )
     .await
 }

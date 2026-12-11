@@ -137,6 +137,27 @@ pub fn build_role_update(
     })
 }
 
+/// Bind user intent to a selected role UUID from the currently displayed list.
+pub fn build_role_assignment(
+    roles: &[RbacRoleInfo],
+    selected_role_id: &str,
+    user_id: &str,
+) -> Option<crate::model::RbacRoleAssignment> {
+    let role = roles
+        .iter()
+        .find(|role| role.id.as_deref() == Some(selected_role_id))?;
+    let role_id = uuid::Uuid::parse_str(selected_role_id).ok()?;
+    let user_id = uuid::Uuid::parse_str(user_id.trim()).ok()?;
+    if role_id.is_nil() || user_id.is_nil() {
+        return None;
+    }
+    Some(crate::model::RbacRoleAssignment {
+        user_id,
+        role_id,
+        role_slug: role.slug.clone(),
+    })
+}
+
 pub fn rbac_permission_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
     vec![
         GridColumnDef::new("module", t(locale, "rbac.permissions.module", "Module"))
@@ -310,6 +331,8 @@ mod tests {
         let view_model = build_rbac_admin_overview_view_model(
             Some("en"),
             RbacAdminBootstrap {
+                write_capabilities: Default::default(),
+                assignment_scope: None,
                 tenant_slug: "acme".to_string(),
                 current_user_id: "user-1".to_string(),
                 inferred_role: "Admin".to_string(),
@@ -348,6 +371,8 @@ mod tests {
     #[test]
     fn overview_view_model_pluralizes_russian_permission_counts() {
         let make_bootstrap = |count: usize| RbacAdminBootstrap {
+            write_capabilities: Default::default(),
+            assignment_scope: None,
             tenant_slug: "acme".to_string(),
             current_user_id: "user-1".to_string(),
             inferred_role: "Admin".to_string(),

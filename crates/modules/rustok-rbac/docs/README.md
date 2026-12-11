@@ -120,6 +120,11 @@ substitute. The acknowledgement includes the user, role UUID and slug.
 The existing user-administration commands that do not supply a selected
 role identity retain their separate policy and bootstrap behavior.
 
+Next Admin and Leptos both use the existing owner command. Leptos checks the
+selected transport's session and tenant from the overview and confirms the
+same user and role UUID/slug before reporting success. A lost response is not
+retried on another transport.
+
 ## RBAC navigation admission
 
 GraphQL `rbacReadAllowed` is a read-only hint derived from the same direct-principal,
@@ -127,6 +132,15 @@ tenant and permission gate as the role/catalog resolvers. It is not a grant or
 an authorization substitute. Next.js observes this hint through the browser BFF;
 Leptos filters its RBAC link using the typed effective permission snapshot, not
 role labels. The actual owner reads independently enforce admission. Next.js loads the dashboard module policy through the BFF without the removed Auth.js bearer projection; the RBAC overview and mutations carry an explicit expected session identity. The BFF rejects mismatched lineage before forwarding the operation. Other shell routes retain their own policies; composed-host verification remains pending.
+
+### Mutation controls
+
+`rbacWriteCapabilities` exposes separate direct-tenant-principal hints:
+`manageRoleDefinitions` for create/edit/delete and `assignUserRoles` for
+membership assignment. Settings administrators without `users:manage` can
+manage definitions but cannot assign users. Both clients use the owner's
+permission predicates, and current transaction authority still governs
+every mutation.
 
 ## Administrative read parity
 

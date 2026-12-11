@@ -1,6 +1,6 @@
 # Implementation plan for `rustok-rbac`
 
-## RBAC admin mutation lifecycle and remaining parity (2026-12-11)
+## RBAC admin mutation lifecycle and parity (2026-12-11)
 
 Next Admin loads the role overview and permission catalog together and keeps
 the active mutation form open until its submission settles. Unchanged edits
@@ -8,11 +8,20 @@ make no write; creation only updates the list after a matching owner receipt.
 Leptos likewise prevents opening a new create form during a pending role write.
 Browser and Leptos runtime verification remains pending.
 
-Leptos user assignment still needs a module-owned UI and native and GraphQL
-transport wiring to the same owner operation. Carry the selected role UUID
-and slug and verify the receipt in both transports. Next Admin also needs an
-owner-derived write-capability hint so readers do not see unavailable mutation
-controls. This hint must not replace transaction-time authorization.
+Next Admin and Leptos consume separate owner hints for role-definition
+management and assignment. Role definition mutations require
+`settings:manage` or `users:manage`; assignment requires `users:manage`.
+Hints are effective request snapshots, not task-level permission or a grant.
+
+Leptos submits the selected role UUID and slug with the user UUID through
+the existing owner operation on both native and standalone GraphQL paths.
+Native assignment checks the bootstrap tenant UUID and session against the
+current authenticated request. The GraphQL adapter binds the observed
+session and routed tenant to the bearer sent at submission. Read fallback
+never enables a different write transport; assignments are submitted once
+and require an exact owner receipt. Both clients refresh permission hints
+after changes that may affect the actor. Composed browser/host runtime
+verification remains pending.
 
 ## Static revision table-lock hierarchy (verification pending; 2026-12-01)
 
