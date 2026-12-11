@@ -328,8 +328,14 @@ before external publication. Social Graph broker-delivered Index mutations also 
 owner admission and commit a physical completion with the Index inbox and
 Outbox retention. Both poison stores reject completed physical sources.
 This does not fence independent replay-oriented logical projections or reconstruct
-historical inbox source coordinates. Raw positive-result ACK recovery and
-completion compaction are pending. Stop old workers before
+historical inbox source coordinates. Undecodable redelivery can recover an
+existing positive physical result by exact coordinates and raw SHA-256, prepare
+the owner's Outbox obligation, and ACK through Events after excluding neutral
+poison. A conflicting identity fails closed. Retain completions without TTL:
+cursor ACK or Outbox pruning alone does not prove a source is non-replayable.
+Compaction needs a durable source-incarnation-bound replay floor covering
+reset, restore and recreation; no automated compaction is admitted yet.
+Stop old workers before
 mixed-version rollout; unguarded maintenance/direct SQL writers are not admitted.
 The host/domain still selects poison and satisfies owner-specific ACK obligations.
 Post-ACK receipt bookkeeping

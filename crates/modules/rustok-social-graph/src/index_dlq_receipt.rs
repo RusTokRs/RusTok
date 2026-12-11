@@ -365,6 +365,40 @@ impl SocialGraphIndexDlqReceiptStore {
         Self::find_on(transaction, identity).await
     }
 
+    /// Recover positive authority from the exact physical source, without
+    /// interpreting an envelope that no longer decodes.
+    pub(crate) async fn find_raw_projection_completion(
+        &self,
+        group: &str,
+        stream: &str,
+        topic: &str,
+        partition: u32,
+        offset: u64,
+        payload: &[u8],
+    ) -> Result<Option<SocialGraphIndexDlqIdentity>, SocialGraphIndexDlqReceiptError> {
+        let backend = self.db.get_database_backend();
+        ensure_supported_backend(backend)?;
+        let Some(row) = projection_completion_row(
+            &self.db, group, stream, topic, partition, offset,
+        ).await? else {
+            return Ok(None);
+        };
+        let identity = SocialGraphIndexDlqIdentity::new(
+            stored_uuid(&row, "tenant_id", backend)?,
+            stored_uuid(&row, "event_id", backend)?,
+            group, stream, topic, partition, offset, payload.to_vec(),
+        )?;
+        verify_projection_completion(&row, &identity, backend)?;
+        // Both decisions are mutually exclusive under the production fence.
+        // Refuse legacy/corrupt dual authority rather than choosing a winner.
+        if self.find_by_physical_source(
+            group, stream, topic, partition, offset, payload,
+        ).await?.is_some() {
+            return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
+        }
+        Ok(Some(identity))
+    }
+
     /// Check a prior committed physical projection and its exact logical binding.
     pub(crate) async fn projection_completed_on(
         transaction: &DatabaseTransaction,
@@ -374,14 +408,7 @@ impl SocialGraphIndexDlqReceiptStore {
             transaction, &identity.consumer_group, &identity.source_stream,
             &identity.source_topic, identity.source_partition, identity.source_offset,
         ).await? else { return Ok(false); };
-        let digest: Vec<u8> = row.try_get("", "payload_sha256").map_err(storage_error)?;
-        let backend = transaction.get_database_backend();
-        if digest != Sha256::digest(&identity.payload).to_vec()
-            || stored_uuid(&row, "tenant_id", backend)? != identity.tenant_id
-            || stored_uuid(&row, "event_id", backend)? != identity.event_id
-        {
-            return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
-        }
+        verify_projection_completion(&row, identity, transaction.get_database_backend())?;
         Ok(true)
     }
 
@@ -760,8 +787,23 @@ impl ConsumerPoisonClaimGuard for SocialGraphIndexDlqReceiptStore {
     }
 }
 
-async fn projection_completion_row(
-    transaction: &DatabaseTransaction,
+fn verify_projection_completion(
+    row: &QueryResult,
+    identity: &SocialGraphIndexDlqIdentity,
+    backend: DbBackend,
+) -> Result<(), SocialGraphIndexDlqReceiptError> {
+    let digest: Vec<u8> = row.try_get("", "payload_sha256").map_err(storage_error)?;
+    if digest != Sha256::digest(&identity.payload).to_vec()
+        || stored_uuid(row, "tenant_id", backend)? != identity.tenant_id
+        || stored_uuid(row, "event_id", backend)? != identity.event_id
+    {
+        return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
+    }
+    Ok(())
+}
+
+async fn projection_completion_row<C: ConnectionTrait>(
+    transaction: &C,
     group: &str,
     stream: &str,
     topic: &str,
@@ -1117,6 +1159,48 @@ mod tests {
             .register_required_event_types("rustok-social-graph-index", &[event_type.to_string()])
             .await
             .unwrap();
+    }
+
+    #[tokio::test]
+    async fn raw_projection_completion_requires_exact_physical_source_and_bytes() {
+        let (db, store) = standalone_sqlite_store().await;
+        db.execute_unprepared(
+            "CREATE TABLE social_graph_index_source_completions (
+                consumer_group TEXT NOT NULL, source_stream TEXT NOT NULL,
+                source_topic TEXT NOT NULL, source_partition INTEGER NOT NULL,
+                source_offset INTEGER NOT NULL, tenant_id TEXT NOT NULL,
+                event_id TEXT NOT NULL, payload_sha256 BLOB NOT NULL,
+                PRIMARY KEY (consumer_group, source_stream, source_topic, source_partition, source_offset)
+            )",
+        ).await.unwrap();
+        let original = identity(Uuid::new_v4(), Uuid::new_v4(), vec![1, 2, 3]);
+        let transaction = db.begin().await.unwrap();
+        SocialGraphIndexDlqReceiptStore::record_projection_completion(&transaction, &original)
+            .await.unwrap();
+        transaction.commit().await.unwrap();
+
+        let found = store.find_raw_projection_completion(
+            &original.consumer_group, &original.source_stream, &original.source_topic,
+            original.source_partition, original.source_offset, &original.payload,
+        ).await.unwrap();
+        assert_eq!(found, Some(original.clone()));
+        assert!(store.find_raw_projection_completion(
+            &original.consumer_group, &original.source_stream, &original.source_topic,
+            original.source_partition, original.source_offset + 1, &original.payload,
+        ).await.unwrap().is_none());
+        assert!(matches!(store.find_raw_projection_completion(
+            &original.consumer_group, &original.source_stream, &original.source_topic,
+            original.source_partition, original.source_offset, &[1, 2, 4],
+        ).await, Err(SocialGraphIndexDlqReceiptError::IdentityConflict)));
+
+        // SQLite deliberately permits injecting a contradictory owner decision;
+        // the production PostgreSQL fence prevents this state.
+        store.reserve_and_claim(&original, "fixture.poison", 1, Uuid::new_v4(),
+            Duration::from_secs(30)).await.unwrap();
+        assert!(matches!(store.find_raw_projection_completion(
+            &original.consumer_group, &original.source_stream, &original.source_topic,
+            original.source_partition, original.source_offset, &original.payload,
+        ).await, Err(SocialGraphIndexDlqReceiptError::IdentityConflict)));
     }
 
     #[test]

@@ -295,7 +295,12 @@ const rawStart = files.worker.indexOf("async fn process_decode_failure(");
 const ackStart = files.worker.indexOf("async fn acknowledge_raw_poison_result(", rawStart);
 const rawFlow = rawStart >= 0 && ackStart > rawStart
   ? files.worker.slice(rawStart, ackStart) : "";
+const projectionRecovery = rawFlow.indexOf("prepare_raw_projection_acknowledgement(failure)");
+const projectionAck = rawFlow.indexOf("group.acknowledge_decode_failure(failure)", projectionRecovery);
 const ownerRecovery = rawFlow.indexOf("find_raw_owner_dlq_recovery(failure)");
+if (projectionRecovery < 0 || projectionAck <= projectionRecovery || ownerRecovery <= projectionAck) {
+  failures.push("Social Graph must recover positive physical completion before poison selection");
+}
 const ownerAck = rawFlow.indexOf("acknowledge_raw_owner_dlq(failure, recovery", ownerRecovery);
 const shared = rawFlow.indexOf("establish_neutral_poison_result(");
 if (ownerRecovery < 0 || ownerAck <= ownerRecovery || shared <= ownerAck) {

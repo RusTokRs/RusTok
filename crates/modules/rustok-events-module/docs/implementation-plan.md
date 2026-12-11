@@ -74,8 +74,12 @@ evolves in its owning crates.
   completion transaction on a separate connection, checks the neutral claim
   cannot finish before commit, then checks both poison stores reject it.
   Actual broker projection concurrency evidence remains open.
-  Historical logical inbox rows cannot be safely mapped to physical sources,
-  and raw positive-result ACK recovery plus completion retention are pending.
+  Historical logical inbox rows cannot be safely mapped to physical sources.
+  Raw positive-result ACK recovery now checks exact coordinates and SHA-256
+  before neutral poison selection, prepares owner retention, and uses Events
+  ACK without projecting or publishing again. Recovery execution evidence and
+  source-incarnation-bound replay floor/compaction remain open. Retain positive
+  completions without TTL until that boundary is proven.
   Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.
   Events admits cursor opening against shutdown for all three consumers and

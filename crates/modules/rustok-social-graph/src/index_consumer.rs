@@ -673,6 +673,42 @@ impl SocialGraphIndexConsumer {
         Ok(())
     }
 
+    /// Prepare ACK recovery for a previously committed physical projection.
+    /// The stored coordinates and raw digest, not the current decoder, establish
+    /// the terminal owner result. The host must exclude neutral poison before
+    /// committing the broker offset. No projection or publication is performed.
+    pub async fn prepare_raw_projection_acknowledgement(
+        &self,
+        failure: &ContractDecodeFailure,
+    ) -> Result<bool, SocialGraphIndexConsumerError> {
+        let Some(identity) = self.dlq_receipts.find_raw_projection_completion(
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, failure.stream(), failure.topic(),
+            failure.partition(), failure.offset(), failure.raw_payload(),
+        ).await? else {
+            return Ok(false);
+        };
+        let candidate = failure.candidate_envelope_identity();
+        if let Some((event_id, tenant_id, event_type, _)) = candidate
+            && (event_id != identity.event_id || tenant_id != identity.tenant_id
+                || event_type != SOCIAL_GRAPH_INDEX_EVENT_TYPE)
+        {
+            return Err(SocialGraphIndexDlqReceiptError::IdentityConflict.into());
+        }
+        if self.projector.source_retention == SourceRetention::Outbox {
+            if let Some((event_id, tenant_id, event_type, payload)) = candidate {
+                self.projector.acknowledge_outbox_payload(event_id, tenant_id, event_type, payload)
+                    .await?;
+            } else {
+                OutboxConsumer::new(self.projector.db.clone())
+                    .backfill_contract_acknowledgement(
+                        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, identity.event_id,
+                        identity.tenant_id, SOCIAL_GRAPH_INDEX_EVENT_TYPE,
+                    ).await.map_err(|error| SocialGraphIndexConsumerError::Outbox(error.to_string()))?;
+            }
+        }
+        Ok(true)
+    }
+
     /// Look for an owner DLQ decision before the host may choose neutral poison.
     pub async fn find_raw_owner_dlq_recovery(
         &self,

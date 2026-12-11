@@ -461,7 +461,19 @@ async fn handle_decode_failure(
                 worker = METRICS_CONSUMER,
                 error_code = failure.stable_error_code(),
                 recovered,
-                "Undecodable Social Graph Index delivery reached a durable neutral result and was acknowledged"
+                "Undecodable Social Graph Index delivery reached a durable poison result and was acknowledged"
+            );
+            Ok(())
+        }
+        Ok(RawPoisonCompletion::ProjectionRecovered) => {
+            runtime_consumer_metrics::complete_delivery(
+                METRICS_CONSUMER, "decode_projection_recovered",
+                delivery_started.elapsed(), Some(failure.offset()),
+            );
+            tracing::info!(
+                worker = METRICS_CONSUMER,
+                error_code = failure.stable_error_code(),
+                "Undecodable Social Graph Index delivery recovered a committed projection and was acknowledged"
             );
             Ok(())
         }
@@ -506,6 +518,7 @@ enum DlqPublishCompletion {
 #[derive(Debug)]
 enum RawPoisonCompletion {
     Completed { recovered: bool },
+    ProjectionRecovered,
     Stopped,
 }
 
@@ -776,6 +789,45 @@ async fn process_decode_failure(
     // second neutral terminal result for the same physical source.
     let mut attempt = 1;
     loop {
+        match consumer.prepare_raw_projection_acknowledgement(failure).await {
+            Ok(false) => {}
+            Ok(true) => {
+                match lookup_neutral_poison_receipt(poison_receipts, &identity, policy, stop_rx).await {
+                    Ok(None) => {}
+                    Ok(Some(_)) => return Err("conflicting projection and neutral poison receipts; reconciliation required".to_owned()),
+                    Err(NeutralPoisonError::Stopped) => return Ok(RawPoisonCompletion::Stopped),
+                    Err(error) => return Err(format!("neutral poison conflict lookup failed [{error:?}]")),
+                }
+                match group.acknowledge_decode_failure(failure).await {
+                    Ok(()) => return Ok(RawPoisonCompletion::ProjectionRecovered),
+                    Err(error) => {
+                        let error = SocialGraphIndexConsumerError::Transport(error.to_string());
+                        if !config.retry.can_retry(attempt) {
+                            runtime_consumer_metrics::record_failure(
+                                METRICS_CONSUMER, STAGE_ACKNOWLEDGEMENT, error.stable_code(),
+                            );
+                            return Err(format!("projection acknowledgement recovery failed [{}]", error.stable_code()));
+                        }
+                        if wait_raw_owner_recovery_retry(&error, STAGE_ACKNOWLEDGEMENT, attempt, config, stop_rx).await {
+                            return Ok(RawPoisonCompletion::Stopped);
+                        }
+                        attempt += 1;
+                        continue;
+                    }
+                }
+            }
+            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
+                if wait_raw_owner_recovery_retry(&error, STAGE_POISON_RECEIPT, attempt, config, stop_rx).await {
+                    return Ok(RawPoisonCompletion::Stopped);
+                }
+                attempt += 1;
+                continue;
+            }
+            Err(error) => {
+                runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_POISON_RECEIPT, error.stable_code());
+                return Err(format!("physical projection recovery failed [{}]", error.stable_code()));
+            }
+        }
         let recovery = consumer.find_raw_owner_dlq_recovery(failure).await;
         match recovery {
             Ok(None) => break,
@@ -850,7 +902,7 @@ async fn wait_raw_owner_recovery_retry(
     runtime_consumer_metrics::record_retry(METRICS_CONSUMER, stage);
     let delay_ms = config.retry.retry_delay_ms(attempt);
     tracing::warn!(error_code = error.stable_code(), attempt, retry_delay_ms = delay_ms,
-        "Existing owner DLQ recovery failed; retaining source offset");
+        "Existing owner result recovery failed; retaining source offset");
     wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await
 }
 

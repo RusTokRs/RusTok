@@ -200,6 +200,10 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
 - For broker deliveries the physical source fence also covers Index admission;
   the owner records the positive physical completion in the same transaction
   (coordinates, owner identity, SHA-256). Both poison claims reject it.
+- `prepare_raw_projection_acknowledgement` verifies the exact positive physical
+  result and prepares any Outbox retention obligation without decoding or
+  applying a mutation. The host excludes neutral poison and invokes Events ACK.
+  A conflicting result or digest fails closed; no DLQ publication is performed.
 - The Index inbox/projection and exact tenant/type/payload-verified Outbox ACK
   commit in one caller-owned SQL transaction through
   `PostgresMutationStore::apply_in_transaction`.

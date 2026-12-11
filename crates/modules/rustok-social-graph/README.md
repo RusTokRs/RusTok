@@ -132,11 +132,17 @@ UI remain deferred until matching owner contracts are implemented.
   before admission and commit a physical source completion with the Index inbox
   and Outbox ACK. It retains coordinates, verified owner identity and SHA-256 of
   source bytes, not a second payload. Both poison stores reject a completed
-  physical delivery. Raw recovery of an already projected delivery currently
-  fails closed, pending owner ACK recovery; old inbox rows have no source
-  coordinates and cannot be safely backfilled. Stop older workers before
-  deploying this protocol. Completion retention/compaction requires a proven
-  non-replayable source boundary and is not implemented.
+  physical delivery. Undecodable redelivery recovers a positive completion by
+  exact group/stream/topic/partition/offset and SHA-256, verifies any candidate
+  identity, prepares Outbox retention if required, and acknowledges through
+  Events only after excluding neutral poison. It does not project or publish
+  again. Old inbox rows lack source coordinates and cannot be safely backfilled.
+  Stop older workers before deployment. Retain physical completions without a
+  time-to-live. Neither an ACK nor an Outbox receipt proves non-replayability:
+  cursor resets, broker restore and source recreation must also be excluded.
+  No automatic compaction is admitted until a durable source-incarnation-bound
+  replay floor and coordinated maintenance protocol exist. Tenant cascade
+  deletion is not a compaction mechanism. Runtime recovery evidence is pending.
 - Before typed projection the worker also checks the neutral receipt for the exact
   physical delivery. A decoder upgrade does not replace an existing poison choice;
   a now-validated envelope can satisfy matching Outbox retention before Events ACK.
