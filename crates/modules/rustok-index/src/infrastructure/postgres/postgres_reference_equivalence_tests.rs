@@ -608,10 +608,12 @@ fn scoped_filter_rejects_unsupported_paths_and_order() {
             ),
         ),
     ));
-    assert!(matches!(
-        fixture.registry.validate_localized_entity_query(&folded),
-        Err(crate::LocalizedEntityQueryValidationError::LinkedPathPending(_))
-    ));
+    assert!(
+        fixture
+            .registry
+            .validate_localized_entity_query(&folded)
+            .is_ok()
+    );
     folded.query.filter = Some(score.clone());
     assert!(matches!(
         fixture.registry.validate_localized_entity_query(&folded),

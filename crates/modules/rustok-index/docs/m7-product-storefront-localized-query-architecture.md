@@ -76,7 +76,7 @@ The M7 Product comparison continues to use these localized aliases:
 - `t3` any-locale predicate row;
 - `t4` lower-locale anti-duplicate candidate.
 
-M8 adds one-hop `AnyLinked` on the generic fold's anchor (`t0`). This does not change
+M8 adds `AnyLinked` scopes on the generic fold's anchor (`t0`). This does not change
 the M7 Product adapter's owner predicates or Direct serving. Projection and any-locale
 search keep their separate aliases.
 

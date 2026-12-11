@@ -83,6 +83,7 @@ requireMarkers('crates/modules/rustok-index/src/application/mod.rs', [
 
 requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/postgres_reference_equivalence_tests/hardening.rs', [
   'postgres_localized_scope_matches_only_on_the_admitted_anchor',
+  'postgres_localized_nested_scope_respects_anchor_and_target_admission',
 ]);
 
 const ordinaryCompiler = read('crates/modules/rustok-index/src/application/postgres_query_sql.rs');

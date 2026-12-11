@@ -474,6 +474,151 @@ async fn postgres_nested_aggregate_counts_only_the_bound_chain() -> TestResult<(
 
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
+async fn postgres_localized_nested_scope_respects_anchor_and_target_admission() -> TestResult<()> {
+    use crate::infrastructure::postgres::query_admission::PostgresIndexQueryAdmissionApplyError;
+    let test = PostgresTestDb::setup().await?;
+    let fixture = Fixture::with_nested_channels();
+    let channel = schema_ref("channel");
+    let variant = schema_ref("variant");
+    let row = |id| {
+        fixture
+            .records
+            .iter()
+            .find(|record| record.key.entity_id == Uuid::from_u128(id))
+            .unwrap()
+            .clone()
+    };
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    for record in &fixture.records {
+        save(&test.db, &fixture.registry, record.clone()).await?;
+    }
+    let translated = |id, locale: &str, title: &str| {
+        let mut record = row(id);
+        record.key.locale = Some(LocaleKey::new(locale).unwrap());
+        record
+            .fields
+            .insert(field_name("title"), IndexValue::String(title.to_owned()));
+        record.links.clear();
+        record
+    };
+    let mut french_variant = translated(11, "fr", "French variant");
+    french_variant.links.push(IndexLinkValue {
+        name: link("channels"),
+        targets: vec![LinkedEntityKey {
+            schema: channel.clone(),
+            entity_id: Uuid::from_u128(1),
+            locale: None,
+        }],
+    });
+    let mut french_product = translated(101, "fr", "needle in French");
+    french_product.links.push(IndexLinkValue {
+        name: link("variants"),
+        targets: vec![LinkedEntityKey {
+            schema: variant,
+            entity_id: french_variant.key.entity_id,
+            locale: french_variant.key.locale.clone(),
+        }],
+    });
+    for record in [
+        french_variant,
+        french_product,
+        translated(102, "fr", "French display"),
+        translated(102, "it", "needle in Italian"),
+        translated(103, "es", "Spanish fallback"),
+        translated(103, "it", "needle on a second product"),
+    ] {
+        save(&test.db, &fixture.registry, record).await?;
+    }
+
+    let scope = |name, predicate| FilterExpr::AnyLinked {
+        link: link(name),
+        predicate: Box::new(predicate),
+    };
+    let retail = linked_path(&["variants", "channels"], "name");
+    let title = root_path("title");
+    let mut base = query(
+        vec![title.clone()],
+        Some(scope(
+            "variants",
+            FilterExpr::And(vec![
+                FilterExpr::Gte(linked_path(&["variants"], "score"), IndexValue::Integer(7)),
+                scope(
+                    "channels",
+                    FilterExpr::Eq(retail.clone(), IndexValue::String("retail".to_owned())),
+                ),
+            ]),
+        )),
+        vec![],
+    );
+    base.scope.locale = Some(LocaleKey::new("fr")?);
+    base.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let mut request = LocalizedEntityQuery::new(
+        base,
+        Some(LocaleKey::new("es")?),
+        Some(FilterExpr::TextLike(title.clone(), "%needle%".to_owned())),
+    )
+    .with_localized_projection_fields([title]);
+
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    admissions.register(
+        "catalog",
+        channel.clone(),
+        PostgresQueryEntityAdmission::new("{{entity}}.source_version >= 2")?,
+    )?;
+    let port = PostgresIndexQueryPort::with_admissions(
+        test.db.clone(),
+        Arc::clone(&fixture.registry),
+        admissions.clone(),
+    );
+    // The target owner's predicate applies even to the second-hop alias.
+    let hidden = port.execute_localized_query(request.clone()).await?;
+    assert_eq!(hidden.exact_count, Some(0));
+    assert!(hidden.items.is_empty());
+
+    let mut current = row(1);
+    current.source_version = 2;
+    save(&test.db, &fixture.registry, current).await?;
+    let mut after = None;
+    for (id, display) in [(102, "French display"), (103, "Spanish fallback")] {
+        request.query.pagination = Pagination::Cursor { first: 1, after };
+        let page = port.execute_localized_query(request.clone()).await?;
+        // French links cannot rescue Product 101's split match on its English anchor.
+        assert_eq!(page.exact_count, Some(2));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+        assert_eq!(
+            page.items[0].fields[0].value,
+            IndexValue::String(display.to_owned())
+        );
+        after = page.next_cursor;
+    }
+    assert!(after.is_none());
+
+    // Per-target admission is not proof that every target in a chain is current.
+    admissions.require_current_link_targets("catalog", schema_ref("product"))?;
+    let governed = PostgresIndexQueryPort::with_admissions(
+        test.db.clone(),
+        Arc::clone(&fixture.registry),
+        admissions,
+    );
+    let expected_error =
+        PostgresIndexQueryAdmissionApplyError::NestedPathUnsupported { path: retail };
+    assert!(matches!(
+        governed.execute_localized_query(request).await,
+        Err(IndexQueryExecutionError::ContractPreparation { reference, details })
+            if reference == schema_ref("product") && details == expected_error.to_string()
+    ));
+    test.cleanup().await
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_localized_scope_matches_only_on_the_admitted_anchor() -> TestResult<()> {
     let test = PostgresTestDb::setup().await?;
     let fixture = Fixture::new();

@@ -499,8 +499,8 @@ needed for Direct.
       matching chain when each hop on the order path has one mandatory positive
       scope. The PostgreSQL fixture covers split matches, nested negation,
       cursor/count, aggregate order that excludes unmatched values at both
-      levels, and a tombstoned grandchild. Nested localized scopes and
-      owner-admitted multi-hop reads remain pending. Storefront stays Direct; this work
+      levels, and a tombstoned grandchild. The complete current-target check
+      still rejects owner-governed multi-hop reads. Storefront stays Direct; this work
       does not close the independent live M7 Events gate.
 - [ ] **Integrate locale and pagination.** Prove one identity per product across
       translations and links, requested/fallback display versus any-locale title match,
@@ -509,12 +509,13 @@ needed for Direct.
       and the independent reference agree through exact Decimal keys, nulls,
       stable ties, and a scoped aggregate that excludes non-matching children.
       Raw tokens, a changed aggregate, and a changed scope cannot continue a page.
-      The localized fold accepts a one-hop scope on the admitted identity
-      anchor, independently of display locale and root-only any-locale match.
+      The localized fold accepts nested scopes on the admitted identity anchor,
+      independently of display locale and root-only any-locale match.
       PostgreSQL covers a French row that cannot supply links to the English
-      anchor, requested versus fallback display, stale target recovery, and
-      cursor/count parity. Linked ordering/projection and any-locale linked
-      predicates remain rejected.
+      anchor, requested versus fallback display, hidden second-hop targets,
+      and cursor/count parity. Linked ordering/projection, any-locale linked
+      predicates, and multi-hop requests that require current-link availability
+      still fail closed.
 - [ ] **Publish commerce inputs selectively.** Start from Product, Variant and
       Channel. Add effective display prices, sellable availability, category membership,
       brand or selected Flex attributes only as the operation needs them. Owners

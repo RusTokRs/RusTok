@@ -19,7 +19,7 @@ pub enum LocalizedEntityQueryValidationError {
     LocaleRequiredSchema(SchemaRef),
     #[error("localized entity identity tie-break supports only asc or desc")]
     InvalidIdentityOrderDirection,
-    #[error("localized entity fold only supports linked paths in one-hop anchor scopes: {0:?}")]
+    #[error("localized entity fold only supports linked paths inside anchor filter scopes: {0:?}")]
     LinkedPathPending(FieldPath),
     #[error("any-locale identity predicate must reference root fields only: {0:?}")]
     AnyLocaleLinkedPath(FieldPath),
@@ -169,19 +169,15 @@ impl SchemaRegistry {
     }
 }
 
-// Ordinary validation already verifies that each scoped leaf addresses exactly
-// its bound child. Here we limit the localized fold to one-hop anchor scopes.
+// Ordinary validation already checks the full chain and each scoped leaf.
+// Only explicit scopes are supported for linked filtering on the anchor.
 fn unsupported_anchor_filter_path(filter: &FilterExpr) -> Option<&FieldPath> {
     match filter {
         FilterExpr::And(children) | FilterExpr::Or(children) => {
             children.iter().find_map(unsupported_anchor_filter_path)
         }
         FilterExpr::Not(child) => unsupported_anchor_filter_path(child),
-        FilterExpr::AnyLinked { predicate, .. } => {
-            let mut paths = Vec::new();
-            predicate.field_paths(&mut paths);
-            paths.into_iter().find(|path| path.links().len() != 1)
-        }
+        FilterExpr::AnyLinked { .. } => None,
         leaf => leaf.leaf_path().filter(|path| !path.links().is_empty()),
     }
 }

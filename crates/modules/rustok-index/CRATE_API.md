@@ -73,12 +73,14 @@ With no scope on the first link, the ordinary unscoped aggregate is unchanged.
 Owner-admitted multi-hop queries remain unsupported. Changing any scoped
 predicate invalidates the query continuation fingerprint.
 
-The ordinary filter of a `LocalizedEntityQuery` supports one-hop `AnyLinked` on
-the deterministic admitted identity anchor. Its linked children are independent
-of the requested/fallback display rows and the root-only `any_locale_filter`.
-Page and exact count resolve the same scope and apply the same owner/link
-admission. Nested linked scopes, unscoped linked predicates, and linked
-projections or ordering are not accepted in the localized fold.
+The ordinary filter of a `LocalizedEntityQuery` supports `AnyLinked`, including
+nested scopes, on the deterministic admitted identity anchor. Its linked children
+are independent of the requested/fallback display rows and the root-only
+`any_locale_filter`. Page and exact count resolve the same scope and apply the
+same owner rules at each hop. The separate current-link availability policy
+still rejects multi-hop queries that require complete target freshness.
+Unscoped linked predicates and linked projections or ordering are not accepted
+in the localized fold.
 
 ### Application
 
