@@ -82,7 +82,9 @@ The [maintenance policy tool](../scripts/README.md#aws-s3-cas-credential-fence-m
 implements read-only preflight, reviewed explicit policy application and
 readback for commercial AWS general-purpose buckets. Existing lifecycle or
 replication configuration prevents application; the policy also denies
-bucket-wide lifecycle, replication and ownership-control changes. Do not
+bucket-wide lifecycle, replication and ownership-control changes. Policy
+replacement disables automatic AWS CLI retries; an uncertain mutation must
+be inspected against the reviewed plan rather than submitted blindly. Do not
 apply it to a shared serving bucket without coordinated maintenance.
 This is not generic S3-compatible or local filesystem enforcement and does
 not establish credential reissuance prevention or external quiescence.

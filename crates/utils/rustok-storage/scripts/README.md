@@ -82,7 +82,10 @@ exact reviewed predecessor, conflicting reserved statement IDs and unsafe
 preconditions; exact desired-policy replay does not issue another write.
 It checks the resulting policy and preconditions again. An error after
 policy submission means the outcome is unconfirmed; inspect using the
-same plan rather than automatically rolling back or rebuilding it.
+same plan rather than automatically rolling back or rebuilding it. The policy
+mutation explicitly disables AWS CLI automatic retries, regardless of profile
+or environment retry settings. Read-only absence responses must match both
+the expected AWS error code and the exact operation.
 AWS policy administrators (including the bucket owner's root) can still
 change the policy. Exclusive administration is an operator requirement,
 not a provider-side compare-and-swap or a durable administrator fence.

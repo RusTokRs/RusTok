@@ -10,6 +10,7 @@ import copy
 import datetime
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -215,16 +216,23 @@ class AwsS3:
             args += ["--profile", self.profile]
         args += ["s3api", operation, "--bucket", self.target["bucket"],
                  "--expected-bucket-owner", self.target["owner"], *extra]
+        # A timed-out policy replacement may already have succeeded. Do not
+        # let AWS CLI retry a mutation without the reviewed predecessor check.
+        env = None
+        if operation == "put-bucket-policy":
+            env = {**os.environ, "AWS_MAX_ATTEMPTS": "1", "AWS_RETRY_MODE": "standard"}
         try:
-            result = subprocess.run(args, capture_output=True, timeout=90, check=False)
+            result = subprocess.run(args, capture_output=True, timeout=90, check=False, env=env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise FenceError(f"AWS {operation} unavailable or outcome unconfirmed") from exc
         if result.returncode:
             # Only the operation's precise absence code is an empty result.
             # AccessDenied, network errors and arbitrary stderr never qualify.
+            expected_operation = "".join(part.capitalize() for part in operation.split("-"))
             if absent and re.search(
                 rb"(?m)^An error occurred \(" + re.escape(absent.encode("ascii"))
-                + rb"\) when calling the [A-Za-z]+ operation:", result.stderr
+                + rb"\) when calling the " + re.escape(expected_operation.encode("ascii"))
+                + rb" operation:", result.stderr
             ):
                 return None
             raise FenceError(f"AWS {operation} failed; outcome unconfirmed")
