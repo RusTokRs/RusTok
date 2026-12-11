@@ -100,6 +100,12 @@ cursor identifies a position in the same tenant and same effective filters;
 it is not an authorization proof. Existing requests without dates retain
 their original cursor representation.
 
+An admitted user profile may deep-link to the mounted RBAC history view with
+`history_user_id`, a validated target UUID only. The destination performs its
+normal permission and session checks and starts the selected user's first
+page. Other criteria remain in view state. The link neither carries nor
+grants authority.
+
 ## Events and projections
 
 Existing built-in RBAC and generic user events are unchanged. The owner

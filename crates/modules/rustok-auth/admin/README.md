@@ -144,6 +144,11 @@ PEM, deployment paths or host credentials.
   choices carry both UUID and slug and the creation write rechecks authority
   under the transaction. The form holds its original tenant/session, clears
   the password on submission and requires a matching account receipt.
+- The user profile shows **Role history** only after the original direct
+  session receives the RBAC history capability and the host supplies an
+  available journal route. The link seeds the verified user UUID, not a
+  credential or authorization decision; the journal rechecks both
+  `logs:list` and `users:manage` before returning history.
 - User details ask the owner for role choices for the exact user UUID. The list
   is advisory, including eligible custom roles, and the write rechecks policy.
   Loading role choices requires `users:manage`; a denied or unavailable

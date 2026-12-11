@@ -206,6 +206,7 @@ users-create-statusLabel = Status (optional)
 users-create-submit = Create user
 users-create-title = Create new user
 users-detail-back = Back to users
+users-detail-roleHistory = Role history
 users-detail-cancel = Cancel
 users-detail-confirmDelete = Delete
 users-detail-createdAt = Created

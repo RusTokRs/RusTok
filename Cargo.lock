@@ -18494,6 +18494,7 @@ dependencies = [
  "async-graphql",
  "chrono",
  "leptos",
+ "leptos-ui-routing",
  "leptos_axum",
  "rustok-api",
  "rustok-auth-ui",

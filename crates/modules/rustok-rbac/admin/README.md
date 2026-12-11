@@ -36,6 +36,9 @@ uses the owner's cursor for each page. The optional exact user UUID matches
 the recorded target even after account deletion. Optional date bounds are
 inclusive UTC calendar days and combine with the UUID. Applying or clearing
 changed filters returns to the first page and does not alter the page URL.
+The user profile can link to `/modules/rbac?history_user_id=<uuid>` under
+the current admin mount. The journal opens with that user only after its
+own admission. No date range or cursor is carried by the link.
 
 ## Interactions
 

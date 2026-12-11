@@ -2,8 +2,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::hooks::{use_navigate, use_params};
 use leptos_router::params::Params;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
-use rustok_ui_core::UiRouteContext;
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
+use rustok_ui_core::{AdminQueryKey, UiRouteContext, encode_ui_query_pairs};
 use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Select, SelectOption};
 
@@ -14,6 +14,7 @@ use crate::i18n::{auth_transport_error_message, t};
 use crate::model::{UserAdminScope, UserRoleChoice, matches_user_identity};
 use crate::transport::{
     delete_user_details, fetch_user, fetch_user_role_choices, update_user_details,
+    user_creation_scope,
 };
 use crate::ui::components::{Button, Input, PageHeader};
 
@@ -94,7 +95,9 @@ struct UserParams {
 }
 
 #[component]
-pub fn UserDetails() -> impl IntoView {
+pub fn UserDetails(
+    #[prop(optional)] role_history_route: Option<Signal<Option<String>>>,
+) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = StoredValue::new(route_context.locale);
     let t_local =
@@ -102,6 +105,8 @@ pub fn UserDetails() -> impl IntoView {
 
     let token = use_token();
     let tenant = use_tenant();
+    let auth = use_auth();
+    let client_scope = Signal::derive(move || auth.client_scope());
     let navigate = use_navigate();
     let params = use_params::<UserParams>();
 
@@ -120,11 +125,45 @@ pub fn UserDetails() -> impl IntoView {
             && tenant.try_get_untracked().as_ref() == Some(&intent.tenant)
     };
     let user_resource = loaded_resource(
-        move || (current_user_id(), token.get(), tenant.get()),
-        move |(user_id, token_value, tenant_value)| async move {
-            fetch_user(user_id, token_value, tenant_value).await
+        move || {
+            (
+                current_user_id(),
+                token.get(),
+                tenant.get(),
+                client_scope.get().generation,
+            )
+        },
+        move |(user_id, token_value, tenant_value, generation)| async move {
+            (
+                generation,
+                fetch_user(user_id, token_value, tenant_value).await,
+            )
         },
     );
+
+    let role_history_href = Signal::derive(move || {
+        let current = client_scope.get();
+        if !current.is_ready() {
+            return None;
+        }
+        let base = role_history_route?.get()?;
+        let (generation, snapshot) = user_resource.get()?;
+        let snapshot = snapshot.ok()?;
+        if generation != current.generation || !snapshot.role_history_allowed {
+            return None;
+        }
+        let scope = user_creation_scope(token.get().as_deref(), tenant.get())?;
+        if snapshot.scope.as_ref() != Some(&scope) {
+            return None;
+        }
+        let user = snapshot.user?;
+        if !matches_user_identity(&current_user_id(), &user.id) {
+            return None;
+        }
+        let user_id = user.id.parse::<uuid::Uuid>().ok()?.to_string();
+        let query = encode_ui_query_pairs(&[(AdminQueryKey::HistoryUserId.as_str(), &user_id)]);
+        Some(format!("{base}?{query}"))
+    });
 
     let (is_editing, set_is_editing) = signal(false);
     let edit_name = signal(String::new());
@@ -151,7 +190,11 @@ pub fn UserDetails() -> impl IntoView {
     let cancel_edit = Callback::new(move |_| close_edit());
 
     let observed_user = move || {
-        let snapshot = user_resource.get_untracked()?.ok()?;
+        let (generation, result) = user_resource.get_untracked()?;
+        if generation != client_scope.get_untracked().generation {
+            return None;
+        }
+        let snapshot = result.ok()?;
         let user = snapshot.user?;
         let intent = UserDetailsIntent {
             id: user.id.clone(),
@@ -374,8 +417,14 @@ pub fn UserDetails() -> impl IntoView {
                         {t_local("users.detail.back", "Back to users")}
                     </Button>
                     <Suspense fallback=|| ()>
+                    {move || (!is_editing.get() && delete_intent.with(Option::is_none))
+                        .then(|| role_history_href.get()).flatten().map(|href| view! {
+                            <a href=href class="inline-flex h-9 items-center rounded-md border border-input px-3 text-sm hover:bg-accent">
+                                {t_local("users.detail.roleHistory", "Role history")}
+                            </a>
+                        })}
                     <Show when=move || !is_editing.get()
-                        && user_resource.with(|response| response.as_ref().is_some_and(|result|
+                        && user_resource.with(|response| response.as_ref().is_some_and(|(_, result)|
                             result.as_ref().is_ok_and(|snapshot| snapshot.user.is_some() && snapshot.scope.is_some())
                         ))>
                         <Button
@@ -488,7 +537,7 @@ pub fn UserDetails() -> impl IntoView {
                         </p>
                     }
                 >
-                    {move || match user_resource.get() {
+                    {move || match user_resource.get().map(|(_, result)| result) {
                         None => view! {
                             <p class="text-sm text-muted-foreground">
                                 {t_local("users.detail.pending", "Waiting for response...")}

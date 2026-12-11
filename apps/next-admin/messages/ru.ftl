@@ -395,6 +395,7 @@ users-access-denied = У вас нет прав просматривать сп�
 users-access-listDenied = Вы можете создавать пользователей, но список вам недоступен.
 users-access-unavailable = Не удалось проверить доступ к разделу «Пользователи».
 users-detail-back = Назад к списку
+users-detail-roleHistory = История ролей
 users-detail-cancel = Отмена
 users-detail-confirmDelete = Удалить
 users-detail-delete = Удалить

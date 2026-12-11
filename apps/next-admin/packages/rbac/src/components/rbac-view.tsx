@@ -29,6 +29,7 @@ interface RbacViewProps {
   platformPermissions: PlatformPermissionItem[];
   writeCapabilities: RbacWriteCapabilities;
   historyAllowed: boolean;
+  initialHistoryUser?: string | null;
   onAuthorityChanged: () => void;
   token?: string | null;
   tenantSlug: string;
@@ -41,6 +42,7 @@ export function RbacView({
   platformPermissions,
   writeCapabilities,
   historyAllowed,
+  initialHistoryUser = null,
   onAuthorityChanged,
   token,
   tenantSlug,
@@ -93,7 +95,7 @@ export function RbacView({
 
   return (
     <div className='space-y-6'>
-      <Tabs defaultValue='roles' className='w-full'>
+      <Tabs defaultValue={historyAllowed && initialHistoryUser ? 'assignment-history' : 'roles'} className='w-full'>
         <div className='flex flex-col justify-between gap-4 pb-2 sm:flex-row sm:items-center'>
           <TabsList>
             <TabsTrigger value='roles' className='flex items-center gap-2'>
@@ -150,7 +152,8 @@ export function RbacView({
         </TabsContent>
         {historyAllowed && (
           <TabsContent value='assignment-history' className='mt-4'>
-            <AssignmentHistory tenantId={tenantId} tenantSlug={tenantSlug} expectedSessionId={expectedSessionId} />
+            <AssignmentHistory tenantId={tenantId} tenantSlug={tenantSlug} expectedSessionId={expectedSessionId}
+              initialUserId={initialHistoryUser} />
           </TabsContent>
         )}
       </Tabs>

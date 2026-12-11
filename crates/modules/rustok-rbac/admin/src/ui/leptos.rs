@@ -3,7 +3,7 @@ use leptos::task::spawn_local;
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_current_user, use_tenant, use_token};
 use rustok_grid::{ColumnFilters, GridColumnDef, GridPagination, RowSelection};
 use rustok_grid_leptos::{DataGrid, GridCursorPagination};
-use rustok_ui_core::UiRouteContext;
+use rustok_ui_core::{AdminQueryKey, UiRouteContext};
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Label, Select, SelectOption, Size, Textarea};
 
 use crate::core::{
@@ -35,6 +35,8 @@ pub fn RbacAdmin() -> impl IntoView {
     let current_user = use_current_user();
     let auth = use_auth();
     let client_scope = Signal::derive(move || auth.client_scope());
+    let history_user_query =
+        leptos_ui_routing::use_route_query_value(AdminQueryKey::HistoryUserId.as_str());
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let locale_source = locale.clone();
     let (refresh_epoch, set_refresh_epoch) = signal(0_u64);
@@ -114,6 +116,9 @@ pub fn RbacAdmin() -> impl IntoView {
                             let role_token = token.get();
                             let role_tenant = tenant.get();
                             let observed_client = client_scope.get();
+                            let initial_history_user = history_user_query.with(|query| {
+                                query.as_deref().and_then(|value| crate::core::parse_history_user_filter(value).ok().flatten())
+                            });
                             let history = mutation_scope.clone().filter(|scope| {
                                 observed_client.is_ready() && data.role_assignment_history_allowed
                                     && !data.tenant_slug.is_empty()
@@ -132,7 +137,8 @@ pub fn RbacAdmin() -> impl IntoView {
                                         && tenant.with(|value| tenant_at_open.with_value(|expected| value == expected))
                                 });
                                 view! { <RoleAssignmentHistory scope=scope token=role_token.clone()
-                                    tenant=role_tenant.clone() locale=loc.clone() is_current=is_current /> }
+                                    tenant=role_tenant.clone() locale=loc.clone() is_current=is_current
+                                    initial_user_id=initial_history_user /> }
                             });
 
                             view! {
@@ -1173,6 +1179,7 @@ fn RoleAssignmentHistory(
     tenant: Option<String>,
     locale: Option<String>,
     is_current: Signal<bool>,
+    initial_user_id: Option<uuid::Uuid>,
 ) -> impl IntoView {
     use crate::core::InvalidHistoryFilters;
     use crate::model::RoleAssignmentHistoryEntry;
@@ -1180,12 +1187,19 @@ fn RoleAssignmentHistory(
     let loc = StoredValue::new(locale);
     let label =
         move |key: &str, fallback: &str| loc.with_value(|loc| t(loc.as_deref(), key, fallback));
-    let navigation = RwSignal::new(RoleHistoryNavigation::default());
-    let (user_draft, set_user_draft) = signal(String::new());
+    let navigation = RwSignal::new(RoleHistoryNavigation {
+        filters: crate::model::RoleAssignmentHistoryFilters {
+            user_id: initial_user_id,
+            ..Default::default()
+        },
+        ..Default::default()
+    });
+    let (user_draft, set_user_draft) =
+        signal(initial_user_id.map(|id| id.to_string()).unwrap_or_default());
     let (from_draft, set_from_draft) = signal(String::new());
     let (through_draft, set_through_draft) = signal(String::new());
     let filter_error = RwSignal::new(None::<InvalidHistoryFilters>);
-    let open = RwSignal::new(false);
+    let open = RwSignal::new(initial_user_id.is_some());
     let data = loaded_resource(
         move || {
             navigation.with(|nav| {

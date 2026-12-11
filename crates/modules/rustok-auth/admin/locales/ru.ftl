@@ -206,6 +206,7 @@ users-create-statusLabel = Статус (необязательно)
 users-create-submit = Создать
 users-create-title = Создание нового пользователя
 users-detail-back = Назад к списку
+users-detail-roleHistory = История ролей
 users-detail-cancel = Отмена
 users-detail-confirmDelete = Удалить
 users-detail-createdAt = Создан

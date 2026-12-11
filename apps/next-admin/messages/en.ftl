@@ -394,6 +394,7 @@ users-access-denied = You do not have permission to view or create users in this
 users-access-listDenied = You can create users, but you do not have access to the user list.
 users-access-unavailable = Could not check access to Users.
 users-detail-back = Back to users
+users-detail-roleHistory = Role history
 users-detail-cancel = Cancel
 users-detail-confirmDelete = Delete
 users-detail-delete = Delete

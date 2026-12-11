@@ -46,7 +46,11 @@ An optional exact user UUID filters the historical target, including deleted
 accounts. The optional UTC date bounds are inclusive and combine with the
 UUID filter. Applying or clearing changed filters resets pagination; refresh
 restarts the applied filters from their newest page. The filters are not
-placed in the page URL. No current name or role lookup is used.
+written to the page URL. **Role history** in a user profile is an explicit
+handoff to `/dashboard/roles?history_user_id=<uuid>`. The UUID only seeds the
+initial filter and opens the history tab if the owner admits that session.
+It carries no permission, date range, or page cursor. No current name or
+role lookup is used to reinterpret records.
 
 ## Filtering
 

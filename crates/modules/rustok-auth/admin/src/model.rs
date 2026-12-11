@@ -137,6 +137,8 @@ pub struct GraphqlUser {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GraphqlUserResponse {
     pub user: Option<GraphqlUser>,
+    #[serde(default, rename = "rbacRoleAssignmentHistoryAllowed")]
+    pub role_history_allowed: bool,
 }
 
 /// Non-secret intent details returned by the same transport as the user observation.
@@ -186,6 +188,8 @@ impl UserAdminScope {
 pub struct UserDetailsSnapshot {
     pub user: Option<GraphqlUser>,
     pub scope: Option<UserAdminScope>,
+    #[serde(default)]
+    pub role_history_allowed: bool,
 }
 
 pub fn matches_user_identity(requested: &str, returned: &str) -> bool {

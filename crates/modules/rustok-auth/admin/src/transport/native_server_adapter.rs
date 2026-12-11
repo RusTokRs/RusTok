@@ -423,8 +423,17 @@ pub async fn user_details_native(id: String) -> Result<UserDetailsSnapshot, Serv
             None => None,
         };
 
+        // A UI hint only; the RBAC reader still checks its own live session
+        // and tenant authority before and after every page read.
+        let role_history_allowed = !auth.user_id.is_nil()
+            && !auth.session_id.is_nil()
+            && rustok_rbac::has_role_assignment_history_permission(&auth.permissions)
+            && leptos_axum::extract::<rustok_api::AuthPrincipalContext>()
+                .await
+                .is_ok_and(|principal| principal.kind.is_direct_user());
         Ok(UserDetailsSnapshot {
             user,
+            role_history_allowed,
             scope: (!auth.session_id.is_nil()).then_some(UserAdminScope::Native {
                 tenant_id: tenant.id,
                 session_id: auth.session_id,

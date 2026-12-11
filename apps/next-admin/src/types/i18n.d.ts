@@ -3154,6 +3154,8 @@ export type AppMessageKey =
   | 'users.detail.role'
   | 'users-detail-role-select-placeholder'
   | 'users.detail.role.select.placeholder'
+  | 'users-detail-roleHistory'
+  | 'users.detail.roleHistory'
   | 'users-detail-save'
   | 'users.detail.save'
   | 'users-detail-saving'
@@ -6498,6 +6500,8 @@ export interface AppMessageArgs {
   'users.detail.role'?: Record<string, never>;
   'users-detail-role-select-placeholder'?: Record<string, never>;
   'users.detail.role.select.placeholder'?: Record<string, never>;
+  'users-detail-roleHistory'?: Record<string, never>;
+  'users.detail.roleHistory'?: Record<string, never>;
   'users-detail-save'?: Record<string, never>;
   'users.detail.save'?: Record<string, never>;
   'users-detail-saving'?: Record<string, never>;
@@ -9843,6 +9847,8 @@ export interface AppMessages {
   'users.detail.role': Record<string, never>;
   'users-detail-role-select-placeholder': Record<string, never>;
   'users.detail.role.select.placeholder': Record<string, never>;
+  'users-detail-roleHistory': Record<string, never>;
+  'users.detail.roleHistory': Record<string, never>;
   'users-detail-save': Record<string, never>;
   'users.detail.save': Record<string, never>;
   'users-detail-saving': Record<string, never>;

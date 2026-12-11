@@ -25,19 +25,24 @@ function RoleLabel({ role }: { role: HistoryRole }) {
 export function AssignmentHistory({
   tenantId,
   tenantSlug,
-  expectedSessionId
+  expectedSessionId,
+  initialUserId = null
 }: {
   tenantId: string;
   tenantSlug: string;
   expectedSessionId: string;
+  initialUserId?: string | null;
 }) {
   const t = useTranslations('rbac');
   const formatter = useFormatter();
   const [{ filters, cursors }, setNavigation] = useState<{
     filters: HistoryFilters;
     cursors: (string | null)[];
-  }>({ filters: EMPTY_HISTORY_FILTERS, cursors: [null] });
-  const [userDraft, setUserDraft] = useState('');
+  }>({
+    filters: { ...EMPTY_HISTORY_FILTERS, userId: initialUserId },
+    cursors: [null]
+  });
+  const [userDraft, setUserDraft] = useState(initialUserId ?? '');
   const [fromDraft, setFromDraft] = useState('');
   const [throughDraft, setThroughDraft] = useState('');
   const [filterError, setFilterError] = useState<'user' | 'dates' | null>(null);

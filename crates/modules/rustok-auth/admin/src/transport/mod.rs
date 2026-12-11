@@ -235,10 +235,9 @@ pub const USERS_QUERY: &str = "query Users($pagination: PaginationInput, $filter
 pub const USERS_QUERY_HASH: &str =
     "ff1e132e28d2e1c804d8d5ade5966307e17685b9f4b39262d70ecaa4d49abb66";
 
-pub const USER_DETAILS_QUERY: &str =
-    "query User($id: UUID!) { user(id: $id) { id email name role status createdAt tenantName } }";
+pub const USER_DETAILS_QUERY: &str = "query User($id: UUID!) { rbacRoleAssignmentHistoryAllowed user(id: $id) { id email name role status createdAt tenantName } }";
 pub const USER_DETAILS_QUERY_HASH: &str =
-    "85f7f7ba212ab47e951fcf7dbb30bb918e66b88710574a576b0088877653f3b7";
+    "e7eb73b1e1e7002f6aa94692bdb89bc65497ab2acb8c70f002df6e66613ce086";
 
 pub const OAUTH_APPS_QUERY: &str = r#"
 query OAuthApps($limit: Int) {
@@ -470,6 +469,7 @@ pub async fn fetch_user(
             UserDetailsSnapshot {
                 user: response.user,
                 scope,
+                role_history_allowed: response.role_history_allowed,
             }
         }
     };
