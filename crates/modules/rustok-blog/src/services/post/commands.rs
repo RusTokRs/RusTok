@@ -1,6 +1,7 @@
 use super::*;
 
 mod create;
+mod editorial;
 
 impl PostService {
     #[instrument(skip(self, security, input))]
@@ -11,38 +12,48 @@ impl PostService {
         security: SecurityContext,
         input: UpdatePostInput,
     ) -> BlogResult<()> {
-        self.update_post_inner(tenant_id, post_id, security, input, false)
-            .await
+        self.authorize_post_update(tenant_id, post_id, &security).await?;
+        let txn = self.db.begin().await?;
+        match self.update_post_in_tx(&txn, tenant_id, post_id, security, input, false).await {
+            Ok(_) => {
+                txn.commit().await?;
+                Ok(())
+            }
+            Err(error) => {
+                txn.rollback().await?;
+                Err(error)
+            }
+        }
     }
 
-    /// Edit only an unscheduled editorial draft. A scheduled draft has already
-    /// been approved for publication and is not an AI editorial target.
-    pub async fn update_editorial_draft(
+    async fn authorize_post_update(
         &self,
         tenant_id: Uuid,
         post_id: Uuid,
-        security: SecurityContext,
-        input: UpdatePostInput,
+        security: &SecurityContext,
     ) -> BlogResult<()> {
-        if input.scheduled_at.is_changed() {
-            return Err(BlogError::validation(
-                "Editorial draft copy cannot change the schedule",
-            ));
-        }
-        self.update_post_inner(tenant_id, post_id, security, input, true)
-            .await
+        enforce_scope(security, Resource::BlogPosts, Action::Update)?;
+        let post = self.find_post(tenant_id, post_id).await?;
+        enforce_owned_scope(security, Resource::BlogPosts, Action::Update, post.author_id)
     }
 
-    async fn update_post_inner(
+    /// The caller owns commit and rollback, including receipt completion where
+    /// the command has a durable identity. Both edit paths use the same writes.
+    async fn update_post_in_tx(
         &self,
+        txn: &DatabaseTransaction,
         tenant_id: Uuid,
         post_id: Uuid,
         security: SecurityContext,
         input: UpdatePostInput,
         editorial_draft_only: bool,
-    ) -> BlogResult<()> {
+    ) -> BlogResult<i32> {
         enforce_scope(&security, Resource::BlogPosts, Action::Update)?;
-        let post = self.find_post(tenant_id, post_id).await?;
+        // Preserve the owner lock order: tag attachment writer before post.
+        if input.tags.is_some() {
+            lock_tag_attachments_writer_in_tx(txn, tenant_id).await?;
+        }
+        let post = Self::lock_post_in_tx(txn, tenant_id, post_id).await?;
         enforce_owned_scope(
             &security,
             Resource::BlogPosts,
@@ -193,36 +204,26 @@ impl PostService {
             && !has_translation_change
             && !has_relation_change
         {
-            // The initial read is only a preflight snapshot. Confirm its
-            // version/author/status in the write transaction before acknowledging
-            // the empty patch, so a concurrent transition cannot turn a stale
-            // no-op into a false success.
-            let txn = self.db.begin().await.map_err(BlogError::from)?;
-            Self::confirm_post_snapshot_in_tx(&txn, tenant_id, &post).await?;
-            txn.commit().await.map_err(BlogError::from)?;
-            return Ok(());
+            // Confirm the locked snapshot with the SQLite write fence as well.
+            Self::confirm_post_snapshot_in_tx(txn, tenant_id, &post).await?;
+            return Ok(post.version);
         }
 
         let full_reindex = has_owner_change || has_relation_change;
         let next_version = Self::next_persisted_version(post.version)?;
-        // Validated before the transaction opens: an invalid schedule must not hold a
-        // pooled connection while it is rejected.
+        // Validate the schedule against the transaction's authoritative snapshot.
         let now = chrono::Utc::now();
         let next_schedule =
             validate_schedule_for_update(&scheduled_at, storage_to_status(&post.status)?, now)?;
-        let txn = self.db.begin().await.map_err(BlogError::from)?;
-        if tags.is_some() {
-            lock_tag_attachments_writer_in_tx(&txn, tenant_id).await?;
-        }
 
         if let Some(ref slug) = normalized_slug {
-            self.ensure_slug_unique_in_tx(&txn, tenant_id, slug, Some(post_id))
+            self.ensure_slug_unique_in_tx(txn, tenant_id, slug, Some(post_id))
                 .await?;
         }
         if let Patch::Set(category_id) = category_id.as_ref() {
             CategoryCommandCore::ensure_exists_in_tx(
                 &*self.taxonomy_port,
-                &txn,
+                txn,
                 tenant_id,
                 *category_id,
             )
@@ -309,7 +310,7 @@ impl PostService {
             }
         }
         let normalized_slug_for_error = normalized_slug.clone();
-        let result = update.exec(&txn).await.map_err(|error| {
+        let result = update.exec(txn).await.map_err(|error| {
             if normalized_slug_for_error.is_some() && PostService::is_unique_constraint(&error) {
                 BlogError::duplicate_slug(normalized_slug_for_error.clone().unwrap_or_default())
             } else {
@@ -328,7 +329,7 @@ impl PostService {
             // The previous route becomes a permanent redirect to the new
             // canonical route; `CanonicalUrlChanged` drives SEO redirects.
             self.claim_post_route_in_tx(
-                &txn,
+                txn,
                 tenant_id,
                 security.user_id,
                 post_id,
@@ -345,7 +346,7 @@ impl PostService {
                 )
             })?;
             self.upsert_translation_in_tx(
-                &txn,
+                txn,
                 tenant_id,
                 post_id,
                 locale,
@@ -362,7 +363,7 @@ impl PostService {
         }
 
         if let Some(channel_slugs) = normalized_channels {
-            self.replace_channel_visibility_in_tx(&txn, tenant_id, post_id, &channel_slugs)
+            self.replace_channel_visibility_in_tx(txn, tenant_id, post_id, &channel_slugs)
                 .await?;
         }
         if let Some(tags) = tags {
@@ -371,7 +372,7 @@ impl PostService {
             })?;
             sync_post_tags_in_tx(
                 &*self.taxonomy_port,
-                &txn,
+                txn,
                 tenant_id,
                 post_id,
                 &tags,
@@ -407,7 +408,7 @@ impl PostService {
             None
         } {
             self.event_bus
-                .publish_in_tx(&txn, tenant_id, security.user_id, event)
+                .publish_in_tx(txn, tenant_id, security.user_id, event)
                 .await
                 .map_err(BlogError::from)?;
         }
@@ -417,7 +418,7 @@ impl PostService {
             Patch::Set(scheduled) => {
                 self.event_bus
                     .publish_in_tx(
-                        &txn,
+                        txn,
                         tenant_id,
                         security.user_id,
                         DomainEvent::BlogPostScheduled {
@@ -431,7 +432,7 @@ impl PostService {
             Patch::Clear => {
                 self.event_bus
                     .publish_in_tx(
-                        &txn,
+                        txn,
                         tenant_id,
                         security.user_id,
                         DomainEvent::BlogPostScheduleCancelled { post_id },
@@ -442,8 +443,7 @@ impl PostService {
             Patch::Keep => {}
         }
 
-        txn.commit().await.map_err(BlogError::from)?;
-        Ok(())
+        Ok(next_version)
     }
 
     #[instrument(skip(self, security))]

@@ -24,8 +24,10 @@ The connector uses the host-selected Blog Taxonomy port for owner commands.
 
 ### Input DTOs/Commands
 Prepare a new draft or read a target draft for editing; save generated plain
-text and editorial metadata using the AI-owned DTO. Create uses the AI run ID
-as the Blog command ID. Update requires the source Blog revision.
+text and editorial metadata using the AI-owned DTO. Create and update both use
+the retained AI command ID. Update also requires the source Blog revision.
+The update receipt acknowledges the committed revision; a subsequent detail
+read at another revision is a conflict, not an acknowledgement of that copy.
 
 ### Domain Invariants
 A write cannot publish or schedule. Published, archived and scheduled posts

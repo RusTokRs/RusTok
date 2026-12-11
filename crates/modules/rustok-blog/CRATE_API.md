@@ -115,6 +115,16 @@ An ordinary error (including permission loss before receipt lookup) is unresolve
 and does not authorize a new logical creation. REST retains its ordinary public
 error envelope; REST callers must preserve the key on errors.
 
+`PostService::update_editorial_draft` requires a non-nil caller command ID
+and positive source revision. Its receipt binds tenant, actor, target, operation
+and immutable input. It returns the originally committed revision, not a new
+detail snapshot. Current Update/Own authority is checked before replay; receipt
+lease ownership precedes the shared tag/post transaction locks, and the draft
+mutation, events and receipt complete atomically. Rejection is durable only
+after rollback. The AI adapter must refuse to identify a newer post revision as
+the result of the earlier command. Ordinary admin edits still use the version
+fence without a durable edit receipt.
+
 Replay validates the stored outcome as well as its JSON shape. Invalid success
 identities, unsupported rejection statuses or empty rejection codes/messages
 are invariant failures, never authoritative acknowledgements or rejections.
@@ -334,7 +344,7 @@ Blog lifecycle/content mutations publish typed Blog lifecycle/update or neutral
 reindex events through the Events publisher selected by the host. Tag commands,
 content promotion and demotion, Taxonomy translation, and Blog listeners use
 the same publisher within their owner transactions. Blog's owner-operation
-receipts remain in shared SQL storage for replay of post creation.
+receipts remain in shared SQL storage for replay of post creation and AI editorial updates.
 
 Comments lifecycle events are invalidation signals; their payload status and
 ULID ordering are not state authority. For each accepted `blog_post` event, the

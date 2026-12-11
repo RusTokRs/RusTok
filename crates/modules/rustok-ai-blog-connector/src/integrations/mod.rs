@@ -132,12 +132,13 @@ impl AiBlogDraftPort for EmbeddedBlogDrafts {
             .await?;
         let content = article_document_from_plain_text(&copy.body);
         let locale = context.locale;
-        let post_id = if let Some(target) = copy.target {
-            self.owner
+        let (post_id, expected_revision) = if let Some(target) = copy.target {
+            let revision = self.owner
                 .update_editorial_draft(
                     tenant_id,
                     target.id,
                     security.clone(),
+                    copy.command_id,
                     UpdatePostInput {
                         locale: Some(locale.clone()),
                         title: Some(copy.title),
@@ -157,9 +158,9 @@ impl AiBlogDraftPort for EmbeddedBlogDrafts {
                 )
                 .await
                 .map_err(blog_error)?;
-            target.id
+            (target.id, Some(revision))
         } else {
-            self.owner
+            let id = self.owner
                 .create_post(
                     tenant_id,
                     security.clone(),
@@ -182,13 +183,22 @@ impl AiBlogDraftPort for EmbeddedBlogDrafts {
                     },
                 )
                 .await
-                .map_err(blog_error)?
+                .map_err(blog_error)?;
+            (id, None)
         };
         let post = self
             .owner
             .get_post_with_locale_fallback(tenant_id, security, post_id, &locale, Some("en"))
             .await
             .map_err(blog_error)?;
+        // Receipt replay acknowledges the original revision. A later write
+        // must not be returned as the generated copy of this command.
+        if expected_revision.is_some_and(|revision| post.version != revision) {
+            return Err(PortError::conflict(
+                "ai_blog.draft_changed",
+                "Blog draft changed after the editorial edit was committed",
+            ));
+        }
         snapshot(post)
     }
 }

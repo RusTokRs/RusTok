@@ -528,6 +528,11 @@ policy is substituted.
 
 ## Known Limitations / Pending Implementation
 
+- AI editorial updates retain their caller command ID in the shared owner
+  receipt. The ordinary admin edit contract still has a revision fence but
+  no caller-retained edit receipt; a lost acknowledgement remains ambiguous.
+  A coordinated REST/GraphQL, Leptos and Next.js edit-command cutover is pending.
+
 Complete reference certification remains pending. Blog's shared test schema now
 applies actual identity creation, OAuth prerequisites, Outbox, Content, Taxonomy,
 all Channel migrations and Blog migrations on SQLite and PostgreSQL. The same

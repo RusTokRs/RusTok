@@ -983,3 +983,76 @@ async fn schedule_changes_require_publication_authority_and_equal_intents_are_no
         .await.unwrap();
     assert_eq!(post_edit_persisted_state(&db, scheduled_id).await, cancelled);
 }
+
+#[tokio::test]
+async fn editorial_edit_receipt_replays_original_revision_without_repeating_events() {
+    use rustok_api::Permission;
+
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let service = PostService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    );
+    let tenant = Uuid::new_v4();
+    let actor = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let post = service.create_post(tenant, actor.clone(), crate::tests::hardening::post_input("editorial-receipt")).await.unwrap();
+    let original = post_edit_persisted_state(&db, post).await;
+    let edit = UpdatePostInput {
+        locale: Some("en".into()),
+        title: Some("Edited draft".into()),
+        ..post_edit_input(original.0.version)
+    };
+    let command = Uuid::new_v4();
+    let revision = service.update_editorial_draft(tenant, post, actor.clone(), command, edit.clone()).await.unwrap();
+    assert_eq!(revision, original.0.version + 1);
+    let committed = post_edit_persisted_state(&db, post).await;
+    assert_eq!(committed.2.len(), original.2.len() + 1);
+    assert_eq!(service.update_editorial_draft(tenant, post, actor.clone(), command, edit.clone()).await.unwrap(), revision);
+    assert_eq!(post_edit_persisted_state(&db, post).await, committed);
+
+    let mut changed = edit.clone();
+    changed.title = Some("Rebound command".into());
+    assert_eq!(crate::BlogPublicError::from(service.update_editorial_draft(tenant, post, actor.clone(), command, changed).await.unwrap_err()).status, 409);
+    let denied = SecurityContext::from_permissions(UserRole::Admin, actor.user_id, [Permission::BLOG_POSTS_READ]);
+    assert!(matches!(service.update_editorial_draft(tenant, post, denied, command, edit.clone()).await, Err(BlogError::Forbidden(_))));
+    assert_eq!(post_edit_persisted_state(&db, post).await, committed);
+
+    service.update_post(tenant, post, actor.clone(), UpdatePostInput {
+        locale: Some("en".into()),
+        title: Some("Later edit".into()),
+        ..post_edit_input(revision)
+    }).await.unwrap();
+    let later = post_edit_persisted_state(&db, post).await;
+    assert_eq!(service.update_editorial_draft(tenant, post, actor, command, edit).await.unwrap(), revision);
+    assert_eq!(post_edit_persisted_state(&db, post).await, later);
+}
+
+#[tokio::test]
+async fn editorial_edit_rolls_back_when_event_write_fails_and_retries_same_command() {
+    let db = setup_test_db().await;
+    ensure_blog_schema(&db).await;
+    let service = PostService::new(
+        db.clone(),
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(db.clone()))),
+    );
+    let tenant = Uuid::new_v4();
+    let actor = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let post = service.create_post(tenant, actor.clone(), crate::tests::hardening::post_input("editorial-retry")).await.unwrap();
+    let original = post_edit_persisted_state(&db, post).await;
+    let edit = UpdatePostInput {
+        locale: Some("en".into()),
+        title: Some("Retry draft".into()),
+        ..post_edit_input(original.0.version)
+    };
+    let command = Uuid::new_v4();
+    use sea_orm::ConnectionTrait;
+    db.execute_unprepared("CREATE TRIGGER reject_editorial_event BEFORE INSERT ON sys_events BEGIN SELECT RAISE(ABORT, 'injected outbox failure'); END").await.unwrap();
+    assert!(service.update_editorial_draft(tenant, post, actor.clone(), command, edit.clone()).await.is_err());
+    assert_eq!(post_edit_persisted_state(&db, post).await, original);
+    db.execute_unprepared("DROP TRIGGER reject_editorial_event").await.unwrap();
+    let revision = service.update_editorial_draft(tenant, post, actor.clone(), command, edit.clone()).await.unwrap();
+    assert_eq!(revision, original.0.version + 1);
+    assert_eq!(service.update_editorial_draft(tenant, post, actor, command, edit).await.unwrap(), revision);
+    assert_eq!(post_edit_persisted_state(&db, post).await.2.len(), original.2.len() + 1);
+}

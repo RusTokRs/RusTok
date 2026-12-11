@@ -235,10 +235,29 @@ async fn registered_connector_saves_localized_drafts_and_rejects_stale_or_public
     };
     let mut french = request.clone();
     french.locale = "fr".into();
+    let french_edit = copy(Some(target), "Brouillon traduit");
     let localized = port
-        .save(french, PERMISSIONS, copy(Some(target), "Brouillon traduit"))
+        .save(french.clone(), PERMISSIONS, french_edit.clone())
         .await
         .unwrap();
+    let replay = port
+        .save(french.clone(), PERMISSIONS, french_edit.clone())
+        .await
+        .unwrap();
+    assert_eq!(replay.version, localized.version);
+    assert_eq!(replay.title, localized.title);
+    let mut rebound = french_edit.clone();
+    rebound.title = "Different command payload".into();
+    assert_eq!(
+        port.save(french.clone(), PERMISSIONS, rebound).await.unwrap_err().kind,
+        PortErrorKind::Conflict,
+    );
+    let mut nil = french_edit.clone();
+    nil.command_id = Uuid::nil();
+    assert_eq!(
+        port.save(french.clone(), PERMISSIONS, nil).await.unwrap_err().kind,
+        PortErrorKind::Validation,
+    );
     assert_eq!(localized.locale, "fr");
     assert_eq!(localized.title, "Brouillon traduit");
     assert_eq!(
@@ -256,6 +275,14 @@ async fn registered_connector_saves_localized_drafts_and_rejects_stale_or_public
             .kind,
         PortErrorKind::Conflict
     );
+    let later = port.save(
+        french.clone(), PERMISSIONS,
+        copy(Some(AiBlogDraftRevision { id: localized.id, version: localized.version }), "Later draft"),
+    ).await.unwrap();
+    assert_eq!(later.version, localized.version + 1);
+    let stale_replay = port.save(french, PERMISSIONS, french_edit).await.unwrap_err();
+    assert_eq!(stale_replay.code, "ai_blog.draft_changed");
+    assert_eq!(stale_replay.kind, PortErrorKind::Conflict);
 
     let scheduled_id = owner
         .create_post(
