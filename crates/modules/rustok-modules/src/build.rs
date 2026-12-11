@@ -541,9 +541,9 @@ impl SeaOrmModuleBuildService {
             .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT request_id, tenant_id, request, request_hash, project_id, idempotency_key, \\
-                     attempt, status, revision, result, result_hash, execution_claim_id, \\
-                     lease_expires_at, claimed_at, completed_at, {clock} AS observed_at \\
+                    "SELECT request_id, tenant_id, request, request_hash, project_id, idempotency_key, \
+                     attempt, status, revision, result, result_hash, execution_claim_id, \
+                     lease_expires_at, claimed_at, completed_at, {clock} AS observed_at \
                      FROM module_build_requests ORDER BY request_id LIMIT {}",
                     backend.placeholder(1),
                 ),
@@ -567,8 +567,12 @@ impl SeaOrmModuleBuildService {
                 ));
             }
             let revision = build_revision_from_row(&row)?;
-            let state = classify_build_obligation(&row, backend, tenant_id, request_id)
-                .unwrap_or(ModuleBuildObligationState::InvalidEvidence);
+            // Classification only decodes this already-loaded row; any failure
+            // is itself blocking evidence, never an absent obligation.
+            let state = match classify_build_obligation(&row, backend, tenant_id, request_id) {
+                Ok(state) => state,
+                Err(_) => ModuleBuildObligationState::InvalidEvidence,
+            };
             entries.push(ModuleBuildObligation {
                 tenant_id,
                 request_id,
