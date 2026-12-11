@@ -67,8 +67,8 @@ fn write(_key: &str, _value: Option<&str>) -> Result<(), JournalError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::{ModerationSession, SetCommentStatusCommand};
-    use rustok_comments::CommentStatus;
+    use crate::core::{ModerationCommand, ModerationSession, SetCommentStatusCommand, SetThreadStatusCommand};
+    use rustok_comments::{CommentStatus, CommentThreadStatus};
     use uuid::Uuid;
 
     #[test]
@@ -83,11 +83,33 @@ mod tests {
         assert!(decode(ModerationScope { actor_id: Uuid::new_v4(), ..scope }, &raw).is_err());
         assert!(decode(ModerationScope { tenant_id: Uuid::new_v4(), ..scope }, &raw).is_err());
         let mut invalid = request.clone();
-        invalid.command.expected_revision = 0;
+        if let ModerationCommand::Comment(command) = &mut invalid.command {
+            command.expected_revision = 0;
+        } else {
+            panic!("expected comment decision");
+        }
         assert!(decode(scope, &serde_json::to_string(&invalid).unwrap()).is_err());
         invalid = request.clone();
         invalid.command_id = Uuid::nil();
         assert!(decode(scope, &serde_json::to_string(&invalid).unwrap()).is_err());
         assert_ne!(key(scope), key(ModerationScope { tenant_id: Uuid::new_v4(), ..scope }));
+    }
+
+    #[test]
+    fn thread_decision_roundtrip_is_disjoint_from_comment_decisions() {
+        let scope = ModerationScope { tenant_id: Uuid::new_v4(), actor_id: Uuid::new_v4() };
+        let request = RetainedModeration::new_thread(
+            ModerationSession { scope, fallback_locale: "en".into() },
+            SetThreadStatusCommand::new(Uuid::new_v4().to_string(), CommentThreadStatus::Closed, i64::MAX),
+        );
+        let raw = serde_json::to_string(&request).unwrap();
+        assert_eq!(decode(scope, &raw).unwrap(), request);
+        let mut mixed = serde_json::to_value(&request).unwrap();
+        mixed["command"]["comment_id"] = serde_json::json!(Uuid::new_v4());
+        assert!(decode(scope, &mixed.to_string()).is_err());
+        let mut invalid = serde_json::to_value(&request).unwrap();
+        invalid["command"]["expected_revision"] = serde_json::json!(0);
+        assert!(decode(scope, &invalid.to_string()).is_err());
+        assert!(decode(ModerationScope { actor_id: Uuid::new_v4(), ..scope }, &raw).is_err());
     }
 }

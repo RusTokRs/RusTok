@@ -1,11 +1,11 @@
 use leptos::prelude::*;
 
 use crate::core::{
-    CommentThreadDetailRequest, CommentThreadsRequest, ModerationOutcome, ModerationScope,
-    ModerationSession, RetainedModeration, SetThreadStatusCommand,
+    CommentThreadDetailRequest, CommentThreadsRequest, ModerationCommand, ModerationOutcome, ModerationScope,
+    ModerationSession, RetainedModeration,
 };
 use rustok_comments::{
-    CommentStatus, CommentThreadDetail, CommentThreadStatus, CommentThreadSummary,
+    CommentStatus, CommentThreadDetail, CommentThreadStatus,
 };
 
 use super::CommentThreadsPayload;
@@ -36,10 +36,9 @@ pub(crate) async fn fetch_thread_detail(
 }
 
 pub(crate) async fn set_thread_status(
-    scope: ModerationScope,
-    command: SetThreadStatusCommand,
-) -> Result<CommentThreadSummary, ServerFnError> {
-    comments_set_thread_status_native(scope, command.thread_id, command.status, command.expected_revision).await
+    request: RetainedModeration,
+) -> Result<ModerationOutcome, ServerFnError> {
+    comments_set_thread_status_native(request).await
 }
 
 pub(crate) async fn set_comment_status(
@@ -178,37 +177,58 @@ async fn comments_thread_detail_native(
 
 #[server(prefix = "/api/fn", endpoint = "comments/set-thread-status", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
 async fn comments_set_thread_status_native(
-    scope: ModerationScope,
-    thread_id: String,
-    status: CommentThreadStatus,
-    expected_revision: i64,
-) -> Result<CommentThreadSummary, ServerFnError> {
+    request: RetainedModeration,
+) -> Result<ModerationOutcome, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (runtime_ctx, auth, tenant) = native_context().await?;
-        if scope != (ModerationScope { tenant_id: tenant.id, actor_id: auth.user_id }) {
-            return Err(ServerFnError::new("Comments moderation scope changed"));
+        use rustok_api::{PortActor, PortContext};
+        use rustok_comments::{CommentsThreadPort, SetThreadStatusRequest};
+        use std::{sync::Arc, time::Duration};
+
+        let (runtime, auth, tenant) = native_context().await?;
+        let scope = ModerationScope { tenant_id: tenant.id, actor_id: auth.user_id };
+        if !request.valid_for(scope) {
+            return Err(ServerFnError::new("Comments moderation command or scope invalid"));
         }
-        let command = crate::core::SetThreadStatusCommand::new(thread_id, status, expected_revision);
-        let parsed_thread_id = command.validate().map_err(ServerFnError::new)?;
-        let service = rustok_comments::CommentsService::new(runtime_ctx.db_clone());
-        service
-            .set_thread_status(
-                tenant.id,
-                security_context(&auth),
-                parsed_thread_id,
-                command.status,
-                command.expected_revision,
-            )
-            .await
-            .map_err(ServerFnError::new)
+        let ModerationCommand::Thread(command) = &request.command else {
+            return Err(ServerFnError::new("Expected a thread status command"));
+        };
+        let thread_id = command.validate().map_err(ServerFnError::new)?;
+        let provider = runtime.shared_get::<Arc<dyn CommentsThreadPort>>()
+            .ok_or_else(|| ServerFnError::new("Comments owner provider unavailable"))?;
+        let security = security_context(&auth);
+        let correlation = format!("comments-admin:thread-status:{thread_id}");
+        let mut context = PortContext::new(
+            tenant.id.to_string(), PortActor::user(auth.user_id.to_string()),
+            &request.fallback_locale, correlation.clone(),
+        )
+        .with_idempotency_key(format!("{correlation}:command:{}", request.command_id))
+        .with_deadline(Duration::from_secs(10))
+        .with_role(security.role.to_string());
+        for permission in security.permissions() {
+            context = context.with_claim(permission.to_string());
+        }
+        let result = provider.set_thread_status(context, thread_id, SetThreadStatusRequest {
+            expected_revision: command.expected_revision,
+            status: command.status,
+        }).await;
+        match result {
+            Ok(record) if record.id == thread_id && record.tenant_id == tenant.id
+                && record.status == command.status
+                && (record.status_revision == command.expected_revision
+                    || command.expected_revision.checked_add(1) == Some(record.status_revision)) =>
+                Ok(ModerationOutcome::Applied),
+            Err(error) if !error.retryable && error.code == rustok_comments::ports::MODERATION_STALE_REVISION =>
+                Ok(ModerationOutcome::StaleRevision),
+            Err(error) if !error.retryable && error.code == rustok_comments::ports::MODERATION_REJECTED =>
+                Ok(ModerationOutcome::Rejected),
+            _ => Err(ServerFnError::new("Comments moderation outcome not confirmed")),
+        }
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (scope, thread_id, status, expected_revision);
-        Err(ServerFnError::new(
-            "comments/set-thread-status requires the `ssr` feature",
-        ))
+        let _ = request;
+        Err(ServerFnError::new("Comments moderation requires the ssr feature"))
     }
 }
 
@@ -227,7 +247,10 @@ async fn comments_set_comment_status_native(
         if !request.valid_for(scope) {
             return Err(ServerFnError::new("Comments moderation command or scope invalid"));
         }
-        let comment_id = request.command.validate().map_err(ServerFnError::new)?;
+        let ModerationCommand::Comment(command) = &request.command else {
+            return Err(ServerFnError::new("Expected a comment status command"));
+        };
+        let comment_id = command.validate().map_err(ServerFnError::new)?;
         // The host-selected owner provider owns both the transaction and receipt.
         // Never construct a second provider or fall back to a direct service write.
         let provider = runtime.shared_get::<Arc<dyn CommentsThreadPort>>()
@@ -236,7 +259,7 @@ async fn comments_set_comment_status_native(
         let correlation = format!("comments-admin:moderate:{comment_id}");
         let mut context = PortContext::new(
             tenant.id.to_string(), PortActor::user(auth.user_id.to_string()),
-            &request.command.locale, correlation.clone(),
+            &command.locale, correlation.clone(),
         )
         .with_idempotency_key(format!("{correlation}:command:{}", request.command_id))
         .with_deadline(Duration::from_secs(10))
@@ -245,13 +268,13 @@ async fn comments_set_comment_status_native(
             context = context.with_claim(permission.to_string());
         }
         let result = provider.set_comment_status(context, comment_id, SetCommentStatusRequest {
-            expected_revision: request.command.expected_revision,
-            status: request.command.status,
+            expected_revision: command.expected_revision,
+            status: command.status,
             fallback_locale: Some(request.fallback_locale),
         }).await;
         match result {
-            Ok(record) if record.id == comment_id && record.status == request.command.status
-                && record.revision.is_some_and(|revision| revision >= request.command.expected_revision) =>
+            Ok(record) if record.id == comment_id && record.status == command.status
+                && record.revision.is_some_and(|revision| revision == command.expected_revision || command.expected_revision.checked_add(1) == Some(revision)) =>
                 Ok(ModerationOutcome::Applied),
             Err(error) if !error.retryable && error.code == rustok_comments::ports::MODERATION_STALE_REVISION =>
                 Ok(ModerationOutcome::StaleRevision),

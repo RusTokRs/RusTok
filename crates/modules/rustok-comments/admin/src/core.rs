@@ -122,7 +122,8 @@ impl CommentThreadDetailRequest {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct SetThreadStatusCommand {
     pub thread_id: String,
     pub status: CommentThreadStatus,
@@ -212,12 +213,57 @@ pub(crate) struct ModerationSession {
 pub(crate) struct RetainedModeration {
     pub scope: ModerationScope,
     pub command_id: Uuid,
-    pub command: SetCommentStatusCommand,
+    pub command: ModerationCommand,
     pub fallback_locale: String,
+}
+
+// The command shapes are disjoint and deny unknown fields. The existing
+// comment journal encoding remains the canonical comment variant.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub(crate) enum ModerationCommand {
+    Comment(SetCommentStatusCommand),
+    Thread(SetThreadStatusCommand),
+}
+
+impl ModerationCommand {
+    pub(crate) fn valid(&self) -> bool {
+        match self {
+            Self::Comment(command) => command.validate().is_ok() && !command.locale.trim().is_empty(),
+            Self::Thread(command) => command.validate().is_ok(),
+        }
+    }
+
+    pub(crate) fn busy_key(&self) -> String {
+        match self {
+            Self::Comment(command) => format_busy_key("comment", &command.comment_id),
+            Self::Thread(command) => format_busy_key("thread", &command.thread_id),
+        }
+    }
+
+    pub(crate) fn summary(&self) -> String {
+        match self {
+            Self::Comment(command) => format!("{} · {} · revision {}", command.comment_id, comment_status_label(command.status), command.expected_revision),
+            Self::Thread(command) => format!("{} · {} · revision {}", command.thread_id, thread_status_label(command.status), command.expected_revision),
+        }
+    }
+}
+
+pub(crate) enum ModerationDecision {
+    Comment(DetailKey, String, i64, CommentStatus),
+    Thread(CommentThreadStatus),
 }
 
 impl RetainedModeration {
     pub(crate) fn new(session: ModerationSession, command: SetCommentStatusCommand) -> Self {
+        Self::from_command(session, ModerationCommand::Comment(command))
+    }
+
+    pub(crate) fn new_thread(session: ModerationSession, command: SetThreadStatusCommand) -> Self {
+        Self::from_command(session, ModerationCommand::Thread(command))
+    }
+
+    fn from_command(session: ModerationSession, command: ModerationCommand) -> Self {
         Self {
             scope: session.scope,
             command_id: Uuid::new_v4(),
@@ -231,8 +277,7 @@ impl RetainedModeration {
             && !scope.tenant_id.is_nil()
             && !scope.actor_id.is_nil()
             && !self.command_id.is_nil()
-            && self.command.validate().is_ok()
-            && !self.command.locale.trim().is_empty()
+            && self.command.valid()
             && !self.fallback_locale.trim().is_empty()
     }
 }

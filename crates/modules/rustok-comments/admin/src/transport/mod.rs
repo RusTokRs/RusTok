@@ -15,8 +15,8 @@ use serde::{Deserialize, Serialize};
 use std::fmt::{Display, Formatter};
 
 use crate::core::{
-    CommentThreadDetailRequest, CommentThreadsRequest, ModerationOutcome, ModerationScope,
-    ModerationSession, RetainedModeration, SetThreadStatusCommand,
+    CommentThreadDetailRequest, CommentThreadsRequest, ModerationOutcome,
+    ModerationSession, RetainedModeration,
 };
 use rustok_comments::{CommentThreadDetail, CommentThreadSummary};
 
@@ -78,12 +78,11 @@ pub(crate) async fn fetch_thread_detail(
 }
 
 pub(crate) async fn set_thread_status(
-    scope: ModerationScope,
-    command: SetThreadStatusCommand,
-) -> Result<CommentThreadSummary, CommentsAdminTransportError> {
+    request: RetainedModeration,
+) -> Result<ModerationOutcome, CommentsAdminTransportError> {
     match ACTIVE_TRANSPORT_PATH {
         CommentsAdminTransportPath::NativeServer => {
-            native_server_adapter::set_thread_status(scope, command)
+            native_server_adapter::set_thread_status(request)
                 .await
                 .map_err(Into::into)
         }

@@ -49,6 +49,9 @@ pub fn CommentsAdmin() {
     let _ = comments_admin_locale_query_intent;
     let _ = transport::fetch_threads;
     let _ = apply_query_intent;
+    let _ = transport::set_thread_status;
+    let _ = moderation_journal::retain;
+    let _ = moderation_journal::clear;
     ${options.plainTextProjection ? "{comment_view_model.body};" : "<RichTextHtml view=comment_view_model.body content_locale=comment_view_model.effective_locale.clone() />;"}
     ${options.rawRoutePolicy ? 'let _ = AdminQueryKey::new("thread_id"); push_value("thread_id", "1");' : ""}
     ${options.rawTransport ? "let _ = native_server_adapter::fetch_threads;" : ""}
@@ -79,9 +82,15 @@ pub async fn comments_threads_native() -> Result<(), ServerFnError> {
     Ok(())
 }
 #[server]
+pub async fn comments_set_thread_status_native() -> Result<(), ServerFnError> {
+    let runtime = HostRuntimeContext;
+    ${options.directThreadWrite ? "let _ = CommentsService::new();" : 'let provider = runtime.shared_get::<Arc<dyn CommentsThreadPort>>().ok_or_else(|| ServerFnError::new("Comments owner provider unavailable"))?; let context = context.with_idempotency_key("thread"); provider.set_thread_status(context, id, request).await?; let _ = (MODERATION_STALE_REVISION, MODERATION_REJECTED);'}
+    Ok(())
+}
+#[server]
 pub async fn comments_set_comment_status_native() -> Result<(), ServerFnError> {
     let runtime = HostRuntimeContext;
-    ${options.eventlessModeration ? "let _ = CommentsService::new();" : 'let event_bus = runtime.shared_get::<rustok_core::events::TransactionalEventBus>().ok_or_else(|| ServerFnError::new("Comments event writer unavailable"))?; let _ = CommentsService::with_event_bus(runtime.db_clone(), event_bus);'}
+    ${options.eventlessModeration ? "let _ = CommentsService::new();" : 'let provider = runtime.shared_get::<Arc<dyn CommentsThreadPort>>().ok_or_else(|| ServerFnError::new("Comments owner provider unavailable"))?; let context = context.with_idempotency_key("comment"); provider.set_comment_status(context, id, request).await?; let _ = MODERATION_REJECTED;'}
     Ok(())
 }
 pub async fn fetch_threads() { let _ = comments_threads_native; }
@@ -169,4 +178,8 @@ test("comments admin boundary verifier rejects server functions outside native a
 
 test("comments admin boundary verifier rejects eventless moderation", () => {
   expectFailure({ eventlessModeration: true }, /comment moderation must/);
+});
+
+test("comments admin boundary verifier rejects direct thread writes", () => {
+  expectFailure({ directThreadWrite: true }, /thread moderation must/);
 });

@@ -104,6 +104,18 @@ fn comment_moderation_requires_the_host_owner_port() {
 }
 
 #[test]
+fn thread_moderation_requires_the_host_owner_port() {
+    let source = read_source("src/transport/native_server_adapter.rs");
+    let (_, rest) = source.split_once("async fn comments_set_thread_status_native(").expect("thread endpoint");
+    let (moderation, _) = rest.split_once("async fn comments_set_comment_status_native(").expect("comment endpoint");
+    assert!(moderation.contains(".shared_get::<Arc<dyn CommentsThreadPort>>()"));
+    assert!(moderation.contains("provider.set_thread_status("));
+    assert!(moderation.contains(".with_idempotency_key("));
+    assert!(moderation.contains("MODERATION_STALE_REVISION"));
+    assert!(!moderation.contains("CommentsService::"));
+}
+
+#[test]
 fn comments_admin_native_only_exception_is_documented() {
     let admin_readme = read_source("README.md");
     let module_docs = read_source("../docs/README.md");
