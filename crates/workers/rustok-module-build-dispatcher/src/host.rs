@@ -134,12 +134,20 @@ pub async fn run_dispatcher(config: ModuleBuildDispatcherConfig) -> Result<(), S
     })?;
     let infrastructure =
         ControlPlaneInfrastructure::default().with_transactional_event_writer(Arc::new(events));
-    let service = ModuleControlPlane::with_infrastructure(db, infrastructure).build();
+    let service = ModuleControlPlane::with_infrastructure(db.clone(), infrastructure).build();
     let transport =
         Arc::new(IggyTransport::new(config.iggy).await.map_err(|error| {
             format!("module-build dispatcher broker connection failed: {error}")
         })?);
-    let source = IggyModuleBuildDeliverySource::open(Arc::clone(&transport)).await?;
+    let source = match IggyModuleBuildDeliverySource::open_for_database(db, Arc::clone(&transport)).await {
+        Ok(source) => source,
+        Err(error) => {
+            if let Err(cleanup) = transport.shutdown().await {
+                return Err(format!("{error}; broker cleanup failed: {cleanup}"));
+            }
+            return Err(error);
+        }
+    };
 
     info!(
         worker_endpoint = %config.worker_endpoint,

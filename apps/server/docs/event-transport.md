@@ -642,3 +642,11 @@ or below the captured replay floor. Heartbeats and checkpoint updates retain
 the same generation guard. Generation 2 is still closed; the immutable
 transition's replay floor is a prerequisite to its eventual runtime admission,
 not an activation permission.
+
+The independent Module Build dispatcher now checks the active journal route
+and generation before joining its broker group, then checks the original
+publication before exposing a delivery and again before ACK. Historical
+Outbox-backed operation is unchanged. External quiescence is still required:
+the short SQL checks do not encompass the remote build or broker ACK.
+The journal publisher uses a write-compatible checkpoint relation fence
+during broker send so it actually conflicts with the offline SHARE fence.

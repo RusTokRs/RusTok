@@ -20,3 +20,16 @@ shares a process with `apps/server` or `rustok-module-build-worker`.
 
 It does not run Cargo, access CAS, or execute inside the server or build worker
 process.
+
+### Standalone journal route admission
+
+The production dispatcher opens its broker cursor through
+`IggyModuleBuildDeliverySource::open_for_database`. When the shared database
+has an admitted standalone journal, startup requires its active generation and
+exact verified broker route. Each decoded queue delivery and its acknowledgement
+are checked against the committed publication identity and captured generation.
+A refusal stops the dispatcher without acknowledging the message. Historical
+Outbox-backed delivery retains its existing path. These are short SQL checks,
+not a lease across the remote build or broker ACK: global route changes still
+require every dispatcher to be stopped. The second journal generation remains
+closed until the global activation protocol is installed.

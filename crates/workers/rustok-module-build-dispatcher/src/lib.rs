@@ -3,7 +3,9 @@
 pub mod host;
 
 use async_trait::async_trait;
-use rustok_events::{DomainEvent, EventEnvelope, ValidateEvent};
+use rustok_events::{ContractEventEnvelope, DomainEvent, EventEnvelope, ValidateEvent};
+use rustok_iggy::postgres_journal::{PostgresEventJournal, PostgresJournalTransport};
+use sea_orm::{ConnectionTrait, DatabaseConnection, TransactionTrait};
 use rustok_iggy::{ConsumedEvent, IggyTransport, MODULE_BUILD_TOPIC, PersistentConsumerGroup};
 use rustok_modules::{
     ModuleBuildProtocolError, ModuleBuildResultRecord, ModuleBuildWorker, SeaOrmModuleBuildService,
@@ -45,6 +47,32 @@ pub struct IggyModuleBuildDeliverySource {
     _transport: Arc<IggyTransport>,
     consumer: PersistentConsumerGroup,
     pending: Mutex<Option<(Uuid, ConsumedEvent)>>,
+    journal: Option<JournalDeliveryScope>,
+}
+
+struct JournalDeliveryScope {
+    db: DatabaseConnection,
+    route: String,
+    generation: i64,
+}
+
+impl JournalDeliveryScope {
+    async fn verify(&self, envelope: &EventEnvelope) -> Result<(), String> {
+        let envelope = ContractEventEnvelope::from_root_envelope(envelope.clone())
+            .map_err(|error| error.to_string())?;
+        let txn = self.db.begin().await.map_err(|error| error.to_string())?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+            .await.map_err(|error| error.to_string())?;
+        match PostgresJournalTransport::verify_consumer_publication_on(
+            &txn, &self.route, self.generation, &envelope,
+        ).await {
+            Ok(()) => txn.commit().await.map_err(|error| error.to_string()),
+            Err(error) => {
+                txn.rollback().await.map_err(|rollback| rollback.to_string())?;
+                Err(error.to_string())
+            }
+        }
+    }
 }
 
 impl std::fmt::Debug for IggyModuleBuildDeliverySource {
@@ -60,6 +88,34 @@ impl IggyModuleBuildDeliverySource {
     /// Iggy transport. The configured broker topology must provision the
     /// `module-build` topic before the dispatcher starts.
     pub async fn open(transport: Arc<IggyTransport>) -> Result<Self, String> {
+        Self::open_with_scope(transport, None).await
+    }
+
+    /// Production entry point. A standalone journal is authoritative even
+    /// when this independent process has its own broker configuration.
+    /// Historical Outbox-backed delivery retains its existing adapter.
+    pub async fn open_for_database(
+        db: DatabaseConnection,
+        transport: Arc<IggyTransport>,
+    ) -> Result<Self, String> {
+        let journal = if PostgresEventJournal::from_bound_checkpoint(&db)
+            .await.map_err(|error| error.to_string())?.is_some()
+        {
+            transport.verify_admitted_route().await.map_err(|error| error.to_string())?;
+            let route = transport.admitted_route_fingerprint().to_owned();
+            let generation = PostgresJournalTransport::consumer_generation(&db, &route)
+                .await.map_err(|error| error.to_string())?;
+            Some(JournalDeliveryScope { db, route, generation })
+        } else {
+            None
+        };
+        Self::open_with_scope(transport, journal).await
+    }
+
+    async fn open_with_scope(
+        transport: Arc<IggyTransport>,
+        journal: Option<JournalDeliveryScope>,
+    ) -> Result<Self, String> {
         let consumer = transport
             .open_persistent_consumer_group(MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC)
             .await
@@ -68,6 +124,7 @@ impl IggyModuleBuildDeliverySource {
             _transport: transport,
             consumer,
             pending: Mutex::new(None),
+            journal,
         })
     }
 
@@ -99,6 +156,9 @@ impl IggyModuleBuildDeliverySource {
             return Ok(None);
         };
         let delivery = parse_build_delivery(&consumed.envelope)?;
+        if let Some(journal) = &self.journal {
+            journal.verify(&consumed.envelope).await?;
+        }
         *pending = Some((delivery.delivery_id, consumed));
         Ok(Some(delivery))
     }
@@ -164,6 +224,9 @@ impl ModuleBuildDeliverySource for IggyModuleBuildDeliverySource {
         if *pending_id != delivery_id {
             return Err("module-build delivery acknowledgement does not match the outstanding broker message"
                 .to_string());
+        }
+        if let Some(journal) = &self.journal {
+            journal.verify(&consumed.envelope).await?;
         }
         self.consumer
             .acknowledge(consumed)

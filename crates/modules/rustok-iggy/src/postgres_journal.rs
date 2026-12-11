@@ -1852,7 +1852,7 @@ impl PostgresJournalPublisher {
                     let txn = self.db.begin().await?;
                     txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
                     txn.execute_unprepared(
-                        "LOCK TABLE iggy_journal_checkpoint IN ROW SHARE MODE NOWAIT",
+                        "LOCK TABLE iggy_journal_checkpoint IN ROW EXCLUSIVE MODE NOWAIT",
                     ).await?;
                     self.verify_publication_on(&txn, &envelope).await?;
                     // The broker transport independently verifies the admitted
