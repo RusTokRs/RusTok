@@ -125,7 +125,7 @@ requireMarkers('crates/modules/rustok-product/src/lib.rs', [
 ]);
 
 requireMarkers('crates/modules/rustok-product/docs/index-refresh-relay-step.md', [
-  'Status: `source_complete_typed_family_source_ready_digest_regeneration_pending`',
+  'Status: `source_complete_typed_family_digest_verified_runtime_admission_pending`',
   '`product_index_refresh_relay_cursors`',
   '`FOR UPDATE`',
   '`CursorAdvanced`',

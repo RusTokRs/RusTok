@@ -132,21 +132,28 @@ need(
   'Product service export',
 );
 
-const admittedBaseline = [
-  'sha256:c11d7934e114d21b8a42eb471a53a87dbb85fa754e6b9443f0f85a0c03082c14',
-  'sha256:4fb7217649a216bc8ba6e4723d311e9d1a5f81c6fc101363248825fe3f78b6f8',
-  'sha256:be61a52aef58365f2b702ed808c01e97ff6a8752494c949e01b40c057e8d2725',
-];
-const digest = read(digestPath);
-if (admittedBaseline.every((marker) => digest.includes(marker))) {
-  failures.push(
-    'event-contract digest still equals the pre-Product admitted baseline; run the canonical generator on this exact branch',
-  );
+// A changed fingerprint alone does not show that these two events were admitted.
+const digest = JSON.parse(read(digestPath));
+if (digest.format_version !== 1 ||
+    ['registry', 'root_event', 'root_envelope', 'contract_payload', 'contract_envelope']
+      .some((key) => !/^sha256:[0-9a-f]{64}$/.test(digest[key]))) {
+  failures.push('the committed event-contract digest is not a canonical v1 artifact');
 }
+const ci = read('.github/workflows/index-contract-ci.yml');
+for (const marker of [
+  'cargo run --locked -p rustok-events --example event_contract_digests -- --write',
+  'git diff --exit-code -- crates/libs/rustok-events/contracts/event-contract-digests.json',
+  'cargo test --locked -p rustok-events --test canonical_contracts',
+]) need(ci, marker, 'canonical digest and wire verification in CI');
+need(
+  read('crates/libs/rustok-events/tests/canonical_contracts.rs'),
+  'fn product_index_refresh_envelopes_match_registered_wire_shapes()',
+  'Product refresh wire coverage',
+);
 
 const docs = read(docsPath);
 for (const marker of [
-  'Status: `source_ready_digest_regeneration_pending`.',
+  'Status: `canonical_digest_verified_runtime_admission_pending`.',
   'product.index.locale_refresh_requested',
   'product.index.variant_refresh_requested',
   'id = correlation_id = refresh_id',
@@ -160,4 +167,4 @@ if (failures.length > 0) {
   process.exit(Math.min(failures.length, 255));
 }
 
-console.log('[verify-index-product-refresh-event-family] PASS typed_family=true canonical_factory=true digest_regenerated=true');
+console.log('[verify-index-product-refresh-event-family] PASS typed_family=true canonical_factory=true canonical_digest_ci=true');
