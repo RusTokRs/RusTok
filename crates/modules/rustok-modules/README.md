@@ -486,4 +486,8 @@ digest. A live execution claim is not settlement evidence and leaves the
 broker delivery pending. Claim acquisition and completion use the database
 wall clock after row admission, preserving fractional lease precision on
 SQLite. An expired claim cannot complete even before a replacement claims it.
+Queue replay, claim and result reads verify the semantic request digest,
+project, attempt, idempotency and tenant identity against the stored row.
+Terminal replay validates the persisted result, not only its hash column.
+Tenant predicates are explicit independently of PostgreSQL RLS.
 This does not introduce an operator-wide journal or checkpoint rebind path.

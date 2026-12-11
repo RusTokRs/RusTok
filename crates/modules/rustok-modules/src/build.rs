@@ -626,20 +626,18 @@ impl SeaOrmModuleBuildService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT request, status, result_hash, revision FROM module_build_requests \
-                     WHERE request_id = {}{}",
+                    "SELECT request, request_hash, project_id, idempotency_key, attempt, result, status, result_hash, revision FROM module_build_requests \
+                     WHERE request_id = {} AND tenant_id = {}{}",
                     backend.placeholder(1),
+                    backend.placeholder(2),
                     result_lock_clause(backend),
                 ),
-                vec![backend.uuid_value(result.request_id)],
+                vec![backend.uuid_value(result.request_id), backend.uuid_value(result.tenant_id)],
             ))
             .await
             .map_err(persistence_error)?
             .ok_or(ModuleBuildProtocolError::UnknownRequest)?;
-        let request_json: serde_json::Value =
-            row.try_get("", "request").map_err(persistence_error)?;
-        let request: ModuleBuildRequest = serde_json::from_value(request_json)
-            .map_err(|error| ModuleBuildProtocolError::Persistence(error.to_string()))?;
+        let request = read_build_request(&row, result.tenant_id, result.request_id)?;
         result.validate_against(&request)?;
         if matches!(&result.outcome, ModuleBuildOutcome::Succeeded) && result.publication.is_none()
         {
@@ -647,10 +645,9 @@ impl SeaOrmModuleBuildService {
         }
         let status: String = row.try_get("", "status").map_err(persistence_error)?;
         let revision = build_revision_from_row(&row)?;
-        let stored_result_hash: Option<String> =
-            row.try_get("", "result_hash").map_err(persistence_error)?;
         if status == "completed" {
-            if stored_result_hash.as_deref() != Some(result_hash.as_str()) {
+            let stored_result = read_build_result(&row, &request)?;
+            if build_result_hash(&stored_result)? != result_hash {
                 return Err(ModuleBuildProtocolError::ResultConflict);
             }
             transaction.commit().await.map_err(persistence_error)?;
@@ -671,13 +668,14 @@ impl SeaOrmModuleBuildService {
                      SET result = {}, result_hash = {}, status = 'completed', revision = revision + 1, \
                          execution_claim_id = NULL, lease_expires_at = NULL, completed_at = {} \
                      WHERE request_id = {} AND status = 'running' AND revision = {} \
-                       AND execution_claim_id = {} AND {}",
+                       AND execution_claim_id = {} AND tenant_id = {} AND {}",
                     backend.placeholder(1),
                     backend.placeholder(2),
                     backend.lease_now_sql(),
                     backend.placeholder(3),
                     backend.placeholder(4),
                     backend.placeholder(5),
+                    backend.placeholder(6),
                     build_claim_is_live_expression(backend),
                 ),
                 vec![
@@ -688,6 +686,7 @@ impl SeaOrmModuleBuildService {
                         .map_err(|_| ModuleBuildProtocolError::ExecutionClaimConflict)?
                         .into(),
                     backend.uuid_value(claim.claim_id),
+                    backend.uuid_value(claim.tenant_id),
                 ],
             ))
             .await
@@ -740,15 +739,17 @@ impl SeaOrmModuleBuildService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT request, status, revision FROM module_build_requests WHERE request_id = {}{}",
+                    "SELECT request, request_hash, project_id, idempotency_key, attempt, status, revision FROM module_build_requests WHERE request_id = {} AND tenant_id = {}{}",
                     backend.placeholder(1),
+                    backend.placeholder(2),
                     result_lock_clause(backend),
                 ),
-                vec![backend.uuid_value(request_id)],
+                vec![backend.uuid_value(request_id), backend.uuid_value(tenant_id)],
             ))
             .await
             .map_err(persistence_error)?
             .ok_or(ModuleBuildProtocolError::UnknownRequest)?;
+        let request = read_build_request(&row, tenant_id, request_id)?;
         let status: String = row.try_get("", "status").map_err(persistence_error)?;
         if status == "completed" {
             transaction.commit().await.map_err(persistence_error)?;
@@ -757,14 +758,7 @@ impl SeaOrmModuleBuildService {
         if status != "queued" && status != "running" {
             return Err(ModuleBuildProtocolError::InvalidRequest);
         }
-        let request_json: serde_json::Value =
-            row.try_get("", "request").map_err(persistence_error)?;
-        let request: ModuleBuildRequest = serde_json::from_value(request_json)
-            .map_err(|error| ModuleBuildProtocolError::Persistence(error.to_string()))?;
-        if request.request_id != request_id || request.context.tenant_id != Some(tenant_id) {
-            return Err(ModuleBuildProtocolError::InvalidRequest);
-        }
-        request.validate()?;
+
         let revision = build_revision_from_row(&row)?;
         let claim_id = self.infrastructure.new_id();
         let updated = transaction
@@ -774,13 +768,14 @@ impl SeaOrmModuleBuildService {
                     "UPDATE module_build_requests \
                      SET status = 'running', revision = revision + 1, execution_claim_id = {}, \
                          lease_expires_at = {}, claimed_at = {} \
-                     WHERE request_id = {} AND revision = {} AND \
+                     WHERE request_id = {} AND revision = {} AND tenant_id = {} AND \
                        (status = 'queued' OR (status = 'running' AND {}))",
                     backend.placeholder(1),
                     build_claim_expiry_expression(backend),
                     backend.lease_now_sql(),
                     backend.placeholder(2),
                     backend.placeholder(3),
+                    backend.placeholder(4),
                     build_claim_is_expired_expression(backend),
                 ),
                 vec![
@@ -789,6 +784,7 @@ impl SeaOrmModuleBuildService {
                     i64::try_from(revision)
                         .map_err(|_| ModuleBuildProtocolError::ExecutionClaimConflict)?
                         .into(),
+                    backend.uuid_value(tenant_id),
                 ],
             ))
             .await
@@ -828,10 +824,11 @@ impl SeaOrmModuleBuildService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT request, result, result_hash, status, revision FROM module_build_requests WHERE request_id = {}",
+                    "SELECT request, request_hash, project_id, idempotency_key, attempt, result, result_hash, status, revision FROM module_build_requests WHERE request_id = {} AND tenant_id = {}",
                     backend.placeholder(1),
+                    backend.placeholder(2),
                 ),
-                vec![backend.uuid_value(request_id)],
+                vec![backend.uuid_value(request_id), backend.uuid_value(tenant_id)],
             ))
             .await
             .map_err(persistence_error)?
@@ -841,28 +838,8 @@ impl SeaOrmModuleBuildService {
             transaction.commit().await.map_err(persistence_error)?;
             return Err(ModuleBuildProtocolError::NotCompleted);
         }
-        let request_json: serde_json::Value =
-            row.try_get("", "request").map_err(persistence_error)?;
-        let result_json: Option<serde_json::Value> =
-            row.try_get("", "result").map_err(persistence_error)?;
-        let request: ModuleBuildRequest = serde_json::from_value(request_json)
-            .map_err(|error| ModuleBuildProtocolError::Persistence(error.to_string()))?;
-        let result: ModuleBuildResult =
-            serde_json::from_value(result_json.ok_or(ModuleBuildProtocolError::InvalidResult)?)
-                .map_err(|error| ModuleBuildProtocolError::Persistence(error.to_string()))?;
-        request.validate()?;
-        result.validate_against(&request)?;
-        let stored_result_hash: Option<String> =
-            row.try_get("", "result_hash").map_err(persistence_error)?;
-        if request.request_id != request_id
-            || request.context.tenant_id != Some(tenant_id)
-            || result.tenant_id != tenant_id
-            || stored_result_hash.as_deref() != Some(build_result_hash(&result)?.as_str())
-            || (matches!(&result.outcome, ModuleBuildOutcome::Succeeded)
-                && result.publication.is_none())
-        {
-            return Err(ModuleBuildProtocolError::InvalidResult);
-        }
+        let request = read_build_request(&row, tenant_id, request_id)?;
+        let result = read_build_result(&row, &request)?;
         let revision = build_revision_from_row(&row)?;
         transaction.commit().await.map_err(persistence_error)?;
         Ok(ModuleBuildCompletedResult {
@@ -1338,7 +1315,7 @@ async fn existing_submission<C: ConnectionTrait>(
         .query_one_raw(Statement::from_sql_and_values(
             backend.db_backend(),
             format!(
-                "SELECT request_id, request_hash, revision FROM module_build_requests \
+                "SELECT request_id, request, request_hash, project_id, idempotency_key, attempt, revision FROM module_build_requests \
                  WHERE tenant_id = {} AND project_id = {} AND idempotency_key = {}",
                 backend.placeholder(1),
                 backend.placeholder(2),
@@ -1353,14 +1330,64 @@ async fn existing_submission<C: ConnectionTrait>(
         .await
         .map_err(persistence_error)?;
     row.map(|row| {
+        let request_id = uuid_from_row(&row, "request_id", backend)
+            .map_err(persistence_error)?;
+        read_build_request(&row, tenant_id, request_id)?;
         Ok(ExistingSubmission {
-            request_id: uuid_from_row(&row, "request_id", backend)
-                .map_err(|error| ModuleBuildProtocolError::Persistence(error.to_string()))?,
+            request_id,
             request_hash: row.try_get("", "request_hash").map_err(persistence_error)?,
             revision: build_revision_from_row(&row)?,
         })
     })
     .transpose()
+}
+
+/// Verify immutable request identity against the independently stored owner row.
+fn read_build_request(
+    row: &sea_orm::QueryResult,
+    tenant_id: Uuid,
+    request_id: Uuid,
+) -> Result<ModuleBuildRequest, ModuleBuildProtocolError> {
+    let request_json: serde_json::Value =
+        row.try_get("", "request").map_err(persistence_error)?;
+    let request: ModuleBuildRequest =
+        serde_json::from_value(request_json).map_err(persistence_error)?;
+    request.validate()?;
+    let stored_hash: String = row.try_get("", "request_hash").map_err(persistence_error)?;
+    let project_id: String = row.try_get("", "project_id").map_err(persistence_error)?;
+    let idempotency_key: String = row.try_get("", "idempotency_key").map_err(persistence_error)?;
+    let attempt: i32 = row.try_get("", "attempt").map_err(persistence_error)?;
+    if request.request_id != request_id
+        || request.context.tenant_id != Some(tenant_id)
+        || request.project_id != project_id
+        || request.context.idempotency_key.to_string() != idempotency_key
+        || i64::from(request.attempt) != i64::from(attempt)
+        || build_request_hash(&request)? != stored_hash
+    {
+        return Err(ModuleBuildProtocolError::InvalidRequest);
+    }
+    Ok(request)
+}
+
+fn read_build_result(
+    row: &sea_orm::QueryResult,
+    request: &ModuleBuildRequest,
+) -> Result<ModuleBuildResult, ModuleBuildProtocolError> {
+    let result_json: Option<serde_json::Value> =
+        row.try_get("", "result").map_err(persistence_error)?;
+    let result: ModuleBuildResult =
+        serde_json::from_value(result_json.ok_or(ModuleBuildProtocolError::InvalidResult)?)
+            .map_err(persistence_error)?;
+    result.validate_against(request)?;
+    let stored_hash: Option<String> =
+        row.try_get("", "result_hash").map_err(persistence_error)?;
+    if stored_hash.as_deref() != Some(build_result_hash(&result)?.as_str())
+        || (matches!(&result.outcome, ModuleBuildOutcome::Succeeded)
+            && result.publication.is_none())
+    {
+        return Err(ModuleBuildProtocolError::InvalidResult);
+    }
+    Ok(result)
 }
 
 fn build_request_hash(request: &ModuleBuildRequest) -> Result<String, ModuleBuildProtocolError> {
@@ -1691,6 +1718,65 @@ mod tests {
                 .revision,
             3
         );
+    }
+
+    #[tokio::test]
+    async fn corrupted_request_cannot_be_replayed_or_claimed() {
+        let service = build_service().await;
+        let request = request();
+        let tenant_id = request.context.tenant_id.expect("tenant");
+        service.submit(request.clone()).await.expect("submit");
+        let mut changed = request.clone();
+        changed.limits.cpu_cores += 1;
+        service
+            .db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "UPDATE module_build_requests SET request = ?1 WHERE request_id = ?2",
+                [
+                    sea_orm::Value::Json(Some(Box::new(serde_json::to_value(changed).expect("json")))),
+                    SupportedBackend::Sqlite.uuid_value(request.request_id),
+                ],
+            ))
+            .await
+            .expect("corrupt request");
+        assert!(matches!(
+            service.claim_queued(tenant_id, request.request_id).await,
+            Err(ModuleBuildProtocolError::InvalidRequest)
+        ));
+        assert!(matches!(
+            service.submit(request).await,
+            Err(ModuleBuildProtocolError::InvalidRequest)
+        ));
+    }
+
+    #[tokio::test]
+    async fn corrupt_terminal_result_cannot_be_replayed() {
+        let service = build_service().await;
+        let request = request();
+        let tenant_id = request.context.tenant_id.expect("tenant");
+        service.submit(request.clone()).await.expect("submit");
+        let claimed = service.claim_queued(tenant_id, request.request_id).await.expect("claim");
+        let result = cancelled_result(&request);
+        service.record_result(&claimed.claim, result.clone()).await.expect("complete");
+        service
+            .db
+            .execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                "UPDATE module_build_requests SET result = ?1 WHERE request_id = ?2",
+                [
+                    sea_orm::Value::Json(Some(Box::new(serde_json::json!({})))),
+                    SupportedBackend::Sqlite.uuid_value(request.request_id),
+                ],
+            ))
+            .await
+            .expect("corrupt result");
+        assert!(service.record_result(&claimed.claim, result).await.is_err());
+        assert!(service.load_completed(tenant_id, request.request_id).await.is_err());
+        assert!(matches!(
+            service.claim_queued(Uuid::new_v4(), request.request_id).await,
+            Err(ModuleBuildProtocolError::UnknownRequest)
+        ));
     }
 
     #[tokio::test]
