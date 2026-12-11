@@ -149,6 +149,12 @@ alternative ownership tables without a clear architectural reason.
 across these relations and persist the durable permission-invalidation
 generation. The platform migrator composes those module-owned migrations.
 
+The owner also persists `rbac_role_assignment_history` for committed operator
+replacements of existing users' assignments. The journal stores exact role
+snapshots and is not an authorization source or an outbox projection. Only the
+tenant is a live foreign key. See the [role-assignment history ADR](../../DECISIONS/2026-12-11-rbac-role-assignment-history.md)
+for transaction, lifecycle and rollout constraints.
+
 ## Auth and OAuth Storage
 
 `rustok-auth` owns OAuth applications, authorization codes, refresh tokens,

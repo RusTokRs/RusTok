@@ -805,7 +805,7 @@ async fn lock_role_row_on(
     }
 }
 
-async fn load_tenant_role_memberships_on<C: sea_orm::ConnectionTrait>(
+pub(crate) async fn load_tenant_role_memberships_on<C: sea_orm::ConnectionTrait>(
     db: &C,
     tenant_id: Uuid,
     user_id: Uuid,

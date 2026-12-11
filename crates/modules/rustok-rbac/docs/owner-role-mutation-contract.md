@@ -71,7 +71,8 @@ one transaction:
 3. apply the requested user fields;
 4. replace or repair the role relation through
    `RbacService::replace_user_role_in_transaction`;
-5. reserve the durable RBAC invalidation generation;
+5. reserve the durable RBAC invalidation generation and append the verified
+   exact assignment history, using the predecessor captured before the write;
 6. build the typed event from the owner plan when the plan is for a canonical
    built-in role;
 7. insert that built-in event into the canonical outbox through
@@ -119,6 +120,8 @@ There is one canonical event family per mutation capability. Neither RBAC event
 claims to enumerate exact previous memberships. The built-in role fields
 describe the owner's role classification, while `UserUpdated` identifies a user
 without recording a role delta. None is a complete assignment history.
+The [operator history](../../../../DECISIONS/2026-12-11-rbac-role-assignment-history.md)
+is stored separately by the RBAC owner, for both built-in and custom destinations.
 
 `require_request_role_grant` owns the privilege-delegation ceiling: privileged
 roles must fit within the token's effective permissions, while Customer remains

@@ -35,6 +35,7 @@ Component-local documents live in `apps/*/docs/`, `crates/{libs,modules,ui,utils
 - [Architecture Quick Reference](../ARCHITECTURE.md)
 - [ADR Registry](../DECISIONS/README.md)
 - [ADR: Owner-Local Operations and Justified Derived Infrastructure](../DECISIONS/2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) — owner-local CRUD/reads by default, events only for durable asynchronous cross-owner effects, and evidence-gated projections/indexes.
+- [ADR: RBAC operator role-assignment history](../DECISIONS/2026-12-11-rbac-role-assignment-history.md) — exact history captured with administrative replacements; operator readers remain pending.
 - [ADR: Durable Comment Revision Authority](../DECISIONS/2026-12-04-comment-revision-authority.md) — Comments-owned revision and authoritative visibility facts, Blog-owned cache generation and reconciliation.
 - [ADR: Forum quote content history](../DECISIONS/2026-12-08-forum-quote-content-history.md) — immutable localized body snapshots, relation-revision mapping, Forum-journal publication proof and current-access rechecks; implementation is in progress.
 - [Proposed ADR: Workflow cron durable scheduling and recovery](../DECISIONS/2026-11-23-workflow-cron-durable-scheduling-and-recovery.md) — workflow-owned schedule cursors, per-firing claims, conservative recovery and operator evidence.

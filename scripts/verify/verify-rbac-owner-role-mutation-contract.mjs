@@ -164,6 +164,18 @@ requireBefore(
 );
 requireBefore(
   updateUser,
+  "RoleAssignmentHistoryCapture::load_on(",
+  "RbacService::replace_user_role_in_transaction",
+  `${files.adapter}: capture before membership write`,
+);
+requireBefore(
+  updateUser,
+  ".append(destination.id, &final_role, generation, occurred_at)",
+  ".publish_contract_in_tx(",
+  `${files.adapter}: history before outbox`,
+);
+requireBefore(
+  updateUser,
   ".publish_contract_in_tx(",
   commitUpdate,
   `${files.adapter}: outbox before commit`,
@@ -266,7 +278,7 @@ for (const marker of [
 for (const marker of [
   "### P1 \u2014 operator parity and lifecycle",
   "- [x] Keep custom-role and arbitrary permission mutation ownership in the RBAC GraphQL owner resolvers.",
-  "- [ ] Decide the owner contract for an operator role-assignment history:",
+  "- [ ] Specify history-read admission and bounded pagination, then wire the",
   "- [ ] Identify idempotent, non-authoritative event consumers.",
 ]) requireText(sources.plan, marker, `${files.plan}: broader P1 remains open`);
 for (const marker of [

@@ -1914,6 +1914,21 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     None
                 };
 
+            let role_history = if role_mutation_plan.is_some() {
+                Some(
+                    rustok_rbac::RoleAssignmentHistoryCapture::load_on(
+                        &tx,
+                        context.tenant_id,
+                        context.actor_id,
+                        user_id,
+                    )
+                    .await
+                    .map_err(super::internal_admin_error)?,
+                )
+            } else {
+                None
+            };
+
             // Compare normalized scalar inputs against locked persistence,
             // not request field presence. Keep explicit name clearing distinct
             // from omission and retain password/Flex mutation semantics.
@@ -2146,6 +2161,24 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
             } else {
                 None
             };
+
+            if let Some(before) = role_history {
+                let generation = durable_generation.ok_or_else(|| {
+                    AuthAdminMutationError::Internal("Missing role history generation".into())
+                })?;
+                let destination = role_target.ok_or_else(|| {
+                    AuthAdminMutationError::Internal("Missing role history destination".into())
+                })?;
+                let occurred_at = crate::services::auth_lifecycle::recovery_persisted_timestamp(
+                    &tx,
+                    transition_at,
+                )
+                .map_err(map_lifecycle_error)?;
+                before
+                    .append(destination.id, &final_role, generation, occurred_at)
+                    .await
+                    .map_err(super::internal_admin_error)?;
+            }
 
             let event_bus = &self.event_bus;
 
