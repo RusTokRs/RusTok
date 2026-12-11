@@ -52,8 +52,10 @@ evolves in its owning crates.
   owner-specific retention preparation. The three specialized consumers
   share Events-owned retry budget validation, capped backoff and idle-poll
   bounds; owner-specific retryability and terminal settlement remain in
-  their existing paths. The remaining broker-specific cursor types
-  and host transport dependencies still require boundary review.
+  their existing paths. Forum Search and Product Index use an Events-owned
+  contract cursor with opaque ACK tokens and immutable exact-byte poison
+  publication descriptors; Social Graph and host broker composition
+  still expose broker-specific types and require boundary review.
   Notifications now receives its SQL event source through a shared port;
   Events owns the source entity, page selection, row locking and consumer
   acknowledgement adapter. The host still composes the historical SQL intake

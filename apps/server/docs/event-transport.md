@@ -273,6 +273,14 @@ ordering, poison recovery and interruptible waits remain unchanged.
 The host retains its existing environment names and parsing rules.
 Retry policy regressions are authored, not run.
 
+Forum Search and Product Index now receive opaque contract deliveries from
+Events. The Events cursor retains exact broker ACK authority; host code
+cannot construct or mutate the token. Forum Search semantic and raw poison
+publication uses an immutable Events descriptor preserving the same
+physical identity and exact bytes. The host still owns its durable poison
+claim and ACK sequencing. Social Graph's existing owner cursor and host
+broker composition remain separate follow-up boundaries.
+
 Settings and runtime locations:
 
 - bootstrap settings: `apps/server/src/common/settings.rs`

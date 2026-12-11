@@ -140,6 +140,20 @@ Existing reverse-cutover and retention paths reuse those predicates. Historical 
 requires `profile-control`, which also provides profile switching. The
 current server still uses that combined feature.
 
+### Specialized contract consumer boundary
+
+Under `iggy-worker`, `open_contract_consumer` returns an Events-owned
+`ContractConsumer` for an admitted broker. It preserves the original cursor
+and private ACK authority in cloneable `ContractEventDelivery` values; no
+public constructor accepts raw metadata. The caller reads the canonical
+envelope, persists its owner result and explicitly acknowledges the
+delivery. Raw failures retain exact source coordinates and bytes for
+`ContractPoison` descriptors. Poison publication preserves the existing
+physical delivery UUID and performs one send only; receipt reservation,
+publication settlement and acknowledgement order remain caller-owned.
+Product Index does not choose a DLQ outcome. Social Graph still uses its
+owner-specific cursor and retention protocol.
+
 ### Optional publisher composition
 
 Select `outbox-publisher` or `iggy-publisher` to compile the corresponding

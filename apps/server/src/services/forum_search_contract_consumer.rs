@@ -3,19 +3,19 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use rustok_iggy::{
-    ConsumedContractDecodeFailure, ConsumedContractEvent, ContractDecodeFailureKind, DlqEntry,
-    IggyTransport, PersistentContractConsumerGroup, PersistentContractDelivery,
-};
+use rustok_iggy::IggyTransport;
 use rustok_iggy_connector::migrations::{
-    ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceiptStore,
+    ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceiptError,
+    ConsumerPoisonReceiptStore,
 };
 use rustok_search::{
     FORUM_SEARCH_CONTRACT_CONSUMER_GROUP, FORUM_SEARCH_CONTRACT_TOPIC, ForumSearchContractIngress,
     ForumSearchContractIngressOutcome,
 };
 use rustok_events_module::{
-    ConsumerLoopExit, ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll,
+    ConsumerLoopExit, ConsumerRetryPolicy, ContractConsumer, ContractDecodeFailure,
+    ContractDelivery, ContractEventDelivery, ContractPoison, DEFAULT_CONSUMER_IDLE_POLL_MS,
+    consumer_idle_poll,
     finish_iggy_consumer,
 };
 use tokio::task::JoinHandle;
@@ -225,7 +225,6 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
                 _handle: tokio::spawn(forum_search_contract_consumer_loop(
                     group,
                     ingress,
-                    transport,
                     poison_receipts,
                     poison_publisher_id,
                     config,
@@ -255,9 +254,8 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
 }
 
 async fn forum_search_contract_consumer_loop(
-    group: PersistentContractConsumerGroup,
+    group: ContractConsumer,
     ingress: ForumSearchContractIngress,
-    transport: Arc<IggyTransport>,
     poison_receipts: ConsumerPoisonReceiptStore,
     poison_publisher_id: Uuid,
     config: ForumSearchContractWorkerConfig,
@@ -280,12 +278,10 @@ async fn forum_search_contract_consumer_loop(
         };
 
         let result = match received {
-            Ok(Some(PersistentContractDelivery::Event(consumed))) => {
-                let consumed = *consumed;
+            Ok(Some(ContractDelivery::Event(consumed))) => {
                 process_contract_event(
                     &group,
                     &ingress,
-                    &transport,
                     &poison_receipts,
                     poison_publisher_id,
                     &config,
@@ -294,10 +290,9 @@ async fn forum_search_contract_consumer_loop(
                 )
                 .await
             }
-            Ok(Some(PersistentContractDelivery::DecodeFailure(failure))) => {
+            Ok(Some(ContractDelivery::DecodeFailure(failure))) => {
                 process_decode_failure(
                     &group,
-                    &transport,
                     &poison_receipts,
                     poison_publisher_id,
                     &config,
@@ -330,18 +325,17 @@ async fn forum_search_contract_consumer_loop(
 
 #[allow(clippy::too_many_arguments)]
 async fn process_contract_event(
-    group: &PersistentContractConsumerGroup,
+    group: &ContractConsumer,
     ingress: &ForumSearchContractIngress,
-    transport: &Arc<IggyTransport>,
     poison_receipts: &ConsumerPoisonReceiptStore,
     poison_publisher_id: Uuid,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    consumed: ConsumedContractEvent,
+    consumed: ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     let mut attempt = 1;
     loop {
-        match ingress.ingest(&consumed.envelope).await {
+        match ingress.ingest(consumed.envelope()).await {
             Ok(outcome) => {
                 acknowledge_event(group, config, stop_rx, &consumed).await?;
                 match outcome {
@@ -349,7 +343,7 @@ async fn process_contract_event(
                         root_event_id,
                         owner_revision,
                     } => tracing::debug!(
-                        typed_envelope_id = %consumed.envelope.id(),
+                        typed_envelope_id = %consumed.envelope().id(),
                         root_event_id = %root_event_id,
                         owner_revision,
                         "Forum Search typed invalidation reached the shared durable inbox"
@@ -366,7 +360,7 @@ async fn process_contract_event(
             Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
                 let delay_ms = config.retry.retry_delay_ms(attempt);
                 tracing::warn!(
-                    typed_envelope_id = %consumed.envelope.id(),
+                    typed_envelope_id = %consumed.envelope().id(),
                     error_code = error.stable_code(),
                     attempt,
                     retry_delay_ms = delay_ms,
@@ -379,7 +373,7 @@ async fn process_contract_event(
             }
             Err(error) if error.is_retryable() => {
                 tracing::error!(
-                    typed_envelope_id = %consumed.envelope.id(),
+                    typed_envelope_id = %consumed.envelope().id(),
                     error_code = error.stable_code(),
                     attempts = attempt,
                     "Forum Search durable inbox admission exhausted retries; broker offset remains uncommitted"
@@ -388,13 +382,12 @@ async fn process_contract_event(
             }
             Err(error) => {
                 tracing::warn!(
-                    typed_envelope_id = %consumed.envelope.id(),
+                    typed_envelope_id = %consumed.envelope().id(),
                     error_code = error.stable_code(),
                     "Forum Search typed invalidation is semantic poison"
                 );
                 return terminalize_semantic_poison(
                     group,
-                    transport,
                     poison_receipts,
                     poison_publisher_id,
                     config,
@@ -411,24 +404,23 @@ async fn process_contract_event(
 
 #[allow(clippy::too_many_arguments)]
 async fn terminalize_semantic_poison(
-    group: &PersistentContractConsumerGroup,
-    transport: &Arc<IggyTransport>,
+    group: &ContractConsumer,
     poison_receipts: &ConsumerPoisonReceiptStore,
     poison_publisher_id: Uuid,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    consumed: &ConsumedContractEvent,
+    consumed: &ContractEventDelivery,
     stable_error_code: &'static str,
     observed_attempts: u32,
 ) -> std::result::Result<(), ConsumerLoopExit> {
-    let (identity, entry) = semantic_poison_descriptor(
+    let (identity, poison) = semantic_poison_descriptor(
         consumed,
         stable_error_code,
         observed_attempts,
     )
     .map_err(|_error| {
         tracing::error!(
-            typed_envelope_id = %consumed.envelope.id(),
+            typed_envelope_id = %consumed.envelope().id(),
             error_code = "forum_search_semantic_poison_identity_failed",
             "Forum Search semantic poison identity failed; broker offset remains uncommitted"
         );
@@ -436,13 +428,13 @@ async fn terminalize_semantic_poison(
     })?;
 
     establish_poison_result(
-        transport,
+        group,
         poison_receipts,
         poison_publisher_id,
         config,
         stop_rx,
         &identity,
-        entry,
+        &poison,
         stable_error_code,
         observed_attempts,
     )
@@ -453,23 +445,15 @@ async fn terminalize_semantic_poison(
 
 #[allow(clippy::too_many_arguments)]
 async fn process_decode_failure(
-    group: &PersistentContractConsumerGroup,
-    transport: &Arc<IggyTransport>,
+    group: &ContractConsumer,
     poison_receipts: &ConsumerPoisonReceiptStore,
     poison_publisher_id: Uuid,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    failure: ConsumedContractDecodeFailure,
+    failure: ContractDecodeFailure,
 ) -> std::result::Result<(), ConsumerLoopExit> {
-    let identity = match ConsumerPoisonIdentity::new(
-        failure.delivery_id(),
-        FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
-        failure.stream(),
-        failure.topic(),
-        failure.partition(),
-        failure.offset(),
-        failure.raw_payload().to_vec(),
-    ) {
+    let poison = failure.poison();
+    let identity = match poison_receipt_identity(&poison) {
         Ok(identity) => identity,
         Err(error) => {
             tracing::error!(
@@ -481,13 +465,13 @@ async fn process_decode_failure(
     };
     let stable_error_code = failure.stable_error_code();
     establish_poison_result(
-        transport,
+        group,
         poison_receipts,
         poison_publisher_id,
         config,
         stop_rx,
         &identity,
-        failure.to_dlq_entry(1),
+        &poison,
         stable_error_code,
         1,
     )
@@ -504,53 +488,40 @@ async fn process_decode_failure(
 }
 
 fn semantic_poison_descriptor(
-    consumed: &ConsumedContractEvent,
+    consumed: &ContractEventDelivery,
     stable_error_code: &'static str,
     observed_attempts: u32,
-) -> std::result::Result<(ConsumerPoisonIdentity, DlqEntry), String> {
-    let offset = consumed
-        .offset()
-        .ok_or_else(|| "validated contract delivery has no connector offset".to_string())?;
-    let delivery_identity = ConsumedContractDecodeFailure::new(
-        consumed.stream.clone(),
-        consumed.topic.clone(),
-        consumed.connector_metadata.clone(),
-        consumed.raw_payload().to_vec(),
-        ContractDecodeFailureKind::SchemaValidation,
-    )
-    .map_err(|error| error.to_string())?;
-    let delivery_id = delivery_identity.delivery_id();
-    let identity = ConsumerPoisonIdentity::new(
-        delivery_id,
+) -> std::result::Result<(ConsumerPoisonIdentity, ContractPoison), String> {
+    let poison = consumed
+        .semantic_poison(stable_error_code, observed_attempts)
+        .map_err(|error| error.to_string())?;
+    let identity = poison_receipt_identity(&poison).map_err(|error| error.to_string())?;
+    Ok((identity, poison))
+}
+
+fn poison_receipt_identity(
+    poison: &ContractPoison,
+) -> std::result::Result<ConsumerPoisonIdentity, ConsumerPoisonReceiptError> {
+    ConsumerPoisonIdentity::new(
+        poison.delivery_id(),
         FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
-        &consumed.stream,
-        &consumed.topic,
-        consumed.partition,
-        offset,
-        consumed.raw_payload().to_vec(),
+        poison.stream(),
+        poison.topic(),
+        poison.partition(),
+        poison.offset(),
+        poison.raw_payload().to_vec(),
     )
-    .map_err(|error| error.to_string())?;
-    let entry = DlqEntry::new(
-        delivery_id,
-        consumed.topic.clone(),
-        consumed.raw_payload().to_vec(),
-        stable_error_code,
-        observed_attempts,
-    )
-    .with_connector_metadata(consumed.connector_metadata.clone())
-    .with_broker_message_id(delivery_id);
-    Ok((identity, entry))
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn establish_poison_result(
-    transport: &Arc<IggyTransport>,
+    group: &ContractConsumer,
     poison_receipts: &ConsumerPoisonReceiptStore,
     poison_publisher_id: Uuid,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     identity: &ConsumerPoisonIdentity,
-    entry: DlqEntry,
+    poison: &ContractPoison,
     stable_error_code: &'static str,
     observed_attempts: u32,
 ) -> std::result::Result<(), ConsumerLoopExit> {
@@ -610,7 +581,7 @@ async fn establish_poison_result(
                 return Err(ConsumerLoopExit::Failed("forum_search_poison_terminalization_failed"));
             }
             Ok(ConsumerPoisonPublishClaim::Claimed) => {
-                match transport.move_to_dlq(entry.clone()).await {
+                match group.publish_poison(poison).await {
                     Ok(()) => {
                         return mark_poison_published(
                             poison_receipts,
@@ -736,10 +707,10 @@ async fn mark_poison_published(
 }
 
 async fn acknowledge_event(
-    group: &PersistentContractConsumerGroup,
+    group: &ContractConsumer,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    consumed: &ConsumedContractEvent,
+    consumed: &ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     let mut attempt = 1;
     loop {
@@ -748,7 +719,7 @@ async fn acknowledge_event(
             Err(_error) if config.retry.can_retry(attempt) => {
                 let delay_ms = config.retry.retry_delay_ms(attempt);
                 tracing::warn!(
-                    typed_envelope_id = %consumed.envelope.id(),
+                    typed_envelope_id = %consumed.envelope().id(),
                     failure_code = "forum_search_broker_ack_failed",
                     attempt,
                     retry_delay_ms = delay_ms,
@@ -761,7 +732,7 @@ async fn acknowledge_event(
             }
             Err(_error) => {
                 tracing::error!(
-                    typed_envelope_id = %consumed.envelope.id(),
+                    typed_envelope_id = %consumed.envelope().id(),
                     failure_code = "forum_search_broker_ack_failed",
                     attempts = attempt,
                     "Forum Search broker acknowledgement failed; redelivery will recognize the durable inbox row"
@@ -773,12 +744,12 @@ async fn acknowledge_event(
 }
 
 async fn acknowledge_event_with_receipt(
-    group: &PersistentContractConsumerGroup,
+    group: &ContractConsumer,
     poison_receipts: &ConsumerPoisonReceiptStore,
     identity: &ConsumerPoisonIdentity,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    consumed: &ConsumedContractEvent,
+    consumed: &ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     acknowledge_event(group, config, stop_rx, consumed).await?;
     if let Err(error) = poison_receipts.mark_acknowledged(identity).await {
@@ -791,12 +762,12 @@ async fn acknowledge_event_with_receipt(
 }
 
 async fn acknowledge_decode_failure_with_receipt(
-    group: &PersistentContractConsumerGroup,
+    group: &ContractConsumer,
     poison_receipts: &ConsumerPoisonReceiptStore,
     identity: &ConsumerPoisonIdentity,
     config: &ForumSearchContractWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    failure: &ConsumedContractDecodeFailure,
+    failure: &ContractDecodeFailure,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     let mut attempt = 1;
     loop {

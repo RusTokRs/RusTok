@@ -32,6 +32,13 @@ pub use profile_control::{ProfileChange, prepare_iggy_retirement, save_profile};
 pub use module::EventsModule;
 
 #[cfg(feature = "iggy-worker")]
+mod contract_consumer;
+#[cfg(feature = "iggy-worker")]
+pub use contract_consumer::{
+    ContractConsumer, ContractDecodeFailure, ContractDelivery, ContractEventDelivery,
+    ContractPoison,
+};
+#[cfg(feature = "iggy-worker")]
 mod consumer_retry;
 #[cfg(feature = "iggy-worker")]
 pub use consumer_retry::{

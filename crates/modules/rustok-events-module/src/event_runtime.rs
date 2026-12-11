@@ -3,13 +3,15 @@ use std::sync::Arc;
 
 use rustok_core::events::{EventBus, EventTransport};
 #[cfg(feature = "iggy-worker")]
-use rustok_iggy::{IggyConfig, IggyTransport, PersistentContractConsumerGroup};
+use rustok_iggy::{IggyConfig, IggyTransport};
 #[cfg(feature = "profile-control")]
 use rustok_outbox::{IggyBrokerDelivery, OutboxRelay};
 #[cfg(feature = "profile-control")]
 use sea_orm::DatabaseConnection;
 
 use crate::EventDeliveryProfile;
+#[cfg(feature = "iggy-worker")]
+use crate::contract_consumer::ContractConsumer;
 #[cfg(feature = "iggy-worker")]
 use crate::iggy_module_delivery_worker::IggyJournalPublisherConfig;
 #[cfg(feature = "profile-control")]
@@ -183,17 +185,18 @@ where
 /// group, topic and cursor identity for subsequent receive and ACK.
 #[cfg(feature = "iggy-worker")]
 pub async fn open_contract_consumer(
-    transport: &IggyTransport,
+    transport: &Arc<IggyTransport>,
     group: &str,
     topic: &str,
     stop: &tokio::sync::watch::Receiver<bool>,
-) -> std::result::Result<Option<PersistentContractConsumerGroup>, ConsumerOpenError<rustok_core::Error>> {
+) -> std::result::Result<Option<ContractConsumer>, ConsumerOpenError<rustok_core::Error>> {
     open_iggy_consumer(
         stop,
         || transport.open_persistent_contract_consumer_group(group, topic),
         |consumer| async move { consumer.shutdown().await },
     )
     .await
+    .map(|opened| opened.map(|cursor| ContractConsumer::new(cursor, Arc::clone(transport))))
 }
 
 /// Open one admitted connector for the delivery graph. A stop before

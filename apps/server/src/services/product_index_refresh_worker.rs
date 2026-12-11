@@ -10,10 +10,7 @@ use rustok_events::{
     PRODUCT_INDEX_LOCALE_REFRESH_REQUESTED_EVENT_TYPE,
     PRODUCT_INDEX_VARIANT_REFRESH_REQUESTED_EVENT_TYPE, ProductIndexRefreshEvent,
 };
-use rustok_iggy::{
-    ConsumedContractEvent, IggyTransport, PersistentContractConsumerGroup,
-    PersistentContractDelivery,
-};
+use rustok_iggy::IggyTransport;
 use rustok_index::{
     DomainError, EntityKey, IndexMutationAcknowledgeFailure, IndexMutationEventAcknowledger,
     IndexSourceRefreshEventDelivery, IndexSourceRefreshEventError, IndexSourceRefreshEventWorker,
@@ -22,7 +19,8 @@ use rustok_index::{
 };
 use rustok_telemetry::runtime_consumer_metrics;
 use rustok_events_module::{
-    ConsumerLoopExit, ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll,
+    ConsumerLoopExit, ConsumerRetryPolicy, ContractConsumer, ContractDelivery, ContractEventDelivery,
+    DEFAULT_CONSUMER_IDLE_POLL_MS, consumer_idle_poll,
     finish_iggy_consumer,
 };
 use tokio::task::JoinHandle;
@@ -93,12 +91,12 @@ impl ProductIndexRefreshWorkerHandle {
 
 #[derive(Clone)]
 struct ProductIndexRefreshAcknowledger {
-    group: Arc<PersistentContractConsumerGroup>,
+    group: Arc<ContractConsumer>,
 }
 
 #[async_trait]
 impl IndexMutationEventAcknowledger for ProductIndexRefreshAcknowledger {
-    type Token = ConsumedContractEvent;
+    type Token = ContractEventDelivery;
 
     async fn acknowledge(
         &self,
@@ -113,7 +111,7 @@ impl IndexMutationEventAcknowledger for ProductIndexRefreshAcknowledger {
 }
 
 struct ProductIndexRefreshRuntime {
-    group: Arc<PersistentContractConsumerGroup>,
+    group: Arc<ContractConsumer>,
     worker: IndexSourceRefreshEventWorker<PostgresMutationStore, ProductIndexRefreshAcknowledger>,
     schemas: SharedIndexSchemaRegistry,
     sources: SharedIndexSourceRegistry,
@@ -359,15 +357,14 @@ async fn product_index_refresh_worker_loop(
             break ConsumerLoopExit::Stopped;
         };
         match received {
-            Ok(Some(PersistentContractDelivery::Event(consumed))) => {
-                let consumed = *consumed;
+            Ok(Some(ContractDelivery::Event(consumed))) => {
                 if let Err(exit) =
                     process_consumed_delivery(&runtime, &config, &mut stop_rx, consumed).await
                 {
                     break exit;
                 }
             }
-            Ok(Some(PersistentContractDelivery::DecodeFailure(failure))) => {
+            Ok(Some(ContractDelivery::DecodeFailure(failure))) => {
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
                     STAGE_DECODE,
@@ -410,10 +407,10 @@ async fn process_consumed_delivery(
     runtime: &ProductIndexRefreshRuntime,
     config: &ProductIndexRefreshWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    consumed: ConsumedContractEvent,
+    consumed: ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     let delivery = match product_index_refresh_delivery_from_envelope(
-        &consumed.envelope,
+        consumed.envelope(),
         consumed.clone(),
         |domain| {
             runtime
@@ -432,7 +429,7 @@ async fn process_consumed_delivery(
             record_worker_termination("semantic_decode_failure");
             tracing::error!(
                 worker = METRICS_CONSUMER,
-                event_id = %consumed.envelope.id(),
+                event_id = %consumed.envelope().id(),
                 error_code = DECODE_FAILURE_CODE,
                 "Product Index refresh envelope projection failed; source offset remains uncommitted"
             );
@@ -478,7 +475,7 @@ async fn process_consumed_delivery(
                 runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_PROCESS);
                 tracing::warn!(
                     worker = METRICS_CONSUMER,
-                    event_id = %consumed.envelope.id(),
+                    event_id = %consumed.envelope().id(),
                     error_code = PROCESS_FAILURE_CODE,
                     attempt,
                     retry_delay_ms = delay_ms,
@@ -499,7 +496,7 @@ async fn process_consumed_delivery(
                 record_worker_termination("delivery_failure");
                 tracing::error!(
                     worker = METRICS_CONSUMER,
-                    event_id = %consumed.envelope.id(),
+                    event_id = %consumed.envelope().id(),
                     error_code = PROCESS_FAILURE_CODE,
                     attempt,
                     "Product Index refresh processing exhausted bounded retries; source offset remains uncommitted for broker redelivery"
@@ -573,7 +570,7 @@ async fn acknowledge_unrelated(
     runtime: &ProductIndexRefreshRuntime,
     config: &ProductIndexRefreshWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
-    consumed: &ConsumedContractEvent,
+    consumed: &ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     let mut attempt = 1;
     loop {
@@ -589,7 +586,7 @@ async fn acknowledge_unrelated(
                 runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_ACKNOWLEDGEMENT);
                 tracing::warn!(
                     worker = METRICS_CONSUMER,
-                    event_id = %consumed.envelope.id(),
+                    event_id = %consumed.envelope().id(),
                     error_code = ACK_FAILURE_CODE,
                     attempt,
                     retry_delay_ms = delay_ms,
@@ -610,7 +607,7 @@ async fn acknowledge_unrelated(
                 record_worker_termination("unrelated_ack_failure");
                 tracing::error!(
                     worker = METRICS_CONSUMER,
-                    event_id = %consumed.envelope.id(),
+                    event_id = %consumed.envelope().id(),
                     error_code = ACK_FAILURE_CODE,
                     attempt,
                     "Unrelated sealed domain event acknowledgement exhausted bounded retries; source offset remains uncommitted"
