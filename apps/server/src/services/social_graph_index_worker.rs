@@ -1054,7 +1054,7 @@ async fn acknowledge_terminal_result(
             .await
         {
             Ok(()) => return Ok(DeliveryCompletion::Completed(outcome)),
-            Err(error) if config.retry.can_retry(attempt) => {
+            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
                 let delay_ms = config.retry.retry_delay_ms(attempt);
                 runtime_consumer_metrics::record_failure(
                     METRICS_CONSUMER,
@@ -1068,7 +1068,7 @@ async fn acknowledge_terminal_result(
                     error_code = error.stable_code(),
                     attempt,
                     retry_delay_ms = delay_ms,
-                    "Terminal durable result exists but broker acknowledgement failed; retrying acknowledgement only"
+                    "Terminal result verification or broker acknowledgement failed; retrying without projection or publication"
                 );
                 if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
                     return Ok(DeliveryCompletion::Stopped);
