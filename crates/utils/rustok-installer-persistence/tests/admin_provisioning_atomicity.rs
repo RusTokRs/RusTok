@@ -206,6 +206,64 @@ async fn successful_provisioning_commits_identity_and_role_together() {
 }
 
 #[tokio::test]
+async fn installation_verifies_the_persisted_admin_role_not_just_the_email() {
+    use rustok_installer_persistence::verify_installer_admin;
+
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let tenant_id = Uuid::new_v4();
+    insert_tenant(&db, tenant_id).await;
+    let registry = ModuleRegistry::new();
+    let ports = SeaOrmInstallerBootstrapPorts::new(db.clone(), &registry, Vec::new());
+    let email = "installer-admin@example.test";
+    let existing = ports
+        .ensure_seed_principal(
+            SeedUserRequest {
+                tenant_id,
+                email: email.into(),
+                name: "Customer".into(),
+                password: "strong-test-password-12345".into(),
+            },
+            UserRole::Customer,
+        )
+        .await
+        .unwrap();
+
+    let error = verify_installer_admin(&db, tenant_id, email)
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("expected system SuperAdmin role")
+    );
+
+    for status in ["inactive", "active"] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE users SET status = ?1 WHERE tenant_id = ?2 AND id = ?3",
+            [status.into(), tenant_id.into(), existing.id.into()],
+        ))
+        .await
+        .unwrap();
+        if status == "inactive" {
+            let error = verify_installer_admin(&db, tenant_id, email)
+                .await
+                .unwrap_err();
+            assert!(error.to_string().contains("missing or inactive"));
+        }
+    }
+
+    let admin = ports
+        .provision_admin(&test_plan(email), tenant_id, "strong-test-password-12345")
+        .await
+        .unwrap();
+    assert_eq!(
+        verify_installer_admin(&db, tenant_id, email).await.unwrap(),
+        admin.user_id
+    );
+}
+
+#[tokio::test]
 async fn installation_refuses_to_seed_or_verify_an_inactive_tenant() {
     use rustok_installer::InstallVerificationPort;
     use rustok_installer_persistence::SeaOrmInstallerApplyPorts;

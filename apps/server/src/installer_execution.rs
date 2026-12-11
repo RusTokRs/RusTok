@@ -6,7 +6,9 @@ use rustok_installer::{
     InstallSchemaPort, InstallSeedOutcome, InstallSeedPort, InstallSessionRecord, InstallState,
     InstallVerificationOutcome, InstallVerificationPort,
 };
-use rustok_installer_persistence::{SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts};
+use rustok_installer_persistence::{
+    SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts, verify_installer_admin,
+};
 use rustok_tenant::{
     PortActor, PortContext, PortErrorKind, TenantReadPort, TenantReadProjection, TenantReadRequest,
     TenantReadSelector, TenantService,
@@ -16,7 +18,6 @@ use std::time::Duration;
 use uuid::Uuid;
 
 use crate::installer_deployment::ServerInstallerDeploymentAdapter;
-use crate::models::users;
 use crate::services::effective_module_policy::EffectiveModulePolicyService;
 
 const INSTALLER_TENANT_READ_DEADLINE: Duration = Duration::from_secs(15);
@@ -268,10 +269,9 @@ async fn verify_installation(
         bail!("installer tenant `{}` is inactive", tenant.slug);
     }
 
-    let admin = users::Entity::find_by_email(db, tenant.id, &plan.admin.email)
+    let admin_user_id = verify_installer_admin(db, tenant.id, &plan.admin.email)
         .await
-        .map_err(|error| eyre!("failed to verify installer admin user: {error}"))?
-        .ok_or_else(|| eyre!("installer admin `{}` was not created", plan.admin.email))?;
+        .map_err(|error| eyre!("failed to verify installer admin user: {error}"))?;
     let enabled_modules = EffectiveModulePolicyService::list_enabled(db, registry, tenant.id)
         .await
         .map_err(|error| eyre!("failed to verify installer module enablement: {error}"))?;
@@ -279,7 +279,7 @@ async fn verify_installation(
     Ok(InstallVerificationOutcome {
         tenant_id: tenant.id,
         tenant_slug: tenant.slug,
-        admin_user_id: admin.id,
+        admin_user_id,
         enabled_modules,
     })
 }

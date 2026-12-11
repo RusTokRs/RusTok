@@ -20,7 +20,8 @@ use rustok_tenant::{
     TenantReadSelector, TenantService,
 };
 use sea_orm::{
-    ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait,
+    AccessMode, ConnectionTrait, Database, DatabaseConnection, DbBackend, IsolationLevel,
+    Statement, TransactionTrait,
 };
 use sha2::{Digest, Sha256};
 use std::time::Duration;
@@ -652,6 +653,62 @@ fn execution_error(error: impl std::fmt::Debug) -> InstallExecutionError {
     InstallExecutionError::new(format!("{error:?}"))
 }
 
+/// Verify the installer administrator through the Auth and RBAC owners on
+/// one database snapshot. This is verification, not a privilege repair.
+pub async fn verify_installer_admin(
+    db: &DatabaseConnection,
+    tenant_id: Uuid,
+    email: &str,
+) -> Result<Uuid, InstallExecutionError> {
+    let snapshot = match db.get_database_backend() {
+        DbBackend::Postgres => {
+            db.begin_with_config(
+                Some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
+            .await
+        }
+        DbBackend::Sqlite => db.begin().await,
+        backend => {
+            return Err(InstallExecutionError::new(format!(
+                "installer administrator verification does not support {backend:?}"
+            )));
+        }
+    }
+    .map_err(execution_error)?;
+
+    let user = AuthUserBootstrapDbWriter::find_active_user_on(&snapshot, tenant_id, email)
+        .await
+        .map_err(execution_error)?
+        .ok_or_else(|| {
+            InstallExecutionError::new("installer administrator is missing or inactive")
+        })?;
+    let role = rustok_core::UserRole::SuperAdmin;
+    if !rustok_rbac::has_system_role_membership_on(&snapshot, tenant_id, user.id, &role)
+        .await
+        .map_err(execution_error)?
+    {
+        return Err(InstallExecutionError::new(
+            "installer administrator does not have the expected system SuperAdmin role",
+        ));
+    }
+    let grants = rustok_rbac::resolve_persisted_permissions_on(&snapshot, &tenant_id, &user.id)
+        .await
+        .map_err(execution_error)?;
+    let required = rustok_core::Rbac::permissions_for_role(&role)
+        .iter()
+        .copied()
+        .collect::<Vec<_>>();
+    if !rustok_rbac::missing_permissions(&grants, &required).is_empty() {
+        return Err(InstallExecutionError::new(
+            "installer administrator is missing required SuperAdmin grants",
+        ));
+    }
+
+    snapshot.commit().await.map_err(execution_error)?;
+    Ok(user.id)
+}
+
 async fn verify_standalone_installation(
     db: &DatabaseConnection,
     plan: &InstallPlan,
@@ -689,16 +746,7 @@ async fn verify_standalone_installation(
         )));
     }
 
-    let admin = AuthUserBootstrapDbWriter::new(db.clone())
-        .find_user(tenant.id, &plan.admin.email)
-        .await
-        .map_err(execution_error)?
-        .ok_or_else(|| {
-            InstallExecutionError::new(format!(
-                "installer admin `{}` was not created",
-                plan.admin.email
-            ))
-        })?;
+    let admin_user_id = verify_installer_admin(db, tenant.id, &plan.admin.email).await?;
     let mut enabled_modules = ModuleControlPlane::new(db.clone())
         .effective_policy(registry, plan.seed_profile.default_enabled_modules())
         .resolve_enabled(tenant.id)
@@ -711,7 +759,7 @@ async fn verify_standalone_installation(
     Ok(InstallVerificationOutcome {
         tenant_id: tenant.id,
         tenant_slug: tenant.slug,
-        admin_user_id: admin.id,
+        admin_user_id,
         enabled_modules,
     })
 }

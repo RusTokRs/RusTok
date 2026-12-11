@@ -90,3 +90,7 @@ Installer seeding refuses an already inactive tenant before applying channel
 or seed changes. Final verification requires an active tenant; the shared
 executor also checks the verified tenant/admin IDs against the identities
 returned by seed and admin provisioning before writing a successful receipt.
+
+Both installer transports verify the administrator's active Auth identity,
+system SuperAdmin membership, and required persisted grants from a
+single read snapshot. Verification reports drift without repairing it.

@@ -139,9 +139,9 @@ pub use services::permission_resolver::{PermissionResolution, PermissionResolver
 pub use services::relation_permission_resolver::{
     PermissionCache, PermissionCacheLookup, PermissionCacheResolutionError,
     RelationPermissionStore, SeaOrmRelationPermissionStore, authorize_current_permission,
-    invalidate_cached_permissions, load_role_user_ids_on, resolve_permissions_from_relations,
-    resolve_permissions_with_cache, resolve_persisted_permissions_on,
-    static_actor_authority_covers_on, tenant_role_user_ids_query,
+    has_system_role_membership_on, invalidate_cached_permissions, load_role_user_ids_on,
+    resolve_permissions_from_relations, resolve_permissions_with_cache,
+    resolve_persisted_permissions_on, static_actor_authority_covers_on, tenant_role_user_ids_query,
 };
 pub use services::runtime_permission_resolver::RuntimePermissionResolver;
 

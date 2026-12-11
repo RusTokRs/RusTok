@@ -272,14 +272,35 @@ impl AuthUserBootstrapDbWriter {
     }
 
     /// Read a bootstrap identity on a caller-owned connection or transaction.
-    pub async fn find_user_on<C>(
+    pub async fn find_user_on<C: ConnectionTrait>(
         db: &C,
         tenant_id: Uuid,
         email: &str,
-    ) -> Result<Option<AuthUserBootstrapRecord>, AuthLifecycleMutationError>
-    where
-        C: ConnectionTrait,
-    {
+    ) -> Result<Option<AuthUserBootstrapRecord>, AuthLifecycleMutationError> {
+        Ok(Self::find_user_with_status_on(db, tenant_id, email)
+            .await?
+            .map(|(user, _)| user))
+    }
+
+    /// Read only an active bootstrap identity in the caller's snapshot, so
+    /// the installer can check persisted role authority in that same snapshot.
+    pub async fn find_active_user_on<C: ConnectionTrait>(
+        db: &C,
+        tenant_id: Uuid,
+        email: &str,
+    ) -> Result<Option<AuthUserBootstrapRecord>, AuthLifecycleMutationError> {
+        let active = rustok_core::UserStatus::Active.to_string();
+        Ok(Self::find_user_with_status_on(db, tenant_id, email)
+            .await?
+            .filter(|(_, status)| status == &active)
+            .map(|(user, _)| user))
+    }
+
+    async fn find_user_with_status_on<C: ConnectionTrait>(
+        db: &C,
+        tenant_id: Uuid,
+        email: &str,
+    ) -> Result<Option<(AuthUserBootstrapRecord, String)>, AuthLifecycleMutationError> {
         let backend = db.get_database_backend();
         ensure_supported_backend(backend)?;
         if tenant_id.is_nil() || email.trim().is_empty() {
@@ -289,10 +310,10 @@ impl AuthUserBootstrapDbWriter {
         let email = normalize_bootstrap_email(email);
         let sql = match backend {
             DbBackend::Sqlite => {
-                "SELECT id, email FROM users WHERE tenant_id = ?1 AND email = ?2 LIMIT 2"
+                "SELECT id, email, status FROM users WHERE tenant_id = ?1 AND email = ?2 LIMIT 2"
             }
             DbBackend::Postgres => {
-                "SELECT id, email FROM users WHERE tenant_id = $1 AND email = $2 LIMIT 2"
+                "SELECT id, email, status FROM users WHERE tenant_id = $1 AND email = $2 LIMIT 2"
             }
             DbBackend::MySql => {
                 return Err(AuthLifecycleMutationError::Internal(
@@ -316,11 +337,15 @@ impl AuthUserBootstrapDbWriter {
 
         match rows.as_slice() {
             [] => Ok(None),
-            [row] => Ok(Some(AuthUserBootstrapRecord {
-                id: row.try_get("", "id").map_err(internal_bootstrap_error)?,
-                email: row.try_get("", "email").map_err(internal_bootstrap_error)?,
-                created: false,
-            })),
+            [row] => Ok(Some((
+                AuthUserBootstrapRecord {
+                    id: row.try_get("", "id").map_err(internal_bootstrap_error)?,
+                    email: row.try_get("", "email").map_err(internal_bootstrap_error)?,
+                    created: false,
+                },
+                row.try_get("", "status")
+                    .map_err(internal_bootstrap_error)?,
+            ))),
             _ => Err(AuthLifecycleMutationError::Internal(
                 "duplicate tenant-scoped auth identities were found".to_string(),
             )),
