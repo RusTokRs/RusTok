@@ -399,7 +399,7 @@ rustok-pricing-ports = { path = "crates/modules/rustok-pricing/ports" }
 rustok-pricing-storefront = { path = "crates/modules/rustok-pricing/storefront", default-features = false }
 rustok-tax = { path = "crates/modules/rustok-tax" }
 rustok-inventory = { path = "crates/modules/rustok-inventory" }
-rustok-order = { path = "crates/modules/rustok-order" }
+rustok-order = { path = "crates/modules/rustok-order", default-features = false }
 rustok-order-storefront = { path = "crates/modules/rustok-order/storefront" }
 rustok-payment = { path = "crates/modules/rustok-payment" }
 rustok-payment-storefront = { path = "crates/modules/rustok-payment/storefront" }

@@ -206,11 +206,11 @@ rustok-groups = { path = "../../crates/modules/rustok-groups", default-features 
 rustok-region    = { workspace = true, optional = true }
 rustok-pricing   = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
-rustok-order     = { workspace = true, optional = true }
+rustok-order = { workspace = true, optional = true, features = ["server"] }
 rustok-payment   = { workspace = true, optional = true }
 rustok-secrets.workspace = true
 rustok-fulfillment = { workspace = true, optional = true }
-rustok-commerce  = { workspace = true, optional = true, default-features = false }
+rustok-commerce = { workspace = true, optional = true, default-features = false, features = ["server"] }
 rustok-marketplace-seller = { workspace = true, optional = true }
 rustok-marketplace-listing = { workspace = true, optional = true }
 rustok-marketplace-allocation = { workspace = true, optional = true }

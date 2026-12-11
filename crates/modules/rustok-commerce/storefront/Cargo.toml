@@ -29,7 +29,7 @@ rustok-api = { workspace = true, default-features = false }
 rustok-ui-i18n.workspace = true
 rustok-cart-storefront.workspace = true
 rustok-cart = { workspace = true, optional = true }
-rustok-commerce = { workspace = true, optional = true }
+rustok-commerce = { workspace = true, optional = true, features = ["server"] }
 rustok-customer = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }

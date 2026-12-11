@@ -558,10 +558,16 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_pricing::PricingModule),
             super::ModuleMigrationSource::new(&rustok_inventory::InventoryModule),
             super::ModuleMigrationSource::new(&rustok_accounting::AccountingModule),
-            super::ModuleMigrationSource::new(&rustok_order::OrderModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_order::migrations::MODULE_SLUG,
+                &rustok_order::migrations::OrderMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_payment::PaymentModule),
             super::ModuleMigrationSource::new(&rustok_fulfillment::FulfillmentModule),
-            super::ModuleMigrationSource::new(&rustok_commerce::CommerceModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_commerce::migrations::MODULE_SLUG,
+                &rustok_commerce::migrations::CommerceMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_marketplace_seller::MarketplaceSellerModule),
             super::ModuleMigrationSource::new(
                 &rustok_marketplace_listing::MarketplaceListingModule,

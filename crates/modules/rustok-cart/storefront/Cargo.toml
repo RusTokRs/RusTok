@@ -53,7 +53,7 @@ rustok-core = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
 rustok-product = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
-rustok-commerce = { workspace = true, optional = true }
+rustok-commerce = { workspace = true, optional = true, features = ["server"] }
 rustok-region = { workspace = true, optional = true }
 rustok-pricing-storefront = { workspace = true, default-features = false }
 # Database access is only used by the SSR adapter; never link it into the browser island.

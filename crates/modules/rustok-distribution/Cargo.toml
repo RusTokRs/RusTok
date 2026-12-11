@@ -120,10 +120,10 @@ rustok-groups = { path = "../rustok-groups", optional = true }
 rustok-region = { workspace = true, optional = true }
 rustok-pricing = { workspace = true, optional = true }
 rustok-inventory = { workspace = true, optional = true }
-rustok-order = { workspace = true, optional = true }
+rustok-order = { workspace = true, optional = true, features = ["server"] }
 rustok-payment = { workspace = true, optional = true }
 rustok-fulfillment = { workspace = true, optional = true }
-rustok-commerce = { workspace = true, optional = true, default-features = false }
+rustok-commerce = { workspace = true, optional = true, default-features = false, features = ["server"] }
 rustok-marketplace-seller = { workspace = true, optional = true }
 rustok-marketplace-listing = { workspace = true, optional = true }
 rustok-marketplace-allocation = { workspace = true, optional = true }

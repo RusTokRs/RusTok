@@ -22,6 +22,17 @@ mod m20260925_000121_create_order_command_receipts;
 
 use sea_orm_migration::MigrationTrait;
 
+pub const MODULE_SLUG: &str = "order";
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct OrderMigrationSource;
+
+impl rustok_core::MigrationSource for OrderMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        migrations()
+    }
+}
+
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20260325_000101_create_order_tables::Migration),
@@ -46,4 +57,21 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260925_000120_add_order_line_fulfillment_requirement::Migration),
         Box::new(m20260925_000121_create_order_command_receipts::Migration),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustok_core::MigrationSource;
+
+    #[test]
+    fn schema_source_retains_the_order_journal() {
+        let migration_steps = OrderMigrationSource.migrations();
+        let names: Vec<_> = migration_steps.iter().map(|step| step.name()).collect();
+        assert_eq!(MODULE_SLUG, "order");
+        assert_eq!(names.len(), 21);
+        assert_eq!(names[0], "m20260325_000101_create_order_tables");
+        assert_eq!(names[20], "m20260925_000121_create_order_command_receipts");
+        assert!(OrderMigrationSource.migration_dependencies().is_empty());
+    }
 }

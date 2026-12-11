@@ -13,6 +13,13 @@ are unrun. This read is not shipment/cancellation movement provenance or stock a
 
 `rustok-order` is the default order submodule of the `Ecommerce` family.
 
+## Build features
+
+The default `server` feature enables the Order runtime and includes the owner
+migrations. The global installer migrator selects only `migrations` and reads
+the same historical schema through `OrderMigrationSource`, without linking
+the Order service or AI connector. This does not admit live Order removal.
+
 ## Responsibilities
 
 - Own the order write-side schema, service, and status transitions.

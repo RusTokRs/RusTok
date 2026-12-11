@@ -23,17 +23,17 @@ mod m20260716_000003_add_order_field_cache_generation_trigger;
 mod m20260716_000004_create_return_completion_operations;
 mod m20260716_000005_enforce_return_completion_resolution_identity;
 mod m20260716_000006_create_return_completion_commands;
-#[cfg(feature = "marketplace-financial")]
+#[cfg(feature = "marketplace-financial-migrations")]
 mod m20260721_000001_create_checkout_marketplace_economics_checkpoints;
-#[cfg(feature = "marketplace-financial")]
+#[cfg(feature = "marketplace-financial-migrations")]
 mod m20260721_000002_create_marketplace_financial_operations;
-#[cfg(feature = "marketplace-financial")]
+#[cfg(feature = "marketplace-financial-migrations")]
 mod m20260721_000003_create_marketplace_paid_event_inbox;
-#[cfg(feature = "marketplace-financial")]
+#[cfg(feature = "marketplace-financial-migrations")]
 mod m20260721_000004_create_marketplace_reversal_event_inbox;
-#[cfg(feature = "marketplace-financial")]
+#[cfg(feature = "marketplace-financial-migrations")]
 mod m20260721_000005_enforce_marketplace_reversal_event_mysql_integrity;
-#[cfg(feature = "marketplace-financial")]
+#[cfg(feature = "marketplace-financial-migrations")]
 mod m20260721_000006_create_marketplace_reversal_adaptation_failures;
 mod m20260721_000007_align_language_agnostic_locale_contract;
 mod m20260909_000008_add_collection_translation_change_journal;
@@ -48,6 +48,21 @@ mod m20261021_000001_drop_fulfillment_shipping_stock_trigger;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
+
+pub const MODULE_SLUG: &str = "commerce";
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CommerceMigrationSource;
+
+impl rustok_core::MigrationSource for CommerceMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        migrations()
+    }
+
+    fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
+        migration_dependencies()
+    }
+}
 
 pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     let mut migrations: Vec<Box<dyn MigrationTrait>> = vec![
@@ -76,7 +91,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20260716_000006_create_return_completion_commands::Migration),
     ];
 
-    #[cfg(feature = "marketplace-financial")]
+    #[cfg(feature = "marketplace-financial-migrations")]
     migrations.extend(vec![
         Box::new(m20260721_000001_create_checkout_marketplace_economics_checkpoints::Migration)
             as Box<dyn MigrationTrait>,
@@ -234,7 +249,7 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         ),
     ];
 
-    #[cfg(feature = "marketplace-financial")]
+    #[cfg(feature = "marketplace-financial-migrations")]
     dependencies.extend(vec![
         MigrationDependencyDescriptor::new(
             "m20260721_000001_create_checkout_marketplace_economics_checkpoints",
@@ -327,4 +342,41 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         vec!["m20260713_000007_consume_inventory_on_fulfillment_shipping"],
     ));
     dependencies
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustok_core::MigrationSource;
+
+    #[test]
+    fn schema_source_preserves_marketplace_profile_and_dependency_ordering() {
+        let migration_steps = CommerceMigrationSource.migrations();
+        let names: Vec<_> = migration_steps.iter().map(|step| step.name()).collect();
+        assert_eq!(MODULE_SLUG, "commerce");
+        assert_eq!(
+            names.len(),
+            if cfg!(feature = "marketplace-financial-migrations") {
+                39
+            } else {
+                33
+            }
+        );
+        assert_eq!(
+            names.contains(&"m20260721_000001_create_checkout_marketplace_economics_checkpoints"),
+            cfg!(feature = "marketplace-financial-migrations")
+        );
+        let dependencies = CommerceMigrationSource.migration_dependencies();
+        assert!(dependencies.iter().any(|edge| {
+            edge.migration == "m20260713_000009_create_checkout_operations"
+                && edge.after.contains(&"m20260325_000101_create_order_tables")
+        }));
+        assert_eq!(
+            dependencies.iter().any(|edge| {
+                edge.migration
+                    == "m20260721_000001_create_checkout_marketplace_economics_checkpoints"
+            }),
+            cfg!(feature = "marketplace-financial-migrations")
+        );
+    }
 }

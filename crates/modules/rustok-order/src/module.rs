@@ -18,7 +18,7 @@ impl OrderModule {
 #[async_trait]
 impl RusToKModule for OrderModule {
     fn slug(&self) -> &'static str {
-        "order"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -55,7 +55,7 @@ impl RusToKModule for OrderModule {
 
 impl MigrationSource for OrderModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::OrderMigrationSource.migrations()
     }
 }
 

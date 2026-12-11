@@ -352,6 +352,17 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   Shipped profiles default to enabling the connector with Order; the reader still
   requires effective owner and connector policy and Order read permission.
   Order projects only saved status fields, not the full order or buyer data.
+  The global installer migrator now selects migration-only features for
+  Order and Commerce. It keeps the Order journal and Commerce's historical
+  dependency ordering without linking their runtime services through the
+  installer. At `491f74dfeb0236ad34649303bcff2f7e9997a5f1`, the exported
+  Standard (794 steps) and Iggy (748 steps) plans were byte-identical before
+  and after the split. In the diagnostic backend graph with the Order-dependent roots
+  and both UI hosts omitted, neither runtime nor AI ↔ Order is linked.
+  The production selector still rejects those missing roots. Embedded Admin
+  pulls Order through Commerce Admin SSR; Storefront pulls Commerce through
+  its Cart, Commerce, Fulfillment, Order and Payment SSR packages. Physical
+  release slicing and live removal remain open.
 - AI ↔ Product follows the same automatic membership rule. It binds to the
   host-selected Product catalogue; matched read and write authority is
   required to save localized copy with a predecessor revision.
