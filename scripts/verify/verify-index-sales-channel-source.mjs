@@ -238,6 +238,8 @@ requireMarkers('crates/modules/rustok-distribution/tests/sales_channel_index_eve
   'drop(relay);',
   'SysEventStatus::Dispatched',
   'assert_eq!(event.payload, original.payload);',
+  'assert_eq!(versions, [5, 6]);',
+  'assert_eq!(inbox_count(&db).await?, before_retry + 1);',
 ]);
 
 requireMarkers('crates/modules/rustok-channel/README.md', [

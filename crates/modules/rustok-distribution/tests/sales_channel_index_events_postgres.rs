@@ -9,17 +9,18 @@ use rustok_core::{
         TransactionalEventBus,
     },
 };
-use rustok_events::{ContractEventEnvelope, SalesChannelIndexRefreshEvent};
+use rustok_events::{ContractEventEnvelope, ContractEventPayload, SalesChannelIndexRefreshEvent};
 use rustok_index::{
     IndexModule, PostgresSchemaRegistrationStore, SharedIndexSchemaRegistry,
     materialize_index_source_registry, materialize_postgres_index_sources,
 };
 use rustok_outbox::{
-    OutboxModule, OutboxRelay, OutboxTransport, SysEvents, entity::SysEventStatus,
+    OutboxModule, OutboxRelay, OutboxTransport, SysEvents,
+    entity::{Column as OutboxColumn, SysEventStatus},
 };
 use sea_orm::{
-    ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait, PaginatorTrait,
-    Statement,
+    ColumnTrait, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
+    PaginatorTrait, QueryFilter, Statement,
 };
 use sea_orm_migration::SchemaManager;
 use uuid::Uuid;
@@ -238,6 +239,52 @@ async fn channel_commands_deliver_sales_channel_revisions_through_events() -> Te
             .is_err()
     );
     assert_eq!(inbox_count(&db).await?, before_retry);
+
+    // Delay both real Outbox events until the owner has committed the deletion.
+    // The pending rename must resolve the current tombstone, not an old live row.
+    service
+        .update_channel(
+            tenant,
+            b.id,
+            UpdateChannelInput {
+                name: Some("beta-before-delete".into()),
+                settings: None,
+            },
+        )
+        .await?;
+    service.delete_channel(tenant, b.id).await?;
+    assert_eq!(indexed(&db, tenant, b.id).await?, Some((4, false)));
+
+    let pending = SysEvents::find()
+        .filter(OutboxColumn::Status.eq(SysEventStatus::Pending))
+        .all(&db)
+        .await?;
+    assert_eq!(pending.len(), 2);
+    let mut versions = Vec::new();
+    for event in &pending {
+        let envelope: ContractEventEnvelope = serde_json::from_value(event.payload.clone())?;
+        let ContractEventPayload::SalesChannelIndexRefresh(refresh) = envelope.payload()? else {
+            return Err("expected a SalesChannel refresh event".into());
+        };
+        assert_eq!(envelope.tenant_id(), tenant);
+        assert_eq!(refresh.channel_id, b.id);
+        versions.push(refresh.source_version);
+    }
+    versions.sort_unstable();
+    assert_eq!(versions, [5, 6]);
+    assert_eq!(relay.process_pending_once(Some(10)).await?, 2);
+    assert_eq!(indexed(&db, tenant, b.id).await?, Some((6, true)));
+    assert_eq!(inbox_count(&db).await?, before_retry + 1);
+    for original in pending {
+        let dispatched = SysEvents::find_by_id(original.id)
+            .one(&db)
+            .await?
+            .expect("outbox retains the acknowledged event");
+        assert_eq!(dispatched.status, SysEventStatus::Dispatched);
+        assert_eq!(dispatched.retry_count, 0);
+        assert!(dispatched.dispatched_at.is_some());
+    }
+    assert_eq!(relay.process_pending_once(Some(10)).await?, 0);
 
     dispatcher.stop().await?;
     Ok(())

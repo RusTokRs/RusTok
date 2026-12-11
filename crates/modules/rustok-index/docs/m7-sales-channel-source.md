@@ -133,6 +133,9 @@ missing in PostgreSQL. The listener's first writes fail without any Index rows
 or inbox receipts. Both original events stay pending with a retry scheduled;
 after schema registration a new relay instance delivers the same events once
 and acknowledges them only after Index has persisted both revisions.
+It also queues a rename and deletion for one Channel before the next relay run.
+Both original event IDs are acknowledged, but the Index inbox grows by only one
+mutation: the latest tombstone. The earlier rename cannot restore a live row.
 
 ## Explicitly open
 
