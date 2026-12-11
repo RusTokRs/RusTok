@@ -386,8 +386,18 @@ async fn initialize_module_work_runtime(
 
     let stop = StopHandle::ensure(ctx);
     let registrations = extensions.get::<rustok_runtime::ModuleWorkRegistrations>();
+    #[cfg(feature = "mod-pricing")]
+    let pricing_sweep_tenants = if ctx.settings().runtime.runs_background_workers() {
+        crate::services::pricing_index_sweep::configured_tenants()?
+    } else {
+        Vec::new()
+    };
+    #[cfg(feature = "mod-pricing")]
+    let pricing_sweep_selected = !pricing_sweep_tenants.is_empty();
+    #[cfg(not(feature = "mod-pricing"))]
+    let pricing_sweep_selected = false;
     let requirement = ModuleWorkSchedulerRequirement(
-        registrations.is_some_and(|registrations| !registrations.is_empty()),
+        registrations.is_some_and(|registrations| !registrations.is_empty()) || pricing_sweep_selected,
     );
 
     // Registration can await, so a check-then-spawn permits competing bootstraps
@@ -422,10 +432,7 @@ async fn initialize_module_work_runtime(
     // Record the same registration decision used to start the scheduler so
     // readiness distinguishes an empty composition from a missing task.
     ctx.shared_insert(requirement);
-    let Some(registrations) = registrations else {
-        return Ok(());
-    };
-    if registrations.is_empty() || !ctx.settings().runtime.runs_background_workers() {
+    if !requirement.0 || !ctx.settings().runtime.runs_background_workers() {
         return Ok(());
     }
     if stop.is_stopping() {
@@ -466,14 +473,25 @@ async fn initialize_module_work_runtime(
     // Registration only builds an unpublished in-memory scheduler. If shutdown
     // wins, drop that preparation future and release the startup lock instead
     // of making shutdown wait for an unbounded module callback.
-    let Some(registration_result) =
-        await_worker_startup_or_stop(&stop, registrations.register_all(&host, &scheduler)).await
+    let registration = async {
+        if let Some(registrations) = registrations {
+            registrations.register_all(&host, &scheduler).await
+                .map_err(|error| Error::Message(format!("module work registration failed: {error}")))?;
+        }
+        #[cfg(feature = "mod-pricing")]
+        if pricing_sweep_selected {
+            crate::services::pricing_index_sweep::register(
+                &host, _registry, &scheduler, pricing_sweep_tenants,
+            ).await?;
+        }
+        Ok::<_, Error>(())
+    };
+    let Some(registration_result) = await_worker_startup_or_stop(&stop, registration).await
     else {
         tracing::info!("Shutdown requested during module work registration; skipping startup");
         return Ok(());
     };
-    registration_result
-        .map_err(|error| Error::Message(format!("module work registration failed: {error}")))?;
+    registration_result?;
     // Registration can overlap shutdown. Do not create a new scheduler after
     // it completes if shutdown has already been requested.
     if stop.is_stopping() {

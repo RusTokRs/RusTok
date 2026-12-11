@@ -315,6 +315,23 @@ capability snapshot or GraphQL runtime. The shared worker inventory,
 readiness and runtime guardrails classify Flex/SEO cache tasks as required
 only for HTTP-serving profiles. Source regressions authored, not run.
 
+### Optional Pricing Index sweep (M8)
+
+Only a background-capable server built with Pricing can register the sweep.
+`RUSTOK_PRICE_INDEX_SWEEP_TENANTS_JSON` is a JSON array of tenant UUIDs
+(maximum 256); unset or `[]` leaves it off. An opted-in tenant also needs an
+installed Pricing sweep configuration with its exact Channel/currency set,
+the destination Index storage identity, and a due timestamp. Nothing here
+provisions the configuration or switches a storefront route.
+
+Use the existing `RUSTOK_WORKER_SERVICE_TOKENS_JSON` reference for the consumer
+`pricing_index_sweep`. The canonical worker Auth provider resolves a current
+tenant OAuth service credential for every page. The worker requires effective
+`products:read` and `modules:manage` and enabled Product, Pricing, and Index before
+delegating its narrow internal reads. It uses the selected Product owner,
+never an embedded fallback for a remote selection. Missing credentials,
+revocation, or an inactive module leave the work pending with backoff.
+
 ## Single-generation runtime bootstrap
 
 Each ServerRuntimeContext admits at most one context initialization and one

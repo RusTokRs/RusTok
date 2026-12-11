@@ -15,6 +15,44 @@ pub struct BasePriceSweepLease {
 }
 
 impl PricingService {
+    /// Return price scope selectors for an explicitly enabled tenant sweep.
+    /// The application still verifies every canonical scope and the generation
+    /// when it applies; these selectors alone convey no authority.
+    pub async fn base_price_sweep_scopes(
+        &self,
+        tenant_id: Uuid,
+    ) -> Result<Vec<(String, String)>, DbErr> {
+        let row = self
+            .db
+            .query_one_raw(Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT scopes FROM pricing_base_price_refresh_config
+             WHERE tenant_id = $1 AND sweep_due_at IS NOT NULL AND index_storage_id IS NOT NULL",
+                [tenant_id.into()],
+            ))
+            .await?
+            .ok_or_else(|| DbErr::Custom("Pricing sweep configuration unavailable".into()))?;
+        let scopes: serde_json::Value = row.try_get("", "scopes")?;
+        let scopes: Vec<(Uuid, String, String)> = serde_json::from_value(scopes)
+            .map_err(|_| DbErr::Custom("invalid Pricing sweep scope set".into()))?;
+        if !(1..=8).contains(&scopes.len())
+            || scopes.iter().any(|(id, slug, currency)| {
+                id.is_nil()
+                    || slug.trim().is_empty()
+                    || slug.len() > 255
+                    || slug.contains('\0')
+                    || currency.len() != 3
+                    || !currency.bytes().all(|c| c.is_ascii_uppercase())
+            })
+        {
+            return Err(DbErr::Custom("invalid Pricing sweep scope set".into()));
+        }
+        Ok(scopes
+            .into_iter()
+            .map(|(_, slug, currency)| (slug, currency))
+            .collect())
+    }
+
     /// Claim one due tenant from the host's explicit allowlist. A tenant with
     /// no due date or destination binding has not enabled background scans.
     pub async fn claim_base_price_sweep(

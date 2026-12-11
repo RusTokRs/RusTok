@@ -117,7 +117,9 @@ resetting the cursor requires the same unexpired lease. Errors keep the page and
 back off; a crashed worker can be replaced after lease expiry. An exact Pricing
 completion checks the active lease as well as the configuration and destination.
 Successful end-of-sweep resets the cursor so changes behind a prior cursor are
-not lost. This adapter is not installed by the default server or storefront.
+not lost. The server only installs this adapter for an explicit tenant
+allowlist on a background-capable profile. It uses the canonical fresh worker
+credentials; no automatic grant or storefront cutover is included.
 
 ## Purpose
 

@@ -760,6 +760,8 @@ pub mod topic_field_service;
 pub mod user_admin_guard;
 pub mod user_field_service;
 mod worker_service_context;
+#[cfg(feature = "mod-pricing")]
+mod pricing_index_sweep;
 
 pub mod field_definition_cache;
 pub mod field_definition_event;

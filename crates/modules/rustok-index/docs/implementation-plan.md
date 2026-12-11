@@ -565,9 +565,9 @@ needed for Direct.
       requires the configured Index storage identity and schema before registering
       or mutating. A host can explicitly register the bounded Pricing sweep
       with the canonical ModuleWork scheduler; Pricing retains the cursor,
-      leases and retry backoff. The default server does not enable it.
-      Deployment composition, current query admission and live delivery remain
-      pending. Contextual
+      leases and retry backoff. Server composition honors an explicit tenant
+      allowlist and fresh worker authority; defaults remain off.
+      Current query admission and live deployment evidence remain pending. Contextual
       price-list, regional, quantity and time-window rules are not admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.

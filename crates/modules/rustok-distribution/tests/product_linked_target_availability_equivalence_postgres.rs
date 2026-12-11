@@ -1771,12 +1771,17 @@ mod m8_base_price {
         )
         .await?;
         assert_eq!(scheduler.run_once().await?, 0);
+        assert!(pricing.base_price_sweep_scopes(TENANT_ID).await.is_err());
         let due_now = || {
             writer.execute_unprepared(
                 "UPDATE pricing_base_price_refresh_config SET sweep_due_at = clock_timestamp()",
             )
         };
         due_now().await?;
+        assert_eq!(
+            pricing.base_price_sweep_scopes(TENANT_ID).await?,
+            [("alpha".to_owned(), "USD".to_owned())]
+        );
         let first = pricing
             .claim_base_price_sweep(&[TENANT_ID])
             .await?

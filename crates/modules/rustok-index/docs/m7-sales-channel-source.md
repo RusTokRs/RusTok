@@ -178,3 +178,8 @@ for the previously shared raw transport rather than the configured journal
 publisher's broker. The fixture now reads offsets from that publisher's actual
 broker without exposing a new transport handle. The replacement CI run is
 required before treating SalesChannel Iggy delivery as verified.
+
+The fixture correction [compiled in CI](https://github.com/RusTokRs/RusTok/actions/runs/48857361984).
+The run stopped before either live test because Docker Hub authentication timed
+out while fetching the pinned Iggy image. The same failed job was rerun without
+changing the broker version or admitting SalesChannel on unverified evidence.
