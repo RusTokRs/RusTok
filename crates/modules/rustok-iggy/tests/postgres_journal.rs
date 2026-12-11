@@ -9,7 +9,11 @@ use rustok_events::{
 };
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
-    migrations::{EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration, JournalPublicationGenerationMigration, JournalRebindObservationMigration},
+    migrations::{
+        EventEvidenceMigration, JournalCheckpointMigration, JournalClosedRebindMigration,
+        JournalDrainMigration, JournalPublicationGenerationMigration,
+        JournalRebindObservationMigration, JournalRetirementMigration,
+    },
     postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
 };
 use sea_orm::{
@@ -45,6 +49,87 @@ async fn journal_writer_rejects_sqlite() -> TestResult<()> {
         .await;
     assert!(matches!(result, Err(rustok_core::Error::Validation(_))));
     txn.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires PostgreSQL schema creation privileges"]
+async fn closed_journal_rebind_retains_checkpoint_and_admission_fences() -> TestResult<()> {
+    let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+    let tx = db.begin().await?;
+    let schema = format!("journal_closed_rebind_{}", Uuid::new_v4().simple());
+    tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    let manager = SchemaManager::new(&tx);
+    EventEvidenceMigration.up(&manager).await?;
+    JournalCheckpointMigration.up(&manager).await?;
+    JournalDrainMigration.up(&manager).await?;
+    JournalRetirementMigration.up(&manager).await?;
+    JournalRebindObservationMigration.up(&manager).await?;
+    JournalPublicationGenerationMigration.up(&manager).await?;
+    JournalClosedRebindMigration.up(&manager).await?;
+
+    let old_route = "a".repeat(64);
+    let target_route = "b".repeat(64);
+    let observation_id = Uuid::new_v4();
+    tx.execute_unprepared(&format!(
+        "INSERT INTO iggy_journal_checkpoint
+            (slot_name, system_id, database_oid, publication_oid, broker_route, initial_lsn, admitted_lsn)
+         VALUES ('fixture', 'system', 1, 1, '{old_route}', '0/10', '0/30');
+         UPDATE iggy_journal_admission SET drain_lsn = '0/20' WHERE singleton"
+    )).await?;
+    let change = format!(
+        "UPDATE iggy_journal_checkpoint SET generation = 2, broker_route = '{target_route}' WHERE singleton"
+    );
+    let probe = tx.begin().await?;
+    assert!(probe.execute_unprepared(&change).await.is_err());
+    probe.rollback().await?;
+    assert_eq!(PostgresJournalTransport::consumer_generation(&tx, &old_route).await?, 1);
+
+    // Storage-layer fixture only: the real operator additionally checks
+    // live WAL and both broker inventories before writing this evidence.
+    let evidence = serde_json::json!({
+        "kind": "offline_journal_rebind_observation_v1",
+        "old_route": old_route,
+        "target_route": target_route,
+        "source": {"wal": {}},
+        "old_groups": [],
+        "target_groups": [],
+        "owner_pairs": [],
+    });
+    PostgresJournalTransport::record_offline_rebind_observation_on(
+        &tx, observation_id, Uuid::new_v4(), &evidence,
+    ).await?;
+    tx.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        "INSERT INTO iggy_journal_closed_rebind
+            (observation_id, old_route, target_route, drain_lsn, replay_floor)
+         VALUES ($1, $2, $3, '0/20', '0/30')",
+        [observation_id.into(), old_route.clone().into(), target_route.clone().into()],
+    )).await?;
+    tx.execute_unprepared(&change).await?;
+    let row = tx.query_one_raw(Statement::from_string(
+        DbBackend::Postgres,
+        "SELECT generation = 2 AND admitted_lsn = '0/30' AND initial_lsn = '0/10' AS exact
+         FROM iggy_journal_checkpoint WHERE singleton",
+    )).await?.ok_or("checkpoint missing")?;
+    assert!(row.try_get::<bool>("", "exact")?);
+    assert!(PostgresJournalTransport::consumer_generation(&tx, &old_route).await.is_err());
+    assert!(PostgresJournalTransport::consumer_generation(&tx, &target_route).await.is_err());
+    for mutation in [
+        "UPDATE iggy_journal_admission SET drain_lsn = NULL WHERE singleton",
+        "UPDATE iggy_journal_checkpoint SET admitted_lsn = '0/40' WHERE singleton",
+        "DELETE FROM iggy_journal_closed_rebind",
+        "TRUNCATE iggy_journal_closed_rebind",
+        "DELETE FROM iggy_journal_checkpoint",
+    ] {
+        let probe = tx.begin().await?;
+        assert!(probe.execute_unprepared(mutation).await.is_err());
+        probe.rollback().await?;
+    }
+    let probe = tx.begin().await?;
+    assert!(JournalClosedRebindMigration.down(&SchemaManager::new(&probe)).await.is_err());
+    probe.rollback().await?;
+    tx.rollback().await?;
     Ok(())
 }
 

@@ -200,6 +200,9 @@ impl PostgresEventJournal {
         startup.execute_unprepared(
             "LOCK TABLE iggy_journal_checkpoint IN ROW EXCLUSIVE MODE NOWAIT",
         ).await?;
+        if Self::is_retired(&startup).await? {
+            return Err(Error::Validation("The Iggy journal has been retired".into()));
+        }
         let before = self.read_slot(&startup, &publication).await?;
         if before.active_pid.is_some() {
             return Err(Error::External(
