@@ -163,6 +163,10 @@ pub enum SocialGraphIndexDlqReceiptError {
     DrainBoundaryConflict,
     #[error("Social Graph Index drain evidence already exists with different contents")]
     DrainEvidenceConflict,
+    #[error("Social Graph Index successor selection conflicts with existing history or selection")]
+    SuccessorSelectionConflict,
+    #[error("Social Graph Index successor namespace has not been activated")]
+    SuccessorNotActivated,
     #[error("stored Social Graph Index DLQ receipt state is invalid: {0}")]
     InvalidStoredState(String),
     #[error("Social Graph Index DLQ publish claim was lost")]
@@ -187,6 +191,8 @@ impl SocialGraphIndexDlqReceiptError {
             Self::CoordinatedDrainIncomplete => "social_graph.index.coordinated_drain_incomplete",
             Self::DrainEvidenceConflict => "social_graph.index.drain_evidence_conflict",
             Self::DrainBoundaryConflict => "social_graph.index.drain_boundary_conflict",
+            Self::SuccessorSelectionConflict => "social_graph.index.successor_selection_conflict",
+            Self::SuccessorNotActivated => "social_graph.index.successor_not_activated",
             Self::InvalidStoredState(_) => "social_graph.index.dlq_receipt_state_invalid",
             Self::ClaimLost => "social_graph.index.dlq_receipt_claim_lost",
             Self::Storage(_) => "social_graph.index.dlq_receipt_storage_failed",
@@ -212,6 +218,25 @@ impl PhysicalRouteAdmission {
     }
 }
 
+// Reserved names are never admitted by ordinary bind/adopt. A future
+// transition operation must establish the active successor explicitly.
+const SUCCESSOR_GROUP_PREFIX: &str = "rustok-social-graph-index-g-";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhysicalSuccessorSelection {
+    pub predecessor_group: String,
+    pub predecessor_generation: i64,
+    pub successor_group: String,
+    pub target_route: String,
+    pub operator_id: String,
+}
+
+enum DrainOperation<'a> {
+    Record(&'a str),
+    Revalidate,
+    SelectSuccessor { target_route: &'a str, operator: &'a str },
+}
+
 #[derive(Clone)]
 pub struct SocialGraphIndexDlqReceiptStore {
     db: DatabaseConnection,
@@ -231,6 +256,9 @@ impl SocialGraphIndexDlqReceiptStore {
         route: &str,
     ) -> Result<i64, SocialGraphIndexDlqReceiptError> {
         validate_identity_part("consumer_group", group)?;
+        if group.starts_with(SUCCESSOR_GROUP_PREFIX) {
+            return Err(SocialGraphIndexDlqReceiptError::SuccessorNotActivated);
+        }
         validate_fingerprint("route_fingerprint", route)?;
         let backend = self.db.get_database_backend();
         ensure_supported_backend(backend)?;
@@ -502,7 +530,7 @@ impl SocialGraphIndexDlqReceiptStore {
         operator: &str,
     ) -> Result<(), SocialGraphIndexDlqReceiptError> {
         validate_identity_part("operator", operator)?;
-        self.observe_coordinated_drain(runtime, route, generation, Some(operator)).await
+        self.observe_coordinated_drain(runtime, route, generation, DrainOperation::Record(operator)).await.map(|_| ())
     }
 
     /// Repeat every broker and SQL check and require exact saved evidence.
@@ -513,7 +541,29 @@ impl SocialGraphIndexDlqReceiptStore {
         route: &str,
         generation: i64,
     ) -> Result<(), SocialGraphIndexDlqReceiptError> {
-        self.observe_coordinated_drain(runtime, route, generation, None).await
+        self.observe_coordinated_drain(runtime, route, generation, DrainOperation::Revalidate).await.map(|_| ())
+    }
+
+    /// Reserve a fresh physical namespace for a desired future route. This
+    /// revalidates the old evidence under the same SQL locks as selection.
+    /// The target fingerprint is intent, not observed target readiness.
+    /// No route binding, broker group, offsets or active namespace is changed.
+    pub async fn select_physical_successor(
+        &self,
+        runtime: &rustok_events_module::OfflineContractDrainObserver,
+        route: &str,
+        generation: i64,
+        target_route: &str,
+        operator: &str,
+    ) -> Result<PhysicalSuccessorSelection, SocialGraphIndexDlqReceiptError> {
+        validate_identity_part("operator", operator)?;
+        validate_fingerprint("target_route", target_route)?;
+        if route == target_route {
+            return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
+        }
+        self.observe_coordinated_drain(
+            runtime, route, generation, DrainOperation::SelectSuccessor { target_route, operator },
+        ).await?.ok_or(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict)
     }
 
     async fn observe_coordinated_drain(
@@ -521,8 +571,8 @@ impl SocialGraphIndexDlqReceiptStore {
         runtime: &rustok_events_module::OfflineContractDrainObserver,
         route: &str,
         generation: i64,
-        operator: Option<&str>,
-    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        operation: DrainOperation<'_>,
+    ) -> Result<Option<PhysicalSuccessorSelection>, SocialGraphIndexDlqReceiptError> {
         use crate::index_consumer::{SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC};
         let group = SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
         validate_fingerprint("route_fingerprint", route)?;
@@ -574,18 +624,127 @@ impl SocialGraphIndexDlqReceiptStore {
                     SocialGraphIndexDlqReceiptError::CoordinatedDrainIncomplete
                 })?;
             let evidence = serde_json::json!({"broker": broker, "source": source});
-            match operator {
-                Some(operator) => Self::insert_drain_observation_on(&txn, group, generation, operator, evidence).await,
-                None => Self::require_drain_observation_on(&txn, group, generation, evidence).await,
+            match operation {
+                DrainOperation::Record(operator) => {
+                    Self::insert_drain_observation_on(&txn, group, generation, operator, evidence).await?;
+                    Ok(None)
+                }
+                DrainOperation::Revalidate => {
+                    Self::require_drain_observation_on(&txn, group, generation, evidence).await?;
+                    Ok(None)
+                }
+                DrainOperation::SelectSuccessor { target_route, operator } => {
+                    Self::require_drain_observation_on(&txn, group, generation, evidence).await?;
+                    Self::select_successor_on(&txn, group, generation, target_route, operator).await.map(Some)
+                }
             }
         }.await;
         match result {
-            Ok(()) => txn.commit().await.map_err(storage_error),
+            Ok(selection) => {
+                txn.commit().await.map_err(storage_error)?;
+                Ok(selection)
+            },
             Err(error) => {
                 txn.rollback().await.map_err(storage_error)?;
                 Err(error)
             }
         }
+    }
+
+    // Only called after exact drain revalidation under receipt/admission
+    // write exclusion. The old pause serializes competing selection attempts.
+    async fn select_successor_on(
+        txn: &DatabaseTransaction,
+        group: &str,
+        generation: i64,
+        target_route: &str,
+        operator: &str,
+    ) -> Result<PhysicalSuccessorSelection, SocialGraphIndexDlqReceiptError> {
+        let existing = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT predecessor_group, predecessor_generation, successor_group, target_route, operator_id FROM social_graph_index_source_successors WHERE predecessor_group = $1 AND predecessor_generation = $2",
+            vec![group.to_owned().into(), generation.into()],
+        )).await.map_err(storage_error)?;
+        let selection = match existing {
+            Some(row) => {
+                let selected = Self::decode_successor(&row)?;
+                if selected.target_route != target_route || selected.operator_id != operator {
+                    return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
+                }
+                selected
+            }
+            None => PhysicalSuccessorSelection {
+                predecessor_group: group.to_owned(),
+                predecessor_generation: generation,
+                successor_group: format!("{SUCCESSOR_GROUP_PREFIX}{}", Uuid::new_v4().simple()),
+                target_route: target_route.to_owned(),
+                operator_id: operator.to_owned(),
+            },
+        };
+        // Check again even on retry: a reservation is not a license to adopt
+        // history introduced by an external writer or broker administrator.
+        if Self::physical_route_admission_on(txn, &selection.successor_group).await?.is_some()
+            || Self::has_physical_history_on(txn, &selection.successor_group).await?
+        {
+            return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
+        }
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_successors (predecessor_group, predecessor_generation, successor_group, target_route, operator_id) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (predecessor_group, predecessor_generation) DO NOTHING",
+            vec![selection.predecessor_group.clone().into(), generation.into(),
+                selection.successor_group.clone().into(), selection.target_route.clone().into(),
+                selection.operator_id.clone().into()],
+        )).await.map_err(storage_error)?;
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT predecessor_group, predecessor_generation, successor_group, target_route, operator_id FROM social_graph_index_source_successors WHERE predecessor_group = $1 AND predecessor_generation = $2",
+            vec![group.to_owned().into(), generation.into()],
+        )).await.map_err(storage_error)?
+            .ok_or(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict)?;
+        if Self::decode_successor(&row)? != selection {
+            return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
+        }
+        Ok(selection)
+    }
+
+    fn decode_successor(row: &QueryResult) -> Result<PhysicalSuccessorSelection, SocialGraphIndexDlqReceiptError> {
+        let selection = PhysicalSuccessorSelection {
+            predecessor_group: row.try_get("", "predecessor_group").map_err(storage_error)?,
+            predecessor_generation: row.try_get("", "predecessor_generation").map_err(storage_error)?,
+            successor_group: row.try_get("", "successor_group").map_err(storage_error)?,
+            target_route: row.try_get("", "target_route").map_err(storage_error)?,
+            operator_id: row.try_get("", "operator_id").map_err(storage_error)?,
+        };
+        validate_identity_part("predecessor_group", &selection.predecessor_group)?;
+        validate_identity_part("successor_group", &selection.successor_group)?;
+        validate_identity_part("operator", &selection.operator_id)?;
+        validate_fingerprint("target_route", &selection.target_route)?;
+        let suffix = selection.successor_group.strip_prefix(SUCCESSOR_GROUP_PREFIX);
+        if selection.predecessor_generation <= 0 || selection.predecessor_generation % 2 == 0
+            || selection.predecessor_group == selection.successor_group
+            || !suffix.is_some_and(|s| s.len() == 32 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        {
+            return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
+        }
+        Ok(selection)
+    }
+
+    /// Only the still-current paused generation can expose a selection.
+    /// Resume invalidates it permanently without deleting the historical row.
+    pub async fn current_successor_selection(
+        &self,
+        group: &str,
+    ) -> Result<Option<PhysicalSuccessorSelection>, SocialGraphIndexDlqReceiptError> {
+        validate_identity_part("consumer_group", group)?;
+        if self.db.get_database_backend() != DbBackend::Postgres {
+            return Err(SocialGraphIndexDlqReceiptError::Storage("successor selection requires PostgreSQL".into()));
+        }
+        let row = self.db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT s.predecessor_group, s.predecessor_generation, s.successor_group, s.target_route, s.operator_id FROM social_graph_index_source_successors s WHERE s.predecessor_group = $1 AND s.predecessor_generation = (SELECT MAX(c.generation) FROM social_graph_index_source_admission_changes c WHERE c.consumer_group = s.predecessor_group)",
+            vec![group.to_owned().into()],
+        )).await.map_err(storage_error)?;
+        row.as_ref().map(Self::decode_successor).transpose()
     }
 
     // The caller has already excluded owner/neutral receipt mutations.
@@ -711,6 +870,9 @@ impl SocialGraphIndexDlqReceiptStore {
         evidence_sha256: &str,
     ) -> Result<(), SocialGraphIndexDlqReceiptError> {
         validate_identity_part("consumer_group", group)?;
+        if group.starts_with(SUCCESSOR_GROUP_PREFIX) {
+            return Err(SocialGraphIndexDlqReceiptError::SuccessorNotActivated);
+        }
         validate_identity_part("operator", operator)?;
         validate_fingerprint("route_fingerprint", route)?;
         validate_fingerprint("evidence_sha256", evidence_sha256)?;

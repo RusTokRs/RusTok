@@ -330,3 +330,17 @@ physical namespace changes. DLQ broker IDs include the physical group. The
 current public preparation path still selects the original group; no alternate
 namespace is admitted yet. A durable successor selection and verified cutover
 must precede any change of that group. Do not manually change the group name.
+
+### Durable successor reservation
+
+`select_physical_successor` rechecks the existing old-route drain observation
+and reserves one immutable successor for its exact paused generation in the
+same SQL transaction as receipt and source settlement verification. The
+requested target fingerprint is intent, not verified target readiness. The
+owner generates a unique physical group name in a reserved namespace; the
+ordinary bind and legacy adoption paths refuse those names. A matching retry
+returns the same selection, while another target/operator is rejected.
+Resume invalidates selection eligibility; later pauses cannot reuse the
+reserved group. The original binding, receipts, admission and broker offsets
+are not changed by reservation. The next stage must prove target readiness
+and atomically activate the successor before any worker may open its cursor.
