@@ -1,6 +1,10 @@
 use std::time::Duration;
 
 use rustok_events::ContractEventEnvelope;
+use rustok_events_module::{
+    ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonReceiptError,
+    fence_owner_poison_claim,
+};
 use rustok_outbox::OutboxConsumer;
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, QueryResult, Statement,
@@ -201,9 +205,21 @@ impl SocialGraphIndexDlqReceiptStore {
         offset: u64,
         payload: &[u8],
     ) -> Result<Option<PhysicalOwnerDlqReceipt>, SocialGraphIndexDlqReceiptError> {
-        let backend = self.db.get_database_backend();
+        Self::find_by_physical_source_on(&self.db, consumer_group, stream, topic, partition, offset, payload).await
+    }
+
+    async fn find_by_physical_source_on<C: ConnectionTrait>(
+        connection: &C,
+        consumer_group: &str,
+        stream: &str,
+        topic: &str,
+        partition: u32,
+        offset: u64,
+        payload: &[u8],
+    ) -> Result<Option<PhysicalOwnerDlqReceipt>, SocialGraphIndexDlqReceiptError> {
+        let backend = connection.get_database_backend();
         ensure_supported_backend(backend)?;
-        let rows = self.db.query_all_raw(Statement::from_sql_and_values(
+        let rows = connection.query_all_raw(Statement::from_sql_and_values(
             backend,
             select_physical_receipt_sql(backend),
             vec![
@@ -370,6 +386,26 @@ impl SocialGraphIndexDlqReceiptStore {
     ) -> Result<SocialGraphIndexDlqPublishClaim, SocialGraphIndexDlqReceiptError> {
         let backend = transaction.get_database_backend();
         ensure_supported_backend(backend)?;
+        // Production reservations share Events' physical source fence with the
+        // neutral store. SQLite unit fixtures do not install connector tables.
+        if backend == DbBackend::Postgres {
+            fence_owner_poison_claim(
+                transaction, &identity.consumer_group, &identity.source_stream,
+                &identity.source_topic, identity.source_partition, identity.source_offset,
+            ).await.map_err(|error| match error {
+                ConsumerPoisonReceiptError::IdentityConflict => SocialGraphIndexDlqReceiptError::IdentityConflict,
+                other => storage_error(other),
+            })?;
+            if let Some(existing) = Self::find_by_physical_source_on(
+                transaction, &identity.consumer_group, &identity.source_stream,
+                &identity.source_topic, identity.source_partition, identity.source_offset,
+                &identity.payload,
+            ).await? {
+                if existing.identity != *identity {
+                    return Err(SocialGraphIndexDlqReceiptError::IdentityConflict);
+                }
+            }
+        }
         let mut insert_values = receipt_key_values(identity, backend);
         insert_values.extend([
             identity.source_stream.clone().into(),
@@ -601,6 +637,28 @@ impl SocialGraphIndexDlqReceiptStore {
         match self.find(identity).await?.map(|receipt| receipt.state) {
             Some(SocialGraphIndexDlqReceiptState::Acknowledged) => Ok(()),
             _ => Err(SocialGraphIndexDlqReceiptError::ClaimLost),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl ConsumerPoisonClaimGuard for SocialGraphIndexDlqReceiptStore {
+    async fn check(
+        &self,
+        transaction: &DatabaseTransaction,
+        identity: &ConsumerPoisonIdentity,
+    ) -> Result<(), ConsumerPoisonReceiptError> {
+        // Use the caller's transaction, never a second connection or a lock
+        // acquired after the connector has already reserved its own receipt.
+        match Self::find_by_physical_source_on(
+            transaction, identity.consumer_group(), identity.source_stream(),
+            identity.source_topic(), identity.source_partition(), identity.source_offset(),
+            identity.payload(),
+        ).await {
+            Ok(None) => Ok(()),
+            Ok(Some(_)) => Err(ConsumerPoisonReceiptError::IdentityConflict),
+            Err(error) if error.is_retryable() => Err(ConsumerPoisonReceiptError::Storage(error.to_string())),
+            Err(_) => Err(ConsumerPoisonReceiptError::IdentityConflict),
         }
     }
 }

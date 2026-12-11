@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use sea_orm::{
@@ -173,6 +174,71 @@ impl ConsumerPoisonReceiptError {
     }
 }
 
+/// An owner-specific decision check, run on the reservation transaction after
+/// the shared physical-source fence and before any neutral receipt row locks.
+/// Implementations may only read their own durable decision state.
+#[async_trait::async_trait]
+pub trait ConsumerPoisonClaimGuard: Send + Sync {
+    async fn check(
+        &self,
+        transaction: &DatabaseTransaction,
+        identity: &ConsumerPoisonIdentity,
+    ) -> Result<(), ConsumerPoisonReceiptError>;
+}
+
+// All canonical poison-choice writers acquire this lock before either receipt
+// table. Coordinates (not decoded IDs or payload hashes) define the fence.
+// Hash collisions only serialize unrelated sources. No network I/O under lock.
+async fn lock_poison_choice(
+    transaction: &DatabaseTransaction,
+    group: &str,
+    stream: &str,
+    topic: &str,
+    partition: u32,
+    offset: u64,
+) -> Result<(), ConsumerPoisonReceiptError> {
+    let backend = transaction.get_database_backend();
+    ensure_supported_backend(backend)?;
+    if backend != DbBackend::Postgres {
+        return Ok(());
+    }
+    // The post-lock reads must observe the previous writer's committed choice.
+    // This is the first statement on a fresh reservation transaction.
+    transaction.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .await.map_err(storage_error)?;
+    transaction.query_one_raw(Statement::from_sql_and_values(
+        backend,
+        "SELECT pg_advisory_xact_lock(hashtextextended(jsonb_build_array('rustok.iggy.poison-choice.v1', $1::text, $2::text, $3::text, $4::bigint, $5::bigint)::text, 0))",
+        vec![group.to_owned().into(), stream.to_owned().into(), topic.to_owned().into(),
+            i64::from(partition).into(), source_offset_value(offset)?],
+    )).await.map_err(storage_error)?;
+    Ok(())
+}
+
+/// Owner reservation entry point. Must be the first operation of a fresh
+/// transaction, before owner receipt locks or inserts. Any neutral decision
+/// for the source blocks a competing owner choice, regardless of its state.
+pub async fn fence_owner_poison_claim(
+    transaction: &DatabaseTransaction,
+    group: &str,
+    stream: &str,
+    topic: &str,
+    partition: u32,
+    offset: u64,
+) -> Result<(), ConsumerPoisonReceiptError> {
+    lock_poison_choice(transaction, group, stream, topic, partition, offset).await?;
+    let backend = transaction.get_database_backend();
+    if transaction.query_one_raw(Statement::from_sql_and_values(
+        backend,
+        select_receipt_by_source_sql(backend, false),
+        vec![group.to_owned().into(), stream.to_owned().into(), topic.to_owned().into(),
+            i64::from(partition).into(), source_offset_value(offset)?],
+    )).await.map_err(storage_error)?.is_some() {
+        return Err(ConsumerPoisonReceiptError::IdentityConflict);
+    }
+    Ok(())
+}
+
 /// Durable neutral result store for malformed broker deliveries.
 ///
 /// It owns persistence and state transitions only. It does not publish to a broker,
@@ -180,11 +246,18 @@ impl ConsumerPoisonReceiptError {
 #[derive(Clone)]
 pub struct ConsumerPoisonReceiptStore {
     db: DatabaseConnection,
+    claim_guard: Option<Arc<dyn ConsumerPoisonClaimGuard>>,
 }
 
 impl ConsumerPoisonReceiptStore {
     pub fn new(db: DatabaseConnection) -> Self {
-        Self { db }
+        Self { db, claim_guard: None }
+    }
+
+    /// Install the owner-side read port at runtime composition, not at send time.
+    pub fn with_claim_guard(mut self, guard: Arc<dyn ConsumerPoisonClaimGuard>) -> Self {
+        self.claim_guard = Some(guard);
+        self
     }
 
     pub async fn find(
@@ -263,6 +336,14 @@ impl ConsumerPoisonReceiptStore {
     ) -> Result<ConsumerPoisonPublishClaim, ConsumerPoisonReceiptError> {
         let backend = transaction.get_database_backend();
         ensure_supported_backend(backend)?;
+
+        lock_poison_choice(
+            transaction, identity.consumer_group(), identity.source_stream(),
+            identity.source_topic(), identity.source_partition(), identity.source_offset(),
+        ).await?;
+        if let Some(guard) = &self.claim_guard {
+            guard.check(transaction, identity).await?;
+        }
 
         // Within a consumer group, a deterministic delivery UUID binds one source delivery.
         // Check it before insert so a UUID collision is a terminal identity conflict,

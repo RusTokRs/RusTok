@@ -1,8 +1,11 @@
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventContractEnvelopeError};
-use rustok_events_module::{ContractDecodeFailure, ContractEventDelivery, ContractPoison};
+use rustok_events_module::{
+    ConsumerPoisonReceiptStore, ContractDecodeFailure, ContractEventDelivery, ContractPoison,
+};
 use rustok_index::{
     IndexSchema, MutationApplyOutcome, MutationDelivery, MutationStorageError,
     PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRegistrationError,
@@ -499,6 +502,15 @@ impl SocialGraphIndexConsumer {
             dlq_receipts,
             dlq_publisher_id: Uuid::new_v4(),
         })
+    }
+
+    /// Compose the neutral store with the owner read guard so the physical
+    /// choice check and reservation commit are one SQL transaction.
+    pub fn guard_neutral_poison_receipts(
+        &self,
+        store: ConsumerPoisonReceiptStore,
+    ) -> ConsumerPoisonReceiptStore {
+        store.with_claim_guard(Arc::new(self.dlq_receipts.clone()))
     }
 
     pub fn projector(&self) -> &SocialGraphIndexProjector {

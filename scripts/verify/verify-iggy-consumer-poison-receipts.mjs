@@ -312,6 +312,22 @@ for (const marker of [
   requireText("Social Graph raw owner recovery", files.consumer, marker);
 }
 const ownerStore = readFileSync("crates/modules/rustok-social-graph/src/index_dlq_receipt.rs", "utf8");
+requireText("Social Graph installs transactional owner guard", files.worker,
+  "consumer.guard_neutral_poison_receipts(");
+requireText("owner reservation checks neutral choice under common fence", ownerStore,
+  "fence_owner_poison_claim(");
+requireText("neutral guard reads owner store on reservation transaction", ownerStore,
+  "impl ConsumerPoisonClaimGuard for SocialGraphIndexDlqReceiptStore");
+requireText("neutral claim checks competing owner after common fence", files.receipts,
+  "guard.check(transaction, identity).await?");
+requireText("poison choice uses a transaction-scoped fence", files.receipts,
+  "pg_advisory_xact_lock(hashtextextended");
+const fenceCall = files.receipts.indexOf("lock_poison_choice(", files.receipts.indexOf("async fn reserve_and_claim_in_transaction("));
+const guardCall = files.receipts.indexOf("guard.check(transaction, identity).await?", fenceCall);
+const receiptLock = files.receipts.indexOf("select_receipt_by_delivery_id_sql(backend, true)", guardCall);
+if (fenceCall < 0 || guardCall <= fenceCall || receiptLock <= guardCall) {
+  failures.push("neutral reservation must fence, check competing owner and only then lock receipt rows");
+}
 for (const marker of [
   "pub(crate) async fn find_by_physical_source(",
   "if rows.len() > 1",

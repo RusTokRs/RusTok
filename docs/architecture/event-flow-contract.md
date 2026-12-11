@@ -320,6 +320,13 @@ On raw redelivery Social Graph checks owner DLQ receipts by exact physical
 source before choosing neutral poison. A terminal owner receipt authorizes
 owner preparation and ACK only, while an unresolved owner choice blocks any
 new neutral publication.
+Canonical PostgreSQL poison reservations serialize by consumer group and source
+coordinates under a shared transaction-scoped advisory fence, before receipt row
+locks. Neutral reservation invokes the owner read guard on its own transaction;
+owner reservation checks the neutral source on that same fence. Both commit
+before external publication. The check is not a broker cursor lease and does not
+serialize ordinary projection with new poison selection. Stop old workers before
+mixed-version rollout; unguarded maintenance/direct SQL writers are not admitted.
 The host/domain still selects poison and satisfies owner-specific ACK obligations.
 Post-ACK receipt bookkeeping
 remains best-effort and cannot reverse a committed broker ACK.

@@ -42,6 +42,11 @@ pub use contract_consumer::{
     establish_neutral_poison_result, lookup_neutral_poison_receipt,
 };
 #[cfg(feature = "iggy-worker")]
+pub use rustok_iggy_connector::migrations::{
+    ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonReceiptError,
+    ConsumerPoisonReceiptStore, fence_owner_poison_claim,
+};
+#[cfg(feature = "iggy-worker")]
 mod consumer_retry;
 #[cfg(feature = "iggy-worker")]
 pub use consumer_retry::{

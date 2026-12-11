@@ -126,6 +126,9 @@ UI remain deferred until matching owner contracts are implemented.
   An unissued reserved owner receipt requires a compatible decoder; a live
   publishing claim waits, and an expired claim requires reconciliation. Neither
   state permits a second neutral publication. Conflicting receipts fail closed.
+  Canonical PostgreSQL reservations share an Events physical-source advisory
+  fence before receipt row locks; the owner read guard runs on the neutral
+  reservation transaction. Stop older workers before deploying this protocol.
 - Before typed projection the worker also checks the neutral receipt for the exact
   physical delivery. A decoder upgrade does not replace an existing poison choice;
   a now-validated envelope can satisfy matching Outbox retention before Events ACK.

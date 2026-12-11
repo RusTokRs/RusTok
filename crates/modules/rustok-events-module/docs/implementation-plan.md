@@ -61,7 +61,12 @@ evolves in its owning crates.
   Conversely, Social Graph checks owner DLQ receipts by exact physical source
   before selecting a neutral result on raw redelivery. Terminal owner receipts
   recover ACK only; reserved requires compatible decoding, publishing waits or
-  requires reconciliation. Owner/neutral conflicts fail closed.
+  requires reconciliation. Owner/neutral conflicts fail closed. Canonical
+  PostgreSQL owner and guarded-neutral reservation paths now share a
+  transaction-scoped physical-source fence and check the competing store on
+  the reservation transaction. No broker I/O occurs under the fence. Mixed
+  old/new workers and direct unguarded writers are not covered; stop old
+  workers for deployment. Concurrent PostgreSQL proof remains open.
   Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.
   Events admits cursor opening against shutdown for all three consumers and

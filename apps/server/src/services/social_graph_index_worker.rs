@@ -234,7 +234,9 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
     };
     let consumer = preparation.into_consumer();
     let group = Arc::new(group);
-    let poison_receipts = ConsumerPoisonReceiptStore::new(ctx.db_clone());
+    let poison_receipts = consumer.guard_neutral_poison_receipts(
+        ConsumerPoisonReceiptStore::new(ctx.db_clone()),
+    );
     let poison_publisher_id = Uuid::new_v4();
 
     // The startup reservation excludes competing initializers; this short

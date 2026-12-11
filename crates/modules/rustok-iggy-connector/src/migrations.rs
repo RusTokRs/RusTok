@@ -9,7 +9,8 @@ pub use consumer_poison_inspection::{
     ConsumerPoisonReceiptInspector, ConsumerPoisonReceiptSummary,
 };
 pub use consumer_poison_receipt::{
-    ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceipt,
+    ConsumerPoisonClaimGuard, ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceipt,
+    fence_owner_poison_claim,
     ConsumerPoisonReceiptError, ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore,
 };
 
