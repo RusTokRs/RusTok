@@ -145,7 +145,9 @@ toolchain and PostgreSQL settings with its test logs. It builds the mounted
    and category-scoped facets. The facet packet holds actual locks separately
    on Taxonomy ancestry and Product facet values, requires timeout and recovery
    in both cases, then checks that a Taxonomy outage fails only the scoped facet.
-   Both facet success markers are required by the runner.
+   The mounted Leptos and GraphQL routes must also agree on the facet payload
+   and reject category-scoped requests on outage while still serving unscoped
+   counts. The runner requires facet success markers at both boundaries.
 
 The [runner](../../../../scripts/ci/run-m7-direct-postgres.sh) requires an explicit
 loopback disposable database and fails if a required case or success marker is
@@ -212,6 +214,17 @@ category-scoped facet while the category-less facet still returned counts.
 The Product list cancellation marker passed in the same run. This targeted
 run did not invoke the optional mounted HTTP/browser host, and it does not
 admit materialized Index serving or establish a deployment SLO.
+
+The expanded M7 reference runner subsequently passed on December 11 using
+base `e9e78511` plus this packet's changes: the SQLite Commerce host booted
+with `mod-commerce,embed-storefront`, and Product and Taxonomy ran as separate
+processes and databases on PostgreSQL 16.16 (`C.UTF-8`, UTF8). Both mounted
+Direct binding tests passed. Leptos and GraphQL returned identical facets,
+including one product for the selected subtree and two without the category.
+After Taxonomy stopped, both rejected the category request and still served
+the two unscoped counts. The runner captured the baseline list response and
+all cancellation and outage markers. It did not run a browser or move serving
+traffic to Index.
 
 ### Browser catalog evidence
 

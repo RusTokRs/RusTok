@@ -538,7 +538,13 @@ async fn verify_standalone_refresh(
         verify_standalone_facet_sql_deadline(target, source, &provider, tenant, &facet).await?;
         if let Some(host) = commerce_host.as_deref() {
             tagged_lists
-                .check_mounted(host, &format!("http://{bind}"), tenant, true)
+                .check_mounted(
+                    host,
+                    &format!("http://{bind}"),
+                    tenant,
+                    taxonomy.categories[0],
+                    true,
+                )
                 .await?;
         }
         taxonomy.child.kill().await?;
@@ -559,7 +565,13 @@ async fn verify_standalone_refresh(
         println!("PRODUCT_STOREFRONT_FACET_TAXONOMY_OUTAGE_OK");
         if let Some(host) = commerce_host.as_deref() {
             tagged_lists
-                .check_mounted(host, &format!("http://{bind}"), tenant, false)
+                .check_mounted(
+                    host,
+                    &format!("http://{bind}"),
+                    tenant,
+                    taxonomy.categories[0],
+                    false,
+                )
                 .await?;
         }
     }
@@ -904,6 +916,7 @@ impl TaggedStorefrontLists {
         host: &std::ffi::OsStr,
         endpoint: &str,
         tenant: Uuid,
+        category: Uuid,
         taxonomy_available: bool,
     ) -> Result<(), Box<dyn std::error::Error>> {
         use tokio::io::AsyncReadExt;
@@ -938,6 +951,10 @@ impl TaggedStorefrontLists {
             )
             .env("RUSTOK_PRODUCT_TEST_TENANT_ID", tenant.to_string())
             .env(
+                "RUSTOK_PRODUCT_TEST_FACET_CATEGORY_ID",
+                category.to_string(),
+            )
+            .env(
                 "RUSTOK_PRODUCT_TEST_PRODUCT_ID",
                 self.product_id.to_string(),
             )
@@ -970,6 +987,7 @@ impl TaggedStorefrontLists {
         let stdout = String::from_utf8_lossy(&out);
         if !status.as_ref().is_ok_and(|exit| exit.success())
             || !stdout.contains("PRODUCT_REMOTE_STOREFRONT_HTTP_OK")
+            || !stdout.contains("PRODUCT_MOUNTED_STOREFRONT_FACETS_OK")
         {
             return Err(format!(
                 "Mounted Commerce storefront fixture failed ({status:?})\n{stdout}\n{}",
@@ -981,6 +999,9 @@ impl TaggedStorefrontLists {
         {
             println!(
                 "Mounted Commerce storefront verified with Taxonomy available={taxonomy_available}"
+            );
+            println!(
+                "Mounted storefront facets verified with Taxonomy available={taxonomy_available}"
             );
             if browser_probe.is_some() && taxonomy_available {
                 println!("Mounted storefront browser probe passed");

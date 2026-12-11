@@ -90,6 +90,10 @@ requireMarkers('apps/server/tests/product_remote_storefront_http.rs', [
   'query DirectCatalog($search: String!) { storefrontProductCatalog(',
   'const PRODUCT_CATALOG_NATIVE_PATH: &str = "/api/fn/product/storefront/catalog-list";',
   'direct_result?;',
+  'let facets_result = verify_standalone_storefront_facets(',
+  'storefrontProductCatalogFacets(locale:',
+  'const PRODUCT_FACETS_NATIVE_PATH: &str = "/api/fn/product/storefront/catalog-facets";',
+  'facets_result?;',
 ]);
 
 requireMarkers('crates/modules/rustok-product/tests/flex_schema_projection.rs', [
@@ -104,6 +108,8 @@ requireMarkers('crates/modules/rustok-product/tests/flex_schema_projection.rs', 
 requireMarkers('scripts/ci/run-m7-direct-postgres.sh', [
   "require_line 'PRODUCT_STOREFRONT_FACET_SQL_CANCELLATION_OK'",
   "require_line 'PRODUCT_STOREFRONT_FACET_TAXONOMY_OUTAGE_OK'",
+  "require_line 'Mounted storefront facets verified with Taxonomy available=true'",
+  "require_line 'Mounted storefront facets verified with Taxonomy available=false'",
 ]);
 
 const distributionModulesPath = 'crates/modules/rustok-distribution/src/product_index/mod.rs';
