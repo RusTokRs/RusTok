@@ -1305,6 +1305,14 @@ UPDATE product_attribute_values SET value_boolean = FALSE
         vec![PRODUCT_A]
     );
 
+    verify_remote_storefront_facet_sql_deadline(
+        database,
+        remote.as_ref(),
+        category_facet_request(combined_query(CATEGORY_SIBLING, "true")?),
+        &facets,
+    )
+    .await?;
+
     let _ = stop_taxonomy.send(());
     taxonomy_task.await??;
     let error = executor
@@ -1344,6 +1352,92 @@ UPDATE product_attribute_values SET value_boolean = FALSE
     assert_eq!(facets[0].total_products, 3);
     let _ = stop_product.send(());
     product_task.await??;
+    Ok(())
+}
+
+async fn verify_remote_storefront_facet_sql_deadline(
+    database: &TestDatabase,
+    remote: &dyn rustok_product_ports::ProductCatalogReadPort,
+    request: rustok_product::StorefrontCatalogFacetsRequest,
+    expected: &[rustok_product::StorefrontCatalogFacet],
+) -> TestResult<()> {
+    use rustok_api::PortErrorKind;
+    use sea_orm::TransactionTrait;
+
+    let session = || async {
+        let row = database
+            .owner
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT pg_backend_pid() AS pid, current_setting('statement_timeout') AS timeout",
+            ))
+            .await?
+            .ok_or("missing Product facet session")?;
+        Ok::<_, Box<dyn Error + Send + Sync>>((
+            row.try_get::<i32>("", "pid")?,
+            row.try_get::<String>("", "timeout")?,
+        ))
+    };
+    let original_session = session().await?;
+    // Test both the Product category lookup and a later facet-count statement.
+    // A distinct pool holds the lock so Product can start its read transaction.
+    for table in ["catalog_categories", "product_attribute_values"] {
+        let blocker = database.mutation.begin().await?;
+        blocker
+            .execute_unprepared(&format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"))
+            .await?;
+        let relation = format!("{}.{table}", database.schema_name);
+        let waiting = || async {
+            let row = database
+                .control
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT EXISTS (
+                        SELECT 1 FROM pg_locks
+                        WHERE pid = $1 AND relation = to_regclass($2) AND NOT granted
+                    ) AS waiting",
+                    [original_session.0.into(), relation.clone().into()],
+                ))
+                .await?
+                .ok_or("missing Product facet lock observation")?;
+            Ok::<_, Box<dyn Error + Send + Sync>>(row.try_get::<bool>("", "waiting")?)
+        };
+        let observed = async {
+            while !waiting().await? {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Ok::<_, Box<dyn Error + Send + Sync>>(())
+        };
+        let (error, ()) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::try_join!(
+                async {
+                    let error = remote
+                        .load_storefront_catalog_facets(
+                            port_context().with_deadline(Duration::from_secs(1)),
+                            request.clone(),
+                        )
+                        .await
+                        .expect_err("a blocked facet query must not return counts");
+                    Ok::<_, Box<dyn Error + Send + Sync>>(error)
+                },
+                observed,
+            )
+        })
+        .await
+        .map_err(|_| format!("{table}: Product did not reach the facet SQL lock"))??;
+        assert_eq!(error.kind, PortErrorKind::Timeout, "{table}");
+        assert!(
+            !waiting().await?,
+            "{table}: Product still waits in PostgreSQL after the timeout"
+        );
+        assert_eq!(session().await?, original_session, "{table}");
+        blocker.rollback().await?;
+
+        let recovered = remote
+            .load_storefront_catalog_facets(port_context(), request.clone())
+            .await?;
+        assert_eq!(recovered.as_slice(), expected, "{table}: facet did not recover");
+    }
     Ok(())
 }
 

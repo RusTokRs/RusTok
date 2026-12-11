@@ -293,7 +293,11 @@ provider as the Product list. It ignores the selected boolean's own value,
 retains the category subtree, and compares both buckets and the total against
 exact Index counts, despite a one-card page limit. The fixture stops the
 Taxonomy gRPC provider and checks that a category-filtered facet fails without
-an embedded fallback, while a category-less facet still succeeds.
+an embedded fallback, while a category-less facet still succeeds. The deadline
+regression holds separate PostgreSQL locks on the Product category lookup and
+facet-value table. It requires a typed timeout, no outstanding database lock wait
+while the blocker is still held, an unchanged pooled session timeout, and the
+original facet result after release.
 
 This extension has not been run. Use a disposable PostgreSQL database:
 
