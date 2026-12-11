@@ -581,3 +581,11 @@ cannot append new unscoped rows afterward. Legacy records stay unscoped and
 remain subject to the exact first-generation inventory check. The global
 preflight additionally checks scoped topic/route against host completion.
 Generation advancement and successor runtime admission remain unavailable.
+
+The standalone host consumer now refuses unknown publication IDs, conflicting
+semantic payloads and mismatched route/generation/topic before invoking any
+handler or acknowledging broker delivery. Existing unscoped publications can
+only be consumed in generation 1 with an exact semantic digest. The consumer
+requires the publication-scope migration and admission row lock privileges.
+The SQL fence does not encompass the subsequent broker ACK; external worker
+quiescence is still mandatory before a route transition.

@@ -333,3 +333,10 @@ has advanced. Global first-rebind preflight additionally compares scoped
 publication topic and route with canonical host completions and rejects any
 checkpoint generation other than 1. This does not advance the generation,
 change the checkpoint route, install a replay floor or activate successors.
+
+Host module delivery verifies the semantic publication digest and exact active
+journal route/generation/topic before running effects. Historical unscoped
+rows are allowed only in generation 1. Raw broker payload digest remains a
+separate completion replay check. The completion transaction fences offline
+preflight before effects, and holds a shared admission row lock until commit.
+Generation advancement and checkpoint rebinding are not implemented here.

@@ -6,6 +6,7 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, Statement, Transac
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
+use rustok_iggy::postgres_journal::PostgresJournalTransport;
 use rustok_iggy::producer::event_topic;
 use rustok_iggy::{ConsumedContractEvent, IggyTransport, PersistentContractConsumerGroup};
 
@@ -15,6 +16,7 @@ pub struct IggyModuleConsumer {
     group: PersistentContractConsumerGroup,
     db: DatabaseConnection,
     route: String,
+    generation: i64,
     group_name: String,
     topic: String,
     effects: Arc<dyn EventTransport>,
@@ -58,13 +60,20 @@ impl IggyModuleConsumer {
         db.execute_unprepared("SELECT 1 FROM iggy_module_completions LIMIT 0")
             .await?;
         broker.verify_admitted_route().await?;
+        let route = broker.admitted_route_fingerprint().to_owned();
+        let generation = PostgresJournalTransport::consumer_generation(&db, &route).await?;
+        // Refuse missing publication-scope migration before joining.
+        db.execute_unprepared(
+            "SELECT publication_hash, journal_generation, journal_route, journal_topic FROM iggy_event_publications LIMIT 0",
+        ).await?;
         let group = broker
             .open_persistent_contract_consumer_group(group_name, topic)
             .await?;
         Ok(Self {
             group,
             db,
-            route: broker.admitted_route_fingerprint().to_owned(),
+            route,
+            generation,
             group_name: group_name.to_owned(),
             topic: topic.to_owned(),
             effects: decorate(local),
@@ -150,6 +159,10 @@ impl IggyModuleConsumer {
         };
 
         let txn = self.db.begin().await?;
+        txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+        PostgresJournalTransport::verify_consumer_publication_on(
+            &txn, &self.route, self.generation, &event.envelope,
+        ).await?;
         // Fence concurrent attempts for this exact event. The owner effects
         // can use separate connections and must remain idempotent if they
         // commit before this transaction records their completion.
@@ -229,7 +242,11 @@ mod tests {
     use super::*;
     use rustok_core::events::{DomainEvent, EventDispatcher, EventHandler, HandlerResult};
     use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventEnvelope};
-    use rustok_iggy::migrations::EventEvidenceMigration;
+    use rustok_iggy::migrations::{
+        EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration,
+        JournalPublicationGenerationMigration, JournalRetirementMigration,
+    };
+    use rustok_iggy::postgres_journal::publication_hash;
     use rustok_iggy::{ExternalConfig, IggyConfig, IggyMode, TopologyConfig};
     use sea_orm::{Database, TransactionTrait};
     use sea_orm_migration::{MigrationTrait, SchemaManager};
@@ -261,7 +278,18 @@ mod tests {
             .await?,
         );
         let result = async {
-            EventEvidenceMigration.up(&SchemaManager::new(&db)).await?;
+            let manager = SchemaManager::new(&db);
+            EventEvidenceMigration.up(&manager).await?;
+            JournalCheckpointMigration.up(&manager).await?;
+            JournalDrainMigration.up(&manager).await?;
+            JournalRetirementMigration.up(&manager).await?;
+            JournalPublicationGenerationMigration.up(&manager).await?;
+            db.execute_raw(statement(
+                "INSERT INTO iggy_journal_checkpoint
+                    (slot_name, system_id, database_oid, publication_oid, broker_route, initial_lsn, admitted_lsn)
+                 VALUES ('fixture', 'fixture', 1, 1, $1, '0/10', '0/10')",
+                [broker.admitted_route_fingerprint().into()],
+            )).await?;
             let root = EventEnvelope::new(
                 Uuid::new_v4(),
                 None,
@@ -269,6 +297,15 @@ mod tests {
                     product_id: Uuid::new_v4(),
                 },
             );
+            // This fixture tests the consumer without a WAL replication
+            // session. Seed the same immutable identity the writer records.
+            let envelope = ContractEventEnvelope::from_root_envelope(root.clone())?;
+            db.execute_raw(statement(
+                "INSERT INTO iggy_event_publications
+                    (event_id, publication_hash, journal_generation, journal_route, journal_topic)
+                 VALUES ($1, $2, 1, $3, 'domain')",
+                [envelope.id().into(), publication_hash(&envelope)?.into(), broker.admitted_route_fingerprint().into()],
+            )).await?;
             broker.publish(root.clone()).await?;
             check_module_consumer(&db, &broker, root).await?;
             check_module_consumer_shutdown(&db, &broker).await?;
@@ -278,6 +315,47 @@ mod tests {
         let shutdown = broker.shutdown().await;
         result?;
         shutdown?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires PostgreSQL schema creation privileges"]
+    async fn journal_consumer_rejects_unknown_conflicting_and_wrong_generation_publications() -> TestResult<()> {
+        let db = Database::connect(std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")?).await?;
+        let tx = db.begin().await?;
+        let schema = format!("journal_consumer_scope_{}", Uuid::new_v4().simple());
+        tx.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+        tx.execute_unprepared("SET LOCAL synchronous_commit = on").await?;
+        let manager = SchemaManager::new(&tx);
+        EventEvidenceMigration.up(&manager).await?;
+        JournalCheckpointMigration.up(&manager).await?;
+        JournalDrainMigration.up(&manager).await?;
+        JournalRetirementMigration.up(&manager).await?;
+        JournalPublicationGenerationMigration.up(&manager).await?;
+        let route = "a".repeat(64);
+        tx.execute_raw(statement(
+            "INSERT INTO iggy_journal_checkpoint
+                (slot_name, system_id, database_oid, publication_oid, broker_route, initial_lsn, admitted_lsn)
+             VALUES ('fixture', 'fixture', 1, 1, $1, '0/10', '0/10')",
+            [route.clone().into()],
+        )).await?;
+        let root = EventEnvelope::new(Uuid::new_v4(), None, DomainEvent::ProductUpdated { product_id: Uuid::new_v4() });
+        let envelope = ContractEventEnvelope::from_root_envelope(root.clone())?;
+        assert!(PostgresJournalTransport::verify_consumer_publication_on(&tx, &route, 1, &envelope).await.is_err());
+        tx.execute_raw(statement(
+            "INSERT INTO iggy_event_publications
+                (event_id, publication_hash, journal_generation, journal_route, journal_topic)
+             VALUES ($1, $2, 1, $3, 'domain')",
+            [envelope.id().into(), publication_hash(&envelope)?.into(), route.clone().into()],
+        )).await?;
+        PostgresJournalTransport::verify_consumer_publication_on(&tx, &route, 1, &envelope).await?;
+        assert!(PostgresJournalTransport::verify_consumer_publication_on(&tx, &route, 2, &envelope).await.is_err());
+        assert!(PostgresJournalTransport::verify_consumer_publication_on(&tx, &"b".repeat(64), 1, &envelope).await.is_err());
+        let mut conflicting = root;
+        conflicting.event = DomainEvent::ProductUpdated { product_id: Uuid::new_v4() };
+        let conflicting = ContractEventEnvelope::from_root_envelope(conflicting)?;
+        assert!(PostgresJournalTransport::verify_consumer_publication_on(&tx, &route, 1, &conflicting).await.is_err());
+        tx.rollback().await?;
         Ok(())
     }
 

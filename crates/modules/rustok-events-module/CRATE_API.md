@@ -224,3 +224,17 @@ observation it re-observes both complete broker group inventories (bounded to
 stopped slot and unchanged WAL boundary. Filtered profile visibility is not
 admissible. This is still point-in-time evidence: external brokers and slots
 are not reserved by SQL relation locks, and deployment quiescence is mandatory.
+
+### Generation-bound journal host consumption
+
+The standalone host consumer captures the active checkpoint generation before
+joining its group, then checks the exact journal publication identity, route,
+generation and canonical topic before effects or completion replay. Legacy
+unscoped publication rows are accepted only in generation 1 and only with the
+same semantic identity hash. The durable completion transaction reserves a
+write-compatible completion relation lock before owner effects, excluding
+offline global settlement, and shares the admission row fence with writers.
+A closed admission still permits drain. Consumer roles need the privileges
+for the admission row share lock and complete evidence visibility. No broker
+ACK is sent on verification failure. Future transitions must acquire the
+exclusive admission fence; the broker ACK remains outside the SQL commit.

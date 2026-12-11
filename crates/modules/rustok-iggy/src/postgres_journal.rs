@@ -952,6 +952,83 @@ impl PostgresJournalTransport {
         })
     }
 
+    /// Read the active journal generation for a host consumer. No slot
+    /// mutation, route binding or admission reopening is performed here.
+    pub async fn consumer_generation(
+        db: &impl ConnectionTrait,
+        route: &str,
+    ) -> Result<i64> {
+        if db.get_database_backend() != DbBackend::Postgres {
+            return Err(Error::Validation("Iggy journal consumer requires PostgreSQL".into()));
+        }
+        let row = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT generation FROM iggy_journal_checkpoint
+             WHERE singleton AND broker_route = $1
+               AND NOT EXISTS (SELECT 1 FROM iggy_journal_retirement)
+               AND NOT pg_catalog.row_security_active('iggy_journal_checkpoint'::regclass)
+               AND NOT pg_catalog.row_security_active('iggy_journal_retirement'::regclass)",
+            [route.into()],
+        )).await?.ok_or_else(|| Error::Validation(
+            "Iggy consumer route is not the active journal route".into(),
+        ))?;
+        let generation = row.try_get::<i64>("", "generation")?;
+        if generation <= 0 {
+            return Err(Error::Validation("Invalid Iggy journal generation".into()));
+        }
+        Ok(generation)
+    }
+
+    /// Fence one host delivery against offline settlement before effects.
+    /// Retain this transaction through the durable completion write. The
+    /// completion relation write lock excludes global preflight's SHARE lock;
+    /// the admission row share lock serializes with retirement/cancel-drain
+    /// and must also be honored by any future generation transition.
+    /// Closed write admission still permits draining existing consumer work.
+    pub async fn verify_consumer_publication_on(
+        txn: &DatabaseTransaction,
+        route: &str,
+        generation: i64,
+        envelope: &ContractEventEnvelope,
+    ) -> Result<()> {
+        if txn.get_database_backend() != DbBackend::Postgres || generation <= 0 {
+            return Err(Error::Validation("Invalid Iggy consumer journal scope".into()));
+        }
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_module_completions IN ROW EXCLUSIVE MODE NOWAIT",
+        ).await?;
+        let admission = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT singleton FROM iggy_journal_admission WHERE singleton
+             AND pg_catalog.current_setting('transaction_isolation') = 'read committed'
+             AND pg_catalog.current_setting('synchronous_commit') <> 'off'
+             AND NOT pg_catalog.row_security_active('iggy_journal_admission'::regclass)
+             AND NOT pg_catalog.row_security_active('iggy_event_publications'::regclass)
+             AND NOT pg_catalog.row_security_active('iggy_module_completions'::regclass)
+             FOR SHARE NOWAIT",
+        )).await?;
+        if admission.is_none() || Self::consumer_generation(txn, route).await? != generation {
+            return Err(Error::Validation("Iggy consumer generation changed or admission fence unavailable".into()));
+        }
+        let topic = crate::producer::event_topic(envelope.event_type());
+        let digest = publication_hash(envelope)?;
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT 1 FROM iggy_event_publications
+             WHERE event_id = $1 AND publication_hash = $2
+               AND ((journal_generation = $3 AND journal_route = $4 AND journal_topic = $5)
+                 OR ($3 = 1 AND journal_generation IS NULL
+                     AND journal_route IS NULL AND journal_topic IS NULL))",
+            [envelope.id().into(), digest.into(), generation.into(), route.into(), topic.into()],
+        )).await?;
+        if row.is_none() {
+            return Err(Error::Validation(
+                "Iggy consumer event has no matching journal publication in its generation".into(),
+            ));
+        }
+        Ok(())
+    }
+
     /// The caller holds both evidence relations locked and has verified
     /// complete visibility. Establish a bijection between global publication
     /// IDs and the canonical host's completions on the first journal route.
@@ -1425,7 +1502,9 @@ fn publication_conflict(id: Uuid) -> Error {
     ))
 }
 
-fn publication_hash(envelope: &ContractEventEnvelope) -> Result<Vec<u8>> {
+/// Semantic publication identity shared by the journal writer and host
+/// consumer. This is intentionally not the raw broker payload digest.
+pub fn publication_hash(envelope: &ContractEventEnvelope) -> Result<Vec<u8>> {
     let payload = envelope
         .payload()
         .map_err(|error| Error::Validation(error.to_string()))?;
