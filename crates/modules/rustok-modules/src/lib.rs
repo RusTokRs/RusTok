@@ -328,7 +328,8 @@ pub use binding_idempotency::{
     artifact_binding_request_digest,
 };
 pub use build::{
-    MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_PROTOCOL_VERSION, MODULE_BUILD_RUNTIME_ABI,
+    MODULE_BUILD_COMPONENT_TARGET, MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_PROTOCOL_VERSION,
+    MODULE_BUILD_RUNTIME_ABI,
     MODULE_BUILD_SANDBOX_SCENARIO_PATH, MODULE_BUILD_WIT_VERSION, MODULE_BUILD_WIT_WORLD,
     ModuleBuildAuthoring, ModuleBuildClaimedRequest, ModuleBuildCompletedResult,
     ModuleBuildComponentInterface, ModuleBuildDependencyPolicy, ModuleBuildDiagnostic,

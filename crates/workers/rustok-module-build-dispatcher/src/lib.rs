@@ -14,8 +14,7 @@ use uuid::Uuid;
 
 pub use host::{ModuleBuildDispatcherConfig, run_dispatcher};
 
-/// Dedicated external consumer group for immutable module-build queue events.
-pub const MODULE_BUILD_CONSUMER_GROUP: &str = "rustok-module-build-dispatcher";
+pub use rustok_modules::MODULE_BUILD_CONSUMER_GROUP;
 
 /// Broker message already filtered to `module.build.queued`. The broker adapter
 /// owns decoding and offset/ack-token handling; the owner delivery component

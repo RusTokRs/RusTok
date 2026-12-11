@@ -44,6 +44,9 @@ const MAX_WALL_CLOCK_MS: u64 = 2 * 60 * 60 * 1_000;
 /// its terminal result. A lost dispatcher is recovered only after this lease.
 const BUILD_CLAIM_LEASE_SECONDS: u64 = MAX_WALL_CLOCK_MS / 1_000 + 5 * 60;
 
+/// Canonical physical consumer group for the separately hosted build dispatcher.
+pub const MODULE_BUILD_CONSUMER_GROUP: &str = "rustok-module-build-dispatcher";
+
 /// Current transport contract version for isolated module build workers.
 pub const MODULE_BUILD_PROTOCOL_VERSION: u32 = 9;
 /// Exact independently deployed WIT world admitted by the current build path.

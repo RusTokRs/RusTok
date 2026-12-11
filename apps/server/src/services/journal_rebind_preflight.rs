@@ -1,0 +1,185 @@
+//! Offline, operator-only composition of existing journal and owner checks.
+//! No runtime activation or checkpoint mutation is available here.
+use std::{collections::BTreeMap, fs::File, io::Read, path::Path, time::Duration};
+
+use async_trait::async_trait;
+use rustok_events_module::{OfflineContractBoundary, OfflineContractDrainObserver, OfflineIggyConfig, OfflineOwnerRouteSettlement};
+use rustok_modules::{MODULE_BUILD_CONSUMER_GROUP, SeaOrmModuleBuildService};
+use rustok_social_graph::{
+    index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+    index_dlq_receipt::SocialGraphIndexDlqReceiptStore,
+};
+use sea_orm::{ConnectOptions, Database, DatabaseTransaction};
+use serde::Deserialize;
+
+use super::forum_search_owner_revision::ForumSearchOfflineRouteSettlement;
+
+const DATABASE_URL_ENV: &str = "RUSTOK_JOURNAL_PREFLIGHT_DATABASE_URL";
+const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+type GroupInventory = BTreeMap<String, Vec<String>>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    old_route: String,
+    target_route: String,
+    old_config: OfflineIggyConfig,
+    target_config: OfflineIggyConfig,
+    old_required_groups: GroupInventory,
+    target_required_groups: GroupInventory,
+    module_build_max_rows: u32,
+}
+
+struct ModuleBuildOfflineRouteSettlement {
+    max_rows: u32,
+}
+
+#[async_trait]
+impl OfflineOwnerRouteSettlement for ModuleBuildOfflineRouteSettlement {
+    fn topic(&self) -> &str {
+        rustok_iggy::MODULE_BUILD_TOPIC
+    }
+
+    fn predecessor_group(&self) -> &str {
+        MODULE_BUILD_CONSUMER_GROUP
+    }
+
+    fn successor_group(&self) -> &str {
+        MODULE_BUILD_CONSUMER_GROUP
+    }
+
+    async fn verify_on(
+        &self,
+        txn: &DatabaseTransaction,
+        predecessor: &OfflineContractBoundary,
+        successor: &OfflineContractBoundary,
+    ) -> rustok_core::Result<()> {
+        use rustok_core::Error;
+        if predecessor.topic() != self.topic()
+            || successor.topic() != self.topic()
+            || predecessor.group_name() != self.predecessor_group()
+            || successor.group_name() != self.successor_group()
+            || predecessor.route_fingerprint() == successor.route_fingerprint()
+            || successor.offsets().is_empty()
+            || successor.offsets().values().any(Option::is_some)
+        {
+            return Err(Error::Validation("Module Build offline group scope mismatch".into()));
+        }
+        SeaOrmModuleBuildService::verify_global_settlement_in_tx(txn, self.max_rows)
+            .await
+            .map_err(|error| Error::Validation(error.to_string()))
+    }
+}
+
+fn require_manifest_inventory(
+    inventory: &GroupInventory,
+    owners: &[&dyn OfflineOwnerRouteSettlement],
+    successor: bool,
+) -> eyre::Result<()> {
+    let mut expected = std::collections::BTreeSet::new();
+    for owner in owners {
+        let group = if successor { owner.successor_group() } else { owner.predecessor_group() };
+        if !expected.insert((owner.topic(), group)) {
+            return Err(eyre::eyre!("Duplicate owner group in preflight composition"));
+        }
+    }
+    let mut actual = std::collections::BTreeSet::new();
+    for (topic, groups) in inventory {
+        for group in groups {
+            if !actual.insert((topic.as_str(), group.as_str())) {
+                return Err(eyre::eyre!("Duplicate group in journal preflight manifest"));
+            }
+        }
+    }
+    if actual != expected {
+        return Err(eyre::eyre!("Journal manifest does not exactly match supported owner groups"));
+    }
+    Ok(())
+}
+
+/// Trusted CLI entry point only. All participants must remain offline; the
+/// returned observation grants no authority to change a checkpoint.
+pub async fn verify_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
+    let file = File::open(path).map_err(|_| eyre::eyre!("Cannot open preflight manifest"))?;
+    let metadata = file.metadata().map_err(|_| eyre::eyre!("Cannot inspect preflight manifest"))?;
+    if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
+        return Err(eyre::eyre!("Preflight manifest must be a regular file of at most 1 MiB"));
+    }
+    let manifest: Manifest = serde_json::from_reader(file.take(MAX_MANIFEST_BYTES + 1))
+        .map_err(|_| eyre::eyre!("Invalid preflight manifest JSON"))?;
+    if manifest.old_route == manifest.target_route
+        || manifest.old_route.trim().is_empty()
+        || manifest.target_route.trim().is_empty()
+        || !(1..=4096).contains(&manifest.module_build_max_rows)
+    {
+        return Err(eyre::eyre!("Invalid preflight route or Module Build inventory budget"));
+    }
+    let url = std::env::var(DATABASE_URL_ENV)
+        .map_err(|_| eyre::eyre!("Set {DATABASE_URL_ENV} to the writer PostgreSQL URL"))?;
+    if !url.starts_with("postgres://") && !url.starts_with("postgresql://") {
+        return Err(eyre::eyre!("{DATABASE_URL_ENV} must be a PostgreSQL URL"));
+    }
+    let mut options = ConnectOptions::new(url);
+    options.max_connections(1)
+        .connect_timeout(Duration::from_secs(15))
+        .acquire_timeout(Duration::from_secs(15))
+        .sqlx_logging(false);
+    let db = Database::connect(options).await
+        .map_err(|_| eyre::eyre!("Could not connect using {DATABASE_URL_ENV}"))?;
+    let social = SocialGraphIndexDlqReceiptStore::new(db.clone())
+        .current_successor_selection(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP)
+        .await
+        .map_err(|error| eyre::eyre!("Social Graph successor: {}", error.stable_code()))?
+        .ok_or_else(|| eyre::eyre!("No current Social Graph successor reservation"))?;
+    if social.target_route != manifest.target_route {
+        return Err(eyre::eyre!("Social Graph successor targets another route"));
+    }
+    let forum = ForumSearchOfflineRouteSettlement;
+    let build = ModuleBuildOfflineRouteSettlement { max_rows: manifest.module_build_max_rows };
+    let owners: [&dyn OfflineOwnerRouteSettlement; 3] = [&social, &forum, &build];
+    require_manifest_inventory(&manifest.old_required_groups, &owners, false)?;
+    require_manifest_inventory(&manifest.target_required_groups, &owners, true)?;
+
+    let old = OfflineContractDrainObserver::connect(&db, manifest.old_config, &manifest.old_route).await?;
+    let target = match OfflineContractDrainObserver::connect(&db, manifest.target_config, &manifest.target_route).await {
+        Ok(target) => target,
+        Err(error) => {
+            old.shutdown().await?;
+            return Err(error.into());
+        }
+    };
+    let result = old.verify_journal_source_rebind_readiness(
+        &db, &target, &manifest.old_required_groups, &manifest.target_required_groups, &owners,
+    ).await;
+    // Close both observers even on refusal. Do not report success if cleanup failed.
+    let target_shutdown = target.shutdown().await;
+    let old_shutdown = old.shutdown().await;
+    let evidence = result?;
+    target_shutdown?;
+    old_shutdown?;
+    Ok(evidence)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manifest_inventory_rejects_omitted_duplicate_and_unknown_owner_groups() {
+        let forum = ForumSearchOfflineRouteSettlement;
+        let build = ModuleBuildOfflineRouteSettlement { max_rows: 1 };
+        let owners: [&dyn OfflineOwnerRouteSettlement; 2] = [&forum, &build];
+        let mut inventory = GroupInventory::from([
+            (forum.topic().to_owned(), vec![forum.predecessor_group().to_owned()]),
+            (build.topic().to_owned(), vec![build.predecessor_group().to_owned()]),
+        ]);
+        assert!(require_manifest_inventory(&inventory, &owners, false).is_ok());
+        assert!(require_manifest_inventory(&inventory, &owners, true).is_ok());
+        inventory.remove(build.topic());
+        assert!(require_manifest_inventory(&inventory, &owners, false).is_err());
+        inventory.insert(build.topic().to_owned(), vec![build.predecessor_group().to_owned(); 2]);
+        assert!(require_manifest_inventory(&inventory, &owners, false).is_err());
+        inventory.insert(build.topic().to_owned(), vec!["unknown".to_owned()]);
+        assert!(require_manifest_inventory(&inventory, &owners, false).is_err());
+    }
+}

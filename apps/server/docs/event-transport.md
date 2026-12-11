@@ -499,6 +499,41 @@ Forum Search owner preflight now compares the Forum revision counter/ledger
 and Search projection checkpoints using a shared maintenance transaction.
 It rejects gaps, missing or extra checkpoints, mismatched event identities
 and unresolved inbox work. It does not create an owner route binding or
-activate a group. The server adapter is available for future trusted global
-preflight composition; the checkpoint rebind and release command remain
+activate a group. The server adapter is composed with Social Graph and Module Build by the
+offline global preflight below; checkpoint mutation and source release remain
 intentionally unavailable.
+
+### Offline global journal rebind preflight
+
+On a build containing both Forum and Social Graph, stop all publishers,
+consumers, dispatchers and competing maintenance operations on both routes,
+close journal admission, drain the old WAL and prepare the Social Graph
+successor using its owner CLI. Use the writer PostgreSQL URL with complete
+owner visibility in `RUSTOK_JOURNAL_PREFLIGHT_DATABASE_URL`. Run:
+
+```sh
+rustok-server verify-journal-rebind manifest.json --attest-offline
+```
+
+The manifest is a regular JSON file up to 1 MiB. It contains `old_route`,
+`target_route` (exact broker route fingerprints), `old_config` and
+`target_config` (the existing IggyConfig JSON objects),
+`old_required_groups` and `target_required_groups` (complete topic-to-group
+maps, excluding the implicit journal host group), and `module_build_max_rows`
+(1..=4096). Both inventories must contain the canonical Forum Search and
+Module Build groups, plus the original Social Graph group on the old route
+and the durable reserved successor on the target. Other owner groups cannot
+pass until a corresponding verified owner adapter exists. The broker must
+be preprovisioned; the command does not create groups or reset offsets.
+Keep manifest credentials private.
+
+Events runs the existing exact inventory, owner, global neutral receipt,
+WAL and host completion checks in one maintenance transaction. Module Build
+uses its transaction-bound global settlement fence, with no claim tokens
+exposed. The canonical group may be reused on a pristine target only when
+the global neutral receipt history permits reuse. The JSON output is
+point-in-time diagnostic evidence, not a durable transition receipt or
+authorization to rebind the checkpoint, release the source, or start
+successor runtimes. No HTTP server or workers are started. The command
+refuses missing owner features; all operators must keep the deployment
+offline after observation. Source regressions authored, unrun.

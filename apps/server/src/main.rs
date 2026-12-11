@@ -28,6 +28,26 @@ fn main() -> eyre::Result<()> {
         }
         return Ok(());
     }
+    #[cfg(all(feature = "mod-forum", feature = "mod-social_graph"))]
+    if let [command, manifest, attestation] = args.as_slice() {
+        if command == OsStr::new("verify-journal-rebind")
+            && attestation == OsStr::new("--attest-offline")
+        {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            let evidence = runtime.block_on(
+                rustok_server::services::journal_rebind_preflight::verify_manifest(
+                    std::path::Path::new(manifest),
+                ),
+            )?;
+            #[allow(clippy::print_stdout)]
+            {
+                println!("{}", serde_json::to_string_pretty(&evidence)?);
+            }
+            return Ok(());
+        }
+    }
     if !args.is_empty() {
         return Err(eyre::eyre!("Unknown rustok-server command"));
     }
