@@ -480,6 +480,10 @@ async fn postgres_nested_locale_identity_and_target_admission_agree_in_page_and_
         .unwrap()
         .clone();
     translated.key.locale = Some(LocaleKey::new("fr")?);
+    let french_title = IndexValue::String("French-only variant title".to_owned());
+    translated
+        .fields
+        .insert(field_name("title"), french_title.clone());
     let root_id = Uuid::from_u128(101);
     let root = records
         .iter_mut()
@@ -500,13 +504,17 @@ async fn postgres_nested_locale_identity_and_target_admission_agree_in_page_and_
         save(&test.db, &fixture.registry, record).await?;
     }
     let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
-    admissions.require_current_link_targets("catalog", schema_ref("product"))?;
     admissions.register(
         "catalog",
         schema_ref("variant"),
         PostgresQueryEntityAdmission::new("{{entity}}.source_version < 2")?,
     )?;
-    admissions.ensure_runtime_schema(schema_ref("product"))?;
+    let owner_only_port = PostgresIndexQueryPort::with_admissions(
+        test.db.clone(),
+        fixture.registry.clone(),
+        admissions.clone(),
+    );
+    admissions.require_current_link_targets("catalog", schema_ref("product"))?;
     let port = PostgresIndexQueryPort::with_admissions(
         test.db.clone(),
         fixture.registry.clone(),
@@ -530,7 +538,39 @@ async fn postgres_nested_locale_identity_and_target_admission_agree_in_page_and_
         .collect::<Vec<_>>();
     assert_eq!(translations, ["en-US", "fr"]);
 
+    let title_query = query(
+        vec![root_path("id")],
+        Some(FilterExpr::Eq(
+            linked_path(&["variants"], "title"),
+            french_title,
+        )),
+        vec![],
+    );
+    let matching = owner_only_port.execute_query(title_query.clone()).await?;
+    assert_eq!(matching.exact_count, Some(1));
+    assert_eq!(matching.items[0].entity_id, root_id);
+
     test.db.execute_unprepared("UPDATE index_entities SET source_version=2 WHERE entity_name='variant' AND locale_key='fr'").await?;
+    let stale_match = owner_only_port.execute_query(title_query).await?;
+    assert_eq!(stale_match.exact_count, Some(0));
+    assert!(stale_match.items.is_empty());
+
+    // Without the separate availability policy the root remains visible, but
+    // projection must omit the stale translation just as filtering does.
+    let owner_only = owner_only_port.execute_query(linked_query.clone()).await?;
+    assert_eq!(owner_only.exact_count, Some(1));
+    let nested = &owner_only.items[0].nested_relations[0].items;
+    assert!(
+        nested
+            .iter()
+            .flat_map(|item| &item.relations)
+            .all(|relation| {
+                relation
+                    .locale
+                    .as_ref()
+                    .is_none_or(|locale| locale.as_str() != "fr")
+            })
+    );
     let excluded = port.execute_query(linked_query.clone()).await?;
     assert_eq!(excluded.exact_count, Some(0));
     assert!(excluded.items.is_empty());

@@ -69,6 +69,17 @@ impl PostgresIndexQueryAdmissionCatalog {
         self.entries.get(schema)
     }
 
+    pub(crate) fn entity_admission_for_query(
+        &self,
+        root: &SchemaRef,
+    ) -> Option<&PostgresQueryEntityAdmission> {
+        // All descriptors share the composite once any owner rule is registered.
+        // A root without its own descriptor can still traverse governed targets.
+        self.get(root)
+            .or_else(|| self.entries.values().find(|entry| entry.is_governed()))
+            .map(PostgresIndexQueryAdmissionDescriptor::admission)
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = &PostgresIndexQueryAdmissionDescriptor> {
         self.entries.values()
     }

@@ -66,13 +66,12 @@ const portPath = 'crates/modules/rustok-index/src/infrastructure/postgres/query_
 const port = requireMarkers(portPath, [
   'let mut compiled = page_query.compiled().clone()',
   '.apply_link_target_availability(query, compiled, &self.registry)',
-  'if let Some(descriptor) = self.admissions.get(&query.schema)',
-  '.admission()',
-  '.apply(compiled)',
+  'if let Some(admission) = self.admissions.entity_admission_for_query(&query.schema)',
+  'admission.apply(compiled)',
   'verify_persisted_schemas(transaction, tenant_id, required_schemas, None).await',
 ]);
 const availabilityOffset = port.indexOf('.apply_link_target_availability(query, compiled, &self.registry)');
-const entityOffset = port.indexOf('if let Some(descriptor) = self.admissions.get(&query.schema)');
+const entityOffset = port.indexOf('if let Some(admission) = self.admissions.entity_admission_for_query(&query.schema)');
 if (availabilityOffset < 0 || entityOffset < 0 || availabilityOffset >= entityOffset) {
   fail('query_port.rs must apply link availability before generic entity admission');
 }

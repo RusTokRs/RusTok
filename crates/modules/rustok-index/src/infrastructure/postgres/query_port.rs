@@ -108,8 +108,8 @@ impl PostgresIndexQueryPort {
             .map_err(|error| {
                 IndexQueryExecutionError::contract_preparation(query.schema.clone(), error)
             })?;
-        if let Some(descriptor) = self.admissions.get(&query.schema) {
-            descriptor.admission().apply(compiled).map_err(|error| {
+        if let Some(admission) = self.admissions.entity_admission_for_query(&query.schema) {
+            admission.apply(compiled).map_err(|error| {
                 IndexQueryExecutionError::contract_preparation(query.schema.clone(), error)
             })?;
         }

@@ -83,15 +83,14 @@ const port = requireMarkers(portPath, [
   'pub fn with_admissions(',
   'let mut compiled = page_query.compiled().clone()',
   '.apply_link_target_availability(query, compiled, &self.registry)',
-  'self.admissions.get(&query.schema)',
-  '.admission()',
-  '.apply(compiled)',
+  'self.admissions.entity_admission_for_query(&query.schema)',
+  'admission.apply(compiled)',
   'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY',
   'verify_persisted_schemas(transaction, tenant_id, required_schemas, None).await',
   'compiled.exact_count.as_ref()',
 ]);
 const availabilityOffset = port.indexOf('.apply_link_target_availability(query, compiled, &self.registry)');
-const ownerOffset = port.indexOf('if let Some(descriptor) = self.admissions.get(&query.schema)');
+const ownerOffset = port.indexOf('if let Some(admission) = self.admissions.entity_admission_for_query(&query.schema)');
 if (availabilityOffset < 0 || ownerOffset < 0 || availabilityOffset >= ownerOffset) {
   fail(`${portPath} must apply link availability before owner entity admission`);
 }

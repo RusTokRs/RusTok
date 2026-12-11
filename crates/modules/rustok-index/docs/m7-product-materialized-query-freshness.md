@@ -32,6 +32,10 @@ compiler alias families and missing canonical `is_deleted = FALSE` anchors fail 
 Each admission layer stages the page and optional exact-count SQL together.
 If either statement has an unexpected alias or anchor, the layer leaves both
 statements unchanged. Successful rewrites do not change bind values.
+The PostgreSQL query port applies the combined owner rules to linked entities
+even when the query root has no rule or runtime descriptor. Without the separate
+link-target availability policy, a stale target is hidden from the projection
+and cannot satisfy a filter, but does not by itself exclude the root.
 
 The catalog validates the combined owner predicate before publishing a new
 rule. If the combined SQL exceeds its size limit, neither the new rule nor

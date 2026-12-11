@@ -39,7 +39,7 @@ const postgres = requireMarkers('crates/modules/rustok-index/src/infrastructure/
   'self.apply_admissions(&query.query, page_query.compiled_mut())?;',
   'fn apply_admissions(',
   '.apply_link_target_availability(query, compiled, &self.registry)',
-  'descriptor.admission().apply(compiled)',
+  'admission.apply(compiled)',
   'async fn configure_snapshot_and_verify(',
   'READ_ONLY_SNAPSHOT_SQL',
   'verify_persisted_schemas(transaction, tenant_id, required_schemas, None).await',
