@@ -230,6 +230,16 @@ requireMarkers('crates/modules/rustok-distribution/tests/channel_index.rs', [
   'factory.factory_name() == "sales-channel-postgres-primary"',
 ]);
 
+requireMarkers('crates/modules/rustok-distribution/tests/sales_channel_index_events_postgres.rs', [
+  '.chain(OutboxModule.migrations())',
+  'SysEventStatus::Pending',
+  'event.next_attempt_at.is_some()',
+  'assert_eq!(inbox_count(&db).await?, 0);',
+  'drop(relay);',
+  'SysEventStatus::Dispatched',
+  'assert_eq!(event.payload, original.payload);',
+]);
+
 requireMarkers('crates/modules/rustok-channel/README.md', [
   '`channels.index_revision`',
   '`channel_index_tombstones`',

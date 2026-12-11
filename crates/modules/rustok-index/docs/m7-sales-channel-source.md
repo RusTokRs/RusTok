@@ -128,6 +128,12 @@ passed on isolated PostgreSQL 16.13 and Iggy 0.10.0 on 2026-12-07, without an Ou
 table. The scoped server and Leptos SSR build checks also passed. These runs verify the
 local paths, not deployment admission.
 
+The Outbox packet also starts with the runtime registered but the tenant schema
+missing in PostgreSQL. The listener's first writes fail without any Index rows
+or inbox receipts. Both original events stay pending with a retry scheduled;
+after schema registration a new relay instance delivers the same events once
+and acknowledges them only after Index has persisted both revisions.
+
 ## Explicitly open
 
 - deployment-specific SalesChannel delivery admission and production enablement;
@@ -147,5 +153,5 @@ replay/evidence admission is complete.
 
 ## Validation ownership
 
-Formatting, Cargo checks/tests, JavaScript guards, PostgreSQL execution, and CI are
-maintainer-run. The implementation agent did not execute them.
+The linked Outbox run is isolated integration evidence. Deployment profile
+verification and release admission remain maintainer-run.
