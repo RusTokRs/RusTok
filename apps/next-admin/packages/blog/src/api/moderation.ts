@@ -62,13 +62,17 @@ export async function listBlogModerationComments(
   return response.post.moderationComments;
 }
 
+export interface ModerationInput {
+  id: string;
+  commandId: string;
+  status: BlogModerationStatus;
+  locale: string;
+}
+
 export async function moderateBlogComment(
-  id: string,
-  status: BlogModerationStatus,
-  locale: string,
+  input: ModerationInput,
   opts: GqlOpts
 ): Promise<void> {
-  const commandId = crypto.randomUUID();
   const response = await graphqlRequest<
     {
       id: string;
@@ -79,7 +83,7 @@ export async function moderateBlogComment(
     { moderateComment: boolean }
   >(
     MODERATE_COMMENT_MUTATION,
-    { id, commandId, status, locale },
+    input,
     undefined,
     opts.tenantSlug,
     { expectedSessionId: opts.expectedSessionId, locale: opts.locale }

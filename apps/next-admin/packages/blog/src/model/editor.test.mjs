@@ -7,6 +7,7 @@ import { compileFunction } from 'node:vm';
 import {
   PostCreationJournal,
   PostEditJournal,
+  ModerationJournal,
   isCreationAcknowledgement,
   isDurablePostRejection
 } from './creation-journal.ts';
@@ -455,4 +456,22 @@ test('edit journal rejects malformed target, scope and revision', () => {
   record.post_id = command;
   storage.setItem(key, JSON.stringify(record));
   assert.throws(() => new PostEditJournal(storage, actor, tenant, other), /scope changed/);
+});
+
+test('moderation journal recovers exact target, decision, locale and command ID after a lost reply', () => {
+  const storage = creationStorage();
+  const initial = new ModerationJournal(storage, actor, tenant, other);
+  const decision = { id: command, status: 'SPAM', locale: 'en' };
+  const sent = initial.prepare(decision, () => other);
+  const restored = new ModerationJournal(storage, actor, tenant, other);
+  assert.deepEqual(restored.request, sent);
+  assert.deepEqual(restored.prepare({ ...decision, status: 'APPROVED', locale: 'fr' }, () => {
+    throw new Error('Must not allocate another moderation ID');
+  }), sent);
+  assert.equal(new ModerationJournal(storage, other, tenant, other).request, undefined);
+  assert.equal(new ModerationJournal(storage, actor, other, other).request, undefined);
+  assert.equal(new ModerationJournal(storage, actor, tenant, command).request, undefined);
+  restored.clear();
+  assert.throws(() => initial.clear(), /predecessor changed/);
+  assert.equal(restored.prepare({ ...decision, status: 'TRASH' }, () => command).commandId, command);
 });

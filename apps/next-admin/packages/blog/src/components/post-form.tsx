@@ -478,6 +478,7 @@ function PostEditorSession({
       {initialData && (
         <BlogModerationPanel
           postId={initialData.id}
+          actorId={actorId}
           locale={initialData.requestedLocale}
           gqlOpts={gqlOpts}
         />

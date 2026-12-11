@@ -2277,3 +2277,13 @@ cargo test -p rustok-blog --lib persisted_pin_flag_and_timestamp_must_agree
 cargo test -p rustok-blog --lib
 cargo check -p rustok-blog
 ```
+
+### Moderation command recovery (2026-12-11)
+
+Next admin retains the complete actor/tenant/post-scoped moderation request in
+session storage before dispatch and exposes explicit same-command retry even
+when a refreshed queue no longer contains the comment. The API adapter no
+longer allocates command IDs. Positive acknowledgement clears only the exact
+journal predecessor. Regression source covers reload and scope isolation; no
+checks were executed. Leptos retained-command parity, typed terminal rejection,
+moderation revision preconditions and TCP user attribution remain open.

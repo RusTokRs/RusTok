@@ -1,6 +1,7 @@
 import * as z from 'zod';
 import type { RichTextDocument } from '@rustok/richtext';
 import type { CreatePostInput, UpdatePostInput } from '../api/posts';
+import type { ModerationInput } from '../api/moderation';
 
 const id = z
   .uuid()
@@ -174,6 +175,39 @@ export class PostEditJournal extends RetainedPostJournal<UpdatePostInput> {
         return record.input;
       },
       (input) => JSON.stringify({ version: 1, scope, post_id, input })
+    );
+  }
+}
+
+const moderationInputSchema = z.strictObject({
+  id,
+  commandId: id,
+  status: z.enum(['APPROVED', 'SPAM', 'TRASH']),
+  locale: z.string().min(1)
+});
+const moderationRecordSchema = z.strictObject({
+  scope: scopeSchema,
+  post_id: id,
+  input: moderationInputSchema
+});
+
+/** One unresolved moderation command per actor, tenant and post in this tab. */
+export class ModerationJournal extends RetainedPostJournal<ModerationInput> {
+  constructor(storage: JournalStorage, actorId: string, tenantId: string | null | undefined, postId: string) {
+    const scope = ownerScope(actorId, tenantId);
+    const post_id = id.parse(postId.toLowerCase());
+    super(
+      storage,
+      `rustok:blog:moderation:next:${scope.tenant_id}:${scope.actor_id}:${post_id}`,
+      moderationInputSchema,
+      (raw) => {
+        const record = moderationRecordSchema.parse(JSON.parse(raw));
+        if (!sameScope(record.scope, scope) || record.post_id !== post_id) {
+          throw new PostJournalError('Moderation journal scope changed');
+        }
+        return record.input;
+      },
+      (input) => JSON.stringify({ scope, post_id, input })
     );
   }
 }

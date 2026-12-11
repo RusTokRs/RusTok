@@ -267,3 +267,7 @@ blog-editor-creationStorage = Post creation recovery is unavailable. Reload this
 blog-editor-editUnknown = Edit is unconfirmed. Save again to retry the original request, not the displayed snapshot.
 blog-editor-editStorage = Post edit recovery is unavailable. Reload this tab to try again.
 blog-editor-editRejected = The edit was rejected. Review the current revision before saving again.
+
+blog-moderation-outcomeUnknown = Moderation is not confirmed. Retry the same decision before making another.
+blog-moderation-retry = Retry moderation
+blog-moderation-journalError = The moderation recovery record could not be accessed. Reload before continuing.
