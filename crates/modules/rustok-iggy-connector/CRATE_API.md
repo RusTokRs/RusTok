@@ -30,6 +30,10 @@ method.
 - `pub trait MessageSubscriber`, `pub trait ConsumerCursor`
 - `IggyConnector::committed_group_offsets` observes stored group offsets on the admitted broker connection and rejects topic-incarnation changes during the read.
 - `IggyConnector::capture_group_boundary` captures the existing paused group's partition tails as a `ConsumerGroupBoundary`. `initialize_group_boundary` uses a temporary exclusive membership and commits broker-issued checkpoints at those exact positions.
+- `IggyConnector::verify_paused_group_drain` is a separate read-only check
+  requiring zero group members, complete retained history, exact committed
+  offsets (including absent offsets on empty partitions), and stable topic,
+  partition and group observations. It neither joins nor seeds the group.
 - `IggyConnector::verify_initialized_group_boundary` checks a running group's saved identity and verifies that each initial position is covered by its stored offset.
 - `pub struct SubscriberMessage`, `SubscriberMessageMetadata`
 - `pub enum ConnectorError`

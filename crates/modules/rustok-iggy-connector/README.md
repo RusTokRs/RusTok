@@ -167,3 +167,14 @@ numeric UUID modulo mapping (one-based connector number), with explicit
 zero-count rejection and fixed vectors. It is not changed to tenant routing.
 Source tests added; compilation, live Iggy tests and old/new deployment
 equivalence verification remain pending.
+
+### Strict paused group drain observation
+
+Unlike initialization or running-group drain, the read-only paused drain
+operation requires an existing group without members, complete retained
+partition history, exact stored tail offsets (empty partitions require absent
+offsets), and repeated matching observations of identities, offsets and tails.
+It never joins a group or changes offsets. Publication and administration must
+remain quiescent throughout the subsequent maintenance window. These are
+observations, not a broker-issued fence or a replay floor. Live verification
+remains pending.

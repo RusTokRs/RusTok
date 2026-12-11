@@ -60,6 +60,7 @@ mod sdk {
         Paused,
         Running,
         Drain,
+        PausedDrain,
     }
 
     impl ExternalConnector {
@@ -131,6 +132,60 @@ mod sdk {
             let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
             self.observe_boundary(client, stream, topic, group, Observation::Drain)
                 .await
+        }
+
+        /// A stricter retirement observation than cutover initialization:
+        /// no members, complete history and exact persisted tail ACKs.
+        pub(crate) async fn verify_paused_drain_boundary(
+            &self,
+            stream: &str,
+            topic: &str,
+            group: &str,
+        ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+            let client = self.client.read().await;
+            let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
+            let boundary = self.observe_boundary(
+                client, stream, topic, group, Observation::PausedDrain,
+            ).await?;
+            let stream_id = identifier(stream)?;
+            let topic_id = Identifier::numeric(boundary.incarnation.id)
+                .map_err(|error| ConnectorError::Config(error.to_string()))?;
+            let consumer = Consumer {
+                kind: ConsumerKind::ConsumerGroup,
+                id: Identifier::numeric(boundary.group_id)
+                    .map_err(|error| ConnectorError::Config(error.to_string()))?,
+            };
+            for (&number, &tail) in &boundary.offsets {
+                let partition = broker_partition_id(number).ok_or_else(|| {
+                    ConnectorError::Receive("invalid Iggy drain partition".into())
+                })?;
+                let offset = stored_offset(client, &consumer, &stream_id, &topic_id, partition).await?;
+                require_exact_drain_offset(number, tail, offset)?;
+            }
+            if self.observe_boundary(
+                client, stream, topic, group, Observation::PausedDrain,
+            ).await? != boundary {
+                return Err(ConnectorError::Topology(
+                    "Iggy paused drain boundary changed during observation".into(),
+                ));
+            }
+            // Check committed positions again: a reset during observation must
+            // not be mistaken for a stable drained group.
+            for (&number, &tail) in &boundary.offsets {
+                let partition = broker_partition_id(number).ok_or_else(|| {
+                    ConnectorError::Receive("invalid Iggy drain partition".into())
+                })?;
+                require_exact_drain_offset(number, tail,
+                    stored_offset(client, &consumer, &stream_id, &topic_id, partition).await?)?;
+            }
+            if self.observe_boundary(
+                client, stream, topic, group, Observation::PausedDrain,
+            ).await? != boundary {
+                return Err(ConnectorError::Topology(
+                    "Iggy paused drain boundary changed during final observation".into(),
+                ));
+            }
+            Ok(boundary)
         }
 
         pub(crate) async fn verify_initialized_boundary(
@@ -294,7 +349,7 @@ mod sdk {
                 })?;
             if group_details.name != group
                 || group_details.partitions_count != partition_count
-                || (matches!(observation, Observation::Paused)
+                || (matches!(observation, Observation::Paused | Observation::PausedDrain)
                     && (group_details.members_count != 0 || !group_details.members.is_empty()))
             {
                 return Err(ConnectorError::Config(
@@ -317,7 +372,7 @@ mod sdk {
                 }
                 let offset = (partition.messages_count != 0 || partition.current_offset != 0)
                     .then_some(partition.current_offset);
-                if matches!(observation, Observation::Drain)
+                if matches!(observation, Observation::Drain | Observation::PausedDrain)
                     && offset
                         .is_some_and(|tail| tail.checked_add(1) != Some(partition.messages_count))
                 {
@@ -360,6 +415,33 @@ mod sdk {
                 ));
             }
             Ok(())
+        }
+    }
+
+    fn require_exact_drain_offset(
+        partition: u32,
+        tail: Option<u64>,
+        committed: Option<u64>,
+    ) -> Result<(), ConnectorError> {
+        if tail != committed {
+            return Err(ConnectorError::Receive(format!(
+                "Iggy paused drain partition {partition} has a missing or mismatched committed offset"
+            )));
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn paused_drain_requires_exact_offset_including_zero_and_empty_history() {
+        for (tail, committed) in [(None, None), (Some(0), Some(0)), (Some(9), Some(9))] {
+            assert!(require_exact_drain_offset(1, tail, committed).is_ok());
+        }
+        for (tail, committed) in [
+            (Some(0), None), (None, Some(0)), (Some(9), Some(8)),
+            (Some(9), Some(10)), (Some(9), None),
+        ] {
+            assert!(require_exact_drain_offset(1, tail, committed).is_err());
         }
     }
 

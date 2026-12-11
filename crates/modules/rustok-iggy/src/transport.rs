@@ -253,6 +253,32 @@ impl IggyTransport {
         })
     }
 
+    /// Observes a stopped, fully drained group without joining or advancing
+    /// it. Publication, membership and administrative changes must remain
+    /// quiescent outside this observation; this is not a broker-issued fence.
+    pub async fn verify_paused_group_drain(
+        &self,
+        group: &str,
+        topic: &str,
+    ) -> Result<IggyCutoverBoundary> {
+        if !self.has_persisted_consumer_offsets()
+            || self.config.topology.durability != rustok_iggy_connector::TopicDurability::Persisted
+        {
+            return Err(rustok_core::Error::Validation(
+                "Iggy paused drain requires persisted messages and consumer offsets".into(),
+            ));
+        }
+        self.verify_admitted_route().await?;
+        let group = self.connector.verify_paused_group_drain(
+            &self.config.topology.stream_name, topic, group,
+        ).await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
+        self.verify_admitted_route().await?;
+        Ok(IggyCutoverBoundary {
+            route: self.admitted_route.clone(),
+            group,
+        })
+    }
+
     /// Initializes a paused group after the caller proves the old delivery
     /// route completed every event through this boundary. Keep both publication
     /// and group workers stopped for the full observation and write window.

@@ -46,6 +46,10 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
 - `IggyTransport::committed_group_offsets()` reads stored offsets on the transport's admitted broker connection. Keys are one-based partition numbers. An unstored offset is omitted.
 - `IggyTransport::verify_initialized_cutover(&boundary)` checks the running group's identity and the minimum offsets recorded at initialization. It leaves the group's current progress intact.
 - `IggyTransport::capture_cutover_boundary(group, topic)` reads a paused group's tail offsets and returns a serializable `IggyCutoverBoundary` bound to the admitted route and actual broker history.
+- `IggyTransport::verify_paused_group_drain(group, topic)` requires persisted
+  messages/offsets and an unchanged admitted route around the strict,
+  zero-membership broker observation. It cannot establish publisher
+  quiescence or protect against a later reset/restore.
 - `IggyTransport::initialize_cutover(&boundary)` initializes missing offsets after the caller proves old-route completion and stops publishers and group workers. It accepts matching retries, rejects conflicting stored offsets, and leaves empty partitions uninitialized.
 - `producer::event_topic` resolves the same topic for publication and consumer registration.
 - `pub trait EventSerializer` + `JsonSerializer`, `MessagePackSerializer`

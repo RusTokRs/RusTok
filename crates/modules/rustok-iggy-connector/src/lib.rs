@@ -550,6 +550,19 @@ pub trait IggyConnector: Send + Sync + 'static {
         )))
     }
 
+    /// Read-only strict drain observation of a group with no live members.
+    /// No offset initialization or group creation is permitted.
+    async fn verify_paused_group_drain(
+        &self,
+        stream: &str,
+        topic: &str,
+        group: &str,
+    ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+        Err(ConnectorError::Config(format!(
+            "paused drain verification is unavailable for {stream}/{topic} ({group})"
+        )))
+    }
+
     /// Lists the durable groups on an admitted topic for a drain observation.
     async fn list_groups(
         &self,
@@ -1796,6 +1809,16 @@ impl IggyConnector for ExternalConnector {
     }
 
     #[cfg(feature = "iggy")]
+    async fn verify_paused_group_drain(
+        &self,
+        stream: &str,
+        topic: &str,
+        group: &str,
+    ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+        self.verify_paused_drain_boundary(stream, topic, group).await
+    }
+
+    #[cfg(feature = "iggy")]
     async fn list_groups(
         &self,
         stream: &str,
@@ -2422,6 +2445,15 @@ impl IggyConnector for BundledConnector {
         self.external
             .observe_drain_group(stream, topic, group)
             .await
+    }
+
+    async fn verify_paused_group_drain(
+        &self,
+        stream: &str,
+        topic: &str,
+        group: &str,
+    ) -> Result<ConsumerGroupBoundary, ConnectorError> {
+        self.external.verify_paused_group_drain(stream, topic, group).await
     }
 
     async fn list_groups(

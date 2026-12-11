@@ -88,6 +88,11 @@ evolves in its owning crates.
   pending. Durable CAS pause/resume and worker generation checks now close
   new intake on the bound route; already admitted work may settle. A pause
   is not a drain proof, and resume cannot reauthorize an older generation.
+  The Events facade now exposes a strict read-only paused group drain
+  observation: zero members, complete retained history, exact tail ACKs,
+  repeated identity/offset checks and persisted message/offset policy.
+  This is the broker component of old-route drain, not a durable cutover
+  proof; SQL obligations and continued quiescence must still be established.
   Retain positive completions without TTL until a replay boundary is proven.
   Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.

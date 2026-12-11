@@ -106,6 +106,20 @@ impl EventRuntime {
         runtime.open_contract_consumer(group, topic, stop).await
     }
 
+    /// Read-only broker observation for a stopped contract group. The caller
+    /// still owns producer/worker quiescence and durable SQL obligations.
+    #[cfg(feature = "iggy-worker")]
+    pub async fn verify_paused_contract_group_drain(
+        &self,
+        group: &str,
+        topic: &str,
+    ) -> rustok_core::Result<rustok_iggy::IggyCutoverBoundary> {
+        let runtime = self.iggy_consumer_runtime.as_ref().ok_or_else(|| {
+            rustok_core::Error::External("Events Iggy consumer runtime is unavailable".into())
+        })?;
+        runtime.transport.verify_paused_group_drain(group, topic).await
+    }
+
     #[cfg(feature = "iggy-worker")]
     pub async fn shutdown_iggy(&self) -> rustok_core::Result<()> {
         match self.iggy_consumer_runtime.as_ref() {
