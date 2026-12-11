@@ -372,3 +372,19 @@ The PostgreSQL fixture compares two actual Pricing amounts, a write before
 refresh, restoration on the second cursor page, and Channel deactivation
 and rename. This proves scoped Price row admission, not Product visibility,
 catalog completeness, cross-database federation or a storefront cutover.
+
+### M8 current Price ordering by matching Variants
+
+A separate PostgreSQL comparison links disposable Product and Variant rows to
+the real Price projection. For a fixed native Channel and currency, it sorts
+Products by the minimum among matching Variants and checks each page, the
+exact count and the Decimal cursor against a reduction of Pricing's owner
+snapshot. A cheaper non-matching sibling changes the unrestricted order, but
+not the scoped order. After an owner write, the Product with a stale referenced
+price is absent rather than ranked by its old price or by a sibling. Refreshing
+only Price restores it in its new position without rewriting the links.
+
+This is evidence for query mechanics and freshness in the common PostgreSQL
+schema. The fixture supplies Product membership and graph edges; no live
+Product-to-Price relation, catalog completeness, storefront pricing or
+production query routing is implied.

@@ -569,8 +569,10 @@ needed for Direct.
       allowlist and fresh worker authority; defaults remain off.
       An explicit same-schema PostgreSQL comparison can govern Price rows
       against a live tenant Variant, the current Pricing revision, and the
-      active Channel's ID and slug. It does not enable a hosted query or prove
-      completeness, Product-level price ordering, or live deployment.
+      active Channel's ID and slug. A disposable Product -> Variant -> Price
+      graph compares scoped minimum-price ordering and cursor values with
+      Pricing before and after a price write. The comparison does not publish
+      those links through the live owners or prove catalog completeness.
       Contextual price-list, regional, quantity and time-window rules are not
       admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel

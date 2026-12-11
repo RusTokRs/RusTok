@@ -1,0 +1,358 @@
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+
+use rust_decimal::Decimal;
+use rustok_api::{PortActor, PortContext};
+use rustok_core::events::{MemoryTransport, TransactionalEventBus};
+use rustok_distribution::pricing_index::{
+    apply_base_price_index_snapshot, base_price_index_entity_id, base_price_index_schema,
+    register_base_price_query_admission,
+};
+use rustok_index::{
+    CursorCodec, FieldCardinality, IndexField, IndexLink, IndexLinkValue, IndexRecord, IndexSchema,
+    IndexValueType, LinkCardinality, LinkedEntityKey, LocaleMode,
+    PostgresIndexQueryAdmissionCatalog, PostgresIndexQueryPort, SchemaRegistry,
+};
+use rustok_pricing::{
+    PricingService, STOREFRONT_CARD_PRICE_READ_CLAIM, StorefrontVariantBasePriceSnapshot,
+};
+
+use super::*;
+
+const CHANNEL: &str = "alpha";
+const CURRENCY: &str = "USD";
+
+#[tokio::test]
+#[ignore = "requires an isolated PostgreSQL database"]
+async fn current_price_orders_products_by_the_matching_variant_minimum() -> TestResult<()> {
+    let Some(database) = TestDatabase::setup().await? else {
+        return Ok(());
+    };
+    let result = exercise(&database).await;
+    let cleanup = database.cleanup().await;
+    result?;
+    cleanup
+}
+
+async fn exercise(database: &TestDatabase) -> TestResult<()> {
+    seed_m8_variant_and_translation(database).await?;
+    let manager = SchemaManager::new(&database.migration);
+    for step in rustok_region::migrations::migrations()
+        .into_iter()
+        .chain(rustok_pricing::migrations::migrations())
+    {
+        step.up(&manager).await?;
+    }
+    let price_a = Uuid::from_u128(702);
+    database.writer.execute_unprepared(&format!(
+        r#"
+        UPDATE products SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["alpha"]}}}}'
+        WHERE tenant_id = '{TENANT_ID}' AND id = '{PRODUCT_B_ID}';
+        INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal, channel_id, channel_slug) VALUES
+            ('{}', '{VARIANT_A_ID}', 'USD', 2000, 20.00, NULL, NULL),
+            ('{price_a}', '{VARIANT_A_ID}', 'USD', 2250, 22.50, '{CHANNEL_A_ID}', 'alpha'),
+            ('{}', '{VARIANT_A_ID}', 'USD', 2, 0.02, '{CHANNEL_B_ID}', 'beta'),
+            ('{}', '{VARIANT_A_ID}', 'EUR', 1, 0.01, NULL, NULL),
+            ('{}', '{VARIANT_B_ID}', 'USD', 1525, 15.25, NULL, NULL),
+            ('{}', '{EXTRA_VARIANT_ID}', 'USD', 100, 1.00, NULL, NULL);
+        "#,
+        Uuid::from_u128(701), Uuid::from_u128(703), Uuid::from_u128(704),
+        Uuid::from_u128(705), Uuid::from_u128(706),
+    )).await?;
+
+    let owner = PricingService::new(
+        database.source.clone(),
+        TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+    );
+    let context = PortContext::new(
+        TENANT_ID.to_string(),
+        PortActor::service("m8-current-price-order"),
+        "en",
+        "m8-current-price-order",
+    )
+    .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+    .with_channel(CHANNEL)
+    .with_deadline(Duration::from_secs(10));
+    let snapshot = || {
+        owner.read_storefront_variant_base_price_snapshot(
+            context.clone(),
+            vec![PRODUCT_A_ID, PRODUCT_B_ID],
+            CURRENCY.to_owned(),
+        )
+    };
+    let frozen = snapshot().await?;
+    assert_eq!(frozen.items().len(), 3);
+
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    let price_schema = base_price_index_schema()?;
+    register_base_price_query_admission(&mut admissions)?;
+    let product_schema = comparison_schema("product")?;
+    let variant_schema = comparison_schema("variant")?;
+    admissions.require_current_link_targets("product", product_schema.clone())?;
+    let variants = LinkName::new("variants")?;
+    let prices = LinkName::new("prices")?;
+    let id = FieldName::new("id")?;
+
+    // Only the graph edges are disposable. Price rows and their freshness rule
+    // are the real adapter's; no serving graph or source registry is changed.
+    let linked_schema = |reference, name, target_schema, target_field| IndexSchema {
+        reference,
+        locale_mode: LocaleMode::None,
+        fields: vec![IndexField {
+            name: id.clone(),
+            value_type: IndexValueType::Uuid,
+            nullable: false,
+            cardinality: FieldCardinality::One,
+            selectable: true,
+            filterable: true,
+            sortable: false,
+        }],
+        links: vec![IndexLink {
+            name,
+            source_fields: vec![id.clone()],
+            target_schema,
+            target_fields: vec![target_field],
+            cardinality: LinkCardinality::Many,
+        }],
+    };
+    let graph = [
+        linked_schema(
+            product_schema.clone(),
+            variants.clone(),
+            variant_schema.clone(),
+            id.clone(),
+        ),
+        linked_schema(
+            variant_schema.clone(),
+            prices.clone(),
+            price_schema.reference.clone(),
+            FieldName::new("variant_id")?,
+        ),
+    ];
+    let mut registry = SchemaRegistry::new();
+    registry.register_batch([graph[0].clone(), graph[1].clone(), price_schema.clone()])?;
+    let registry = Arc::new(registry);
+    let registrations = PostgresSchemaRegistrationStore::new(database.mutation.clone());
+    for schema in &graph {
+        registrations.register(TENANT_ID, schema).await?;
+    }
+    apply_base_price_index_snapshot(&database.mutation, &frozen).await?;
+
+    let mutation_store = PostgresMutationStore::new(database.mutation.clone());
+    let record =
+        |schema: &SchemaRef, entity_id, name: LinkName, target: &SchemaRef, targets: Vec<Uuid>| {
+            IndexRecord {
+                key: EntityKey {
+                    tenant_id: TENANT_ID,
+                    schema: schema.clone(),
+                    entity_id,
+                    locale: None,
+                },
+                source_version: 1,
+                fields: BTreeMap::from([(id.clone(), IndexValue::Uuid(entity_id))]),
+                links: vec![IndexLinkValue {
+                    name,
+                    targets: targets
+                        .into_iter()
+                        .map(|id| LinkedEntityKey {
+                            schema: target.clone(),
+                            entity_id: id,
+                            locale: None,
+                        })
+                        .collect(),
+                }],
+            }
+        };
+    let mut children = BTreeMap::<Uuid, Vec<Uuid>>::new();
+    let mut records = Vec::new();
+    for row in frozen.items() {
+        assert!(row.item.price.is_some());
+        let variant_id = row.item.variant_id;
+        let price_id = base_price_index_entity_id(variant_id, CHANNEL_A_ID, CHANNEL, CURRENCY);
+        children
+            .entry(row.item.product_id)
+            .or_default()
+            .push(variant_id);
+        records.push(record(
+            &variant_schema,
+            variant_id,
+            prices.clone(),
+            &price_schema.reference,
+            vec![price_id],
+        ));
+    }
+    records.extend(children.into_iter().map(|(product_id, targets)| {
+        record(
+            &product_schema,
+            product_id,
+            variants.clone(),
+            &variant_schema,
+            targets,
+        )
+    }));
+    for record in records {
+        mutation_store
+            .apply(
+                &registry,
+                &MutationDelivery::from_event(
+                    "m8-current-price-order",
+                    IndexMutation::Upsert {
+                        event_id: Uuid::new_v4(),
+                        record,
+                    },
+                )?,
+            )
+            .await?;
+    }
+
+    let path = |field| -> TestResult<_> {
+        Ok(FieldPath::linked(
+            [variants.clone(), prices.clone()],
+            FieldName::new(field)?,
+        ))
+    };
+    let amount = path("amount")?;
+    let price_scope = FilterExpr::AnyLinked {
+        link: prices.clone(),
+        predicate: Box::new(FilterExpr::And(vec![
+            FilterExpr::Eq(path("channel_id")?, IndexValue::Uuid(CHANNEL_A_ID)),
+            FilterExpr::Eq(
+                path("channel_slug")?,
+                IndexValue::String(CHANNEL.to_owned()),
+            ),
+            FilterExpr::Eq(
+                path("currency_code")?,
+                IndexValue::String(CURRENCY.to_owned()),
+            ),
+        ])),
+    };
+    let variant_scope = |allowed: &[Uuid]| FilterExpr::AnyLinked {
+        link: variants.clone(),
+        predicate: Box::new(FilterExpr::And(vec![
+            FilterExpr::In(
+                FieldPath::linked([variants.clone()], id.clone()),
+                allowed.iter().copied().map(IndexValue::Uuid).collect(),
+            ),
+            price_scope.clone(),
+        ])),
+    };
+    let allowed = [VARIANT_A_ID, VARIANT_B_ID];
+    let query = IndexQuery {
+        scope: IndexQueryScope {
+            tenant_id: TENANT_ID,
+            locale: None,
+        },
+        schema: product_schema,
+        fields: vec![FieldPath::new(id.clone())],
+        filter: Some(variant_scope(&allowed)),
+        order_by: vec![OrderExpr {
+            field: amount,
+            direction: OrderDirection::MinAsc,
+        }],
+        pagination: Pagination::Cursor {
+            first: 1,
+            after: None,
+        },
+        include_exact_count: true,
+    };
+    let port = PostgresIndexQueryPort::with_admissions(
+        database.query.clone(),
+        Arc::clone(&registry),
+        admissions,
+    );
+    let all_variants = [VARIANT_A_ID, VARIANT_B_ID, EXTRA_VARIANT_ID];
+    let mut unscoped = query.clone();
+    unscoped.filter = Some(variant_scope(&all_variants));
+    assert_pages(&port, unscoped, &owner_order(&frozen, &all_variants)).await?;
+    let expected = owner_order(&frozen, &allowed);
+    assert_eq!(
+        expected,
+        [
+            (Decimal::new(1525, 2), PRODUCT_B_ID),
+            (Decimal::new(2250, 2), PRODUCT_A_ID)
+        ]
+    );
+    assert_pages(&port, query.clone(), &expected).await?;
+
+    database
+        .writer
+        .execute_unprepared(&format!(
+            "UPDATE prices SET amount = 1250, amount_decimal = 12.50 WHERE id = '{price_a}'"
+        ))
+        .await?;
+    let current = snapshot().await?;
+    let stale = port.execute_query(query.clone()).await?;
+    assert!(!stale.has_more);
+    assert_ids_ordered(stale, &[PRODUCT_B_ID], 1);
+    // Refresh only Price. The same Product and Variant edges are still valid.
+    apply_base_price_index_snapshot(&database.mutation, &current).await?;
+    let expected = owner_order(&current, &allowed);
+    assert_eq!(
+        expected,
+        [
+            (Decimal::new(1250, 2), PRODUCT_A_ID),
+            (Decimal::new(1525, 2), PRODUCT_B_ID)
+        ]
+    );
+    assert_pages(&port, query, &expected).await
+}
+
+fn comparison_schema(entity: &str) -> TestResult<SchemaRef> {
+    Ok(SchemaRef {
+        module: ModuleName::new("m8-current-price-order")?,
+        entity: EntityName::new(entity)?,
+        version: SchemaVersion::INITIAL,
+    })
+}
+
+fn owner_order(
+    snapshot: &StorefrontVariantBasePriceSnapshot,
+    allowed: &[Uuid],
+) -> Vec<(Decimal, Uuid)> {
+    let mut minima = BTreeMap::<Uuid, Decimal>::new();
+    for row in snapshot
+        .items()
+        .iter()
+        .filter(|row| allowed.contains(&row.item.variant_id))
+    {
+        if let Some(price) = &row.item.price {
+            minima
+                .entry(row.item.product_id)
+                .and_modify(|amount| *amount = (*amount).min(price.amount))
+                .or_insert(price.amount);
+        }
+    }
+    let mut sorted = minima
+        .into_iter()
+        .map(|(id, amount)| (amount, id))
+        .collect::<Vec<_>>();
+    sorted.sort_unstable();
+    sorted
+}
+
+async fn assert_pages(
+    port: &PostgresIndexQueryPort,
+    mut query: IndexQuery,
+    expected: &[(Decimal, Uuid)],
+) -> TestResult<()> {
+    let [(first_price, first_product), (_, second_product)] = expected else {
+        return Err("expected two owner prices".into());
+    };
+    let first = port.execute_query(query.clone()).await?;
+    let token = first
+        .next_cursor
+        .clone()
+        .ok_or("expected a second product page")?;
+    assert_ids_ordered(first, &[*first_product], 2);
+    assert_eq!(
+        CursorCodec::decode_scoped_for_query(&token, &query, port.registry())?.order_values,
+        [IndexValue::Decimal(*first_price)],
+    );
+    query.pagination = Pagination::Cursor {
+        first: 1,
+        after: Some(token),
+    };
+    let second = port.execute_query(query).await?;
+    assert!(second.next_cursor.is_none());
+    assert_ids_ordered(second, &[*second_product], 2);
+    Ok(())
+}

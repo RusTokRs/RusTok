@@ -429,6 +429,10 @@ async fn run_localized_m8_scenario(database: &TestDatabase) -> TestResult<()> {
 }
 
 #[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+#[path = "product_linked_target_availability_equivalence_postgres/current_price_order.rs"]
+mod current_price_order;
+
+#[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
 mod m8_base_price {
     use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
