@@ -312,11 +312,13 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   Media implementation when the provider is absent. Full removal still
   requires compatible manifest membership: Profiles and Forum have real
   hard dependencies on Media and must be explicitly removed first, not
-  cascaded. Server default roots for Media and Profiles and strong Media
-  edges in embedded Leptos admin/storefront still block an exact Media-free
-  release. Even with those server roots manually excluded, Cargo retains the
-  Media implementation through the admin picker (also used by Brand and Pages),
-  Profiles brought in by Blog and Customer, and the composed migration package.
+  cascaded. The Profiles Leptos storefront package now follows explicit
+  Profiles membership instead of being selected by every `ssr` build. The
+  ordinary default storefront still includes Profiles. Server default roots
+  for Media and Profiles still block an exact Media-free release. Even with
+  those server roots manually excluded, Cargo retains the Media implementation
+  through the admin picker (also used by Brand and Pages), Profiles brought in
+  by Blog and Customer, and the composed migration package.
   Separate the migration provider from runtime linkage without removing
   historical migrations. Media remains outside live native membership
   candidate admission.
