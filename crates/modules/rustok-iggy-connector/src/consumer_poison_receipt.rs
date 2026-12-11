@@ -408,7 +408,8 @@ impl ConsumerPoisonReceiptStore {
         ensure_supported_backend(backend)?;
         let mut values = vec![uuid_value(publisher_id, backend)];
         values.extend(source_key_values(identity));
-        self.db
+        values.extend(exact_identity_values(identity, backend));
+        let updated = self.db
             .execute_raw(Statement::from_sql_and_values(
                 backend,
                 release_claim_sql(backend),
@@ -416,6 +417,10 @@ impl ConsumerPoisonReceiptStore {
             ))
             .await
             .map_err(storage_error)?;
+        if updated.rows_affected() == 0 {
+            // Preserve idempotent release, but never hide an identity conflict.
+            self.find(identity).await?;
+        }
         Ok(())
     }
 
@@ -428,6 +433,7 @@ impl ConsumerPoisonReceiptStore {
         ensure_supported_backend(backend)?;
         let mut values = vec![uuid_value(publisher_id, backend)];
         values.extend(source_key_values(identity));
+        values.extend(exact_identity_values(identity, backend));
         let updated = self
             .db
             .execute_raw(Statement::from_sql_and_values(
@@ -454,12 +460,14 @@ impl ConsumerPoisonReceiptStore {
     ) -> Result<(), ConsumerPoisonReceiptError> {
         let backend = self.db.get_database_backend();
         ensure_supported_backend(backend)?;
+        let mut values = source_key_values(identity);
+        values.extend(exact_identity_values(identity, backend));
         let updated = self
             .db
             .execute_raw(Statement::from_sql_and_values(
                 backend,
                 mark_acknowledged_sql(backend),
-                source_key_values(identity),
+                values,
             ))
             .await
             .map_err(storage_error)?;
@@ -627,6 +635,15 @@ fn source_key_values(identity: &ConsumerPoisonIdentity) -> Vec<SqlValue> {
     ]
 }
 
+// Source coordinates locate a receipt; the immutable UUID and exact bytes
+// authorize its state transition. Include both in the atomic UPDATE predicate.
+fn exact_identity_values(identity: &ConsumerPoisonIdentity, backend: DbBackend) -> Vec<SqlValue> {
+    vec![
+        uuid_value(identity.delivery_id, backend),
+        identity.payload.clone().into(),
+    ]
+}
+
 fn insert_receipt_sql(backend: DbBackend) -> String {
     let prefix = placeholder_prefix(backend);
     format!(
@@ -683,21 +700,21 @@ fn claim_receipt_sql(backend: DbBackend) -> String {
 fn release_claim_sql(backend: DbBackend) -> String {
     let prefix = placeholder_prefix(backend);
     format!(
-        "UPDATE iggy_consumer_poison_receipts SET state = 'reserved', publisher_id = NULL, lease_expires_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE publisher_id = {prefix}1 AND consumer_group = {prefix}2 AND source_stream = {prefix}3 AND source_topic = {prefix}4 AND source_partition = {prefix}5 AND source_offset = {prefix}6 AND state = 'publishing'"
+        "UPDATE iggy_consumer_poison_receipts SET state = 'reserved', publisher_id = NULL, lease_expires_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE publisher_id = {prefix}1 AND consumer_group = {prefix}2 AND source_stream = {prefix}3 AND source_topic = {prefix}4 AND source_partition = {prefix}5 AND source_offset = {prefix}6 AND delivery_id = {prefix}7 AND payload = {prefix}8 AND state = 'publishing'"
     )
 }
 
 fn mark_published_sql(backend: DbBackend) -> String {
     let prefix = placeholder_prefix(backend);
     format!(
-        "UPDATE iggy_consumer_poison_receipts SET state = 'published', publisher_id = NULL, lease_expires_at = NULL, published_at = COALESCE(published_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE publisher_id = {prefix}1 AND consumer_group = {prefix}2 AND source_stream = {prefix}3 AND source_topic = {prefix}4 AND source_partition = {prefix}5 AND source_offset = {prefix}6 AND state = 'publishing'"
+        "UPDATE iggy_consumer_poison_receipts SET state = 'published', publisher_id = NULL, lease_expires_at = NULL, published_at = COALESCE(published_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE publisher_id = {prefix}1 AND consumer_group = {prefix}2 AND source_stream = {prefix}3 AND source_topic = {prefix}4 AND source_partition = {prefix}5 AND source_offset = {prefix}6 AND delivery_id = {prefix}7 AND payload = {prefix}8 AND state = 'publishing'"
     )
 }
 
 fn mark_acknowledged_sql(backend: DbBackend) -> String {
     let prefix = placeholder_prefix(backend);
     format!(
-        "UPDATE iggy_consumer_poison_receipts SET state = 'acknowledged', acknowledged_at = COALESCE(acknowledged_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE consumer_group = {prefix}1 AND source_stream = {prefix}2 AND source_topic = {prefix}3 AND source_partition = {prefix}4 AND source_offset = {prefix}5 AND state IN ('published', 'acknowledged')"
+        "UPDATE iggy_consumer_poison_receipts SET state = 'acknowledged', acknowledged_at = COALESCE(acknowledged_at, CURRENT_TIMESTAMP), updated_at = CURRENT_TIMESTAMP WHERE consumer_group = {prefix}1 AND source_stream = {prefix}2 AND source_topic = {prefix}3 AND source_partition = {prefix}4 AND source_offset = {prefix}5 AND delivery_id = {prefix}6 AND payload = {prefix}7 AND state IN ('published', 'acknowledged')"
     )
 }
 
@@ -933,6 +950,60 @@ mod tests {
             store.find(&conflicting).await,
             Err(ConsumerPoisonReceiptError::IdentityConflict)
         ));
+    }
+
+    #[tokio::test]
+    async fn conflicting_identity_cannot_settle_or_release_a_receipt() {
+        let store = sqlite_store().await;
+        let delivery_id = Uuid::new_v4();
+        let original = identity(delivery_id, 1, 42, vec![1, 2, 3]);
+        let publisher = Uuid::new_v4();
+        store
+            .reserve_and_claim(
+                &original,
+                "iggy.contract.decode_invalid",
+                1,
+                publisher,
+                Duration::from_secs(30),
+            )
+            .await
+            .unwrap();
+
+        let conflicts = [
+            identity(delivery_id, 1, 42, vec![9]),
+            identity(Uuid::new_v4(), 1, 42, vec![1, 2, 3]),
+        ];
+        for conflicting in &conflicts {
+            assert!(matches!(
+                store.release_claim(conflicting, publisher).await,
+                Err(ConsumerPoisonReceiptError::IdentityConflict)
+            ));
+            assert!(matches!(
+                store.mark_published(conflicting, publisher).await,
+                Err(ConsumerPoisonReceiptError::IdentityConflict)
+            ));
+        }
+        assert_eq!(
+            store.find(&original).await.unwrap().unwrap().state,
+            ConsumerPoisonReceiptState::Publishing
+        );
+
+        store.mark_published(&original, publisher).await.unwrap();
+        for conflicting in &conflicts {
+            assert!(matches!(
+                store.mark_acknowledged(conflicting).await,
+                Err(ConsumerPoisonReceiptError::IdentityConflict)
+            ));
+        }
+        assert_eq!(
+            store.find(&original).await.unwrap().unwrap().state,
+            ConsumerPoisonReceiptState::Published
+        );
+        store.mark_acknowledged(&original).await.unwrap();
+        assert_eq!(
+            store.find(&original).await.unwrap().unwrap().state,
+            ConsumerPoisonReceiptState::Acknowledged
+        );
     }
 
     #[tokio::test]
