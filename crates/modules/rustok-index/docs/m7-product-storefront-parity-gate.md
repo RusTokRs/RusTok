@@ -141,8 +141,11 @@ toolchain and PostgreSQL settings with its test logs. It builds the mounted
 
 1. Both mounted HTTP entry points with embedded and loopback gRPC Product, checking
    one selected owner call, preserved deadlines, and no retry on owner failures.
-2. Standalone Product and Taxonomy on separate databases, checking list parity,
-   PostgreSQL cancellation under a real lock, recovery, and a Taxonomy outage.
+2. Standalone Product and Taxonomy on separate databases, checking list parity
+   and category-scoped facets. The facet packet holds actual locks separately
+   on Taxonomy ancestry and Product facet values, requires timeout and recovery
+   in both cases, then checks that a Taxonomy outage fails only the scoped facet.
+   Both facet success markers are required by the runner.
 
 The [runner](../../../../scripts/ci/run-m7-direct-postgres.sh) requires an explicit
 loopback disposable database and fails if a required case or success marker is
@@ -181,8 +184,11 @@ rollout authorization, and materialized Index admission remain separate.
 The typed filtered-list port now enforces the request budget inside Product's
 PostgreSQL read transaction. It refreshes the transaction-local statement
 timeout from the remaining budget before each Product SQL phase and leaves time
-to roll back and return a typed, retryable timeout. It does not lengthen a
-stricter timeout already set on the connection. Count, page and card fields
+to roll back and return a typed, retryable timeout. The SQL budget reserves
+one quarter of the request, capped at 100 ms; the separate-process regression
+showed that the former 25 ms cap could let gRPC cancel the call before the
+owner timeout arrived. This does not lengthen a stricter timeout already set
+on the connection. Count, page and card fields
 still share one snapshot; Product resolves tag names after commit using the
 remaining budget and the originating trace context. No legacy list entry point
 or route selection changes.
@@ -197,8 +203,15 @@ statement timeout for each count, and the same run retained the mounted Leptos
 and GraphQL parity checks with Taxonomy running and stopped. Reproduce with
 the [standalone fixture command](../../rustok-taxonomy/docs/README.md#verification).
 
-This is a Product SQL cancellation probe, not a deployment SLO or proof of
-cancellation for all remote collaborators.
+On 2026-12-11, the standalone test passed with separate Product and Taxonomy
+processes and two disposable databases on PostgreSQL 16.16 (`C.UTF-8`, UTF8).
+It observed and cleared real lock waits in both the Taxonomy hierarchy and
+the Product facet-values table before either blocker was released, and the
+same filtered counts returned after release. Stopping Taxonomy failed the
+category-scoped facet while the category-less facet still returned counts.
+The Product list cancellation marker passed in the same run. This targeted
+run did not invoke the optional mounted HTTP/browser host, and it does not
+admit materialized Index serving or establish a deployment SLO.
 
 ### Browser catalog evidence
 

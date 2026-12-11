@@ -119,13 +119,14 @@ pub(crate) async fn begin_catalog_read_snapshot(
 
 const CATALOG_READ_SQL_DEADLINE: &str = "Product catalog read SQL deadline elapsed";
 
-/// Compute an owner SQL deadline with time left for rollback and the response.
+/// Compute an owner SQL deadline with time for rollback and for the typed
+/// response to reach the caller before the transport deadline.
 pub(crate) fn catalog_sql_deadline(
     started: std::time::Instant,
     budget_ms: Option<u64>,
 ) -> Option<std::time::Instant> {
     budget_ms.map(|budget| {
-        let reserve = (budget / 4).clamp(1, 25);
+        let reserve = (budget / 4).clamp(1, 100);
         started
             .checked_add(std::time::Duration::from_millis(
                 budget.saturating_sub(reserve),

@@ -97,6 +97,13 @@ requireMarkers('crates/modules/rustok-product/tests/flex_schema_projection.rs', 
   'verify_storefront_list_sql_cancels_under_lock(db, &remote, context.clone())',
   'product.storefront_list_sql_deadline',
   'PRODUCT_STOREFRONT_LIST_SQL_CANCELLATION_OK',
+  'verify_standalone_facet_sql_deadline(target, source, &provider, tenant, &facet)',
+  'PRODUCT_STOREFRONT_FACET_SQL_CANCELLATION_OK',
+  'PRODUCT_STOREFRONT_FACET_TAXONOMY_OUTAGE_OK',
+]);
+requireMarkers('scripts/ci/run-m7-direct-postgres.sh', [
+  "require_line 'PRODUCT_STOREFRONT_FACET_SQL_CANCELLATION_OK'",
+  "require_line 'PRODUCT_STOREFRONT_FACET_TAXONOMY_OUTAGE_OK'",
 ]);
 
 const distributionModulesPath = 'crates/modules/rustok-distribution/src/product_index/mod.rs';

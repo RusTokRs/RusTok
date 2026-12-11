@@ -14,8 +14,9 @@ use rustok_product::{
 };
 use rustok_product_ports::{
     FilteredPublishedProductsRequest, LegacyStorefrontHttpProductsRequest,
-    LegacyStorefrontProductsRequest, ProductAttachedValuesWritePort, ProductCatalogReadPort,
-    ProductStorefrontHttpReadPort, StorefrontProductListQuery,
+    LegacyStorefrontProductsRequest, ProductAttachedValuesWritePort, ProductAttributeFilter,
+    ProductCatalogReadPort, ProductStorefrontHttpReadPort, StorefrontCatalogFacetsRequest,
+    StorefrontProductListQuery,
     grpc::{
         GrpcProductCatalogCommandProvider, GrpcProductCatalogReadProvider,
         ProductCatalogGrpcBearerToken,
@@ -496,6 +497,10 @@ async fn verify_standalone_refresh(
             .env(
                 "RUSTOK_TAXONOMY_TERM_NAMES_GRPC_BEARER_TOKEN",
                 TAXONOMY_TEST_TOKEN,
+            )
+            .env(
+                "RUSTOK_TAXONOMY_PRODUCT_CATEGORY_PARENTS_GRPC_BEARER_TOKEN",
+                TAXONOMY_PARENTS_TEST_TOKEN,
             );
     }
     child = command
@@ -527,6 +532,10 @@ async fn verify_standalone_refresh(
             .await?
             .with_bearer_token("catalog-fixture")?;
         tagged_lists.check(&provider, tenant, true).await?;
+        let facet =
+            seed_standalone_facet(target, tenant, tagged_lists.product_id, taxonomy.categories)
+                .await?;
+        verify_standalone_facet_sql_deadline(target, source, &provider, tenant, &facet).await?;
         if let Some(host) = commerce_host.as_deref() {
             tagged_lists
                 .check_mounted(host, &format!("http://{bind}"), tenant, true)
@@ -534,6 +543,20 @@ async fn verify_standalone_refresh(
         }
         taxonomy.child.kill().await?;
         tagged_lists.check(&provider, tenant, false).await?;
+        let scope = context(tenant).with_channel("web");
+        let error = provider
+            .load_storefront_catalog_facets(scope.clone(), facet.clone())
+            .await
+            .expect_err("a scoped facet must not ignore a standalone Taxonomy outage");
+        assert_eq!(error.kind, PortErrorKind::Unavailable);
+        let mut categoryless = facet;
+        categoryless.query.category_id = None;
+        let counts = provider
+            .load_storefront_catalog_facets(scope, categoryless)
+            .await?;
+        assert_eq!(counts.len(), 1);
+        assert_eq!(counts[0].total_products, 2);
+        println!("PRODUCT_STOREFRONT_FACET_TAXONOMY_OUTAGE_OK");
         if let Some(host) = commerce_host.as_deref() {
             tagged_lists
                 .check_mounted(host, &format!("http://{bind}"), tenant, false)
@@ -563,11 +586,13 @@ async fn verify_standalone_refresh(
 }
 
 const TAXONOMY_TEST_TOKEN: &str = "standalone-taxonomy-fixture";
+const TAXONOMY_PARENTS_TEST_TOKEN: &str = "standalone-taxonomy-parents-fixture";
 
 struct TaxonomyProcess {
     child: tokio::process::Child,
     endpoint: String,
     term_id: Uuid,
+    categories: [Uuid; 2],
 }
 
 fn service_command(binary: impl AsRef<std::ffi::OsStr>) -> tokio::process::Command {
@@ -618,6 +643,31 @@ async fn start_taxonomy_service(
             },
         )
         .await?;
+    let categories = [Uuid::new_v4(), Uuid::new_v4()];
+    for (id, code, parent_id) in [
+        (categories[0], "facet-root", None),
+        (categories[1], "facet-child", Some(categories[0])),
+    ] {
+        rustok_taxonomy::sync_module_category_in_tx(
+            &transaction,
+            tenant,
+            rustok_taxonomy::SyncModuleCategoryInput {
+                category_id: id,
+                module_scope: "product".into(),
+                canonical_key: format!("product-category-{id}"),
+                locale: "en".into(),
+                name: code.into(),
+                slug: code.into(),
+                aliases: Vec::new(),
+                description: None,
+                parent_id,
+                position: 0,
+                icon_key: None,
+                color: None,
+            },
+        )
+        .await?;
+    }
     transaction.commit().await?;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
@@ -634,6 +684,10 @@ async fn start_taxonomy_service(
         .env(
             "RUSTOK_TAXONOMY_TERM_NAMES_GRPC_TENANTS",
             tenant.to_string(),
+        )
+        .env(
+            "RUSTOK_TAXONOMY_PRODUCT_CATEGORY_PARENTS_GRPC_BEARER_TOKEN",
+            TAXONOMY_PARENTS_TEST_TOKEN,
         )
         .spawn()?;
     tokio::time::timeout(Duration::from_secs(10), async {
@@ -654,7 +708,132 @@ async fn start_taxonomy_service(
         child,
         endpoint: format!("http://{bind}"),
         term_id,
+        categories,
     }))
+}
+
+async fn seed_standalone_facet(
+    db: &DatabaseConnection,
+    tenant: Uuid,
+    product: Uuid,
+    [root, child]: [Uuid; 2],
+) -> Result<StorefrontCatalogFacetsRequest, Box<dyn std::error::Error>> {
+    // The subprocess fixture deliberately uses a minimal Product schema.
+    // Only Taxonomy has ancestry; Product supplies the category identities.
+    let attribute = Uuid::new_v4();
+    db.execute_unprepared(&format!(
+        r#"
+CREATE TABLE catalog_categories (id uuid PRIMARY KEY, tenant_id uuid, kind text, deleted_at timestamptz);
+CREATE TABLE product_attributes (
+    id uuid PRIMARY KEY, tenant_id uuid, code text, value_type text, scope text,
+    is_localized boolean, is_filterable boolean, archived_at timestamptz
+);
+CREATE TABLE product_attribute_translations (attribute_id uuid, locale text, label text, facet_label text);
+CREATE TABLE product_attribute_values (
+    id uuid PRIMARY KEY, tenant_id uuid, product_id uuid, attribute_id uuid, value_boolean boolean, detached_at timestamptz
+);
+INSERT INTO catalog_categories (id, tenant_id, kind) VALUES
+    ('{root}', '{tenant}', 'structural'), ('{child}', '{tenant}', 'structural');
+UPDATE products SET primary_category_id = '{child}' WHERE tenant_id = '{tenant}' AND id = '{product}';
+INSERT INTO product_attributes (id, tenant_id, code, value_type, scope, is_localized, is_filterable)
+VALUES ('{attribute}', '{tenant}', 'featured', 'boolean', 'product', false, true);
+INSERT INTO product_attribute_translations (attribute_id, locale, label)
+VALUES ('{attribute}', 'en', 'Featured');
+INSERT INTO product_attribute_values (id, tenant_id, product_id, attribute_id, value_boolean)
+SELECT gen_random_uuid(), tenant_id, id, '{attribute}', id = '{product}'
+  FROM products WHERE tenant_id = '{tenant}' AND status = 'active';
+"#
+    ))
+    .await?;
+    let mut query = StorefrontProductListQuery::default().with_pagination(1, 1);
+    query.category_id = Some(root);
+    query.attribute_filters.push(ProductAttributeFilter {
+        code: "featured".into(),
+        value: "false".into(),
+    });
+    Ok(StorefrontCatalogFacetsRequest {
+        locale: Some("en".into()),
+        fallback_locale: Some("en".into()),
+        public_channel_slug: Some("web".into()),
+        query,
+        facet_codes: vec!["featured".into()],
+    })
+}
+
+async fn verify_standalone_facet_sql_deadline(
+    product_db: &DatabaseConnection,
+    taxonomy_db: &DatabaseConnection,
+    provider: &dyn ProductCatalogReadPort,
+    tenant: Uuid,
+    request: &StorefrontCatalogFacetsRequest,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let context = context(tenant).with_channel("web");
+    let baseline = provider
+        .load_storefront_catalog_facets(context.clone(), request.clone())
+        .await?;
+    assert_eq!(baseline.len(), 1);
+    assert_eq!(baseline[0].label, "Featured");
+    assert_eq!(baseline[0].total_products, 1);
+    assert_eq!(baseline[0].values.len(), 1);
+    assert_eq!(baseline[0].values[0].value, "true");
+    assert_eq!(baseline[0].values[0].count, 1);
+
+    for (db, table) in [
+        (taxonomy_db, "taxonomy_category_hierarchy"),
+        (product_db, "product_attribute_values"),
+    ] {
+        let blocker = db.begin().await?;
+        blocker
+            .execute_unprepared(&format!("LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE"))
+            .await?;
+        let waiting = || async {
+            let row = db.query_one_raw(sea_orm::Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT EXISTS (
+                    SELECT 1 FROM pg_locks
+                    WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                      AND relation = to_regclass($1) AND NOT granted
+                ) AS waiting",
+                [table.into()],
+            ))
+            .await?
+            .ok_or_else(|| sea_orm::DbErr::Custom("missing facet lock observation".into()))?;
+            row.try_get::<bool>("", "waiting")
+        };
+        let observed = async {
+            while !waiting().await? {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            Ok::<_, sea_orm::DbErr>(())
+        };
+        let (result, observed) = tokio::time::timeout(Duration::from_secs(4), async {
+            tokio::join!(
+                provider.load_storefront_catalog_facets(
+                    context.clone().with_deadline(Duration::from_secs(1)),
+                    request.clone(),
+                ),
+                observed,
+            )
+        })
+        .await?;
+        observed?;
+        let error = result.expect_err("blocked standalone facet must not return counts");
+        assert_eq!(error.kind, PortErrorKind::Timeout, "{table}");
+        assert!(
+            !waiting().await?,
+            "{table}: backend still waiting after timeout"
+        );
+        blocker.rollback().await?;
+        assert_eq!(
+            provider
+                .load_storefront_catalog_facets(context.clone(), request.clone())
+                .await?,
+            baseline,
+            "{table}: facet counts changed after recovery",
+        );
+    }
+    println!("PRODUCT_STOREFRONT_FACET_SQL_CANCELLATION_OK");
+    Ok(())
 }
 
 struct TaggedStorefrontLists {
