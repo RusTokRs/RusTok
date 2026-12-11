@@ -256,6 +256,53 @@ impl OfflineContractDrainObserver {
         verify_offline_source_settlement_on(txn, route, profile).await
     }
 
+    /// Verify the two-generation host ledger against the saved old
+    /// boundaries and current stopped successor. No owner release or
+    /// retirement is authorized; the predecessor broker is not needed.
+    pub async fn verify_successor_host_settlement(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+    ) -> rustok_core::Result<serde_json::Value> {
+        use rustok_core::Error;
+        use sea_orm::{ConnectionTrait, TransactionTrait};
+        use rustok_iggy::postgres_journal::PostgresJournalTransport;
+        if self.profile != EventDeliveryProfile::Iggy {
+            return Err(Error::Validation("Successor host settlement requires standalone Iggy".into()));
+        }
+        let observe = || async {
+            tokio::time::timeout(std::time::Duration::from_secs(30),
+                PostgresJournalTransport::observe_offline_journal_groups(&self.broker, required_groups, false))
+                .await.map_err(|_| Error::Validation("Successor host broker observation timed out".into()))?
+        };
+        let current = observe().await?;
+        let route = self.broker.route_fingerprint();
+        let txn = db.begin().await?;
+        let result = async {
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            txn.execute_unprepared("SET LOCAL row_security = off").await?;
+            let source = self.verify_offline_contract_source_drain_on(&txn, route).await?;
+            let settlement = PostgresJournalTransport::verify_released_successor_host_settlement_on(
+                &txn, route, &current,
+            ).await?;
+            if source.get("wal") != settlement.get("wal") || observe().await? != current
+                || PostgresJournalTransport::verify_offline_wal_drain_on(&txn, route).await? != settlement["wal"]
+            {
+                return Err(Error::Validation("Successor host settlement changed during observation".into()));
+            }
+            Ok(serde_json::json!({
+                "host_settlement": settlement,
+                "current_groups": current,
+                "owner_settlement_verified": false,
+                "retirement_authorized": false,
+            }))
+        }.await;
+        match result {
+            Ok(evidence) => { txn.commit().await?; Ok(evidence) }
+            Err(error) => { txn.rollback().await?; Err(error) }
+        }
+    }
+
     /// Revalidate a committed first handover while both runtimes remain
     /// stopped. This is a diagnostic, not permission to reopen admission.
     pub async fn verify_closed_journal_successor(

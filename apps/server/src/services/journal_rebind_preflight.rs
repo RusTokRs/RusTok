@@ -1,5 +1,5 @@
 //! Offline, operator-only composition of existing journal and owner checks.
-//! No successor runtime activation is available here.
+//! Runtime admission changes require an explicit offline operator command.
 use std::{collections::BTreeMap, fs::File, io::Read, path::Path, time::Duration};
 
 use async_trait::async_trait;
@@ -181,6 +181,23 @@ async fn observe_manifest(
     inspect_closed: bool,
     release: Option<(uuid::Uuid, uuid::Uuid)>,
 ) -> eyre::Result<serde_json::Value> {
+    let (manifest, db) = load_manifest(path).await?;
+    observe_loaded_manifest(manifest, db, record, inspect_closed, release).await
+}
+
+/// Host-only diagnostic, using the target broker and retained predecessor
+/// evidence. The old broker may already have been decommissioned.
+pub async fn verify_successor_host_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
+    let (manifest, db) = load_manifest(path).await?;
+    let target = OfflineContractDrainObserver::connect(&db, manifest.target_config, &manifest.target_route).await?;
+    let result = target.verify_successor_host_settlement(&db, &manifest.target_required_groups).await;
+    let shutdown = target.shutdown().await;
+    let evidence = result?;
+    shutdown?;
+    Ok(evidence)
+}
+
+async fn load_manifest(path: &Path) -> eyre::Result<(Manifest, sea_orm::DatabaseConnection)> {
     let file = File::open(path).map_err(|_| eyre::eyre!("Cannot open preflight manifest"))?;
     let metadata = file.metadata().map_err(|_| eyre::eyre!("Cannot inspect preflight manifest"))?;
     if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
@@ -207,6 +224,16 @@ async fn observe_manifest(
         .sqlx_logging(false);
     let db = Database::connect(options).await
         .map_err(|_| eyre::eyre!("Could not connect using {DATABASE_URL_ENV}"))?;
+    Ok((manifest, db))
+}
+
+async fn observe_loaded_manifest(
+    manifest: Manifest,
+    db: sea_orm::DatabaseConnection,
+    record: Option<(uuid::Uuid, uuid::Uuid, bool)>,
+    inspect_closed: bool,
+    release: Option<(uuid::Uuid, uuid::Uuid)>,
+) -> eyre::Result<serde_json::Value> {
     let social_store = SocialGraphIndexDlqReceiptStore::new(db.clone());
     let social = if inspect_closed {
         social_store.committed_successor_selection(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP).await

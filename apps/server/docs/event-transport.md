@@ -693,3 +693,18 @@ LSN and synchronous commit; it never releases an unreleased successor or a
 retired journal. Drain status remains a WAL observation, not owner settlement.
 Retirement into Outbox and another route rebind are explicitly refused for
 generation 2 pending generation-aware global owner settlement.
+
+### Two-generation host retirement diagnostic
+
+After closing and fully draining the released successor, stop all workers
+and the replication reader. Run
+`rustok-server verify-successor-host-settlement manifest.json --attest-offline`.
+Only the target broker must still exist. This diagnostic checks exact WAL
+feedback and checkpoint equality above the immutable transition floor, both
+generations' publication/completion bijection, historical completion tails
+against the saved predecessor boundaries, and current completion tails
+against the observed successor. It refuses any extra, missing or recreated
+target group/partition incarnation and repeats broker/WAL observations
+under maintenance SQL fences. It does not mutate receipts, admit Outbox or
+authorize retirement; owner and neutral receipt settlement still need a
+separate generation-aware proof.

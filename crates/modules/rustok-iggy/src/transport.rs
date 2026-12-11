@@ -63,6 +63,10 @@ impl IggyCutoverBoundary {
     pub fn offsets(&self) -> &BTreeMap<u32, Option<u64>> {
         self.group.offsets()
     }
+
+    pub fn same_incarnation(&self, other: &Self) -> bool {
+        self.route == other.route && self.group.same_incarnation(&other.group)
+    }
 }
 
 /// Offline observer of an already-running broker. It owns only a client,

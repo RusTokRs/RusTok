@@ -393,3 +393,13 @@ The new boundary must be strictly above the historical replay floor. These
 operations do not change the broker route, owner admission epoch or replay
 floor. Generation 2 retirement and further rebind remain explicitly refused;
 the single-generation retirement proof is not reusable across routes.
+
+Two-generation host settlement is now available as a read-only maintenance
+check. Each publication must have one canonical host completion on its
+recorded route and topic; legacy unscoped rows belong only to the predecessor.
+Historical tails come from the retained closed transition and current tails
+from the stopped successor, whose group and partition incarnations must
+match the released inventory. Unknown, duplicate, missing or mismatched
+evidence is refused. Exact confirmed/admitted WAL equality is required above
+the original release floor. This is not yet authority for generation 2
+retirement or completion deletion.

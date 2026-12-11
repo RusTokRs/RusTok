@@ -39,6 +39,15 @@ impl ConsumerGroupBoundary {
     pub fn offsets(&self) -> &BTreeMap<u32, Option<u64>> {
         &self.offsets
     }
+
+    /// Compare physical identity independently of advancing group offsets.
+    pub fn same_incarnation(&self, other: &Self) -> bool {
+        self.stream == other.stream && self.topic == other.topic
+            && self.group == other.group && self.group_id == other.group_id
+            && self.incarnation == other.incarnation
+            && self.partition_incarnations == other.partition_incarnations
+            && self.offsets.keys().eq(other.offsets.keys())
+    }
 }
 
 #[cfg(feature = "iggy")]
@@ -203,11 +212,7 @@ mod sdk {
                     Observation::Running,
                 )
                 .await?;
-            if observed.group_id != boundary.group_id
-                || observed.incarnation != boundary.incarnation
-                || observed.partition_incarnations != boundary.partition_incarnations
-                || !observed.offsets.keys().eq(boundary.offsets.keys())
-            {
+            if !observed.same_incarnation(boundary) {
                 return Err(ConnectorError::Topology(
                     "Iggy cutover group or partition identity changed".into(),
                 ));
