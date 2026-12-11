@@ -46,7 +46,7 @@ impl RbacGraphqlRoleWriter for ServerRbacGraphqlRoleWriter {
                     email: None,
                     password: None,
                     name: None,
-                    role_target: Some(rustok_auth::UpdateUserRoleTarget {
+                    role_target: Some(rustok_auth::UserRoleTarget {
                         id: role_id,
                         slug: role_slug.to_string(),
                     }),

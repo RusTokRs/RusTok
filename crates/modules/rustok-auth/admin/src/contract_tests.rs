@@ -16,3 +16,117 @@ fn crate_api_defines_minimal_contract_sections() {
         );
     }
 }
+
+#[test]
+fn user_detail_scope_is_bound_to_the_observed_transport_tenant_and_session() {
+    use crate::model::UserAdminScope;
+    use uuid::Uuid;
+
+    let tenant = Uuid::from_u128(1);
+    let session = Uuid::from_u128(2);
+    let other = Uuid::from_u128(3);
+    let native = UserAdminScope::Native {
+        tenant_id: tenant,
+        session_id: session,
+    };
+    let graphql = UserAdminScope::Graphql {
+        tenant_slug: Some("store".into()),
+        session_id: session,
+    };
+
+    assert!(native.matches_native(tenant, session));
+    assert!(!native.matches_native(tenant, other));
+    assert!(!native.matches_native(other, session));
+    assert!(!native.matches_graphql(Some("store"), Some(session)));
+    assert!(graphql.matches_graphql(Some("store"), Some(session)));
+    assert!(!graphql.matches_graphql(Some("other"), Some(session)));
+    assert!(!graphql.matches_graphql(Some("store"), None));
+    assert!(!graphql.matches_native(tenant, session));
+}
+
+#[test]
+fn user_update_requires_a_receipt_for_the_target_user_and_selected_role() {
+    use crate::model::{GraphqlUser, UserRoleTarget, confirm_user_update};
+    use uuid::Uuid;
+
+    let user_id = Uuid::from_u128(1).to_string();
+    let receipt = GraphqlUser {
+        id: user_id.clone(),
+        email: "member@example.test".into(),
+        name: None,
+        role: "support".into(),
+        status: "ACTIVE".into(),
+        created_at: String::new(),
+        tenant_name: None,
+    };
+    let role = UserRoleTarget {
+        id: Uuid::from_u128(2),
+        slug: "support".into(),
+    };
+    assert!(confirm_user_update(&user_id, Some(&role), Some(receipt.clone())).is_some());
+    assert!(confirm_user_update(&user_id, Some(&role), None).is_none());
+    assert!(
+        confirm_user_update(
+            &Uuid::from_u128(3).to_string(),
+            Some(&role),
+            Some(receipt.clone()),
+        )
+        .is_none()
+    );
+    let other_role = UserRoleTarget {
+        slug: "editor".into(),
+        ..role
+    };
+    assert!(confirm_user_update(&user_id, Some(&other_role), Some(receipt)).is_none());
+}
+
+#[test]
+fn creation_receipt_requires_a_real_user_and_the_expected_defaults_or_selection() {
+    use crate::model::{GraphqlUser, UserRoleTarget, confirm_user_creation};
+
+    let receipt = GraphqlUser {
+        id: uuid::Uuid::from_u128(1).to_string(),
+        email: "member@example.test".into(),
+        name: None,
+        role: "customer".into(),
+        status: "active".into(),
+        created_at: String::new(),
+        tenant_name: None,
+    };
+    assert!(
+        confirm_user_creation(" Member@EXAMPLE.test ", None, None, Some(receipt.clone())).is_some()
+    );
+    assert!(
+        confirm_user_creation("other@example.test", None, None, Some(receipt.clone())).is_none()
+    );
+    assert!(
+        confirm_user_creation(
+            "member@example.test",
+            None,
+            Some("INACTIVE"),
+            Some(receipt.clone())
+        )
+        .is_none()
+    );
+    assert!(confirm_user_creation("member@example.test", None, None, None).is_none());
+    let selected = UserRoleTarget {
+        id: uuid::Uuid::from_u128(2),
+        slug: "warehouse-editor".into(),
+    };
+    assert!(
+        confirm_user_creation(
+            "member@example.test",
+            Some(&selected),
+            None,
+            Some(receipt.clone())
+        )
+        .is_none()
+    );
+    let custom = GraphqlUser {
+        role: selected.slug.clone(),
+        ..receipt
+    };
+    assert!(
+        confirm_user_creation("member@example.test", Some(&selected), None, Some(custom)).is_some()
+    );
+}

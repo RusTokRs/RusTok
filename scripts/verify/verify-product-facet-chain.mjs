@@ -221,7 +221,7 @@ requireAll(
   [
     "let owner_operation = LOAD_STOREFRONT_CATALOG_FACETS_OPERATION;",
     "let owner_operation = LOAD_ADMIN_CATALOG_FACETS_OPERATION;",
-    "crate::CatalogService::storefront_catalog_facets(",
+    "self.storefront_catalog_facets_with_context(",
     "crate::CatalogService::admin_catalog_facets(",
     "request.facet_codes.as_slice(),",
     "request.fallback_locale.as_deref(),",
@@ -241,6 +241,11 @@ const storefrontPortImpl = sliceBetween(
   "let owner_operation = LOAD_STOREFRONT_CATALOG_FACETS_OPERATION;",
   "let owner_operation = LOAD_ADMIN_CATALOG_FACETS_OPERATION;",
   "owner storefront facet port implementation",
+);
+requireAll(
+  storefrontPortImpl,
+  ["Some(&context),", "is_catalog_read_sql_timeout(error)"],
+  "owner storefront facet deadline forwarding",
 );
 const adminPortImpl = sliceBetween(
   ownerPort,

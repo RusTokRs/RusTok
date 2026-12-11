@@ -21,6 +21,9 @@ Pagination has two modes, selected implicitly:
 | slicing | done by the grid (`GridPagination::slice_bounds`) | done by the caller |
 | callbacks | — | receive the *clamped, effective* page, never an out-of-range number |
 
+Set `allow_infinite_scroll=false` when fetching numbered pages that replace,
+rather than append to, the visible rows.
+
 ## Sorting
 
 Header sorting is only *offered* when it can change the rows, so a column never grows an affordance
@@ -29,7 +32,7 @@ that does nothing:
 | call site | header | who orders the rows |
 | --- | --- | --- |
 | `sort_cell` provided | sort button + `aria-sort` | the grid: `(row, column) -> CellValue`, ordered by the core comparator through `SortState::sort_items` |
-| `on_sort_change` provided, or server-side pagination | sort button + `aria-sort` | the caller (it re-queries) |
+| `on_sort_change` provided | sort button + `aria-sort` | the caller (it re-queries) |
 | neither | plain column label | nobody — and the header says so |
 
 `sort_cell` keys are resolved once per row before the sort, so the comparison itself does not

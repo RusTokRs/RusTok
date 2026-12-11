@@ -139,17 +139,36 @@ requireAll(
     "Forum Search typed invalidation is semantic poison",
     "terminalize_semantic_poison",
     "semantic_poison_descriptor",
-    "ContractDecodeFailureKind::SchemaValidation",
-    "ConsumedContractDecodeFailure::new",
+    ".semantic_poison(stable_error_code, observed_attempts)",
     "ConsumerPoisonIdentity::new",
-    "DlqEntry::new",
-    ".with_connector_metadata(consumed.connector_metadata.clone())",
-    ".with_broker_message_id(delivery_id)",
+    "group.publish_poison(poison).await",
     "establish_poison_result",
     "acknowledge_event_with_receipt",
   ],
   "server Forum Search semantic poison protocol",
 );
+
+const deliveryBoundary = read("crates/modules/rustok-events-module/src/contract_consumer.rs");
+requireAll(
+  deliveryBoundary,
+  [
+    "consumed.validate_connector_metadata()?",
+    "ContractDecodeFailureKind::SchemaValidation",
+    "ConsumedContractDecodeFailure::new",
+    "consumed.raw_payload().to_vec()",
+    "self.source.to_dlq_entry(self.attempts)",
+    "entry.error = self.stable_error_code.to_owned()",
+    "self.transport.move_to_dlq(poison.entry()).await",
+  ],
+  "Events exact-byte semantic poison boundary",
+);
+forbidAll(worker, [
+  "ConsumedContractEvent",
+  "ConsumedContractDecodeFailure",
+  "connector_metadata",
+  "DlqEntry::new",
+  "transport.move_to_dlq(",
+], "server Forum Search broker boundary");
 
 const searchCargo = read(searchCargoPath);
 forbidAll(

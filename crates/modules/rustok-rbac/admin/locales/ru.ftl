@@ -45,3 +45,13 @@ rbac-roles-form-permissionsHelp = Одно разрешение на строк�
 rbac-roles-superAdminPermissions = Разрешения super_admin неизменяемы.
 rbac-roles-deleteHelp = Роль нельзя удалить, пока она назначена пользователям. Операция необратима.
 rbac-roles-deleteConfirm = Подтвердить удаление
+rbac-roles-assign = Назначить роль
+rbac-roles-assignHelp = Это заменит текущие роли пользователя в этом тенанте.
+rbac-roles-assignUserId = UUID пользователя
+rbac-roles-assignRole = Роль
+rbac-roles-assignSelect = Выберите роль
+rbac-roles-assignInvalid = Введите действительный UUID пользователя и выберите существующую роль.
+rbac-roles-assignSuccess = Роль назначена.
+
+rbac-roles-readOnlyScope = Изменения ролей в этом представлении недоступны. Обновите RBAC перед редактированием.
+rbac-roles-reload = Обновить RBAC

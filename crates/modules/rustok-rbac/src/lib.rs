@@ -69,9 +69,10 @@ pub use bootstrap::{RbacRoleAssignmentDbWriter, RbacRoleAssignmentError};
 pub use catalog::BuiltinTenantRbacCatalog;
 pub use consistency::{RbacConsistencyStats, load_consistency_stats};
 pub use control_plane::{
-    RbacControlPlaneAdmissionError, RbacControlPlanePrincipal, TenantPermissionCatalogRecord,
-    TenantRoleOverviewRecord, has_control_plane_read_permission, load_tenant_permission_catalog_on,
-    load_tenant_roles_overview_on, require_direct_control_plane_user,
+    RbacControlPlaneAdmissionError, RbacControlPlanePrincipal, RbacWriteCapabilities,
+    TenantPermissionCatalogRecord, TenantRoleOverviewRecord, has_control_plane_read_permission,
+    load_tenant_permission_catalog_on, load_tenant_roles_overview_on,
+    require_direct_control_plane_user,
 };
 pub use error::RbacError;
 pub use invalidation_generation::{
@@ -102,9 +103,9 @@ pub use role_mutation::{
     plan_persisted_custom_role_assignment_on, plan_persisted_user_role_mutation_on,
     plan_user_role_mutation, replace_persisted_user_role_by_slug_on,
     replace_persisted_user_role_on, require_request_role_grant, require_role_assignment,
-    require_user_management, resolve_persisted_role_slug_on, resolve_role_hierarchy_on,
-    resolve_role_hierarchy_with_permissions_on, validate_custom_role_grant_on,
-    validate_persisted_role_grant_on,
+    require_user_management, resolve_persisted_role_slug_on, resolve_persisted_role_slugs_on,
+    resolve_role_hierarchy_on, resolve_role_hierarchy_with_permissions_on,
+    validate_custom_role_grant_on, validate_persisted_role_grant_on,
 };
 pub use services::authz_mode::AuthzEngine;
 pub use services::module_availability::{ModulePermissionStatus, PermissionAvailability};
@@ -129,7 +130,7 @@ pub use services::relation_permission_resolver::{
     RelationPermissionStore, SeaOrmRelationPermissionStore, authorize_current_permission,
     invalidate_cached_permissions, load_role_user_ids_on, resolve_permissions_from_relations,
     resolve_permissions_with_cache, resolve_persisted_permissions_on,
-    static_actor_authority_covers_on,
+    static_actor_authority_covers_on, tenant_role_user_ids_query,
 };
 pub use services::runtime_permission_resolver::RuntimePermissionResolver;
 

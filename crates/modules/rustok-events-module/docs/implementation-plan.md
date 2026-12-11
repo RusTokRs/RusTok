@@ -42,10 +42,21 @@ evolves in its owning crates.
   admission are authored, not executed. Product refresh and Social Graph
   Index now use the same Events receive/stop admission helper; it preserves
   idle and receive failure results and never cancels admitted owner work.
-  Social Graph raw-poison publication delegates to its existing consumer
-  connection; the host retains the durable claim, publication receipt and
-  acknowledgement sequencing. The remaining broker-specific cursor types
-  and host transport dependencies still require boundary review.
+  Social Graph raw-poison publication now delegates through its Events
+  `ContractConsumer`; the host retains the durable claim, publication receipt
+  and acknowledgement sequencing. Events also settles the three specialized
+  consumer cursor close results without losing an earlier terminal failure;
+  their ACK, retry and DLQ policy remains unchanged. Events admits cursor
+  opening against shutdown for all three consumers and owns the sealed
+  cursor factory for Forum Search and Product Index. Social Graph completes
+  owner-specific retention preparation before the host opens and attaches its
+  cursor. The three specialized consumers share Events-owned retry budget
+  validation, capped backoff and idle-poll bounds; owner-specific retryability
+  and terminal settlement remain in their existing paths. Forum Search and Product Index use an Events-owned
+  contract cursor with opaque ACK tokens and immutable exact-byte poison
+  publication descriptors. Social Graph now uses that Events facade and no
+  longer exposes broker-specific delivery types; host broker composition still
+  exposes raw Iggy types and remains the next boundary review.
   Notifications now receives its SQL event source through a shared port;
   Events owns the source entity, page selection, row locking and consumer
   acknowledgement adapter. The host still composes the historical SQL intake
@@ -69,7 +80,9 @@ evolves in its owning crates.
   the combined feature; independent server composition is not complete.
   Events opens the configured Iggy connector and compensates unpublished
   startup failures under a bounded cleanup grace. It checks stop before
-  connection and after setup settles; cancellation is not a fallback. The host
+  connection and after setup settles; cancellation is not a fallback. Module
+  listener dispatch and durable completion receipts are Events-owned; the
+  transport crate no longer invokes the business EventBus. The host
   resolves configuration, checks stop again after journal admission, publishes
   the graph under its registration fence and drains the registered connector.
   Source regressions cover stopped/closed admission and invalid configuration;

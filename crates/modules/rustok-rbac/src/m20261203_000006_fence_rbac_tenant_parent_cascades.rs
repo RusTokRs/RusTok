@@ -138,12 +138,12 @@ BEGIN
       WHERE EXISTS (
         SELECT 1 FROM rbac_artifact_role_permissions WHERE tenant_id = OLD.id
       );
-    DELETE FROM user_roles AS m
-      WHERE EXISTS (SELECT 1 FROM users u WHERE u.id = m.user_id AND u.tenant_id = OLD.id)
-         OR EXISTS (SELECT 1 FROM roles r WHERE r.id = m.role_id AND r.tenant_id = OLD.id);
-    DELETE FROM role_permissions AS g
-      WHERE EXISTS (SELECT 1 FROM roles r WHERE r.id = g.role_id AND r.tenant_id = OLD.id)
-         OR EXISTS (SELECT 1 FROM permissions p WHERE p.id = g.permission_id AND p.tenant_id = OLD.id);
+    DELETE FROM user_roles
+      WHERE EXISTS (SELECT 1 FROM users u WHERE u.id = user_roles.user_id AND u.tenant_id = OLD.id)
+         OR EXISTS (SELECT 1 FROM roles r WHERE r.id = user_roles.role_id AND r.tenant_id = OLD.id);
+    DELETE FROM role_permissions
+      WHERE EXISTS (SELECT 1 FROM roles r WHERE r.id = role_permissions.role_id AND r.tenant_id = OLD.id)
+         OR EXISTS (SELECT 1 FROM permissions p WHERE p.id = role_permissions.permission_id AND p.tenant_id = OLD.id);
 END;
 "#;
 
@@ -530,6 +530,15 @@ mod tests {
             .await
             .unwrap();
         Migration.up(&SchemaManager::new(&db)).await.unwrap();
+        // SQLite reparses all trigger bodies during ALTER TABLE, even on an
+        // unrelated table. Correlated DELETE target aliases fail that reparse.
+        db.execute_unprepared(
+            "CREATE TABLE schema_reparse_probe (id TEXT PRIMARY KEY);
+             ALTER TABLE schema_reparse_probe RENAME TO schema_reparse_probe_renamed;",
+        )
+        .await
+        .unwrap();
+
         assert!(
             db.execute_unprepared("DELETE FROM roles WHERE id = 'r'")
                 .await

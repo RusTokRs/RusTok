@@ -41,6 +41,7 @@ use uuid::Uuid;
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 const TEST_TENANT_SLUG: &str = "catalog-consumer";
 const PRODUCT_CATALOG_NATIVE_PATH: &str = "/api/fn/product/storefront/catalog-list";
+const PRODUCT_FACETS_NATIVE_PATH: &str = "/api/fn/product/storefront/catalog-facets";
 
 #[tokio::test]
 #[ignore = "requires the standalone Product and Taxonomy process fixture"]
@@ -53,6 +54,8 @@ async fn mounted_storefront_lists_use_the_selected_product_process() -> TestResu
     })?;
     let tenant_id: Uuid = std::env::var("RUSTOK_PRODUCT_TEST_TENANT_ID")?.parse()?;
     let product_id: Uuid = std::env::var("RUSTOK_PRODUCT_TEST_PRODUCT_ID")?.parse()?;
+    let facet_category_id: Uuid =
+        std::env::var("RUSTOK_PRODUCT_TEST_FACET_CATEGORY_ID")?.parse()?;
     let taxonomy_available: bool =
         std::env::var("RUSTOK_PRODUCT_TEST_TAXONOMY_AVAILABLE")?.parse()?;
     let browser_probe = taxonomy_available
@@ -107,6 +110,15 @@ async fn mounted_storefront_lists_use_the_selected_product_process() -> TestResu
         &endpoint,
         tenant_id,
         product_id,
+        facet_category_id,
+        taxonomy_available,
+    )
+    .await;
+    let facets_result = verify_standalone_storefront_facets(
+        &client,
+        &endpoint,
+        tenant_id,
+        facet_category_id,
         taxonomy_available,
     )
     .await;
@@ -175,7 +187,98 @@ async fn mounted_storefront_lists_use_the_selected_product_process() -> TestResu
         assert!(graphql_body["data"]["storefrontProducts"].is_null());
     }
     direct_result?;
+    println!("PRODUCT_MOUNTED_STOREFRONT_LIST_FILTERS_OK");
+    facets_result?;
+    println!("PRODUCT_MOUNTED_STOREFRONT_FACETS_OK");
     println!("PRODUCT_REMOTE_STOREFRONT_HTTP_OK");
+    Ok(())
+}
+
+/// Use the same owner facet through the mounted Leptos and GraphQL contracts.
+async fn verify_standalone_storefront_facets(
+    client: &reqwest::Client,
+    endpoint: &str,
+    tenant_id: Uuid,
+    category_id: Uuid,
+    taxonomy_available: bool,
+) -> TestResult<()> {
+    for category in [Some(category_id), None] {
+        let graphql = client
+            .post(format!("{endpoint}/api/graphql"))
+            .header("X-Tenant-ID", tenant_id.to_string())
+            .json(&json!({
+                "query": "query MountedFacets($filter: StorefrontProductCatalogFilter) { storefrontProductCatalogFacets(locale: \"de\", filter: $filter, facetCodes: [\"featured\"]) { code label valueType isLocalized isEnumerable isTruncated totalProducts values { value label count } } }",
+                "variables": { "filter": { "categoryId": category, "attributeFilters": ["featured=false"] } },
+            }))
+            .send()
+            .await?;
+        let (status, graphql) = response_json(graphql).await?;
+        assert_eq!(status, StatusCode::OK, "{graphql}");
+        let native = if cfg!(feature = "embed-storefront") {
+            let mut form =
+                "locale=de&attribute_filters[0]=featured%3Dfalse&facet_codes[0]=featured"
+                    .to_owned();
+            if let Some(id) = category {
+                form.push_str(&format!("&category_id={id}"));
+            }
+            let response = client
+                .post(format!("{endpoint}{PRODUCT_FACETS_NATIVE_PATH}"))
+                .header("X-Tenant-ID", tenant_id.to_string())
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("accept", "application/json")
+                .body(form)
+                .send()
+                .await?;
+            Some((response.status(), response.text().await?))
+        } else {
+            None
+        };
+
+        let facets = &graphql["data"]["storefrontProductCatalogFacets"];
+        if category.is_some() && !taxonomy_available {
+            assert!(facets.is_null(), "{graphql}");
+            let error = &graphql["errors"][0]["extensions"];
+            assert_eq!(
+                error["code"], "PRODUCT_TEMPORARILY_UNAVAILABLE",
+                "{graphql}"
+            );
+            assert_eq!(error["retryable"], true, "{graphql}");
+            if let Some((status, body)) = native {
+                assert!(status.is_server_error(), "{status}: {body}");
+            }
+            continue;
+        }
+
+        assert!(graphql.get("errors").is_none(), "{graphql}");
+        assert_eq!(facets.as_array().expect("catalog facets").len(), 1);
+        let facet = &facets[0];
+        assert_eq!(facet["code"], "featured");
+        assert_eq!(facet["label"], "Featured");
+        assert_eq!(facet["valueType"], "boolean");
+        assert_eq!(facet["isEnumerable"], true);
+        assert_eq!(facet["isTruncated"], false);
+        let expected_total = if category.is_some() { 1 } else { 2 };
+        assert_eq!(facet["totalProducts"], expected_total);
+        let values = facet["values"].as_array().expect("facet buckets");
+        assert_eq!(values.len(), expected_total as usize);
+        assert!(
+            values
+                .iter()
+                .any(|bucket| bucket["value"] == "true" && bucket["count"] == 1)
+        );
+        if category.is_none() {
+            assert!(
+                values
+                    .iter()
+                    .any(|bucket| bucket["value"] == "false" && bucket["count"] == 1)
+            );
+        }
+        if let Some((status, body)) = native {
+            assert_eq!(status, StatusCode::OK, "{body}");
+            let native: Value = serde_json::from_str(&body)?;
+            assert_eq!(&native, facets);
+        }
+    }
     Ok(())
 }
 
@@ -186,27 +289,47 @@ async fn verify_standalone_direct_catalog(
     endpoint: &str,
     tenant_id: Uuid,
     tagged_product_id: Uuid,
+    category_id: Uuid,
     taxonomy_available: bool,
 ) -> TestResult<()> {
-    for (search, expected_count) in [("Published", 2), ("no-fixture-match-451e", 0)] {
+    // The tagged Product belongs to a child category and is the only featured
+    // web Product. The untagged Product is outside that subtree and not featured.
+    for (search, category, featured, expected_count, expect_tagged) in [
+        ("Published", None, None, 2, true),
+        ("no-fixture-match-451e", None, None, 0, false),
+        ("Published", Some(category_id), Some(true), 1, true),
+        ("Published", Some(category_id), Some(false), 0, false),
+        ("Published", None, Some(false), 1, false),
+    ] {
+        let attributes = featured.map(|value| format!("featured={value}"));
         let graphql = client
             .post(format!("{endpoint}/api/graphql"))
             .header("X-Tenant-ID", tenant_id.to_string())
             .json(&json!({
-                "query": "query DirectCatalog($search: String!) { storefrontProductCatalog(locale: \"de\", filter: { page: 1, perPage: 12, search: $search }) { items { id title handle tags } total page perPage hasNext } }",
-                "variables": { "search": search },
+                "query": "query DirectCatalog($filter: StorefrontProductCatalogFilter) { storefrontProductCatalog(locale: \"de\", filter: $filter) { items { id title handle tags } total page perPage hasNext } }",
+                "variables": { "filter": {
+                    "page": 1, "perPage": 12, "search": search,
+                    "categoryId": category, "attributeFilters": attributes.iter().collect::<Vec<_>>(),
+                } },
             }))
             .send()
             .await?;
         let (graphql_status, graphql) = response_json(graphql).await?;
         assert_eq!(graphql_status, StatusCode::OK, "{graphql}");
         let native = if cfg!(feature = "embed-storefront") {
+            let mut form = format!("locale=de&page=1&search={search}");
+            if let Some(id) = category {
+                form.push_str(&format!("&category_id={id}"));
+            }
+            if let Some(value) = featured {
+                form.push_str(&format!("&attribute_filters[0]=featured%3D{value}"));
+            }
             let response = client
                 .post(format!("{endpoint}{PRODUCT_CATALOG_NATIVE_PATH}"))
                 .header("X-Tenant-ID", tenant_id.to_string())
                 .header("content-type", "application/x-www-form-urlencoded")
                 .header("accept", "application/json")
-                .body(format!("locale=de&page=1&search={search}"))
+                .body(form)
                 .send()
                 .await?;
             Some((response.status(), response.text().await?))
@@ -214,7 +337,7 @@ async fn verify_standalone_direct_catalog(
             None
         };
 
-        if expected_count != 0 && !taxonomy_available {
+        if (category.is_some() || expect_tagged) && !taxonomy_available {
             assert_eq!(
                 graphql["errors"][0]["extensions"]["code"], "PRODUCT_TEMPORARILY_UNAVAILABLE",
                 "{graphql}"
@@ -229,19 +352,28 @@ async fn verify_standalone_direct_catalog(
 
         assert!(graphql.get("errors").is_none(), "{graphql}");
         let page = &graphql["data"]["storefrontProductCatalog"];
-        assert_eq!(page["total"], expected_count);
+        assert_eq!(
+            page["total"], expected_count,
+            "search={search}, category={category:?}, featured={featured:?}: {page}"
+        );
         assert_eq!(page["page"], 1);
         assert_eq!(page["perPage"], 12);
         assert_eq!(page["hasNext"], false);
         let items = page["items"].as_array().expect("catalog items");
         assert_eq!(items.len(), expected_count as usize);
-        if expected_count != 0 {
+        if expect_tagged {
             let tagged = items
                 .iter()
                 .find(|item| item["id"] == tagged_product_id.to_string())
                 .expect("tagged Product must be in the requested tenant and channel");
             assert_eq!(tagged["title"], "Published fixture");
             assert_eq!(tagged["tags"], json!(["Remote tag"]));
+        } else {
+            for item in items {
+                assert_ne!(item["id"], tagged_product_id.to_string());
+                assert_eq!(item["title"], "Published fixture");
+                assert_eq!(item["tags"], json!([]));
+            }
         }
 
         if let Some((status, body)) = native {
@@ -288,6 +420,21 @@ async fn compose_storefront_with_product(
     }
     .insert(&db)
     .await?;
+    for (locale, name, native_name, is_default) in [
+        ("en", "English", "English", true),
+        ("de", "German", "Deutsch", false),
+    ] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "INSERT INTO tenant_locales (id, tenant_id, locale, name, native_name, is_default, is_enabled)
+             VALUES (?, ?, ?, ?, ?, ?, TRUE)",
+            [
+                Uuid::new_v4().into(), tenant_id.into(), locale.into(), name.into(),
+                native_name.into(), is_default.into(),
+            ],
+        ))
+        .await?;
+    }
     for slug in ["product", "commerce"] {
         db.execute_raw(Statement::from_sql_and_values(
             DatabaseBackend::Sqlite,

@@ -340,7 +340,7 @@ fn invalidated_request_scope_blocks_unscoped_fallbacks() {
         ),
         (
             "pub async fn get_user_role(",
-            "pub async fn get_user_ids_for_role(",
+            "fn resolver(",
             "Self::get_user_role_authoritative",
         ),
     ] {

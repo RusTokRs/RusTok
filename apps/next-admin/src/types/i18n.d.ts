@@ -1948,6 +1948,10 @@ export type AppMessageKey =
   | 'rbac.assign.btn.submit'
   | 'rbac-assign-btn-submitting'
   | 'rbac.assign.btn.submitting'
+  | 'rbac-assign-catalog-empty'
+  | 'rbac.assign.catalog.empty'
+  | 'rbac-assign-catalog-loading'
+  | 'rbac.assign.catalog.loading'
   | 'rbac-assign-dialog-desc'
   | 'rbac.assign.dialog.desc'
   | 'rbac-assign-dialog-title'
@@ -3096,6 +3100,8 @@ export type AppMessageKey =
   | 'users.detail.workspace'
   | 'users-filters-role'
   | 'users.filters.role'
+  | 'users-filters-role-slug'
+  | 'users.filters.role.slug'
   | 'users-filters-rolePlaceholder'
   | 'users.filters.rolePlaceholder'
   | 'users-filters-search'
@@ -3152,8 +3158,14 @@ export type AppMessageKey =
   | 'users.table.select.all'
   | 'users-table-select-row'
   | 'users.table.select.row'
+  | 'users-table-status-active'
+  | 'users.table.status.active'
+  | 'users-table-status-banned'
+  | 'users.table.status.banned'
   | 'users-table-status-header'
   | 'users.table.status.header'
+  | 'users-table-status-inactive'
+  | 'users.table.status.inactive'
   | 'users-title'
   | 'users.title'
   | 'users-toast-deactivate-error'
@@ -5126,6 +5138,10 @@ export interface AppMessageArgs {
   'rbac.assign.btn.submit'?: Record<string, never>;
   'rbac-assign-btn-submitting'?: Record<string, never>;
   'rbac.assign.btn.submitting'?: Record<string, never>;
+  'rbac-assign-catalog-empty'?: Record<string, never>;
+  'rbac.assign.catalog.empty'?: Record<string, never>;
+  'rbac-assign-catalog-loading'?: Record<string, never>;
+  'rbac.assign.catalog.loading'?: Record<string, never>;
   'rbac-assign-dialog-desc'?: Record<string, never>;
   'rbac.assign.dialog.desc'?: Record<string, never>;
   'rbac-assign-dialog-title'?: Record<string, never>;
@@ -6274,6 +6290,8 @@ export interface AppMessageArgs {
   'users.detail.workspace'?: Record<string, never>;
   'users-filters-role'?: Record<string, never>;
   'users.filters.role'?: Record<string, never>;
+  'users-filters-role-slug'?: Record<string, never>;
+  'users.filters.role.slug'?: Record<string, never>;
   'users-filters-rolePlaceholder'?: Record<string, never>;
   'users.filters.rolePlaceholder'?: Record<string, never>;
   'users-filters-search'?: Record<string, never>;
@@ -6330,8 +6348,14 @@ export interface AppMessageArgs {
   'users.table.select.all'?: Record<string, never>;
   'users-table-select-row'?: Record<string, never>;
   'users.table.select.row'?: Record<string, never>;
+  'users-table-status-active'?: Record<string, never>;
+  'users.table.status.active'?: Record<string, never>;
+  'users-table-status-banned'?: Record<string, never>;
+  'users.table.status.banned'?: Record<string, never>;
   'users-table-status-header'?: Record<string, never>;
   'users.table.status.header'?: Record<string, never>;
+  'users-table-status-inactive'?: Record<string, never>;
+  'users.table.status.inactive'?: Record<string, never>;
   'users-title'?: Record<string, never>;
   'users.title'?: Record<string, never>;
   'users-toast-deactivate-error'?: Record<string, never>;
@@ -8305,6 +8329,10 @@ export interface AppMessages {
   'rbac.assign.btn.submit': Record<string, never>;
   'rbac-assign-btn-submitting': Record<string, never>;
   'rbac.assign.btn.submitting': Record<string, never>;
+  'rbac-assign-catalog-empty': Record<string, never>;
+  'rbac.assign.catalog.empty': Record<string, never>;
+  'rbac-assign-catalog-loading': Record<string, never>;
+  'rbac.assign.catalog.loading': Record<string, never>;
   'rbac-assign-dialog-desc': Record<string, never>;
   'rbac.assign.dialog.desc': Record<string, never>;
   'rbac-assign-dialog-title': Record<string, never>;
@@ -9453,6 +9481,8 @@ export interface AppMessages {
   'users.detail.workspace': Record<string, never>;
   'users-filters-role': Record<string, never>;
   'users.filters.role': Record<string, never>;
+  'users-filters-role-slug': Record<string, never>;
+  'users.filters.role.slug': Record<string, never>;
   'users-filters-rolePlaceholder': Record<string, never>;
   'users.filters.rolePlaceholder': Record<string, never>;
   'users-filters-search': Record<string, never>;
@@ -9509,8 +9539,14 @@ export interface AppMessages {
   'users.table.select.all': Record<string, never>;
   'users-table-select-row': Record<string, never>;
   'users.table.select.row': Record<string, never>;
+  'users-table-status-active': Record<string, never>;
+  'users.table.status.active': Record<string, never>;
+  'users-table-status-banned': Record<string, never>;
+  'users.table.status.banned': Record<string, never>;
   'users-table-status-header': Record<string, never>;
   'users.table.status.header': Record<string, never>;
+  'users-table-status-inactive': Record<string, never>;
+  'users.table.status.inactive': Record<string, never>;
   'users-title': Record<string, never>;
   'users.title': Record<string, never>;
   'users-toast-deactivate-error': Record<string, never>;

@@ -11,19 +11,14 @@ import type { User } from '@/entities/user';
 import { CellAction } from './cell-action';
 import { useTranslations } from '@rustok/next-fluent/client';
 
-export const ROLE_OPTIONS = [
-  { label: 'Super Admin', value: 'SUPER_ADMIN' },
-  { label: 'Admin', value: 'ADMIN' },
-  { label: 'Manager', value: 'MANAGER' },
-  { label: 'Customer', value: 'CUSTOMER' }
-];
+export const USER_DIRECTORY_STATUSES = ['ACTIVE', 'INACTIVE', 'BANNED'] as const;
 
-export const STATUS_OPTIONS = [
-  { label: 'Active', value: 'ACTIVE' },
-  { label: 'Inactive', value: 'INACTIVE' },
-  { label: 'Suspended', value: 'SUSPENDED' },
-  { label: 'Pending', value: 'PENDING' }
-];
+export function parseUserDirectoryStatus(raw: string | null) {
+  const status = raw?.trim().toUpperCase();
+  return USER_DIRECTORY_STATUSES.find((value) => value === status);
+}
+
+type StatusOption = { value: (typeof USER_DIRECTORY_STATUSES)[number]; label: string };
 
 const SelectHeader: React.FC<{ table: any }> = ({ table }) => {
   const t = useTranslations('users');
@@ -80,7 +75,7 @@ const CreatedHeader: React.FC<{ column: any }> = ({ column }) => {
   );
 };
 
-export const columns: ColumnDef<StockFeatures, User, any>[] = [
+const userColumns: ColumnDef<StockFeatures, User, any>[] = [
   {
     id: 'select',
     header: SelectHeader,
@@ -147,8 +142,7 @@ export const columns: ColumnDef<StockFeatures, User, any>[] = [
     enableColumnFilter: true,
     meta: {
       label: 'Role',
-      variant: 'select',
-      options: ROLE_OPTIONS
+      variant: 'text'
     }
   },
   {
@@ -175,8 +169,7 @@ export const columns: ColumnDef<StockFeatures, User, any>[] = [
     enableColumnFilter: true,
     meta: {
       label: 'Status',
-      variant: 'select',
-      options: STATUS_OPTIONS
+      variant: 'select'
     }
   },
   {
@@ -192,10 +185,32 @@ export const columns: ColumnDef<StockFeatures, User, any>[] = [
         </span>
       );
     }
-  },
-  {
-    id: 'actions',
-    cell: ({ row }) => <CellAction data={row.original} />,
-    size: 50
   }
 ];
+
+export function createColumns(
+  onRoleAssigned: () => void,
+  roleFilterLabel: string,
+  statusFilterLabel: string,
+  statusOptions: StatusOption[]
+): typeof userColumns {
+  return [
+    ...userColumns.map((column) => {
+      if (column.id === 'role') {
+        return { ...column, meta: { ...column.meta, placeholder: roleFilterLabel } };
+      }
+      if (column.id === 'status') {
+        return {
+          ...column,
+          meta: { ...column.meta, label: statusFilterLabel, options: statusOptions }
+        };
+      }
+      return column;
+    }),
+    {
+      id: 'actions',
+      cell: ({ row }) => <CellAction data={row.original} onRoleAssigned={onRoleAssigned} />,
+      size: 50
+    }
+  ];
+}

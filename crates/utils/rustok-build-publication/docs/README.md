@@ -18,15 +18,24 @@ The broker receives one bounded JSON request with contract
 `rustok.registry_credential.request`, registry, repository, and minimum lease
 duration. It returns only `rustok.registry_credential.response` for the same
 destination, a bounded username/password pair, and an expiry no more than
-fifteen minutes in the future. Unknown fields, cross-repository responses,
+fifteen minutes in the future. Fractional minimums round up, and minimums that
+exceed the ceiling fail closed. Before OCI writes, the publisher checks that
+the actual remaining lease lifetime covers the rest of the publication budget.
+Unknown fields, cross-repository responses,
 expired leases, oversized output, command failure, and timeout fail closed.
-The broker environment and stderr are discarded.
+The lease retains its checked registry and repository. OCI authentication
+and the Cosign Docker configuration are provided only after checking the
+exact destination again. The broker environment and stderr are discarded. One exchange deadline covers
+request writing, bounded response reading and process exit. Timeout, failure
+or cancellation closes the pipes and drops the broker child.
 
 Cosign accepts only approved cloud/HSM KMS URI schemes. Registry credentials
-are materialized into a private job-scoped Docker configuration, passed through
-an otherwise cleared environment, and removed after the command. The shared
-contract has no raw-key, environment-secret, alternate executable, or
-generation-suffixed path.
+are materialized into a private per-command Docker configuration, passed
+through an otherwise cleared environment. The configuration and optional
+predicate are create-only files in one private directory, cleaned on return
+or task cancellation. This does not guarantee cleanup after abrupt process
+termination. The shared contract has no raw-key, environment-secret,
+alternate executable, or generation-suffixed path.
 
 Target verification includes broker framing, expiry/repository rejection,
 program mutation, KMS-reference rejection, bounded command behavior, and

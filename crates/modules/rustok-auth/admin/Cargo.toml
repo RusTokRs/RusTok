@@ -27,6 +27,7 @@ ssr = [
   "dep:leptos_axum",
   "dep:rustok-core",
   "dep:rustok-auth",
+  "dep:rustok-rbac",
   "dep:sea-orm",
   "dep:reqwest",
 ]
@@ -43,6 +44,7 @@ rustok-api = { workspace = true, default-features = false }
 rustok-ui-i18n.workspace = true
 rustok-core = { workspace = true, optional = true }
 rustok-auth = { workspace = true, optional = true }
+rustok-rbac = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true

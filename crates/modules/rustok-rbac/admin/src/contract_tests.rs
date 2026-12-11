@@ -1,5 +1,91 @@
 #[cfg(test)]
 mod tests {
+    use crate::model::{RbacMutationScope, RbacRoleCreation, RbacRoleInfo};
+    use uuid::Uuid;
+
+    #[test]
+    fn native_role_drafts_require_the_original_tenant_and_session() {
+        let tenant = Uuid::from_u128(1);
+        let session = Uuid::from_u128(2);
+        let other = Uuid::from_u128(3);
+        let scope = RbacMutationScope::Native {
+            tenant_id: tenant,
+            session_id: session,
+        };
+        assert!(scope.matches_native(tenant, session));
+        assert!(!scope.matches_native(other, session));
+        assert!(!scope.matches_native(tenant, other));
+        assert!(!scope.matches_native(tenant, Uuid::nil()));
+        assert!(!scope.matches_graphql(None, Some(session)));
+    }
+
+    #[test]
+    fn graphql_role_drafts_require_the_original_session_and_routed_tenant() {
+        let session = Uuid::from_u128(2);
+        let scope = RbacMutationScope::Graphql {
+            tenant_slug: Some("store".to_string()),
+            session_id: session,
+        };
+        assert!(scope.matches_graphql(Some("store"), Some(session)));
+        assert!(!scope.matches_graphql(Some("other"), Some(session)));
+        assert!(!scope.matches_graphql(None, Some(session)));
+        assert!(!scope.matches_graphql(Some("store"), None));
+        assert!(!scope.matches_graphql(Some("store"), Some(Uuid::from_u128(3))));
+        assert!(!scope.matches_native(Uuid::from_u128(1), session));
+    }
+
+    #[test]
+    fn role_creation_uses_the_same_owner_input_in_both_transports() {
+        let draft = RbacRoleCreation {
+            name: "Support".to_string(),
+            slug: "support".to_string(),
+            description: None,
+            permissions: vec!["users:read".to_string()],
+        };
+        assert_eq!(
+            serde_json::to_value(draft).unwrap(),
+            serde_json::json!({
+                "name": "Support",
+                "slug": "support",
+                "description": null,
+                "permissions": ["users:read"],
+            })
+        );
+    }
+
+    #[test]
+    fn creation_requires_the_requested_role_identity_and_both_snapshots() {
+        let role = RbacRoleInfo {
+            id: Some("11111111-1111-4111-8111-111111111111".to_string()),
+            grant_snapshot: "grant-snapshot".to_string(),
+            metadata_snapshot: "metadata-snapshot".to_string(),
+            slug: "editor".to_string(),
+            display_name: "Editor".to_string(),
+            description: None,
+            is_system: false,
+            permissions: Vec::new(),
+            inactive_permissions: Vec::new(),
+        };
+        assert_eq!(role.clone().confirm_creation(" EDITOR "), Ok(role.clone()));
+        assert!(role.clone().confirm_creation("other").is_err());
+        for missing in [
+            RbacRoleInfo {
+                id: None,
+                ..role.clone()
+            },
+            RbacRoleInfo {
+                grant_snapshot: String::new(),
+                ..role.clone()
+            },
+            RbacRoleInfo {
+                metadata_snapshot: String::new(),
+                ..role
+            },
+        ] {
+            assert!(missing.confirm_creation("editor").is_err());
+        }
+    }
+
     #[test]
     fn test_crate_api_compliance() {
         let api = include_str!("../CRATE_API.md");

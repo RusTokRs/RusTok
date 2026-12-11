@@ -14,14 +14,14 @@
 ### Exported Components & Pages
 
 - `RolesPage` (default export & alias `RolesAdminPage`): Client component observing the owner read hint and loading a combined tenant overview through the cookie-backed BFF. It renders no editor until both projections succeed and binds operations to the observed tenant and session.
-- `RbacView`: Client container managing tab switching (Roles, Permissions Table), metrics cards, dialog states, and dynamic permissions fetching.
+- `RbacView`: Client container managing tab switching (Roles, Permissions Table), dialog states, and the already-loaded catalog.
 - `RolesTable`: Data table displaying roles, system vs custom badges, permission totals, inactive counts, and expansion drawers.
 - `PermissionsTable`: Filterable matrix table displaying all platform permissions, associated modules, and granted roles.
 - `PermissionMatrix`: Interactive permission selector grouped by resource/module with search, select-all, and dormant grant safeguards.
 - `CreateRoleDialog`: Dialog for defining new custom roles with name-derived slug generator and reserved slug protection.
 - `EditRoleDialog`: Dialog for updating role names, descriptions, and custom permission sets (system super_admin permissions protected).
 - `DeleteRoleDialog`: Confirmation dialog for role removal with hard protection for `super_admin`.
-- `AssignRoleDialog`: Dialog for assigning roles to user UUIDs with strict format verification.
+- `AssignRoleDialog`: Dialog for assigning roles to user UUIDs with strict format verification and optional catalog loading/retry state. The success callback receives the checked owner receipt.
 
 ### Navigation
 
@@ -30,14 +30,14 @@
 ### API & Data Fetching
 
 - `ROLES_QUERY`: GraphQL query returning all roles with active and dormant permission lists.
-- `PLATFORM_PERMISSIONS_QUERY`: GraphQL query retrieving all declared platform permissions and their module status (`core`, `enabled`, `disabled`).
+- `RBAC_OVERVIEW_QUERY`: Loads roles the platform permission catalog with module status, and the two owner-issued write-visibility hints in one GraphQL operation.
 - `CREATE_ROLE_MUTATION`: GraphQL mutation to create custom roles.
 - `UPDATE_ROLE_MUTATION`: GraphQL mutation to update role metadata and permission grants.
 - `DELETE_ROLE_MUTATION`: GraphQL mutation to delete a role by slug.
 - `ASSIGN_USER_ROLE_MUTATION`: GraphQL mutation to associate a user account with a role.
-- `listRoles(opts)`: Queries tenant roles with session auth context.
-- `listPlatformPermissions(opts)`: Queries catalog of platform permissions.
-- `createRole(input, opts)`: Validates name, slug (min 2 chars, non-reserved), and executes creation mutation.
+- `listRoles(opts)`: Queries tenant roles with session auth context; an invalid catalog is an error, not an empty or synthetic list.
+- `loadRbacOverview(opts)`: Requires both arrays in the response; a successful empty result is not refetched.
+- `createRole(input, opts)`: Validates name, slug (min 2 chars, non-reserved), and requires a matching successful creation receipt with the persisted UUID and both snapshots.
 - `updateRole(input, opts)`: Requires the selected role UUID and slug, the opened metadata snapshot when changing name or description, and the opened grant snapshot when replacing permissions. Accepts only a matching update receipt.
 - `deleteRole(confirmation, opts)`: Requires the confirmed slug, UUID, grant snapshot and metadata snapshot. Protects `super_admin` and accepts only a matching deletion receipt.
 - `assignUserRole(input, opts)`: Validates the user UUID, selected role UUID and canonical slug, then requires a successful owner response matching all three.
@@ -60,7 +60,7 @@
 - **Contract Tests**: `packages/rbac/src/rbac-admin.test.mjs` executed via `npm --prefix apps/next-admin run test:rbac`.
 - **Existing and authored coverage** (new navigation regressions not executed):
   - `rbacNavItems` routing, access hint (`capability: 'rbac.read'`), and shortcuts (`r, p`).
-  - GraphQL documents (`ROLES_QUERY`, `PLATFORM_PERMISSIONS_QUERY`, mutations).
+  - GraphQL documents (`ROLES_QUERY`, `RBAC_OVERVIEW_QUERY`, mutations).
   - `createRole` input sanitization, length rules, and reserved slug rejection.
   - `deleteRole` protection against deleting `super_admin`.
   - `assignUserRole` UUID validation and parameter propagation.

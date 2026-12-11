@@ -1,5 +1,6 @@
 pub(super) const RBAC_ADMIN_BOOTSTRAP_QUERY: &str = r#"
 query RbacAdminBootstrap {
+  rbacWriteCapabilities { manageRoleDefinitions assignUserRoles }
   roles {
     id
     grantSnapshot
@@ -132,12 +133,73 @@ impl DeleteRoleData {
     }
 }
 
+pub(super) const ASSIGN_USER_ROLE_MUTATION: &str = r#"
+mutation RbacAdminAssignUserRole($input: AssignUserRoleInput!) {
+  assignUserRole(input: $input) { success userId roleId role }
+}
+"#;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct AssignUserRoleData {
+    assign_user_role: AssignUserRoleReceipt,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AssignUserRoleReceipt {
+    success: bool,
+    user_id: uuid::Uuid,
+    role_id: uuid::Uuid,
+    role: String,
+}
+
+impl AssignUserRoleData {
+    pub(super) fn confirm(self, intent: &crate::model::RbacRoleAssignment) -> Result<(), String> {
+        let receipt = self.assign_user_role;
+        if receipt.success
+            && receipt.user_id == intent.user_id
+            && receipt.role_id == intent.role_id
+            && receipt.role == intent.role_slug
+        {
+            Ok(())
+        } else {
+            Err("Role assignment was not confirmed for the requested user and role".to_string())
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{DeleteRoleData, role_update_variables};
+    use super::{AssignUserRoleData, DeleteRoleData, role_update_variables};
     use crate::core::build_role_update;
     use crate::model::{RbacRoleDeletion, RbacRoleInfo, RbacRoleTarget, RbacRoleUpdate};
     use serde_json::json;
+
+    #[test]
+    fn role_assignment_requires_exact_owner_receipt() {
+        let intent = crate::model::RbacRoleAssignment {
+            user_id: uuid::Uuid::from_u128(1),
+            role_id: uuid::Uuid::from_u128(2),
+            role_slug: "support".to_string(),
+        };
+        let receipt = json!({ "assignUserRole": {
+            "success": true, "userId": intent.user_id, "roleId": intent.role_id, "role": "support"
+        } });
+        let confirmed: AssignUserRoleData = serde_json::from_value(receipt.clone()).unwrap();
+        assert!(confirmed.confirm(&intent).is_ok());
+        for (field, value) in [
+            ("success", json!(false)),
+            ("userId", json!(uuid::Uuid::from_u128(3))),
+            ("roleId", json!(uuid::Uuid::from_u128(3))),
+            ("role", json!("other")),
+        ] {
+            let mut mismatched = receipt.clone();
+            mismatched["assignUserRole"][field] = value;
+            let response: AssignUserRoleData = serde_json::from_value(mismatched).unwrap();
+            assert!(response.confirm(&intent).is_err());
+        }
+    }
 
     #[test]
     fn role_update_preserves_patch_presence_through_native_command_and_graphql() {

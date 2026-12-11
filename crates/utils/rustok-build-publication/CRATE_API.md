@@ -16,28 +16,30 @@ Key responsibilities:
 To eliminate ambient credentials and secret sprawl in worker processes:
 1. **Digest-Pinned Broker Execution**:
    - The credential broker program must be an absolute, regular, non-symlink file matching its pre-configured SHA-256 hash (`validate_fixed_program`).
-   - Broker execution runs in an isolated subprocess with `env_clear()`, standard streams piped or nulled, and `kill_on_drop(true)`.
+   - Broker execution runs in an isolated subprocess with `env_clear()`, standard streams piped or nulled, and `kill_on_drop(true)`. Its pipe I/O and process exit share one deadline, without a detached reader.
 2. **Short-Lived Ephemeral Leases**:
-   - `RegistryCredentialLease` holds in-memory credentials bounded by `MAX_CREDENTIAL_LEASE_SECONDS` (15 minutes).
-   - Generates temporary, single-use `config.json` directories (`0700` permission on Unix) for Cosign authentication, immediately deleted upon sign/attest completion via cleanup guards.
+   - `RegistryCredentialLease` holds in-memory credentials bounded by `MAX_CREDENTIAL_LEASE_SECONDS` (15 minutes). It retains the verified registry and repository, and checks both when providing OCI authentication or staging Cosign credentials.
+   - Generates temporary, single-use `config.json` directories (`0700` permission on Unix) for Cosign authentication, owned by the signer and cleaned on completion, error or cancellation.
    - `Debug` implementation redacts password strings (`<redacted>`).
 
 ## 3. Cosign Signing & In-Toto Attestation Normalization
 
+- **Process environment**: Only a private Docker configuration and the signer's private home are supplied. The home provides writable Sigstore TUF cache storage across the signer's calls; the calls serialize access within their existing execution deadline. Host home, credentials and trust-policy overrides are not inherited.
 - **KMS-Only Key Policy**: Rejects local raw private keys or file paths; requires explicit URI schemes (`awskms://`, `azurekms://`, `gcpkms://`, `hashivault://`).
+- **Registry evidence layout**: Signing and attestation select the OCI tag-based evidence format explicitly. The signature command selects the tag-based referrers mode so the owner can resolve `sha256-<subject>.sig`. Cosign may require a bundle output with its signing configuration; it writes to the same private working directory and is removed instead of becoming a receipt or trust input. Deployment must pin a Cosign binary supporting these flags. Moving to bundle-only evidence requires migrating receipt discovery and verification together.
 - **Standardized Attestation Predicates**:
   - `SlsaProvenance`: `https://slsa.dev/provenance/v1`
   - `CycloneDx`: `https://cyclonedx.org/bom`
 - **Predicate Normalization**:
   - Validates that SLSA evidence contains valid `_type == "https://in-toto.io/Statement/v1"`, matching predicate type, and non-empty subject.
   - Extracts the inner predicate payload so that `cosign attest --predicate` constructs the final canonical in-toto statement over the OCI manifest subject without nested double-enveloping.
-  - Temporary predicate files are written with `create_new(true)` and cleaned up immediately after invocation.
+  - Temporary predicate files are written create-only inside the same private work directory as the Docker configuration.
 
 ## 4. Hermetic OCI Publication Pipeline
 
 `publish_signed_oci_artifact(...)`:
 - Verifies target parameters and readiness of credentials and signer before initiating network operations.
-- Enforces a global execution deadline (`Instant::now() + execution_timeout`); remaining duration is partitioned across credential acquisition, artifact publication, Cosign signing, SLSA attestation, and CycloneDX attestation.
+- Uses one absolute monotonic deadline for preparation, credential acquisition, OCI publication, Cosign signing and attestation, and signature lookup. Preparation consumes the same budget, and Cosign is not launched if preparation used it up. Synchronous validation and staging calls are not preempted.
 - Returns `SignedOciArtifactPublicationReceipt` with pinned digests for both the package artifact and the Cosign signature manifest.
 - Translates underlying transport and CLI errors into bounded error variants (`Rejected`, `TimedOut`, `Unavailable`) without leaking credential material or subprocess output.
 
@@ -45,16 +47,16 @@ To eliminate ambient credentials and secret sprawl in worker processes:
 
 1. **Preconditions & Bounds**:
    - Program binaries and digests validated prior to execution; rejects symlinks and invalid SHA-256 strings.
-   - Credential lease TTL clamped to $[1, 900]$ seconds; broker output bounded to 16 KiB.
+   - Minimum TTL rounds up to whole seconds; requests above the 15-minute ceiling are rejected, not shortened. Broker output is bounded to 16 KiB. Before the OCI upload, the actual lease lifetime must cover the remaining monotonic deadline.
    - Timeouts strictly non-zero and tracked via monotonic deadlines.
 2. **Branch Completeness & Anti-Swallowing**:
    - Malformed SLSA statements or invalid CycloneDX JSON rejected immediately before calling Cosign.
    - Process spawn, I/O pipe, and exit status failures map to explicit, typed `RegistryCredentialError` or `CosignSigningError`.
 3. **State Transition Integrity**:
    - Subprocesses managed with `kill_on_drop(true)` to prevent zombie processes on task cancellation.
-   - Temporary auth directories and predicate files reliably unlinked in both success and error paths.
+   - One directory guard attempts cleanup on success, error and task cancellation; a process killed without running destructors cannot guarantee cleanup.
 4. **Side-Effect Completeness**:
-   - Temporary auth and predicate directories created in system temp with randomized UUIDs and restrictive permissions (`0700`/`0600`).
+   - One private working directory per Cosign invocation is created in system temp with a random UUID and restrictive Unix permissions (`0700` directory, `0600` input files).
    - Clean unlinking prevents credential persistence across build jobs.
 5. **Algorithmic Correctness**:
    - Strict SHA-256 streaming verification of binaries before launch.

@@ -42,7 +42,7 @@ impl std::fmt::Display for UserRole {
 pub enum UserStatus {
     Active,
     Inactive,
-    Suspended,
+    Banned,
     #[serde(other)]
     Unknown,
 }
@@ -52,7 +52,7 @@ impl std::fmt::Display for UserStatus {
         match self {
             UserStatus::Active => write!(f, "Active"),
             UserStatus::Inactive => write!(f, "Inactive"),
-            UserStatus::Suspended => write!(f, "Suspended"),
+            UserStatus::Banned => write!(f, "Banned"),
             UserStatus::Unknown => write!(f, "Unknown"),
         }
     }
@@ -139,9 +139,101 @@ pub struct GraphqlUserResponse {
     pub user: Option<GraphqlUser>,
 }
 
+/// Non-secret intent details returned by the same transport as the user observation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UserAdminScope {
+    Native {
+        tenant_id: uuid::Uuid,
+        session_id: uuid::Uuid,
+    },
+    Graphql {
+        tenant_slug: Option<String>,
+        session_id: uuid::Uuid,
+    },
+}
+
+pub const USER_ADMIN_SCOPE_CHANGED: &str =
+    "Reopen the user administration form before making changes in the current session";
+
+impl UserAdminScope {
+    #[cfg(any(test, feature = "ssr"))]
+    pub fn matches_native(&self, tenant_id: uuid::Uuid, session_id: uuid::Uuid) -> bool {
+        !tenant_id.is_nil()
+            && !session_id.is_nil()
+            && matches!(
+                self,
+                Self::Native { tenant_id: expected_tenant, session_id: expected_session }
+                    if *expected_tenant == tenant_id && *expected_session == session_id
+            )
+    }
+
+    pub fn matches_graphql(
+        &self,
+        tenant_slug: Option<&str>,
+        session_id: Option<uuid::Uuid>,
+    ) -> bool {
+        matches!(
+            self,
+            Self::Graphql { tenant_slug: expected_tenant, session_id: expected_session }
+                if !expected_session.is_nil()
+                    && expected_tenant.as_deref() == tenant_slug
+                    && Some(*expected_session) == session_id
+        )
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UserDetailsSnapshot {
+    pub user: Option<GraphqlUser>,
+    pub scope: Option<UserAdminScope>,
+}
+
+pub fn matches_user_identity(requested: &str, returned: &str) -> bool {
+    uuid::Uuid::parse_str(requested)
+        .ok()
+        .filter(|id| !id.is_nil())
+        .is_some_and(|id| uuid::Uuid::parse_str(returned).ok() == Some(id))
+}
+
+pub fn confirm_user_creation(
+    expected_email: &str,
+    expected_role: Option<&UserRoleTarget>,
+    expected_status: Option<&str>,
+    response: Option<GraphqlUser>,
+) -> Option<GraphqlUser> {
+    let email = expected_email.trim().to_lowercase();
+    let role = expected_role.map_or("customer", |target| target.slug.as_str());
+    let status = expected_status.unwrap_or("active");
+    response.filter(|user| {
+        uuid::Uuid::parse_str(&user.id)
+            .ok()
+            .is_some_and(|id| !id.is_nil())
+            && user.email == email
+            && user.role.eq_ignore_ascii_case(role)
+            && user.status.eq_ignore_ascii_case(status)
+    })
+}
+
+pub fn confirm_user_update(
+    requested_id: &str,
+    expected_role: Option<&UserRoleTarget>,
+    response: Option<GraphqlUser>,
+) -> Option<GraphqlUser> {
+    response.filter(|user| {
+        matches_user_identity(requested_id, &user.id)
+            && expected_role.is_none_or(|role| user.role.eq_ignore_ascii_case(&role.slug))
+    })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GraphqlUsersResponse {
     pub users: GraphqlUsersConnection,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UserListSnapshot {
+    pub users: GraphqlUsersConnection,
+    pub scope: Option<UserAdminScope>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -164,11 +256,12 @@ pub struct GraphqlPageInfo {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateUserInput {
     pub email: String,
     pub password: String,
     pub name: Option<String>,
-    pub role: Option<String>,
+    pub role_target: Option<UserRoleTarget>,
     pub status: Option<String>,
 }
 
@@ -179,7 +272,7 @@ impl std::fmt::Debug for CreateUserInput {
             .field("email", &self.email)
             .field("password", &"<redacted>")
             .field("name", &self.name)
-            .field("role", &self.role)
+            .field("role_target", &self.role_target)
             .field("status", &self.status)
             .finish()
     }

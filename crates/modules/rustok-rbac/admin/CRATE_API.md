@@ -1,7 +1,7 @@
 # rustok-rbac-admin / CRATE_API
 
 ## Platform Capability Bindings
-- Implements Leptos FFA UI components for RBAC runtime overview, role create/update/delete, and permissions inspection.
+- Implements Leptos FFA UI components for RBAC runtime overview, role create/update/delete/assignment, and permissions inspection.
 - Integrates with `rustok-grid-leptos`, `rustok-ui-leptos`, `rustok-ui-transport`, `rustok-graphql`, `rustok-ui-core`, `rustok-ui-i18n`, and `rustok-auth-ui`.
 
 ## Domain Collaborations
@@ -32,4 +32,5 @@
 - Both transports preserve the full routed content locale so saved role names match the role directory.
 - Editing requires the selected role UUID and slug; either transport checks the update receipt. Both Leptos transports omit unchanged metadata. A removed description is explicit null and leaving a form unchanged sends no mutation.
 - Deletion sends the confirmed UUID, slug, grant snapshot and metadata snapshot through either transport and requires a matching owner receipt.
+- Native role writes require the overview tenant UUID and authenticated session. Standalone GraphQL role writes require the original routed tenant and bearer session. A fallback read cannot authorize a different write transport.
 - Mutations are at-most-once and never retry through the other adapter after an uncertain result.

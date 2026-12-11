@@ -463,10 +463,10 @@ async fn setup_publisher_and_signer(
         )
         .await
         .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
-    credentials
-        .ensure_valid()
+    let auth = credentials
+        .registry_auth_for(target)
         .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
-    let publisher = OciDistributionArtifactPublisher::strict(credentials.registry_auth())
+    let publisher = OciDistributionArtifactPublisher::strict(auth)
         .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
     Ok((publisher, signer, credentials))
 }

@@ -11,6 +11,17 @@ This package provides the administration interface for tenant roles, permissions
 - **User Role Assignments**: Assign only roles present in the tenant catalog. The generic dialog starts without a role, and row actions bind the selected user and dashboard session. An empty or failed catalog does not produce fallback roles. The selection is pinned to the role UUID. The client confirms success only when the owner acknowledges the exact user, role UUID and slug.
 - **System Safeguards**: Protects system built-in roles (`super_admin`, `admin`, `manager`, `customer`) against unauthorized creation and prevents deletion of the core `super_admin` identity. Deletion is bound to the confirmed role UUID and slug, not the current occupant of a reused slug.
 
+## Mutation and loading behavior
+
+The dashboard has one overview loader and retries that whole GraphQL operation
+on failure. Empty roles or catalog arrays are valid results. The same overview
+loads separate owner hints for role definitions and user assignment; clients
+do not derive write visibility from role names or read access. Role dialogs allow
+only one submission at a time and stay open while it is pending. An unchanged
+edit closes without sending a mutation. Creation requires a matching receipt
+with the new role UUID and both edit snapshots before adding a row locally.
+The browser does not automatically retry a role mutation after a failed response.
+
 ## Architecture
 
 - **Host Integration**: Registers `/dashboard/roles` under the `Access Control` navigation group via `@/modules/registry`.

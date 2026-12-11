@@ -7,9 +7,11 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Select, SelectOption};
 
-use crate::core::{UserEditFormValues, graphql_user_view, prepare_update_user_input};
+use crate::core::{
+    UserEditFormValues, graphql_user_view, prepare_update_user_input, selected_user_role,
+};
 use crate::i18n::{auth_transport_error_message, t};
-use crate::model::{UserRoleChoice, UserRoleTarget};
+use crate::model::{UserAdminScope, UserRoleChoice, matches_user_identity};
 use crate::transport::{
     delete_user_details, fetch_user, fetch_user_role_choices, update_user_details,
 };
@@ -64,12 +66,18 @@ fn edit_choices(current: &str, choices: &[(&str, &str)]) -> Vec<SelectOption> {
     options
 }
 
-#[derive(Clone)]
-struct UserEditBaseline {
+#[derive(Clone, PartialEq, Eq)]
+struct UserDetailsIntent {
     id: String,
-    form: UserEditFormValues,
     tenant: Option<String>,
     token: Option<String>,
+    scope: UserAdminScope,
+}
+
+#[derive(Clone)]
+struct UserEditBaseline {
+    intent: UserDetailsIntent,
+    form: UserEditFormValues,
     revision: u64,
 }
 
@@ -97,20 +105,24 @@ pub fn UserDetails() -> impl IntoView {
     let navigate = use_navigate();
     let params = use_params::<UserParams>();
 
+    let current_user_id = move || {
+        params.with(|params| {
+            params
+                .as_ref()
+                .ok()
+                .and_then(|params| params.id.clone())
+                .unwrap_or_default()
+        })
+    };
+    let intent_is_current = move |intent: &UserDetailsIntent| {
+        matches_user_identity(&current_user_id(), &intent.id)
+            && token.try_get_untracked().as_ref() == Some(&intent.token)
+            && tenant.try_get_untracked().as_ref() == Some(&intent.tenant)
+    };
     let user_resource = loaded_resource(
-        move || params.with(|params| params.as_ref().ok().and_then(|params| params.id.clone())),
-        move |_| {
-            let token_value = token.get();
-            let tenant_value = tenant.get();
-            let user_id = params.with(|params| {
-                params
-                    .as_ref()
-                    .ok()
-                    .and_then(|params| params.id.clone())
-                    .unwrap_or_default()
-            });
-
-            async move { fetch_user(user_id, token_value, tenant_value).await }
+        move || (current_user_id(), token.get(), tenant.get()),
+        move |(user_id, token_value, tenant_value)| async move {
+            fetch_user(user_id, token_value, tenant_value).await
         },
     );
 
@@ -123,7 +135,7 @@ pub fn UserDetails() -> impl IntoView {
     let (role_choices, set_role_choices) = signal(RoleChoicesState::Loading);
     let (form_state, set_form_state) = signal(FormState::idle());
 
-    let (show_delete_confirm, set_show_delete_confirm) = signal(false);
+    let (delete_intent, set_delete_intent) = signal(None::<UserDetailsIntent>);
     let (delete_form_state, set_delete_form_state) = signal(FormState::idle());
 
     let navigate_back = navigate.clone();
@@ -138,18 +150,47 @@ pub fn UserDetails() -> impl IntoView {
     };
     let cancel_edit = Callback::new(move |_| close_edit());
 
+    let observed_user = move || {
+        let snapshot = user_resource.get_untracked()?.ok()?;
+        let user = snapshot.user?;
+        let intent = UserDetailsIntent {
+            id: user.id.clone(),
+            scope: snapshot.scope?,
+            token: token.get_untracked(),
+            tenant: tenant.get_untracked(),
+        };
+        intent_is_current(&intent).then_some((intent, user))
+    };
+
+    Effect::new(move |_| {
+        current_user_id();
+        token.track();
+        tenant.track();
+        if edit_baseline.with_untracked(|value| {
+            value
+                .as_ref()
+                .is_some_and(|baseline| !intent_is_current(&baseline.intent))
+        }) {
+            close_edit();
+        }
+        if delete_intent.with_untracked(|value| {
+            value
+                .as_ref()
+                .is_some_and(|intent| !intent_is_current(intent))
+        }) {
+            set_delete_intent.set(None);
+            set_delete_form_state.set(FormState::idle());
+        }
+    });
+
     let save_user = Callback::new(move |_| {
-        if form_state.get_untracked().is_submitting {
+        if form_state.get_untracked().is_submitting || delete_intent.get_untracked().is_some() {
             return;
         }
         let Some(baseline) = edit_baseline.get_untracked() else {
             return;
         };
-        let current_user_id = params.with(|p| p.as_ref().ok().and_then(|p| p.id.clone()));
-        if current_user_id.as_deref() != Some(baseline.id.as_str())
-            || token.get_untracked() != baseline.token
-            || tenant.get_untracked() != baseline.tenant
-        {
+        if !intent_is_current(&baseline.intent) {
             close_edit();
             return;
         }
@@ -158,16 +199,7 @@ pub fn UserDetails() -> impl IntoView {
             None
         } else {
             let target = role_choices.with_untracked(|state| match state {
-                RoleChoicesState::Ready(choices) => {
-                    let id = uuid::Uuid::parse_str(&selected).ok()?;
-                    choices
-                        .iter()
-                        .find(|choice| choice.id == id)
-                        .map(|choice| UserRoleTarget {
-                            id: choice.id,
-                            slug: choice.slug.clone(),
-                        })
-                }
+                RoleChoicesState::Ready(choices) => selected_user_role(choices, &selected),
                 RoleChoicesState::Loading | RoleChoicesState::Unavailable => None,
             });
             let Some(target) = target else {
@@ -188,14 +220,29 @@ pub fn UserDetails() -> impl IntoView {
             close_edit();
             return;
         };
-        let user_id = baseline.id;
-        let token_val = baseline.token;
-        let tenant_val = baseline.tenant;
+        let intent = baseline.intent;
+        let revision = baseline.revision;
 
         set_form_state.set(FormState::submitting());
 
         spawn_local(async move {
-            match update_user_details(token_val, tenant_val, user_id, input).await {
+            let result = update_user_details(
+                intent.token.clone(),
+                intent.tenant.clone(),
+                intent.scope.clone(),
+                intent.id.clone(),
+                input,
+            )
+            .await;
+            let current = edit_baseline.try_with_untracked(|value| {
+                value
+                    .as_ref()
+                    .is_some_and(|baseline| baseline.revision == revision)
+            }) == Some(true);
+            if !current || !intent_is_current(&intent) {
+                return;
+            }
+            match result {
                 Ok(_) => {
                     set_form_state.set(FormState::idle());
                     set_is_editing.set(false);
@@ -211,34 +258,55 @@ pub fn UserDetails() -> impl IntoView {
         });
     });
 
+    let open_delete = Callback::new(move |_| {
+        if !is_editing.get_untracked()
+            && !delete_form_state.get_untracked().is_submitting
+            && let Some((intent, _)) = observed_user()
+        {
+            set_delete_form_state.set(FormState::idle());
+            set_delete_intent.set(Some(intent));
+        }
+    });
+
     let confirm_delete = {
         let navigate = navigate.clone();
         Callback::new(move |_| {
-            let user_id = params.with(|p| {
-                p.as_ref()
-                    .ok()
-                    .and_then(|p| p.id.clone())
-                    .unwrap_or_default()
-            });
-            let token_val = token.get();
-            let tenant_val = tenant.get();
-
+            if delete_form_state.get_untracked().is_submitting {
+                return;
+            }
+            let Some(intent) = delete_intent.get_untracked() else {
+                return;
+            };
+            if !intent_is_current(&intent) {
+                set_delete_intent.set(None);
+                return;
+            }
             set_delete_form_state.set(FormState::submitting());
 
             let navigate_to_users = navigate.clone();
             spawn_local(async move {
-                match delete_user_details(token_val, tenant_val, user_id).await {
-                    Ok(_) => {
-                        navigate_to_users("/users", Default::default());
-                    }
-                    Err(e) => {
-                        set_delete_form_state.set(FormState::with_form_error(locale.with_value(
-                            |locale| {
-                                auth_transport_error_message(locale.as_deref(), &e.to_string())
-                            },
-                        )));
-                        set_show_delete_confirm.set(false);
-                    }
+                let result = delete_user_details(
+                    intent.token.clone(),
+                    intent.tenant.clone(),
+                    intent.scope.clone(),
+                    intent.id.clone(),
+                )
+                .await;
+                if delete_intent.try_with_untracked(|value| value.as_ref() == Some(&intent))
+                    != Some(true)
+                    || !intent_is_current(&intent)
+                {
+                    return;
+                }
+                set_delete_intent.set(None);
+                set_delete_form_state.set(FormState::idle());
+                match result {
+                    Ok(()) => navigate_to_users("/users", Default::default()),
+                    Err(error) => set_form_state.set(FormState::with_form_error(
+                        locale.with_value(|locale| {
+                            auth_transport_error_message(locale.as_deref(), &error.to_string())
+                        }),
+                    )),
                 }
             });
         })
@@ -257,13 +325,18 @@ pub fn UserDetails() -> impl IntoView {
                     >
                         {t_local("users.detail.back", "Back to users")}
                     </Button>
-                    <Show when=move || !is_editing.get()>
+                    <Suspense fallback=|| ()>
+                    <Show when=move || !is_editing.get()
+                        && user_resource.with(|response| response.as_ref().is_some_and(|result|
+                            result.as_ref().is_ok_and(|snapshot| snapshot.user.is_some() && snapshot.scope.is_some())
+                        ))>
                         <Button
                             on_click=move |_| {
-                                if let Some(Ok(ref resp)) = user_resource.get()
-                                    && let Some(ref user) = resp.user
-                                {
-                                    let user = graphql_user_view(user.clone(), String::new());
+                                if delete_intent.get_untracked().is_some() {
+                                    return;
+                                }
+                                if let Some((intent, user)) = observed_user() {
+                                    let user = graphql_user_view(user, String::new());
                                     let (_, set_n) = edit_name;
                                     let (_, set_r) = edit_role;
                                     let (_, set_s) = edit_status;
@@ -272,13 +345,9 @@ pub fn UserDetails() -> impl IntoView {
                                     set_s.set(choice_value(&user.edit_form.status, STATUS_OPTIONS));
                                     let revision = edit_revision.get_untracked().wrapping_add(1);
                                     set_edit_revision.set(revision);
-                                    let token_value = token.get_untracked();
-                                    let tenant_value = tenant.get_untracked();
                                     set_edit_baseline.set(Some(UserEditBaseline {
-                                        id: user.id,
+                                        intent: intent.clone(),
                                         form: user.edit_form,
-                                        tenant: tenant_value.clone(),
-                                        token: token_value.clone(),
                                         revision,
                                     }));
                                     set_role_choices.set(RoleChoicesState::Loading);
@@ -286,15 +355,12 @@ pub fn UserDetails() -> impl IntoView {
                                     set_is_editing.set(true);
                                     spawn_local(async move {
                                         let result = fetch_user_role_choices(
-                                            token_value.clone(), tenant_value.clone(),
+                                            intent.token.clone(), intent.tenant.clone(), intent.scope.clone(),
                                         ).await;
                                         let current = edit_baseline.try_with_untracked(|baseline|
                                             baseline.as_ref().is_some_and(|baseline| baseline.revision == revision)
                                         ) == Some(true);
-                                        if current
-                                            && token.try_get_untracked() == Some(token_value)
-                                            && tenant.try_get_untracked() == Some(tenant_value)
-                                        {
+                                        if current && intent_is_current(&intent) {
                                             set_role_choices.set(match result {
                                                 Ok(choices) => RoleChoicesState::Ready(choices),
                                                 Err(_) => RoleChoicesState::Unavailable,
@@ -308,12 +374,13 @@ pub fn UserDetails() -> impl IntoView {
                             {t_local("users.detail.edit", "Edit")}
                         </Button>
                         <Button
-                            on_click=move |_| set_show_delete_confirm.set(true)
+                            on_click=open_delete
                             class="border border-destructive/30 bg-transparent text-destructive hover:bg-destructive/10"
                         >
                             {t_local("users.detail.delete", "Delete")}
                         </Button>
                     </Show>
+                    </Suspense>
                     <Show when=move || is_editing.get()>
                         <Button
                             on_click=save_user
@@ -343,7 +410,7 @@ pub fn UserDetails() -> impl IntoView {
                 </div>
             </Show>
 
-            <Show when=move || show_delete_confirm.get()>
+            <Show when=move || delete_intent.with(Option::is_some)>
                 <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
                     <div class="w-full max-w-sm rounded-xl border border-border bg-card p-6 shadow-xl">
                         <h3 class="mb-2 text-lg font-semibold text-card-foreground">
@@ -352,11 +419,6 @@ pub fn UserDetails() -> impl IntoView {
                         <p class="mb-4 text-sm text-muted-foreground">
                             {t_local("users.detail.deleteConfirmText", "This action cannot be undone. The user will be permanently removed.")}
                         </p>
-                        <Show when=move || delete_form_state.get().form_error.is_some()>
-                            <div class="mb-3 rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
-                                {move || delete_form_state.get().form_error.unwrap_or_default()}
-                            </div>
-                        </Show>
                         <div class="flex gap-3">
                             <Button
                                 on_click=confirm_delete
@@ -370,7 +432,7 @@ pub fn UserDetails() -> impl IntoView {
                                 }}
                             </Button>
                             <Button
-                                on_click=move |_| set_show_delete_confirm.set(false)
+                                on_click=move |_| set_delete_intent.set(None)
                                 class="flex-1 border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
                                 disabled=Signal::derive(move || delete_form_state.get().is_submitting)
                             >

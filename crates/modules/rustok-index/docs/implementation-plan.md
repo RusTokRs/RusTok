@@ -319,11 +319,17 @@ the existing evidence for the first Direct Query Graph slice.
       deleted and unknown categories, and a product assigned only to the child.
       Request the parent. Assert inclusion, sibling exclusion, exact total, ordering,
       facets and an empty result for missing categories. Repeat after reparenting.
-- [ ] Reuse Product's Taxonomy resolution through an owner contract. Handle an empty
-      subtree explicitly. For an expansion beyond the predicate budget, keep the
-      complete owner path. Never truncate IDs. Compare the entire
-      [StorefrontProductList](../../rustok-product/ports/src/types.rs) including locale
-      fallback, handles, tags, media, currency and price. Verify the separate facet result.
+- [x] Reuse Product's typed category and attribute resolutions, including the
+      selected remote owner, in the non-serving comparison. An empty subtree
+      matches nothing; an expansion beyond the comparison budget is rejected,
+      never truncated. The authoritative Product read is unchanged. See the
+      [predicate contract](m7-product-storefront-parity-gate.md#separate-product-attribute-filter-resolution).
+- [ ] Retain selected-profile evidence comparing the entire
+      [StorefrontProductList](../../rustok-product/ports/src/types.rs) for combined
+      category and attribute filters, including locale fallback, handles, tags,
+      media, currency and price. The [loopback fixture](m7-product-storefront-parity-gate.md#combined-filter-cards-and-facets)
+      passed on disposable PostgreSQL 16.16 with native Pricing. Selected
+      deployment-profile evidence is still pending.
 - [x] Record the owner consistency contract. The typed Product list now shares one
       PostgreSQL read snapshot for count, fetch and native card details. The retained
       PostgreSQL packet covers concurrent publish, category move and channel revocation.
@@ -941,8 +947,8 @@ returning to Outbox after drain. The default-off
 [SalesChannel Events path](m7-sales-channel-source.md#incremental-delivery-through-events)
 reuses that selection and the exact owner revision source. No local result authorizes
 consumer or Storefront cutover.
-The unserved Storefront comparison opts into the first admitted lexical locale
-after the requested and fallback pair, while the generic default stays null.
+The non-serving Storefront comparison uses only the requested locale and the
+site default for public copy. It does not fall back to a third language.
 Embedded non-serving card comparison includes primary media, localized alt text and
 Pricing-owned channel/currency handling. The retained facet comparison exercises exact
 Index counts against a bounded Product fixture; live aggregate facets remain owner-native.

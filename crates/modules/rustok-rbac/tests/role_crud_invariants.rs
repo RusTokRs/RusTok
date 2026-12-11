@@ -285,6 +285,39 @@ async fn rbac_navigation_hint_matches_read_admission_without_role_names() {
 }
 
 #[tokio::test]
+async fn rbac_write_capabilities_distinguish_definitions_from_membership() {
+    let db = setup_test_db().await;
+    for (permission, manage_definitions, assign_users) in [
+        (Permission::USERS_READ, false, false),
+        (Permission::SETTINGS_MANAGE, true, false),
+        (Permission::USERS_MANAGE, true, true),
+        (Permission::POSTS_MANAGE, false, false),
+    ] {
+        let schema = test_schema(db.clone(), Uuid::new_v4(), Uuid::new_v4(), vec![permission]);
+        let response = schema
+            .execute("{ rbacWriteCapabilities { manageRoleDefinitions assignUserRoles } }")
+            .await;
+        assert!(response.errors.is_empty(), "{:?}", response.errors);
+        assert_eq!(
+            response.data.into_json().unwrap()["rbacWriteCapabilities"],
+            serde_json::json!({
+                "manageRoleDefinitions": manage_definitions,
+                "assignUserRoles": assign_users,
+            })
+        );
+    }
+    let schema = Schema::build(RbacQuery, RbacMutation, EmptySubscription).finish();
+    let response = schema
+        .execute("{ rbacWriteCapabilities { manageRoleDefinitions assignUserRoles } }")
+        .await;
+    assert!(response.errors.is_empty(), "{:?}", response.errors);
+    assert_eq!(
+        response.data.into_json().unwrap()["rbacWriteCapabilities"],
+        serde_json::json!({ "manageRoleDefinitions": false, "assignUserRoles": false })
+    );
+}
+
+#[tokio::test]
 async fn rbac_navigation_hint_denies_delegated_service_and_cross_tenant_principals() {
     let tenant_id = Uuid::new_v4();
     for (kind, routed_tenant_id) in [
@@ -296,7 +329,7 @@ async fn rbac_navigation_hint_denies_delegated_service_and_cross_tenant_principa
             user_id: Uuid::new_v4(),
             session_id: Uuid::new_v4(),
             tenant_id,
-            permissions: vec![Permission::SETTINGS_MANAGE],
+            permissions: vec![Permission::USERS_MANAGE],
             client_id: None,
             scopes: Vec::new(),
             grant_type: "direct".to_string(),
@@ -315,9 +348,16 @@ async fn rbac_navigation_hint_denies_delegated_service_and_cross_tenant_principa
             .data(AuthPrincipalContext::new(kind))
             .data(tenant)
             .finish();
-        let response = schema.execute("{ rbacReadAllowed }").await;
+        let response = schema
+            .execute("{ rbacReadAllowed rbacWriteCapabilities { manageRoleDefinitions assignUserRoles } }")
+            .await;
         assert!(response.errors.is_empty(), "{:?}", response.errors);
-        assert_eq!(response.data.into_json().unwrap()["rbacReadAllowed"], false);
+        let data = response.data.into_json().unwrap();
+        assert_eq!(data["rbacReadAllowed"], false);
+        assert_eq!(
+            data["rbacWriteCapabilities"],
+            serde_json::json!({ "manageRoleDefinitions": false, "assignUserRoles": false })
+        );
         assert!(!schema.execute("{ roles { slug } }").await.errors.is_empty());
     }
 }

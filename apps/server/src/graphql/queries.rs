@@ -96,25 +96,10 @@ fn build_control_from_context(ctx: &Context<'_>) -> Result<SharedBuildControl> {
         })
 }
 
-/// User directory searches are literal substrings, not user-controlled LIKE
-/// patterns. The pipe escape is explicit so %, _ and | keep their meaning.
-fn literal_user_search_pattern(search: &str) -> String {
-    let mut pattern = String::with_capacity(search.len() + 2);
-    pattern.push('%');
-    for ch in search.chars() {
-        if matches!(ch, '|' | '%' | '_') {
-            pattern.push('|');
-        }
-        pattern.push(ch);
-    }
-    pattern.push('%');
-    pattern
-}
-
 fn user_directory_search_condition(search: &str) -> Condition {
     use sea_orm::ExprTrait;
 
-    let pattern = literal_user_search_pattern(search);
+    let pattern = rustok_auth::validation::literal_user_search_pattern(search);
     Condition::any()
         .add(Expr::col(UsersColumn::Email).like(LikeExpr::new(pattern.clone()).escape('|')))
         .add(Expr::col(UsersColumn::Name).like(LikeExpr::new(pattern).escape('|')))
@@ -1203,12 +1188,14 @@ impl RootQuery {
             .order_by_asc(UsersColumn::Id);
 
         if let Some(filter) = filter {
-            if let Some(role) = filter.role {
-                let role: rustok_core::UserRole = role.into();
-                let user_ids = RbacService::get_user_ids_for_role(db, &tenant.id, role)
-                    .await
-                    .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
-                query = query.filter(UsersColumn::Id.is_in(user_ids));
+            if let Some(role_slug) = rustok_auth::validation::normalize_user_role_filter(
+                filter.role_slug.as_deref().unwrap_or_default(),
+            )
+            .map_err(|error| <FieldError as GraphQLError>::bad_user_input(&error.to_string()))?
+            {
+                query = query.filter(UsersColumn::Id.in_subquery(
+                    rustok_rbac::tenant_role_user_ids_query(tenant.id, &role_slug),
+                ));
             }
 
             if let Some(status) = filter.status {
@@ -1539,7 +1526,10 @@ mod tests {
     fn user_search_treats_sql_wildcards_as_literal_text() {
         use sea_orm::{DbBackend, EntityTrait, QueryFilter, QueryOrder, QueryTrait};
 
-        assert_eq!(super::literal_user_search_pattern("a%_b|c"), "%a|%|_b||c%");
+        assert_eq!(
+            rustok_auth::validation::literal_user_search_pattern("a%_b|c"),
+            "%a|%|_b||c%"
+        );
         let query = crate::models::users::Entity::find()
             .filter(super::user_directory_search_condition("test_%"))
             .order_by_asc(super::UsersColumn::CreatedAt)

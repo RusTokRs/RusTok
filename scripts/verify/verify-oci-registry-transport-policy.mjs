@@ -5,7 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const policyPath = path.join(root, 'crates/modules/rustok-modules/src/oci.rs');
+const publicationPath = path.join(root, 'crates/modules/rustok-modules/src/oci.rs');
 const transportPath = path.join(root, 'crates/modules/rustok-modules/src/oci_transport.rs');
 
 function fail(message) {
@@ -13,7 +13,7 @@ function fail(message) {
 }
 
 try {
-  const policy = fs.readFileSync(policyPath, 'utf8');
+  const publication = fs.readFileSync(publicationPath, 'utf8');
   const transport = fs.readFileSync(transportPath, 'utf8');
   for (const marker of [
     'pub struct OciRegistryTransportPolicy',
@@ -25,9 +25,8 @@ try {
     'max_retries: u8',
     'max_transfer_bytes: u64',
     'max_decompressed_bytes: u64',
-    'strict_oci_registry_transport',
   ]) {
-    if (!policy.includes(marker)) fail(`OCI transport policy is missing marker: ${marker}`);
+    if (!transport.includes(marker)) fail(`OCI transport policy is missing marker: ${marker}`);
   }
 
   const clientConstruction = transport.slice(
@@ -54,7 +53,10 @@ try {
     }
   }
 
-  const validation = policy.slice(policy.indexOf('pub fn validate(&self) -> Result<(), String>'));
+  const validation = transport.slice(
+    transport.indexOf('pub fn validate(&self) -> Result<(), OciTransportError>'),
+    transport.indexOf('const OCI_MANIFEST_ACCEPT'),
+  );
   for (const marker of [
     'self.allow_redirects',
     'self.allow_cross_host_auth',
@@ -78,6 +80,20 @@ try {
     if (!transport.includes(marker)) {
       fail(`strict OCI transport is missing a required boundary control: ${marker}`);
     }
+  }
+
+  if (!publication.includes('OciRegistryTransport::with_policy(OciRegistryTransportPolicy::strict())')) {
+    fail('OCI adapters must construct the strict registry transport');
+  }
+
+  const dynamicPublication = publication.slice(
+    publication.indexOf('impl OciArtifactPublisher for OciDistributionArtifactPublisher'),
+    publication.indexOf('pub async fn resolve_cosign_signature'),
+  );
+  if (!/let digest = self\s*\.client\s*\.push_artifact\(/.test(dynamicPublication)
+      || !dynamicPublication.includes('self.verify_published_reference(&target, digest).await')
+      || dynamicPublication.includes('resolve_published_reference(')) {
+    fail('dynamic module publication must verify the uploaded manifest by digest, not by tag');
   }
 
   console.log('[verify-oci-registry-transport-policy] strict OCI transport policy verified');

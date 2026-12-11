@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rustok_modules::{
     ArtifactAdmissionLimits, OciArtifactPublicationBundle, OciArtifactPublicationError,
@@ -6,6 +6,7 @@ use rustok_modules::{
     OciDistributionArtifactPublisher,
 };
 use thiserror::Error;
+use tokio::time::{Instant, timeout_at};
 
 use crate::{
     CosignArtifactSigner, CosignAttestationPredicate, CosignSigningError, RegistryCredentialBroker,
@@ -37,9 +38,8 @@ pub enum SignedOciArtifactPublicationError {
 /// artifact with Cosign, creates the required SLSA and CycloneDX Cosign
 /// attestations. This is the single credential/signing path shared by isolated
 /// build workers and owner-receipted publication workers. The independent
-/// verifier records the digest of its actual verified evidence output, so this
-/// boundary does not assume a legacy Cosign attestation tag or one registry
-/// referrer layout.
+/// verifier records the digest of its actual verified evidence output rather
+/// than treating an attestation discovery tag as identity.
 pub async fn publish_signed_oci_artifact(
     credentials: &dyn RegistryCredentialBroker,
     signer: &CosignArtifactSigner,
@@ -52,6 +52,9 @@ pub async fn publish_signed_oci_artifact(
     if execution_timeout.is_zero() {
         return Err(SignedOciArtifactPublicationError::TimedOut);
     }
+    let deadline = Instant::now()
+        .checked_add(execution_timeout)
+        .ok_or(SignedOciArtifactPublicationError::Rejected)?;
     target
         .validate()
         .map_err(|_| SignedOciArtifactPublicationError::Rejected)?;
@@ -60,65 +63,60 @@ pub async fn publish_signed_oci_artifact(
             "credential broker or Cosign deployment identity is not ready".to_string(),
         ));
     }
-    let deadline = Instant::now() + execution_timeout;
-    let acquire_timeout = remaining(deadline)?;
-    let credential_lease = tokio::time::timeout(
-        acquire_timeout,
-        credentials.acquire(target, acquire_timeout + credential_lease_safety_margin),
-    )
-    .await
-    .map_err(|_| SignedOciArtifactPublicationError::TimedOut)?
-    .map_err(map_credential_error)?;
-    credential_lease
-        .ensure_valid()
-        .map_err(|_| SignedOciArtifactPublicationError::Rejected)?;
-    let publisher = OciDistributionArtifactPublisher::strict(credential_lease.registry_auth())
+    let minimum_ttl = remaining(deadline)?
+        .checked_add(credential_lease_safety_margin)
+        .ok_or(SignedOciArtifactPublicationError::Rejected)?;
+    let credential_lease = timeout_at(deadline, credentials.acquire(target, minimum_ttl))
+        .await
+        .map_err(|_| SignedOciArtifactPublicationError::TimedOut)?
+        .map_err(map_credential_error)?;
+    let auth = credential_lease
+        .registry_auth_for(target)
+        .map_err(map_credential_error)?;
+    let publisher = OciDistributionArtifactPublisher::strict(auth)
         .map_err(|error| SignedOciArtifactPublicationError::Unavailable(error.to_string()))?;
     let sbom = bundle.sbom.clone();
     let provenance = bundle.provenance.clone();
-    let publication_timeout = remaining(deadline)?;
-    let artifact = tokio::time::timeout(
-        publication_timeout,
-        publisher.publish(target.clone(), bundle, limits),
-    )
-    .await
-    .map_err(|_| SignedOciArtifactPublicationError::TimedOut)?
-    .map_err(map_oci_publication_error)?;
-    let signing_timeout = remaining(deadline)?;
+    credential_lease
+        .ensure_valid_for(remaining(deadline)?)
+        .map_err(map_credential_error)?;
+    let artifact = timeout_at(deadline, publisher.publish(target.clone(), bundle, limits))
+        .await
+        .map_err(|_| SignedOciArtifactPublicationError::TimedOut)?
+        .map_err(map_oci_publication_error)?;
     signer
-        .sign(&artifact, &credential_lease, signing_timeout)
+        .sign_until(&artifact, &credential_lease, deadline)
         .await
         .map_err(map_signing_error)?;
-    let provenance_timeout = remaining(deadline)?;
     signer
-        .attest(
+        .attest_until(
             &artifact,
             &credential_lease,
             CosignAttestationPredicate::SlsaProvenance,
             &provenance.bytes,
-            provenance_timeout,
+            deadline,
         )
         .await
         .map_err(map_signing_error)?;
-    let sbom_timeout = remaining(deadline)?;
     signer
-        .attest(
+        .attest_until(
             &artifact,
             &credential_lease,
             CosignAttestationPredicate::CycloneDx,
             &sbom.bytes,
-            sbom_timeout,
+            deadline,
         )
         .await
         .map_err(map_signing_error)?;
-    let signature_timeout = remaining(deadline)?;
-    let signature_manifest = tokio::time::timeout(
-        signature_timeout,
+    remaining(deadline)?;
+    let signature_manifest = timeout_at(
+        deadline,
         publisher.resolve_cosign_signature(target, &artifact),
     )
     .await
     .map_err(|_| SignedOciArtifactPublicationError::TimedOut)?
     .map_err(map_oci_publication_error)?;
+    remaining(deadline)?;
     Ok(SignedOciArtifactPublicationReceipt {
         artifact,
         signature_manifest,

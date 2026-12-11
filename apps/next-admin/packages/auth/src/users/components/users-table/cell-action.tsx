@@ -18,53 +18,25 @@ import {
   Shield
 } from 'lucide-react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { toast } from 'sonner';
-import { AssignRoleDialog, listRoles, type RoleInfo } from '@rustok/rbac-admin';
-import { useDashboardSessionScope, type DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
+import { useRbacReadAccess } from '@/shared/lib/rbac-read-access';
+import { UserRoleDialog } from '../user-role-dialog';
 import { useTranslations } from '@rustok/next-fluent/client';
 import type { User } from '@/entities/user';
 
 interface CellActionProps {
   data: User;
+  onRoleAssigned: () => void;
 }
 
-function UserRoleDialog({ data, scope, onClose, onSuccess }: {
-  data: User;
-  scope: DashboardSessionScope;
-  onClose: () => void;
-  onSuccess: () => void;
-}) {
+export const CellAction: React.FC<CellActionProps> = ({ data, onRoleAssigned }) => {
   const t = useTranslations('users');
-  const { tenantSlug, tenantId, sessionId } = scope;
-  const [roles, setRoles] = React.useState<RoleInfo[]>([]);
-
-  React.useEffect(() => {
-    let active = true;
-    listRoles({ tenantSlug, tenantId, expectedSessionId: sessionId })
-      .then((result) => { if (active) setRoles(result); })
-      .catch(() => { if (active) toast.error(t('toast.load.error')); });
-    return () => { active = false; };
-  }, [tenantSlug, tenantId, sessionId, t]);
-
-  return <AssignRoleDialog
-    open
-    onOpenChange={(open) => { if (!open) onClose(); }}
-    roles={roles}
-    defaultUserId={data.id}
-    tenantSlug={tenantSlug}
-    tenantId={tenantId}
-    expectedSessionId={sessionId}
-    onSuccess={onSuccess}
-  />;
-}
-
-export const CellAction: React.FC<CellActionProps> = ({ data }) => {
-  const t = useTranslations('users');
-  const router = useRouter();
-  const { scope } = useDashboardSessionScope();
+  const { scope, canAssignUserRoles } = useRbacReadAccess();
   const [roleDialogKey, setRoleDialogKey] = React.useState<string | null>(null);
-  const targetKey = scope ? JSON.stringify([scope.key, data.id]) : null;
+  const targetKey = scope && canAssignUserRoles ? JSON.stringify([scope.key, data.id]) : null;
+  React.useEffect(() => {
+    setRoleDialogKey((open) => open === targetKey ? open : null);
+  }, [targetKey]);
 
   const handleCopyId = () => {
     navigator.clipboard.writeText(data.id);
@@ -85,9 +57,11 @@ export const CellAction: React.FC<CellActionProps> = ({ data }) => {
           <DropdownMenuItem onClick={handleCopyId}>
             <Copy className='mr-2 h-4 w-4' /> {t('action.copy.id')}
           </DropdownMenuItem>
-          <DropdownMenuItem disabled={!targetKey} onClick={() => setRoleDialogKey(targetKey)}>
-            <Shield className='mr-2 h-4 w-4' /> {t('action.change.role')}
-          </DropdownMenuItem>
+          {targetKey && (
+            <DropdownMenuItem onClick={() => setRoleDialogKey(targetKey)}>
+              <Shield className='mr-2 h-4 w-4' /> {t('action.change.role')}
+            </DropdownMenuItem>
+          )}
           <DropdownMenuSeparator />
           <DropdownMenuItem asChild>
             <Link href={`/dashboard/users/${data.id}`}>
@@ -106,10 +80,10 @@ export const CellAction: React.FC<CellActionProps> = ({ data }) => {
       {scope && targetKey && roleDialogKey === targetKey && (
         <UserRoleDialog
           key={targetKey}
-          data={data}
+          userId={data.id}
           scope={scope}
           onClose={() => setRoleDialogKey(null)}
-          onSuccess={() => router.refresh()}
+          onAssigned={onRoleAssigned}
         />
       )}
     </>

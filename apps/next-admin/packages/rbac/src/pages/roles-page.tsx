@@ -10,10 +10,11 @@ import { DataTableSkeleton } from '@/widgets/data-table';
 import { loadRbacOverview, type RbacOverview } from '../api/roles';
 import { RbacView } from '../components/rbac-view';
 
-function OverviewLoader({ tenantSlug, tenantId, expectedSessionId }: {
+function OverviewLoader({ tenantSlug, tenantId, expectedSessionId, onAuthorityChanged }: {
   tenantSlug: string;
   tenantId: string;
   expectedSessionId: string;
+  onAuthorityChanged: () => void;
 }) {
   const t = useTranslations('rbac');
   const [attempt, setAttempt] = React.useState(0);
@@ -39,7 +40,9 @@ function OverviewLoader({ tenantSlug, tenantId, expectedSessionId }: {
   );
   if (!result.data) return <DataTableSkeleton columnCount={3} rowCount={4} />;
   return <RbacView roles={result.data.roles}
-    initialPlatformPermissions={result.data.platformPermissions}
+    platformPermissions={result.data.platformPermissions}
+    writeCapabilities={result.data.rbacWriteCapabilities}
+    onAuthorityChanged={onAuthorityChanged}
     tenantSlug={tenantSlug} tenantId={tenantId} expectedSessionId={expectedSessionId} />;
 }
 
@@ -57,5 +60,5 @@ export default function RolesPage() {
   );
   return <OverviewLoader key={access.scope.key}
     tenantSlug={access.scope.tenantSlug} tenantId={access.scope.tenantId}
-    expectedSessionId={access.scope.sessionId} />;
+    expectedSessionId={access.scope.sessionId} onAuthorityChanged={access.retry} />;
 }

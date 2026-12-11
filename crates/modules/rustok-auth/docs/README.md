@@ -1871,6 +1871,14 @@ registration to the write: the current admin port lacks that evidence. Other
 RBAC writers, artifact grants and cross-owner lock order still require audit.
 Source regressions authored; compilation and PostgreSQL contention unverified.
 
+Administrative creation with an explicit role uses the same persisted UUID
+and slug contract as assignment, for both built-in and custom roles. The
+GraphQL `CreateUserInput.roleTarget` replaces the enum-only `role` field.
+An omitted choice still uses the owner-managed default Customer role; a
+selected role does not enter the missing-default bootstrap path. The
+creation transaction rejects a mismatched destination before creating the
+account. Native and GraphQL clients submit the same role selection.
+
 ### Auth credential FK admission
 
 Migration 000007 guards PostgreSQL OAuth app tenant references, credential

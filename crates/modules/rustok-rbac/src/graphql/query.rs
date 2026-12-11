@@ -2,7 +2,9 @@ use super::control_plane::{
     availability_snapshot, requested_role_locale, require_direct_control_plane_user,
 };
 use super::types::{PlatformPermissionItem, RoleInfo};
-use crate::{has_control_plane_read_permission, load_tenant_permission_catalog_on};
+use crate::{
+    RbacWriteCapabilities, has_control_plane_read_permission, load_tenant_permission_catalog_on,
+};
 use async_graphql::{Context, FieldError, Object, Result};
 use rustok_api::{AuthContext, AuthPrincipalContext, TenantContext, graphql::GraphQLError};
 use sea_orm::DatabaseConnection;
@@ -33,6 +35,24 @@ impl RbacQuery {
         };
         require_direct_control_plane_user(auth, *principal, tenant.id).is_ok()
             && has_control_plane_read_permission(&auth.permissions)
+    }
+
+    /// UI visibility only. Every mutation independently rechecks live authority.
+    async fn rbac_write_capabilities(&self, ctx: &Context<'_>) -> RbacWriteCapabilities {
+        let (Some(auth), Some(principal), Some(tenant)) = (
+            ctx.data_opt::<AuthContext>(),
+            ctx.data_opt::<AuthPrincipalContext>(),
+            ctx.data_opt::<TenantContext>(),
+        ) else {
+            return RbacWriteCapabilities::default();
+        };
+        if auth.user_id.is_nil()
+            || auth.session_id.is_nil()
+            || require_direct_control_plane_user(auth, *principal, tenant.id).is_err()
+        {
+            return RbacWriteCapabilities::default();
+        }
+        RbacWriteCapabilities::from_admitted_permissions(&auth.permissions)
     }
 
     /// List all platform roles with their permission sets.

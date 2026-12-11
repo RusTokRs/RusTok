@@ -3,12 +3,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::{
-    CreateOAuthAppInput, GraphqlUser, GraphqlUserResponse, GraphqlUsersResponse, OAuthApp,
-    UpdateOAuthAppInput,
+    CreateOAuthAppInput, GraphqlUser, OAuthApp, UpdateOAuthAppInput, UserAdminScope,
+    UserDetailsSnapshot, UserListSnapshot,
 };
 
 #[cfg(feature = "ssr")]
-use crate::model::{AppType, GraphqlPageInfo, GraphqlUserEdge, GraphqlUsersConnection};
+use crate::model::{
+    AppType, GraphqlPageInfo, GraphqlUserEdge, GraphqlUsersConnection, USER_ADMIN_SCOPE_CHANGED,
+};
 #[cfg(feature = "ssr")]
 use rustok_api::HostRuntimeContext;
 #[cfg(feature = "ssr")]
@@ -117,7 +119,7 @@ pub async fn list_users_native(
     search: String,
     role: String,
     status: String,
-) -> Result<GraphqlUsersResponse, ServerFnError> {
+) -> Result<UserListSnapshot, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use base64::{Engine, engine::general_purpose::STANDARD};
@@ -140,60 +142,55 @@ pub async fn list_users_native(
         let app_ctx = AuthAdminRuntime::from_host(expect_context::<HostRuntimeContext>());
         let backend = app_ctx.db.get_database_backend();
         let page = page.max(1);
-        let limit = limit.clamp(1, 100);
-        let offset = (page - 1) * limit;
-        let search = search.trim().to_ascii_lowercase();
-        let role = role.trim().to_ascii_lowercase();
-        let status = status.trim().to_ascii_lowercase();
+        let limit = limit.clamp(1, crate::core::USER_LIST_MAX_PAGE_SIZE as i64);
+        let offset = crate::core::user_list_offset(page, limit)
+            .ok_or_else(|| server_error("User directory page is out of range"))?;
+        let search = search.trim();
+        let role_slug = rustok_auth::validation::normalize_user_role_filter(&role)
+            .map_err(|error| server_error(error.to_string()))?;
+        let status = match crate::core::user_list_status(&status) {
+            Some(status) => Some(status),
+            None if status.trim().is_empty() => None,
+            None => return Err(server_error("Unsupported user status")),
+        };
 
         let placeholder = |index: usize| match backend {
             DbBackend::Sqlite => format!("?{index}"),
             _ => format!("${index}"),
         };
 
-        let role_sql = r#"
-COALESCE((
-    SELECT r.slug
-    FROM user_roles ur
-    JOIN roles r ON r.id = ur.role_id
-    WHERE ur.user_id = u.id
-      AND r.tenant_id = u.tenant_id
-    ORDER BY CASE r.slug
-        WHEN 'super_admin' THEN 1
-        WHEN 'admin' THEN 2
-        WHEN 'manager' THEN 3
-        WHEN 'customer' THEN 4
-        ELSE 5
-    END
-    LIMIT 1
-), 'customer')
-"#;
-
-        let mut values = vec![tenant.id.into()];
-        let mut conditions = vec![format!("u.tenant_id = {}", placeholder(1))];
-        let mut next_index = 2usize;
-
-        if !role.is_empty() {
-            conditions.push(format!("{role_sql} = {}", placeholder(next_index)));
-            values.push(role.clone().into());
-            next_index += 1;
+        let mut values = Vec::new();
+        let mut conditions = Vec::new();
+        if let Some(role_slug) = role_slug {
+            // The shared, bound subquery comes first so its placeholder positions
+            // remain intact when the outer directory filters add their values.
+            let membership = backend.build(&rustok_rbac::tenant_role_user_ids_query(
+                tenant.id, &role_slug,
+            ));
+            conditions.push(format!("u.id IN ({})", membership.sql));
+            if let Some(bindings) = membership.values {
+                values.extend(bindings.0);
+            }
         }
+        conditions.push(format!("u.tenant_id = {}", placeholder(values.len() + 1)));
+        values.push(tenant.id.into());
+        let mut next_index = values.len() + 1;
 
-        if !status.is_empty() {
+        if let Some(status) = status {
             conditions.push(format!(
                 "LOWER(CAST(u.status AS TEXT)) = {}",
                 placeholder(next_index)
             ));
-            values.push(status.clone().into());
+            values.push(status.into());
             next_index += 1;
         }
 
         if !search.is_empty() {
             let search_placeholder = placeholder(next_index);
             conditions.push(format!(
-                "(LOWER(u.email) LIKE {search_placeholder} OR LOWER(COALESCE(u.name, '')) LIKE {search_placeholder})"
+                "(u.email LIKE {search_placeholder} ESCAPE '|' OR u.name LIKE {search_placeholder} ESCAPE '|')"
             ));
-            values.push(format!("%{search}%").into());
+            values.push(rustok_auth::validation::literal_user_search_pattern(search).into());
             next_index += 1;
         }
 
@@ -203,7 +200,7 @@ COALESCE((
             backend,
             format!(
                 r#"
-                SELECT CAST(COUNT(*) AS INTEGER) AS total_count
+                SELECT COUNT(*) AS total_count
                 FROM users u
                 WHERE {where_sql}
                 "#
@@ -216,10 +213,9 @@ COALESCE((
             .query_one_raw(count_statement)
             .await
             .map_err(|err| server_error(err.to_string()))?
-            .map(|row| row.try_get("", "total_count"))
-            .transpose()
-            .map_err(|err| server_error(err.to_string()))?
-            .unwrap_or(0i64);
+            .ok_or_else(|| server_error("User directory count is unavailable"))?
+            .try_get::<i64>("", "total_count")
+            .map_err(|err| server_error(err.to_string()))?;
 
         let mut page_values = values;
         let limit_placeholder = placeholder(next_index);
@@ -236,12 +232,11 @@ COALESCE((
                     u.id,
                     u.email,
                     u.name,
-                    {role_sql} AS role,
                     u.status,
                     u.created_at
                 FROM users u
                 WHERE {where_sql}
-                ORDER BY u.created_at DESC
+                ORDER BY u.created_at ASC, u.id ASC
                 LIMIT {limit_placeholder}
                 OFFSET {offset_placeholder}
                 "#
@@ -249,29 +244,39 @@ COALESCE((
             page_statement_values(page_values),
         );
 
-        let edges = app_ctx
+        let rows = app_ctx
             .db
             .query_all_raw(page_statement)
             .await
-            .map_err(|err| server_error(err.to_string()))?
+            .map_err(|err| server_error(err.to_string()))?;
+        let user_ids = rows
+            .iter()
+            .map(|row| row.try_get::<Uuid>("", "id"))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| server_error(err.to_string()))?;
+        // Project the bounded page in one RBAC query, not once per user.
+        let mut primary_roles =
+            rustok_rbac::resolve_persisted_role_slugs_on(&app_ctx.db, tenant.id, &user_ids)
+                .await
+                .map_err(|err| server_error(err.to_string()))?;
+        let edges = rows
             .into_iter()
+            .zip(user_ids)
             .enumerate()
-            .map(|(index, row)| {
+            .map(|(index, (row, user_id))| {
+                let role = primary_roles
+                    .remove(&user_id)
+                    .ok_or_else(|| server_error("User directory changed; reload the page"))?;
                 Ok(GraphqlUserEdge {
                     node: GraphqlUser {
-                        id: row
-                            .try_get::<Uuid>("", "id")
-                            .map(|value| value.to_string())
-                            .map_err(|err| server_error(err.to_string()))?,
+                        id: user_id.to_string(),
                         email: row
                             .try_get("", "email")
                             .map_err(|err| server_error(err.to_string()))?,
                         name: row
                             .try_get("", "name")
                             .map_err(|err| server_error(err.to_string()))?,
-                        role: row
-                            .try_get("", "role")
-                            .map_err(|err| server_error(err.to_string()))?,
+                        role,
                         status: row
                             .try_get::<rustok_core::UserStatus>("", "status")
                             .map(|value| value.to_string())
@@ -287,7 +292,11 @@ COALESCE((
             })
             .collect::<Result<Vec<_>, ServerFnError>>()?;
 
-        Ok(GraphqlUsersResponse {
+        Ok(UserListSnapshot {
+            scope: (!auth.session_id.is_nil()).then_some(UserAdminScope::Native {
+                tenant_id: tenant.id,
+                session_id: auth.session_id,
+            }),
             users: GraphqlUsersConnection {
                 edges,
                 page_info: GraphqlPageInfo { total_count },
@@ -332,7 +341,7 @@ fn require_auth_rest_ok(response: reqwest::Response) -> Result<reqwest::Response
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/user-details")]
-pub async fn user_details_native(id: String) -> Result<GraphqlUserResponse, ServerFnError> {
+pub async fn user_details_native(id: String) -> Result<UserDetailsSnapshot, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use leptos::prelude::expect_context;
@@ -358,72 +367,21 @@ pub async fn user_details_native(id: String) -> Result<GraphqlUserResponse, Serv
         }
         let app_ctx = AuthAdminRuntime::from_host(expect_context::<HostRuntimeContext>());
 
-        let statement = match app_ctx.db.get_database_backend() {
-            DbBackend::Sqlite => Statement::from_sql_and_values(
-                DbBackend::Sqlite,
-                r#"
-                SELECT
-                    u.id,
-                    u.email,
-                    u.name,
-                    COALESCE((
-                        SELECT r.slug
-                        FROM user_roles ur
-                        JOIN roles r ON r.id = ur.role_id
-                        WHERE ur.user_id = u.id
-                          AND r.tenant_id = u.tenant_id
-                        ORDER BY CASE r.slug
-                            WHEN 'super_admin' THEN 1
-                            WHEN 'admin' THEN 2
-                            WHEN 'manager' THEN 3
-                            WHEN 'customer' THEN 4
-                            ELSE 5
-                        END
-                        LIMIT 1
-                    ), 'customer') AS role,
-                    u.status,
-                    u.created_at,
-                    t.name AS tenant_name
-                FROM users u
-                JOIN tenants t ON t.id = u.tenant_id
-                WHERE u.id = ?1
-                  AND u.tenant_id = ?2
-                "#,
-                vec![user_id.into(), tenant.id.into()],
-            ),
-            _ => Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                r#"
-                SELECT
-                    u.id,
-                    u.email,
-                    u.name,
-                    COALESCE((
-                        SELECT r.slug
-                        FROM user_roles ur
-                        JOIN roles r ON r.id = ur.role_id
-                        WHERE ur.user_id = u.id
-                          AND r.tenant_id = u.tenant_id
-                        ORDER BY CASE r.slug
-                            WHEN 'super_admin' THEN 1
-                            WHEN 'admin' THEN 2
-                            WHEN 'manager' THEN 3
-                            WHEN 'customer' THEN 4
-                            ELSE 5
-                        END
-                        LIMIT 1
-                    ), 'customer') AS role,
-                    u.status,
-                    u.created_at,
-                    t.name AS tenant_name
-                FROM users u
-                JOIN tenants t ON t.id = u.tenant_id
-                WHERE u.id = $1
-                  AND u.tenant_id = $2
-                "#,
-                vec![user_id.into(), tenant.id.into()],
-            ),
+        let backend = app_ctx.db.get_database_backend();
+        let (user_param, tenant_param) = match backend {
+            DbBackend::Sqlite => ("?1", "?2"),
+            _ => ("$1", "$2"),
         };
+        let statement = Statement::from_sql_and_values(
+            backend,
+            format!(
+                "SELECT u.email, u.name, u.status, u.created_at, t.name AS tenant_name
+                 FROM users u
+                 JOIN tenants t ON t.id = u.tenant_id
+                 WHERE u.id = {user_param} AND u.tenant_id = {tenant_param}"
+            ),
+            vec![user_id.into(), tenant.id.into()],
+        );
 
         let user = match app_ctx
             .db
@@ -431,36 +389,51 @@ pub async fn user_details_native(id: String) -> Result<GraphqlUserResponse, Serv
             .await
             .map_err(|err| server_error(err.to_string()))?
         {
-            Some(row) => Some(GraphqlUser {
-                id: row
-                    .try_get::<Uuid>("", "id")
-                    .map(|value| value.to_string())
-                    .map_err(|err| server_error(err.to_string()))?,
-                email: row
-                    .try_get("", "email")
-                    .map_err(|err| server_error(err.to_string()))?,
-                name: row
-                    .try_get("", "name")
-                    .map_err(|err| server_error(err.to_string()))?,
-                role: row
-                    .try_get("", "role")
-                    .map_err(|err| server_error(err.to_string()))?,
-                status: row
-                    .try_get::<rustok_core::UserStatus>("", "status")
-                    .map(|value| value.to_string())
-                    .map_err(|err| server_error(err.to_string()))?,
-                created_at: row
-                    .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "created_at")
-                    .map(|value| value.to_rfc3339())
-                    .map_err(|err| server_error(err.to_string()))?,
-                tenant_name: row
-                    .try_get("", "tenant_name")
-                    .map_err(|err| server_error(err.to_string()))?,
-            }),
+            Some(row) => {
+                let mut primary_roles = rustok_rbac::resolve_persisted_role_slugs_on(
+                    &app_ctx.db,
+                    tenant.id,
+                    &[user_id],
+                )
+                .await
+                .map_err(|err| server_error(err.to_string()))?;
+                primary_roles
+                    .remove(&user_id)
+                    .map(|role| {
+                        Ok::<_, ServerFnError>(GraphqlUser {
+                            id: user_id.to_string(),
+                            email: row
+                                .try_get("", "email")
+                                .map_err(|err| server_error(err.to_string()))?,
+                            name: row
+                                .try_get("", "name")
+                                .map_err(|err| server_error(err.to_string()))?,
+                            role,
+                            status: row
+                                .try_get::<rustok_core::UserStatus>("", "status")
+                                .map(|value| value.to_string())
+                                .map_err(|err| server_error(err.to_string()))?,
+                            created_at: row
+                                .try_get::<chrono::DateTime<chrono::FixedOffset>>("", "created_at")
+                                .map(|value| value.to_rfc3339())
+                                .map_err(|err| server_error(err.to_string()))?,
+                            tenant_name: row
+                                .try_get("", "tenant_name")
+                                .map_err(|err| server_error(err.to_string()))?,
+                        })
+                    })
+                    .transpose()?
+            }
             None => None,
         };
 
-        Ok(GraphqlUserResponse { user })
+        Ok(UserDetailsSnapshot {
+            user,
+            scope: (!auth.session_id.is_nil()).then_some(UserAdminScope::Native {
+                tenant_id: tenant.id,
+                session_id: auth.session_id,
+            }),
+        })
     }
     #[cfg(not(feature = "ssr"))]
     {
@@ -540,7 +513,9 @@ async fn extract_auth_admin_tenant()
 }
 
 #[cfg(feature = "ssr")]
-async fn user_mutation_context() -> Result<
+async fn user_mutation_context(
+    expected_scope: Option<&UserAdminScope>,
+) -> Result<
     (
         rustok_auth::AuthAdminMutationContext,
         rustok_auth::UserAdminMutationRuntime,
@@ -550,6 +525,10 @@ async fn user_mutation_context() -> Result<
     use leptos::prelude::expect_context;
 
     let (auth, tenant_context) = extract_auth_admin_tenant().await?;
+    if expected_scope.is_some_and(|scope| !scope.matches_native(tenant_context.id, auth.session_id))
+    {
+        return Err(server_error(USER_ADMIN_SCOPE_CHANGED));
+    }
     let locale = leptos_axum::extract::<rustok_api::RequestContext>()
         .await
         .map_or(tenant_context.default_locale, |request_context| {
@@ -573,11 +552,12 @@ async fn user_mutation_context() -> Result<
 
 #[server(prefix = "/api/fn", endpoint = "admin/create-user")]
 pub async fn create_user_native(
+    scope: UserAdminScope,
     input: crate::model::CreateUserInput,
 ) -> Result<Option<GraphqlUser>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context().await?;
+        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
         runtime
             .port()
             .create_user(
@@ -586,7 +566,10 @@ pub async fn create_user_native(
                     email: input.email,
                     password: input.password,
                     name: input.name,
-                    role: input.role,
+                    role_target: input.role_target.map(|target| rustok_auth::UserRoleTarget {
+                        id: target.id,
+                        slug: target.slug,
+                    }),
                     status: input.status,
                     custom_fields: None,
                 },
@@ -598,7 +581,7 @@ pub async fn create_user_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = input;
+        let _ = (scope, input);
         Err(ServerFnError::new(
             "admin/create-user requires the `ssr` feature",
         ))
@@ -606,11 +589,12 @@ pub async fn create_user_native(
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/user-role-choices")]
-pub async fn user_role_choices_native() -> Result<Vec<crate::model::UserRoleChoice>, ServerFnError>
-{
+pub async fn user_role_choices_native(
+    scope: UserAdminScope,
+) -> Result<Vec<crate::model::UserRoleChoice>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context().await?;
+        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
         runtime
             .port()
             .list_user_role_choices(&context)
@@ -636,6 +620,7 @@ pub async fn user_role_choices_native() -> Result<Vec<crate::model::UserRoleChoi
     }
     #[cfg(not(feature = "ssr"))]
     {
+        let _ = scope;
         Err(ServerFnError::new(
             "admin/user-role-choices requires the `ssr` feature",
         ))
@@ -644,6 +629,7 @@ pub async fn user_role_choices_native() -> Result<Vec<crate::model::UserRoleChoi
 
 #[server(prefix = "/api/fn", endpoint = "admin/update-user")]
 pub async fn update_user_native(
+    scope: UserAdminScope,
     id: String,
     input: crate::model::UpdateUserInput,
 ) -> Result<Option<GraphqlUser>, ServerFnError> {
@@ -653,7 +639,7 @@ pub async fn update_user_native(
         if id.is_nil() {
             return Err(server_error("user id must not be nil"));
         }
-        let (context, runtime) = user_mutation_context().await?;
+        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
         runtime
             .port()
             .update_user(
@@ -663,12 +649,10 @@ pub async fn update_user_native(
                     email: None,
                     password: None,
                     name: input.name,
-                    role_target: input
-                        .role_target
-                        .map(|role| rustok_auth::UpdateUserRoleTarget {
-                            id: role.id,
-                            slug: role.slug,
-                        }),
+                    role_target: input.role_target.map(|role| rustok_auth::UserRoleTarget {
+                        id: role.id,
+                        slug: role.slug,
+                    }),
                     status: input.status,
                     custom_fields: None,
                 },
@@ -680,7 +664,7 @@ pub async fn update_user_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (id, input);
+        let _ = (scope, id, input);
         Err(ServerFnError::new(
             "admin/update-user requires the `ssr` feature",
         ))
@@ -688,14 +672,14 @@ pub async fn update_user_native(
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/delete-user")]
-pub async fn delete_user_native(id: String) -> Result<bool, ServerFnError> {
+pub async fn delete_user_native(scope: UserAdminScope, id: String) -> Result<bool, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         let id = Uuid::parse_str(&id).map_err(|error| server_error(error.to_string()))?;
         if id.is_nil() {
             return Err(server_error("user id must not be nil"));
         }
-        let (context, runtime) = user_mutation_context().await?;
+        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
         runtime
             .port()
             .delete_user(&context, id)
@@ -705,7 +689,7 @@ pub async fn delete_user_native(id: String) -> Result<bool, ServerFnError> {
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = id;
+        let _ = (scope, id);
         Err(ServerFnError::new(
             "admin/delete-user requires the `ssr` feature",
         ))
@@ -723,7 +707,7 @@ pub async fn issue_user_invite_native(
 ) -> Result<crate::model::IssuedUserInvite, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context().await?;
+        let (context, runtime) = user_mutation_context(None).await?;
         runtime
             .port()
             .issue_user_invite(
@@ -759,7 +743,7 @@ pub async fn revoke_user_invite_native(
         if id.is_nil() {
             return Err(server_error("invite id must not be nil"));
         }
-        let (context, runtime) = user_mutation_context().await?;
+        let (context, runtime) = user_mutation_context(None).await?;
         runtime
             .port()
             .revoke_user_invite(&context, id)
@@ -782,7 +766,7 @@ pub async fn list_user_invites_native(
 ) -> Result<Vec<crate::model::UserInvite>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context().await?;
+        let (context, runtime) = user_mutation_context(None).await?;
         runtime
             .port()
             .list_user_invites(&context, limit.clamp(1, 100) as u64)

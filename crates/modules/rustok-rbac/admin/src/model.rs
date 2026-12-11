@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RbacAdminBootstrap {
@@ -8,6 +9,69 @@ pub struct RbacAdminBootstrap {
     pub granted_permissions: Vec<String>,
     pub module_permissions: Vec<RbacModulePermissionGroup>,
     pub roles: Vec<RbacRoleInfo>,
+    pub write_capabilities: RbacWriteCapabilities,
+    pub mutation_scope: Option<RbacMutationScope>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RbacWriteCapabilities {
+    pub manage_role_definitions: bool,
+    pub assign_user_roles: bool,
+}
+
+/// Carries the observed tenant/session boundary, never a credential.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum RbacMutationScope {
+    Native {
+        tenant_id: Uuid,
+        session_id: Uuid,
+    },
+    Graphql {
+        tenant_slug: Option<String>,
+        session_id: Uuid,
+    },
+}
+
+pub const MUTATION_SCOPE_CHANGED: &str = "Reload RBAC before changing roles in the current session";
+
+impl RbacMutationScope {
+    #[cfg(any(feature = "ssr", test))]
+    pub fn matches_native(&self, tenant_id: Uuid, session_id: Uuid) -> bool {
+        !tenant_id.is_nil()
+            && !session_id.is_nil()
+            && matches!(
+                self,
+                Self::Native { tenant_id: expected_tenant, session_id: expected_session }
+                    if *expected_tenant == tenant_id && *expected_session == session_id
+            )
+    }
+
+    pub fn matches_graphql(&self, tenant_slug: Option<&str>, session_id: Option<Uuid>) -> bool {
+        matches!(
+            self,
+            Self::Graphql { tenant_slug: expected_tenant, session_id: expected_session }
+                if !expected_session.is_nil()
+                    && expected_tenant.as_deref() == tenant_slug
+                    && Some(*expected_session) == session_id
+        )
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RbacRoleCreation {
+    pub name: String,
+    pub slug: String,
+    pub description: Option<String>,
+    pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RbacRoleAssignment {
+    pub user_id: Uuid,
+    pub role_id: Uuid,
+    pub role_slug: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +97,22 @@ pub struct RbacRoleInfo {
     pub permissions: Vec<String>,
     #[serde(default)]
     pub inactive_permissions: Vec<String>,
+}
+
+impl RbacRoleInfo {
+    /// Creation has no known UUID yet, but must return a persisted identity
+    /// and both snapshots for the requested role before it enters the editor.
+    pub(crate) fn confirm_creation(self, requested_slug: &str) -> Result<Self, String> {
+        if self.slug == requested_slug.trim().to_lowercase()
+            && self.id.as_deref().is_some_and(|id| !id.trim().is_empty())
+            && !self.grant_snapshot.is_empty()
+            && !self.metadata_snapshot.is_empty()
+        {
+            Ok(self)
+        } else {
+            Err("Role creation was not confirmed for the requested slug".to_string())
+        }
+    }
 }
 
 /// A complete grant replacement from the role version opened by the operator.

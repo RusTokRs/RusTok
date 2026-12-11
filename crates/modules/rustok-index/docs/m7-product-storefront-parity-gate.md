@@ -141,8 +141,13 @@ toolchain and PostgreSQL settings with its test logs. It builds the mounted
 
 1. Both mounted HTTP entry points with embedded and loopback gRPC Product, checking
    one selected owner call, preserved deadlines, and no retry on owner failures.
-2. Standalone Product and Taxonomy on separate databases, checking list parity,
-   PostgreSQL cancellation under a real lock, recovery, and a Taxonomy outage.
+2. Standalone Product and Taxonomy on separate databases, checking list parity
+   and category-scoped facets. The facet packet holds actual locks separately
+   on Taxonomy ancestry and Product facet values, requires timeout and recovery
+   in both cases, then checks that a Taxonomy outage fails only the scoped facet.
+   The mounted Leptos and GraphQL routes must also agree on the facet payload
+   and reject category-scoped requests on outage while still serving unscoped
+   counts. The runner requires facet success markers at both boundaries.
 
 The [runner](../../../../scripts/ci/run-m7-direct-postgres.sh) requires an explicit
 loopback disposable database and fails if a required case or success marker is
@@ -181,8 +186,11 @@ rollout authorization, and materialized Index admission remain separate.
 The typed filtered-list port now enforces the request budget inside Product's
 PostgreSQL read transaction. It refreshes the transaction-local statement
 timeout from the remaining budget before each Product SQL phase and leaves time
-to roll back and return a typed, retryable timeout. It does not lengthen a
-stricter timeout already set on the connection. Count, page and card fields
+to roll back and return a typed, retryable timeout. The SQL budget reserves
+one quarter of the request, capped at 100 ms; the separate-process regression
+showed that the former 25 ms cap could let gRPC cancel the call before the
+owner timeout arrived. This does not lengthen a stricter timeout already set
+on the connection. Count, page and card fields
 still share one snapshot; Product resolves tag names after commit using the
 remaining budget and the originating trace context. No legacy list entry point
 or route selection changes.
@@ -197,8 +205,42 @@ statement timeout for each count, and the same run retained the mounted Leptos
 and GraphQL parity checks with Taxonomy running and stopped. Reproduce with
 the [standalone fixture command](../../rustok-taxonomy/docs/README.md#verification).
 
-This is a Product SQL cancellation probe, not a deployment SLO or proof of
-cancellation for all remote collaborators.
+On 2026-12-11, the standalone test passed with separate Product and Taxonomy
+processes and two disposable databases on PostgreSQL 16.16 (`C.UTF-8`, UTF8).
+It observed and cleared real lock waits in both the Taxonomy hierarchy and
+the Product facet-values table before either blocker was released, and the
+same filtered counts returned after release. Stopping Taxonomy failed the
+category-scoped facet while the category-less facet still returned counts.
+The Product list cancellation marker passed in the same run. This targeted
+run did not invoke the optional mounted HTTP/browser host, and it does not
+admit materialized Index serving or establish a deployment SLO.
+
+The expanded M7 reference runner subsequently passed on December 11 using
+base `e9e78511` plus this packet's changes: the SQLite Commerce host booted
+with `mod-commerce,embed-storefront`, and Product and Taxonomy ran as separate
+processes and databases on PostgreSQL 16.16 (`C.UTF-8`, UTF8). Both mounted
+Direct binding tests passed. Leptos and GraphQL returned identical facets,
+including one product for the selected subtree and two without the category.
+After Taxonomy stopped, both rejected the category request and still served
+the two unscoped counts. The runner captured the baseline list response and
+all cancellation and outage markers. It did not run a browser or move serving
+traffic to Index.
+
+### Mounted Direct list: combined category, search and attribute
+
+The same separate-owner runner checks that both mounted callers return one
+localized Product for the root category, title search and `featured=true`.
+Changing to `featured=false` yields an empty page in that subtree, but returns
+the untagged Product when the category is omitted. Both callers must agree on
+the items and page metadata. With Taxonomy stopped, category-scoped requests
+must fail rather than return an empty or partial page; the category-less
+`featured=false` list must still succeed. This exercises Product Direct over
+HTTP, not materialized Index serving or browser rendering.
+
+The reference runner passed all three selected tests on base `f9a00cd9`
+plus this fixture change. It used PostgreSQL 16.16 (`C.UTF-8`, UTF8) for the
+separate Product and Taxonomy databases, with the mounted host on loopback.
+The runner requires both list-filter markers, before and after the outage.
 
 ### Browser catalog evidence
 
@@ -266,15 +308,58 @@ still prevent equivalence; this is not serving admission.
 
 ## Separate Product attribute filter resolution
 
-The isolated Distribution comparison can use the typed Product gRPC resolver for
-an attribute-only request. The Product owner resolves terms and option identities
-using the current tenant, requested/default locale and one read-only owner
-snapshot. Product returns a bounded typed expression, not a SQL fragment or
-an Index query. The comparison rejects an unsupported or failed remote call;
-it does not read Product storage from the Index process. This does not qualify
-remote category or combined filters: standalone Taxonomy exposes term names,
-not the category ancestry needed by Product. Mounted behavior and serving
-admission are unchanged.
+The isolated Distribution comparison resolves category subtrees and attribute
+terms through the selected typed Product owner, including over gRPC. Standalone
+Product uses Taxonomy for category ancestry. Missing filters do not require an
+owner capability; missing or failed capabilities for supplied filters stop the
+comparison. Product returns bounded identities or typed expressions, not SQL.
+The combined-filter PostgreSQL fixture checks subtree moves, missing categories,
+attribute intersection, lock timeouts and recovery.
+
+Category resolution, attribute resolution and the subsequent Index query
+share one absolute comparison deadline. Each Product call receives only the
+remaining budget, and Distribution rejects an expired call or a response at or
+after the deadline. A predicate timeout stops the comparison before later phases
+and leaves the authoritative Product result intact. This caller guard does not
+replace the owner's SQL cancellation or establish a shared snapshot or serving
+admission. Both caller-budget regressions passed in the isolated run below.
+
+### Combined-filter cards and facets
+
+The loopback Product gRPC regression also compares full cards for the
+category-and-attribute intersection after reparenting. The fixture checks both
+requested and site-default copy, handles, tags and primary image. With native
+Pricing enabled, it also checks the USD channel price and compare-at amount.
+The separate Product facet call uses the same selected Taxonomy ancestry
+provider as the Product list. It ignores the selected boolean's own value,
+retains the category subtree, and compares both buckets and the total against
+exact Index counts, despite a one-card page limit. The fixture stops the
+Taxonomy gRPC provider and checks that a category-filtered facet fails without
+an embedded fallback, while a category-less facet still succeeds. The deadline
+regression holds separate PostgreSQL locks on the Product category lookup and
+facet-value table. It requires a typed timeout, no outstanding database lock wait
+while the blocker is still held, an unchanged pooled session timeout, and the
+original facet result after release.
+
+On 2026-12-11, the combined-filter regression passed on disposable
+PostgreSQL 16.16 (`C.UTF-8`, UTF8), using Rust 1.100.1 and the native Pricing
+adapter. The scoped `product_index::storefront_` suite passed all 49 tests
+with no skips, including the 20-step lifecycle and the embedded latency
+packet. The run used base `485e22a4` plus the localized fixture's shared
+media identity fix. This is isolated evidence, not admission to serve.
+
+To rerun the combined-filter regression on a disposable PostgreSQL database:
+
+```sh
+: "${RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL:?set the disposable PostgreSQL URL}"
+export RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL
+cargo test --locked -p rustok-distribution --no-default-features \
+  --features mod-product,mod-pricing,mod-region --lib \
+  -- product_storefront_remote_category_subtree_matches_direct_and_fails_closed --nocapture
+```
+
+This loopback fixture does not establish separate-process deployment evidence,
+a shared Product/Taxonomy snapshot, or admission to serve from Index.
 
 ## Facet evidence and ownership
 

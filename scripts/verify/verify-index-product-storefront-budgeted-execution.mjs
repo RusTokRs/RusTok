@@ -127,7 +127,7 @@ const executor = requireMarkers(executorPath, [
   'pub(crate) async fn hydrate_projected_tags(',
   'pub(crate) async fn execute(',
 ]);
-if (executor.includes('tokio::time::timeout') || executor.includes('ProductStorefrontIndexServingBudgetDecision')) {
+if (/\btokio::time::timeout\b/.test(executor) || executor.includes('ProductStorefrontIndexServingBudgetDecision')) {
   fail(`${executorPath} evidence executor must stay separate from serving-budget timeout enforcement`);
 }
 

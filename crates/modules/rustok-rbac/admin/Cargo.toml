@@ -47,6 +47,7 @@ rustok-rbac = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 tracing.workspace = true
+uuid.workspace = true
 
 [lints]
 workspace = true

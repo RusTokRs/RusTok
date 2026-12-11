@@ -3,8 +3,9 @@ use std::time::Duration;
 use async_trait::async_trait;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rustok_modules::{
-    TrustAlloyWorkspaceProvenance, TrustEvidenceKind, TrustEvidenceReference,
-    TrustVerificationDecision, TrustVerificationError, TrustVerificationRequest, TrustVerifier,
+    COSIGN_OCI_TAGGED_EVIDENCE_FLAG, TrustAlloyWorkspaceProvenance, TrustEvidenceKind,
+    TrustEvidenceReference, TrustVerificationDecision, TrustVerificationError,
+    TrustVerificationRequest, TrustVerifier,
 };
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -101,6 +102,7 @@ impl CosignTrustVerifier {
         mut flags: Vec<String>,
     ) -> Result<[Vec<u8>; 3], String> {
         let reference = request.reference.canonical();
+        flags.push(COSIGN_OCI_TAGGED_EVIDENCE_FLAG.to_string());
         if requires_transparency_bundle(trust_root) {
             flags.push("--offline".to_string());
         }

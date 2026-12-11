@@ -346,29 +346,61 @@ impl<C: ConnectionTrait> crate::PermissionResolver for ConnectionRelationPermiss
     }
 }
 
+/// Exact persisted tenant memberships, usable inside an ordered and paged user query.
+pub fn tenant_role_user_ids_query(
+    tenant_id: uuid::Uuid,
+    role_slug: &str,
+) -> sea_orm::sea_query::SelectStatement {
+    use sea_orm::sea_query::{Alias, Expr, ExprTrait, JoinType, Query};
+
+    let subject = Alias::new("subject");
+    let membership = Alias::new("membership");
+    let role = Alias::new("role");
+    let col = |table: &Alias, column: &str| (table.clone(), Alias::new(column));
+    let mut query = Query::select();
+    query
+        .distinct()
+        .column(col(&subject, "id"))
+        .from_as(Alias::new("users"), subject.clone())
+        .join_as(
+            JoinType::InnerJoin,
+            Alias::new("user_roles"),
+            membership.clone(),
+            Expr::col(col(&membership, "user_id")).equals(col(&subject, "id")),
+        )
+        .join_as(
+            JoinType::InnerJoin,
+            Alias::new("roles"),
+            role.clone(),
+            Expr::col(col(&role, "id"))
+                .equals(col(&membership, "role_id"))
+                .and(Expr::col(col(&role, "tenant_id")).equals(col(&subject, "tenant_id"))),
+        )
+        .and_where(Expr::col(col(&subject, "tenant_id")).eq(tenant_id))
+        .and_where(Expr::col(col(&role, "slug")).eq(role_slug));
+    if tenant_id.is_nil() {
+        query.and_where(Expr::val(false));
+    }
+    query
+}
+
 /// Read exact persisted role membership, excluding subjects from other tenants.
 pub async fn load_role_user_ids_on<C: ConnectionTrait>(
     db: &C,
     tenant_id: uuid::Uuid,
     role: rustok_core::UserRole,
 ) -> Result<Vec<uuid::Uuid>, sea_orm::DbErr> {
+    use sea_orm::sea_query::{Alias, Order};
     if tenant_id.is_nil() {
         return Ok(Vec::new());
     }
-    tracing::debug!(
-        tenant_id = %tenant_id,
-        role = %role,
-        "Loading role user IDs"
-    );
-    let store = ConnectionRelationPermissionStore { db };
-    db.query_all_raw(store.statement(
-        "SELECT DISTINCT subject.id FROM users subject JOIN user_roles membership ON membership.user_id = subject.id JOIN roles role ON role.id = membership.role_id AND role.tenant_id = subject.tenant_id WHERE role.tenant_id = ? AND role.slug = ? ORDER BY subject.id",
-        vec![tenant_id.into(), role.to_string().into()],
-    )?)
-    .await?
-    .iter()
-    .map(|row| row.try_get("", "id"))
-    .collect()
+    let mut query = tenant_role_user_ids_query(tenant_id, &role.to_string());
+    query.order_by((Alias::new("subject"), Alias::new("id")), Order::Asc);
+    db.query_all_raw(db.get_database_backend().build(&query))
+        .await?
+        .iter()
+        .map(|row| row.try_get("", "id"))
+        .collect()
 }
 
 #[async_trait::async_trait]
@@ -893,6 +925,57 @@ mod tests {
                 .expect("isolated role membership")
                 .is_empty()
         );
+        // Filtering by a custom membership must include the user even when
+        // the same user also has a different primary role.
+        let custom_role_id = uuid::Uuid::new_v4();
+        for (sql, values) in [
+            (
+                "INSERT INTO roles VALUES (?1, ?2, 'warehouse-editor')",
+                vec![custom_role_id.into(), tenant_id.into()],
+            ),
+            (
+                "INSERT INTO user_roles VALUES (?1, ?2)",
+                vec![user_id.into(), custom_role_id.into()],
+            ),
+            (
+                "INSERT INTO user_roles VALUES (?1, ?2)",
+                vec![foreign_user_id.into(), custom_role_id.into()],
+            ),
+        ] {
+            db.execute_raw(Statement::from_sql_and_values(
+                DbBackend::Sqlite,
+                sql,
+                values,
+            ))
+            .await
+            .expect("custom membership fixture");
+        }
+        let directory_ids = |tenant, slug| {
+            db.get_database_backend()
+                .build(&super::tenant_role_user_ids_query(tenant, slug))
+        };
+        let matching = db
+            .query_all_raw(directory_ids(tenant_id, "warehouse-editor"))
+            .await
+            .expect("custom membership directory filter");
+        assert_eq!(matching.len(), 1);
+        assert_eq!(
+            matching[0].try_get::<uuid::Uuid>("", "id").unwrap(),
+            user_id
+        );
+        assert!(
+            db.query_all_raw(directory_ids(foreign_tenant_id, "warehouse-editor"))
+                .await
+                .expect("foreign tenant directory filter")
+                .is_empty()
+        );
+        assert!(
+            db.query_all_raw(directory_ids(tenant_id, "warehouse"))
+                .await
+                .expect("non-exact slug directory filter")
+                .is_empty()
+        );
+
         // Malformed foreign grant: the reader must enforce tenant isolation
         // even in this deliberately unconstrained fixture.
         let foreign_permission_id = uuid::Uuid::new_v4();

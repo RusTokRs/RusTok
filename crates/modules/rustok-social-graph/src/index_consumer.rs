@@ -1,10 +1,8 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use rustok_events::{ContractEventEnvelope, ContractEventPayload, EventContractEnvelopeError};
-use rustok_iggy::{
-    ConsumedContractDecodeFailure, ConsumedContractEvent, DlqEntry, IggyTransport,
-    PersistentContractConsumerGroup, PersistentContractDelivery,
+use rustok_events_module::{
+    ContractConsumer, ContractDecodeFailure, ContractDelivery, ContractEventDelivery,
 };
 use rustok_index::{
     IndexSchema, MutationApplyOutcome, MutationDelivery, MutationStorageError,
@@ -396,35 +394,50 @@ async fn backfill_terminal_dlq_outbox_acknowledgements(
 }
 
 pub struct SocialGraphIndexConsumer {
-    transport: Arc<IggyTransport>,
-    group: PersistentContractConsumerGroup,
+    group: ContractConsumer,
     projector: SocialGraphIndexProjector,
     dlq_receipts: SocialGraphIndexDlqReceiptStore,
     dlq_publisher_id: Uuid,
 }
 
+/// Owner-specific retention preparation is completed before the host opens
+/// the broker cursor. This keeps source registration/backfill ahead of intake.
+pub struct SocialGraphIndexConsumerPreparation {
+    projector: SocialGraphIndexProjector,
+    dlq_receipts: SocialGraphIndexDlqReceiptStore,
+    dlq_publisher_id: Uuid,
+}
+
+impl SocialGraphIndexConsumerPreparation {
+    pub fn attach_cursor(self, group: ContractConsumer) -> SocialGraphIndexConsumer {
+        SocialGraphIndexConsumer {
+            group,
+            projector: self.projector,
+            dlq_receipts: self.dlq_receipts,
+            dlq_publisher_id: self.dlq_publisher_id,
+        }
+    }
+}
+
 impl SocialGraphIndexConsumer {
-    /// Opens the legacy Outbox-to-Iggy route with required source-row retention.
-    pub async fn open(
-        transport: Arc<IggyTransport>,
+    /// Prepare the legacy Outbox-to-Iggy route before the host opens its cursor.
+    pub async fn prepare(
         db: DatabaseConnection,
-    ) -> Result<Self, SocialGraphIndexConsumerError> {
-        Self::open_with_source_retention(transport, db, SourceRetention::Outbox).await
+    ) -> Result<SocialGraphIndexConsumerPreparation, SocialGraphIndexConsumerError> {
+        Self::prepare_with_source_retention(db, SourceRetention::Outbox).await
     }
 
-    /// Opens the standalone Iggy route with owner receipts and broker offsets.
-    pub async fn open_standalone(
-        transport: Arc<IggyTransport>,
+    /// Prepare the standalone Iggy route with owner receipts and broker offsets.
+    pub async fn prepare_standalone(
         db: DatabaseConnection,
-    ) -> Result<Self, SocialGraphIndexConsumerError> {
-        Self::open_with_source_retention(transport, db, SourceRetention::Iggy).await
+    ) -> Result<SocialGraphIndexConsumerPreparation, SocialGraphIndexConsumerError> {
+        Self::prepare_with_source_retention(db, SourceRetention::Iggy).await
     }
 
-    async fn open_with_source_retention(
-        transport: Arc<IggyTransport>,
+    async fn prepare_with_source_retention(
         db: DatabaseConnection,
         source_retention: SourceRetention,
-    ) -> Result<Self, SocialGraphIndexConsumerError> {
+    ) -> Result<SocialGraphIndexConsumerPreparation, SocialGraphIndexConsumerError> {
         let projector =
             SocialGraphIndexProjector::with_source_retention(db.clone(), source_retention)?;
         let dlq_receipts = SocialGraphIndexDlqReceiptStore::new(db.clone());
@@ -445,16 +458,7 @@ impl SocialGraphIndexConsumer {
             );
         }
 
-        let group = transport
-            .open_persistent_contract_consumer_group(
-                SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-                SOCIAL_GRAPH_INDEX_TOPIC,
-            )
-            .await
-            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?;
-        Ok(Self {
-            transport,
-            group,
+        Ok(SocialGraphIndexConsumerPreparation {
             projector,
             dlq_receipts,
             dlq_publisher_id: Uuid::new_v4(),
@@ -477,7 +481,7 @@ impl SocialGraphIndexConsumer {
     /// Neither variant is acknowledged by this operation.
     pub async fn receive_delivery(
         &self,
-    ) -> Result<Option<PersistentContractDelivery>, SocialGraphIndexConsumerError> {
+    ) -> Result<Option<ContractDelivery>, SocialGraphIndexConsumerError> {
         self.group
             .receive_delivery()
             .await
@@ -487,10 +491,10 @@ impl SocialGraphIndexConsumer {
     /// Compatibility path retained for callers that only accept validated events.
     pub async fn receive_next(
         &self,
-    ) -> Result<Option<ConsumedContractEvent>, SocialGraphIndexConsumerError> {
+    ) -> Result<Option<ContractEventDelivery>, SocialGraphIndexConsumerError> {
         match self.receive_delivery().await? {
-            Some(PersistentContractDelivery::Event(consumed)) => Ok(Some(*consumed)),
-            Some(PersistentContractDelivery::DecodeFailure(failure)) => {
+            Some(ContractDelivery::Event(consumed)) => Ok(Some(consumed)),
+            Some(ContractDelivery::DecodeFailure(failure)) => {
                 Err(SocialGraphIndexConsumerError::Transport(format!(
                     "contract delivery requires raw poison handling [{}]",
                     failure.stable_error_code()
@@ -507,7 +511,7 @@ impl SocialGraphIndexConsumer {
     /// re-enter Index mutation processing.
     pub async fn project_consumed(
         &self,
-        consumed: &ConsumedContractEvent,
+        consumed: &ContractEventDelivery,
     ) -> Result<SocialGraphIndexProcessOutcome, SocialGraphIndexConsumerError> {
         if let Some(receipt) = self.consumed_dlq_receipt(consumed).await? {
             return match receipt.state {
@@ -523,7 +527,7 @@ impl SocialGraphIndexConsumer {
                 }
             };
         }
-        self.projector.apply_envelope(&consumed.envelope).await
+        self.projector.apply_envelope(consumed.envelope()).await
     }
 
     /// Commits the exact broker offset after a durable decoded-event result exists.
@@ -532,10 +536,10 @@ impl SocialGraphIndexConsumer {
     /// Failure to update it cannot turn a committed source offset back into a failure.
     pub async fn acknowledge_consumed(
         &self,
-        consumed: &ConsumedContractEvent,
+        consumed: &ContractEventDelivery,
     ) -> Result<(), SocialGraphIndexConsumerError> {
         // The exact durable Index or DLQ receipt is required in either route.
-        let dlq_identity = if consumed.envelope.event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE {
+        let dlq_identity = if consumed.envelope().event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE {
             Some(self.dlq_identity(consumed)?)
         } else {
             None
@@ -556,14 +560,14 @@ impl SocialGraphIndexConsumer {
             None => false,
         };
         let index_terminal =
-            if !dlq_terminal && consumed.envelope.event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE {
+            if !dlq_terminal && consumed.envelope().event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE {
                 self.projector
-                    .has_terminal_receipt(&consumed.envelope)
+                    .has_terminal_receipt(consumed.envelope())
                     .await?
             } else {
                 false
             };
-        if consumed.envelope.event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE
+        if consumed.envelope().event_type() == SOCIAL_GRAPH_INDEX_EVENT_TYPE
             && !dlq_terminal
             && !index_terminal
         {
@@ -573,7 +577,7 @@ impl SocialGraphIndexConsumer {
             && (dlq_terminal || index_terminal)
         {
             self.projector
-                .acknowledge_outbox_event(&consumed.envelope)
+                .acknowledge_outbox_event(consumed.envelope())
                 .await?;
         }
         self.group
@@ -585,7 +589,7 @@ impl SocialGraphIndexConsumer {
             && let Err(error) = self.dlq_receipts.mark_acknowledged(identity).await
         {
             tracing::warn!(
-                event_id = %consumed.envelope.id(),
+                event_id = %consumed.envelope().id(),
                 error_code = error.stable_code(),
                 "Source offset committed but DLQ receipt acknowledgement bookkeeping failed"
             );
@@ -593,16 +597,17 @@ impl SocialGraphIndexConsumer {
         Ok(())
     }
 
-    /// Publishes the exact undecodable broker bytes using the consumer's own
-    /// admitted transport. The caller must durably claim the neutral poison
+    /// Publishes the exact undecodable broker bytes through the admitted Events
+    /// cursor. The caller must durably claim the neutral poison
     /// receipt first and persist publication before acknowledging the source.
     /// This operation never acknowledges or releases the source cursor.
     pub async fn publish_decode_failure_to_dlq(
         &self,
-        failure: &ConsumedContractDecodeFailure,
+        failure: &ContractDecodeFailure,
     ) -> Result<(), SocialGraphIndexConsumerError> {
-        self.transport
-            .move_to_dlq(failure.to_dlq_entry(1))
+        let poison = failure.poison();
+        self.group
+            .publish_poison(&poison)
             .await
             .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))
     }
@@ -611,7 +616,7 @@ impl SocialGraphIndexConsumer {
     /// worker has durably established its neutral poison result.
     pub async fn acknowledge_decode_failure(
         &self,
-        consumed: &ConsumedContractDecodeFailure,
+        consumed: &ContractDecodeFailure,
     ) -> Result<(), SocialGraphIndexConsumerError> {
         // Only schema-validation failures retain a candidate envelope. Its
         // exact payload is checked against sys_events before releasing retention.
@@ -631,7 +636,7 @@ impl SocialGraphIndexConsumer {
 
     pub async fn consumed_dlq_receipt(
         &self,
-        consumed: &ConsumedContractEvent,
+        consumed: &ContractEventDelivery,
     ) -> Result<Option<SocialGraphIndexDlqReceipt>, SocialGraphIndexConsumerError> {
         let identity = self.dlq_identity(consumed)?;
         self.dlq_receipts.find(&identity).await.map_err(Into::into)
@@ -646,7 +651,7 @@ impl SocialGraphIndexConsumer {
     /// requires an enabled Iggy deduplication window that still contains that ID.
     pub async fn publish_consumed_to_dlq(
         &self,
-        consumed: &ConsumedContractEvent,
+        consumed: &ContractEventDelivery,
         stable_error_code: &str,
         retry_count: u32,
     ) -> Result<SocialGraphIndexDlqPublishOutcome, SocialGraphIndexConsumerError> {
@@ -681,16 +686,12 @@ impl SocialGraphIndexConsumer {
         }
 
         let broker_message_id = social_graph_index_dlq_broker_message_id(&identity);
-        let entry = DlqEntry::new(
-            consumed.envelope.id(),
-            consumed.topic.clone(),
-            consumed.raw_payload().to_vec(),
-            effective_error_code,
-            effective_retry_count,
-        )
-        .with_connector_metadata(consumed.connector_metadata.clone())
-        .with_broker_message_id(broker_message_id);
-        if let Err(error) = self.transport.move_to_dlq(entry).await {
+        let poison = consumed
+            .semantic_poison(effective_error_code, effective_retry_count)
+            .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?
+            .with_event_id(consumed.envelope().id())
+            .with_broker_message_id(broker_message_id);
+        if let Err(error) = self.group.publish_poison(&poison).await {
             if let Err(release_err) = self
                 .dlq_receipts
                 .release_claim(&identity, self.dlq_publisher_id)
@@ -715,7 +716,7 @@ impl SocialGraphIndexConsumer {
                     .mark_published_and_acknowledge_outbox(
                         &identity,
                         self.dlq_publisher_id,
-                        &consumed.envelope,
+                        consumed.envelope(),
                         SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
                     )
                     .await?;
@@ -726,7 +727,7 @@ impl SocialGraphIndexConsumer {
 
     pub async fn mark_consumed_dlq_acknowledged(
         &self,
-        consumed: &ConsumedContractEvent,
+        consumed: &ContractEventDelivery,
     ) -> Result<(), SocialGraphIndexConsumerError> {
         let identity = self.dlq_identity(consumed)?;
         self.dlq_receipts
@@ -737,7 +738,7 @@ impl SocialGraphIndexConsumer {
 
     pub async fn move_to_dlq_and_acknowledge(
         &self,
-        consumed: &ConsumedContractEvent,
+        consumed: &ContractEventDelivery,
         stable_error_code: &str,
         retry_count: u32,
     ) -> Result<(), SocialGraphIndexConsumerError> {
@@ -759,7 +760,7 @@ impl SocialGraphIndexConsumer {
 
     fn dlq_identity(
         &self,
-        consumed: &ConsumedContractEvent,
+        consumed: &ContractEventDelivery,
     ) -> Result<SocialGraphIndexDlqIdentity, SocialGraphIndexConsumerError> {
         consumed
             .validate_connector_metadata()
@@ -772,12 +773,12 @@ impl SocialGraphIndexConsumer {
                     reason: "connector metadata did not provide an offset",
                 })?;
         SocialGraphIndexDlqIdentity::new(
-            consumed.envelope.tenant_id(),
-            consumed.envelope.id(),
+            consumed.envelope().tenant_id(),
+            consumed.envelope().id(),
             SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
-            consumed.stream.clone(),
-            consumed.topic.clone(),
-            consumed.partition,
+            consumed.stream().to_owned(),
+            consumed.topic().to_owned(),
+            consumed.partition(),
             source_offset,
             consumed.raw_payload().to_vec(),
         )

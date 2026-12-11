@@ -58,6 +58,13 @@
 - Dispatches user creation, update, and suspension mutations producing outbox audit events.
 - Emits OAuth client registrations and credential rotations through the native server adapter.
 
+User detail drafts and role-choice reads are bound to the tenant and session
+of the selected transport. Native and standalone adapters use the same Auth
+owner mutation. Updates require a receipt for the target user and, when
+requested, role; the owner checks the exact selected role UUID and slug
+in the transaction. A deletion without a positive receipt does not navigate
+away as if it succeeded.
+
 ### Errors / Failure Codes
 - `CreateUserInputError`: user creation validation failure (`MissingCredentials`).
 - `AuthFormInputError`: input validation failure (`MissingRequiredFields`).

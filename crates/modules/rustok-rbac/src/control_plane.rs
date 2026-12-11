@@ -1,6 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, hash_map::Entry};
 
-use rustok_api::{AuthPrincipalKind, Permission, StoredLocale, has_any_effective_permission};
+use rustok_api::{
+    AuthPrincipalKind, Permission, StoredLocale, has_any_effective_permission,
+    has_effective_permission,
+};
 use rustok_core::UserRole;
 use sea_orm::{ConnectionTrait, DbBackend, QueryResult, Statement, Value};
 use thiserror::Error;
@@ -53,6 +56,31 @@ pub fn has_control_plane_read_permission(permissions: &[Permission]) -> bool {
         permissions,
         &[Permission::SETTINGS_READ, Permission::USERS_READ],
     )
+}
+
+pub(crate) const ROLE_DEFINITION_PERMISSIONS: &[Permission] =
+    &[Permission::SETTINGS_MANAGE, Permission::USERS_MANAGE];
+
+/// Request-time visibility hints; owner mutations still re-admit live authority.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "graphql", derive(async_graphql::SimpleObject))]
+pub struct RbacWriteCapabilities {
+    pub manage_role_definitions: bool,
+    pub assign_user_roles: bool,
+}
+
+impl RbacWriteCapabilities {
+    /// Call only for an admitted direct principal of the routed tenant.
+    pub fn from_admitted_permissions(permissions: &[Permission]) -> Self {
+        Self {
+            manage_role_definitions: has_any_effective_permission(
+                permissions,
+                ROLE_DEFINITION_PERMISSIONS,
+            ),
+            assign_user_roles: has_effective_permission(permissions, &Permission::USERS_MANAGE),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

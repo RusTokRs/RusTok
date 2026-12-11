@@ -7,10 +7,14 @@ use rustok_ui_transport::{
     UiTransportPath, UiTransportResult, UiTransportRetrySafety, execute_transport_policy,
 };
 
-use crate::model::{RbacAdminBootstrap, RbacRoleDeletion, RbacRoleInfo, RbacRoleUpdate};
+use crate::model::{
+    RbacAdminBootstrap, RbacMutationScope, RbacRoleAssignment, RbacRoleCreation, RbacRoleDeletion,
+    RbacRoleInfo, RbacRoleUpdate,
+};
 
 pub use native_server_adapter::{
-    create_role_native, delete_role_native, fetch_bootstrap_native, update_role_native,
+    assign_user_role_native, create_role_native, delete_role_native, fetch_bootstrap_native,
+    update_role_native,
 };
 
 fn selected_transport_path() -> UiTransportPath {
@@ -48,39 +52,18 @@ pub async fn create_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    name: String,
-    slug: String,
-    description: Option<String>,
-    permissions: Vec<String>,
+    scope: RbacMutationScope,
+    draft: RbacRoleCreation,
 ) -> UiTransportResult<RbacRoleInfo> {
-    let native_name = name.clone();
-    let native_slug = slug.clone();
-    let native_description = description.clone();
-    let native_permissions = permissions.clone();
+    let native_scope = scope.clone();
+    let native_draft = draft.clone();
     execute_transport_policy(
         "rbac.create_role",
         selected_transport_path(),
         UiTransportRetrySafety::AtMostOnce,
         false,
-        || {
-            create_role_native(
-                native_name,
-                native_slug,
-                native_description,
-                native_permissions,
-            )
-        },
-        || {
-            graphql_adapter::create_role(
-                token,
-                tenant_slug,
-                locale,
-                name,
-                slug,
-                description,
-                permissions,
-            )
-        },
+        || create_role_native(native_scope, native_draft),
+        || graphql_adapter::create_role(token, tenant_slug, locale, scope, draft),
     )
     .await
 }
@@ -89,16 +72,18 @@ pub async fn update_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
+    scope: RbacMutationScope,
     update: RbacRoleUpdate,
 ) -> UiTransportResult<RbacRoleInfo> {
+    let native_scope = scope.clone();
     let native_update = update.clone();
     execute_transport_policy(
         "rbac.update_role",
         selected_transport_path(),
         UiTransportRetrySafety::AtMostOnce,
         false,
-        || update_role_native(native_update),
-        || graphql_adapter::update_role(token, tenant_slug, locale, update),
+        || update_role_native(native_scope, native_update),
+        || graphql_adapter::update_role(token, tenant_slug, locale, scope, update),
     )
     .await
 }
@@ -107,16 +92,53 @@ pub async fn delete_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
+    scope: RbacMutationScope,
     target: RbacRoleDeletion,
 ) -> UiTransportResult<()> {
+    let native_scope = scope.clone();
     let native_target = target.clone();
     execute_transport_policy(
         "rbac.delete_role",
         selected_transport_path(),
         UiTransportRetrySafety::AtMostOnce,
         false,
-        || delete_role_native(native_target),
-        || graphql_adapter::delete_role(token, tenant_slug, locale, target),
+        || delete_role_native(native_scope, native_target),
+        || graphql_adapter::delete_role(token, tenant_slug, locale, scope, target),
+    )
+    .await
+}
+
+/// Read fallback can render the catalog, but it cannot authorize a different write transport.
+pub fn mutation_scope_for_selected_path(
+    scope: Option<RbacMutationScope>,
+) -> Option<RbacMutationScope> {
+    scope.filter(|scope| {
+        matches!(
+            (selected_transport_path(), scope),
+            (
+                UiTransportPath::NativeServer,
+                RbacMutationScope::Native { .. }
+            ) | (UiTransportPath::Graphql, RbacMutationScope::Graphql { .. })
+        )
+    })
+}
+
+pub async fn assign_user_role(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    scope: RbacMutationScope,
+    intent: RbacRoleAssignment,
+) -> UiTransportResult<()> {
+    let native_scope = scope.clone();
+    let native_intent = intent.clone();
+    execute_transport_policy(
+        "rbac.assign_user_role",
+        selected_transport_path(),
+        UiTransportRetrySafety::AtMostOnce,
+        false,
+        || assign_user_role_native(native_scope, native_intent),
+        || graphql_adapter::assign_user_role(token, tenant_slug, locale, scope, intent),
     )
     .await
 }

@@ -108,6 +108,17 @@ artifact administration action and keeps its history. The deletion receipt
 is returned only after commit and both clients match its identity before
 removing the role locally.
 
+## Primary role projection
+
+Admin user reads use the same RBAC projection in GraphQL and native Leptos.
+It preserves the exact persisted slug: highest built-in rank first, then the
+lexicographically first custom role when no built-in role is assigned. Existing
+users without a tenant role display `customer`; that fallback grants no
+permissions. The batch operation accepts up to 100 user IDs and excludes absent
+and foreign-tenant users. A list page resolves the display roles in one query
+after paging. Role filters still match any exact tenant membership, not only
+the display role.
+
 ## Role assignment identity
 
 `assignUserRole` requires `userId`, `roleId` and `roleSlug` for built-in
@@ -120,6 +131,11 @@ substitute. The acknowledgement includes the user, role UUID and slug.
 The existing user-administration commands that do not supply a selected
 role identity retain their separate policy and bootstrap behavior.
 
+Next Admin and Leptos both use the existing owner command. Leptos checks the
+selected transport's session and tenant from the overview and confirms the
+same user and role UUID/slug before reporting success. A lost response is not
+retried on another transport.
+
 ## RBAC navigation admission
 
 GraphQL `rbacReadAllowed` is a read-only hint derived from the same direct-principal,
@@ -127,6 +143,26 @@ tenant and permission gate as the role/catalog resolvers. It is not a grant or
 an authorization substitute. Next.js observes this hint through the browser BFF;
 Leptos filters its RBAC link using the typed effective permission snapshot, not
 role labels. The actual owner reads independently enforce admission. Next.js loads the dashboard module policy through the BFF without the removed Auth.js bearer projection; the RBAC overview and mutations carry an explicit expected session identity. The BFF rejects mismatched lineage before forwarding the operation. Other shell routes retain their own policies; composed-host verification remains pending.
+
+### Mutation controls
+
+`rbacWriteCapabilities` exposes separate direct-tenant-principal hints:
+`manageRoleDefinitions` for create/edit/delete and `assignUserRoles` for
+membership assignment. Settings administrators without `users:manage` can
+manage definitions but cannot assign users. Both clients use the owner's
+permission predicates, and current transaction authority still governs
+every mutation.
+
+The Next Admin Users table and profile use the same assignment dialog and
+session-scoped owner hint. The table reloads its results after the owner
+acknowledges the assignment; a profile name change never submits a role
+assignment as part of the same save action.
+
+Leptos role create/edit/delete and assignment keep the overview session and
+tenant bound to the draft. Native checks the routed tenant UUID and authenticated
+session before dispatch; standalone GraphQL checks the routed tenant and bearer
+session before sending. The fallback overview remains read-only. These checks
+do not replace live owner authorization or the grant/metadata snapshots.
 
 ## Administrative read parity
 
@@ -340,8 +376,10 @@ OAuth issuance that finished before releasing the target user lock.
   `lock_actor_role_grants_on` uses the same ordered static-role fence as
   invitation grant binding, without requiring a destination role. The caller
   holds the actor user fence and owns the subsequent permission decision.
-- `load_role_user_ids_on` owns exact persisted role-membership reads and excludes
-  cross-tenant subjects even when malformed membership rows exist;
+- `tenant_role_user_ids_query` owns exact persisted role-membership filtering for
+  built-in and custom slugs. Native Leptos and GraphQL apply it before count and
+  pagination. The query excludes cross-tenant subjects even when malformed
+  membership rows exist; the displayed primary role is not a membership filter.
 - authenticated request snapshots are inputs to the owner `PermissionResolver`
   contract. Single, any, and all permission decisions use the same tenant policy
   engine; the server never decides permission membership independently. Snapshot

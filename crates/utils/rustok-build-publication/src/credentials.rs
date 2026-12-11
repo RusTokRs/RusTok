@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::{
-    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     process::Command,
     time::timeout,
 };
@@ -53,6 +53,8 @@ impl std::fmt::Debug for CommandRegistryCredentialBroker {
 }
 
 pub struct RegistryCredentialLease {
+    registry: String,
+    repository: String,
     username: String,
     password: String,
     expires_at_unix_seconds: u64,
@@ -128,7 +130,7 @@ impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
         target
             .validate()
             .map_err(|_| RegistryCredentialError::Rejected)?;
-        let minimum_ttl_seconds = minimum_ttl.as_secs().clamp(1, MAX_CREDENTIAL_LEASE_SECONDS);
+        let minimum_ttl_seconds = request_ttl_seconds(minimum_ttl)?;
         let request = serde_json::to_vec(&RegistryCredentialRequest {
             contract: CREDENTIAL_REQUEST_CONTRACT,
             registry: &target.registry,
@@ -144,33 +146,27 @@ impl RegistryCredentialBroker for CommandRegistryCredentialBroker {
             .kill_on_drop(true)
             .spawn()
             .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-        let mut stdin = child.stdin.take().ok_or_else(|| {
+        let stdin = child.stdin.take().ok_or_else(|| {
             RegistryCredentialError::Unavailable(
                 "credential broker stdin is unavailable".to_string(),
             )
         })?;
-        stdin
-            .write_all(&request)
-            .await
-            .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-        drop(stdin);
         let stdout = child.stdout.take().ok_or_else(|| {
             RegistryCredentialError::Unavailable(
                 "credential broker stdout is unavailable".to_string(),
             )
         })?;
-        let output = tokio::spawn(read_bounded(stdout));
-        let status = timeout(minimum_ttl, child.wait())
-            .await
-            .map_err(|_| RegistryCredentialError::TimedOut)?
-            .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-        let output = output
-            .await
-            .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?
-            .map_err(|_| RegistryCredentialError::Rejected)?;
-        if !status.success() {
-            return Err(RegistryCredentialError::Rejected);
-        }
+        let wait = async {
+            let status = child
+                .wait()
+                .await
+                .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
+            if !status.success() {
+                return Err(RegistryCredentialError::Rejected);
+            }
+            Ok(())
+        };
+        let output = collect_broker_response(stdin, stdout, wait, &request, minimum_ttl).await?;
         let response: RegistryCredentialResponse =
             serde_json::from_slice(&output).map_err(|_| RegistryCredentialError::Rejected)?;
         RegistryCredentialLease::from_response(response, target, minimum_ttl_seconds)
@@ -187,7 +183,7 @@ impl RegistryCredentialLease {
         target: &OciArtifactPublicationTarget,
         minimum_ttl_seconds: u64,
     ) -> Result<Self, RegistryCredentialError> {
-        let now = current_unix_seconds()?;
+        let now = current_unix_time()?.as_secs();
         if response.contract != CREDENTIAL_RESPONSE_CONTRACT
             || response.registry != target.registry
             || response.repository != target.repository
@@ -202,68 +198,131 @@ impl RegistryCredentialLease {
             return Err(RegistryCredentialError::Rejected);
         }
         Ok(Self {
+            registry: response.registry,
+            repository: response.repository,
             username: response.username,
             password: response.password,
             expires_at_unix_seconds: response.expires_at_unix_seconds,
         })
     }
 
-    pub fn registry_auth(&self) -> RegistryAuth {
-        RegistryAuth::Basic(self.username.clone(), self.password.clone())
+    /// Expose registry authentication only after checking its exact destination.
+    pub fn registry_auth_for(
+        &self,
+        target: &OciArtifactPublicationTarget,
+    ) -> Result<RegistryAuth, RegistryCredentialError> {
+        self.ensure_destination(&target.registry, &target.repository)?;
+        Ok(RegistryAuth::Basic(
+            self.username.clone(),
+            self.password.clone(),
+        ))
+    }
+
+    fn ensure_destination(
+        &self,
+        registry: &str,
+        repository: &str,
+    ) -> Result<(), RegistryCredentialError> {
+        if self.registry != registry || self.repository != repository {
+            return Err(RegistryCredentialError::Rejected);
+        }
+        self.ensure_valid()
     }
 
     pub fn ensure_valid(&self) -> Result<(), RegistryCredentialError> {
-        if self.expires_at_unix_seconds <= current_unix_seconds()? {
+        self.ensure_valid_for(Duration::ZERO)
+    }
+
+    /// Verify the actual lifetime, without rounding the current time down to
+    /// the registry broker's whole-second wire representation.
+    pub(crate) fn ensure_valid_for(
+        &self,
+        required: Duration,
+    ) -> Result<(), RegistryCredentialError> {
+        self.ensure_valid_for_at(required, current_unix_time()?)
+    }
+
+    fn ensure_valid_for_at(
+        &self,
+        required: Duration,
+        now_since_epoch: Duration,
+    ) -> Result<(), RegistryCredentialError> {
+        let remaining = Duration::from_secs(self.expires_at_unix_seconds)
+            .checked_sub(now_since_epoch)
+            .filter(|remaining| !remaining.is_zero() && *remaining >= required)
+            .ok_or(RegistryCredentialError::Rejected)?;
+        if remaining > Duration::from_secs(MAX_CREDENTIAL_LEASE_SECONDS) {
             return Err(RegistryCredentialError::Rejected);
         }
         Ok(())
     }
 
-    pub fn write_cosign_docker_config(
+    pub(crate) fn write_cosign_docker_config(
         &self,
         registry: &str,
-    ) -> Result<PathBuf, RegistryCredentialError> {
-        self.ensure_valid()?;
-        if registry.trim().is_empty()
-            || registry.trim() != registry
-            || registry.chars().any(char::is_control)
-        {
-            return Err(RegistryCredentialError::Rejected);
-        }
-        let directory = std::env::temp_dir().join(format!("rustok-cosign-auth-{}", Uuid::new_v4()));
-        #[cfg(unix)]
-        let mut directory_builder = DirBuilder::new();
-        #[cfg(unix)]
-        directory_builder.mode(0o700);
-        #[cfg(not(unix))]
-        let directory_builder = DirBuilder::new();
-        directory_builder
-            .create(&directory)
+        repository: &str,
+    ) -> Result<CosignWorkDirectory, RegistryCredentialError> {
+        self.ensure_destination(registry, repository)?;
+        let directory = CosignWorkDirectory::create()
             .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-        let result = (|| {
-            let auth = STANDARD.encode(format!("{}:{}", self.username, self.password));
-            let mut auths = serde_json::Map::new();
-            auths.insert(registry.to_string(), serde_json::json!({ "auth": auth }));
-            let bytes = serde_json::to_vec(&serde_json::json!({ "auths": auths }))
-                .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-            let config_path = directory.join("config.json");
-            let mut config_options = OpenOptions::new();
-            config_options.write(true).create_new(true);
-            #[cfg(unix)]
-            config_options.mode(0o600);
-            let mut config = config_options
-                .open(&config_path)
-                .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-            config
-                .write_all(&bytes)
-                .and_then(|_| config.sync_all())
-                .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
-            Ok(directory.clone())
-        })();
-        if result.is_err() {
-            remove_private_directory(&directory);
+        let auth = STANDARD.encode(format!("{}:{}", self.username, self.password));
+        let mut auths = serde_json::Map::new();
+        auths.insert(registry.to_string(), serde_json::json!({ "auth": auth }));
+        let bytes = serde_json::to_vec(&serde_json::json!({ "auths": auths }))
+            .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
+        directory
+            .write_file("config.json", &bytes)
+            .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
+        Ok(directory)
+    }
+}
+
+/// Owns a freshly created directory. Keep it live while Cosign is running so
+/// partial setup, normal completion and a dropped signing future all clean up.
+pub(crate) struct CosignWorkDirectory(PathBuf);
+
+impl CosignWorkDirectory {
+    pub(crate) fn create() -> std::io::Result<Self> {
+        let parent = std::env::temp_dir();
+        if !parent.is_absolute() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Cosign temporary root must be absolute",
+            ));
         }
-        result
+        let path = parent.join(format!("rustok-cosign-{}", Uuid::new_v4()));
+        #[cfg(unix)]
+        let mut builder = DirBuilder::new();
+        #[cfg(unix)]
+        builder.mode(0o700);
+        #[cfg(not(unix))]
+        let builder = DirBuilder::new();
+        builder.create(&path)?;
+        Ok(Self(path))
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub(crate) fn write_file(&self, name: &str, bytes: &[u8]) -> std::io::Result<PathBuf> {
+        let path = self.0.join(name);
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options.open(&path)?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(path)
+    }
+}
+
+impl Drop for CosignWorkDirectory {
+    fn drop(&mut self) {
+        // remove_dir_all does not follow symlinks; the path is create-only
+        // and privately owned by this guard.
+        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -303,32 +362,32 @@ pub fn validate_fixed_program(
     Ok(())
 }
 
-pub(crate) fn remove_private_directory(path: &Path) {
-    if path.is_absolute()
-        && path.parent() == Some(std::env::temp_dir().as_path())
-        && path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("rustok-cosign-auth-"))
-        && std::fs::symlink_metadata(path)
-            .is_ok_and(|metadata| metadata.is_dir() && !metadata.file_type().is_symlink())
-    {
-        drop(std::fs::remove_dir_all(path));
-    }
-}
-
-pub(crate) fn remove_private_file(path: &Path) {
-    if path.is_absolute()
-        && path.parent() == Some(std::env::temp_dir().as_path())
-        && path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .is_some_and(|name| name.starts_with("rustok-cosign-predicate-"))
-        && std::fs::symlink_metadata(path)
-            .is_ok_and(|metadata| metadata.is_file() && !metadata.file_type().is_symlink())
-    {
-        drop(std::fs::remove_file(path));
-    }
+/// Bound both pipes and child completion together. Keeping all three futures
+/// in this scope closes the pipes on failure, timeout or caller cancellation.
+async fn collect_broker_response(
+    mut stdin: impl AsyncWrite + Unpin,
+    stdout: impl AsyncRead + Unpin,
+    wait: impl Future<Output = Result<(), RegistryCredentialError>>,
+    request: &[u8],
+    execution_timeout: Duration,
+) -> Result<Vec<u8>, RegistryCredentialError> {
+    let write = async move {
+        stdin
+            .write_all(request)
+            .await
+            .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))
+    };
+    let read = async move {
+        read_bounded(stdout)
+            .await
+            .map_err(|_| RegistryCredentialError::Rejected)
+    };
+    let ((), output, ()) = timeout(execution_timeout, async {
+        tokio::try_join!(write, read, wait)
+    })
+    .await
+    .map_err(|_| RegistryCredentialError::TimedOut)??;
+    Ok(output)
 }
 
 async fn read_bounded<R>(mut reader: R) -> Result<Vec<u8>, ()>
@@ -357,9 +416,196 @@ fn valid_digest(value: &str) -> bool {
             .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
 }
 
-fn current_unix_seconds() -> Result<u64, RegistryCredentialError> {
+fn request_ttl_seconds(minimum: Duration) -> Result<u64, RegistryCredentialError> {
+    minimum
+        .as_secs()
+        .checked_add(u64::from(minimum.subsec_nanos() > 0))
+        .filter(|seconds| *seconds <= MAX_CREDENTIAL_LEASE_SECONDS)
+        .map(|seconds| seconds.max(1))
+        .ok_or(RegistryCredentialError::Rejected)
+}
+
+fn current_unix_time() -> Result<Duration, RegistryCredentialError> {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
         .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{
+        RegistryCredentialError, RegistryCredentialLease, collect_broker_response,
+        current_unix_time, request_ttl_seconds,
+    };
+
+    #[test]
+    fn lease_exports_auth_only_for_the_brokers_exact_destination() {
+        let target = rustok_modules::OciArtifactPublicationTarget {
+            registry: "registry.example".into(),
+            repository: "rustok/modules".into(),
+        };
+        let lease = RegistryCredentialLease::from_response(
+            super::RegistryCredentialResponse {
+                contract: super::CREDENTIAL_RESPONSE_CONTRACT.into(),
+                registry: target.registry.clone(),
+                repository: target.repository.clone(),
+                username: "test-user".into(),
+                password: "not-a-real-secret".into(),
+                expires_at_unix_seconds: current_unix_time().expect("clock").as_secs() + 60,
+            },
+            &target,
+            1,
+        )
+        .expect("lease for the configured destination");
+
+        assert!(lease.registry_auth_for(&target).is_ok());
+        for other in [
+            rustok_modules::OciArtifactPublicationTarget {
+                registry: "alternate.example".into(),
+                repository: target.repository.clone(),
+            },
+            rustok_modules::OciArtifactPublicationTarget {
+                registry: target.registry.clone(),
+                repository: "rustok/another-module".into(),
+            },
+        ] {
+            assert!(matches!(
+                lease.registry_auth_for(&other),
+                Err(RegistryCredentialError::Rejected)
+            ));
+            assert!(matches!(
+                lease.write_cosign_docker_config(&other.registry, &other.repository),
+                Err(RegistryCredentialError::Rejected)
+            ));
+        }
+    }
+
+    #[test]
+    fn lease_requests_round_up_and_never_clamp_to_an_insufficient_ttl() {
+        assert_eq!(request_ttl_seconds(Duration::from_millis(1501)).unwrap(), 2);
+        assert_eq!(request_ttl_seconds(Duration::from_secs(900)).unwrap(), 900);
+        for minimum in [Duration::from_millis(900_001), Duration::MAX] {
+            assert!(matches!(
+                request_ttl_seconds(minimum),
+                Err(RegistryCredentialError::Rejected)
+            ));
+        }
+    }
+
+    #[test]
+    fn live_lease_must_cover_the_full_remaining_publication_time() {
+        let lease = RegistryCredentialLease {
+            registry: "registry.example".into(),
+            repository: "rustok/modules".into(),
+            username: "test-user".into(),
+            password: "not-a-real-secret".into(),
+            expires_at_unix_seconds: 100,
+        };
+        let now = Duration::from_millis(98_750);
+        assert!(lease.ensure_valid_for_at(Duration::ZERO, now).is_ok());
+        assert!(
+            lease
+                .ensure_valid_for_at(Duration::from_millis(1250), now)
+                .is_ok()
+        );
+        assert!(matches!(
+            lease.ensure_valid_for_at(Duration::from_millis(1251), now),
+            Err(RegistryCredentialError::Rejected)
+        ));
+        assert!(matches!(
+            lease.ensure_valid_for_at(Duration::ZERO, Duration::from_secs(100)),
+            Err(RegistryCredentialError::Rejected)
+        ));
+    }
+
+    #[tokio::test]
+    async fn broker_exchange_delivers_the_complete_response() {
+        let response = collect_broker_response(
+            tokio::io::sink(),
+            &b"reply"[..],
+            std::future::ready(Ok(())),
+            b"request",
+            Duration::from_secs(1),
+        )
+        .await
+        .expect("completed exchange");
+
+        assert_eq!(response, b"reply");
+    }
+
+    #[tokio::test]
+    async fn broker_exchange_times_out_until_the_response_stream_finishes() {
+        let (reader, writer) = tokio::io::duplex(16);
+        let result = collect_broker_response(
+            tokio::io::sink(),
+            reader,
+            std::future::ready(Ok(())),
+            b"request",
+            Duration::from_millis(25),
+        )
+        .await;
+        drop(writer);
+
+        assert!(matches!(result, Err(RegistryCredentialError::TimedOut)));
+    }
+
+    #[tokio::test]
+    async fn broker_exchange_times_out_under_request_backpressure() {
+        let (writer, reader) = tokio::io::duplex(1);
+        let result = collect_broker_response(
+            writer,
+            tokio::io::empty(),
+            std::future::ready(Ok(())),
+            b"request",
+            Duration::from_millis(25),
+        )
+        .await;
+        drop(reader);
+
+        assert!(matches!(result, Err(RegistryCredentialError::TimedOut)));
+    }
+
+    #[tokio::test]
+    async fn cancelling_cosign_staging_removes_both_private_inputs() {
+        let (staged, observe) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async move {
+            let lease = RegistryCredentialLease {
+                registry: "registry.example".into(),
+                repository: "rustok/modules".into(),
+                username: "test-user".into(),
+                password: "not-a-real-secret".into(),
+                expires_at_unix_seconds: current_unix_time().expect("clock").as_secs() + 60,
+            };
+            let dir = lease
+                .write_cosign_docker_config("registry.example", "rustok/modules")
+                .expect("stage Docker config");
+            let predicate = br#"{"bomFormat":"CycloneDX"}"#;
+            let predicate_path = dir
+                .write_file("predicate.json", predicate)
+                .expect("stage predicate");
+            assert_eq!(
+                dir.write_file("predicate.json", b"other")
+                    .expect_err("must not overwrite the predicate")
+                    .kind(),
+                std::io::ErrorKind::AlreadyExists
+            );
+            assert_eq!(
+                std::fs::read(&predicate_path).expect("predicate"),
+                predicate
+            );
+            staged
+                .send(dir.path().to_owned())
+                .expect("publish staged directory");
+            std::future::pending::<()>().await;
+            drop(dir);
+        });
+        let dir = observe.await.expect("staged inputs");
+        assert!(dir.join("config.json").is_file());
+        assert!(dir.join("predicate.json").is_file());
+        task.abort();
+        assert!(task.await.expect_err("task was cancelled").is_cancelled());
+        assert!(!dir.exists());
+    }
 }

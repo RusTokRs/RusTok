@@ -1,5 +1,29 @@
 # Implementation plan for `rustok-rbac`
 
+## RBAC admin mutation lifecycle and parity (2026-12-11)
+
+Next Admin loads the role overview and permission catalog together and keeps
+the active mutation form open until its submission settles. Unchanged edits
+make no write; creation only updates the list after a matching owner receipt.
+Leptos likewise prevents opening a new create form during a pending role write.
+Browser and Leptos runtime verification remains pending.
+
+Next Admin and Leptos consume separate owner hints for role-definition
+management and assignment. Role definition mutations require
+`settings:manage` or `users:manage`; assignment requires `users:manage`.
+Hints are effective request snapshots, not task-level permission or a grant.
+
+Leptos submits the selected role UUID and slug with the user UUID through
+the existing owner operation on both native and standalone GraphQL paths.
+Every native role change (create, edit, delete, assign) checks the overview
+tenant UUID and session against the current authenticated request before
+owner dispatch. Standalone GraphQL checks the original routed tenant and
+bearer session before sending. The fallback overview is read-only; operators
+can reload it to restore writes on the selected transport. Mutations are
+submitted once and require their matching owner receipts. Both clients refresh permission hints
+after changes that may affect the actor. Composed browser/host runtime
+verification remains pending.
+
 ## Static revision table-lock hierarchy (verification pending; 2026-12-01)
 
 PostgreSQL static membership and grant BEFORE guards reserve the strongest

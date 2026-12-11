@@ -28,6 +28,8 @@
 - Exposes only persistent consumer cursors for receive/acknowledgement; the
   former in-memory group manager and per-partition re-subscribe path are not
   safe for durable remote consumers and are intentionally absent.
+- Does not invoke module listeners or persist module business completion;
+  that acknowledged dispatch adapter belongs to `rustok-events-module`.
 - The Iggy SDK cursor uses explicit acknowledgement. Polling and shutdown do
   not commit an offset the owner has not acknowledged.
 - Persistent contract readers accept the canonical legacy root format and the
@@ -36,11 +38,10 @@
 
 ## Known Limitations / Pending Implementation
 
-The PostgreSQL journal writer, publisher, and Iggy module consumer can run
-independently of Outbox. The host still activates the existing Outbox-backed
-Iggy profile. Activation requires routing the remaining owner writes
-through the selected writer and wiring the publisher and consumers into
-host lifecycle with an explicit cutover.
+The PostgreSQL journal writer and publisher can run independently of Outbox.
+Module listener dispatch and durable completion receipts belong to
+`rustok-events-module`; this crate remains the broker transport and persistent
+cursor adapter. The host activates the Iggy profile and owns worker lifecycle.
 See the [Events delivery decision](../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md).
 
 ## Docs

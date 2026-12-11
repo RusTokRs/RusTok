@@ -1,6 +1,6 @@
 # M7 Product materialized/query freshness fence
 
-Status: `source_complete_link_target_availability_equivalence_execution_pending`.
+Status: `isolated_postgres_equivalence_passed_serving_admission_pending`.
 
 ## Query freshness boundary
 
@@ -85,7 +85,7 @@ recreated incarnation's current owner revision.
 
 ## Recreate availability packet
 
-`product_linked_target_recreate_postgres.rs` remains source-ready and execution-pending with the
+`product_linked_target_recreate_postgres.rs` checks the following behavior with the
 canonical availability semantics.
 
 For ProductVariant recreate, the old target row remains physically materialized while Product is
@@ -101,7 +101,7 @@ current SalesChannel mutation restores the recreated Channel name.
 
 ## Filter/order/count/runtime equivalence packet
 
-`product_linked_target_availability_equivalence_postgres.rs` is also source-ready and execution-pending.
+`product_linked_target_availability_equivalence_postgres.rs` uses the shared PostgreSQL query runtime.
 It uses two Product roots so one stale linked target can be isolated without hiding unrelated current
 results.
 
@@ -125,13 +125,26 @@ For SalesChannel target lag:
   count 1;
 - applying only the current SalesChannel mutation restores both Products and exact count 2.
 
+The linked filters also run with a one-item cursor page ordered by root Product
+title. While a linked target is stale, the unaffected Product is the only row,
+the exact total is one, and there is no continuation. A root-only query still
+sees both Products. After applying only the current target mutation, both
+Products appear on consecutive pages, each reporting the exact total of two.
+The Variant case runs the linked cursor check through a freshly composed
+query runtime. Aggregate ordering still uses bounded offsets, not cursors.
+
+The expanded fixture passed on disposable PostgreSQL 16.16 (`C.UTF-8`, UTF8):
+one test, no database skip, on base `2a283acb` plus these assertions and an
+offline refresh of the existing workspace lockfile. This did not exercise
+mounted Storefront traffic or admit production serving.
+
 Together the recreate and equivalence packets cover nested projection, linked filtering, many aggregate
 ordering, exact-count parity, target-only update lag, same-UUID recreate lag, and fresh query-runtime
 recomposition without introducing process-local availability state.
 
 ## Replay/redelivery composition packet
 
-`product_linked_target_replay_redelivery_postgres.rs` is source-ready and execution-pending. It composes
+`product_linked_target_replay_redelivery_postgres.rs` composes
 canonical ProductVariant replay with real PostgreSQL mutation storage and Product graph queries.
 
 The packet keeps Product membership/projection unchanged while Variant owner state advances from
@@ -151,7 +164,7 @@ state is introduced.
 
 ## Retained M7 PostgreSQL packets
 
-Six packets are source-ready and execution/admission pending:
+Six packets passed the [isolated PostgreSQL 16.14 run](m7-product-sales-channel-convergence.md#isolated-postgresql-1614-execution):
 
 1. `product_materialized_query_freshness_postgres.rs`;
 2. `product_channel_convergence_postgres.rs`;
@@ -160,7 +173,7 @@ Six packets are source-ready and execution/admission pending:
 5. `product_linked_target_availability_equivalence_postgres.rs`;
 6. `product_linked_target_replay_redelivery_postgres.rs`.
 
-None has been executed or admitted by the implementation agent.
+The isolated packets are not production serving admission.
 
 ## Remaining M7 evidence
 
@@ -168,7 +181,7 @@ The linked-target query freshness, availability, equivalence, and replay/redeliv
 contracts are now complete. Remaining work before Storefront cutover is no longer another query/replay
 policy or owner clock:
 
-- execute/admit the six retained Product PostgreSQL packets;
+- review the retained PostgreSQL packets against the selected deployment profile before admission;
 - finish canonical Product typed event admission after event-contract digest verification;
 - retain the typed incremental route's separate crash-between-commit-and-ack/redelivery evidence;
 - retain remaining locale fan-out evidence;
@@ -176,7 +189,7 @@ policy or owner clock:
 
 ## Maintainer verification
 
-Suggested commands, intentionally not run by the implementation agent:
+Commands for a disposable PostgreSQL test stand:
 
 ```bash
 RUSTOK_INDEX_TEST_DATABASE_URL=postgresql://... \
@@ -200,6 +213,3 @@ cargo check -p rustok-index --all-targets
 cargo check -p rustok-distribution --features mod-product --all-targets
 git diff --check
 ```
-
-No tests, Node verifiers, Cargo checks, formatting, migrations, PostgreSQL scenarios, workflows, CI, or
-`git diff --check` were executed by the implementation agent.

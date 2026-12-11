@@ -163,7 +163,7 @@ requireMarkers('crates/modules/rustok-index/src/application/mod.rs', [
 const freshnessDoc = requireMarkers(
   'crates/modules/rustok-index/docs/m7-product-materialized-query-freshness.md',
   [
-    'Status: `source_complete_link_target_availability_equivalence_execution_pending`',
+    'Status: `isolated_postgres_equivalence_passed_serving_admission_pending`',
     '`PostgresQueryEntityAdmission`',
     '`mpN_tN`',
     '`mx_tN`',

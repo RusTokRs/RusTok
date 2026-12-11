@@ -6,15 +6,16 @@ use leptos_use::use_debounce_fn;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_grid_leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
-use rustok_ui_leptos::{Badge, BadgeVariant};
+use rustok_ui_leptos::{Badge, BadgeVariant, Select, SelectOption};
 
 use crate::core::{
-    CreateUserInputError, GraphqlUserViewModel, filter_users, graphql_user_view,
-    prepare_create_user_input, user_grid_columns, user_list_page, user_list_pagination,
-    user_list_query_params,
+    CreateUserInputError, GraphqlUserViewModel, graphql_user_view, prepare_create_user_input,
+    selected_user_role, user_grid_columns, user_list_page, user_list_page_size,
+    user_list_query_params, user_list_status,
 };
 use crate::i18n::{auth_transport_error_message, t};
-use crate::transport::{create_user, fetch_users};
+use crate::model::{UserAdminScope, UserRoleChoice};
+use crate::transport::{create_user, fetch_user_role_choices, fetch_users};
 use crate::ui::components::{Button, Input, PageHeader};
 
 /// Builds a resource the response resolves.
@@ -56,6 +57,14 @@ fn users_table_skeleton() -> impl IntoView {
     }
 }
 
+#[derive(Clone)]
+struct CreateUserIntent {
+    scope: UserAdminScope,
+    tenant: Option<String>,
+    token: Option<String>,
+    revision: u64,
+}
+
 #[component]
 pub fn Users() -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
@@ -71,19 +80,37 @@ pub fn Users() -> impl IntoView {
     let initial_search = query.get_untracked().get("search").unwrap_or_default();
     let initial_role = query.get_untracked().get("role").unwrap_or_default();
     let initial_status = query.get_untracked().get("status").unwrap_or_default();
+    let initial_status = user_list_status(&initial_status)
+        .unwrap_or_default()
+        .to_string();
     let initial_page = user_list_page(query.get_untracked().get("page").as_deref());
+    let initial_size = user_list_page_size(query.get_untracked().get("perPage").as_deref());
 
     let (refresh_counter, set_refresh_counter) = signal(0u32);
-    let (page, set_page) = signal(initial_page);
-    let (limit, _set_limit) = signal(12i64);
+    // Keep the bookmarked page until the owner supplies its real total.
+    let pagination = RwSignal::new(GridPagination {
+        page: initial_page,
+        ..GridPagination::new(1, initial_size, 0)
+    });
+    let page_window = Memo::new(move |_| pagination.with(|p| (p.page, p.page_size)));
+    let selection = RwSignal::new(RowSelection::new());
 
     let (search_query, set_search_query) = signal(initial_search.clone());
-    let (role_filter, set_role_filter) = signal(initial_role);
-    let (status_filter, set_status_filter) = signal(initial_status);
+    let (role_filter, set_role_filter) = signal(initial_role.clone());
+    let (status_filter, set_status_filter) = signal(initial_status.clone());
 
     let (debounced_search, set_debounced_search) = signal(initial_search);
     let debounce_search = use_debounce_fn(
-        move || set_debounced_search.set(search_query.get_untracked()),
+        move || {
+            let search = search_query.get_untracked();
+            if search != debounced_search.get_untracked() {
+                batch(move || {
+                    pagination.update(|p| p.set_page(1));
+                    selection.update(|s| s.clear());
+                    set_debounced_search.set(search);
+                });
+            }
+        },
         300.0,
     );
     Effect::new(move |_| {
@@ -91,21 +118,16 @@ pub fn Users() -> impl IntoView {
         debounce_search();
     });
 
-    Effect::new(move |_| {
-        debounced_search.track();
-        role_filter.track();
-        status_filter.track();
-        set_page.set(1);
-    });
-
     let navigate_effect = navigate.clone();
     Effect::new(move |_| {
-        let s = debounced_search.get();
-        let r = role_filter.get();
-        let st = status_filter.get();
-        let p = page.get();
-
-        let params = user_list_query_params(s, r, st, p);
+        let (page, size) = page_window.get();
+        let params = user_list_query_params(
+            debounced_search.get(),
+            role_filter.get(),
+            status_filter.get(),
+            page,
+            size,
+        );
 
         let search_string = serde_urlencoded::to_string(params)
             .ok()
@@ -118,18 +140,28 @@ pub fn Users() -> impl IntoView {
 
     let users_resource = loaded_resource(
         move || {
+            let (page, size) = page_window.get();
             (
                 refresh_counter.get(),
-                page.get(),
-                limit.get(),
+                page as i64,
+                size as i64,
                 debounced_search.get(),
                 role_filter.get(),
                 status_filter.get(),
+                token.get(),
+                tenant.get(),
             )
         },
-        move |(_, page_val, limit_val, search_val, role_val, status_val)| {
-            let token_value = token.get();
-            let tenant_value = tenant.get();
+        move |(
+            _,
+            page_val,
+            limit_val,
+            search_val,
+            role_val,
+            status_val,
+            token_value,
+            tenant_value,
+        )| {
             async move {
                 fetch_users(
                     page_val,
@@ -149,49 +181,39 @@ pub fn Users() -> impl IntoView {
 
     let is_ru = locale.with_value(|l| l.as_deref().map(|s| s.starts_with("ru")).unwrap_or(false));
     let columns = locale.with_value(|l| user_grid_columns(l.as_deref()));
-    let filters = RwSignal::new(ColumnFilters::new());
-    let selection = RwSignal::new(RowSelection::new());
-    let pagination = RwSignal::new(GridPagination::new(initial_page as usize, 12, 0));
+    let mut initial_filters = ColumnFilters::new();
+    if !initial_role.trim().is_empty() {
+        initial_filters.set("role", FilterValue::Text(initial_role));
+    }
+    if !initial_status.trim().is_empty() {
+        initial_filters.set("status", FilterValue::Select(initial_status));
+    }
+    let filters = RwSignal::new(initial_filters);
 
     let on_filters_change = Callback::new(move |new_filters: ColumnFilters| {
-        if let Some(FilterValue::Select(r)) = new_filters.get("role") {
-            set_role_filter.set(r.clone());
-        } else {
-            set_role_filter.set(String::new());
-        }
-        if let Some(FilterValue::Select(s)) = new_filters.get("status") {
-            set_status_filter.set(s.clone());
-        } else {
-            set_status_filter.set(String::new());
-        }
-        filters.set(new_filters);
-    });
-
-    Effect::new(move |_| {
-        let current_grid_page = pagination.get().page as i64;
-        if current_grid_page != page.get() {
-            set_page.set(current_grid_page);
+        let role = match new_filters.get("role") {
+            Some(FilterValue::Text(role)) => role.trim().to_string(),
+            _ => String::new(),
+        };
+        let status = match new_filters.get("status") {
+            Some(FilterValue::Select(status)) => {
+                user_list_status(status).unwrap_or_default().to_string()
+            }
+            _ => String::new(),
+        };
+        if role != role_filter.get_untracked() || status != status_filter.get_untracked() {
+            batch(move || {
+                pagination.update(|p| p.set_page(1));
+                selection.update(|s| s.clear());
+                set_role_filter.set(role);
+                set_status_filter.set(status);
+            });
         }
     });
 
     let navigate_click = navigate.clone();
     let on_row_click = Callback::new(move |item: GraphqlUserViewModel| {
         navigate_click(&item.detail_href, Default::default());
-    });
-
-    // Client-side ordering key. Without it the grid cannot compare two rows and
-    // (by design) stops advertising a sort it cannot perform, so the sort arrows
-    // the headers used to show did nothing at all.
-    let sort_cell = Callback::new(move |(item, col_id): (GraphqlUserViewModel, String)| {
-        match col_id.as_str() {
-            "email" => CellValue::text(item.email),
-            "name" => CellValue::text(item.name),
-            "role" => CellValue::text(item.role),
-            "status" => CellValue::text(item.status),
-            // ISO-8601 sorts lexicographically, which is chronological here.
-            "created_at" => CellValue::text(item.created_at),
-            _ => CellValue::Empty,
-        }
     });
 
     let cell_renderer = Callback::new(move |(item, col_id): (GraphqlUserViewModel, String)| {
@@ -261,7 +283,8 @@ pub fn Users() -> impl IntoView {
         }
     });
 
-    let (show_create_modal, set_show_create_modal) = signal(false);
+    let (create_intent, set_create_intent) = signal(None::<CreateUserIntent>);
+    let (create_revision, set_create_revision) = signal(0_u64);
     let (new_email, set_new_email) = signal(String::new());
     let (new_password, set_new_password) = signal(String::new());
     let (new_name, set_new_name) = signal(String::new());
@@ -269,41 +292,145 @@ pub fn Users() -> impl IntoView {
     let (new_status, set_new_status) = signal(String::new());
     let (create_error, set_create_error) = signal(Option::<String>::None);
     let (is_creating, set_is_creating) = signal(false);
+    let (role_choices, set_role_choices) = signal(None::<Vec<UserRoleChoice>>);
+    let (loading_choices, set_loading_choices) = signal(false);
+
+    let is_current = move |intent: &CreateUserIntent| {
+        create_intent.try_with_untracked(|draft| {
+            draft
+                .as_ref()
+                .is_some_and(|draft| draft.revision == intent.revision)
+        }) == Some(true)
+            && token.try_get_untracked().as_ref() == Some(&intent.token)
+            && tenant.try_get_untracked().as_ref() == Some(&intent.tenant)
+    };
+    let clear_draft = move || {
+        set_new_password.set(String::new());
+        set_create_intent.set(None);
+        set_is_creating.set(false);
+        set_loading_choices.set(false);
+        set_role_choices.set(None);
+    };
+    let close_create_modal = Callback::new(move |_| {
+        if !is_creating.get_untracked() {
+            clear_draft();
+        }
+    });
+
+    Effect::new(move |_| {
+        token.track();
+        tenant.track();
+        if create_intent
+            .get_untracked()
+            .as_ref()
+            .is_some_and(|intent| !is_current(intent))
+        {
+            clear_draft();
+        }
+    });
 
     let open_create_modal = Callback::new(move |_| {
+        if create_intent.get_untracked().is_some() || is_creating.get_untracked() {
+            return;
+        }
+        let Some(scope) = users_resource
+            .get_untracked()
+            .and_then(Result::ok)
+            .and_then(|snapshot| snapshot.scope)
+        else {
+            return;
+        };
+        let revision = create_revision.get_untracked().wrapping_add(1);
+        set_create_revision.set(revision);
+        let intent = CreateUserIntent {
+            scope,
+            revision,
+            token: token.get_untracked(),
+            tenant: tenant.get_untracked(),
+        };
         set_new_email.set(String::new());
         set_new_password.set(String::new());
         set_new_name.set(String::new());
         set_new_role.set(String::new());
         set_new_status.set(String::new());
         set_create_error.set(None);
-        set_show_create_modal.set(true);
+        set_role_choices.set(None);
+        set_loading_choices.set(true);
+        set_create_intent.set(Some(intent.clone()));
+
+        spawn_local(async move {
+            let choices = fetch_user_role_choices(
+                intent.token.clone(),
+                intent.tenant.clone(),
+                intent.scope.clone(),
+            )
+            .await;
+            if is_current(&intent) {
+                set_role_choices.set(choices.ok());
+                set_loading_choices.set(false);
+            }
+        });
     });
 
-    let close_create_modal = Callback::new(move |_| {
-        set_show_create_modal.set(false);
+    let role_options = Signal::derive(move || {
+        let mut options = vec![SelectOption::new(
+            "",
+            t_local("users.create.defaultRole", "Default (Customer)"),
+        )];
+        role_choices.with(|choices| {
+            if let Some(choices) = choices {
+                options.extend(choices.iter().map(|role| {
+                    SelectOption::new(
+                        role.id.to_string(),
+                        format!("{} ({})", role.display_name, role.slug),
+                    )
+                }));
+            }
+        });
+        options
     });
 
     let create_user_msg = StoredValue::new(t_local(
         "users.create.errorRequired",
         "Email and password are required.",
     ));
+    let role_expired_message = StoredValue::new(t_local(
+        "users.detail.roleSelectionExpired",
+        "Role selection is unavailable. Reopen the editor and select again.",
+    ));
 
     let create_user_action = Callback::new(move |_| {
-        let email_val = new_email.get();
-        let password_val = new_password.get();
-        let name_val = new_name.get();
-        let role_val = new_role.get();
-        let status_val = new_status.get();
-        let token_val = token.get();
-        let tenant_val = tenant.get();
-
+        if is_creating.get_untracked() {
+            return;
+        }
+        let Some(intent) = create_intent.get_untracked() else {
+            return;
+        };
+        if !is_current(&intent) {
+            clear_draft();
+            return;
+        }
+        let role_value = new_role.get_untracked();
+        let role_target = if role_value.is_empty() {
+            None
+        } else {
+            let selected = role_choices.with_untracked(|choices| {
+                choices
+                    .as_ref()
+                    .and_then(|choices| selected_user_role(choices, &role_value))
+            });
+            let Some(selected) = selected else {
+                set_create_error.set(Some(role_expired_message.get_value()));
+                return;
+            };
+            Some(selected)
+        };
         let input = match prepare_create_user_input(
-            email_val,
-            password_val,
-            name_val,
-            role_val,
-            status_val,
+            new_email.get_untracked(),
+            new_password.get_untracked(),
+            new_name.get_untracked(),
+            role_target,
+            new_status.get_untracked(),
         ) {
             Ok(input) => input,
             Err(CreateUserInputError::MissingCredentials) => {
@@ -313,19 +440,29 @@ pub fn Users() -> impl IntoView {
         };
 
         set_is_creating.set(true);
+        set_new_password.set(String::new());
         set_create_error.set(None);
 
         spawn_local(async move {
-            match create_user(token_val, tenant_val, input).await {
+            let result = create_user(
+                intent.token.clone(),
+                intent.tenant.clone(),
+                intent.scope.clone(),
+                input,
+            )
+            .await;
+            if !is_current(&intent) {
+                return;
+            }
+            set_is_creating.set(false);
+            match result {
                 Ok(_) => {
-                    set_is_creating.set(false);
-                    set_show_create_modal.set(false);
-                    set_refresh_counter.update(|value| *value += 1);
+                    clear_draft();
+                    set_refresh_counter.update(|value| *value = value.wrapping_add(1));
                 }
-                Err(e) => {
-                    set_is_creating.set(false);
+                Err(error) => {
                     set_create_error.set(Some(locale.with_value(|locale| {
-                        auth_transport_error_message(locale.as_deref(), &e.to_string())
+                        auth_transport_error_message(locale.as_deref(), &error.to_string())
                     })));
                 }
             }
@@ -345,9 +482,15 @@ pub fn Users() -> impl IntoView {
                     >
                         {t_local("users.refresh", "Refresh")}
                     </Button>
-                    <Button on_click=open_create_modal>
-                        {t_local("users.create.button", "Create user")}
-                    </Button>
+                    <Suspense fallback=|| ()>
+                    <Show when=move || users_resource.with(|result| result.as_ref().is_some_and(
+                        |result| result.as_ref().is_ok_and(|snapshot| snapshot.scope.is_some())
+                    ))>
+                        <Button disabled=Signal::derive(move || create_intent.with(Option::is_some)) on_click=open_create_modal>
+                            {t_local("users.create.button", "Create user")}
+                        </Button>
+                    </Show>
+                    </Suspense>
                 }
                 .into_any()
             />
@@ -363,8 +506,12 @@ pub fn Users() -> impl IntoView {
                         None => view! { <div>{users_table_skeleton()}</div> }.into_any(),
                         Some(Ok(response)) => {
                             let total_count = response.users.page_info.total_count;
-                            let _pagination_policy = user_list_pagination(page.get(), limit.get(), total_count);
-                            pagination.update(|p| p.total = total_count as u64);
+                            let total = u64::try_from(total_count).unwrap_or_default();
+                            if pagination.get_untracked().total != total
+                                || pagination.get_untracked().page > pagination.get_untracked().total_pages()
+                            {
+                                pagination.update(|p| p.set_total(total));
+                            }
                             let user_items = response
                                 .users
                                 .edges
@@ -376,18 +523,6 @@ pub fn Users() -> impl IntoView {
                                     )
                                 })
                                 .collect::<Vec<_>>();
-                            let search_term = search_query.get();
-                            let search_trimmed = search_term.trim();
-                            let filtered_users = filter_users(
-                                &user_items,
-                                &filters.get(),
-                                if search_trimmed.is_empty() {
-                                    None
-                                } else {
-                                    Some(search_trimmed)
-                                },
-                            );
-
                             view! {
                                 <div class="space-y-4">
                                     <Show when=move || !selection.get().is_empty()>
@@ -419,7 +554,7 @@ pub fn Users() -> impl IntoView {
                                     </div>
                                     <DataGrid
                                         columns=columns.clone()
-                                        data=Signal::derive(move || filtered_users.clone())
+                                        data=Signal::derive(move || user_items.clone())
                                         key_fn=|item: &GraphqlUserViewModel| item.id.clone()
                                         cell_renderer=cell_renderer
                                         is_loading=Signal::derive(move || users_resource.get().is_none())
@@ -428,7 +563,9 @@ pub fn Users() -> impl IntoView {
                                         pagination=pagination
                                         filters=filters
                                         on_filter_change=on_filters_change
-                                        sort_cell=sort_cell
+                                        allow_infinite_scroll=false
+                                        on_page_change=Callback::new(move |_: usize| selection.update(|s| s.clear()))
+                                        on_page_size_change=Callback::new(move |_: usize| selection.update(|s| s.clear()))
                                         on_row_click=on_row_click
                                     />
                                 </div>
@@ -447,7 +584,7 @@ pub fn Users() -> impl IntoView {
 
             <crate::ui::invites::UserInvites />
 
-            <Show when=move || show_create_modal.get()>
+            <Show when=move || create_intent.with(Option::is_some)>
                 <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
                     <div class="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl">
                         <h3 class="mb-4 text-lg font-semibold text-card-foreground">
@@ -460,7 +597,7 @@ pub fn Users() -> impl IntoView {
                             </div>
                         </Show>
 
-                        <div class="space-y-4">
+                        <fieldset disabled=is_creating class="space-y-4">
                             <Input
                                 value=new_email
                                 set_value=set_new_email
@@ -480,19 +617,28 @@ pub fn Users() -> impl IntoView {
                                 type_="password"
                                 label=t_local("users.create.passwordLabel", "Password")
                             />
-                            <Input
-                                value=new_role
-                                set_value=set_new_role
-                                placeholder="ADMIN, MANAGER, CUSTOMER"
-                                label=t_local("users.create.roleLabel", "Role (optional)")
-                            />
-                            <Input
-                                value=new_status
-                                set_value=set_new_status
-                                placeholder="ACTIVE, INACTIVE"
-                                label=t_local("users.create.statusLabel", "Status (optional)")
-                            />
-                        </div>
+                            <div class="space-y-2">
+                                <label for="create-user-role" class="text-sm font-medium">
+                                    {t_local("users.create.roleLabel", "Role (optional)")}
+                                </label>
+                                <Select id="create-user-role" options=role_options
+                                    value=new_role set_value=set_new_role
+                                    disabled=Signal::derive(move || is_creating.get() || loading_choices.get()) />
+                                <Show when=move || !loading_choices.get() && role_choices.with(Option::is_none)>
+                                    <p class="text-xs text-muted-foreground">
+                                        {t_local("users.create.roleChoicesUnavailable", "Role choices are unavailable. You can still request creation with the default role.")}
+                                    </p>
+                                </Show>
+                            </div>
+                            <Show when=move || role_choices.with(Option::is_some)>
+                                <Input
+                                    value=new_status
+                                    set_value=set_new_status
+                                    placeholder="ACTIVE, INACTIVE"
+                                    label=t_local("users.create.statusLabel", "Status (optional)")
+                                />
+                            </Show>
+                        </fieldset>
 
                         <div class="mt-6 flex gap-3">
                             <Button
@@ -508,6 +654,7 @@ pub fn Users() -> impl IntoView {
                             </Button>
                             <Button
                                 on_click=close_create_modal
+                                disabled=is_creating.into()
                                 class="border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
                             >
                                 {t_local("users.create.cancel", "Cancel")}

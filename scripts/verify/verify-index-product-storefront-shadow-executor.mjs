@@ -44,6 +44,8 @@ const source = requireMarkers(executorPath, [
   '.storefront_attribute_filter_read_port()',
   '.resolve_storefront_attribute_filters(',
   'let predicate_deadline =',
+  'resolve_owner_predicate(context.clone(), predicate_deadline,',
+  'resolve_owner_predicate(scoped, predicate_deadline,',
   '.execute_localized_query_before(index_query, deadline)',
   'build_product_storefront_index_shadow_query(',
   '.execute_localized_query(index_query)',
@@ -92,10 +94,24 @@ for (const forbidden of [
   'UNRESTRICTED_CHANNEL_SENTINEL',
   '.min(MAX_INDEX_OFFSET_DEPTH)',
   'Pagination::Cursor',
-  'tokio::time::timeout',
   'ProductStorefrontIndexServingBudgetDecision',
 ]) {
   if (source.includes(forbidden)) fail(`${executorPath} must remain the unbudgeted evidence executor; found ${forbidden}`);
+}
+
+// Only the typed owner-predicate helper may use an absolute timer. The
+// owner-first evidence path still must not apply the separate post-owner
+// phase budgets or wrap raw Index, tags, or card details in these timers.
+const helperStart = rawExecution.indexOf('async fn resolve_owner_predicate<');
+if (helperStart < 0) fail('missing bounded owner-predicate helper');
+const predicateHelper = rawExecution.slice(helperStart);
+if (!predicateHelper.includes('timeout_at(deadline.into(), resolve(context))')
+    || !predicateHelper.includes('if Instant::now() >= deadline')) {
+  fail('owner predicate must reject a late result at the shared absolute deadline');
+}
+const outsidePredicateHelper = source.slice(0, rawStart + helperStart) + source.slice(compareStart);
+if (/(?<![\w:])timeout(?:_at)?\s*\(|\btokio::time::timeout(?:_at)?\s*\(/.test(outsidePredicateHelper)) {
+  fail('phase timers must stay in the budgeted adapter, not the owner-first executor');
 }
 
 const budgetedPath = 'crates/modules/rustok-distribution/src/product_index/storefront_budgeted_execution.rs';

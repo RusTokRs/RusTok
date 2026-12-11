@@ -1006,7 +1006,7 @@ async fn delegated_user_admin_rejects_revoked_registration_and_consent_epoch() {
         email: email.into(),
         password: "Password123!Strong".into(),
         name: None,
-        role: Some("customer".into()),
+        role_target: None,
         status: None,
         custom_fields: None,
     };

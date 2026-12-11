@@ -14759,6 +14759,7 @@ dependencies = [
  "rustok-graphql",
  "rustok-grid",
  "rustok-grid-leptos",
+ "rustok-rbac",
  "rustok-ui-core",
  "rustok-ui-forms",
  "rustok-ui-i18n",
@@ -16224,6 +16225,7 @@ dependencies = [
  "sea-orm-migration",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
  "tokio",
  "tracing",
  "uuid",
@@ -18491,6 +18493,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -19113,7 +19116,7 @@ dependencies = [
  "rustok-api",
  "rustok-core",
  "rustok-events",
- "rustok-iggy",
+ "rustok-events-module",
  "rustok-iggy-connector",
  "rustok-index",
  "rustok-outbox",

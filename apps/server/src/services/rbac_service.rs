@@ -328,22 +328,6 @@ impl RbacService {
         Self::get_user_role_slug_authoritative(db, tenant_id, user_id).await
     }
 
-    pub async fn get_user_ids_for_role(
-        db: &DatabaseConnection,
-        tenant_id: &uuid::Uuid,
-        role: UserRole,
-    ) -> Result<Vec<uuid::Uuid>> {
-        Self::record_authz_entrypoint_call("get_user_ids_for_role", "library");
-        debug!(
-            tenant_id = %tenant_id,
-            ?role,
-            "Looking up user IDs for role"
-        );
-        rustok_rbac::load_role_user_ids_on(db, *tenant_id, role)
-            .await
-            .map_err(Into::into)
-    }
-
     fn resolver(db: &DatabaseConnection) -> ServerRuntimePermissionResolver {
         rbac_runtime_resolver(db)
     }

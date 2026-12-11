@@ -1006,7 +1006,7 @@ commit, and process telemetry.
 Request permission snapshots enter through an authenticated host adapter; HTTP
 `RequestContext` consumes upstream trusted tenant/locale/channel/auth extensions.
 A valid request snapshot preserves its permission ceiling, and persisted role-user
-membership queries delegate to `load_role_user_ids_on`. Request-scope fast paths
+membership filters use the RBAC-owned `tenant_role_user_ids_query` subquery. Request-scope fast paths
 also evaluate membership in `RbacService`. After invalidation of a matching
 snapshot, its scope-aware permission and role fallbacks now report unavailable
 authority instead of using unscoped grants. Credential-bearing scopes also

@@ -875,9 +875,7 @@ impl RootMutation {
                     email: input.email,
                     password: input.password,
                     name: input.name,
-                    role: input
-                        .role
-                        .map(|role| rustok_core::UserRole::from(role).to_string()),
+                    role_target: input.role_target.map(Into::into),
                     status: input
                         .status
                         .map(|status| rustok_core::UserStatus::from(status).to_string()),

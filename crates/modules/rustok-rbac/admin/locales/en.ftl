@@ -43,3 +43,13 @@ rbac-roles-form-permissionsHelp = One permission per line; commas and semicolons
 rbac-roles-superAdminPermissions = super_admin permissions are immutable.
 rbac-roles-deleteHelp = A role cannot be deleted while assigned to users. This operation cannot be undone.
 rbac-roles-deleteConfirm = Confirm delete
+rbac-roles-assign = Assign role
+rbac-roles-assignHelp = This replaces the user's roles for this tenant.
+rbac-roles-assignUserId = User UUID
+rbac-roles-assignRole = Role
+rbac-roles-assignSelect = Choose a role
+rbac-roles-assignInvalid = Enter a valid user UUID and select a persisted role.
+rbac-roles-assignSuccess = Role assigned.
+
+rbac-roles-readOnlyScope = Role changes are unavailable in this view. Reload RBAC before editing.
+rbac-roles-reload = Reload RBAC

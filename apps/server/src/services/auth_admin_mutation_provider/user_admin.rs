@@ -987,8 +987,18 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
 
         // A custom role is a direct creation target, not a replacement
         // of a temporary Customer membership.
-        let (role, custom_slug) =
-            parse_requested_role(command.role.as_deref().unwrap_or("customer"))?;
+        let expected_role_id = command.role_target.as_ref().map(|target| target.id);
+        if expected_role_id.is_some_and(|id| id.is_nil()) {
+            return Err(AuthAdminMutationError::Validation(
+                "Role ID must not be nil".to_string(),
+            ));
+        }
+        let (role, custom_slug) = parse_requested_role(
+            command
+                .role_target
+                .as_ref()
+                .map_or("customer", |target| target.slug.as_str()),
+        )?;
         let status = command
             .status
             .as_deref()
@@ -1081,7 +1091,7 @@ impl UserAdminMutationPort for ServerAuthAdminMutationProvider {
                     Some(RequestedRoleAuthority {
                         slug: &target_slug,
                         builtin: custom_slug.is_none().then_some(&role),
-                        expected_id: None,
+                        expected_id: expected_role_id,
                     }),
                     required,
                 )
@@ -2507,7 +2517,10 @@ mod tests {
             email: "editor@example.test".to_string(),
             password: "Password123!Strong".to_string(),
             name: None,
-            role: Some(target_role.slug.clone()),
+            role_target: Some(rustok_auth::UserRoleTarget {
+                id: target_role.id,
+                slug: target_role.slug.clone(),
+            }),
             status: None,
             custom_fields: None,
         };
@@ -2557,6 +2570,23 @@ mod tests {
         })
         .await;
         assert!(matches!(denied, Err(AuthAdminMutationError::Forbidden(_))));
+
+        let mut mismatched_role = command();
+        mismatched_role.role_target = Some(rustok_auth::UserRoleTarget {
+            id: second_role.id,
+            slug: target_role.slug.clone(),
+        });
+        let rejected = with_rbac_request_scope(Some(scope()), async {
+            provider.create_user(&context, mismatched_role).await
+        })
+        .await;
+        assert!(matches!(rejected, Err(AuthAdminMutationError::Conflict(_))));
+        assert!(
+            users::Entity::find_by_email(&db, tenant.id, "editor@example.test")
+                .await
+                .unwrap()
+                .is_none()
+        );
 
         // A successful role INSERT that loses its membership must not
         // commit a roleless account or its registration event.
@@ -2647,7 +2677,7 @@ mod tests {
                         email: None,
                         password: None,
                         name: None,
-                        role_target: Some(rustok_auth::UpdateUserRoleTarget {
+                        role_target: Some(rustok_auth::UserRoleTarget {
                             id: target_role.id,
                             slug: second_role.slug.clone(),
                         }),
@@ -2684,7 +2714,7 @@ mod tests {
                         email: None,
                         password: None,
                         name: None,
-                        role_target: Some(rustok_auth::UpdateUserRoleTarget {
+                        role_target: Some(rustok_auth::UserRoleTarget {
                             id: second_role.id,
                             slug: second_role.slug.clone(),
                         }),
@@ -2921,7 +2951,7 @@ mod tests {
             email: email.to_string(),
             password: "Password123!Strong".to_string(),
             name: None,
-            role: Some("customer".to_string()),
+            role_target: None,
             status: None,
             custom_fields: None,
         };
@@ -3169,7 +3199,7 @@ mod tests {
                             email,
                             password: None,
                             name: None,
-                            role_target: role.map(|slug| rustok_auth::UpdateUserRoleTarget {
+                            role_target: role.map(|slug| rustok_auth::UserRoleTarget {
                                 id: Uuid::new_v4(),
                                 slug,
                             }),

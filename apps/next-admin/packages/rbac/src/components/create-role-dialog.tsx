@@ -13,6 +13,7 @@ import {
 import { Input } from '@/shared/ui/shadcn/input';
 import { Button } from '@/shared/ui/shadcn/button';
 import { toast } from 'sonner';
+import { useRoleSubmission } from './use-role-submission';
 import {
   createRole,
   type PlatformPermissionItem,
@@ -49,7 +50,7 @@ export function CreateRoleDialog({
   const [selectedPermissions, setSelectedPermissions] = React.useState<
     string[]
   >([]);
-  const [submitting, setSubmitting] = React.useState(false);
+  const { submitting, pending, mounted, submit } = useRoleSubmission();
 
   // Auto-slug from name
   const handleNameChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -85,6 +86,7 @@ export function CreateRoleDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (pending.current) return;
     const cleanName = name.trim();
     const cleanSlug = slug.trim().toLowerCase();
 
@@ -103,38 +105,40 @@ export function CreateRoleDialog({
       return;
     }
 
-    setSubmitting(true);
-    try {
-      const result = await createRole(
-        {
-          name: cleanName,
-          slug: cleanSlug,
-          description: description.trim() || undefined,
-          permissions: selectedPermissions
-        },
-        { token, tenantSlug, tenantId, expectedSessionId }
-      );
+    await submit(async () => {
+      try {
+        const result = await createRole(
+          {
+            name: cleanName,
+            slug: cleanSlug,
+            description: description.trim() || undefined,
+            permissions: selectedPermissions
+          },
+          { token, tenantSlug, tenantId, expectedSessionId }
+        );
 
-      if (result.success && result.role) {
-        toast.success(t('toast-create-success'));
-        onCreated?.(result.role);
-        resetForm();
-        onOpenChange(false);
-      } else {
-        toast.error(t('toast-error'));
+        if (!mounted.current) return;
+        if (result.success && result.role) {
+          toast.success(t('toast-create-success'));
+          onCreated?.(result.role);
+          resetForm();
+          onOpenChange(false);
+        } else {
+          toast.error(t('toast-error'));
+        }
+      } catch (err: unknown) {
+        if (!mounted.current) return;
+        const message = err instanceof Error ? err.message : t('toast-error');
+        toast.error(message);
       }
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : t('toast-error');
-      toast.error(message);
-    } finally {
-      setSubmitting(false);
-    }
+    });
   };
 
   return (
     <Dialog
       open={open}
       onOpenChange={(next) => {
+        if (pending.current) return;
         if (!next) resetForm();
         onOpenChange(next);
       }}
@@ -160,6 +164,7 @@ export function CreateRoleDialog({
                 value={name}
                 onChange={handleNameChange}
                 required
+                disabled={submitting}
                 className='h-9 text-xs'
               />
             </div>
@@ -173,6 +178,7 @@ export function CreateRoleDialog({
                 value={slug}
                 onChange={handleSlugChange}
                 required
+                disabled={submitting}
                 className='h-9 font-mono text-xs'
               />
               <p className='text-muted-foreground text-[10px]'>
@@ -187,6 +193,7 @@ export function CreateRoleDialog({
               <Input
                 placeholder={t('field-description-placeholder')}
                 value={description}
+                disabled={submitting}
                 onChange={(e) => setDescription(e.target.value)}
                 className='h-9 text-xs'
               />
@@ -202,6 +209,7 @@ export function CreateRoleDialog({
               permissions={platformPermissions}
               selectedPermissions={selectedPermissions}
               onChange={setSelectedPermissions}
+              disabled={submitting}
             />
           </div>
 
@@ -209,7 +217,11 @@ export function CreateRoleDialog({
             <Button
               type='button'
               variant='outline'
-              onClick={() => onOpenChange(false)}
+              onClick={() => {
+                if (pending.current) return;
+                resetForm();
+                onOpenChange(false);
+              }}
               disabled={submitting}
               className='text-xs'
             >

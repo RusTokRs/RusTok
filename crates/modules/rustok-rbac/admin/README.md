@@ -9,7 +9,7 @@ Leptos admin UI adapter package for the `rustok-rbac` module.
 
 ## Responsibilities
 
-- Exposes the RBAC runtime overview, tenant-persisted role catalog, and role create/update/delete controls used by `apps/admin`.
+- Exposes the RBAC runtime overview, tenant-persisted role catalog, and role create/update/delete and assignment controls used by `apps/admin`.
 - Keeps RBAC-specific visibility inside the module package.
 - Participates in the manifest-driven admin UI composition path through `rustok-module.toml`.
 - Keeps the admin surface in FFA shape: Leptos-free `core.rs`, module-owned dual-path `transport/` facade, and explicit `ui/leptos.rs` render adapter.
@@ -20,15 +20,22 @@ Leptos admin UI adapter package for the `rustok-rbac` module.
 - `RbacAdmin` - re-exported root admin page component for the module.
 - `src/core.rs` - framework-agnostic view-model and error formatting helpers.
 - `src/transport/` - build-profile selected native/GraphQL facade, shared operation documents, and both adapters.
-- `src/ui/leptos.rs` - Leptos render/bind adapter with role create/update/delete.
+- `src/ui/leptos.rs` - Leptos render/bind adapter with role create/update/delete and assignment.
 
 ## Interactions
 
 - Consumed by `apps/admin` via manifest-driven `build.rs` code generation.
 - Mounted by the Leptos admin host under `/modules/rbac`; role catalog ownership remains in this package.
 - Shows the admitted permission snapshot, canonical owner permission catalog and persisted role grants, including explicitly marked inactive grants.
-- Role mutations are authorized, validated, persisted, and invalidated only by the RBAC owner. Native server functions call the same owner resolvers as GraphQL; mutation failures never trigger cross-transport retries.
+- Role mutations are authorized, validated, persisted, and invalidated only by the RBAC owner. Native server functions call the same owner resolvers as GraphQL; mutation failures never trigger cross-transport retries. Both transports require a matching creation receipt with a persisted identity and edit snapshots before the UI adds the created role.
 - Read admission matches GraphQL (`settings:read` or `users:read`); an unavailable composed policy reader fails closed.
+
+- All role mutations require the tenant and session scope from the overview
+  on the selected transport. If only the fallback read succeeds, the page
+  stays read-only until reloaded on its write transport. The owner still
+  rechecks permissions independently.
+- Assignment uses the selected tenant role UUID/slug and user UUID, and
+  shows confirmation only after a matching owner receipt.
 
 ## Documentation
 

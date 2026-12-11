@@ -143,7 +143,8 @@ impl From<GqlUserStatus> for UserStatus {
 
 #[derive(InputObject, Debug, Clone)]
 pub struct UsersFilter {
-    pub role: Option<GqlUserRole>,
+    /// Match a persisted role membership by exact tenant role slug.
+    pub role_slug: Option<String>,
     pub status: Option<GqlUserStatus>,
 }
 
@@ -152,7 +153,8 @@ pub struct CreateUserInput {
     pub email: String,
     pub password: String,
     pub name: Option<String>,
-    pub role: Option<GqlUserRole>,
+    /// Omit for the default Customer role; explicit choices require the original UUID and slug.
+    pub role_target: Option<UserRoleTargetInput>,
     pub status: Option<GqlUserStatus>,
     /// Optional custom fields validated against the tenant's active schema.
     pub custom_fields: Option<serde_json::Value>,
@@ -212,6 +214,15 @@ pub struct UserRoleTargetInput {
     pub slug: String,
 }
 
+impl From<UserRoleTargetInput> for rustok_auth::UserRoleTarget {
+    fn from(target: UserRoleTargetInput) -> Self {
+        Self {
+            id: target.id,
+            slug: target.slug,
+        }
+    }
+}
+
 #[derive(InputObject, Debug, Clone)]
 pub struct UpdateUserInput {
     pub email: Option<String>,
@@ -239,12 +250,7 @@ impl UpdateUserInput {
             email: self.email,
             password: self.password,
             name: self.name,
-            role_target: self
-                .role_target
-                .map(|target| rustok_auth::UpdateUserRoleTarget {
-                    id: target.id,
-                    slug: target.slug,
-                }),
+            role_target: self.role_target.map(Into::into),
             status: self
                 .status
                 .map(|status| rustok_core::UserStatus::from(status).to_string()),
@@ -273,6 +279,39 @@ mod update_user_input_tests {
     }
 
     #[test]
+    fn users_filter_accepts_a_custom_role_slug() {
+        let filter = UsersFilter::parse(Some(value!({ "roleSlug": "warehouse-editor" })))
+            .expect("custom slug directory filter parses");
+        assert_eq!(filter.role_slug.as_deref(), Some("warehouse-editor"));
+        assert!(filter.status.is_none());
+    }
+
+    #[test]
+    fn create_user_accepts_an_exact_custom_role_or_an_omitted_default() {
+        let id = uuid::Uuid::new_v4();
+        let explicit = CreateUserInput::parse(Some(value!({
+            "email": "member@example.test",
+            "password": "fixture-only-password",
+            "roleTarget": { "id": id.to_string(), "slug": "tenant-editor" },
+        })))
+        .expect("exact custom role target parses for creation");
+        assert_eq!(
+            explicit.role_target.map(rustok_auth::UserRoleTarget::from),
+            Some(rustok_auth::UserRoleTarget {
+                id,
+                slug: "tenant-editor".into()
+            }),
+        );
+
+        let default_role = CreateUserInput::parse(Some(value!({
+            "email": "member@example.test",
+            "password": "fixture-only-password",
+        })))
+        .expect("creation may use the default role");
+        assert!(default_role.role_target.is_none());
+    }
+
+    #[test]
     fn typed_role_target_and_profile_only_updates_remain_distinct() {
         let user_id = uuid::Uuid::new_v4();
         let role_id = uuid::Uuid::new_v4();
@@ -286,7 +325,7 @@ mod update_user_input_tests {
         assert_eq!(command.id, user_id);
         assert_eq!(
             command.role_target,
-            Some(rustok_auth::UpdateUserRoleTarget {
+            Some(rustok_auth::UserRoleTarget {
                 id: role_id,
                 slug: "tenant-editor".into(),
             })

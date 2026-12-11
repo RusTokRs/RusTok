@@ -1,12 +1,18 @@
-use std::{fs::OpenOptions, io::Write, path::PathBuf, time::Duration};
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
-use rustok_modules::OciArtifactReference;
+use rustok_modules::{COSIGN_OCI_TAGGED_EVIDENCE_FLAG, OciArtifactReference};
 use thiserror::Error;
-use tokio::{process::Command, time::timeout};
+use tokio::{
+    process::Command,
+    sync::Mutex,
+    time::{Instant, timeout_at},
+};
 
 use crate::credentials::{
-    RegistryCredentialError, RegistryCredentialLease, remove_private_directory,
-    remove_private_file, validate_fixed_program,
+    CosignWorkDirectory, RegistryCredentialError, RegistryCredentialLease, validate_fixed_program,
 };
 
 /// Fixed predicate classes emitted by the publication boundary. Arbitrary
@@ -27,10 +33,15 @@ impl CosignAttestationPredicate {
     }
 }
 
+const COSIGN_HOME_ENV: &str = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+
 pub struct CosignArtifactSigner {
     program: PathBuf,
     program_digest: String,
     key_reference: String,
+    trust_home: CosignWorkDirectory,
+    // Do not run multiple TUF updaters against the same cache at once.
+    command_lock: Mutex<()>,
 }
 
 impl std::fmt::Debug for CosignArtifactSigner {
@@ -65,16 +76,47 @@ impl CosignArtifactSigner {
         if !is_kms_key_reference(&key_reference) {
             return Err("Cosign key reference must use an approved KMS provider URI".to_string());
         }
+        let trust_home = CosignWorkDirectory::create()
+            .map_err(|error| format!("Cosign trust cache directory cannot be created: {error}"))?;
         Ok(Self {
             program,
             program_digest,
             key_reference,
+            trust_home,
+            command_lock: Mutex::new(()),
         })
     }
 
     pub fn is_ready(&self) -> bool {
         validate_fixed_program(&self.program, &self.program_digest, "Cosign program").is_ok()
             && is_kms_key_reference(&self.key_reference)
+            && self.trust_home.path().is_dir()
+    }
+
+    fn command(&self, docker_config: &Path) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .env_clear()
+            .env("DOCKER_CONFIG", docker_config)
+            // Sigstore TUF defaults to a cache relative to the user's home.
+            .env(COSIGN_HOME_ENV, self.trust_home.path())
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .kill_on_drop(true);
+        command
+    }
+
+    async fn run_command(
+        &self,
+        command: &mut Command,
+        deadline: Instant,
+    ) -> Result<(), CosignSigningError> {
+        ensure_signing_time(deadline)?;
+        let _cache_guard = timeout_at(deadline, self.command_lock.lock())
+            .await
+            .map_err(|_| CosignSigningError::TimedOut)?;
+        run_cosign(command, deadline).await
     }
 
     pub async fn sign(
@@ -83,6 +125,17 @@ impl CosignArtifactSigner {
         credentials: &RegistryCredentialLease,
         execution_timeout: Duration,
     ) -> Result<(), CosignSigningError> {
+        self.sign_until(artifact, credentials, signing_deadline(execution_timeout)?)
+            .await
+    }
+
+    pub(crate) async fn sign_until(
+        &self,
+        artifact: &OciArtifactReference,
+        credentials: &RegistryCredentialLease,
+        deadline: Instant,
+    ) -> Result<(), CosignSigningError> {
+        ensure_signing_time(deadline)?;
         if !self.is_ready() {
             return Err(CosignSigningError::Unavailable(
                 "Cosign deployment identity changed".to_string(),
@@ -91,34 +144,24 @@ impl CosignArtifactSigner {
         artifact
             .validate()
             .map_err(|_| CosignSigningError::Rejected)?;
-        if execution_timeout.is_zero() {
-            return Err(CosignSigningError::TimedOut);
-        }
-        let docker_config = credentials.write_cosign_docker_config(&artifact.registry)?;
-        let result = async {
-            let mut command = Command::new(&self.program);
-            command
-                .env_clear()
-                .args(["sign", "--yes", "--key", &self.key_reference])
-                .arg(artifact.canonical())
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .kill_on_drop(true)
-                .env("DOCKER_CONFIG", &docker_config);
-            let status = timeout(execution_timeout, command.status())
-                .await
-                .map_err(|_| CosignSigningError::TimedOut)?
-                .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(CosignSigningError::Rejected)
-            }
-        }
-        .await;
-        remove_private_directory(&docker_config);
-        result
+        let docker_config =
+            credentials.write_cosign_docker_config(&artifact.registry, &artifact.repository)?;
+        let mut command = self.command(docker_config.path());
+        command
+            .args([
+                "sign",
+                "--yes",
+                COSIGN_OCI_TAGGED_EVIDENCE_FLAG,
+                "--registry-referrers-mode=legacy",
+                "--key",
+                &self.key_reference,
+            ])
+            // Modern Cosign still needs a bundle output when using its signing
+            // config, even when the registry representation is tag-based.
+            .arg("--bundle")
+            .arg(docker_config.path().join("signature.bundle.json"))
+            .arg(artifact.canonical());
+        self.run_command(&mut command, deadline).await
     }
 
     /// Creates one signed in-toto attestation for the exact artifact subject.
@@ -136,6 +179,25 @@ impl CosignArtifactSigner {
         predicate_bytes: &[u8],
         execution_timeout: Duration,
     ) -> Result<(), CosignSigningError> {
+        self.attest_until(
+            artifact,
+            credentials,
+            predicate,
+            predicate_bytes,
+            signing_deadline(execution_timeout)?,
+        )
+        .await
+    }
+
+    pub(crate) async fn attest_until(
+        &self,
+        artifact: &OciArtifactReference,
+        credentials: &RegistryCredentialLease,
+        predicate: CosignAttestationPredicate,
+        predicate_bytes: &[u8],
+        deadline: Instant,
+    ) -> Result<(), CosignSigningError> {
+        ensure_signing_time(deadline)?;
         if !self.is_ready() {
             return Err(CosignSigningError::Unavailable(
                 "Cosign deployment identity changed".to_string(),
@@ -144,52 +206,57 @@ impl CosignArtifactSigner {
         artifact
             .validate()
             .map_err(|_| CosignSigningError::Rejected)?;
-        if execution_timeout.is_zero() {
-            return Err(CosignSigningError::TimedOut);
-        }
         let normalized_predicate = normalize_cosign_predicate(predicate, predicate_bytes)?;
-        let predicate_path = write_predicate_file(&normalized_predicate)?;
-        let docker_config = match credentials.write_cosign_docker_config(&artifact.registry) {
-            Ok(directory) => directory,
-            Err(error) => {
-                remove_private_file(&predicate_path);
-                return Err(error.into());
-            }
-        };
-        let result = async {
-            let mut command = Command::new(&self.program);
-            command
-                .env_clear()
-                .args([
-                    "attest",
-                    "--yes",
-                    "--key",
-                    &self.key_reference,
-                    "--type",
-                    predicate.cosign_type(),
-                    "--predicate",
-                ])
-                .arg(&predicate_path)
-                .arg(artifact.canonical())
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .kill_on_drop(true)
-                .env("DOCKER_CONFIG", &docker_config);
-            let status = timeout(execution_timeout, command.status())
-                .await
-                .map_err(|_| CosignSigningError::TimedOut)?
-                .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(CosignSigningError::Rejected)
-            }
-        }
-        .await;
-        remove_private_directory(&docker_config);
-        remove_private_file(&predicate_path);
-        result
+        let docker_config =
+            credentials.write_cosign_docker_config(&artifact.registry, &artifact.repository)?;
+        let predicate_path = docker_config
+            .write_file("predicate.json", &normalized_predicate)
+            .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
+        let mut command = self.command(docker_config.path());
+        command
+            .args([
+                "attest",
+                "--yes",
+                COSIGN_OCI_TAGGED_EVIDENCE_FLAG,
+                "--key",
+                &self.key_reference,
+                "--type",
+                predicate.cosign_type(),
+                "--predicate",
+            ])
+            .arg(&predicate_path)
+            .arg("--bundle")
+            .arg(docker_config.path().join("attestation.bundle.json"))
+            .arg(artifact.canonical());
+        self.run_command(&mut command, deadline).await
+    }
+}
+
+fn signing_deadline(execution_timeout: Duration) -> Result<Instant, CosignSigningError> {
+    Instant::now()
+        .checked_add(execution_timeout)
+        .ok_or(CosignSigningError::Rejected)
+}
+
+fn ensure_signing_time(deadline: Instant) -> Result<(), CosignSigningError> {
+    if Instant::now() >= deadline {
+        return Err(CosignSigningError::TimedOut);
+    }
+    Ok(())
+}
+
+async fn run_cosign(command: &mut Command, deadline: Instant) -> Result<(), CosignSigningError> {
+    // Validate again after staging: don't launch Cosign on an expired budget.
+    ensure_signing_time(deadline)?;
+    let status = timeout_at(deadline, command.status())
+        .await
+        .map_err(|_| CosignSigningError::TimedOut)?
+        .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
+    ensure_signing_time(deadline)?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(CosignSigningError::Rejected)
     }
 }
 
@@ -245,28 +312,6 @@ fn normalize_cosign_predicate(
     }
 }
 
-fn write_predicate_file(predicate_bytes: &[u8]) -> Result<PathBuf, CosignSigningError> {
-    let path = std::env::temp_dir().join(format!(
-        "rustok-cosign-predicate-{}.json",
-        uuid::Uuid::new_v4()
-    ));
-    let result = (|| {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
-        file.write_all(predicate_bytes)
-            .and_then(|_| file.sync_all())
-            .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;
-        Ok(path.clone())
-    })();
-    if result.is_err() {
-        remove_private_file(&path);
-    }
-    result
-}
-
 fn is_kms_key_reference(value: &str) -> bool {
     let value = value.trim();
     !value.is_empty()
@@ -280,8 +325,71 @@ fn is_kms_key_reference(value: &str) -> bool {
 mod tests {
     use serde_json::json;
 
-    use super::{CosignAttestationPredicate, normalize_cosign_predicate, write_predicate_file};
-    use crate::credentials::remove_private_file;
+    use super::{
+        COSIGN_HOME_ENV, CosignArtifactSigner, CosignAttestationPredicate, CosignSigningError,
+        ensure_signing_time, normalize_cosign_predicate, run_cosign, signing_deadline,
+    };
+
+    #[test]
+    fn cosign_commands_use_one_private_trust_home_and_separate_docker_configs() {
+        use crate::credentials::CosignWorkDirectory;
+        use std::{collections::BTreeMap, ffi::OsString};
+
+        let signer = CosignArtifactSigner {
+            program: "fixture-cosign".into(),
+            program_digest: String::new(),
+            key_reference: "awskms://fixture".into(),
+            trust_home: CosignWorkDirectory::create().expect("private trust home"),
+            command_lock: tokio::sync::Mutex::new(()),
+        };
+        let home = signer.trust_home.path().to_owned();
+        let first = CosignWorkDirectory::create().expect("first command directory");
+        let second = CosignWorkDirectory::create().expect("second command directory");
+        for directory in [&first, &second] {
+            assert_ne!(directory.path(), home);
+            let command = signer.command(directory.path());
+            let explicit_env: BTreeMap<OsString, Option<OsString>> = command
+                .as_std()
+                .get_envs()
+                .map(|(key, value)| (key.to_owned(), value.map(Into::into)))
+                .collect();
+            assert_eq!(
+                explicit_env,
+                BTreeMap::from([
+                    (COSIGN_HOME_ENV.into(), Some(home.as_os_str().into())),
+                    (
+                        "DOCKER_CONFIG".into(),
+                        Some(directory.path().as_os_str().into())
+                    ),
+                ]),
+            );
+        }
+        assert!(home.is_dir());
+        drop(signer);
+        assert!(!home.exists());
+    }
+
+    #[tokio::test]
+    async fn expired_deadline_is_rejected_before_starting_cosign() {
+        let deadline = signing_deadline(std::time::Duration::ZERO).expect("deadline");
+        assert!(matches!(
+            ensure_signing_time(deadline),
+            Err(CosignSigningError::TimedOut)
+        ));
+        let mut command = tokio::process::Command::new("rustok-test-missing-cosign");
+        assert!(matches!(
+            run_cosign(&mut command, deadline).await,
+            Err(CosignSigningError::TimedOut)
+        ));
+    }
+
+    #[test]
+    fn unrepresentable_signing_timeout_returns_an_error() {
+        assert!(matches!(
+            signing_deadline(std::time::Duration::MAX),
+            Err(CosignSigningError::Rejected)
+        ));
+    }
 
     #[test]
     fn attestation_predicates_use_explicit_current_standard_uris() {
@@ -293,18 +401,6 @@ mod tests {
             CosignAttestationPredicate::CycloneDx.cosign_type(),
             "https://cyclonedx.org/bom"
         );
-    }
-
-    #[test]
-    fn predicate_file_is_create_only_and_removed_by_the_private_cleanup_guard() {
-        let path =
-            write_predicate_file(br#"{"predicate":"value"}"#).expect("create predicate file");
-        assert_eq!(
-            std::fs::read(&path).expect("read predicate file"),
-            br#"{"predicate":"value"}"#
-        );
-        remove_private_file(&path);
-        assert!(!path.exists());
     }
 
     #[test]

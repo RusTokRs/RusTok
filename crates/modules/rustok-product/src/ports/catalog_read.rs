@@ -397,17 +397,27 @@ impl ProductCatalogReadPort for crate::CatalogService {
         context.require_policy(PortCallPolicy::read())?;
         let tenant_id = parse_port_tenant_id(&context, owner_operation)?;
         let locale = request.locale.as_deref().unwrap_or(context.locale.as_str());
-        crate::CatalogService::storefront_catalog_facets(
-            self,
+        self.storefront_catalog_facets_with_context(
             tenant_id,
             locale,
             request.fallback_locale.as_deref(),
             request.public_channel_slug.as_deref(),
             &request.query,
-            request.facet_codes.as_slice(),
+            &request.facet_codes,
+            Some(&context),
         )
         .await
-        .map_err(|error| product_error_to_port_error(&context, owner_operation, error))
+        .map_err(|error| match &error {
+            crate::error::CommerceError::Database(error)
+                if crate::services::catalog::helpers::is_catalog_read_sql_timeout(error) =>
+            {
+                PortError::timeout(
+                    "product.storefront_facets_sql_deadline",
+                    "Product storefront facets deadline elapsed",
+                )
+            }
+            _ => product_error_to_port_error(&context, owner_operation, error),
+        })
     }
 
     async fn load_admin_catalog_facets(

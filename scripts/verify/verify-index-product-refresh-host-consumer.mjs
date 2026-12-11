@@ -18,6 +18,7 @@ const bridge = read('crates/modules/rustok-distribution/src/product_index/refres
 const host = read('apps/server/src/services/product_index_refresh_worker.rs');
 const bootstrap = read('apps/server/src/services/server_bootstrap.rs');
 const eventsRuntime = read('crates/modules/rustok-events-module/src/event_runtime.rs');
+const deliveryBoundary = read('crates/modules/rustok-events-module/src/contract_consumer.rs');
 const genericWorker = read('crates/modules/rustok-index/src/application/source_refresh_event.rs');
 const workflow = read('.github/workflows/index-contract-ci.yml');
 
@@ -33,10 +34,10 @@ for (const marker of [
   'RUSTOK_PRODUCT_INDEX_REFRESH_CONSUMER_ENABLED',
   'rustok-product-index-refresh',
   'PRODUCT_INDEX_REFRESH_TOPIC: &str = "domain"',
-  'PersistentContractConsumerGroup',
-  'PersistentContractDelivery::Event',
-  'PersistentContractDelivery::DecodeFailure',
-  'type Token = ConsumedContractEvent;',
+  'ContractConsumer',
+  'ContractDelivery::Event',
+  'ContractDelivery::DecodeFailure',
+  'type Token = ContractEventDelivery;',
   'ProductIndexRefreshEvent::LocaleRefreshRequested',
   'ProductIndexRefreshEvent::VariantRefreshRequested',
   'IndexSourceRefreshEventWorker::new(',
@@ -54,6 +55,14 @@ for (const marker of [
   requireMarker(host, marker, 'server Product refresh host consumer');
 }
 
+for (const marker of [
+  'pub struct ContractEventDelivery(Arc<ConsumedContractEvent>);',
+  'self.group.acknowledge(&delivery.0).await',
+  'self.group.receive_delivery().await?',
+]) {
+  requireMarker(deliveryBoundary, marker, 'Events opaque contract delivery boundary');
+}
+
 const receive = eventsRuntime.split('pub async fn receive_delivery_until_stop<T>(')[1]?.split('pub async fn open_iggy_transport(')[0] ?? '';
 const admission = receive.indexOf('may_admit_next_worker_operation(stop)');
 const poll = receive.indexOf('result = receive => result');
@@ -65,6 +74,9 @@ if (admission < 0 || poll <= admission || recheck <= poll || !receive.includes('
 for (const forbidden of [
   'rustok_distribution::product_index',
   'move_to_dlq(',
+  'PersistentContractConsumerGroup',
+  'ConsumedContractEvent',
+  'connector_metadata',
   'legacy',
   'fallback',
   'product.index.product-locale-refresh-v1',

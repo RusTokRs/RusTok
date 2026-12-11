@@ -759,9 +759,9 @@ pub use storage_cutover::{
 pub use trust::{
     ALLOY_WORKSPACE_PUBLICATION_BUILD_TYPE, ALLOY_WORKSPACE_PUBLICATION_BUILDER_ID,
     ALLOY_WORKSPACE_PUBLICATION_SOURCE_REF, ALLOY_WORKSPACE_PUBLICATION_SOURCE_URI,
-    AdmissionReverificationPolicyRevision, TrustAlloyWorkspaceProvenance, TrustEvidenceKind,
-    TrustEvidenceReference, TrustPolicyRevision, TrustVerificationDecision, TrustVerificationError,
-    TrustVerificationRequest, TrustVerifier,
+    AdmissionReverificationPolicyRevision, COSIGN_OCI_TAGGED_EVIDENCE_FLAG,
+    TrustAlloyWorkspaceProvenance, TrustEvidenceKind, TrustEvidenceReference, TrustPolicyRevision,
+    TrustVerificationDecision, TrustVerificationError, TrustVerificationRequest, TrustVerifier,
 };
 
 pub use module::ModulesModule;
