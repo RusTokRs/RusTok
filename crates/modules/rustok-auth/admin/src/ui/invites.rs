@@ -1,12 +1,20 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
+use rustok_auth_ui::model::ClientAuthScope;
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Badge, BadgeVariant, Button as DesignButton, ButtonVariant, Size};
+use uuid::Uuid;
 
+use crate::core::{
+    UserDirectoryAccess, invite_identity, invite_issue_matches, invite_link, invite_revoke_matches,
+    prepare_invite_input,
+};
 use crate::i18n::{auth_transport_error_message, t};
-use crate::model::{IssueUserInviteInput, IssuedUserInvite};
-use crate::transport::{fetch_user_invites, issue_user_invite, revoke_user_invite};
+use crate::model::UserAdminScope;
+use crate::transport::{
+    fetch_user_invites, issue_user_invite, revoke_user_invite, user_creation_scope,
+};
 use crate::ui::components::{Button, Input};
 
 /// Absolute origin for building shareable invite links (browser only).
@@ -23,115 +31,218 @@ fn current_origin() -> String {
     }
 }
 
-fn invite_link(issued: &IssuedUserInvite, tenant: &str) -> String {
-    format!(
-        "{}/accept-invite?token={}&tenant={}",
-        current_origin(),
-        issued.token,
-        tenant
-    )
+#[derive(Clone, PartialEq, Eq)]
+struct InviteScope {
+    client: ClientAuthScope,
+    request: UserAdminScope,
+    actor: Uuid,
+    token: String,
+    tenant: String,
+    access: UserDirectoryAccess,
 }
 
-/// Tenant invite management: issue one-time invite links, list
-/// outstanding invites, and revoke them. The raw invite token is
-/// returned by the server exactly once (at issuance), so the issued
-/// link is shown in a copy-it-now state and never persisted here.
 #[component]
 pub fn UserInvites() -> impl IntoView {
+    let access = super::users::use_user_directory_access();
+    let auth = use_auth();
+    let token = use_token();
+    let tenant = use_tenant();
+    // Recreate the component (including list, drafts and the one-time link)
+    // whenever its verified authority observation changes.
+    let observation = Memo::new(move |previous: Option<&(u64, Option<InviteScope>)>| {
+        let scope = (|| {
+            let client = auth.client_scope();
+            let access = access.get();
+            if !client.is_ready() || !access.can_open() {
+                return None;
+            }
+            let token = token.get()?;
+            let tenant = tenant.get().filter(|tenant| !tenant.trim().is_empty())?;
+            let request = user_creation_scope(Some(&token), Some(tenant.clone()))?;
+            let actor = auth.user().with(|user| {
+                user.as_ref()?
+                    .id
+                    .parse::<Uuid>()
+                    .ok()
+                    .filter(|id| !id.is_nil())
+            })?;
+            Some(InviteScope {
+                client,
+                request,
+                actor,
+                token,
+                tenant,
+                access,
+            })
+        })();
+        match previous {
+            Some((revision, previous_scope)) if *previous_scope == scope => (*revision, scope),
+            Some((revision, _)) => match revision.checked_add(1) {
+                Some(next) => (next, scope),
+                None => (*revision, None),
+            },
+            None => (0, scope),
+        }
+    });
+    view! {
+        <For
+            each=move || {
+                let (revision, scope) = observation.get();
+                scope.map(|scope| (revision, scope))
+            }
+            key=|(revision, _)| *revision
+            children=move |(revision, scope)| {
+                let is_current = Signal::derive(move || {
+                    observation.try_with(|current| current.0 == revision && current.1.is_some()) == Some(true)
+                });
+                view! { <ScopedUserInvites scope=scope is_current=is_current /> }
+            }
+        />
+    }
+}
+
+#[component]
+fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoView {
     let route_context = use_context::<UiRouteContext>().unwrap_or_default();
     let locale = StoredValue::new(route_context.locale);
     let t_local =
         move |key: &str, fallback: &str| locale.with_value(|l| t(l.as_deref(), key, fallback));
+    let access = scope.access;
+    let scope = StoredValue::new(scope);
 
-    let token = use_token();
-    let tenant = use_tenant();
-
-    let (refresh_counter, set_refresh_counter) = signal(0u32);
-    // Resolved by the request: the auth pages mount inside the `Async` admin layout, so a
-    // `LocalResource` here leaves the reader with the `Suspense` fallback.
+    let (refresh_counter, set_refresh_counter) = signal(0u64);
+    // A create-only operator may issue a Customer link without reading the ledger.
+    // Use a server-resolvable Resource inside the Async admin layout.
     let invites_resource = Resource::new(
-        move || (token.get(), tenant.get(), refresh_counter.get()),
-        move |(token_value, tenant_value, _generation)| async move {
-            fetch_user_invites(token_value, tenant_value).await
+        move || refresh_counter.get(),
+        move |generation| {
+            let request = scope
+                .try_get_value()
+                .filter(|_| access.can_list && is_current.try_get_untracked() == Some(true));
+            async move {
+                let result = match request {
+                    Some(request) => fetch_user_invites(
+                        request.request,
+                        Some(request.token),
+                        Some(request.tenant),
+                    )
+                    .await
+                    .map_err(|error| error.to_string()),
+                    None => Ok(Vec::new()),
+                };
+                (generation, result)
+            }
         },
     );
-
     let (show_invite_modal, set_show_invite_modal) = signal(false);
     let (invite_email, set_invite_email) = signal(String::new());
     let (invite_role, set_invite_role) = signal(String::new());
-    let (invite_error, set_invite_error) = signal(Option::<String>::None);
-    let (is_issuing, set_is_issuing) = signal(false);
+    let (email_required, set_email_required) = signal(false);
+    let (write_pending, set_write_pending) = signal(false);
+    let (issue_unconfirmed, set_issue_unconfirmed) = signal(false);
     let (issued_link, set_issued_link) = signal(Option::<String>::None);
-    let (revoke_error, set_revoke_error) = signal(Option::<String>::None);
+    let (revoke_unconfirmed, set_revoke_unconfirmed) = signal(false);
 
     let open_invite_modal = Callback::new(move |_| {
+        if !access.can_create
+            || !is_current.get_untracked()
+            || write_pending.get_untracked()
+            || show_invite_modal.get_untracked()
+        {
+            return;
+        }
         set_invite_email.set(String::new());
         set_invite_role.set(String::new());
-        set_invite_error.set(None);
+        set_email_required.set(false);
+        set_issue_unconfirmed.set(false);
         set_issued_link.set(None);
         set_show_invite_modal.set(true);
     });
 
     let close_invite_modal = Callback::new(move |_| {
-        set_show_invite_modal.set(false);
-        set_issued_link.set(None);
+        if !write_pending.get_untracked() {
+            set_show_invite_modal.set(false);
+            set_issued_link.set(None);
+        }
     });
 
-    let required_msg =
-        StoredValue::new(t_local("users.invites.errorRequired", "Email is required."));
-
     let issue_action = Callback::new(move |_| {
-        let email_val = invite_email.get().trim().to_string();
-        if email_val.is_empty() {
-            set_invite_error.set(Some(required_msg.get_value()));
+        if !access.can_create
+            || !is_current.get_untracked()
+            || !show_invite_modal.get_untracked()
+            || write_pending.get_untracked()
+            || issue_unconfirmed.get_untracked()
+            || issued_link.with_untracked(Option::is_some)
+        {
             return;
         }
-        let role_val = invite_role.get().trim().to_string();
-        let token_val = token.get();
-        let tenant_val = tenant.get();
-        let tenant_for_link = tenant_val.clone().unwrap_or_default();
+        let Some(input) = prepare_invite_input(
+            access,
+            &invite_email.get_untracked(),
+            &invite_role.get_untracked(),
+        ) else {
+            set_email_required.set(true);
+            return;
+        };
+        let request = scope.get_value();
 
-        set_is_issuing.set(true);
-        set_invite_error.set(None);
-
+        set_write_pending.set(true);
+        set_email_required.set(false);
         spawn_local(async move {
-            let input = IssueUserInviteInput {
-                email: email_val,
-                role: if role_val.is_empty() {
-                    None
-                } else {
-                    Some(role_val)
-                },
-            };
-            match issue_user_invite(token_val, tenant_val, input).await {
-                Ok(issued) => {
-                    set_is_issuing.set(false);
-                    set_issued_link.set(Some(invite_link(&issued, &tenant_for_link)));
-                    set_refresh_counter.update(|value| *value += 1);
-                }
-                Err(error) => {
-                    set_is_issuing.set(false);
-                    set_invite_error.set(Some(locale.with_value(|locale| {
-                        auth_transport_error_message(locale.as_deref(), &error.to_string())
-                    })));
-                }
+            let result = issue_user_invite(
+                request.request,
+                Some(request.token),
+                Some(request.tenant.clone()),
+                input.clone(),
+            )
+            .await;
+            if is_current.try_get_untracked() != Some(true)
+                || write_pending.try_get_untracked() != Some(true)
+            {
+                return;
             }
+            let link = result
+                .ok()
+                .filter(|issued| invite_issue_matches(&input, request.actor, issued))
+                .and_then(|issued| invite_link(&current_origin(), &issued.token, &request.tenant));
+            set_issue_unconfirmed.set(link.is_none());
+            set_issued_link.set(link);
+            if access.can_list {
+                set_refresh_counter.update(|value| *value += 1);
+            }
+            set_write_pending.set(false);
         });
     });
 
-    let revoke_action = Callback::new(move |invite_id: String| {
-        let token_val = token.get();
-        let tenant_val = tenant.get();
-        set_revoke_error.set(None);
+    let revoke_action = Callback::new(move |(id, row_generation): (Uuid, u64)| {
+        if !access.can_manage
+            || !is_current.get_untracked()
+            || write_pending.get_untracked()
+            || show_invite_modal.get_untracked()
+            || refresh_counter.get_untracked() != row_generation
+        {
+            return;
+        }
+        let request = scope.get_value();
+        set_write_pending.set(true);
+        set_revoke_unconfirmed.set(false);
         spawn_local(async move {
-            match revoke_user_invite(token_val, tenant_val, invite_id).await {
-                Ok(_) => set_refresh_counter.update(|value| *value += 1),
-                Err(error) => {
-                    set_revoke_error.set(Some(locale.with_value(|locale| {
-                        auth_transport_error_message(locale.as_deref(), &error.to_string())
-                    })));
-                }
+            let result = revoke_user_invite(
+                request.request,
+                Some(request.token),
+                Some(request.tenant),
+                id.to_string(),
+            )
+            .await;
+            if is_current.try_get_untracked() != Some(true)
+                || write_pending.try_get_untracked() != Some(true)
+            {
+                return;
             }
+            set_revoke_unconfirmed
+                .set(!result.is_ok_and(|receipt| invite_revoke_matches(id, &receipt)));
+            set_refresh_counter.update(|value| *value += 1);
+            set_write_pending.set(false);
         });
     });
 
@@ -141,9 +252,11 @@ pub fn UserInvites() -> impl IntoView {
                 <h4 class="text-lg font-semibold text-card-foreground">
                     {t_local("users.invites.title", "Invitations")}
                 </h4>
-                <Button on_click=open_invite_modal>
-                    {t_local("users.invites.issueButton", "Invite user")}
-                </Button>
+                {access.can_create.then(|| view! {
+                    <Button on_click=open_invite_modal disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())>
+                        {t_local("users.invites.issueButton", "Invite user")}
+                    </Button>
+                })}
             </div>
             <p class="mb-4 text-sm text-muted-foreground">
                 {t_local(
@@ -152,17 +265,19 @@ pub fn UserInvites() -> impl IntoView {
                 )}
             </p>
 
-            <Show when=move || revoke_error.get().is_some()>
-                <div class="mb-4 rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
-                    {move || revoke_error.get().unwrap_or_default()}
-                </div>
+            <Show when=move || revoke_unconfirmed.get()>
+                <p role="alert" class="mb-4 rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
+                    {t_local("users.invites.revokeUnconfirmed", "Revocation was not confirmed. Check the refreshed list before trying again.")}
+                </p>
             </Show>
 
+            <Show when=move || access.can_list && is_current.get()>
             <Suspense fallback=move || {
                 view! { <div class="h-10 animate-pulse rounded-lg bg-muted"></div> }
             }>
-                {let view_invites = invites_resource;
-                move || match view_invites.get() {
+                {move || match invites_resource.get()
+                    .filter(|(generation, _)| *generation == refresh_counter.get())
+                    .map(|(_, result)| result) {
                     None => {
                         view! { <div class="h-10 animate-pulse rounded-lg bg-muted"></div> }
                             .into_any()
@@ -176,13 +291,14 @@ pub fn UserInvites() -> impl IntoView {
                             .into_any()
                     }
                     Some(Ok(invites)) => {
+                        let row_generation = refresh_counter.get_untracked();
                         view! {
                             <div class="space-y-2">
                                 {invites
                                     .into_iter()
                                     .map(|invite| {
                                         let revoked = invite.revoked_at.is_some();
-                                        let invite_id = invite.id.clone();
+                                        let revocable = invite_identity(&invite).filter(|_| access.can_manage && !revoked);
                                         view! {
                                             <div class="flex flex-wrap items-center gap-3 rounded-lg border border-border px-4 py-3">
                                                 <span class="font-medium text-foreground">
@@ -199,7 +315,7 @@ pub fn UserInvites() -> impl IntoView {
                                                     {if revoked {
                                                         t_local("users.invites.revoked", "Revoked")
                                                     } else {
-                                                        t_local("users.invites.pending", "Pending")
+                                                        t_local("users.invites.issued", "Issued")
                                                     }}
                                                 </Badge>
                                                 <span class="text-xs text-muted-foreground font-mono">
@@ -210,19 +326,15 @@ pub fn UserInvites() -> impl IntoView {
                                                     )}
                                                 </span>
                                                 <span class="flex-1"></span>
-                                                {if revoked {
-                                                    ().into_any()
-                                                } else {
-                                                    view! {
-                                                        <DesignButton variant=ButtonVariant::Ghost size=Size::Xs
-                                                            class="text-destructive hover:underline"
-                                                            on_click=Box::new(move || revoke_action.run(invite_id.clone()))
-                                                        >
-                                                            {t_local("users.invites.revoke", "Revoke")}
-                                                        </DesignButton>
-                                                    }
-                                                        .into_any()
-                                                }}
+                                                {revocable.map(|id| view! {
+                                                    <DesignButton variant=ButtonVariant::Ghost size=Size::Xs
+                                                        class="text-destructive hover:underline"
+                                                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())
+                                                        on_click=Box::new(move || revoke_action.run((id, row_generation)))
+                                                    >
+                                                        {t_local("users.invites.revoke", "Revoke")}
+                                                    </DesignButton>
+                                                })}
                                             </div>
                                         }
                                     })
@@ -240,7 +352,7 @@ pub fn UserInvites() -> impl IntoView {
                                         "users.invites.loadError",
                                         "Failed to load invitations",
                                     ),
-                                    err,
+                                    locale.with_value(|locale| auth_transport_error_message(locale.as_deref(), &err)),
                                 )}
                             </div>
                         }
@@ -248,18 +360,19 @@ pub fn UserInvites() -> impl IntoView {
                     }
                 }}
             </Suspense>
+            </Show>
 
-            <Show when=move || show_invite_modal.get()>
+            <Show when=move || access.can_create && is_current.get() && show_invite_modal.get()>
                 <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
                     <div class="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl">
                         <h3 class="mb-4 text-lg font-semibold text-card-foreground">
                             {t_local("users.invites.issueTitle", "Invite a user")}
                         </h3>
 
-                        <Show when=move || invite_error.get().is_some()>
-                            <div class="mb-4 rounded-xl bg-destructive/10 border border-destructive/20 px-4 py-2 text-sm text-destructive">
-                                {move || invite_error.get().unwrap_or_default()}
-                            </div>
+                        <Show when=move || email_required.get()>
+                            <p role="alert" class="mb-4 text-sm text-destructive">
+                                {t_local("users.invites.errorRequired", "Email is required.")}
+                            </p>
                         </Show>
 
                         {move || match issued_link.get() {
@@ -282,28 +395,41 @@ pub fn UserInvites() -> impl IntoView {
                                 }
                                     .into_any()
                             }
+                            None if issue_unconfirmed.get() => {
+                                view! {
+                                    <p role="alert" class="mb-4 text-sm text-destructive">
+                                        {t_local("users.invites.issueUnconfirmed", "No invite link was confirmed. Check the invitation list or ask someone with access before creating another.")}
+                                    </p>
+                                    <Button on_click=close_invite_modal class="w-full">
+                                        {t_local("users.invites.done", "Done")}
+                                    </Button>
+                                }.into_any()
+                            }
                             None => {
                                 view! {
-                                    <div class="space-y-4">
+                                    <fieldset disabled=write_pending class="space-y-4">
                                         <Input
                                             value=invite_email
                                             set_value=set_invite_email
                                             placeholder="teammate@example.com"
+                                            type_="email"
                                             label=t_local("users.invites.emailLabel", "Email")
                                         />
-                                        <Input
-                                            value=invite_role
-                                            set_value=set_invite_role
-                                            placeholder="customer, manager, admin, or a custom role slug"
-                                            label=t_local("users.invites.roleLabel", "Role (optional)")
-                                        />
+                                        {access.can_manage.then(|| view! {
+                                            <Input
+                                                value=invite_role
+                                                set_value=set_invite_role
+                                                placeholder=t_local("users.invites.rolePlaceholder", "Defaults to Customer")
+                                                label=t_local("users.invites.roleLabel", "Role slug (optional)")
+                                            />
+                                        })}
                                         <div class="mt-6 flex gap-3">
                                             <Button
                                                 on_click=issue_action
-                                                disabled=is_issuing.into()
+                                                disabled=write_pending.into()
                                                 class="flex-1"
                                             >
-                                                {move || if is_issuing.get() {
+                                                {move || if write_pending.get() {
                                                     t_local("users.invites.issuing", "Issuing...")
                                                 } else {
                                                     t_local("users.invites.issueSubmit", "Create invite link")
@@ -316,7 +442,7 @@ pub fn UserInvites() -> impl IntoView {
                                                 {t_local("users.invites.cancel", "Cancel")}
                                             </Button>
                                         </div>
-                                    </div>
+                                    </fieldset>
                                 }
                                     .into_any()
                             }

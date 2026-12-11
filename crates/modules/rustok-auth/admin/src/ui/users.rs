@@ -661,8 +661,9 @@ fn UsersDirectory(access: Signal<UserDirectoryAccess>) -> impl IntoView {
                 </Suspense>
             </div>
 
-            <crate::ui::invites::UserInvites />
             </Show>
+
+            <crate::ui::invites::UserInvites />
 
             <Show when=move || create_intent.with(Option::is_some)>
                 <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40">

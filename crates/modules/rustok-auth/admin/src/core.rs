@@ -4,8 +4,8 @@ use rustok_grid::{
 };
 
 use crate::model::{
-    AppType, CreateOAuthAppInput, CreateUserInput, GraphqlUser, UpdateOAuthAppInput,
-    UpdateUserInput,
+    AppType, CreateOAuthAppInput, CreateUserInput, GraphqlUser, IssueUserInviteInput,
+    IssuedUserInvite, UpdateOAuthAppInput, UpdateUserInput, UserInvite,
 };
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -34,6 +34,65 @@ impl UserDirectoryAccess {
     pub fn can_open(self) -> bool {
         self.can_list || self.can_create
     }
+}
+
+/// Use the owner's default role unless the operator can request an explicit one.
+pub(crate) fn prepare_invite_input(
+    access: UserDirectoryAccess,
+    email: &str,
+    role: &str,
+) -> Option<IssueUserInviteInput> {
+    let email = email.trim();
+    if !access.can_create || email.is_empty() {
+        return None;
+    }
+    let role = role.trim();
+    Some(IssueUserInviteInput {
+        email: email.to_string(),
+        role: (access.can_manage && !role.is_empty()).then(|| role.to_lowercase()),
+    })
+}
+
+pub(crate) fn invite_issue_matches(
+    input: &IssueUserInviteInput,
+    actor: uuid::Uuid,
+    issued: &IssuedUserInvite,
+) -> bool {
+    !issued.token.trim().is_empty()
+        && invite_identity(&issued.invite).is_some()
+        && issued.invite.revoked_at.is_none()
+        && issued.invite.email == input.email.to_lowercase()
+        && issued.invite.role == input.role.as_deref().unwrap_or("customer")
+        && issued
+            .invite
+            .issued_by
+            .as_deref()
+            .and_then(|id| id.parse().ok())
+            == Some(actor)
+}
+
+pub(crate) fn invite_identity(invite: &UserInvite) -> Option<uuid::Uuid> {
+    invite
+        .id
+        .parse::<uuid::Uuid>()
+        .ok()
+        .filter(|id| !id.is_nil())
+}
+
+pub(crate) fn invite_revoke_matches(id: uuid::Uuid, receipt: &UserInvite) -> bool {
+    invite_identity(receipt) == Some(id)
+        && receipt
+            .revoked_at
+            .as_deref()
+            .is_some_and(|stamp| DateTime::parse_from_rfc3339(stamp).is_ok())
+}
+
+pub(crate) fn invite_link(origin: &str, token: &str, tenant: &str) -> Option<String> {
+    if origin.is_empty() || token.trim().is_empty() || tenant.trim().is_empty() {
+        return None;
+    }
+    let query = serde_urlencoded::to_string([("token", token), ("tenant", tenant)]).ok()?;
+    Some(format!("{origin}/accept-invite?{query}"))
 }
 
 // Leptos-free copy definitions and auth UI helpers.
@@ -897,6 +956,86 @@ mod tests {
         for denied in ["users:read", "posts:manage", "admin", "invalid"] {
             assert!(!access(denied).can_open());
         }
+    }
+
+    #[test]
+    fn invite_drafts_respect_list_create_and_manage_capabilities() {
+        let access = |key: &str| super::UserDirectoryAccess::from_permission_keys(&[key.into()]);
+        let draft =
+            |key, role| super::prepare_invite_input(access(key), "  Invitee@example.test ", role);
+        assert!(draft("users:list", "").is_none());
+        assert!(draft("users:read", "").is_none());
+        let create_only = draft("users:create", "admin").expect("Customer invite");
+        assert_eq!(create_only.email, "Invitee@example.test");
+        assert_eq!(create_only.role, None);
+        assert_eq!(
+            draft("users:manage", " Custom_Role ")
+                .unwrap()
+                .role
+                .as_deref(),
+            Some("custom_role")
+        );
+        assert_eq!(draft("users:manage", " ").unwrap().role, None);
+        assert!(super::prepare_invite_input(access("users:manage"), " ", "").is_none());
+    }
+
+    #[test]
+    fn invite_receipts_must_match_issuance_and_revocation_intent() {
+        use crate::model::{IssueUserInviteInput, IssuedUserInvite, UserInvite};
+        use uuid::Uuid;
+        let id = Uuid::new_v4();
+        let actor = Uuid::new_v4();
+        let input = IssueUserInviteInput {
+            email: "Invitee@example.test".into(),
+            role: None,
+        };
+        let mut issued = IssuedUserInvite {
+            invite: UserInvite {
+                id: id.to_string(),
+                email: "invitee@example.test".into(),
+                role: "customer".into(),
+                issued_by: Some(actor.to_string()),
+                expires_at: "2026-12-11T16:30:00Z".into(),
+                revoked_at: None,
+                created_at: "2026-12-11T16:00:00Z".into(),
+            },
+            token: "one-time-token".into(),
+        };
+        assert!(super::invite_issue_matches(&input, actor, &issued));
+        assert!(!super::invite_issue_matches(
+            &input,
+            Uuid::new_v4(),
+            &issued
+        ));
+        issued.invite.role = "admin".into();
+        assert!(!super::invite_issue_matches(&input, actor, &issued));
+        issued.invite.role = "customer".into();
+        assert!(!super::invite_revoke_matches(id, &issued.invite));
+        issued.invite.revoked_at = Some("2026-12-11T16:20:00Z".into());
+        assert!(!super::invite_issue_matches(&input, actor, &issued));
+        assert!(super::invite_revoke_matches(id, &issued.invite));
+        assert!(!super::invite_revoke_matches(
+            Uuid::new_v4(),
+            &issued.invite
+        ));
+        issued.invite.revoked_at = Some(String::new());
+        assert!(!super::invite_revoke_matches(id, &issued.invite));
+    }
+
+    #[test]
+    fn invite_link_keeps_token_and_tenant_as_separate_query_values() {
+        assert_eq!(
+            super::invite_link(
+                "https://admin.example.test",
+                "abc+def",
+                "tenant&other=value"
+            )
+            .as_deref(),
+            Some(
+                "https://admin.example.test/accept-invite?token=abc%2Bdef&tenant=tenant%26other%3Dvalue"
+            ),
+        );
+        assert!(super::invite_link("https://admin.example.test", "abc", "").is_none());
     }
 
     #[test]

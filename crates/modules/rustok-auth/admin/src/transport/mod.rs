@@ -1072,15 +1072,21 @@ async fn issue_user_invite_graphql(
 }
 
 pub async fn issue_user_invite(
+    scope: UserAdminScope,
     token: Option<String>,
     tenant: Option<String>,
     input: crate::model::IssueUserInviteInput,
 ) -> Result<crate::model::IssuedUserInvite, ApiError> {
     match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::issue_user_invite_native(input)
-            .await
-            .map_err(ApiError::from),
-        UiTransportPath::Graphql => issue_user_invite_graphql(token, tenant, input).await,
+        UiTransportPath::NativeServer => {
+            native_server_adapter::issue_user_invite_native(scope, input)
+                .await
+                .map_err(ApiError::from)
+        }
+        UiTransportPath::Graphql => {
+            require_graphql_admin_scope(&scope, token.as_deref(), tenant.as_deref())?;
+            issue_user_invite_graphql(token, tenant, input).await
+        }
     }
 }
 
@@ -1102,15 +1108,21 @@ async fn revoke_user_invite_graphql(
 }
 
 pub async fn revoke_user_invite(
+    scope: UserAdminScope,
     token: Option<String>,
     tenant: Option<String>,
     id: String,
 ) -> Result<crate::model::UserInvite, ApiError> {
     match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::revoke_user_invite_native(id)
-            .await
-            .map_err(ApiError::from),
-        UiTransportPath::Graphql => revoke_user_invite_graphql(token, tenant, id).await,
+        UiTransportPath::NativeServer => {
+            native_server_adapter::revoke_user_invite_native(scope, id)
+                .await
+                .map_err(ApiError::from)
+        }
+        UiTransportPath::Graphql => {
+            require_graphql_admin_scope(&scope, token.as_deref(), tenant.as_deref())?;
+            revoke_user_invite_graphql(token, tenant, id).await
+        }
     }
 }
 
@@ -1131,16 +1143,20 @@ async fn fetch_user_invites_graphql(
 }
 
 pub async fn fetch_user_invites(
+    scope: UserAdminScope,
     token: Option<String>,
     tenant: Option<String>,
-) -> Result<Vec<crate::model::UserInvite>, String> {
+) -> Result<Vec<crate::model::UserInvite>, ApiError> {
     match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::list_user_invites_native(100)
-            .await
-            .map_err(|err| err.to_string()),
-        UiTransportPath::Graphql => fetch_user_invites_graphql(token, tenant)
-            .await
-            .map_err(|err| err.to_string()),
+        UiTransportPath::NativeServer => {
+            native_server_adapter::list_user_invites_native(scope, 100)
+                .await
+                .map_err(ApiError::from)
+        }
+        UiTransportPath::Graphql => {
+            require_graphql_admin_scope(&scope, token.as_deref(), tenant.as_deref())?;
+            fetch_user_invites_graphql(token, tenant).await
+        }
     }
 }
 

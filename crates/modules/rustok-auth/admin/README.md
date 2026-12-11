@@ -109,6 +109,17 @@ PEM, deployment paths or host credentials.
   session from the observed Auth credential independently of listing; the
   parsed claims do not grant authority. Both write transports still
   authenticate and recheck the permission and tenant before applying changes.
+- Invitation controls on **Users** follow the server grants independently.
+  With `users:list` the ledger is read-only; `users:create` allows a default
+  Customer link without loading the ledger; `users:manage` adds explicit
+  role requests and revocation. An explicit slug is a request, not an
+  authorization preview. The Auth owner still enforces live invitation
+  settings and role grants. Read, issue and revoke use the observed
+  tenant/session; update the Leptos server and client together because the
+  native functions now require this scope. A session/tenant change discards
+  drafts, old rows and one-time links. An unconfirmed write never exposes a
+  link or retries automatically. The ledger does not report consumption.
+  Next Admin currently has public acceptance, not operator invite controls.
 - The Leptos creation dialog reads server-eligible explicit roles through
   `userRoleChoices` without a target UUID (GraphQL) or the same Auth owner
   port (native). The advisory read requires `users:manage` and checks the

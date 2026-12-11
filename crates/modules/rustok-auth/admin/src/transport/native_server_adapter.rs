@@ -510,7 +510,7 @@ async fn extract_auth_admin_tenant()
 
 #[cfg(feature = "ssr")]
 async fn user_mutation_context(
-    expected_scope: Option<&UserAdminScope>,
+    expected_scope: &UserAdminScope,
 ) -> Result<
     (
         rustok_auth::AuthAdminMutationContext,
@@ -521,8 +521,7 @@ async fn user_mutation_context(
     use leptos::prelude::expect_context;
 
     let (auth, tenant_context) = extract_auth_admin_tenant().await?;
-    if expected_scope.is_some_and(|scope| !scope.matches_native(tenant_context.id, auth.session_id))
-    {
+    if !expected_scope.matches_native(tenant_context.id, auth.session_id) {
         return Err(server_error(USER_ADMIN_SCOPE_CHANGED));
     }
     let locale = leptos_axum::extract::<rustok_api::RequestContext>()
@@ -553,7 +552,7 @@ pub async fn create_user_native(
 ) -> Result<Option<GraphqlUser>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .create_user(
@@ -591,7 +590,7 @@ pub async fn user_role_choices_native(
 ) -> Result<Vec<crate::model::UserRoleChoice>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .list_user_role_choices(&context, target_user_id)
@@ -636,7 +635,7 @@ pub async fn update_user_native(
         if id.is_nil() {
             return Err(server_error("user id must not be nil"));
         }
-        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .update_user(
@@ -676,7 +675,7 @@ pub async fn delete_user_native(scope: UserAdminScope, id: String) -> Result<boo
         if id.is_nil() {
             return Err(server_error("user id must not be nil"));
         }
-        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .delete_user(&context, id)
@@ -700,11 +699,12 @@ pub struct SuccessPayload {
 
 #[server(prefix = "/api/fn", endpoint = "admin/issue-user-invite")]
 pub async fn issue_user_invite_native(
+    scope: UserAdminScope,
     input: crate::model::IssueUserInviteInput,
 ) -> Result<crate::model::IssuedUserInvite, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context(None).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .issue_user_invite(
@@ -723,7 +723,7 @@ pub async fn issue_user_invite_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = input;
+        let _ = (scope, input);
         Err(ServerFnError::new(
             "admin/issue-user-invite requires the `ssr` feature",
         ))
@@ -732,6 +732,7 @@ pub async fn issue_user_invite_native(
 
 #[server(prefix = "/api/fn", endpoint = "admin/revoke-user-invite")]
 pub async fn revoke_user_invite_native(
+    scope: UserAdminScope,
     id: String,
 ) -> Result<crate::model::UserInvite, ServerFnError> {
     #[cfg(feature = "ssr")]
@@ -740,7 +741,7 @@ pub async fn revoke_user_invite_native(
         if id.is_nil() {
             return Err(server_error("invite id must not be nil"));
         }
-        let (context, runtime) = user_mutation_context(None).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .revoke_user_invite(&context, id)
@@ -750,7 +751,7 @@ pub async fn revoke_user_invite_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = id;
+        let _ = (scope, id);
         Err(ServerFnError::new(
             "admin/revoke-user-invite requires the `ssr` feature",
         ))
@@ -759,11 +760,12 @@ pub async fn revoke_user_invite_native(
 
 #[server(prefix = "/api/fn", endpoint = "admin/list-user-invites")]
 pub async fn list_user_invites_native(
+    scope: UserAdminScope,
     limit: i64,
 ) -> Result<Vec<crate::model::UserInvite>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context(None).await?;
+        let (context, runtime) = user_mutation_context(&scope).await?;
         runtime
             .port()
             .list_user_invites(&context, limit.clamp(1, 100) as u64)
@@ -773,7 +775,7 @@ pub async fn list_user_invites_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = limit;
+        let _ = (scope, limit);
         Err(ServerFnError::new(
             "admin/list-user-invites requires the `ssr` feature",
         ))
