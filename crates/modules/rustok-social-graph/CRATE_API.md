@@ -202,7 +202,15 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
   (coordinates, owner identity, SHA-256). Both poison claims reject it.
 - `bind_physical_source_route` pins the canonical consumer group's physical
   namespace to the verified Events route before preparation/cursor startup.
-  A different route or existing unbound physical history is rejected.
+  A different route, closed admission or existing unbound physical history
+  is rejected. Returns the admitted generation.
+- `physical_route_admission`, `change_physical_route_admission` and
+  `check_physical_source_admission` expose the append-only admission gate.
+  Generation zero/even is open, odd is paused. Changes require the exact
+  current generation and route, record an operator label and advance once;
+  resume does not authorize an earlier worker. Admission is checked before
+  and after opening and polling the cursor. Already admitted work may settle;
+  pause does not establish broker drain or global quiescence.
 - `adopt_legacy_physical_route` is the offline owner maintenance operation,
   exposed by the `rustok-social-graph-source-route` binary. It records the
   independently attested historical route, operator label and evidence SHA-256

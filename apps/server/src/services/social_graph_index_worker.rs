@@ -216,6 +216,13 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
             )));
         }
     };
+    let consumer = preparation.into_consumer();
+    if let Err(error) = consumer.check_physical_source_admission(&route, admission_generation).await {
+        runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_STARTUP, error.stable_code());
+        return Err(Error::Message(format!(
+            "Social Graph Index admission lost during preparation [{}]", error.stable_code(),
+        )));
+    }
     let cursor = event_runtime.open_contract_consumer(
         SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
         SOCIAL_GRAPH_INDEX_TOPIC,
@@ -252,7 +259,19 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
             )));
         }
     };
-    let consumer = preparation.into_consumer();
+    if let Err(error) = consumer.check_physical_source_admission(&route, admission_generation).await {
+        runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_STARTUP, error.stable_code());
+        if let Err(close_error) = group.shutdown().await {
+            crate::services::app_lifecycle::record_runtime_shutdown_failure(
+                ctx, "Social Graph Index consumer",
+            );
+            tracing::error!(worker = METRICS_CONSUMER, error = %close_error,
+                "Failed to close cursor after losing route admission");
+        }
+        return Err(Error::Message(format!(
+            "Social Graph Index admission lost while opening cursor [{}]", error.stable_code(),
+        )));
+    }
     let group = Arc::new(group);
     let poison_receipts = consumer.guard_neutral_poison_receipts(
         ConsumerPoisonReceiptStore::new(ctx.db_clone()),

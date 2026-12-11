@@ -346,8 +346,12 @@ adoption command requires independent historical provenance and an explicit
 operator attestation of quiescence, then records the first binding and
 evidence digest atomically under non-waiting SQL receipt locks. This is
 manual reconciliation, not automatic provenance verification or a route
-transition. Unknown or mixed histories remain blocked. Neither guard is an
-atomic broker fence or proof that earlier offsets cannot replay;
+transition. Unknown or mixed histories remain blocked. A durable append-only
+admission generation supports audited CAS pause and same-route resume.
+Canonical workers must match the open generation around cursor open/poll;
+already admitted work may settle. Operators must separately stop all hosts
+and prove old-route drain; neither pause nor resume changes the fingerprint.
+These guards are not an atomic broker fence or proof that earlier offsets cannot replay;
 metadata-preserving restore remains outside the observed identity.
 Stop old workers before
 mixed-version rollout; unguarded maintenance/direct SQL writers are not admitted.

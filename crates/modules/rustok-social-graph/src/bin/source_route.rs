@@ -126,6 +126,14 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn change_command_rejects_invalid_generation_before_database_access() {
+        for generation in ["-1", "9223372036854775808", "invalid"] {
+            let args = ["pause", "unused", generation, "unused"].map(std::ffi::OsString::from);
+            assert_eq!(run(&args).await.unwrap_err(), "Expected generation must be a nonnegative integer.");
+        }
+    }
+
+    #[tokio::test]
     async fn command_requires_explicit_attestation_before_reading_evidence() {
         let args = ["adopt", "unused", "unused", "unused"].map(std::ffi::OsString::from);
         assert_eq!(run(&args).await.unwrap_err(), USAGE);

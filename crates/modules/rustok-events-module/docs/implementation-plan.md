@@ -85,8 +85,10 @@ evolves in its owning crates.
   offline attested adoption command with durable evidence digest and
   transaction-local receipt write exclusion. Automated historical provenance
   verification, route transition and live PostgreSQL verification remain
-  pending. Retain positive completions without TTL until a replay boundary
-  is proven.
+  pending. Durable CAS pause/resume and worker generation checks now close
+  new intake on the bound route; already admitted work may settle. A pause
+  is not a drain proof, and resume cannot reauthorize an older generation.
+  Retain positive completions without TTL until a replay boundary is proven.
   Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.
   Events admits cursor opening against shutdown for all three consumers and

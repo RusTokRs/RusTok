@@ -334,8 +334,14 @@ independent historical provenance has been established. Use the owner
 only for a verified single historical route; its operator attestation and
 evidence digest do not prove global quiescence or broker provenance.
 Do not delete receipts or reset offsets to bypass admission. A changed
-route is also rejected; adoption cannot change a binding. Before
-switching, drain work on the route that originally accepted it, including
+route is also rejected; adoption cannot change a binding. The owner
+[route intake admission commands](../../../crates/modules/rustok-social-graph/README.md#physical-route-intake-admission)
+support status, durable pause and same-route resume. Workers check their
+captured generation before and after opening/polling the cursor. Pause
+blocks new intake, not settlement of already admitted work or a blocked
+poll; explicitly stop every old host and verify broker membership and drain.
+Resume requires a newly admitted worker generation. Before switching,
+drain work on the route that originally accepted it, including
 delivery obligations and recoverable failures. The Outbox service's
 [`--check-drained` preflight](../../../crates/modules/rustok-outbox/docs/README.md#durable-consumer-retention-contract)
 also rejects fresh pending events and reports an event blocking the transition.
