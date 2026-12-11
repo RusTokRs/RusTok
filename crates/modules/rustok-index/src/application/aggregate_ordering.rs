@@ -34,13 +34,15 @@ impl SchemaRegistry {
         &self,
         query: &IndexQuery,
     ) -> Result<(), AggregateOrderValidationError> {
-        query.validate_shape().map_err(QueryValidationError::from)?;
-
-        let has_aggregate = query
+        if !query
             .order_by
             .iter()
-            .any(|order| order.direction.aggregate().is_some());
-        if has_aggregate && !matches!(&query.pagination, Pagination::Offset { .. }) {
+            .any(|order| order.direction.aggregate().is_some())
+        {
+            return self.validate_query(query).map_err(Into::into);
+        }
+        query.validate_shape().map_err(QueryValidationError::from)?;
+        if !matches!(&query.pagination, Pagination::Offset { .. }) {
             return Err(AggregateOrderValidationError::AggregateRequiresOffsetPagination);
         }
 

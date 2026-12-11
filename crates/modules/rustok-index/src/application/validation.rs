@@ -307,21 +307,31 @@ impl SchemaRegistry {
             }
             FilterExpr::Not(child) => self.validate_filter(root, child)?,
             FilterExpr::Eq(path, value) | FilterExpr::Ne(path, value) => {
-                self.validate_scalar_filter(root, path, value, "equality", false)?;
+                self.validate_scalar_filter(
+                    root,
+                    path,
+                    std::slice::from_ref(value),
+                    "equality",
+                    false,
+                )?;
             }
             FilterExpr::In(path, values) => {
                 if values.is_empty() {
                     return Err(QueryValidationError::EmptyInFilter);
                 }
-                for value in values {
-                    self.validate_scalar_filter(root, path, value, "in", false)?;
-                }
+                self.validate_scalar_filter(root, path, values, "in", false)?;
             }
             FilterExpr::Gt(path, value)
             | FilterExpr::Gte(path, value)
             | FilterExpr::Lt(path, value)
             | FilterExpr::Lte(path, value) => {
-                self.validate_scalar_filter(root, path, value, "range", true)?;
+                self.validate_scalar_filter(
+                    root,
+                    path,
+                    std::slice::from_ref(value),
+                    "range",
+                    true,
+                )?;
             }
             FilterExpr::Contains(path, value) => {
                 let resolved = self.resolve_filterable_field(root, path)?;
@@ -370,7 +380,7 @@ impl SchemaRegistry {
         &self,
         root: &SchemaRef,
         path: &FieldPath,
-        value: &IndexValue,
+        values: &[IndexValue],
         operator: &'static str,
         require_ordered: bool,
     ) -> Result<(), QueryValidationError> {
@@ -389,8 +399,9 @@ impl SchemaRegistry {
                 operator,
             });
         }
-        if matches!(value, IndexValue::Null)
-            || !scalar_matches_type(value, resolved.field.value_type)
+        if values
+            .iter()
+            .any(|value| !scalar_matches_type(value, resolved.field.value_type))
         {
             return Err(QueryValidationError::InvalidFilterValue {
                 schema: resolved.schema.clone(),
@@ -715,6 +726,55 @@ mod tests {
         };
 
         assert!(registry.validate_query(&query).is_ok());
+    }
+
+    #[test]
+    fn linked_in_validates_every_operand_at_the_budget_boundary() {
+        let registry = registry();
+        let linked = FieldPath::linked(
+            [LinkName::new("sales_channel").unwrap()],
+            FieldName::new("id").unwrap(),
+        );
+        let mut query = IndexQuery {
+            scope: query_scope(),
+            schema: reference("product"),
+            fields: vec![FieldPath::new(FieldName::new("id").unwrap())],
+            filter: None,
+            order_by: Vec::new(),
+            pagination: Pagination::Cursor {
+                first: 20,
+                after: None,
+            },
+            include_exact_count: true,
+        };
+        let mut values: Vec<_> = (1..=1024)
+            .map(|id| IndexValue::Uuid(Uuid::from_u128(id)))
+            .collect();
+        query.filter = Some(FilterExpr::In(linked.clone(), values.clone()));
+        assert!(registry.plan_query(&query).is_ok());
+
+        values.push(IndexValue::Uuid(Uuid::new_v4()));
+        query.filter = Some(FilterExpr::In(linked.clone(), values.clone()));
+        assert_eq!(
+            registry.validate_query(&query),
+            Err(QueryValidationError::InvalidShape(
+                DomainError::TooManyFilterOperands
+            )),
+        );
+
+        values.truncate(1023);
+        for invalid in [IndexValue::Integer(7), IndexValue::Null] {
+            values.push(invalid);
+            query.filter = Some(FilterExpr::In(linked.clone(), values.clone()));
+            assert_eq!(
+                registry.validate_query(&query),
+                Err(QueryValidationError::InvalidFilterValue {
+                    schema: reference("sales_channel"),
+                    field: FieldName::new("id").unwrap(),
+                }),
+            );
+            values.pop();
+        }
     }
 
     #[test]
