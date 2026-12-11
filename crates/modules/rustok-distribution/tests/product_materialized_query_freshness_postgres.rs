@@ -5,6 +5,7 @@ use std::{env, error::Error, sync::Arc};
 use rustok_api::Patch;
 
 use rustok_core::{MigrationSource, ModuleRegistry};
+use rustok_events::{ContractEventEnvelope, ContractEventPayload, ProductIndexRefreshEvent};
 use rustok_index::{
     EntityKey, EntityName, FieldName, FieldPath, FilterExpr, IndexModule, IndexMutation,
     IndexQuery, IndexQueryPort, IndexQueryScope, IndexReplayMutationOutcome,
@@ -16,13 +17,15 @@ use rustok_index::{
     materialize_index_source_registry, materialize_postgres_index_query_runtime,
     materialize_postgres_index_sources, persist_index_source_refresh,
 };
-use rustok_outbox::{OutboxTransport, SysEventsMigration, TransactionalEventBus};
+use rustok_outbox::{OutboxTransport, SysEvents, SysEventsMigration, TransactionalEventBus};
 use rustok_product::{
-    CatalogService, PRODUCT_INDEX_LOCALE_REFRESH_REQUESTED_EVENT_TYPE, dto::UpdateProductInput,
-    services::ProductIndexLocaleRefreshSource,
+    CatalogService, ProductIndexRefreshRelayStep, ProductIndexRefreshRelayStepOutcome,
+    dto::UpdateProductInput,
+    services::{CanonicalProductIndexRefreshEventFactory, ProductIndexLocaleRefreshSource},
 };
 use sea_orm::{
-    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement,
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait,
+    Statement,
 };
 use sea_orm_migration::{MigrationTrait, MigratorTrait, SchemaManager};
 use uuid::Uuid;
@@ -296,7 +299,7 @@ async fn verify_product_update_refreshes_all_locales(
         .await?;
 
     let bus = TransactionalEventBus::new(Arc::new(OutboxTransport::new(writer.clone())));
-    let catalog = CatalogService::new(writer.clone(), bus);
+    let catalog = CatalogService::new(writer.clone(), bus.clone());
     let actor = Uuid::new_v4();
     let vendor = "fan-out vendor";
     catalog
@@ -335,6 +338,15 @@ async fn verify_product_update_refreshes_all_locales(
         .ok_or_else(|| std::io::Error::other("missing committed ProductUpdated cause"))?;
     let live_revision = u64::try_from(committed.try_get::<i64>("", "index_revision")?)?;
 
+    let last_sequence_no = refreshes
+        .last()
+        .expect("three locale targets")
+        .sequence_no();
+    let relay = ProductIndexRefreshRelayStep::with_event_bus(
+        writer.clone(),
+        CanonicalProductIndexRefreshEventFactory,
+        bus.clone(),
+    );
     for refresh in refreshes {
         assert_eq!(refresh.root_event_id(), root_event_id);
         assert_eq!(refresh.product_id(), CONTROL_PRODUCT_ID);
@@ -343,11 +355,41 @@ async fn verify_product_update_refreshes_all_locales(
         if !deleted {
             assert_eq!(refresh.source_version(), live_revision);
         }
+        assert_eq!(
+            relay.publish_next_locale(TENANT_ID).await?,
+            ProductIndexRefreshRelayStepOutcome::Published {
+                sequence_no: refresh.sequence_no(),
+                refresh_id: refresh.refresh_id(),
+            }
+        );
+        let row = SysEvents::find_by_id(refresh.refresh_id())
+            .one(&database.source)
+            .await?
+            .ok_or_else(|| std::io::Error::other("missing committed locale refresh event"))?;
+        let envelope: ContractEventEnvelope = serde_json::from_value(row.payload)?;
+        assert_eq!(envelope.id(), refresh.refresh_id());
+        assert_eq!(envelope.tenant_id(), TENANT_ID);
+        assert_eq!(envelope.actor_id(), Some(actor));
+        assert_eq!(envelope.causation_id(), Some(root_event_id));
+        let ContractEventPayload::ProductIndexRefresh(
+            ProductIndexRefreshEvent::LocaleRefreshRequested {
+                product_id,
+                locale: published_locale,
+                source_version,
+            },
+        ) = envelope.payload()?
+        else {
+            return Err(std::io::Error::other("expected a sealed Product locale refresh").into());
+        };
+        assert_eq!(
+            (*product_id, published_locale.as_str(), *source_version),
+            (CONTROL_PRODUCT_ID, locale, refresh.source_version())
+        );
         let delivery = IndexSourceRefreshEventDelivery::new(
-            PRODUCT_INDEX_LOCALE_REFRESH_REQUESTED_EVENT_TYPE,
-            refresh.refresh_id(),
-            product_key(CONTROL_PRODUCT_ID, locale)?,
-            refresh.source_version(),
+            envelope.event_type(),
+            envelope.id(),
+            product_key(*product_id, published_locale)?,
+            *source_version,
             (),
         )?;
         let outcome = persist_index_source_refresh(
@@ -365,6 +407,19 @@ async fn verify_product_update_refreshes_all_locales(
         if deleted {
             assert_eq!(outcome.source_version(), refresh.source_version());
         }
+        let repeated = persist_index_source_refresh(
+            &runtime.mutations,
+            runtime.schemas.registry(),
+            &runtime.sources,
+            &runtime.events,
+            &delivery,
+        )
+        .await?;
+        assert_eq!(
+            repeated.mutation_outcome(),
+            IndexReplayMutationOutcome::Duplicate
+        );
+
         assert_materialized_source_version(
             &database.mutation,
             CONTROL_PRODUCT_ID,
@@ -392,6 +447,16 @@ async fn verify_product_update_refreshes_all_locales(
             assert_eq!(projected_string(&page.items[0], "title")?, title);
         }
     }
+    drop(relay);
+    let restarted = ProductIndexRefreshRelayStep::with_event_bus(
+        writer.clone(),
+        CanonicalProductIndexRefreshEventFactory,
+        bus,
+    );
+    assert_eq!(
+        restarted.publish_next_locale(TENANT_ID).await?,
+        ProductIndexRefreshRelayStepOutcome::Idle { last_sequence_no }
+    );
     Ok(())
 }
 
