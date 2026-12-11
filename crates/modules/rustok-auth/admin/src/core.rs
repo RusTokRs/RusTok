@@ -62,8 +62,7 @@ pub(crate) fn prepare_invite_input(
         None
     } else {
         Some(
-            access
-                .can_manage
+            (access.can_manage && crate::model::UserRoleChoice::valid_invite_choices(choices))
                 .then(|| selected_user_role(choices, selected))
                 .flatten()
                 .ok_or(InviteDraftError::RoleUnavailable)?,
@@ -1084,6 +1083,29 @@ mod tests {
             .role_target
             .unwrap();
         assert_eq!((target.id, target.slug.as_str()), (id, "editor"));
+        let manager = access("users:manage");
+        for bad in [
+            vec![roles[0].clone(), roles[0].clone()],
+            vec![crate::model::UserRoleChoice {
+                slug: "customer".into(),
+                ..roles[0].clone()
+            }],
+            vec![crate::model::UserRoleChoice {
+                display_name: " ".into(),
+                ..roles[0].clone()
+            }],
+        ] {
+            assert_eq!(
+                prepare_invite_input(manager, email, &selected, &bad),
+                Err(InviteDraftError::RoleUnavailable)
+            );
+            assert_eq!(
+                prepare_invite_input(manager, email, "", &bad)
+                    .unwrap()
+                    .role_target,
+                None
+            );
+        }
         assert_eq!(
             prepare_invite_input(access("users:manage"), " ", "", &[]),
             Err(InviteDraftError::MissingEmail)

@@ -4,12 +4,12 @@ import {
   INVITE_PAGE_SIZE,
   isConfirmedRevocation,
   readInviteLedger,
+  readInviteRoleChoices,
   type UserInviteStatus,
   type InviteInput,
   type InviteLedgerFilters,
   type UserInvitation
 } from '../model/user-invitation';
-import { readUserRoleChoices } from '../model/user-role-choice';
 import { requestInUsersScope } from './session-scope';
 
 const INVITATIONS = `
@@ -66,11 +66,7 @@ export async function loadInviteRoles(scope: DashboardSessionScope) {
     undefined,
     { inviteRoleChoices?: unknown }
   >(scope, INVITE_ROLES);
-  const roles = readUserRoleChoices(inviteRoleChoices);
-  if (roles.some((role) => role.slug === 'customer')) {
-    throw new Error('Invalid explicit invitation role choice');
-  }
-  return roles;
+  return readInviteRoleChoices(inviteRoleChoices);
 }
 
 export async function issueInvitation(

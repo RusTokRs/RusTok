@@ -9,7 +9,8 @@ import {
   isRevocableInvitation,
   prepareInvite,
   prepareInviteLedgerFilters,
-  readInviteLedger
+  readInviteLedger,
+  readInviteRoleChoices
 } from './user-invitation';
 
 const actorId = '11111111-1111-4111-8111-111111111111';
@@ -87,6 +88,22 @@ test('a missing explicit role never becomes a default Customer invitation', () =
     null
   );
   assert.equal(prepareInvite(' ', DEFAULT_INVITE_ROLE, []), null);
+});
+
+test('malformed invitation choices cannot select a role or change the default', () => {
+  assert.deepEqual(readInviteRoleChoices([]), []);
+  assert.deepEqual(readInviteRoleChoices([role]), [role]);
+  for (const choices of [
+    [role, { ...role, slug: 'moderator' }],
+    [role, { ...role, displayName: ' ' }],
+    [role, { ...role, id: actorId, slug: 'customer' }]
+  ]) {
+    assert.throws(() => readInviteRoleChoices(choices));
+    assert.equal(prepareInvite(invite.email, role.id, choices), null);
+    assert.deepEqual(prepareInvite(invite.email, DEFAULT_INVITE_ROLE, choices), {
+      email: invite.email
+    });
+  }
 });
 
 test('ledger rejects duplicate rows and strips unsolicited credentials', () => {

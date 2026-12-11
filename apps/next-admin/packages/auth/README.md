@@ -47,7 +47,10 @@ restarts the cursor. Filter values stay in scope-bound UI state, not in
 the browser URL. Only managers
 opening the issue form read the Auth owner's `inviteRoleChoices`. An explicit
 choice sends the exact UUID and slug to `issueUserInvite`; an unavailable
-explicit choice never falls back to Customer. The owner applies live policy
+explicit choice never falls back to Customer. Malformed choices, duplicate
+identities or slugs, and an explicit Customer row reject the entire list.
+A deliberate default invitation remains available to a permitted operator.
+The owner applies live policy
 in the write transaction. The owner returns Issued, Used, Expired or Revoked
 from the tenant ledger and its consumption evidence. Refresh reads a new
 snapshot; only an Issued row offers revocation. The dates column shows

@@ -1,6 +1,7 @@
 import { isCanonicalSessionId } from '@/shared/api/auth-session';
 import {
   isUserRoleSlug,
+  readUserRoleChoices,
   type RoleTarget,
   type UserRoleChoice
 } from './user-role-choice';
@@ -63,6 +64,14 @@ export type UserInvitation = {
   consumedAt: string | null;
 };
 
+export function readInviteRoleChoices(value: unknown): UserRoleChoice[] {
+  const choices = readUserRoleChoices(value);
+  if (choices.some((choice) => choice.slug === 'customer')) {
+    throw new Error('Invalid explicit invitation role choice');
+  }
+  return choices;
+}
+
 export function prepareInvite(
   email: string,
   selectedRole: string,
@@ -71,10 +80,14 @@ export function prepareInvite(
   const mailbox = email.trim();
   if (!mailbox) return null;
   if (selectedRole === DEFAULT_INVITE_ROLE) return { email: mailbox };
-  const selected = choices.find((role) => role.id === selectedRole);
-  return selected && selected.slug !== 'customer'
-    ? { email: mailbox, roleTarget: { id: selected.id, slug: selected.slug } }
-    : null;
+  try {
+    const selected = readInviteRoleChoices(choices).find((role) => role.id === selectedRole);
+    return selected
+      ? { email: mailbox, roleTarget: { id: selected.id, slug: selected.slug } }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function readRecord(value: unknown): Record<string, unknown> | null {

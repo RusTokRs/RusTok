@@ -55,6 +55,10 @@ PEM, deployment paths or host credentials.
   transports. An authoritative empty list is not a failed read; an unavailable
   list never supplies a role target. Saving unrelated fields and creating a user
   with the owner's default role follow the same rules as before.
+- The invitation form validates its scoped choice list on both transports.
+  Duplicate or malformed choices and an explicit Customer entry make the
+  list unavailable. A stale selection cannot become a default invite;
+  choosing the default deliberately still omits the role target.
 - The name field follows the shared Auth projection until edited. Its draft and
   feedback belong to the captured auth scope. The form allows one name save at
   a time; it does not apply a late result after navigation or a scope change.

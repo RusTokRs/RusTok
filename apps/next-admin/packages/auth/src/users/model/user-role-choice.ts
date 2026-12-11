@@ -12,7 +12,7 @@ export function readUserRoleChoices(value: unknown): UserRoleChoice[] {
   const ids = new Set<string>();
   const slugs = new Set<string>();
   return value.map((choice: unknown) => {
-    if (!choice || typeof choice !== 'object') {
+    if (!choice || typeof choice !== 'object' || Array.isArray(choice)) {
       throw new Error('Invalid user role choice');
     }
     const { id, slug, displayName } = choice as Record<string, unknown>;
@@ -20,6 +20,7 @@ export function readUserRoleChoices(value: unknown): UserRoleChoice[] {
       !isCanonicalSessionId(id) ||
       !isUserRoleSlug(slug) ||
       typeof displayName !== 'string' ||
+      displayName.trim().length === 0 ||
       ids.has(id) ||
       slugs.has(slug)
     ) {

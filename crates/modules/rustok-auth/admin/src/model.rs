@@ -296,12 +296,19 @@ impl UserRoleChoice {
         let mut slugs = std::collections::HashSet::new();
         choices.iter().all(|role| {
             !role.id.is_nil()
-                && !role.slug.is_empty()
-                && role.slug == role.slug.trim()
+                && (2..=64).contains(&role.slug.len())
+                && role
+                    .slug
+                    .bytes()
+                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-')
                 && !role.display_name.trim().is_empty()
                 && ids.insert(role.id)
                 && slugs.insert(role.slug.as_str())
         })
+    }
+
+    pub(crate) fn valid_invite_choices(choices: &[Self]) -> bool {
+        Self::valid_choices(choices) && choices.iter().all(|role| role.slug != "customer")
     }
 }
 

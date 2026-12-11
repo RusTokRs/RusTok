@@ -1023,7 +1023,9 @@ pub async fn fetch_invite_role_choices(
     token: Option<String>,
     tenant: Option<String>,
 ) -> Result<Vec<crate::model::UserRoleChoice>, ApiError> {
-    match selected_transport_path() {
+    use crate::model::UserRoleChoice;
+    let path = selected_transport_path();
+    let choices = match path {
         UiTransportPath::NativeServer => native_server_adapter::invite_role_choices_native(scope)
             .await
             .map_err(ApiError::from),
@@ -1039,7 +1041,15 @@ pub async fn fetch_invite_role_choices(
             .map(|response| response.invite_role_choices)
             .map_err(|error| ApiError::Graphql(error.to_string()))
         }
+    }?;
+    if !UserRoleChoice::valid_invite_choices(&choices) {
+        let message = "Invalid invitation role choices".into();
+        return Err(match path {
+            UiTransportPath::NativeServer => ApiError::ServerFn(message),
+            UiTransportPath::Graphql => ApiError::Graphql(message),
+        });
     }
+    Ok(choices)
 }
 
 pub const ISSUE_USER_INVITE_MUTATION: &str = r#"
