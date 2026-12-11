@@ -4,7 +4,8 @@ use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext};
 use rustok_core::events::{MemoryTransport, TransactionalEventBus};
 use rustok_distribution::pricing_index::{
-    apply_base_price_index_snapshot, base_price_index_schema, plan_base_price_index_links,
+    BasePriceIndexLinkFenceError, apply_base_price_index_snapshot, base_price_index_schema,
+    lock_base_price_index_link_plan, plan_base_price_index_links,
     register_base_price_query_admission,
 };
 use rustok_index::{
@@ -15,6 +16,7 @@ use rustok_index::{
 use rustok_pricing::{
     PricingService, STOREFRONT_CARD_PRICE_READ_CLAIM, StorefrontVariantBasePriceSnapshot,
 };
+use sea_orm::{DbErr, RuntimeErr, TransactionTrait};
 
 use super::*;
 
@@ -42,23 +44,6 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     {
         step.up(&manager).await?;
     }
-    let price_a = Uuid::from_u128(702);
-    database.writer.execute_unprepared(&format!(
-        r#"
-        UPDATE products SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["alpha"]}}}}'
-        WHERE tenant_id = '{TENANT_ID}' AND id = '{PRODUCT_B_ID}';
-        INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal, channel_id, channel_slug) VALUES
-            ('{}', '{VARIANT_A_ID}', 'USD', 2000, 20.00, NULL, NULL),
-            ('{price_a}', '{VARIANT_A_ID}', 'USD', 2250, 22.50, '{CHANNEL_A_ID}', 'alpha'),
-            ('{}', '{VARIANT_A_ID}', 'USD', 2, 0.02, '{CHANNEL_B_ID}', 'beta'),
-            ('{}', '{VARIANT_A_ID}', 'EUR', 1, 0.01, NULL, NULL),
-            ('{}', '{VARIANT_B_ID}', 'USD', 1525, 15.25, NULL, NULL),
-            ('{}', '{EXTRA_VARIANT_ID}', 'USD', 100, 1.00, NULL, NULL);
-        "#,
-        Uuid::from_u128(701), Uuid::from_u128(703), Uuid::from_u128(704),
-        Uuid::from_u128(705), Uuid::from_u128(706),
-    )).await?;
-
     let owner = PricingService::new(
         database.source.clone(),
         TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
@@ -79,6 +64,37 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
             CURRENCY.to_owned(),
         )
     };
+    let baseline = plan_base_price_index_links(&snapshot().await?)?;
+    assert_eq!(baseline.variants().len(), 3);
+    assert!(
+        baseline
+            .variants()
+            .iter()
+            .all(|row| row.price_revision == 1 && row.target.is_none())
+    );
+    let fence = database.work.begin().await?;
+    assert!(matches!(
+        lock_base_price_index_link_plan(&fence, &baseline).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
+    fence.rollback().await?;
+    let price_a = Uuid::from_u128(702);
+    database.writer.execute_unprepared(&format!(
+        r#"
+        UPDATE products SET metadata = '{{"channel_visibility":{{"allowed_channel_slugs":["alpha"]}}}}'
+        WHERE tenant_id = '{TENANT_ID}' AND id = '{PRODUCT_B_ID}';
+        INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal, channel_id, channel_slug) VALUES
+            ('{}', '{VARIANT_A_ID}', 'USD', 2000, 20.00, NULL, NULL),
+            ('{price_a}', '{VARIANT_A_ID}', 'USD', 2250, 22.50, '{CHANNEL_A_ID}', 'alpha'),
+            ('{}', '{VARIANT_A_ID}', 'USD', 2, 0.02, '{CHANNEL_B_ID}', 'beta'),
+            ('{}', '{VARIANT_A_ID}', 'EUR', 1, 0.01, NULL, NULL),
+            ('{}', '{VARIANT_B_ID}', 'USD', 1525, 15.25, NULL, NULL),
+            ('{}', '{EXTRA_VARIANT_ID}', 'USD', 100, 1.00, NULL, NULL);
+        "#,
+        Uuid::from_u128(701), Uuid::from_u128(703), Uuid::from_u128(704),
+        Uuid::from_u128(705), Uuid::from_u128(706),
+    )).await?;
+
     let frozen = snapshot().await?;
     assert_eq!(frozen.items().len(), 3);
 
@@ -152,13 +168,45 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     let plan = plan_base_price_index_links(&frozen)?;
     assert_eq!(
         (
-            plan.tenant_id,
-            plan.channel_id,
-            plan.channel_slug.as_str(),
-            plan.currency_code.as_str()
+            plan.tenant_id(),
+            plan.channel_id(),
+            plan.channel_slug(),
+            plan.currency_code()
         ),
         (TENANT_ID, CHANNEL_A_ID, CHANNEL, CURRENCY)
     );
+    let fence = database.work.begin().await?;
+    lock_base_price_index_link_plan(&fence, &plan).await?;
+    for statement in [
+        format!("UPDATE prices SET amount = 1250, amount_decimal = 12.50 WHERE id = '{price_a}'"),
+        format!("UPDATE channels SET slug = 'renamed-alpha' WHERE id = '{CHANNEL_A_ID}'"),
+        format!("UPDATE product_variants SET sku = 'updated-sku' WHERE id = '{VARIANT_A_ID}'"),
+        format!("UPDATE products SET metadata = '{{}}'::jsonb WHERE id = '{PRODUCT_A_ID}'"),
+    ] {
+        let writer = database.writer.begin().await?;
+        writer
+            .execute_unprepared("SET LOCAL lock_timeout = '80ms'")
+            .await?;
+        let error = writer
+            .execute_unprepared(&statement)
+            .await
+            .expect_err("owner write must wait");
+        match error {
+            DbErr::Exec(RuntimeErr::SqlxError(driver))
+            | DbErr::Query(RuntimeErr::SqlxError(driver)) => {
+                assert_eq!(
+                    driver
+                        .as_database_error()
+                        .and_then(|error| error.code())
+                        .as_deref(),
+                    Some("55P03")
+                );
+            }
+            error => panic!("expected an owner row lock, got {error}"),
+        }
+        writer.rollback().await?;
+    }
+    fence.rollback().await?;
     let other_currency = owner
         .read_storefront_variant_base_price_snapshot(
             context.clone(),
@@ -167,14 +215,14 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         )
         .await?;
     let other_plan = plan_base_price_index_links(&other_currency)?;
-    assert_eq!(other_plan.currency_code, "EUR");
+    assert_eq!(other_plan.currency_code(), "EUR");
     let usd_a = plan
-        .variants
+        .variants()
         .iter()
         .find(|row| row.variant_id == VARIANT_A_ID)
         .ok_or("missing USD SKU")?;
     let eur_a = other_plan
-        .variants
+        .variants()
         .iter()
         .find(|row| row.variant_id == VARIANT_A_ID)
         .ok_or("missing EUR SKU")?;
@@ -184,7 +232,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
 
     let mut children = BTreeMap::<Uuid, Vec<LinkedEntityKey>>::new();
     let mut records = Vec::new();
-    for row in plan.variants {
+    for row in plan.variants() {
         assert!(row.target.is_some());
         children
             .entry(row.product_id)
@@ -198,7 +246,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
             &variant_schema,
             row.variant_id,
             prices.clone(),
-            row.target.into_iter().collect(),
+            row.target.iter().cloned().collect(),
         ));
     }
     records.extend(children.into_iter().map(|(product_id, targets)| {
@@ -295,6 +343,15 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         ))
         .await?;
     let current = snapshot().await?;
+    let fence = database.work.begin().await?;
+    assert!(matches!(
+        lock_base_price_index_link_plan(&fence, &plan).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
+    fence.rollback().await?;
+    let fence = database.work.begin().await?;
+    lock_base_price_index_link_plan(&fence, &plan_base_price_index_links(&current)?).await?;
+    fence.rollback().await?;
     let stale = port.execute_query(query.clone()).await?;
     assert!(!stale.has_more);
     assert_ids_ordered(stale, &[PRODUCT_B_ID], 1);
@@ -341,8 +398,8 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         1,
     );
     for row in plan_base_price_index_links(&absent)?
-        .variants
-        .into_iter()
+        .variants()
+        .iter()
         .filter(|row| row.product_id == PRODUCT_A_ID)
     {
         assert!(row.target.is_none());
@@ -350,7 +407,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
             &variant_schema,
             row.variant_id,
             prices.clone(),
-            row.target.into_iter().collect(),
+            row.target.iter().cloned().collect(),
         );
         variant.source_version = 2;
         mutation_store
@@ -394,7 +451,7 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     );
     let free_plan = plan_base_price_index_links(&free)?;
     let free_sku = free_plan
-        .variants
+        .variants()
         .iter()
         .find(|row| row.variant_id == VARIANT_B_ID)
         .ok_or("missing zero-price SKU")?;
@@ -407,7 +464,20 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         (Decimal::ZERO, PRODUCT_B_ID),
         PRODUCT_A_ID,
     )
-    .await
+    .await?;
+    database
+        .writer
+        .execute_unprepared(&format!(
+            "UPDATE channels SET slug = 'renamed-alpha' WHERE id = '{CHANNEL_A_ID}'"
+        ))
+        .await?;
+    let fence = database.work.begin().await?;
+    assert!(matches!(
+        lock_base_price_index_link_plan(&fence, &free_plan).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
+    fence.rollback().await?;
+    Ok(())
 }
 
 fn comparison_schema(entity: &str) -> TestResult<SchemaRef> {

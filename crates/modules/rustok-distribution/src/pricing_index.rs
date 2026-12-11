@@ -29,7 +29,8 @@ pub use background::{
 
 mod link_plan;
 pub use link_plan::{
-    BasePriceIndexLinkObservation, BasePriceIndexLinkPlan, plan_base_price_index_links,
+    BasePriceIndexLinkFenceError, BasePriceIndexLinkObservation, BasePriceIndexLinkPlan,
+    lock_base_price_index_link_plan, plan_base_price_index_links,
 };
 
 mod query_admission;

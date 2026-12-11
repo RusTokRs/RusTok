@@ -400,6 +400,14 @@ no live link observation. The planner never infers absence from missing Index
 rows and does not mutate any store.
 
 The fixture uses those observations to construct disposable graph edges.
-A live publisher would still need to fence them against owner state and
-delivery; a captured plan is not current graph evidence. No live graph,
-catalog completeness, storefront pricing or production routing is implied.
+The non-serving PostgreSQL owner fence checks and share-locks the exact active
+Channel ID/slug, tenant Variant and parent Product, and tracked Pricing
+revision in the caller's transaction. Contested row locks are refused without
+waiting. An untracked baseline absence has no counter to lock, so it is
+refused rather than authorized. The fixture checks that concurrent owner
+writes cannot pass the fence, a changed price or renamed Channel invalidates
+the old plan, and a refreshed Pricing plan is accepted.
+
+This is an owner-state fence, not a claim that Price delivery or graph
+publication is complete. No live graph, catalog completeness, storefront
+pricing or production routing is implied.

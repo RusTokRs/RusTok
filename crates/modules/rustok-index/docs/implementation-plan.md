@@ -575,8 +575,11 @@ needed for Direct.
       absence; zero remains a price and proven absence sorts last when
       included. Distribution now derives scoped link observations from the
       same owner snapshot as the Price mutations, retaining Pricing revisions
-      for both present and absent amounts. The plan neither proves current
-      graph state nor publishes live links. Completeness and live deployment
+      for both present and absent amounts. A non-serving PostgreSQL fence
+      can verify and share-lock the active Channel, current Product/Variant
+      ownership and tracked Pricing revisions in the caller's transaction.
+      Untracked baseline revisions are not lockable and are refused.
+      Index delivery, graph publication, completeness and deployment
       evidence remain pending.
       Contextual price-list, regional, quantity and time-window rules are not
       admitted.

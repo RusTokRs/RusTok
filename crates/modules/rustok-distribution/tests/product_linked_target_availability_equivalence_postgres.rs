@@ -1669,9 +1669,9 @@ mod m8_base_price {
             &BTreeMap::from([(EXTRA_VARIANT_ID, 4)])
         );
         let links = rustok_distribution::pricing_index::plan_base_price_index_links(&mixed_snapshot)?;
-        assert_eq!(links.variants.len(), 1);
-        assert_eq!(links.variants[0].variant_id, VARIANT_A_ID);
-        assert!(links.variants[0].target.is_some());
+        assert_eq!(links.variants().len(), 1);
+        assert_eq!(links.variants()[0].variant_id, VARIANT_A_ID);
+        assert!(links.variants()[0].target.is_some());
 
         let deleted = refresh(Some(VARIANT_B_ID)).await?;
         assert_eq!(

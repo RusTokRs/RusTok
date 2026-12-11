@@ -1,5 +1,10 @@
+use rustok_channel::index_projection::POSTGRES_ACTIVE_CHANNEL_SELECTORS;
 use rustok_index::LinkedEntityKey;
 use rustok_pricing::StorefrontVariantBasePriceSnapshot;
+use rustok_pricing::index_projection::POSTGRES_BASE_PRICE_REVISIONS;
+use rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES;
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
+use thiserror::Error;
 use uuid::Uuid;
 
 use super::{
@@ -10,11 +15,29 @@ use super::{
 /// This is a snapshot plan, not evidence that those links are current in Index.
 #[derive(Debug, PartialEq, Eq)]
 pub struct BasePriceIndexLinkPlan {
-    pub tenant_id: Uuid,
-    pub channel_id: Uuid,
-    pub channel_slug: String,
-    pub currency_code: String,
-    pub variants: Vec<BasePriceIndexLinkObservation>,
+    tenant_id: Uuid,
+    channel_id: Uuid,
+    channel_slug: String,
+    currency_code: String,
+    variants: Vec<BasePriceIndexLinkObservation>,
+}
+
+impl BasePriceIndexLinkPlan {
+    pub fn tenant_id(&self) -> Uuid {
+        self.tenant_id
+    }
+    pub fn channel_id(&self) -> Uuid {
+        self.channel_id
+    }
+    pub fn channel_slug(&self) -> &str {
+        &self.channel_slug
+    }
+    pub fn currency_code(&self) -> &str {
+        &self.currency_code
+    }
+    pub fn variants(&self) -> &[BasePriceIndexLinkObservation] {
+        &self.variants
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -63,4 +86,77 @@ pub fn plan_base_price_index_links(
         currency_code: snapshot.currency_code().to_owned(),
         variants,
     })
+}
+
+#[derive(Debug, Error)]
+pub enum BasePriceIndexLinkFenceError {
+    #[error("base-price link fencing requires native owners in PostgreSQL")]
+    UnsupportedBackend,
+    #[error("base-price link fencing requires at least one observed SKU")]
+    Empty,
+    #[error("a Channel, Product/Variant identity or tracked Pricing revision is no longer current")]
+    NotCurrent,
+    #[error("base-price link owner fence failed")]
+    Database(#[from] DbErr),
+}
+
+/// Verify and share-lock the owner rows for this complete plan in the caller's
+/// transaction. Only valid for the selected native owners in one PostgreSQL
+/// schema. Revisions without a counter row (including baseline absence) cannot
+/// be locked and are refused, not treated as current. Contested row locks fail
+/// immediately. Keep the transaction short, with a caller-owned statement
+/// deadline; roll it back on any error. No Index delivery or write is implied.
+pub async fn lock_base_price_index_link_plan(
+    transaction: &DatabaseTransaction,
+    plan: &BasePriceIndexLinkPlan,
+) -> Result<(), BasePriceIndexLinkFenceError> {
+    if transaction.get_database_backend() != DbBackend::Postgres {
+        return Err(BasePriceIndexLinkFenceError::UnsupportedBackend);
+    }
+    if plan.variants.is_empty() {
+        return Err(BasePriceIndexLinkFenceError::Empty);
+    }
+    let expected = serde_json::Value::Array(
+        plan.variants
+            .iter()
+            .map(|row| {
+                serde_json::json!({
+                    "product_id": row.product_id,
+                    "variant_id": row.variant_id,
+                    "price_revision": row.price_revision,
+                })
+            })
+            .collect(),
+    );
+    let matched = transaction
+        .query_all_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            format!(
+                r#"
+SELECT sku.variant_id
+FROM jsonb_to_recordset($4::jsonb)
+    AS request(product_id uuid, variant_id uuid, price_revision bigint)
+JOIN ({POSTGRES_LIVE_VARIANT_IDENTITIES}) AS sku
+    ON sku.tenant_id = $1 AND sku.variant_id = request.variant_id
+        AND sku.product_id = request.product_id
+JOIN ({POSTGRES_BASE_PRICE_REVISIONS}) AS price
+    ON price.variant_id = request.variant_id AND price.revision = request.price_revision
+JOIN ({POSTGRES_ACTIVE_CHANNEL_SELECTORS}) AS channel
+    ON channel.tenant_id = $1 AND channel.channel_id = $2 AND channel.slug = $3
+ORDER BY sku.variant_id
+FOR SHARE OF channel, sku, price NOWAIT
+"#
+            ),
+            [
+                plan.tenant_id.into(),
+                plan.channel_id.into(),
+                plan.channel_slug.clone().into(),
+                expected.into(),
+            ],
+        ))
+        .await?;
+    if matched.len() != plan.variants.len() {
+        return Err(BasePriceIndexLinkFenceError::NotCurrent);
+    }
+    Ok(())
 }
