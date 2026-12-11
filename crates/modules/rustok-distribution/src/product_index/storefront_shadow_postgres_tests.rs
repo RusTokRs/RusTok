@@ -187,9 +187,12 @@ async fn product_storefront_card_details_match_pricing_owner_for_channel_and_cur
 }
 
 #[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
-async fn run_storefront_pricing_card_evidence(database: &TestDatabase) -> TestResult<()> {
+async fn seed_storefront_card_prices(
+    database: &TestDatabase,
+    events: TransactionalEventBus,
+) -> TestResult<Arc<dyn rustok_product::ports::ProductPricingPort>> {
     use rust_decimal::Decimal;
-    use rustok_product::{InitialPrice, StorefrontProductCardDetailsRequest};
+    use rustok_product::InitialPrice;
     use sea_orm::TransactionTrait;
 
     let manager = SchemaManager::new(&database.owner);
@@ -206,23 +209,8 @@ async fn run_storefront_pricing_card_evidence(database: &TestDatabase) -> TestRe
         "INSERT INTO product_variants (id, product_id, tenant_id, sku) VALUES ($1, $2, $3, 'card-price-sku')",
         vec![variant.into(), PRODUCT_A.into(), TENANT_ID.into()],
     )).await?;
-    let image = Uuid::from_u128(0x5913);
-    let media = Uuid::from_u128(0x5914);
-    let alt = Uuid::from_u128(0x5915);
-    database
-        .owner
-        .execute_unprepared(&format!(
-            r#"
-INSERT INTO product_images (id, product_id, media_id, position)
-VALUES ('{image}', '{PRODUCT_A}', '{media}', 1);
-INSERT INTO product_image_translations (id, image_id, locale, alt_text)
-VALUES ('{alt}', '{image}', 'en', 'Card photo');
-"#
-        ))
-        .await?;
-    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone())));
     let pricing =
-        rustok_pricing::in_process_product_pricing_port(database.owner.clone(), events.clone());
+        rustok_pricing::in_process_product_pricing_port(database.owner.clone(), events);
     let mut prices = Vec::new();
     for (currency, amount, scoped, compare_at) in [
         ("USD", 9, false, None),
@@ -246,6 +234,30 @@ VALUES ('{alt}', '{image}', 'en', 'Card photo');
     embedded_relation_resolver(database.owner.clone())
         .reconcile_product(TENANT_ID, PRODUCT_A)
         .await?;
+    Ok(pricing)
+}
+
+#[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+async fn run_storefront_pricing_card_evidence(database: &TestDatabase) -> TestResult<()> {
+    use rust_decimal::Decimal;
+    use rustok_product::StorefrontProductCardDetailsRequest;
+
+    let image = Uuid::from_u128(0x5913);
+    let media = Uuid::from_u128(0x5914);
+    let alt = Uuid::from_u128(0x5915);
+    database
+        .owner
+        .execute_unprepared(&format!(
+            r#"
+INSERT INTO product_images (id, product_id, media_id, position)
+VALUES ('{image}', '{PRODUCT_A}', '{media}', 1);
+INSERT INTO product_image_translations (id, image_id, locale, alt_text)
+VALUES ('{alt}', '{image}', 'en', 'Card photo');
+"#
+        ))
+        .await?;
+    let events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone())));
+    let pricing = seed_storefront_card_prices(database, events.clone()).await?;
     let runtime = index_runtime(database).await?;
     materialize_products(&runtime).await?;
     // Compare the same priced cards through a real Product gRPC boundary. The owner
@@ -873,12 +885,12 @@ async fn product_storefront_remote_category_subtree_matches_direct_and_fails_clo
 
 async fn run_remote_category_subtree(database: &TestDatabase) -> TestResult<()> {
     use rustok_api::PortErrorKind;
-    use rustok_product_ports::ProductStorefrontCategoryReadPort;
     use rustok_product_ports::grpc::{
         GrpcProductCatalogReadProvider, ProductCatalogGrpcBearerInterceptor,
         ProductCatalogGrpcService,
         proto::product_catalog_read_service_server::ProductCatalogReadServiceServer,
     };
+    use rustok_product_ports::{ProductCatalogReadPort, ProductStorefrontCategoryReadPort};
     use rustok_taxonomy_ports::grpc::{
         GrpcProductCategoryParentsProvider, ProductCategoryParentsGrpcService,
     };
@@ -900,6 +912,11 @@ UPDATE product_attribute_values SET value_boolean = FALSE
 "#,
         ))
         .await?;
+    seed_localized_storefront_card(database).await?;
+    let event_bus =
+        TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone())));
+    #[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+    let pricing = seed_storefront_card_prices(database, event_bus.clone()).await?;
     let runtime = index_runtime(database).await?;
     materialize_products(&runtime).await?;
 
@@ -926,22 +943,25 @@ UPDATE product_attribute_values SET value_boolean = FALSE
     let taxonomy_provider =
         GrpcProductCategoryParentsProvider::new(&taxonomy_endpoint, taxonomy_token, true, None)?;
 
-    let event_bus =
-        TransactionalEventBus::new(Arc::new(OutboxTransport::new(database.owner.clone())));
     let attribute_owner = Arc::new(rustok_product::ProductCatalogSchemaService::new(
         database.owner.clone(),
         event_bus.clone(),
     ));
-    let catalog = Arc::new(
-        rustok_product::CatalogService::new(database.owner.clone(), event_bus)
-            .with_category_parents_port(Arc::new(taxonomy_provider)),
-    );
+    let catalog = rustok_product::CatalogService::new(database.owner.clone(), event_bus)
+        .with_category_parents_port(Arc::new(taxonomy_provider))
+        .with_taxonomy_port(crate::in_process_product_taxonomy_port(
+            database.owner.clone(),
+        ));
+    #[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+    let catalog = catalog.with_pricing_port(pricing);
+    let catalog = Arc::new(catalog);
     let product_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let product_endpoint =
         Endpoint::from_shared(format!("http://{}", product_listener.local_addr()?))?;
     let product_token = "storefront-category-product-test";
     let product = ProductCatalogReadServiceServer::with_interceptor(
         ProductCatalogGrpcService::new(catalog.clone())
+            .with_storefront_tag_read_port(catalog.clone())
             .with_storefront_category_read_port(catalog)
             .with_storefront_attribute_filter_read_port(attribute_owner),
         ProductCatalogGrpcBearerInterceptor::from_bearer_token(
@@ -985,7 +1005,9 @@ UPDATE product_attribute_values SET value_boolean = FALSE
     let missing_attribute =
         ProductStorefrontIndexShadowExecutor::new(category_only.clone(), runtime.query.clone());
     let executor = ProductStorefrontIndexShadowExecutor::new(
-        category_only.with_storefront_attribute_filter_read_port(remote.clone()),
+        category_only
+            .with_storefront_tag_read_port(remote.clone())
+            .with_storefront_attribute_filter_read_port(remote.clone()),
         runtime.query,
     );
     let query_root = |category| {
@@ -1035,7 +1057,10 @@ UPDATE product_attribute_values SET value_boolean = FALSE
     // After the move the sibling subtree matches A and B without attributes.
     // The true/false selections must intersect that subtree, not replace it.
     let combined_query = |root, value: &str| {
-        let mut query = query_root(root)?;
+        let query = query_root(root)?.with_pagination(1, 1);
+        #[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+        let query = query.with_currency_code(Some("USD".to_owned()))?;
+        let mut query = query;
         query
             .attribute_filters
             .push(rustok_product::ProductAttributeFilter {
@@ -1078,9 +1103,86 @@ UPDATE product_attribute_values SET value_boolean = FALSE
             expected,
         );
         assert_eq!(
+            execution.card_parity,
+            Some(Ok(())),
+            "full card mismatch for root {root} and {value}"
+        );
+        assert_eq!(
             execution.projected?.exact_count,
             Some(expected.len() as u64)
         );
+        for card in &execution.authoritative.items {
+            if card.id == PRODUCT_A {
+                assert_eq!(
+                    (card.title.as_str(), card.handle.as_str()),
+                    ("Requested A", "requested-a")
+                );
+                assert_eq!(card.tags, ["Sale"]);
+                let image = card.primary_image.as_ref().ok_or("missing fixture image")?;
+                assert_eq!(image.alt_text.as_deref(), Some("Primary image"));
+                #[cfg(all(feature = "mod-pricing", feature = "mod-region"))]
+                {
+                    use rust_decimal::Decimal;
+
+                    let price = card.price_from.as_ref().ok_or("missing fixture price")?;
+                    assert_eq!(price.currency_code, "USD");
+                    assert_eq!(price.amount, Decimal::from(12));
+                    assert_eq!(price.compare_at_amount, Some(Decimal::from(15)));
+                    assert!(price.on_sale);
+                }
+            } else {
+                assert_eq!(
+                    (card.title.as_str(), card.handle.as_str()),
+                    ("NeedleXFR", "fallback-b")
+                );
+            }
+        }
+    }
+
+    // A selected facet ignores its own value but keeps the category subtree.
+    // Count the unselected and per-value Index queries separately from Product's
+    // facet endpoint. A one-card page must not cap these exact counts.
+    let facets = remote
+        .load_storefront_catalog_facets(
+            port_context(),
+            category_facet_request(combined_query(CATEGORY_SIBLING, "true")?),
+        )
+        .await?;
+    assert_eq!(facets.len(), 1);
+    let facet = &facets[0];
+    assert_eq!(facet.code, "category_featured");
+    assert_eq!(facet.label, "Before");
+    assert_eq!(facet.total_products, 2);
+    assert_eq!(facet.values.len(), 2);
+    assert!(!facet.is_truncated);
+    let category_page = executor
+        .execute_projected(
+            port_context(),
+            "en".into(),
+            Some("online".into()),
+            Some(CHANNEL_ID),
+            query_root(CATEGORY_SIBLING)?.with_pagination(1, 1),
+        )
+        .await?;
+    assert_eq!(category_page.items.len(), 1);
+    assert_eq!(category_page.exact_count, Some(facet.total_products));
+    for value in ["true", "false"] {
+        let bucket = facet
+            .values
+            .iter()
+            .find(|bucket| bucket.value == value)
+            .ok_or("missing boolean facet bucket")?;
+        let bucket_page = executor
+            .execute_projected(
+                port_context(),
+                "en".into(),
+                Some("online".into()),
+                Some(CHANNEL_ID),
+                combined_query(CATEGORY_SIBLING, value)?,
+            )
+            .await?;
+        assert_eq!(bucket.count, 1);
+        assert_eq!(bucket_page.exact_count, Some(bucket.count));
     }
     assert!(matches!(
         missing_attribute.execute_projected(
@@ -1677,7 +1779,7 @@ async fn run_storefront_delayed_locale_evidence(database: &TestDatabase) -> Test
     Ok(())
 }
 
-async fn run_localized_projection_evidence(database: &TestDatabase) -> TestResult<()> {
+async fn seed_localized_storefront_card(database: &TestDatabase) -> TestResult<()> {
     let image_id = Uuid::from_u128(0x5903);
     let media_id = Uuid::from_u128(0x5904);
     let later_image_id = Uuid::from_u128(0x5905);
@@ -1709,6 +1811,11 @@ INSERT INTO product_tags (product_id, term_id, tenant_id) VALUES ('{PRODUCT_A}',
     embedded_relation_resolver(database.owner.clone())
         .reconcile_product(TENANT_ID, PRODUCT_A)
         .await?;
+    Ok(())
+}
+
+async fn run_localized_projection_evidence(database: &TestDatabase) -> TestResult<()> {
+    seed_localized_storefront_card(database).await?;
     let runtime = index_runtime(database).await?;
     materialize_products(&runtime).await?;
     let product_owner = ProductCatalogReadRuntime::in_process_with_collaborators(

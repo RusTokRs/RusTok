@@ -282,6 +282,30 @@ and leaves the authoritative Product result intact. This caller guard does not
 replace the owner's SQL cancellation or establish a shared snapshot or serving
 admission. The new caller-budget regressions have not been run.
 
+### Combined-filter cards and facets
+
+The loopback Product gRPC regression also compares full cards for the
+category-and-attribute intersection after reparenting. The fixture checks both
+requested and site-default copy, handles, tags and primary image. With native
+Pricing enabled, it also checks the USD channel price and compare-at amount.
+The separate Product facet call uses its embedded Taxonomy collaborator on
+the fixture database. It ignores the selected boolean's own value, retains the
+category subtree, and compares both buckets and the total against exact Index
+counts, despite a one-card page limit.
+
+This extension has not been run. Use a disposable PostgreSQL database:
+
+```sh
+: "${RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL:?set the disposable PostgreSQL URL}"
+export RUSTOK_PRODUCT_STOREFRONT_EQUIVALENCE_DATABASE_URL
+cargo test --locked -p rustok-distribution --no-default-features \
+  --features mod-product,mod-pricing,mod-region --lib \
+  -- product_storefront_remote_category_subtree_matches_direct_and_fails_closed --nocapture
+```
+
+The fixture does not establish standalone facet ancestry, a shared snapshot,
+or admission to serve from Index.
+
 ## Facet evidence and ownership
 
 The mounted facet operation stays on Product. The bounded PostgreSQL test uses a
