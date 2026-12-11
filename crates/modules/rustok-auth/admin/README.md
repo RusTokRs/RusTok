@@ -127,10 +127,11 @@ PEM, deployment paths or host credentials.
   link or retries automatically. Both admin hosts offer the same list,
   issuance and revocation controls. The server reports Used, Expired, Issued
   and Revoked; only an Issued row offers revocation. The shared Rust DataGrid
-  displays one cursor page at a time. Status and literal email substring
-  filtering happen before pagination on the server. The controls are
-  independent of the Users grid and do not put email fragments in the URL. Refresh returns to the
-  first page of the selected filter without polling. The dates column shows
+  displays one cursor page at a time. Status, literal email substring, and
+  either or both inclusive UTC issuance dates filter the server result
+  before pagination. Applying changed filters resets the cursor. The controls
+  are independent of the Users grid and keep filter values out of the URL.
+  Refresh returns to the first page of the selected filters without polling. The dates column shows
   issuance, expiry, and recorded use/revocation in localized UTC. Issued is
   not a guarantee of acceptance.
 - The Leptos creation dialog reads server-eligible explicit roles through

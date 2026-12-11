@@ -193,6 +193,7 @@ async fn read_invite_ledger(
 ) -> Result<UserInviteLedgerPage, AuthAdminMutationError> {
     use auth_invite_consumptions::{Column as Receipt, Entity as ReceiptTable};
     use auth_invites::{Column as Invite, Entity as InviteTable};
+    use chrono::{Datelike, NaiveTime};
     use sea_orm::{
         ExprTrait,
         sea_query::{Alias, Func, LikeExpr},
@@ -202,6 +203,25 @@ async fn read_invite_ledger(
         query.search.as_deref().unwrap_or_default(),
     )
     .map_err(|error| AuthAdminMutationError::Validation(error.to_string()))?;
+
+    let invalid_date_range = || {
+        AuthAdminMutationError::Validation(
+            "Invalid invitation issuance date range (expected inclusive UTC dates YYYY-MM-DD)"
+                .into(),
+        )
+    };
+    let from = query.issued_from;
+    let through = query.issued_through;
+    if [from, through]
+        .into_iter()
+        .flatten()
+        .any(|day| !(1..=9999).contains(&day.year()))
+        || from
+            .zip(through)
+            .is_some_and(|(from, through)| from > through)
+    {
+        return Err(invalid_date_range());
+    }
 
     // A globally unique receipt digest means the same-tenant scalar is
     // either the recorded consumption timestamp or NULL. Use that same
@@ -256,6 +276,27 @@ async fn read_invite_ledger(
         // The owner stores normalized email; LOWER also tolerates old ASCII case.
         let email = Expr::from(Func::lower(Expr::col((InviteTable, Invite::Email))));
         rows = rows.filter(email.like(LikeExpr::new(pattern).escape('|')));
+    }
+    if db.get_database_backend() == DbBackend::Sqlite {
+        // Issuance writes UTC RFC3339 text in SQLite. Prefix bounds preserve
+        // the timestamp index and include every fraction of the last second.
+        if let Some(day) = from {
+            rows = rows.filter(Invite::CreatedAt.gte(day.format("%Y-%m-%d").to_string()));
+        }
+        if let Some(day) = through {
+            // T24 is a lexical end-of-day boundary, never a stored hour.
+            rows = rows.filter(Invite::CreatedAt.lt(day.format("%Y-%m-%dT24").to_string()));
+        }
+    } else {
+        let midnight =
+            |day: chrono::NaiveDate| day.and_time(NaiveTime::MIN).and_utc().fixed_offset();
+        if let Some(day) = from {
+            rows = rows.filter(Invite::CreatedAt.gte(midnight(day)));
+        }
+        if let Some(day) = through {
+            let next_day = day.succ_opt().ok_or_else(invalid_date_range)?;
+            rows = rows.filter(Invite::CreatedAt.lt(midnight(next_day)));
+        }
     }
     if let Some(after) = query.after {
         if after.is_nil() {
@@ -4303,6 +4344,8 @@ mod tests {
             status,
             after: None,
             search: None,
+            issued_from: None,
+            issued_through: None,
         };
         let page = super::read_invite_ledger(&db, tenant.id, first(100, None), later)
             .await
@@ -4405,6 +4448,72 @@ mod tests {
         assert_eq!(matches.items.len(), 1);
         assert_eq!(matches.items[0].email, "team_ops%tag@example.test");
         assert_eq!(matches.next_after, None, "lookahead is filtered too");
+
+        // Filter by the UTC issuance date, not by the expiry/observation day.
+        // Exactly midnight starts the day; its final fractional second stays in it.
+        let day = now
+            .date_naive()
+            .checked_sub_days(chrono::Days::new(2))
+            .unwrap();
+        let start = day.and_time(chrono::NaiveTime::MIN).and_utc();
+        let end = start + chrono::Duration::days(1);
+        let mut expected = Vec::new();
+        for (digest_char, created_at, in_range) in [
+            ('f', start - chrono::Duration::microseconds(1), false),
+            ('1', start, true),
+            ('2', end - chrono::Duration::microseconds(1), true),
+            ('3', end, false),
+        ] {
+            let mut entry: auth_invites::ActiveModel = consumed_invite.clone().into();
+            entry.id = Set(Uuid::new_v4());
+            entry.tenant_id = Set(other_tenant.id);
+            entry.token_hash = Set(digest_char.to_string().repeat(64));
+            entry.email = Set("dates@example.test".into());
+            entry.created_at = Set(created_at.fixed_offset());
+            let saved = entry.insert(&db).await.unwrap();
+            if in_range {
+                expected.push(saved.id);
+            }
+        }
+        let query = rustok_auth::UserInviteLedgerQuery {
+            issued_from: Some(day),
+            issued_through: Some(day),
+            search: Some("dates@".into()),
+            ..first(1, Some(rustok_auth::UserInviteStatus::Issued))
+        };
+        let latest = super::read_invite_ledger(&db, other_tenant.id, query.clone(), now)
+            .await
+            .unwrap();
+        assert_eq!(latest.items[0].id, expected[1]);
+        assert_eq!(latest.next_after, Some(expected[1]));
+        let earliest = super::read_invite_ledger(
+            &db,
+            other_tenant.id,
+            rustok_auth::UserInviteLedgerQuery {
+                after: latest.next_after,
+                ..query.clone()
+            },
+            now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(earliest.items[0].id, expected[0]);
+        assert_eq!(earliest.next_after, None);
+        for invalid in [
+            rustok_auth::UserInviteLedgerQuery {
+                issued_from: day.succ_opt(),
+                ..query.clone()
+            },
+            rustok_auth::UserInviteLedgerQuery {
+                issued_from: chrono::NaiveDate::from_ymd_opt(0, 1, 1),
+                ..query
+            },
+        ] {
+            assert!(matches!(
+                super::read_invite_ledger(&db, other_tenant.id, invalid, now).await,
+                Err(AuthAdminMutationError::Validation(_))
+            ));
+        }
 
         // Losing the account fence also denies a previously idempotent retry.
         users::ActiveModel {

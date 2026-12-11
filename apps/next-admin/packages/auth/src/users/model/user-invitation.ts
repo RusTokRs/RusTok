@@ -11,6 +11,47 @@ export const DEFAULT_INVITE_ROLE = 'default';
 export type InviteInput = { email: string; roleTarget?: RoleTarget };
 export type UserInviteStatus = 'ISSUED' | 'USED' | 'EXPIRED' | 'REVOKED';
 
+export type InviteLedgerFilters = {
+  search: string | null;
+  issuedFrom: string | null;
+  issuedThrough: string | null;
+};
+
+export const EMPTY_INVITE_LEDGER_FILTERS: InviteLedgerFilters = {
+  search: null,
+  issuedFrom: null,
+  issuedThrough: null
+};
+
+function isCalendarDate(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000-')) {
+    return false;
+  }
+  const date = new Date(value + 'T00:00:00Z');
+  return (
+    Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value
+  );
+}
+
+export function prepareInviteLedgerFilters(
+  search: string,
+  from: string,
+  through: string
+): InviteLedgerFilters | null {
+  if (
+    (from && !isCalendarDate(from)) ||
+    (through && !isCalendarDate(through)) ||
+    (from && through && from > through)
+  ) {
+    return null;
+  }
+  return {
+    search: search.trim() || null,
+    issuedFrom: from || null,
+    issuedThrough: through || null
+  };
+}
+
 export type UserInvitation = {
   status: UserInviteStatus;
   id: string;

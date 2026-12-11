@@ -6,14 +6,21 @@ import {
   readInviteLedger,
   type UserInviteStatus,
   type InviteInput,
+  type InviteLedgerFilters,
   type UserInvitation
 } from '../model/user-invitation';
 import { readUserRoleChoices } from '../model/user-role-choice';
 import { requestInUsersScope } from './session-scope';
 
 const INVITATIONS = `
-query UserInviteLedger($limit: Int, $status: UserInviteStatus, $after: UUID, $search: String) {
-  userInviteLedger(limit: $limit, status: $status, after: $after, search: $search) {
+query UserInviteLedger(
+  $limit: Int, $status: UserInviteStatus, $after: UUID, $search: String,
+  $issuedFrom: NaiveDate, $issuedThrough: NaiveDate
+) {
+  userInviteLedger(
+    limit: $limit, status: $status, after: $after, search: $search,
+    issuedFrom: $issuedFrom, issuedThrough: $issuedThrough
+  ) {
     items { id email role expiresAt revokedAt createdAt consumedAt status }
     nextAfter
   }
@@ -41,17 +48,16 @@ export async function loadUserInvitations(
   scope: DashboardSessionScope,
   status: UserInviteStatus | null,
   after: string | null,
-  search: string | null
+  filters: InviteLedgerFilters
 ) {
   const { userInviteLedger } = await requestInUsersScope<
     {
       limit: number;
       status: UserInviteStatus | null;
       after: string | null;
-      search: string | null;
-    },
+    } & InviteLedgerFilters,
     { userInviteLedger?: unknown }
-  >(scope, INVITATIONS, { limit: INVITE_PAGE_SIZE, status, after, search });
+  >(scope, INVITATIONS, { limit: INVITE_PAGE_SIZE, status, after, ...filters });
   return readInviteLedger(userInviteLedger, after, status);
 }
 

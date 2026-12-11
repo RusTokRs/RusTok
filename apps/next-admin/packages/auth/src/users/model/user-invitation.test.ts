@@ -8,6 +8,7 @@ import {
   isConfirmedRevocation,
   isRevocableInvitation,
   prepareInvite,
+  prepareInviteLedgerFilters,
   readInviteLedger
 } from './user-invitation';
 
@@ -46,6 +47,27 @@ test('ledger continuation is the final row of a full server page', () => {
   assert.throws(() => readInviteLedger({ items, nextAfter: invite.id }, null));
   assert.throws(() => readInviteLedger({ items, nextAfter }, nextAfter));
   assert.throws(() => readInviteLedger({ items, nextAfter }, null, 'USED'));
+});
+
+test('ledger date inputs accept open or inclusive UTC days only', () => {
+  assert.deepEqual(
+    prepareInviteLedgerFilters(' editor@ ', '2024-02-29', '2024-02-29'),
+    {
+      search: 'editor@',
+      issuedFrom: '2024-02-29',
+      issuedThrough: '2024-02-29'
+    }
+  );
+  assert.equal(
+    prepareInviteLedgerFilters('', '', '2024-02-29')?.issuedFrom,
+    null
+  );
+  assert.equal(prepareInviteLedgerFilters('', '2025-02-29', ''), null);
+  assert.equal(prepareInviteLedgerFilters('', '', '0000-01-01'), null);
+  assert.equal(
+    prepareInviteLedgerFilters('', '2024-03-01', '2024-02-29'),
+    null
+  );
 });
 
 test('a missing explicit role never becomes a default Customer invitation', () => {

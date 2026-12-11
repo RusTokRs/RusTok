@@ -14,10 +14,12 @@ use uuid::Uuid;
 use crate::core::{
     InviteDraftError, UserDirectoryAccess, invite_identity, invite_is_revocable,
     invite_issue_matches, invite_link, invite_revoke_matches, prepare_invite_input,
+    prepare_invite_ledger_filters,
 };
 use crate::i18n::{auth_transport_error_message, invite_instant_utc, t};
 use crate::model::{
-    UserAdminScope, UserInvite, UserInviteLedgerPage, UserInviteStatus, UserRoleChoice,
+    InviteLedgerFilters, UserAdminScope, UserInvite, UserInviteLedgerPage, UserInviteStatus,
+    UserRoleChoice,
 };
 use crate::transport::{
     fetch_invite_ledger, fetch_invite_role_choices, issue_user_invite, revoke_user_invite,
@@ -113,7 +115,7 @@ pub fn UserInvites() -> impl IntoView {
 struct LedgerNavigation {
     generation: u64,
     status: Option<UserInviteStatus>,
-    search: Option<String>,
+    filters: InviteLedgerFilters,
     // A previous page is requested using its original start cursor.
     cursors: Vec<Uuid>,
 }
@@ -172,11 +174,11 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                     nav.generation,
                     nav.status,
                     nav.cursors.last().copied(),
-                    nav.search.clone(),
+                    nav.filters.clone(),
                 )
             })
         },
-        move |(generation, status, after, search)| {
+        move |(generation, status, after, filters)| {
             let request = scope
                 .try_get_value()
                 .filter(|_| access.can_list && is_current.try_get_untracked() == Some(true));
@@ -188,7 +190,7 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                         Some(request.tenant),
                         status,
                         after,
-                        search,
+                        filters,
                     )
                     .await
                     .map_err(|error| error.to_string()),
@@ -210,8 +212,11 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
     let (issued_link, set_issued_link) = signal(Option::<String>::None);
     let (revoke_unconfirmed, set_revoke_unconfirmed) = signal(false);
     let (search_draft, set_search_draft) = signal(String::new());
+    let (from_draft, set_from_draft) = signal(String::new());
+    let (through_draft, set_through_draft) = signal(String::new());
+    let (invalid_dates, set_invalid_dates) = signal(false);
 
-    let apply_search = move |value: String| {
+    let apply_filters = move |clear: bool| {
         if !access.can_list
             || !is_current.get_untracked()
             || write_pending.get_untracked()
@@ -219,15 +224,29 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
         {
             return;
         }
-        let trimmed = value.trim();
-        let search = (!trimmed.is_empty()).then(|| trimmed.to_owned());
+        let filters = if clear {
+            set_from_draft.set(String::new());
+            set_through_draft.set(String::new());
+            InviteLedgerFilters::default()
+        } else {
+            let Ok(filters) = prepare_invite_ledger_filters(
+                &search_draft.get_untracked(),
+                &from_draft.get_untracked(),
+                &through_draft.get_untracked(),
+            ) else {
+                set_invalid_dates.set(true);
+                return;
+            };
+            filters
+        };
+        set_invalid_dates.set(false);
+        set_search_draft.set(filters.search.clone().unwrap_or_default());
         navigation.update(|nav| {
-            if nav.search != search {
-                nav.search = search;
+            if nav.filters != filters {
+                nav.filters = filters;
                 nav.restart();
             }
         });
-        set_search_draft.set(trimmed.to_owned());
         set_revoke_unconfirmed.set(false);
     };
 
@@ -490,7 +509,7 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                 <form class="mb-3 flex flex-wrap items-center gap-3"
                     on:submit=move |event| {
                         event.prevent_default();
-                        apply_search(search_draft.get_untracked());
+                        apply_filters(false);
                     }>
                     <label for="invite-email-search" class="text-sm font-medium">
                         {t_local("users.invites.searchLabel", "Invitee email")}
@@ -499,17 +518,38 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                         placeholder=t_local("users.invites.searchPlaceholder", "Email or part of it")
                         class="w-60" attr:maxlength="254" attr:autocomplete="off"
                         disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get()) />
+                    <label for="invite-issued-from" class="text-sm font-medium">
+                        {t_local("users.invites.issuedFrom", "Issued from (UTC)")}
+                    </label>
+                    <DesignInput r#type="date" id="invite-issued-from" value=from_draft set_value=set_from_draft
+                        class="w-40" invalid=Signal::derive(move || invalid_dates.get())
+                        attr:min="0001-01-01" attr:max="9999-12-31"
+                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get()) />
+                    <label for="invite-issued-through" class="text-sm font-medium">
+                        {t_local("users.invites.issuedThrough", "Issued through (UTC)")}
+                    </label>
+                    <DesignInput r#type="date" id="invite-issued-through" value=through_draft set_value=set_through_draft
+                        class="w-40" invalid=Signal::derive(move || invalid_dates.get())
+                        attr:min="0001-01-01" attr:max="9999-12-31"
+                        disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get()) />
                     <DesignButton r#type="submit" variant=ButtonVariant::Outline
                         disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get())>
                         {t_local("users.invites.searchSubmit", "Search")}
                     </DesignButton>
                     <DesignButton r#type="button" variant=ButtonVariant::Ghost
                         disabled=Signal::derive(move || write_pending.get() || show_invite_modal.get()
-                            || (search_draft.with(String::is_empty) && navigation.with(|nav| nav.search.is_none())))
-                        on_click=Box::new(move || apply_search(String::new()))>
-                        {t_local("users.invites.searchClear", "Clear search")}
+                            || (search_draft.with(String::is_empty) && from_draft.with(String::is_empty)
+                                && through_draft.with(String::is_empty) && navigation.with(|nav| nav.filters.is_empty())
+                                && !invalid_dates.get()))
+                        on_click=Box::new(move || apply_filters(true))>
+                        {t_local("users.invites.searchClear", "Clear search and dates")}
                     </DesignButton>
                 </form>
+                <Show when=move || invalid_dates.get()>
+                    <p class="mb-3 text-sm text-destructive" role="alert">
+                        {t_local("users.invites.invalidDates", "Enter valid dates with the start on or before the end.")}
+                    </p>
+                </Show>
                 <div class="mb-3 flex flex-wrap items-center gap-3">
                     <label for="invite-status-filter" class="text-sm font-medium">
                         {t_local("users.invites.status", "Status")}
@@ -527,7 +567,9 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                             let ready_to_navigate = !write_pending.get() && !show_invite_modal.get();
                             let still_current = move || is_current.get_untracked()
                                 && !write_pending.get_untracked() && !show_invite_modal.get_untracked();
-                            let has_previous = navigation.with(|nav| !nav.cursors.is_empty());
+                            let (has_previous, filtered) = navigation.with(|nav| {
+                                (!nav.cursors.is_empty(), nav.status.is_some() || !nav.filters.is_empty())
+                            });
                             let pager = GridCursorPagination {
                                 on_previous: (ready_to_navigate && has_previous).then(|| Callback::new(move |_| {
                                     if still_current() {
@@ -587,7 +629,11 @@ fn ScopedUserInvites(scope: InviteScope, is_current: Signal<bool>) -> impl IntoV
                                     cell_renderer=cell
                                     cursor_pagination=pager
                                     allow_infinite_scroll=false
-                                    empty_message=t_local("users.invites.empty", "No invitations yet")
+                                    empty_message=if filtered {
+                                        t_local("users.invites.noMatches", "No invitations match these filters.")
+                                    } else {
+                                        t_local("users.invites.empty", "No invitations yet")
+                                    }
                                     aria_label=t_local("users.invites.title", "Invitations")
                                 />
                             }.into_any()

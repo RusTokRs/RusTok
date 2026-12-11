@@ -11,7 +11,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use rustok_api::AuthPrincipalKind;
 use thiserror::Error;
 use uuid::Uuid;
@@ -354,6 +354,9 @@ pub struct UserInviteLedgerQuery {
     pub after: Option<Uuid>,
     /// Optional literal substring of the invitee email, never a LIKE pattern.
     pub search: Option<String>,
+    /// Optional inclusive UTC calendar dates for issuance, not expiry or use.
+    pub issued_from: Option<NaiveDate>,
+    pub issued_through: Option<NaiveDate>,
 }
 
 #[derive(Clone, Debug, PartialEq)]

@@ -267,12 +267,19 @@ snapshot. No additional credential admission or ledger writes are needed to
 read status. An Issued row does not establish present-day eligibility to
 accept. Deploy the status field on the server before upgrading the editors.
 
-Both admin hosts query `userInviteLedger(limit, status, after, search)` (or
-the equivalent Leptos server function). The optional search matches a
-case-insensitive literal substring of invitee email; it is bounded, and
-SQL wildcard characters are treated literally. Status and search are
-applied together in SQL before cursor pagination and lookahead. Results
-are ordered by creation time and UUID, newest first. The returned `nextAfter` is the last shown UUID only when an additional
+Both admin hosts query `userInviteLedger(limit, status, after, search, issuedFrom, issuedThrough)`
+(or the equivalent Leptos server function). Search matches a bounded,
+case-insensitive literal substring of invitee email; SQL wildcard characters
+are treated literally. Optional `issuedFrom` and `issuedThrough` are inclusive
+UTC calendar dates (`NaiveDate`, ISO `YYYY-MM-DD`, years 0001–9999). Either date
+may be omitted; the same date in both fields selects that entire UTC day.
+Invalid dates or reversed ranges are rejected. Only the issuance timestamp
+is compared, not expiry or any terminal event. The owner applies all filters
+together in SQL before cursor pagination and lookahead, including the full
+last UTC day at database precision. This uses the existing ledger and its
+tenant/issuance index; no migration is required. Deploy the server before
+clients using the new arguments. Results are ordered by creation time and
+UUID, newest first. The returned `nextAfter` is the last shown UUID only when an additional
 row was observed. A continuation must resolve inside the same tenant even if
 the anchor no longer matches the filter; a pruned anchor requires a refresh.
 Each page reobserves current status; traversal is live, not a pinned archive.

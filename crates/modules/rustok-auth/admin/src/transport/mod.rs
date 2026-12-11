@@ -1050,8 +1050,14 @@ mutation RevokeUserInvite($id: UUID!) {
 "#;
 
 const USER_INVITE_LEDGER_QUERY: &str = r#"
-query UserInviteLedger($limit: Int, $status: UserInviteStatus, $after: UUID, $search: String) {
-    userInviteLedger(limit: $limit, status: $status, after: $after, search: $search) {
+query UserInviteLedger(
+    $limit: Int, $status: UserInviteStatus, $after: UUID, $search: String,
+    $issuedFrom: NaiveDate, $issuedThrough: NaiveDate
+) {
+    userInviteLedger(
+        limit: $limit, status: $status, after: $after, search: $search,
+        issuedFrom: $issuedFrom, issuedThrough: $issuedThrough
+    ) {
         items { id email role issuedBy expiresAt revokedAt createdAt consumedAt status }
         nextAfter
     }
@@ -1085,7 +1091,8 @@ struct InviteLedgerVariables {
     limit: usize,
     status: Option<crate::model::UserInviteStatus>,
     after: Option<uuid::Uuid>,
-    search: Option<String>,
+    #[serde(flatten)]
+    filters: crate::model::InviteLedgerFilters,
 }
 
 #[derive(serde::Deserialize)]
@@ -1172,11 +1179,11 @@ pub async fn fetch_invite_ledger(
     tenant: Option<String>,
     status: Option<crate::model::UserInviteStatus>,
     after: Option<uuid::Uuid>,
-    search: Option<String>,
+    filters: crate::model::InviteLedgerFilters,
 ) -> Result<crate::model::UserInviteLedgerPage, ApiError> {
     let page = match selected_transport_path() {
         UiTransportPath::NativeServer => {
-            native_server_adapter::user_invite_ledger_native(scope, status, after, search)
+            native_server_adapter::user_invite_ledger_native(scope, status, after, filters)
                 .await
                 .map_err(ApiError::from)?
         }
@@ -1188,7 +1195,7 @@ pub async fn fetch_invite_ledger(
                     limit: crate::model::INVITE_LEDGER_PAGE_SIZE,
                     status,
                     after,
-                    search,
+                    filters,
                 },
                 token,
                 tenant,

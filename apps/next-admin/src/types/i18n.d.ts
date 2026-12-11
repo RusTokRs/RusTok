@@ -3186,12 +3186,18 @@ export type AppMessageKey =
   | 'users.invites.expired'
   | 'users-invites-expires'
   | 'users.invites.expires'
+  | 'users-invites-invalidDates'
+  | 'users.invites.invalidDates'
   | 'users-invites-issueButton'
   | 'users.invites.issueButton'
   | 'users-invites-issued'
   | 'users.invites.issued'
+  | 'users-invites-issuedFrom'
+  | 'users.invites.issuedFrom'
   | 'users-invites-issuedNotice'
   | 'users.invites.issuedNotice'
+  | 'users-invites-issuedThrough'
+  | 'users.invites.issuedThrough'
   | 'users-invites-issueSubmit'
   | 'users.invites.issueSubmit'
   | 'users-invites-issueTitle'
@@ -3204,6 +3210,8 @@ export type AppMessageKey =
   | 'users.invites.loadError'
   | 'users-invites-loading'
   | 'users.invites.loading'
+  | 'users-invites-noMatches'
+  | 'users.invites.noMatches'
   | 'users-invites-revoke'
   | 'users.invites.revoke'
   | 'users-invites-revoked'
@@ -6486,12 +6494,18 @@ export interface AppMessageArgs {
   'users.invites.expired'?: Record<string, never>;
   'users-invites-expires'?: Record<string, never>;
   'users.invites.expires'?: Record<string, never>;
+  'users-invites-invalidDates'?: Record<string, never>;
+  'users.invites.invalidDates'?: Record<string, never>;
   'users-invites-issueButton'?: Record<string, never>;
   'users.invites.issueButton'?: Record<string, never>;
   'users-invites-issued'?: Record<string, never>;
   'users.invites.issued'?: Record<string, never>;
+  'users-invites-issuedFrom'?: Record<string, never>;
+  'users.invites.issuedFrom'?: Record<string, never>;
   'users-invites-issuedNotice'?: Record<string, never>;
   'users.invites.issuedNotice'?: Record<string, never>;
+  'users-invites-issuedThrough'?: Record<string, never>;
+  'users.invites.issuedThrough'?: Record<string, never>;
   'users-invites-issueSubmit'?: Record<string, never>;
   'users.invites.issueSubmit'?: Record<string, never>;
   'users-invites-issueTitle'?: Record<string, never>;
@@ -6504,6 +6518,8 @@ export interface AppMessageArgs {
   'users.invites.loadError'?: Record<string, never>;
   'users-invites-loading'?: Record<string, never>;
   'users.invites.loading'?: Record<string, never>;
+  'users-invites-noMatches'?: Record<string, never>;
+  'users.invites.noMatches'?: Record<string, never>;
   'users-invites-revoke'?: Record<string, never>;
   'users.invites.revoke'?: Record<string, never>;
   'users-invites-revoked'?: Record<string, never>;
@@ -9787,12 +9803,18 @@ export interface AppMessages {
   'users.invites.expired': Record<string, never>;
   'users-invites-expires': Record<string, never>;
   'users.invites.expires': Record<string, never>;
+  'users-invites-invalidDates': Record<string, never>;
+  'users.invites.invalidDates': Record<string, never>;
   'users-invites-issueButton': Record<string, never>;
   'users.invites.issueButton': Record<string, never>;
   'users-invites-issued': Record<string, never>;
   'users.invites.issued': Record<string, never>;
+  'users-invites-issuedFrom': Record<string, never>;
+  'users.invites.issuedFrom': Record<string, never>;
   'users-invites-issuedNotice': Record<string, never>;
   'users.invites.issuedNotice': Record<string, never>;
+  'users-invites-issuedThrough': Record<string, never>;
+  'users.invites.issuedThrough': Record<string, never>;
   'users-invites-issueSubmit': Record<string, never>;
   'users.invites.issueSubmit': Record<string, never>;
   'users-invites-issueTitle': Record<string, never>;
@@ -9805,6 +9827,8 @@ export interface AppMessages {
   'users.invites.loadError': Record<string, never>;
   'users-invites-loading': Record<string, never>;
   'users.invites.loading': Record<string, never>;
+  'users-invites-noMatches': Record<string, never>;
+  'users.invites.noMatches': Record<string, never>;
   'users-invites-revoke': Record<string, never>;
   'users.invites.revoke': Record<string, never>;
   'users-invites-revoked': Record<string, never>;

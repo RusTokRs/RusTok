@@ -51,8 +51,11 @@ import {
 import {
   buildInvitationLink,
   DEFAULT_INVITE_ROLE,
+  EMPTY_INVITE_LEDGER_FILTERS,
   isRevocableInvitation,
   prepareInvite,
+  prepareInviteLedgerFilters,
+  type InviteLedgerFilters,
   type UserInvitation,
   type UserInviteStatus
 } from '../model/user-invitation';
@@ -82,7 +85,15 @@ export function UserInvitations({
   const [action, setAction] = useState<Action | null>(null);
   const [status, setStatus] = useState<UserInviteStatus | null>(null);
   const [searchDraft, setSearchDraft] = useState('');
-  const [search, setSearch] = useState<string | null>(null);
+  const [fromDraft, setFromDraft] = useState('');
+  const [throughDraft, setThroughDraft] = useState('');
+  const [invalidDates, setInvalidDates] = useState(false);
+  const [filters, setFilters] = useState(EMPTY_INVITE_LEDGER_FILTERS);
+  const hasFilters = !!(
+    filters.search ||
+    filters.issuedFrom ||
+    filters.issuedThrough
+  );
   const [cursors, setCursors] = useState<(string | null)[]>([null]);
   const after = cursors.at(-1) ?? null;
   const [revocation, setRevocation] = useState<'confirmed' | 'unknown' | null>(
@@ -91,9 +102,9 @@ export function UserInvitations({
   const load = useCallback(
     () =>
       canList
-        ? loadUserInvitations(scope, status, after, search)
+        ? loadUserInvitations(scope, status, after, filters)
         : Promise.resolve(null),
-    [canList, scope, status, after, search]
+    [canList, scope, status, after, filters]
   );
   const { result, reload } = useAdminQuery(load, {
     retainResultOnReload: false
@@ -186,13 +197,22 @@ export function UserInvitations({
     return fields;
   }, [t, formatter, canManage, action]);
 
-  function applySearch(value: string) {
+  function applyFilters(next: InviteLedgerFilters | null) {
     if (action || !canList) return;
-    const trimmed = value.trim();
-    setSearchDraft(trimmed);
-    const next = trimmed || null;
-    if (next !== search) {
-      setSearch(next);
+    if (!next) {
+      setInvalidDates(true);
+      return;
+    }
+    setInvalidDates(false);
+    setSearchDraft(next.search ?? '');
+    setFromDraft(next.issuedFrom ?? '');
+    setThroughDraft(next.issuedThrough ?? '');
+    if (
+      next.search !== filters.search ||
+      next.issuedFrom !== filters.issuedFrom ||
+      next.issuedThrough !== filters.issuedThrough
+    ) {
+      setFilters(next);
       setCursors([null]);
     }
     setRevocation(null);
@@ -270,7 +290,9 @@ export function UserInvitations({
             className='flex flex-wrap items-center gap-2'
             onSubmit={(event) => {
               event.preventDefault();
-              applySearch(searchDraft);
+              applyFilters(
+                prepareInviteLedgerFilters(searchDraft, fromDraft, throughDraft)
+              );
             }}
           >
             <Label htmlFor='invite-email-search'>
@@ -286,6 +308,34 @@ export function UserInvitations({
               placeholder={t('invites.searchPlaceholder')}
               disabled={action !== null}
             />
+            <Label htmlFor='invite-issued-from'>
+              {t('invites.issuedFrom')}
+            </Label>
+            <Input
+              id='invite-issued-from'
+              type='date'
+              className='w-40'
+              min='0001-01-01'
+              max='9999-12-31'
+              value={fromDraft}
+              onChange={(event) => setFromDraft(event.target.value)}
+              aria-invalid={invalidDates}
+              disabled={action !== null}
+            />
+            <Label htmlFor='invite-issued-through'>
+              {t('invites.issuedThrough')}
+            </Label>
+            <Input
+              id='invite-issued-through'
+              type='date'
+              className='w-40'
+              min='0001-01-01'
+              max='9999-12-31'
+              value={throughDraft}
+              onChange={(event) => setThroughDraft(event.target.value)}
+              aria-invalid={invalidDates}
+              disabled={action !== null}
+            />
             <Button
               type='submit'
               variant='outline'
@@ -298,12 +348,26 @@ export function UserInvitations({
               type='button'
               variant='ghost'
               size='sm'
-              disabled={action !== null || (!searchDraft && !search)}
-              onClick={() => applySearch('')}
+              disabled={
+                action !== null ||
+                !(
+                  searchDraft ||
+                  fromDraft ||
+                  throughDraft ||
+                  hasFilters ||
+                  invalidDates
+                )
+              }
+              onClick={() => applyFilters(EMPTY_INVITE_LEDGER_FILTERS)}
             >
               {t('invites.searchClear')}
             </Button>
           </form>
+          {invalidDates && (
+            <p role='alert' className='text-destructive text-sm'>
+              {t('invites.invalidDates')}
+            </p>
+          )}
           <div className='flex flex-wrap items-center gap-2'>
             <Label htmlFor='invite-status-filter'>{t('invites.status')}</Label>
             <Select
@@ -339,7 +403,9 @@ export function UserInvitations({
           {page && (
             <DataTableShell
               ariaLabel={t('invites.title')}
-              emptyMessage={t('invites.empty')}
+              emptyMessage={t(
+                hasFilters || status ? 'invites.noMatches' : 'invites.empty'
+              )}
               columns={columns}
               enableSorting={false}
               data={page.items}

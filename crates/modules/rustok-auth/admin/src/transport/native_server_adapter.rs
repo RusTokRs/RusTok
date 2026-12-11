@@ -809,12 +809,12 @@ pub async fn revoke_user_invite_native(
     }
 }
 
-#[server(prefix = "/api/fn", endpoint = "admin/user-invite-ledger")]
+#[server(prefix = "/api/fn", endpoint = "admin/user-invite-ledger", input = leptos::server_fn::codec::Json)]
 pub async fn user_invite_ledger_native(
     scope: UserAdminScope,
     status: Option<crate::model::UserInviteStatus>,
     after: Option<uuid::Uuid>,
-    search: Option<String>,
+    filters: crate::model::InviteLedgerFilters,
 ) -> Result<crate::model::UserInviteLedgerPage, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -833,7 +833,9 @@ pub async fn user_invite_ledger_native(
                         UserInviteStatus::Revoked => rustok_auth::UserInviteStatus::Revoked,
                     }),
                     after,
-                    search,
+                    search: filters.search,
+                    issued_from: filters.issued_from,
+                    issued_through: filters.issued_through,
                 },
             )
             .await
@@ -845,7 +847,7 @@ pub async fn user_invite_ledger_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (scope, status, after, search);
+        let _ = (scope, status, after, filters);
         Err(ServerFnError::new(
             "admin/user-invite-ledger requires the `ssr` feature",
         ))

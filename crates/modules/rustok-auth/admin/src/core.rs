@@ -1,11 +1,12 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use rustok_grid::{
     ColumnAlign, ColumnFilters, FilterOption, FilterValue, GridColumnDef, GridFilterType,
 };
 
 use crate::model::{
-    AppType, CreateOAuthAppInput, CreateUserInput, GraphqlUser, IssueUserInviteInput,
-    IssuedUserInvite, UpdateOAuthAppInput, UpdateUserInput, UserInvite, UserInviteStatus,
+    AppType, CreateOAuthAppInput, CreateUserInput, GraphqlUser, InviteLedgerFilters,
+    IssueUserInviteInput, IssuedUserInvite, UpdateOAuthAppInput, UpdateUserInput, UserInvite,
+    UserInviteStatus,
 };
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -71,6 +72,42 @@ pub(crate) fn prepare_invite_input(
     Ok(IssueUserInviteInput {
         email: email.to_owned(),
         role_target,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InvalidInviteDateRange;
+
+/// Calendar input has no timezone; the owner applies these dates in UTC.
+pub(crate) fn prepare_invite_ledger_filters(
+    email: &str,
+    from: &str,
+    through: &str,
+) -> Result<InviteLedgerFilters, InvalidInviteDateRange> {
+    let parse = |value: &str| {
+        if value.is_empty() {
+            return Ok(None);
+        }
+        let day =
+            NaiveDate::parse_from_str(value, "%Y-%m-%d").map_err(|_| InvalidInviteDateRange)?;
+        if !(1..=9999).contains(&day.year()) || day.format("%Y-%m-%d").to_string() != value {
+            return Err(InvalidInviteDateRange);
+        }
+        Ok(Some(day))
+    };
+    let issued_from = parse(from)?;
+    let issued_through = parse(through)?;
+    if issued_from
+        .zip(issued_through)
+        .is_some_and(|(from, through)| from > through)
+    {
+        return Err(InvalidInviteDateRange);
+    }
+    let email = email.trim();
+    Ok(InviteLedgerFilters {
+        search: (!email.is_empty()).then(|| email.to_owned()),
+        issued_from,
+        issued_through,
     })
 }
 
@@ -904,6 +941,31 @@ fn list_summary(values: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn invite_ledger_form_accepts_inclusive_or_open_date_ranges() {
+        let exact =
+            super::prepare_invite_ledger_filters(" editor@ ", "2024-02-29", "2024-02-29").unwrap();
+        assert_eq!(exact.search.as_deref(), Some("editor@"));
+        assert_eq!(exact.issued_from, exact.issued_through);
+        let open = super::prepare_invite_ledger_filters("", "", "2024-02-29").unwrap();
+        assert_eq!(open.issued_from, None);
+        assert!(open.issued_through.is_some());
+        assert!(
+            super::prepare_invite_ledger_filters("", "", "")
+                .unwrap()
+                .is_empty()
+        );
+
+        for (from, through) in [
+            ("2025-02-29", ""),
+            ("2024-2-29", ""),
+            ("0000-01-01", ""),
+            ("2024-03-01", "2024-02-29"),
+        ] {
+            assert!(super::prepare_invite_ledger_filters("", from, through).is_err());
+        }
+    }
+
     use super::*;
 
     #[test]

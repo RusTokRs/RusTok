@@ -1,4 +1,4 @@
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -389,6 +389,20 @@ pub struct UserInvite {
 }
 
 pub const INVITE_LEDGER_PAGE_SIZE: usize = 20;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InviteLedgerFilters {
+    pub search: Option<String>,
+    pub issued_from: Option<NaiveDate>,
+    pub issued_through: Option<NaiveDate>,
+}
+
+impl InviteLedgerFilters {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.search.is_none() && self.issued_from.is_none() && self.issued_through.is_none()
+    }
+}
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

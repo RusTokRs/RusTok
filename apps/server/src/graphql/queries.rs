@@ -1165,6 +1165,8 @@ impl RootQuery {
                     status: None,
                     after: None,
                     search: None,
+                    issued_from: None,
+                    issued_through: None,
                 },
             )
             .await
@@ -1172,7 +1174,7 @@ impl RootQuery {
             .map_err(crate::graphql::mutations::map_user_mutation_error)
     }
 
-    /// Search invitee email and filter by status before pagination.
+    /// Filter by invitee email, status, and inclusive UTC issuance dates before pagination.
     /// Continue with the previous page's nextAfter and the same filters.
     async fn user_invite_ledger(
         &self,
@@ -1181,6 +1183,8 @@ impl RootQuery {
         status: Option<super::types::GqlUserInviteStatus>,
         after: Option<uuid::Uuid>,
         search: Option<String>,
+        issued_from: Option<chrono::NaiveDate>,
+        issued_through: Option<chrono::NaiveDate>,
     ) -> Result<super::types::UserInviteLedgerPage> {
         use super::mutations::{
             effective_request_locale, map_user_mutation_error, user_mutation_context,
@@ -1201,6 +1205,8 @@ impl RootQuery {
                     status: status.map(Into::into),
                     after,
                     search,
+                    issued_from,
+                    issued_through,
                 },
             )
             .await
