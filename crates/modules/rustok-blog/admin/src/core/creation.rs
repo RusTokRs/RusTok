@@ -55,3 +55,54 @@ pub(crate) fn decode(scope: CreationScope, raw: &str) -> Result<BlogPostDraft, J
     }
     Ok(record.draft)
 }
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct PendingEdit {
+    pub post_id: Uuid,
+    pub requested_locale: String,
+    pub update: crate::model::BlogPostUpdate,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct EditRecord {
+    version: u8,
+    scope: CreationScope,
+    edit: PendingEdit,
+}
+
+fn validate_edit(edit: &PendingEdit) -> Result<(), JournalError> {
+    if edit.post_id.is_nil()
+        || edit.update.command_id.is_nil()
+        || edit.update.version <= 0
+        || edit.requested_locale.trim().is_empty()
+        || edit.update.locale.as_ref().is_some_and(|locale| locale != &edit.requested_locale)
+    {
+        return Err(JournalError::Invalid);
+    }
+    Ok(())
+}
+
+pub(crate) fn encode_edit(scope: CreationScope, edit: &PendingEdit) -> Result<String, JournalError> {
+    validate_edit(edit)?;
+    serde_json::to_string(&EditRecord {
+        version: 1, scope, edit: edit.clone(),
+    }).map_err(|_| JournalError::Invalid)
+}
+
+pub(crate) fn decode_edit(
+    scope: CreationScope,
+    post_id: Uuid,
+    raw: &str,
+) -> Result<PendingEdit, JournalError> {
+    let record: EditRecord = serde_json::from_str(raw).map_err(|_| JournalError::Invalid)?;
+    if record.scope != scope || record.edit.post_id != post_id {
+        return Err(JournalError::Changed);
+    }
+    if record.version != 1 {
+        return Err(JournalError::Invalid);
+    }
+    validate_edit(&record.edit)?;
+    Ok(record.edit)
+}

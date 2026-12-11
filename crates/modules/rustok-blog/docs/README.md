@@ -102,8 +102,11 @@ base/localized/route/relation state and durable events in one transaction, and
 returns acknowledgement after commit. Transport adapters map context and errors;
 they do not acquire ownership of those rules. UI command construction belongs in
 the module's pure `core/`, with native and GraphQL IO behind `transport/`.
-The [creation contract](../CRATE_API.md#replayable-post-creation) explains which
-outcomes permit another logical command and why ordinary transport errors do not.
+The [creation contract](../CRATE_API.md#replayable-post-creation) and
+[edit contract](../CRATE_API.md#replayable-post-editing) explain which outcomes
+permit another logical command and why ordinary transport errors do not.
+Editing uses the same receipt lifecycle in `commands/editorial.rs` and the
+transactional owner write in `commands.rs`.
 
 | Concern | Existing connection and extension point | Boundary to preserve |
 | --- | --- | --- |

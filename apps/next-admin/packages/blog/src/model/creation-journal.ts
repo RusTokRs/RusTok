@@ -1,24 +1,25 @@
 import * as z from 'zod';
 import type { RichTextDocument } from '@rustok/richtext';
-import type { CreatePostInput } from '../api/posts';
+import type { CreatePostInput, UpdatePostInput } from '../api/posts';
 
 const id = z
   .uuid()
   .refine((value) => value !== '00000000-0000-0000-0000-000000000000');
 const scopeSchema = z.strictObject({ actor_id: id, tenant_id: id });
-const inputSchema = z.strictObject({
+const documentSchema = z.custom<RichTextDocument>(
+  (value) =>
+    typeof value === 'object' &&
+    value !== null &&
+    'type' in value &&
+    value.type === 'doc' &&
+    'content' in value &&
+    Array.isArray(value.content)
+);
+const creationInputSchema = z.strictObject({
   commandId: id,
   locale: z.string(),
   title: z.string(),
-  content: z.custom<RichTextDocument>(
-    (value) =>
-      typeof value === 'object' &&
-      value !== null &&
-      'type' in value &&
-      value.type === 'doc' &&
-      'content' in value &&
-      Array.isArray(value.content)
-  ),
+  content: documentSchema,
   publish: z.boolean(),
   tags: z.array(z.string()),
   excerpt: z.string().optional(),
@@ -30,99 +31,150 @@ const inputSchema = z.strictObject({
   channelSlugs: z.array(z.string()).optional(),
   scheduledAt: z.string().optional()
 });
-const recordSchema = z.strictObject({
+const editInputSchema = z.strictObject({
+  commandId: id,
+  version: z.number().int().min(1).max(2147483647),
+  locale: z.string().optional(),
+  title: z.string().optional(),
+  content: documentSchema.optional(),
+  excerpt: z.string().nullable().optional(),
+  slug: z.string().optional(),
+  tags: z.array(z.string()).optional(),
+  categoryId: z.string().nullable().optional(),
+  featuredImageUrl: z.string().nullable().optional(),
+  seoTitle: z.string().nullable().optional(),
+  seoDescription: z.string().nullable().optional(),
+  channelSlugs: z.array(z.string()).optional(),
+  scheduledAt: z.string().nullable().optional()
+});
+const creationRecordSchema = z.strictObject({
   version: z.literal(1),
   scope: scopeSchema,
-  input: inputSchema
+  input: creationInputSchema
+});
+const editRecordSchema = z.strictObject({
+  version: z.literal(1),
+  scope: scopeSchema,
+  post_id: id,
+  input: editInputSchema
 });
 type JournalStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+type Scope = z.infer<typeof scopeSchema>;
 
-export class CreationJournalError extends Error {}
+export class PostJournalError extends Error {}
 
-/** Only owner acknowledgement can remove the exact stored predecessor. */
-export class PostCreationJournal {
+function ownerScope(actorId: string, tenantId: string | null | undefined): Scope {
+  return scopeSchema.parse({
+    actor_id: actorId.toLowerCase(),
+    tenant_id: tenantId?.toLowerCase()
+  });
+}
+function sameScope(left: Scope, right: Scope): boolean {
+  return left.actor_id === right.actor_id && left.tenant_id === right.tenant_id;
+}
+
+/** Only an authoritative owner outcome can remove the exact stored predecessor. */
+class RetainedPostJournal<T extends { commandId: string }> {
+  private raw: string | null;
+  private pending: T | undefined;
   private readonly storage: JournalStorage;
   private readonly key: string;
-  private readonly scope: z.infer<typeof scopeSchema>;
-  private raw: string | null;
-  private pending: CreatePostInput | undefined;
-
+  private readonly inputSchema: z.ZodType<T>;
+  private readonly encode: (input: T) => string;
   constructor(
     storage: JournalStorage,
-    actorId: string,
-    tenantId: string | null | undefined
+    key: string,
+    inputSchema: z.ZodType<T>,
+    decode: (raw: string) => T,
+    encode: (input: T) => string
   ) {
     this.storage = storage;
-    this.scope = scopeSchema.parse({
-      actor_id: actorId.toLowerCase(),
-      tenant_id: tenantId?.toLowerCase()
-    });
-    this.key = `rustok:blog:create:next:${this.scope.tenant_id}:${this.scope.actor_id}`;
-    this.raw = storage.getItem(this.key);
-    if (this.raw !== null) {
-      const { scope, input } = recordSchema.parse(JSON.parse(this.raw));
-      if (
-        scope.tenant_id !== this.scope.tenant_id ||
-        scope.actor_id !== this.scope.actor_id
-      ) {
-        throw new CreationJournalError('Creation journal scope changed');
-      }
-      this.pending = input;
-    }
+    this.key = key;
+    this.inputSchema = inputSchema;
+    this.encode = encode;
+    this.raw = storage.getItem(key);
+    if (this.raw !== null) this.pending = decode(this.raw);
   }
-
-  get request(): CreatePostInput | undefined {
+  get request(): T | undefined {
     return this.pending && structuredClone(this.pending);
   }
-
-  prepare(
-    input: Omit<CreatePostInput, 'commandId'>,
-    allocate: () => string
-  ): CreatePostInput {
+  prepare(input: Omit<T, 'commandId'>, allocate: () => string): T {
     this.verify();
     if (this.pending) return structuredClone(this.pending);
-    const pending = inputSchema.parse({
+    const pending = this.inputSchema.parse({
       ...structuredClone(input),
       commandId: allocate()
     });
-    const raw = JSON.stringify({
-      version: 1,
-      scope: this.scope,
-      input: pending
-    });
+    const raw = this.encode(pending);
     try {
       this.storage.setItem(this.key, raw);
       if (this.storage.getItem(this.key) !== raw) {
-        throw new CreationJournalError(
-          'Creation journal write was not retained'
-        );
+        throw new PostJournalError('Post journal write was not retained');
       }
     } catch {
-      throw new CreationJournalError('Creation journal write failed');
+      throw new PostJournalError('Post journal write failed');
     }
     this.raw = raw;
     this.pending = pending;
     return structuredClone(pending);
   }
-
   clear(): void {
     this.verify();
     try {
       this.storage.removeItem(this.key);
+      if (this.storage.getItem(this.key) !== null) {
+        throw new PostJournalError('Post journal cleanup was not retained');
+      }
     } catch {
-      throw new CreationJournalError('Creation journal cleanup failed');
+      throw new PostJournalError('Post journal cleanup failed');
     }
     this.raw = null;
     this.pending = undefined;
   }
-
   private verify(): void {
     try {
       if (this.storage.getItem(this.key) === this.raw) return;
     } catch {
-      throw new CreationJournalError('Creation journal read failed');
+      throw new PostJournalError('Post journal read failed');
     }
-    throw new CreationJournalError('Creation journal predecessor changed');
+    throw new PostJournalError('Post journal predecessor changed');
+  }
+}
+
+export class PostCreationJournal extends RetainedPostJournal<CreatePostInput> {
+  constructor(storage: JournalStorage, actorId: string, tenantId: string | null | undefined) {
+    const scope = ownerScope(actorId, tenantId);
+    super(
+      storage,
+      `rustok:blog:create:next:${scope.tenant_id}:${scope.actor_id}`,
+      creationInputSchema,
+      (raw) => {
+        const record = creationRecordSchema.parse(JSON.parse(raw));
+        if (!sameScope(record.scope, scope)) throw new PostJournalError('Creation journal scope changed');
+        return record.input;
+      },
+      (input) => JSON.stringify({ version: 1, scope, input })
+    );
+  }
+}
+
+export class PostEditJournal extends RetainedPostJournal<UpdatePostInput> {
+  constructor(storage: JournalStorage, actorId: string, tenantId: string | null | undefined, postId: string) {
+    const scope = ownerScope(actorId, tenantId);
+    const post_id = id.parse(postId.toLowerCase());
+    super(
+      storage,
+      `rustok:blog:edit:next:${scope.tenant_id}:${scope.actor_id}:${post_id}`,
+      editInputSchema,
+      (raw) => {
+        const record = editRecordSchema.parse(JSON.parse(raw));
+        if (!sameScope(record.scope, scope) || record.post_id !== post_id) {
+          throw new PostJournalError('Edit journal scope changed');
+        }
+        return record.input;
+      },
+      (input) => JSON.stringify({ version: 1, scope, post_id, input })
+    );
   }
 }
 
@@ -130,7 +182,7 @@ export function isCreationAcknowledgement(value: unknown): value is string {
   return id.safeParse(value).success;
 }
 
-export function isDurableCreationRejection(error: unknown): boolean {
+export function isDurablePostRejection(error: unknown): boolean {
   return (
     typeof error === 'object' &&
     error !== null &&

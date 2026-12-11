@@ -29,10 +29,11 @@ import type { PostResponse, GqlOpts } from '../api/posts';
 import { createPost, updatePost } from '../api/posts';
 import { listAllBlogCategories, type BlogCategory } from '../api/categories';
 import {
-  CreationJournalError,
+  PostJournalError,
   isCreationAcknowledgement,
-  isDurableCreationRejection,
-  PostCreationJournal
+  isDurablePostRejection,
+  PostCreationJournal,
+  PostEditJournal
 } from '../model/creation-journal';
 import {
   buildPostCommand,
@@ -83,6 +84,8 @@ function PostEditorSession({
   const documentRef = useRef(content);
   const writeState = useRef<EditorWriteState>('idle');
   const creation = useRef<PostCreationJournal | null>(null);
+  const edit = useRef<PostEditJournal | null>(null);
+  const [editPending, setEditPending] = useState(false);
   const [journalReady, setJournalReady] = useState(false);
   const [journalFailed, setJournalFailed] = useState(false);
   const [creationPending, setCreationPending] = useState(false);
@@ -142,8 +145,18 @@ function PostEditorSession({
   });
   const { reset } = form;
   useEffect(() => {
-    if (initialData) return;
     try {
+      if (initialData) {
+        const journal = new PostEditJournal(window.sessionStorage, actorId, tenantId, initialData.id);
+        const pending = journal.request;
+        if (pending?.content && !validateRichTextDocument(
+          pending.content, getRichTextProfile('article')
+        ).valid) throw new PostJournalError('Invalid retained article');
+        edit.current = journal;
+        setEditPending(Boolean(pending));
+        setJournalReady(true);
+        return;
+      }
       const journal = new PostCreationJournal(
         window.sessionStorage,
         actorId,
@@ -158,7 +171,7 @@ function PostEditorSession({
             getRichTextProfile('article')
           ).valid
         ) {
-          throw new CreationJournalError('Invalid retained article');
+          throw new PostJournalError('Invalid retained article');
         }
         reset(creationFormValues(pending));
         documentRef.current = pending.content;
@@ -185,13 +198,12 @@ function PostEditorSession({
       value: currentCategory
     });
   }
-  const creationBlocked =
-    !initialData && (!journalReady || journalFailed || !expectedSessionId);
+  const journalBlocked = !journalReady || journalFailed || !expectedSessionId;
   const fieldsDisabled =
-    creationBlocked ||
+    journalBlocked ||
     form.formState.isSubmitting ||
     writeAcknowledged ||
-    creationPending;
+    creationPending || editPending;
   const contentLocale = form.watch('locale');
   const publishNow = form.watch('publish');
   const imageSource = postImageSource(form.watch('featuredImageUrl'));
@@ -202,22 +214,25 @@ function PostEditorSession({
     if (
       !active.current ||
       !canSubmitEditor(writeState.current) ||
-      creationBlocked
+      journalBlocked
     )
       return;
     let acknowledged = false;
     try {
-      const retained = creation.current?.request;
-      const command = retained
-        ? { kind: 'create' as const, input: retained }
-        : buildPostCommand(
+      const retainedCreation = creation.current?.request;
+      const retainedEdit = edit.current?.request;
+      const command = retainedCreation
+        ? { kind: 'create' as const, input: retainedCreation }
+        : retainedEdit
+          ? { kind: 'update' as const, input: retainedEdit }
+          : buildPostCommand(
             values,
             documentRef.current,
             initialData,
             emptyRichTextDocument(),
             richTextDocumentHasText
           );
-      if (!retained && command.input.content) {
+      if (!retainedCreation && !retainedEdit && command.input.content) {
         const validation = validateRichTextDocument(
           command.input.content,
           getRichTextProfile('article')
@@ -228,12 +243,16 @@ function PostEditorSession({
         }
       }
       writeState.current = 'saving';
-      if (command.kind === 'update' && initialData)
-        await updatePost(initialData.id, command.input, gqlOpts);
-      else if (command.kind === 'create') {
+      if (command.kind === 'update' && initialData) {
+        const journal = edit.current;
+        if (!journal || !expectedSessionId) throw new PostJournalError('Edit journal unavailable');
+        const input = journal.prepare(command.input, () => crypto.randomUUID());
+        setEditPending(true);
+        await updatePost(initialData.id, input, gqlOpts);
+      } else if (command.kind === 'create') {
         const journal = creation.current;
         if (!journal || !expectedSessionId)
-          throw new CreationJournalError('Creation journal unavailable');
+          throw new PostJournalError('Creation journal unavailable');
         const input = journal.prepare(command.input, () => crypto.randomUUID());
         setCreationPending(true);
         const id = await createPost(input, gqlOpts);
@@ -241,23 +260,32 @@ function PostEditorSession({
           throw new Error('Invalid creation acknowledgement');
       }
       acknowledged = true;
-      if (active.current) creation.current?.clear();
+      if (active.current) {
+        creation.current?.clear();
+        edit.current?.clear();
+      }
     } catch (error) {
       if (
         active.current &&
         !acknowledged &&
-        creation.current &&
-        isDurableCreationRejection(error)
+        (creation.current || edit.current) &&
+        isDurablePostRejection(error)
       ) {
         try {
-          creation.current.clear();
+          creation.current?.clear();
+          edit.current?.clear();
         } catch {
           if (active.current) setJournalFailed(true);
         }
       }
       if (!active.current) return;
+      if (edit.current && !acknowledged && isDurablePostRejection(error)) {
+        toast.error(t('editor.editRejected'));
+        router.refresh();
+      }
       setCreationPending(Boolean(creation.current?.request));
-      if (error instanceof CreationJournalError) setJournalFailed(true);
+      setEditPending(Boolean(edit.current?.request));
+      if (error instanceof PostJournalError) setJournalFailed(true);
       if (error instanceof EditorValidationError) {
         const messages = {
           requiredCopy: t('editor.requiredCopy'),
@@ -268,7 +296,7 @@ function PostEditorSession({
           revisionMissing: t('editor.revisionMissing')
         };
         form.setError('root', { message: messages[error.code] });
-      } else if (!acknowledged) toast.error(t('error.savePost'));
+      } else if (!acknowledged && !(edit.current && isDurablePostRejection(error))) toast.error(t('error.savePost'));
     } finally {
       writeState.current = completeEditorWrite(acknowledged);
     }
@@ -304,9 +332,14 @@ function PostEditorSession({
               <AlertDescription>{t('editor.creationUnknown')}</AlertDescription>
             </Alert>
           )}
+          {editPending && (
+            <Alert>
+              <AlertDescription>{t('editor.editUnknown')}</AlertDescription>
+            </Alert>
+          )}
           {journalFailed && (
             <Alert variant='destructive'>
-              <AlertDescription>{t('editor.creationStorage')}</AlertDescription>
+              <AlertDescription>{t(initialData ? 'editor.editStorage' : 'editor.creationStorage')}</AlertDescription>
             </Alert>
           )}
           <Form
@@ -435,7 +468,7 @@ function PostEditorSession({
             )}
             <Button
               type='submit'
-              disabled={form.formState.isSubmitting || writeAcknowledged || creationBlocked}
+              disabled={form.formState.isSubmitting || writeAcknowledged || journalBlocked}
             >
               {initialData ? t('form.update') : t('form.create')}
             </Button>

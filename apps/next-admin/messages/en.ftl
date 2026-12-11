@@ -1554,6 +1554,9 @@ blog-detail-publishedAt = Published { $date }
 
 blog-editor-creationUnknown = Creation is unconfirmed. Save again to retry the original request.
 blog-editor-creationStorage = Post creation recovery is unavailable. Reload this tab to try again.
+blog-editor-editUnknown = Edit is unconfirmed. Save again to retry the original request, not the displayed snapshot.
+blog-editor-editStorage = Post edit recovery is unavailable. Reload this tab to try again.
+blog-editor-editRejected = The edit was rejected. Review the current revision before saving again.
 pages-list-unpublished = With unpublished edits
 pages-list-emptyPage = No results on this page.
 pages-list-noDraftMatches = No pages with reviewable unpublished edits.

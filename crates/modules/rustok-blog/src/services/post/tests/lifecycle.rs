@@ -63,6 +63,7 @@ async fn stale_edit_preserves_owner_localized_rows_and_durable_events() {
             tenant_id,
             post_id,
             admin.clone(),
+            uuid::Uuid::new_v4(),
             UpdatePostInput {
                 locale: Some("en".into()),
                 title: Some("First writer".into()),
@@ -78,6 +79,7 @@ async fn stale_edit_preserves_owner_localized_rows_and_durable_events() {
             tenant_id,
             post_id,
             admin.clone(),
+            uuid::Uuid::new_v4(),
             UpdatePostInput {
                 locale: Some("en".into()),
                 title: Some("Stale writer".into()),
@@ -88,7 +90,7 @@ async fn stale_edit_preserves_owner_localized_rows_and_durable_events() {
             },
         )
         .await;
-    assert!(matches!(result, Err(BlogError::Conflict(_))));
+    assert!(matches!(result, Err(BlogError::EditRejected(ref public)) if public.status == 409));
     assert_eq!(post_edit_persisted_state(&db, post_id).await, before);
     let saved = service
         .get_post(tenant_id, admin, post_id, "en")
@@ -142,6 +144,7 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
             tenant_id,
             post_id,
             admin.clone(),
+            uuid::Uuid::new_v4(),
             UpdatePostInput {
                 locale: Some("en".into()),
                 excerpt: Patch::Set("Summary".into()),
@@ -166,6 +169,7 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
             tenant_id,
             post_id,
             admin.clone(),
+            uuid::Uuid::new_v4(),
             UpdatePostInput {
                 metadata: Some(serde_json::json!({"reviewed": true})),
                 ..post_edit_input(set.version)
@@ -190,6 +194,7 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
             tenant_id,
             post_id,
             admin.clone(),
+            uuid::Uuid::new_v4(),
             UpdatePostInput {
                 locale: Some("fr".into()),
                 excerpt: Patch::Set("French summary without French title and body".into()),
@@ -197,7 +202,7 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
             },
         )
         .await;
-    assert!(matches!(rejected, Err(BlogError::Validation(_))));
+    assert!(matches!(rejected, Err(BlogError::EditRejected(ref public)) if public.status == 400));
     assert_eq!(post_edit_persisted_state(&db, post_id).await, before);
 
     service
@@ -205,6 +210,7 @@ async fn persisted_patches_and_new_locale_validation_preserve_write_provenance()
             tenant_id,
             post_id,
             admin.clone(),
+            uuid::Uuid::new_v4(),
             UpdatePostInput {
                 locale: Some("en".into()),
                 excerpt: Patch::Clear,
@@ -517,6 +523,7 @@ async fn create_and_update_post_store_channel_visibility_in_typed_relation() {
             tenant_id,
             post_id,
             admin.clone(),
+            uuid::Uuid::new_v4(),
             UpdatePostInput {
                 locale: Some("en".to_string()),
                 title: None,
@@ -580,7 +587,7 @@ async fn empty_post_patch_confirms_the_current_revision_without_side_effects() {
     let (before, _, before_events) = post_edit_persisted_state(&db, post_id).await;
 
     service
-        .update_post(tenant_id, post_id, admin, post_edit_input(before.version))
+        .update_post(tenant_id, post_id, admin, uuid::Uuid::new_v4(), post_edit_input(before.version))
         .await
         .unwrap();
 
@@ -853,6 +860,7 @@ async fn scheduled_transition_rejects_changed_intent_even_at_the_same_revision()
             tenant_id,
             post_id,
             admin,
+            uuid::Uuid::new_v4(),
             UpdatePostInput {
                 scheduled_at: Patch::Clear,
                 ..post_edit_input(snapshot.version)
@@ -955,31 +963,31 @@ async fn schedule_changes_require_publication_authority_and_equal_intents_are_no
         ..post_edit_input(version)
     };
     assert!(matches!(
-        service.update_post(tenant_id, post_id, editor.clone(), edit(before.0.version, Patch::Set(schedule))).await,
-        Err(BlogError::Forbidden(_))
+        service.update_post(tenant_id, post_id, editor.clone(), uuid::Uuid::new_v4(), edit(before.0.version, Patch::Set(schedule))).await,
+        Err(BlogError::EditRejected(ref public)) if public.status == 403
     ));
     assert_eq!(post_edit_persisted_state(&db, post_id).await, before);
 
     // The editor can still save an ordinary unscheduled draft.
-    service.update_post(tenant_id, post_id, editor.clone(), edit(before.0.version, Patch::Clear))
+    service.update_post(tenant_id, post_id, editor.clone(), uuid::Uuid::new_v4(), edit(before.0.version, Patch::Clear))
         .await.unwrap();
     assert_eq!(post_edit_persisted_state(&db, post_id).await, before);
 
     let scheduled = post_edit_persisted_state(&db, scheduled_id).await;
     assert!(matches!(
-        service.update_post(tenant_id, scheduled_id, editor, edit(scheduled.0.version, Patch::Clear)).await,
-        Err(BlogError::Forbidden(_))
+        service.update_post(tenant_id, scheduled_id, editor, uuid::Uuid::new_v4(), edit(scheduled.0.version, Patch::Clear)).await,
+        Err(BlogError::EditRejected(ref public)) if public.status == 403
     ));
-    service.update_post(tenant_id, scheduled_id, publisher.clone(), edit(scheduled.0.version, Patch::Set(schedule)))
+    service.update_post(tenant_id, scheduled_id, publisher.clone(), uuid::Uuid::new_v4(), edit(scheduled.0.version, Patch::Set(schedule)))
         .await.unwrap();
     assert_eq!(post_edit_persisted_state(&db, scheduled_id).await, scheduled);
-    service.update_post(tenant_id, scheduled_id, publisher.clone(), edit(scheduled.0.version, Patch::Clear))
+    service.update_post(tenant_id, scheduled_id, publisher.clone(), uuid::Uuid::new_v4(), edit(scheduled.0.version, Patch::Clear))
         .await.unwrap();
     let cancelled = post_edit_persisted_state(&db, scheduled_id).await;
     assert!(cancelled.0.scheduled_at.is_none());
     assert_eq!(cancelled.0.version, scheduled.0.version + 1);
     assert_eq!(cancelled.2.len(), scheduled.2.len() + 1);
-    service.update_post(tenant_id, scheduled_id, publisher, edit(cancelled.0.version, Patch::Clear))
+    service.update_post(tenant_id, scheduled_id, publisher, uuid::Uuid::new_v4(), edit(cancelled.0.version, Patch::Clear))
         .await.unwrap();
     assert_eq!(post_edit_persisted_state(&db, scheduled_id).await, cancelled);
 }
@@ -1018,7 +1026,7 @@ async fn editorial_edit_receipt_replays_original_revision_without_repeating_even
     assert!(matches!(service.update_editorial_draft(tenant, post, denied, command, edit.clone()).await, Err(BlogError::Forbidden(_))));
     assert_eq!(post_edit_persisted_state(&db, post).await, committed);
 
-    service.update_post(tenant, post, actor.clone(), UpdatePostInput {
+    service.update_post(tenant, post, actor.clone(), uuid::Uuid::new_v4(), UpdatePostInput {
         locale: Some("en".into()),
         title: Some("Later edit".into()),
         ..post_edit_input(revision)
@@ -1055,4 +1063,108 @@ async fn editorial_edit_rolls_back_when_event_write_fails_and_retries_same_comma
     assert_eq!(revision, original.0.version + 1);
     assert_eq!(service.update_editorial_draft(tenant, post, actor, command, edit).await.unwrap(), revision);
     assert_eq!(post_edit_persisted_state(&db, post).await.2.len(), original.2.len() + 1);
+}
+
+#[tokio::test]
+async fn ordinary_edit_replays_and_rejects_payload_rebinding() {
+    let (db, events) = crate::tests::hardening::setup_hardening_schema().await;
+    let service = PostService::new(db.clone(), events);
+    let tenant = Uuid::new_v4();
+    let actor = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let post = service.create_post(
+        tenant, actor.clone(), crate::tests::hardening::post_input("ordinary-edit-receipt"),
+    ).await.unwrap();
+    let original = post_edit_persisted_state(&db, post).await;
+    let input = UpdatePostInput {
+        locale: Some("en".into()),
+        title: Some("Confirmed edit".into()),
+        ..post_edit_input(original.0.version)
+    };
+    let command = Uuid::new_v4();
+    service.update_post(tenant, post, actor.clone(), command, input.clone()).await.unwrap();
+    let committed = post_edit_persisted_state(&db, post).await;
+    assert_eq!(committed.0.version, original.0.version + 1);
+    assert_eq!(committed.2.len(), original.2.len() + 1);
+    service.update_post(tenant, post, actor.clone(), command, input.clone()).await.unwrap();
+    assert_eq!(post_edit_persisted_state(&db, post).await, committed);
+    let mut changed = input.clone();
+    changed.title = Some("Different edit".into());
+    let conflict = service.update_post(tenant, post, actor.clone(), command, changed).await.unwrap_err();
+    assert_eq!(crate::BlogPublicError::from(conflict).status, 409);
+    let stale_command = Uuid::new_v4();
+    for _ in 0..2 {
+        assert!(matches!(
+            service.update_post(tenant, post, actor.clone(), stale_command, input.clone()).await,
+            Err(BlogError::EditRejected(ref public)) if public.status == 409
+        ));
+    }
+    assert!(matches!(
+        service.update_post(tenant, post, actor, Uuid::nil(), input).await,
+        Err(BlogError::Validation(_))
+    ));
+    assert_eq!(post_edit_persisted_state(&db, post).await, committed);
+}
+
+#[tokio::test]
+async fn ordinary_schedule_receipt_rechecks_publish_authority_but_noop_does_not() {
+    use rustok_api::Permission;
+    let (db, events) = crate::tests::hardening::setup_hardening_schema().await;
+    let service = PostService::new(db.clone(), events);
+    let tenant = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let publisher = SecurityContext::new(UserRole::Admin, Some(actor_id));
+    let editor = SecurityContext::from_permissions(
+        UserRole::Admin, Some(actor_id), [Permission::BLOG_POSTS_UPDATE],
+    );
+    let post = service.create_post(
+        tenant, publisher.clone(), crate::tests::hardening::post_input("schedule-replay"),
+    ).await.unwrap();
+    let original = post_edit_persisted_state(&db, post).await;
+    let noop = UpdatePostInput { scheduled_at: Patch::Clear, ..post_edit_input(original.0.version) };
+    let noop_id = Uuid::new_v4();
+    service.update_post(tenant, post, editor.clone(), noop_id, noop.clone()).await.unwrap();
+    let scheduled = UpdatePostInput {
+        scheduled_at: Patch::Set(chrono::Utc::now() + chrono::Duration::hours(2)),
+        ..post_edit_input(original.0.version)
+    };
+    let command = Uuid::new_v4();
+    service.update_post(tenant, post, publisher.clone(), command, scheduled.clone()).await.unwrap();
+    let committed = post_edit_persisted_state(&db, post).await;
+    assert!(matches!(
+        service.update_post(tenant, post, editor.clone(), command, scheduled.clone()).await,
+        Err(BlogError::Forbidden(_))
+    ));
+    service.update_post(tenant, post, publisher, command, scheduled).await.unwrap();
+    service.update_post(tenant, post, editor, noop_id, noop).await.unwrap();
+    assert_eq!(post_edit_persisted_state(&db, post).await, committed);
+}
+
+#[tokio::test]
+async fn ordinary_edit_retry_after_event_failure_uses_original_command() {
+    use sea_orm::ConnectionTrait;
+    let (db, events) = crate::tests::hardening::setup_hardening_schema().await;
+    let service = PostService::new(db.clone(), events);
+    let tenant = Uuid::new_v4();
+    let actor = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    let post = service.create_post(
+        tenant, actor.clone(), crate::tests::hardening::post_input("ordinary-edit-rollback"),
+    ).await.unwrap();
+    let original = post_edit_persisted_state(&db, post).await;
+    let input = UpdatePostInput {
+        locale: Some("en".into()),
+        title: Some("Retry this exact edit".into()),
+        ..post_edit_input(original.0.version)
+    };
+    let command = Uuid::new_v4();
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_ordinary_edit_event BEFORE INSERT ON sys_events BEGIN SELECT RAISE(ABORT, 'injected outbox failure'); END"
+    ).await.unwrap();
+    assert!(service.update_post(tenant, post, actor.clone(), command, input.clone()).await.is_err());
+    assert_eq!(post_edit_persisted_state(&db, post).await, original);
+    db.execute_unprepared("DROP TRIGGER reject_ordinary_edit_event").await.unwrap();
+    service.update_post(tenant, post, actor.clone(), command, input.clone()).await.unwrap();
+    let saved = post_edit_persisted_state(&db, post).await;
+    service.update_post(tenant, post, actor, command, input).await.unwrap();
+    assert_eq!(post_edit_persisted_state(&db, post).await, saved);
+    assert_eq!(saved.2.len(), original.2.len() + 1);
 }

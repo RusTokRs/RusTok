@@ -62,6 +62,7 @@ pub(super) struct BlogAdminPageState {
     pub(super) editor_session: RwSignal<crate::core::PostEditorSession>,
     pub(super) save_notice: ReadSignal<Option<String>>,
     pub(super) creation_blocked: Signal<bool>,
+    pub(super) edit_pending: Signal<bool>,
 }
 
 pub(super) fn render(state: BlogAdminPageState) -> impl IntoView {
@@ -119,6 +120,7 @@ pub(super) fn render(state: BlogAdminPageState) -> impl IntoView {
         editor_session,
         save_notice,
         creation_blocked,
+        edit_pending,
     } = state;
     let BlogPostFormSetters {
         editor_session: _,
@@ -158,6 +160,7 @@ pub(super) fn render(state: BlogAdminPageState) -> impl IntoView {
     });
     let fields_disabled = Signal::derive(move || {
         creation_blocked.get()
+            || edit_pending.get()
             || busy_key.get().is_some()
             || editor_session
                 .with(|session| session.pending_creation().is_some() || !session.can_save())
@@ -301,7 +304,7 @@ pub(super) fn render(state: BlogAdminPageState) -> impl IntoView {
                             />
                         </Show>
 
-                        {move || { let notice = editor_session.get().reload_notice_key().map(|key| t(ui_locale.get_value().as_deref(), key, "Post saved. Reload before editing again; its current snapshot could not be loaded.")).or_else(|| save_notice.get()); notice.map(|notice| view! { <Alert>{notice}</Alert> }) }}
+                        {move || { let notice = editor_session.get().reload_notice_key().map(|key| t(ui_locale.get_value().as_deref(), key, "Post saved. Reload before editing again; its current snapshot could not be loaded.")).or_else(|| save_notice.get()).or_else(|| edit_pending.get().then(|| t(ui_locale.get_value().as_deref(), "blog.editor.editUnknown", "Edit is unconfirmed. Save again to retry the original request, not the displayed snapshot."))); notice.map(|notice| view! { <Alert>{notice}</Alert> }) }}
                         {move || loaded_post.get().filter(|post| post.requested_locale != post.effective_locale).map(|post| {
                             view! {
                                 <Alert>
@@ -387,7 +390,8 @@ pub(super) fn render(state: BlogAdminPageState) -> impl IntoView {
                                         } />
                                 </FormField>
                             </Show>
-                            <SubmitButton disabled=Signal::derive(move || form_view_model.get().submit_disabled
+                            <SubmitButton disabled=Signal::derive(move || busy_key.get().is_some()
+                                || (form_view_model.get().submit_disabled && !edit_pending.get())
                                 || !editor_session.get().can_save() || creation_blocked.get())>
                                 {move || form_view_model.get().submit_label}
                             </SubmitButton>

@@ -241,12 +241,13 @@ async fn test_post_read_paths_normalize_requested_and_fallback_locale() -> TestR
                 tenant_id,
                 post_id,
                 admin.clone(),
+                uuid::Uuid::new_v4(),
                 localized_update(title, content),
             )
             .await
             .expect_err("a fallback read must not supply required localized fields");
-        assert!(matches!(error, BlogError::Validation(message)
-            if message == format!("{reason} is required for a new locale")));
+        assert!(matches!(error, BlogError::EditRejected(ref public) if public.status == 400),
+            "{reason} must be required for a new locale: {error:?}");
         let unchanged = post_service
             .get_post_with_locale_fallback(
                 tenant_id,
@@ -268,6 +269,7 @@ async fn test_post_read_paths_normalize_requested_and_fallback_locale() -> TestR
             tenant_id,
             post_id,
             admin.clone(),
+            uuid::Uuid::new_v4(),
             localized_update(
                 Some("Article français".to_string()),
                 Some(richtext("Texte français")),

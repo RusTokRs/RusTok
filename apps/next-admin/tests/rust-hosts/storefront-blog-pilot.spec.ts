@@ -121,7 +121,7 @@ test('published Blog block shows the same articles and category names in EN, RU 
         const copy = article.copy[locale];
         const { updatePost } = await graphql<{ updatePost: boolean }>(request,
           'mutation($id:UUID!,$input:UpdatePostInput!) { updatePost(id:$id,input:$input) }',
-          { id, input: { version: post.version, locale, title: copy.title, excerpt: copy.body, content: bodyDocument(copy.body) } }, token);
+          { id, input: { commandId: randomUUID(), version: post.version, locale, title: copy.title, excerpt: copy.body, content: bodyDocument(copy.body) } }, token);
         expect(updatePost).toBe(true);
       }
       const { publishPost } = await graphql<{ publishPost: boolean }>(request,

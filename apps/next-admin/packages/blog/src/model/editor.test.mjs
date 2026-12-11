@@ -6,8 +6,9 @@ import { stripTypeScriptTypes } from 'node:module';
 import { compileFunction } from 'node:vm';
 import {
   PostCreationJournal,
+  PostEditJournal,
   isCreationAcknowledgement,
-  isDurableCreationRejection
+  isDurablePostRejection
 } from './creation-journal.ts';
 
 const source = readFileSync(new URL('./editor.ts', import.meta.url), 'utf8')
@@ -311,14 +312,14 @@ test('post write acknowledgement never performs a second privileged detail query
   });
   await transport.updatePost(
     'p',
-    { version: 8, categoryId: 'b' },
+    { commandId: command, version: 8, categoryId: 'b' },
     { tenantId: 'tenant-a' }
   );
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].variables.input, { version: 8, categoryId: 'b' });
+  assert.deepEqual(calls[0].variables.input, { commandId: command, version: 8, categoryId: 'b' });
   assert.match(calls[0].query, /mutation UpdatePost/);
   await assert.rejects(
-    api(async () => ({ updatePost: false })).updatePost('p', { version: 8 }),
+    api(async () => ({ updatePost: false })).updatePost('p', { commandId: command, version: 8 }),
     /rejected/
   );
 });
@@ -357,8 +358,8 @@ test('creation reload retains exact identity and payload after an unknown respon
   first.content.content.length = 0;
   incoming.content.content.length = 0;
   assert.deepEqual(attempt.request.content, createInput.content);
-  assert.equal(isDurableCreationRejection(new Error('network')), false);
-  assert.equal(isDurableCreationRejection({ code: 'UNAUTHORIZED' }), false);
+  assert.equal(isDurablePostRejection(new Error('network')), false);
+  assert.equal(isDurablePostRejection({ code: 'UNAUTHORIZED' }), false);
   const recovered = new PostCreationJournal(storage, actor, tenant);
   const changed = { ...createInput, title: 'Changed' };
   assert.deepEqual(recovered.prepare(changed, allocate), {
@@ -366,7 +367,7 @@ test('creation reload retains exact identity and payload after an unknown respon
     commandId: command
   });
   assert.equal(calls, 1);
-  assert.equal(isDurableCreationRejection({ outcome: 'rejected' }), true);
+  assert.equal(isDurablePostRejection({ outcome: 'rejected' }), true);
   recovered.clear();
   assert.equal(recovered.prepare(changed, allocate).commandId, other);
   assert.throws(() => attempt.clear(), /predecessor changed/);
@@ -423,4 +424,35 @@ test('journal refuses corrupt scope, unavailable storage and a lost predecessor'
     /write failed/
   );
   assert.equal(unavailable.request, undefined);
+});
+
+test('edit journal recovers the original patch and source revision after reload', () => {
+  const storage = creationStorage();
+  const first = new PostEditJournal(storage, actor, tenant, other);
+  const patch = { version: 8, locale: 'fr', title: 'Original edit', excerpt: null, content: doc('Retained') };
+  first.prepare(patch, () => command);
+  patch.title = 'Mutated';
+  patch.content.content.length = 0;
+  const recovered = new PostEditJournal(storage, actor, tenant, other);
+  assert.deepEqual(recovered.prepare({ version: 9, title: 'New snapshot' }, () => {
+    throw new Error('Must not allocate a replacement ID');
+  }), { commandId: command, version: 8, locale: 'fr', title: 'Original edit', excerpt: null, content: doc('Retained') });
+  assert.equal(new PostEditJournal(storage, actor, tenant, command).request, undefined);
+  assert.equal(new PostEditJournal(storage, other, tenant, other).request, undefined);
+  assert.equal(new PostEditJournal(storage, actor, other, other).request, undefined);
+  recovered.clear();
+  assert.throws(() => first.clear(), /predecessor changed/);
+  assert.equal(recovered.prepare({ version: 9 }, () => other).commandId, other);
+});
+
+test('edit journal rejects malformed target, scope and revision', () => {
+  const storage = creationStorage();
+  const journal = new PostEditJournal(storage, actor, tenant, other);
+  assert.throws(() => journal.prepare({ version: 0 }, () => command));
+  journal.prepare({ version: 8 }, () => command);
+  const [key, raw] = storage.data.entries().next().value;
+  const record = JSON.parse(raw);
+  record.post_id = command;
+  storage.setItem(key, JSON.stringify(record));
+  assert.throws(() => new PostEditJournal(storage, actor, tenant, other), /scope changed/);
 });

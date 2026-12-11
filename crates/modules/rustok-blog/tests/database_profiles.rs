@@ -426,6 +426,7 @@ async fn concurrent_tag_removals(db: DatabaseConnection, url: String) {
                     tenant,
                     post,
                     actor,
+                    uuid::Uuid::new_v4(),
                     UpdatePostInput {
                         locale: Some("en".into()),
                         title: None,

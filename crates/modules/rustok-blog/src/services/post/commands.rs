@@ -3,6 +3,13 @@ use super::*;
 mod create;
 mod editorial;
 
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EditAcknowledgement {
+    revision: i32,
+    schedule_changed: bool,
+}
+
 impl PostService {
     #[instrument(skip(self, security, input))]
     pub async fn update_post(
@@ -10,20 +17,12 @@ impl PostService {
         tenant_id: Uuid,
         post_id: Uuid,
         security: SecurityContext,
+        command_id: Uuid,
         input: UpdatePostInput,
     ) -> BlogResult<()> {
-        self.authorize_post_update(tenant_id, post_id, &security).await?;
-        let txn = self.db.begin().await?;
-        match self.update_post_in_tx(&txn, tenant_id, post_id, security, input, false).await {
-            Ok(_) => {
-                txn.commit().await?;
-                Ok(())
-            }
-            Err(error) => {
-                txn.rollback().await?;
-                Err(error)
-            }
-        }
+        self.run_edit_command(tenant_id, post_id, security, command_id, input, false)
+            .await
+            .map(|_| ())
     }
 
     async fn authorize_post_update(
@@ -31,10 +30,11 @@ impl PostService {
         tenant_id: Uuid,
         post_id: Uuid,
         security: &SecurityContext,
-    ) -> BlogResult<()> {
+    ) -> BlogResult<blog_post::Model> {
         enforce_scope(security, Resource::BlogPosts, Action::Update)?;
         let post = self.find_post(tenant_id, post_id).await?;
-        enforce_owned_scope(security, Resource::BlogPosts, Action::Update, post.author_id)
+        enforce_owned_scope(security, Resource::BlogPosts, Action::Update, post.author_id)?;
+        Ok(post)
     }
 
     /// The caller owns commit and rollback, including receipt completion where
@@ -47,7 +47,7 @@ impl PostService {
         security: SecurityContext,
         input: UpdatePostInput,
         editorial_draft_only: bool,
-    ) -> BlogResult<i32> {
+    ) -> BlogResult<EditAcknowledgement> {
         enforce_scope(&security, Resource::BlogPosts, Action::Update)?;
         // Preserve the owner lock order: tag attachment writer before post.
         if input.tags.is_some() {
@@ -206,7 +206,7 @@ impl PostService {
         {
             // Confirm the locked snapshot with the SQLite write fence as well.
             Self::confirm_post_snapshot_in_tx(txn, tenant_id, &post).await?;
-            return Ok(post.version);
+            return Ok(EditAcknowledgement { revision: post.version, schedule_changed: false });
         }
 
         let full_reindex = has_owner_change || has_relation_change;
@@ -443,7 +443,7 @@ impl PostService {
             Patch::Keep => {}
         }
 
-        Ok(next_version)
+        Ok(EditAcknowledgement { revision: next_version, schedule_changed: has_schedule_change })
     }
 
     #[instrument(skip(self, security))]

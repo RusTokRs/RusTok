@@ -74,7 +74,14 @@ Blog publishes through the host-selected Events transport. Post creation uses
 a caller-retained `command_id` and the shared SQL owner-operation receipt. Data, events and completion commit together; replay returns the original
 UUID under current authority. Both editors persist the original request before
 dispatch and restore it after reload in the same tab and authenticated scope.
-The operator explicitly retries that request. The creation contract describes
+The operator explicitly retries that request. Ordinary editing likewise requires
+a caller-retained command ID and source revision. REST, GraphQL and native
+admin use the same owner receipt lifecycle; both editors retain the exact patch
+in a tenant/actor/post-scoped tab journal. A successful replay does not mutate
+the post or append another event. Schedule-changing receipts recheck Publish
+authority on replay. The [edit contract](CRATE_API.md#replayable-post-editing)
+describes the distinction between a durable rejection and an unknown outcome.
+Execution evidence for the ordinary edit cutover is pending. The creation contract describes
 storage and transport outcomes. [Replayable post creation](CRATE_API.md#replayable-post-creation)
 Executed PostgreSQL scenarios cover concurrent retries, durable GraphQL outcomes,
 service/pool reconstruction and atomic Outbox failure/retry; the
@@ -406,7 +413,8 @@ policy is substituted.
 - Scheduling, rescheduling and cancelling an existing schedule require the
   same owner-scoped publication permission as immediate publication, in
   addition to the respective create/update permission. Scheduling authority
-  is checked before creation receipt replay. Equal schedule intents are
+  is checked before creation receipt replay and before acknowledgement of a
+  schedule-changing edit receipt. Equal schedule intents are
   no-ops: they do not advance the revision or announce a new fact.
 - Setting a schedule announces `BlogPostScheduled` in the same transaction (on create and on a
   `Set` patch); clearing it announces `BlogPostScheduleCancelled`. A `Keep` patch publishes
@@ -528,11 +536,6 @@ policy is substituted.
 
 ## Known Limitations / Pending Implementation
 
-- AI editorial updates retain their caller command ID in the shared owner
-  receipt. The ordinary admin edit contract still has a revision fence but
-  no caller-retained edit receipt; a lost acknowledgement remains ambiguous.
-  A coordinated REST/GraphQL, Leptos and Next.js edit-command cutover is pending.
-
 Complete reference certification remains pending. Blog's shared test schema now
 applies actual identity creation, OAuth prerequisites, Outbox, Content, Taxonomy,
 all Channel migrations and Blog migrations on SQLite and PostgreSQL. The same
@@ -595,10 +598,11 @@ The following limitations are tracked in the module backlog:
 - Anonymous REST read access is not available.
 - Newsletter, membership, and paid content are not available.
 - Reactions are limited to `like` on posts.
-- Post creation has a durable owner receipt. Both editors retain the original
-  command in the tab for exact retry after an uncertain response. Closing the
-  tab or clearing its storage can lose the pending request. Mounted response-loss
-  evidence remains a reference acceptance gate.
+- Post creation and editing have durable owner receipts. Both editors retain
+  the original command in the tab for exact retry after an uncertain response.
+  Closing the tab or clearing its storage can lose the pending request.
+  Retained edit patches are retried as recorded, not rebuilt from the displayed
+  post after reload. Mounted response-loss evidence remains a reference acceptance gate.
 - Preview reads have no audit trail;
   the token lifecycle itself is closed — a token of a post that left `draft` is revoked by the
   transition (see "Preview tokens").

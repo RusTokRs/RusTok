@@ -73,3 +73,50 @@ fn write(_key: &str, _value: Option<&str>) -> Result<(), JournalError> {
     #[cfg(not(target_arch = "wasm32"))]
     Err(JournalError::Unavailable)
 }
+
+fn edit_key(scope: CreationScope, post_id: uuid::Uuid) -> String {
+    format!("rustok:blog:edit:leptos:{}:{}:{}", scope.tenant_id, scope.actor_id, post_id)
+}
+
+pub(crate) fn load_edit(
+    scope: CreationScope,
+    post_id: uuid::Uuid,
+) -> Result<Option<creation::PendingEdit>, JournalError> {
+    read(&edit_key(scope, post_id))?
+        .map(|raw| creation::decode_edit(scope, post_id, &raw))
+        .transpose()
+}
+
+pub(crate) fn retain_edit(
+    scope: CreationScope,
+    edit: &creation::PendingEdit,
+    retry: bool,
+) -> Result<(), JournalError> {
+    let saved = load_edit(scope, edit.post_id)?;
+    match (retry, saved) {
+        (true, Some(saved)) if saved == *edit => Ok(()),
+        (false, None) => {
+            let encoded = creation::encode_edit(scope, edit)?;
+            write(&edit_key(scope, edit.post_id), Some(&encoded))?;
+            if load_edit(scope, edit.post_id)?.as_ref() == Some(edit) {
+                Ok(())
+            } else {
+                Err(JournalError::Changed)
+            }
+        }
+        _ => Err(JournalError::Changed),
+    }
+}
+
+pub(crate) fn clear_edit(
+    scope: CreationScope,
+    edit: &creation::PendingEdit,
+) -> Result<(), JournalError> {
+    if load_edit(scope, edit.post_id)?.as_ref() != Some(edit) {
+        return Err(JournalError::Changed);
+    }
+    let key = edit_key(scope, edit.post_id);
+    write(&key, None)?;
+    if read(&key)?.is_some() { return Err(JournalError::Changed); }
+    Ok(())
+}

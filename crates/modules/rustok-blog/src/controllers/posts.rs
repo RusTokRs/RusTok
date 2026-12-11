@@ -22,7 +22,8 @@ use utoipa::ToSchema;
 
 use crate::dto::BulkOperationResult;
 use crate::state_machine::BlogPostStatus;
-use crate::{ArchivePostInput, CreatePostInput, PostListQuery, PostResponse, UpdatePostInput};
+use crate::{ArchivePostInput, CreatePostInput, PostListQuery, PostResponse};
+use crate::dto::UpdatePostCommand;
 
 /// List blog posts
 #[utoipa::path(
@@ -201,7 +202,7 @@ pub async fn create_post(
     params(
         ("id" = Uuid, Path, description = "Post ID")
     ),
-    request_body = UpdatePostInput,
+    request_body = UpdatePostCommand,
     responses(
         (status = 200, description = "Post updated"),
         (status = 404, description = "Post not found"),
@@ -214,7 +215,7 @@ pub async fn update_post(
     tenant: TenantContext,
     auth: AuthContext,
     Path(id): Path<Uuid>,
-    Json(input): Json<UpdatePostInput>,
+    Json(command): Json<UpdatePostCommand>,
 ) -> HttpResult<()> {
     tracing::debug!(
         tenant_id = %tenant.id,
@@ -237,7 +238,7 @@ pub async fn update_post(
 
     let service = runtime.post_service();
     service
-        .update_post(tenant.id, id, security_context(&auth), input)
+        .update_post(tenant.id, id, security_context(&auth), command.command_id, command.input)
         .await
         .map_err(crate::error::public::to_http_error)?;
     Ok(())

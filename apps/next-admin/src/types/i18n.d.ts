@@ -399,7 +399,13 @@ export type AppMessageKey =
   | 'blog-editor-creationStorage'
   | 'blog.editor.creationStorage'
   | 'blog-editor-creationUnknown'
+  | 'blog-editor-editUnknown'
+  | 'blog-editor-editStorage'
+  | 'blog-editor-editRejected'
   | 'blog.editor.creationUnknown'
+  | 'blog.editor.editUnknown'
+  | 'blog.editor.editStorage'
+  | 'blog.editor.editRejected'
   | 'blog-editor-currentCategory'
   | 'blog.editor.currentCategory'
   | 'blog-editor-fallbackNotice'
@@ -3757,7 +3763,13 @@ export interface AppMessageArgs {
   'blog-editor-creationStorage'?: Record<string, never>;
   'blog.editor.creationStorage'?: Record<string, never>;
   'blog-editor-creationUnknown'?: Record<string, never>;
+  'blog-editor-editUnknown'?: Record<string, never>;
+  'blog-editor-editStorage'?: Record<string, never>;
+  'blog-editor-editRejected'?: Record<string, never>;
   'blog.editor.creationUnknown'?: Record<string, never>;
+  'blog.editor.editUnknown'?: Record<string, never>;
+  'blog.editor.editStorage'?: Record<string, never>;
+  'blog.editor.editRejected'?: Record<string, never>;
   'blog-editor-currentCategory'?: Record<string, never>;
   'blog.editor.currentCategory'?: Record<string, never>;
   'blog-editor-fallbackNotice'?: Record<string, never>;
@@ -7116,7 +7128,13 @@ export interface AppMessages {
   'blog-editor-creationStorage': Record<string, never>;
   'blog.editor.creationStorage': Record<string, never>;
   'blog-editor-creationUnknown': Record<string, never>;
+  'blog-editor-editUnknown': Record<string, never>;
+  'blog-editor-editStorage': Record<string, never>;
+  'blog-editor-editRejected': Record<string, never>;
   'blog.editor.creationUnknown': Record<string, never>;
+  'blog.editor.editUnknown': Record<string, never>;
+  'blog.editor.editStorage': Record<string, never>;
+  'blog.editor.editRejected': Record<string, never>;
   'blog-editor-currentCategory': Record<string, never>;
   'blog.editor.currentCategory': Record<string, never>;
   'blog-editor-fallbackNotice': Record<string, never>;

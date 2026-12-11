@@ -139,7 +139,7 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
             let version = original.version;
             workers.push(tokio::spawn(async move {
                 start.wait().await;
-                worker.update_post(tenant_id, id, actor, edit(version, title)).await
+                worker.update_post(tenant_id, id, actor, uuid::Uuid::new_v4(), edit(version, title)).await
             }));
         }
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -159,7 +159,7 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
             (Err(error), Ok(_)) => ("Writer B", error),
             results => panic!("exactly one editor must commit: {results:?}"),
         };
-        assert!(matches!(loser, BlogError::Conflict(_)), "{loser:?}");
+        assert!(matches!(loser, BlogError::EditRejected(ref public) if public.status == 409), "{loser:?}");
         let saved = posts.get_post(tenant_id, actor.clone(), id, "en").await.unwrap();
         assert_eq!(saved.title, expected);
         assert_eq!(saved.excerpt, Some(format!("{expected} excerpt")));
@@ -167,13 +167,32 @@ async fn simultaneous_edits_commit_one_revision_and_one_localized_event() {
         assert_eq!(saved.version, original.version + 1);
         assert_eq!(outbox_count(&db).await, before + 1);
 
-        let denied = posts.update_post(Uuid::new_v4(), id, actor.clone(), edit(saved.version, "Foreign"))
+        let denied = posts.update_post(Uuid::new_v4(), id, actor.clone(), uuid::Uuid::new_v4(), edit(saved.version, "Foreign"))
             .await.expect_err("foreign tenant must not mutate the same owner identity");
         assert!(matches!(denied, BlogError::PostNotFound(_)));
-        let unchanged = posts.get_post(tenant_id, actor, id, "en").await.unwrap();
+        let unchanged = posts.get_post(tenant_id, actor.clone(), id, "en").await.unwrap();
         assert_eq!(unchanged.title, expected);
         assert_eq!(unchanged.version, saved.version);
         assert_eq!(outbox_count(&db).await, before + 1);
+
+        // Duplicate logical edits on independent pools may race at admission.
+        // At least one commits; replay after the race must acknowledge both
+        // without advancing the revision or appending another event.
+        let left = service(connect_postgres(&url).await.unwrap());
+        let right = service(connect_postgres(&url).await.unwrap());
+        let key = Uuid::new_v4();
+        let patch = edit(saved.version, "Same logical command");
+        let (first, second) = tokio::join!(
+            left.update_post(tenant_id, id, actor.clone(), key, patch.clone()),
+            right.update_post(tenant_id, id, actor.clone(), key, patch.clone()),
+        );
+        assert!(first.is_ok() || second.is_ok(), "{first:?} {second:?}");
+        left.update_post(tenant_id, id, actor.clone(), key, patch.clone()).await.unwrap();
+        right.update_post(tenant_id, id, actor.clone(), key, patch).await.unwrap();
+        let replayed = posts.get_post(tenant_id, actor, id, "en").await.unwrap();
+        assert_eq!(replayed.version, saved.version + 1);
+        assert_eq!(replayed.title, "Same logical command");
+        assert_eq!(outbox_count(&db).await, before + 2);
     }).await;
     drop_postgres_database_if_exists(&control, &name)
         .await

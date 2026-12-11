@@ -79,6 +79,7 @@ impl BlogMutation {
 
         let service =
             BlogGraphqlRuntimeData::attached(ctx).post_service(db.clone(), event_bus.clone());
+        let command_id = input.command_id;
         let input: crate::UpdatePostInput = input
             .try_into()
             .map_err(crate::error::public::to_graphql_error)?;
@@ -91,6 +92,7 @@ impl BlogMutation {
                     &auth.grant_type,
                     &auth.permissions,
                 ),
+                command_id,
                 input,
             )
             .await

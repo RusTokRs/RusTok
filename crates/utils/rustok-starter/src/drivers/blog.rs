@@ -169,7 +169,7 @@ pub async fn import_blog_posts(
             };
 
             post_service
-                .update_post(tenant_id, post_id, security.clone(), update_input)
+                .update_post(tenant_id, post_id, security.clone(), uuid::Uuid::new_v4(), update_input)
                 .await?;
             current_version += 1;
         }

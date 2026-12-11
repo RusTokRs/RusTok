@@ -120,16 +120,17 @@ pub(crate) async fn create_post(
 pub async fn update_post(
     token: Option<String>,
     tenant_slug: Option<String>,
+    scope: CreationScope,
     id: String,
     update: BlogPostUpdate,
-) -> Result<(), ApiError> {
+) -> Result<crate::model::BlogPostCreationOutcome, ApiError> {
     let native_id = id.clone();
     let native_update = update.clone();
     execute_selected_transport(
         "blog/admin/update-post",
         selected_transport_path(),
-        move || native_server_adapter::update_post(native_id, native_update),
-        move || graphql_adapter::update_post(token, tenant_slug, id, update),
+        move || native_server_adapter::update_post(scope, native_id, native_update),
+        move || graphql_adapter::update_post(token, tenant_slug, scope, id, update),
     )
     .await
 }

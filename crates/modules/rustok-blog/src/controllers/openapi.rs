@@ -55,6 +55,7 @@ use utoipa::OpenApi;
             crate::dto::BlogWidgetPayload,
             crate::dto::CreatePostInput,
             crate::dto::UpdatePostInput,
+            crate::dto::UpdatePostCommand,
             crate::dto::ArchivePostInput,
             crate::dto::PostResponse,
             crate::dto::PostSummary,

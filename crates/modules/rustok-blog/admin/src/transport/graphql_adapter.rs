@@ -16,7 +16,7 @@ const BLOG_CATEGORIES_QUERY: &str = "query BlogCategoriesAdmin($filter: BlogCate
 const BLOG_POSTS_QUERY: &str = "query BlogPostsAdmin($filter: PostsFilter) { posts(filter: $filter) { nextCursor items { id title effectiveLocale slug excerpt status authorId authorProfile { displayName } createdAt publishedAt scheduledAt isPinned pinnedAt } } }";
 const BLOG_POST_QUERY: &str = "query BlogPostAdmin($id: UUID!, $locale: String) { post(id: $id, locale: $locale) { id requestedLocale effectiveLocale availableLocales title slug excerpt content { document html } contentPlainText status createdAt updatedAt publishedAt scheduledAt isPinned pinnedAt tags categoryId channelSlugs featuredImageUrl seoTitle seoDescription version } }";
 const CREATE_POST_MUTATION: &str = "mutation CreatePost($tenantId: UUID, $input: CreatePostInput!) { createPost(tenantId: $tenantId, input: $input) }";
-const UPDATE_POST_MUTATION: &str = "mutation UpdatePost($id: UUID!, $input: UpdatePostInput!) { updatePost(id: $id, input: $input) }";
+const UPDATE_POST_MUTATION: &str = "mutation UpdatePost($id: UUID!, $tenantId: UUID!, $input: UpdatePostInput!) { updatePost(id: $id, tenantId: $tenantId, input: $input) }";
 const PUBLISH_POST_MUTATION: &str = "mutation PublishPost($id: UUID!) { publishPost(id: $id) }";
 const UNPUBLISH_POST_MUTATION: &str =
     "mutation UnpublishPost($id: UUID!) { unpublishPost(id: $id) }";
@@ -126,6 +126,8 @@ struct CreatePostVariables {
 #[derive(Debug, Serialize)]
 struct UpdatePostVariables {
     id: String,
+    #[serde(rename = "tenantId")]
+    tenant_id: uuid::Uuid,
     input: BlogPostUpdate,
 }
 
@@ -438,27 +440,33 @@ pub(super) async fn create_post(
     }
 }
 
-pub async fn update_post(
+pub(super) async fn update_post(
     token: Option<String>,
     tenant_slug: Option<String>,
+    scope: CreationScope,
     id: String,
     update: BlogPostUpdate,
-) -> Result<(), ApiError> {
-    let updated: BoolMutationResponse = request(
-        UPDATE_POST_MUTATION,
-        UpdatePostVariables { id, input: update },
-        token,
-        tenant_slug,
-    )
-    .await?;
-    if !updated.update_post {
-        return Err(GraphqlHttpError::Graphql(
-            "Update post returned false".into(),
-        ));
+) -> Result<crate::model::BlogPostCreationOutcome, ApiError> {
+    if fetch_creation_scope(token.clone(), tenant_slug.clone()).await? != scope {
+        return Err(GraphqlHttpError::Graphql("Blog edit scope changed".into()));
     }
-    // The mutation acknowledgement is independent of a subsequent detail read.
-    // A read failure must never turn a committed write into a failed save.
-    Ok(())
+    let request = GraphqlRequest::new(
+        UPDATE_POST_MUTATION,
+        Some(UpdatePostVariables { id: id.clone(), tenant_id: scope.tenant_id, input: update }),
+    );
+    let result = rustok_graphql::execute_with_metadata::<_, BoolMutationResponse>(
+        &graphql_url(), request, token, tenant_slug, None,
+    ).await;
+    match result {
+        Ok(response) if response.update_post => Ok(crate::model::BlogPostCreationOutcome::Created(id)),
+        Ok(_) => Err(GraphqlHttpError::Graphql("Update post returned false".into())),
+        Err(error)
+            if error.extensions.as_ref().and_then(|e| e.outcome.as_deref()) == Some("rejected") =>
+        {
+            Ok(crate::model::BlogPostCreationOutcome::Rejected(error.error.to_string()))
+        }
+        Err(error) => Err(error.error),
+    }
 }
 
 pub async fn publish_post(

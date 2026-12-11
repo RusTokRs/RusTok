@@ -49,8 +49,12 @@ pub(super) async fn fetch_creation_scope() -> Result<CreationScope, ServerFnErro
     blog_admin_creation_scope_native().await
 }
 
-pub(super) async fn update_post(id: String, update: BlogPostUpdate) -> Result<(), ServerFnError> {
-    blog_admin_update_post_native(id, update).await
+pub(super) async fn update_post(
+    scope: CreationScope,
+    id: String,
+    update: BlogPostUpdate,
+) -> Result<crate::model::BlogPostCreationOutcome, ServerFnError> {
+    blog_admin_update_post_native(scope, id, update).await
 }
 
 pub(super) async fn publish_post(id: String) -> Result<(), ServerFnError> {
@@ -560,14 +564,18 @@ async fn blog_admin_create_post_native(
 
 #[server(prefix = "/api/fn", endpoint = "blog/admin/update-post", input = leptos::server_fn::codec::Json, client = rustok_auth_ui::ui::leptos::AuthorizedBrowserClient)]
 async fn blog_admin_update_post_native(
+    scope: CreationScope,
     id: String,
     update: BlogPostUpdate,
-) -> Result<(), ServerFnError> {
+) -> Result<crate::model::BlogPostCreationOutcome, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use rustok_api::Patch;
         use rustok_blog::UpdatePostInput;
         let context = native_context().await?;
+        if scope.actor_id != context.auth.user_id || scope.tenant_id != context.tenant.id {
+            return Err(ServerFnError::new("Blog edit scope changed"));
+        }
         require_blog_posts_update_permission(&context.auth)?;
         let post_id = parse_uuid(&id, "post_id")?;
         let category_id = match update.category_id {
@@ -580,12 +588,13 @@ async fn blog_admin_update_post_native(
             Patch::Clear => Patch::Clear,
             Patch::Set(value) => Patch::Set(parse_schedule(value)?),
         };
-        context
+        let result = context
             .post_service()
             .update_post(
                 context.tenant.id,
                 post_id,
                 security_context(&context.auth),
+                update.command_id,
                 UpdatePostInput {
                     locale: update.locale,
                     title: update.title,
@@ -603,12 +612,18 @@ async fn blog_admin_update_post_native(
                     scheduled_at,
                 },
             )
-            .await
-            .map_err(public_blog_error)
+            .await;
+        match result {
+            Ok(()) => Ok(crate::model::BlogPostCreationOutcome::Created(post_id.to_string())),
+            Err(rustok_blog::BlogError::EditRejected(public)) => Ok(
+                crate::model::BlogPostCreationOutcome::Rejected(public.message),
+            ),
+            Err(error) => Err(public_blog_error(error)),
+        }
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (id, update);
+        let _ = (scope, id, update);
         Err(ServerFnError::new(
             "blog/admin/update-post requires the `ssr` feature",
         ))

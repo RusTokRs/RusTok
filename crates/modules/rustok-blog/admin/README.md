@@ -87,8 +87,13 @@ can send it. The native server function checks the expected actor and tenant
 against the authenticated context, and the GraphQL adapter verifies the scope
 with the same bearer it uses for the mutation. A durable rejection permits
 correction with a new identity after cleanup. Post editing uses a distinct
-`BlogPostUpdate` with mandatory predecessor revision and canonical nullable
-`Patch` semantics. Pure command builders compare target-language editor values
+`BlogPostUpdate` with mandatory command ID, predecessor revision and canonical
+nullable `Patch` semantics. The same journal boundary stores the original edit
+by tenant, actor and post before dispatch. Reload recovers that patch and its
+original revision, not a diff from the newly displayed snapshot. The native
+edit function verifies the expected scope and the GraphQL adapter supplies
+the explicit tenant and captured bearer. Only authoritative rejection or
+acknowledgement clears the exact journal predecessor. Pure command builders compare target-language editor values
 against the loaded owner snapshot. Unchanged fields are omitted from both
 native and GraphQL commands. Owner fields can change without touching copy.
 

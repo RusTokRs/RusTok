@@ -399,6 +399,7 @@ pub struct GqlCreateBlogCommentInput {
 
 #[derive(InputObject)]
 pub struct UpdatePostInput {
+    pub command_id: Uuid,
     pub locale: Option<String>,
     pub title: Option<String>,
     pub content: Option<RichTextDocument>,

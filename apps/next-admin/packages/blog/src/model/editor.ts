@@ -80,7 +80,7 @@ export function buildPostCommand(
   hasText: (value: RichTextDocument) => boolean
 ):
   | { kind: 'create'; input: Omit<CreatePostInput, 'commandId'> }
-  | { kind: 'update'; input: UpdatePostInput } {
+  | { kind: 'update'; input: Omit<UpdatePostInput, 'commandId'> } {
   const title = values.title.trim();
   const locale = values.locale.trim();
   const image = optional(values.featuredImageUrl);
@@ -119,7 +119,7 @@ export function buildPostCommand(
     throw new EditorValidationError('localeChanged');
   if (!optional(values.slug)) throw new EditorValidationError('slugRequired');
   const baseline = targetPostCopy(post);
-  const input: UpdatePostInput = { version: post.version };
+  const input: Omit<UpdatePostInput, 'commandId'> = { version: post.version };
   if (title !== baseline.title) input.title = title;
   if (!same(document, baseline.document ?? emptyDocument))
     input.content = document;

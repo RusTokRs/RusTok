@@ -121,6 +121,7 @@ async fn published_posts_reject_a_schedule_patch() {
             tenant_id,
             post_id,
             admin.clone(),
+            uuid::Uuid::new_v4(),
             UpdatePostInput {
                 locale: Some("en".to_string()),
                 title: None,
@@ -171,6 +172,7 @@ async fn published_posts_reject_a_schedule_patch() {
             tenant_id,
             post_id,
             admin.clone(),
+            uuid::Uuid::new_v4(),
             UpdatePostInput {
                 locale: Some("en".to_string()),
                 title: None,
@@ -190,5 +192,5 @@ async fn published_posts_reject_a_schedule_patch() {
         )
         .await
         .expect_err("a published post must not take a schedule");
-    assert!(matches!(refused, BlogError::Validation(_)));
+    assert!(matches!(refused, BlogError::EditRejected(ref public) if public.status == 400));
 }
