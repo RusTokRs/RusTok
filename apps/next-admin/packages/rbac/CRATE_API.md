@@ -21,7 +21,7 @@
 - `CreateRoleDialog`: Dialog for defining new custom roles with name-derived slug generator and reserved slug protection.
 - `EditRoleDialog`: Dialog for updating role names, descriptions, and custom permission sets (system super_admin permissions protected).
 - `DeleteRoleDialog`: Confirmation dialog for role removal with hard protection for `super_admin`.
-- `AssignRoleDialog`: Dialog for assigning roles to user UUIDs with strict format verification.
+- `AssignRoleDialog`: Dialog for assigning roles to user UUIDs with strict format verification and optional catalog loading/retry state. The success callback receives the checked owner receipt.
 
 ### Navigation
 
@@ -35,7 +35,7 @@
 - `UPDATE_ROLE_MUTATION`: GraphQL mutation to update role metadata and permission grants.
 - `DELETE_ROLE_MUTATION`: GraphQL mutation to delete a role by slug.
 - `ASSIGN_USER_ROLE_MUTATION`: GraphQL mutation to associate a user account with a role.
-- `listRoles(opts)`: Queries tenant roles with session auth context.
+- `listRoles(opts)`: Queries tenant roles with session auth context; an invalid catalog is an error, not an empty or synthetic list.
 - `loadRbacOverview(opts)`: Requires both arrays in the response; a successful empty result is not refetched.
 - `createRole(input, opts)`: Validates name, slug (min 2 chars, non-reserved), and requires a matching successful creation receipt with the persisted UUID and both snapshots.
 - `updateRole(input, opts)`: Requires the selected role UUID and slug, the opened metadata snapshot when changing name or description, and the opened grant snapshot when replacing permissions. Accepts only a matching update receipt.

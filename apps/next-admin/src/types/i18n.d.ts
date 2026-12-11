@@ -1948,6 +1948,10 @@ export type AppMessageKey =
   | 'rbac.assign.btn.submit'
   | 'rbac-assign-btn-submitting'
   | 'rbac.assign.btn.submitting'
+  | 'rbac-assign-catalog-empty'
+  | 'rbac.assign.catalog.empty'
+  | 'rbac-assign-catalog-loading'
+  | 'rbac.assign.catalog.loading'
   | 'rbac-assign-dialog-desc'
   | 'rbac.assign.dialog.desc'
   | 'rbac-assign-dialog-title'
@@ -5126,6 +5130,10 @@ export interface AppMessageArgs {
   'rbac.assign.btn.submit'?: Record<string, never>;
   'rbac-assign-btn-submitting'?: Record<string, never>;
   'rbac.assign.btn.submitting'?: Record<string, never>;
+  'rbac-assign-catalog-empty'?: Record<string, never>;
+  'rbac.assign.catalog.empty'?: Record<string, never>;
+  'rbac-assign-catalog-loading'?: Record<string, never>;
+  'rbac.assign.catalog.loading'?: Record<string, never>;
   'rbac-assign-dialog-desc'?: Record<string, never>;
   'rbac.assign.dialog.desc'?: Record<string, never>;
   'rbac-assign-dialog-title'?: Record<string, never>;
@@ -8305,6 +8313,10 @@ export interface AppMessages {
   'rbac.assign.btn.submit': Record<string, never>;
   'rbac-assign-btn-submitting': Record<string, never>;
   'rbac.assign.btn.submitting': Record<string, never>;
+  'rbac-assign-catalog-empty': Record<string, never>;
+  'rbac.assign.catalog.empty': Record<string, never>;
+  'rbac-assign-catalog-loading': Record<string, never>;
+  'rbac.assign.catalog.loading': Record<string, never>;
   'rbac-assign-dialog-desc': Record<string, never>;
   'rbac.assign.dialog.desc': Record<string, never>;
   'rbac-assign-dialog-title': Record<string, never>;

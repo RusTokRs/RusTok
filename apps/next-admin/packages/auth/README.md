@@ -20,8 +20,12 @@ link or unknown outcome closes the form and removes the matching token from the
 browser URL where possible. An input or rate-limit refusal can be corrected
 manually. Invitation acceptance does not sign in or change the current session.
 
-User role editors delegate assignment to RBAC. They display the persisted
-tenant role catalog without built-in fallbacks; profile metadata can still be
-edited when the catalog is unavailable. The table action fixes the target user and carries the dashboard tenant and
-session into the assignment. Both assignment forms hold the selected role UUID
-rather than re-resolving a slug when the operator submits.
+The Users table and profile use the same RBAC role-assignment dialog.
+The dashboard's tenant/session-bound owner hint controls whether either
+entry point appears. An unavailable or negative hint leaves assignment
+unavailable; it does not block profile metadata editing. The dialog loads
+the persisted tenant role catalog only when opened. Both entry points pin
+the target user, selected role UUID and slug, and dashboard session.
+Role assignment is a separate action from saving a profile name. After a
+matching owner receipt, the table re-fetches its current query and the
+profile updates the displayed role.

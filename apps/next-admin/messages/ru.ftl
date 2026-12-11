@@ -941,11 +941,13 @@ rbac-btn-deleting = Удаление...
 
 # Assign Role Dialog
 rbac-assign-dialog-title = Назначить роль пользователю
-rbac-assign-dialog-desc = Назначьте или измените роль доступа для указанного ID пользователя.
+rbac-assign-dialog-desc = Назначение роли заменит текущие роли пользователя в этом тенанте.
 rbac-assign-field-user-id = ID пользователя (UUID)
 rbac-assign-field-user-id-placeholder = например, 00000000-0000-0000-0000-000000000000
 rbac-assign-field-role = Роль
 rbac-assign-field-role-placeholder = Выберите роль
+rbac-assign-catalog-loading = Загружаются роли тенанта...
+rbac-assign-catalog-empty = Нет сохранённых ролей, доступных для выбора.
 rbac-assign-btn-submit = Назначить роль
 rbac-assign-btn-submitting = Назначение...
 rbac-assign-err-user-id-required = ID пользователя обязателен

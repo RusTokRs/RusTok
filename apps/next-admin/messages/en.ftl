@@ -949,11 +949,13 @@ rbac-btn-deleting = Deleting...
 
 # Assign Role Dialog
 rbac-assign-dialog-title = Assign Role to User
-rbac-assign-dialog-desc = Assign or update the permission role for a specific user ID.
+rbac-assign-dialog-desc = Assigning a role replaces the user's current roles in this tenant.
 rbac-assign-field-user-id = User ID (UUID)
 rbac-assign-field-user-id-placeholder = e.g. 00000000-0000-0000-0000-000000000000
 rbac-assign-field-role = Role
 rbac-assign-field-role-placeholder = Select a role
+rbac-assign-catalog-loading = Loading tenant roles...
+rbac-assign-catalog-empty = No persisted roles are available to select.
 rbac-assign-btn-submit = Assign Role
 rbac-assign-btn-submitting = Assigning...
 rbac-assign-err-user-id-required = User ID is required

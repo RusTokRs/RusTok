@@ -11,12 +11,13 @@ import {
 import { Input } from '@/shared/ui/shadcn/input';
 import { Label } from '@/shared/ui/shadcn/label';
 import { graphqlRequest } from '@/shared/api/graphql';
+import { useRbacReadAccess } from '@/shared/lib/rbac-read-access';
 import { useDashboardSessionScope, type DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
 import { toast } from 'sonner';
 import { useTranslations } from '@rustok/next-fluent/client';
-import { assignUserRole, listRoles, type RoleInfo } from '@rustok/rbac-admin';
+import { UserRoleDialog } from './user-role-dialog';
 
 interface UserDetail {
   id: string;
@@ -47,6 +48,8 @@ export default function UserDetailView({ userId }: { userId: string }) {
 
 function UserDetailSession({ userId, scope }: { userId: string; scope: DashboardSessionScope }) {
   const t = useTranslations('users');
+  const access = useRbacReadAccess();
+  const canAssignUserRoles = access.canAssignUserRoles && access.scope?.key === scope.key;
   const { tenantSlug, tenantId, sessionId } = scope;
   const opts = useMemo(
     () => ({ tenantSlug, tenantId, expectedSessionId: sessionId }),
@@ -54,46 +57,29 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
   );
 
   const [user, setUser] = useState<UserDetail | null>(null);
-  const [roles, setRoles] = useState<RoleInfo[]>([]);
+  const [roleDialogOpen, setRoleDialogOpen] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
   const [isEditing, setIsEditing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [editName, setEditName] = useState('');
-  // Empty means keep the persisted role; selecting a destination pins its UUID.
-  const [editRoleId, setEditRoleId] = useState('');
-  const assignableRoles = roles.filter((role): role is RoleInfo & { id: string } => Boolean(role.id));
+  useEffect(() => {
+    if (!canAssignUserRoles) setRoleDialogOpen(false);
+  }, [canAssignUserRoles]);
 
   useEffect(() => {
     let active = true;
     void (async () => {
       try {
-        const [userResult, rolesResult] = await Promise.allSettled([
-          graphqlRequest<{ id: string }, { user: UserDetail | null }>(
-            USER_QUERY,
-            { id: userId },
-            undefined,
-            tenantSlug,
-            opts
-          ),
-          listRoles(opts)
-        ]);
-
+        const data = await graphqlRequest<{ id: string }, { user: UserDetail | null }>(
+          USER_QUERY,
+          { id: userId },
+          undefined,
+          tenantSlug,
+          opts
+        );
         if (!active) return;
-        if (userResult.status !== 'fulfilled') {
-          throw userResult.reason;
-        }
-        const userData = userResult.value;
-        setUser(userData.user);
-        if (rolesResult.status === 'fulfilled') {
-          setRoles(rolesResult.value);
-        } else {
-          setRoles([]);
-          toast.error(t('toast.load.error'));
-        }
-        if (userData.user) {
-          setEditName(userData.user.name ?? '');
-          setEditRoleId('');
-        }
+        setUser(data.user);
+        setEditName(data.user?.name ?? '');
       } catch {
         if (active) toast.error(t('toast.detail.load.error'));
       } finally {
@@ -104,41 +90,22 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
   }, [userId, tenantSlug, opts, t]);
 
   const handleSave = async () => {
-    if (!user || isSaving) return;
+    if (!user || isSaving || roleDialogOpen) return;
     setIsSaving(true);
     try {
       const trimmedName = editName.trim() || null;
       const currentName = user.name?.trim() || null;
-      const destination = assignableRoles.find((role) => role.id === editRoleId);
-      if (editRoleId && !destination) {
-        throw new Error(t('toast.detail.update.error'));
-      }
-      let updatedUser = user;
-
       if (trimmedName !== currentName) {
         const data = await graphqlRequest<object, { updateUser: UserDetail }>(
           UPDATE_USER_MUTATION,
-          {
-            id: userId,
-            input: { name: trimmedName }
-          },
+          { id: userId, input: { name: trimmedName } },
           undefined,
           tenantSlug,
           opts
         );
-        updatedUser = data.updateUser;
-        setUser(updatedUser);
-        setEditName(updatedUser.name ?? '');
+        setUser(data.updateUser);
+        setEditName(data.updateUser.name ?? '');
       }
-
-      if (destination) {
-        const result = await assignUserRole({ userId, roleId: destination.id, roleSlug: destination.slug }, opts);
-        updatedUser = { ...updatedUser, role: result.role };
-      }
-
-      setUser(updatedUser);
-      setEditName(updatedUser.name ?? '');
-      setEditRoleId('');
       setIsEditing(false);
       toast.success(t('toast.detail.update.success'));
     } catch (err) {
@@ -151,7 +118,8 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
   };
 
   const handleDisable = async () => {
-    if (!user) return;
+    if (!user || isSaving || roleDialogOpen) return;
+    setIsSaving(true);
     try {
       const data = await graphqlRequest<
         { id: string; input: { status: string } },
@@ -169,6 +137,8 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
       toast.error(
         err instanceof Error ? err.message : t('toast.detail.deactivate.error')
       );
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -186,11 +156,16 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
         </Button>
         {!isEditing && (
           <>
-            <Button size='sm' onClick={() => setIsEditing(true)}>
+            <Button size='sm' onClick={() => setIsEditing(true)} disabled={isSaving || roleDialogOpen}>
               {t('detail.edit')}
             </Button>
+            {canAssignUserRoles && (
+              <Button size='sm' variant='outline' onClick={() => setRoleDialogOpen(true)} disabled={isSaving || roleDialogOpen}>
+                {t('action.change.role')}
+              </Button>
+            )}
             {user.status !== 'INACTIVE' && (
-              <Button size='sm' variant='destructive' onClick={handleDisable}>
+              <Button size='sm' variant='destructive' onClick={handleDisable} disabled={isSaving || roleDialogOpen}>
                 {t('detail.deactivate')}
               </Button>
             )}
@@ -207,7 +182,6 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
               disabled={isSaving}
               onClick={() => {
                 setEditName(user.name ?? '');
-                setEditRoleId('');
                 setIsEditing(false);
               }}
             >
@@ -233,26 +207,6 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
                   onChange={(e) => setEditName(e.target.value)}
                   placeholder={t('detail.name.placeholder')}
                 />
-              </div>
-              <div>
-                <Label htmlFor='edit-role'>{t('detail.role')}</Label>
-                <select
-                  id='edit-role'
-                  value={editRoleId}
-                  disabled={isSaving || assignableRoles.length === 0}
-                  onChange={(e) => setEditRoleId(e.target.value)}
-                  className='border-input bg-background ring-offset-background placeholder:text-muted-foreground focus-visible:ring-ring flex h-10 w-full rounded-md border px-3 py-2 text-sm focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:outline-none'
-                >
-                  <option value="">{user.role}</option>
-                  {editRoleId && !assignableRoles.some((role) => role.id === editRoleId) && (
-                    <option value={editRoleId} disabled>{t('toast.load.error')}</option>
-                  )}
-                  {assignableRoles.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.displayName} ({r.slug})
-                    </option>
-                  ))}
-                </select>
               </div>
             </div>
           ) : (
@@ -294,6 +248,18 @@ function UserDetailSession({ userId, scope }: { userId: string; scope: Dashboard
           )}
         </CardContent>
       </Card>
+      {canAssignUserRoles && roleDialogOpen && (
+        <UserRoleDialog
+          userId={userId}
+          scope={scope}
+          onClose={() => setRoleDialogOpen(false)}
+          onAssigned={(receipt) => {
+            setUser((current) => current && current.id.toLowerCase() === receipt.userId.toLowerCase()
+              ? { ...current, role: receipt.role }
+              : current);
+          }}
+        />
+      )}
     </div>
   );
 }

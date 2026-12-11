@@ -22,19 +22,21 @@ import {
 } from '@/shared/ui/shadcn/select';
 import { toast } from 'sonner';
 import { useRoleSubmission } from './use-role-submission';
-import { assignUserRole, type RoleInfo } from '../api/roles';
+import { assignUserRole, type AssignUserRolePayload, type RoleInfo } from '../api/roles';
 
 interface AssignRoleDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   roles: RoleInfo[];
+  catalogStatus?: 'loading' | 'ready' | 'error';
+  onRetryCatalog?: () => void;
   defaultRoleId?: string;
   defaultUserId?: string;
   token?: string | null;
   tenantSlug: string;
   tenantId: string;
   expectedSessionId: string;
-  onSuccess?: () => void;
+  onSuccess?: (receipt: AssignUserRolePayload) => void;
 }
 
 const UUID_REGEX =
@@ -53,6 +55,8 @@ function AssignRoleForm({
   open,
   onOpenChange,
   roles,
+  catalogStatus = 'ready',
+  onRetryCatalog,
   defaultRoleId,
   defaultUserId = '',
   token,
@@ -71,7 +75,7 @@ function AssignRoleForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pending.current) return;
+    if (pending.current || catalogStatus !== 'ready') return;
     const trimmedId = userId.trim();
     if (!trimmedId) {
       toast.error(t('assign.err.user.id.required'));
@@ -88,14 +92,14 @@ function AssignRoleForm({
 
     await submit(async () => {
       try {
-        await assignUserRole(
+        const receipt = await assignUserRole(
           { userId: trimmedId, roleId: selectedRole.id, roleSlug: selectedRole.slug },
           { token, tenantSlug, tenantId, expectedSessionId }
         );
         if (!mounted.current) return;
         toast.success(t('assign.toast.success'));
         onOpenChange(false);
-        onSuccess?.();
+        onSuccess?.(receipt);
       } catch (err: unknown) {
         if (!mounted.current) return;
         if (err instanceof Error) {
@@ -135,7 +139,7 @@ function AssignRoleForm({
               <Select
                 value={selectedRole?.id ?? ''}
                 onValueChange={setRoleId}
-                disabled={isSubmitting || eligibleRoles.length === 0}
+                disabled={isSubmitting || catalogStatus !== 'ready' || eligibleRoles.length === 0}
               >
                 <SelectTrigger id='role-select'>
                   <SelectValue
@@ -153,6 +157,22 @@ function AssignRoleForm({
                   ))}
                 </SelectContent>
               </Select>
+              {catalogStatus === 'loading' && (
+                <p role='status' className='text-muted-foreground text-xs'>{t('assign.catalog.loading')}</p>
+              )}
+              {catalogStatus === 'error' && (
+                <div className='flex items-center gap-3'>
+                  <p role='alert' className='text-destructive text-xs'>{t('load-error-desc')}</p>
+                  {onRetryCatalog && (
+                    <Button type='button' size='sm' variant='outline' onClick={onRetryCatalog}>
+                      {t('btn-retry')}
+                    </Button>
+                  )}
+                </div>
+              )}
+              {catalogStatus === 'ready' && eligibleRoles.length === 0 && (
+                <p role='status' className='text-muted-foreground text-xs'>{t('assign.catalog.empty')}</p>
+              )}
             </div>
           </div>
 
@@ -165,7 +185,7 @@ function AssignRoleForm({
             >
               {t('btn-cancel')}
             </Button>
-            <Button type='submit' disabled={isSubmitting || !selectedRole}>
+            <Button type='submit' disabled={isSubmitting || catalogStatus !== 'ready' || !selectedRole}>
               {isSubmitting
                 ? t('assign.btn.submitting')
                 : t('assign.btn.submit')}

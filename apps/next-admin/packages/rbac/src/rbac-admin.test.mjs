@@ -193,6 +193,14 @@ test('createRole only accepts an owner receipt for a persisted role matching the
   }
 });
 
+test('assignment catalog preserves an authoritative empty list and rejects malformed reads', async () => {
+  const catalog = (roles) => createApiModule(async () => ({ roles }));
+  assert.deepEqual(await catalog([]).listRoles(), []);
+  for (const malformed of [undefined, null, {}, 'admin']) {
+    await assert.rejects(() => catalog(malformed).listRoles(), /Invalid tenant role catalog/);
+  }
+});
+
 test('RBAC overview accepts an authoritative empty catalog without a second read', async () => {
   let calls = 0;
   const api = createApiModule(async (query) => {
@@ -603,4 +611,27 @@ test('role submissions reject a second write immediately and skip state updates 
   assert.equal(hook.pending.current, false);
   assert.equal(hook.mounted.current, false);
   assert.deepEqual(renderedStates, [true, false, true]);
+});
+
+test('both Users entry points use a single role dialog after the owner capability is observed', () => {
+  const auth = new URL('../../auth/src/users/components/', import.meta.url);
+  const cell = readFileSync(new URL('users-table/cell-action.tsx', auth), 'utf8');
+  const detail = readFileSync(new URL('user-detail-view.tsx', auth), 'utf8');
+  const dialog = readFileSync(new URL('user-role-dialog.tsx', auth), 'utf8');
+  const access = readFileSync(
+    new URL('../../../src/shared/lib/rbac-read-access.tsx', import.meta.url), 'utf8'
+  );
+
+  assert.match(access, /rbacWriteCapabilities\s*\{\s*assignUserRoles\s*\}/);
+  assert.match(access, /assignUserRoles\s*===\s*true/);
+  for (const entry of [cell, detail]) {
+    assert.match(entry, /canAssignUserRoles/);
+    assert.match(entry, /<UserRoleDialog/);
+    assert.doesNotMatch(entry, /listRoles\(|assignUserRole\(/);
+  }
+  assert.match(dialog, /access\.scope\?\.key\s*!==\s*scope\.key/);
+  assert.match(dialog, /expectedSessionId: sessionId/);
+  assert.match(dialog, /defaultUserId=\{userId\}/);
+  assert.match(cell, /onAssigned=\{onRoleAssigned\}/);
+  assert.doesNotMatch(cell, /router\.refresh/);
 });

@@ -80,7 +80,7 @@ const CreatedHeader: React.FC<{ column: any }> = ({ column }) => {
   );
 };
 
-export const columns: ColumnDef<StockFeatures, User, any>[] = [
+const userColumns: ColumnDef<StockFeatures, User, any>[] = [
   {
     id: 'select',
     header: SelectHeader,
@@ -192,10 +192,16 @@ export const columns: ColumnDef<StockFeatures, User, any>[] = [
         </span>
       );
     }
-  },
-  {
-    id: 'actions',
-    cell: ({ row }) => <CellAction data={row.original} />,
-    size: 50
   }
 ];
+
+export function createColumns(onRoleAssigned: () => void): typeof userColumns {
+  return [
+    ...userColumns,
+    {
+      id: 'actions',
+      cell: ({ row }) => <CellAction data={row.original} onRoleAssigned={onRoleAssigned} />,
+      size: 50
+    }
+  ];
+}

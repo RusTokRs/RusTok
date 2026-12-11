@@ -218,6 +218,9 @@ export async function listRoles(opts: GqlOpts = {}): Promise<RoleInfo[]> {
     opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
   );
+  if (!Array.isArray(data.roles)) {
+    throw new Error('Invalid tenant role catalog');
+  }
   return data.roles;
 }
 

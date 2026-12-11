@@ -48,14 +48,14 @@ export default function UsersView() {
       { tenantId: scope.tenantId, expectedSessionId: scope.sessionId }
     );
   }, [scope, page, perPage, search, roleFilter, statusFilter, t]);
-  const { result } = useAdminQuery(fetchUsers);
+  const { result, reload } = useAdminQuery(fetchUsers);
   if (result.status === 'loading') return <p role='status'>{t('detail.loading')}</p>;
   if (result.status === 'error') return <p role='alert'>{result.message}</p>;
   const { edges, pageInfo } = result.data.users;
 
   return (
     <div className='flex flex-1 flex-col space-y-4'>
-      <UsersTable data={edges.map((edge) => edge.node)} totalItems={pageInfo.totalCount} />
+      <UsersTable data={edges.map((edge) => edge.node)} totalItems={pageInfo.totalCount} onRoleAssigned={reload} />
     </div>
   );
 }

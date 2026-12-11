@@ -142,6 +142,11 @@ manage definitions but cannot assign users. Both clients use the owner's
 permission predicates, and current transaction authority still governs
 every mutation.
 
+The Next Admin Users table and profile use the same assignment dialog and
+session-scoped owner hint. The table reloads its results after the owner
+acknowledges the assignment; a profile name change never submits a role
+assignment as part of the same save action.
+
 Leptos role create/edit/delete and assignment keep the overview session and
 tenant bound to the draft. Native checks the routed tenant UUID and authenticated
 session before dispatch; standalone GraphQL checks the routed tenant and bearer

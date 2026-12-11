@@ -6,7 +6,16 @@ import { graphqlRequest } from '@/shared/api/graphql';
 import { useDashboardSessionScope, type DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 
 type Status = 'pending' | 'allowed' | 'denied' | 'unavailable';
-type Access = { status: Status; scope: DashboardSessionScope | null; retry: () => void };
+type Access = {
+  status: Status;
+  canAssignUserRoles: boolean;
+  scope: DashboardSessionScope | null;
+  retry: () => void;
+};
+type RbacAccessResponse = {
+  rbacReadAllowed: boolean;
+  rbacWriteCapabilities?: { assignUserRoles?: unknown } | null;
+};
 const RbacReadContext = React.createContext<Access | null>(null);
 
 export function RbacReadAccessProvider({ children }: { children: React.ReactNode }) {
@@ -18,30 +27,37 @@ export function RbacReadAccessProvider({ children }: { children: React.ReactNode
   const [observation, setObservation] = React.useState<{
     request: NonNullable<typeof request>;
     status: Status;
+    canAssignUserRoles: boolean;
   } | null>(null);
 
   React.useEffect(() => {
     if (!request) return;
     let active = true;
-    graphqlRequest<undefined, { rbacReadAllowed: boolean }>(
-      'query RbacReadAccess { rbacReadAllowed }',
+    graphqlRequest<undefined, RbacAccessResponse>(
+      'query RbacReadAccess { rbacReadAllowed rbacWriteCapabilities { assignUserRoles } }',
       undefined, null, request.scope.tenantSlug, {
         tenantId: request.scope.tenantId,
         expectedSessionId: request.scope.sessionId
       }
     ).then(data => {
       if (typeof data.rbacReadAllowed !== 'boolean') throw new Error('Invalid RBAC read decision');
-      if (active) setObservation({ request, status: data.rbacReadAllowed ? 'allowed' : 'denied' });
+      if (active) setObservation({
+        request,
+        status: data.rbacReadAllowed ? 'allowed' : 'denied',
+        canAssignUserRoles: data.rbacWriteCapabilities?.assignUserRoles === true
+      });
     }).catch(() => {
-      if (active) setObservation({ request, status: 'unavailable' });
+      if (active) setObservation({ request, status: 'unavailable', canAssignUserRoles: false });
     });
     return () => { active = false; };
   }, [request]);
 
+  const currentObservation = observation?.request === request ? observation : null;
   const status: Status = loading ? 'pending' : !scope
-    ? 'denied' : observation && observation.request === request ? observation.status : 'pending';
+    ? 'denied' : currentObservation?.status ?? 'pending';
+  const canAssignUserRoles = status === 'allowed' && currentObservation?.canAssignUserRoles === true;
   const retry = React.useCallback(() => setAttempt(n => n + 1), []);
-  return <RbacReadContext.Provider value={{ status, scope, retry }}>
+  return <RbacReadContext.Provider value={{ status, canAssignUserRoles, scope, retry }}>
     {children}
   </RbacReadContext.Provider>;
 }
