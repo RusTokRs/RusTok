@@ -52,7 +52,8 @@ impl ForumImportWriteService {
         let relation_service = super::mention_relation::MentionRelationService::new(
             self.db.clone(),
             Some(self.event_bus.clone()),
-        );
+        )
+        .with_mention_reader(self.mention_reader.clone());
 
         let mut prepared_topics = Vec::with_capacity(relations.writes.topics.len());
         for record in &relations.writes.topics {
@@ -321,11 +322,21 @@ pub struct ForumImportWriteResult {
 pub struct ForumImportWriteService {
     db: DatabaseConnection,
     event_bus: TransactionalEventBus,
+    mention_reader: Option<crate::SharedForumMentionReader>,
 }
 
 impl ForumImportWriteService {
     pub fn new(db: DatabaseConnection, event_bus: TransactionalEventBus) -> Self {
-        Self { db, event_bus }
+        Self {
+            db,
+            event_bus,
+            mention_reader: None,
+        }
+    }
+
+    pub fn with_mention_reader(mut self, reader: Option<crate::SharedForumMentionReader>) -> Self {
+        self.mention_reader = reader;
+        self
     }
 
     /// Applies one bounded, self-contained 34M relation batch in exactly one
@@ -351,7 +362,8 @@ impl ForumImportWriteService {
         let relation_service = super::mention_relation::MentionRelationService::new(
             self.db.clone(),
             Some(self.event_bus.clone()),
-        );
+        )
+        .with_mention_reader(self.mention_reader.clone());
 
         // Re-run owner content admission before opening the transaction. These
         // preparations read current owner schemas but do not mutate Forum state.

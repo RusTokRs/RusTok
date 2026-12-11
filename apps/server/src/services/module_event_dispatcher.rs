@@ -480,6 +480,13 @@ pub fn build_shared_runtime_extensions_with_host_providers(
             Arc::new(rustok_profiles::ProfilePresentationService::new(db.clone()));
         extensions.insert(reader);
     }
+    // Bind mention admission only when both owners are present in this distribution.
+    #[cfg(all(feature = "mod-forum", feature = "mod-profiles"))]
+    if registry.contains("forum") && registry.contains("profiles") {
+        let reader: rustok_forum::SharedForumMentionReader =
+            Arc::new(rustok_profiles::ProfileService::new(db.clone()));
+        extensions.insert(reader);
+    }
     // Finalize the selected Media presentation port before any capability factory,
     // event listener, scheduler, or API captures this extension generation.
     crate::services::profile_media_public_image_runtime::register_profile_media_public_image_provider(
@@ -1129,6 +1136,58 @@ mod tests {
             } else {
                 assert!(from_extensions.is_none());
                 assert!(in_host.is_none());
+            }
+        }
+    }
+
+    #[cfg(all(feature = "mod-forum", feature = "mod-profiles"))]
+    #[tokio::test]
+    async fn mention_reader_is_published_only_when_both_owners_are_selected() {
+        use rustok_forum::{ForumModule, SharedForumMentionReader};
+        use rustok_profiles::ProfilesModule;
+        use std::sync::Arc;
+
+        let settings = RustokSettings::default();
+        let db = sea_orm::Database::connect("sqlite::memory:")
+            .await
+            .expect("in-memory sqlite should connect");
+
+        for (forum_selected, profiles_selected) in
+            [(false, false), (true, false), (false, true), (true, true)]
+        {
+            let mut registry = ModuleRegistry::new();
+            if forum_selected {
+                registry = registry.register(ForumModule);
+            }
+            if profiles_selected {
+                registry = registry.register(ProfilesModule::new());
+            }
+            let runtime_ctx = crate::services::server_runtime_context::ServerRuntimeContext::new(
+                db.clone(),
+                settings.clone(),
+            );
+            let extensions = build_shared_runtime_extensions_with_host_providers(
+                &registry,
+                &settings,
+                runtime_ctx,
+                crate::auth::test_auth_config(
+                    "test-secret-key-for-unit-tests-only-32bytes!".to_string(),
+                ),
+            )
+            .expect("host runtime extensions should initialize");
+            let from_extensions = extensions.get::<SharedForumMentionReader>();
+            let host =
+                extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+            let from_host = host.shared_get::<SharedForumMentionReader>();
+
+            if forum_selected && profiles_selected {
+                assert!(Arc::ptr_eq(
+                    from_extensions.expect("both owners must publish the mention reader"),
+                    &from_host.expect("host must preserve the provider"),
+                ));
+            } else {
+                assert!(from_extensions.is_none());
+                assert!(from_host.is_none());
             }
         }
     }

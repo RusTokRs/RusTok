@@ -40,6 +40,7 @@ pub struct ForumGraphqlRuntimeData {
     attachment_hold_media: Option<Arc<dyn MediaAssetReadPort>>,
     notification_reconciliation: Option<Arc<dyn NotificationInboxReconciliationInspectPort>>,
     taxonomy_port: Option<Arc<dyn ForumTaxonomyPort>>,
+    mention_reader: Option<crate::SharedForumMentionReader>,
     profile_summary_reader: Option<Arc<dyn ProfileSummaryReader>>,
 }
 
@@ -89,6 +90,7 @@ pub fn attach_schema_data(
         attachment_hold_media,
         notification_reconciliation,
         taxonomy_port,
+        mention_reader: inputs.shared_get::<crate::SharedForumMentionReader>(),
         profile_summary_reader: inputs.shared_get::<Arc<dyn ProfileSummaryReader>>(),
     })
 }
@@ -194,7 +196,9 @@ impl ForumGraphqlRuntimeData {
         if let Some(taxonomy) = self.taxonomy_port.clone() {
             service = service.with_taxonomy_port(taxonomy);
         }
-        let service = service.with_settings_providers(self.settings_providers.clone());
+        let service = service
+            .with_settings_providers(self.settings_providers.clone())
+            .with_mention_reader(self.mention_reader.clone());
         match self.posting_policy_facts.clone() {
             Some(composer) => service.with_posting_policy_facts(composer),
             None => service,
@@ -234,7 +238,8 @@ impl ForumGraphqlRuntimeData {
     ) -> crate::ForumQuoteCommandService {
         let mut service = crate::ForumQuoteCommandService::new(db)
             .with_settings_providers(self.settings_providers.clone())
-            .with_quote_audience_facts(self.audience_facts.clone());
+            .with_quote_audience_facts(self.audience_facts.clone())
+            .with_mention_reader(self.mention_reader.clone());
         if let Some(taxonomy) = self.taxonomy_port.clone() {
             service = service.with_taxonomy_port(taxonomy);
         }
@@ -285,7 +290,9 @@ impl ForumGraphqlRuntimeData {
             Some(port) => service.with_taxonomy_port(port),
             None => service,
         };
-        let service = service.with_settings_providers(self.settings_providers.clone());
+        let service = service
+            .with_settings_providers(self.settings_providers.clone())
+            .with_mention_reader(self.mention_reader.clone());
         match self.posting_policy_facts.clone() {
             Some(composer) => service.with_posting_policy_facts(composer),
             None => service,

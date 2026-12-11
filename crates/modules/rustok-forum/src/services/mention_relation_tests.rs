@@ -1999,3 +1999,41 @@ async fn revoked_mention_target_is_not_persisted() {
         0
     );
 }
+
+#[tokio::test]
+async fn missing_mention_reader_denies_only_identity_bound_mentions() {
+    let db = Database::connect("sqlite::memory:").await.expect("sqlite");
+    let service = MentionRelationService::new(db, None);
+    let tenant = Uuid::new_v4();
+    let topic = ForumContentTarget::topic(Uuid::new_v4());
+    for body in ["No mentions", "Notify @moderators"] {
+        service
+            .prepare(
+                tenant,
+                topic,
+                "en",
+                &document(body),
+                &SecurityContext::system(),
+                [],
+            )
+            .await
+            .expect("a write without individual mentions needs no Profiles reader");
+    }
+    let rejected = service
+        .prepare(
+            tenant,
+            topic,
+            "en",
+            &document("Hello @alice"),
+            &SecurityContext::system(),
+            [],
+        )
+        .await;
+    assert!(matches!(
+        rejected,
+        Err(crate::ForumError::CapabilityUnavailable {
+            code: "FORUM_MENTION_PROFILES_UNAVAILABLE",
+            ..
+        })
+    ));
+}

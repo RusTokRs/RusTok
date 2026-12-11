@@ -65,6 +65,14 @@ impl TopicService {
         }
     }
 
+    pub(crate) fn with_mention_reader(
+        mut self,
+        reader: Option<crate::SharedForumMentionReader>,
+    ) -> Self {
+        self.inner = self.inner.with_mention_reader(reader);
+        self
+    }
+
     pub fn with_settings_providers(mut self, settings: ForumSettingsProviders) -> Self {
         self.inner = self.inner.with_settings_providers(settings.clone());
         self.settings = settings;

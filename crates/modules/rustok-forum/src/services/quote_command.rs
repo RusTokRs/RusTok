@@ -61,6 +61,7 @@ pub struct ForumQuoteCommandService {
     settings: ForumSettingsProviders,
     quote_taxonomy: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
     quote_facts: Option<crate::SharedForumAudienceFactsPort>,
+    mention_reader: Option<crate::SharedForumMentionReader>,
     quote_context: Option<rustok_api::PortContext>,
 }
 
@@ -72,12 +73,18 @@ impl ForumQuoteCommandService {
             settings: ForumSettingsProviders::default(),
             quote_taxonomy: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
             quote_facts: None,
+            mention_reader: None,
             quote_context: None,
         }
     }
 
     pub fn with_event_bus(mut self, event_bus: rustok_core::events::TransactionalEventBus) -> Self {
         self.event_bus = Some(event_bus);
+        self
+    }
+
+    pub fn with_mention_reader(mut self, reader: Option<crate::SharedForumMentionReader>) -> Self {
+        self.mention_reader = reader;
         self
     }
 
@@ -187,7 +194,8 @@ impl ForumQuoteCommandService {
                 "Forum quote publication requires the host event publisher".to_owned(),
             ))
         })?;
-        let relations = MentionRelationService::new(self.db.clone(), Some(event_bus));
+        let relations = MentionRelationService::new(self.db.clone(), Some(event_bus))
+            .with_mention_reader(self.mention_reader.clone());
         let prepared = relations
             .prepare(tenant_id, target, &locale, &document, &security, quotes)
             .await?

@@ -341,9 +341,14 @@ remains mandatory in the canonical plan.
 ### Mention events and relation owner read
 - The mention contract and import preparation share Profiles' public handle grammar.
   The narrow lookup port returns only admitted tenant, user and handle identities.
+  The host publishes `SharedForumMentionReader` only when both Forum and Profiles
+  are selected. GraphQL, REST and native commands forward it; standalone and
+  import callers can bind the reader explicitly with `with_mention_reader`.
+  Plain content and moderator-audience mentions need no Profiles provider.
+  Writes containing individual mentions fail closed when the provider is absent.
   The Forum relation owner revalidates the exact identity before persistence.
-  It still constructs the embedded Profiles reader, which reads on its own
-  connection; the recheck is not an atomic cross-owner transaction fence.
+  The embedded Profiles reader still uses its own connection, so the recheck is
+  not an atomic cross-owner transaction fence.
 
 - `ForumMentionEvent` is a sealed `rustok-events` family with v1 `forum.mention.user_added` and `forum.mention.audience_added` contracts.
 - Event payloads contain the source kind/ID/relation revision/locale plus resolved user ID or typed audience; they contain no contact data, profile handle snapshot or rendered body.

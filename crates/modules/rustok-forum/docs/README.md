@@ -100,8 +100,10 @@ solution reconciliation uses the same topic visibility rule.
 - GraphQL author presentation also uses the same optional Profiles port, with
   the request audience attached by the host. Mention resolution uses the
   narrower Profiles mention port and import preparation uses the published
-  handle grammar. The relation service still constructs the embedded reader;
-  deployment selection and a transaction-bound recheck remain separate work;
+  handle grammar. The host selects the reader for GraphQL, REST and native
+  commands; standalone import callers bind it explicitly. Text without
+  individual mentions does not require Profiles. The embedded reader still
+  uses its own connection for revalidation, not a shared transaction;
 - uses `rustok-channel` for visibility and SEO gating;
 - the canonical `use_reactions` engagement setting is persisted in static module
   settings and consumed through the tenant-module runtime API. Forum never imports

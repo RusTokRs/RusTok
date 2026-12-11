@@ -604,6 +604,15 @@ impl ReplyService {
         }
     }
 
+    pub(crate) fn with_mention_reader(
+        mut self,
+        reader: Option<crate::SharedForumMentionReader>,
+    ) -> Self {
+        self.inner = self.inner.with_mention_reader(reader.clone());
+        self.relations = self.relations.with_mention_reader(reader);
+        self
+    }
+
     pub fn with_taxonomy_port(
         mut self,
         port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,

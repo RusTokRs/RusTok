@@ -133,7 +133,8 @@ async fn storefront_topic_create_native(
             None => TopicService::new(db, event_bus),
         }
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
-        .with_settings_providers(settings_providers);
+        .with_settings_providers(settings_providers)
+        .with_mention_reader(runtime_ctx.shared_get::<rustok_forum::SharedForumMentionReader>());
         let topic = service
             .create_command_with_audience_context(
                 tenant.id,
@@ -251,7 +252,8 @@ async fn storefront_reply_create_native(
             None => ReplyService::new(db, event_bus),
         }
         .with_taxonomy_port(forum_taxonomy_port(&runtime_ctx))
-        .with_settings_providers(settings_providers);
+        .with_settings_providers(settings_providers)
+        .with_mention_reader(runtime_ctx.shared_get::<rustok_forum::SharedForumMentionReader>());
         let reply = service
             .create_command_with_audience_context(
                 tenant.id,

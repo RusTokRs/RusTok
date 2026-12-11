@@ -36,6 +36,7 @@ pub struct ReplyService {
     settings: ForumSettingsProviders,
     taxonomy_port: std::sync::Arc<dyn crate::ForumTaxonomyPort>,
     quote_facts: Option<crate::SharedForumAudienceFactsPort>,
+    mention_reader: Option<crate::SharedForumMentionReader>,
     quote_context: Option<rustok_api::PortContext>,
 }
 
@@ -47,8 +48,17 @@ impl ReplyService {
             settings: ForumSettingsProviders::default(),
             taxonomy_port: std::sync::Arc::new(crate::NoopForumTaxonomyPort),
             quote_facts: None,
+            mention_reader: None,
             quote_context: None,
         }
+    }
+
+    pub(crate) fn with_mention_reader(
+        mut self,
+        reader: Option<crate::SharedForumMentionReader>,
+    ) -> Self {
+        self.mention_reader = reader;
+        self
     }
 
     pub fn with_settings_providers(mut self, settings: ForumSettingsProviders) -> Self {
@@ -788,7 +798,8 @@ impl ReplyService {
         let relation_service = super::mention_relation::MentionRelationService::new(
             self.db.clone(),
             Some(self.event_bus.clone()),
-        );
+        )
+        .with_mention_reader(self.mention_reader.clone());
         let prepared_relations = relation_service
             .prepare(
                 tenant_id,

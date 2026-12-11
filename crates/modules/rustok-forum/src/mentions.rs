@@ -9,6 +9,9 @@ use uuid::Uuid;
 
 use crate::error::{ForumError, ForumResult};
 
+/// Deployment-selected reader for Forum mention admission.
+pub type SharedForumMentionReader = std::sync::Arc<dyn ProfileMentionReader>;
+
 pub const FORUM_MAX_MENTION_TARGETS_PER_REVISION: usize = 32;
 pub const FORUM_MAX_QUOTE_REFERENCES_PER_REVISION: usize = 32;
 pub const FORUM_MENTION_PROFILES_CAPABILITY: &str = "forum.mentions.profiles";
@@ -402,6 +405,23 @@ pub async fn resolve_forum_mentions(
     requested_locale: Option<&str>,
     tenant_default_locale: Option<&str>,
 ) -> ForumResult<ForumResolvedMentions> {
+    resolve_forum_mentions_with_reader(
+        Some(profiles),
+        tenant_id,
+        candidates,
+        requested_locale,
+        tenant_default_locale,
+    )
+    .await
+}
+
+pub(crate) async fn resolve_forum_mentions_with_reader(
+    profiles: Option<&dyn ProfileMentionReader>,
+    tenant_id: Uuid,
+    candidates: ForumMentionCandidates,
+    requested_locale: Option<&str>,
+    tenant_default_locale: Option<&str>,
+) -> ForumResult<ForumResolvedMentions> {
     ensure_mention_limit(
         candidates.target_count(),
         FORUM_MAX_MENTION_TARGETS_PER_REVISION,
@@ -414,6 +434,7 @@ pub async fn resolve_forum_mentions(
         });
     }
     let profiles_by_handle = profiles
+        .ok_or_else(mention_reader_unavailable)?
         .find_mention_targets(tenant_id, &handles, requested_locale, tenant_default_locale)
         .await
         .map_err(map_profile_mention_error)?;
@@ -691,6 +712,13 @@ pub(crate) fn validate_resolved_profile(
         return Err(ForumError::mention_target_unavailable());
     }
     Ok(())
+}
+
+pub(crate) const fn mention_reader_unavailable() -> ForumError {
+    ForumError::capability_unavailable(
+        FORUM_MENTION_PROFILES_CAPABILITY,
+        "FORUM_MENTION_PROFILES_UNAVAILABLE",
+    )
 }
 
 fn map_profile_mention_error(error: ProfileMentionReadError) -> ForumError {

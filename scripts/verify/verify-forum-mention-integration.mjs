@@ -132,6 +132,37 @@ for (const forbidden of [
     failures.push(`crates/modules/rustok-forum/src/mentions.rs: mention resolution must not reintroduce per-handle Profiles reads: ${forbidden}`);
   }
 }
+const forumManifest = read("crates/modules/rustok-forum/Cargo.toml");
+const hostExtensions = read("apps/server/src/services/module_event_dispatcher.rs");
+if (/^rustok-profiles\s*=|dep:rustok-profiles"/m.test(forumManifest)) {
+  failures.push("Forum must not require the Profiles owner at build time");
+}
+if (mentionService.includes("ProfileService::new")) {
+  failures.push("Forum must not construct a Profiles mention reader");
+}
+requireOrder(
+  hostExtensions,
+  [
+    'if registry.contains("forum") && registry.contains("profiles")',
+    "let reader: rustok_forum::SharedForumMentionReader",
+    "rustok_profiles::ProfileService::new(db.clone())",
+    "extensions.insert(reader);",
+  ],
+  "host must publish mention admission only for the selected owner pair",
+);
+requireText(mentionSource, "FORUM_MENTION_PROFILES_UNAVAILABLE", "individual mentions must fail closed without Profiles");
+for (const [path, minBindings] of [
+  ["crates/modules/rustok-forum/src/graphql/runtime_data.rs", 3],
+  ["crates/modules/rustok-forum/src/controllers/mod.rs", 3],
+  ["crates/modules/rustok-forum/src/services/import_write.rs", 2],
+  ["crates/modules/rustok-forum/storefront/src/transport/composer_native_server.rs", 2],
+  ["crates/modules/rustok-forum/admin/src/transport/reply_create_native_server_adapter.rs", 1],
+]) {
+  const calls = read(path).match(/\.with_mention_reader\(/g) ?? [];
+  if (calls.length < minBindings) {
+    failures.push(`${path}: each mention-aware command path must forward its selected reader`);
+  }
+}
 // The owner entrypoints and their delegates are declared by the contract; the guard reads them from
 // there so a renamed method keeps the delegation honest instead of pinning one spelling.
 for (const [entryKey, entry] of Object.entries(contract.owner_entrypoints ?? {})) {

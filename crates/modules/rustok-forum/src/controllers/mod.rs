@@ -46,6 +46,7 @@ pub struct ForumHttpRuntime {
     audience_facts: Option<SharedForumAudienceFactsPort>,
     posting_policy_facts: Option<SharedForumPostingPolicyFactsComposer>,
     settings_providers: ForumSettingsProviders,
+    mention_reader: Option<crate::SharedForumMentionReader>,
     taxonomy_port: Arc<dyn ForumTaxonomyPort>,
 }
 
@@ -76,6 +77,7 @@ impl ForumHttpRuntime {
             .with_settings_providers(self.settings_providers.clone())
             .with_taxonomy_port(self.taxonomy_port.clone())
             .with_quote_audience_facts(self.audience_facts.clone())
+            .with_mention_reader(self.mention_reader.clone())
     }
 
     fn topic_service(&self) -> crate::TopicService {
@@ -88,6 +90,7 @@ impl ForumHttpRuntime {
         let service = service
             .with_settings_providers(self.settings_providers.clone())
             .with_taxonomy_port(self.taxonomy_port.clone());
+        let service = service.with_mention_reader(self.mention_reader.clone());
         match self.posting_policy_facts.clone() {
             Some(composer) => service.with_posting_policy_facts(composer),
             None => service,
@@ -104,6 +107,7 @@ impl ForumHttpRuntime {
         let service = service
             .with_taxonomy_port(self.taxonomy_port.clone())
             .with_settings_providers(self.settings_providers.clone());
+        let service = service.with_mention_reader(self.mention_reader.clone());
         match self.posting_policy_facts.clone() {
             Some(composer) => service.with_posting_policy_facts(composer),
             None => service,
@@ -177,6 +181,7 @@ impl ForumHttpRuntime {
             event_bus,
             audience_facts: runtime.shared_get::<SharedForumAudienceFactsPort>(),
             posting_policy_facts: runtime.shared_get::<SharedForumPostingPolicyFactsComposer>(),
+            mention_reader: runtime.shared_get::<crate::SharedForumMentionReader>(),
             settings_providers,
             taxonomy_port,
         })
@@ -652,6 +657,7 @@ mod tests {
             event_bus,
             audience_facts: None,
             posting_policy_facts: None,
+            mention_reader: None,
             settings_providers: crate::ForumSettingsProviders::default(),
             taxonomy_port: Arc::new(NoopForumTaxonomyPort),
         }
@@ -720,6 +726,7 @@ mod tests {
                 event_bus,
                 audience_facts: None,
                 posting_policy_facts: None,
+                mention_reader: None,
                 settings_providers: crate::ForumSettingsProviders::default(),
                 taxonomy_port: Arc::new(NoopForumTaxonomyPort),
             }

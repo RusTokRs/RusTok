@@ -16367,7 +16367,6 @@ dependencies = [
  "rustok-notifications",
  "rustok-outbox",
  "rustok-outbox-storage",
- "rustok-profiles",
  "rustok-profiles-ports",
  "rustok-reactions",
  "rustok-seo-targets",

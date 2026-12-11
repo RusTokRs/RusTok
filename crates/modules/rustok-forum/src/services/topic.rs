@@ -345,6 +345,7 @@ pub struct TopicService {
     settings: ForumSettingsProviders,
     taxonomy_port: Arc<dyn ForumTaxonomyPort>,
     quote_facts: Option<crate::SharedForumAudienceFactsPort>,
+    mention_reader: Option<crate::SharedForumMentionReader>,
     quote_context: Option<rustok_api::PortContext>,
     posting_policy_facts: Option<crate::SharedForumPostingPolicyFactsComposer>,
 }
@@ -357,9 +358,18 @@ impl TopicService {
             settings: ForumSettingsProviders::default(),
             taxonomy_port: Arc::new(NoopForumTaxonomyPort),
             quote_facts: None,
+            mention_reader: None,
             quote_context: None,
             posting_policy_facts: None,
         }
+    }
+
+    pub(crate) fn with_mention_reader(
+        mut self,
+        reader: Option<crate::SharedForumMentionReader>,
+    ) -> Self {
+        self.mention_reader = reader;
+        self
     }
 
     pub fn with_settings_providers(mut self, settings: ForumSettingsProviders) -> Self {
@@ -1746,7 +1756,8 @@ impl TopicService {
         let relation_service = super::mention_relation::MentionRelationService::new(
             self.db.clone(),
             Some(self.event_bus.clone()),
-        );
+        )
+        .with_mention_reader(self.mention_reader.clone());
         let prepared_relations = relation_service
             .prepare(
                 tenant_id,
@@ -2016,7 +2027,8 @@ impl TopicService {
         let relation_service = super::mention_relation::MentionRelationService::new(
             self.db.clone(),
             Some(self.event_bus.clone()),
-        );
+        )
+        .with_mention_reader(self.mention_reader.clone());
         let (prepared_relations, quote_expectation) =
             if let Some(body) = prepared_relation_body.as_ref() {
                 let source = crate::mentions::ForumContentTarget::topic(topic_id);

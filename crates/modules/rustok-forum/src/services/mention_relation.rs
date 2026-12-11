@@ -6,7 +6,7 @@ use crate::error::{ForumError, ForumResult};
 use crate::mentions::{
     FORUM_MAX_QUOTE_REFERENCES_PER_REVISION, ForumContentTarget, ForumContentTargetKind,
     ForumMentionAudience, ForumMentionPolicy, ForumQuoteReference, ForumResolvedMentions,
-    ForumRevisionIdentity, extract_forum_mention_candidates, resolve_forum_mentions,
+    ForumRevisionIdentity, extract_forum_mention_candidates, resolve_forum_mentions_with_reader,
     validate_forum_quote_references,
 };
 use chrono::Utc;
@@ -16,8 +16,6 @@ use rustok_api::{
 use rustok_core::events::TransactionalEventBus;
 use rustok_core::{PermissionScope, SecurityContext};
 use rustok_events::ForumMentionEvent;
-use rustok_profiles::ProfileService;
-use rustok_profiles_ports::ProfileMentionReader;
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::{NotSet, Set},
@@ -207,7 +205,7 @@ fn validate_import_relation_source(
 
 pub(crate) struct MentionRelationService {
     db: DatabaseConnection,
-    profiles: Arc<dyn ProfileMentionReader>,
+    profiles: Option<crate::SharedForumMentionReader>,
     event_bus: Option<TransactionalEventBus>,
 }
 
@@ -281,22 +279,26 @@ impl MentionRelationSyncResult {
 impl MentionRelationService {
     pub(crate) fn new(db: DatabaseConnection, event_bus: Option<TransactionalEventBus>) -> Self {
         Self {
-            profiles: Arc::new(ProfileService::new(db.clone())),
+            profiles: None,
             db,
             event_bus,
         }
     }
 
+    pub(crate) fn with_mention_reader(
+        mut self,
+        reader: Option<crate::SharedForumMentionReader>,
+    ) -> Self {
+        self.profiles = reader;
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn with_profiles(
         db: DatabaseConnection,
-        profiles: Arc<dyn ProfileMentionReader>,
+        profiles: crate::SharedForumMentionReader,
     ) -> Self {
-        Self {
-            db,
-            profiles,
-            event_bus: None,
-        }
+        Self::new(db, None).with_mention_reader(Some(profiles))
     }
 
     async fn revalidate_resolved(&self, prepared: &PreparedMentionRelations) -> ForumResult<()> {
@@ -311,6 +313,8 @@ impl MentionRelationService {
             .collect::<Vec<_>>();
         let fresh = self
             .profiles
+            .as_deref()
+            .ok_or_else(crate::mentions::mention_reader_unavailable)?
             .find_mention_targets(
                 prepared.tenant_id,
                 &handles,
@@ -363,8 +367,8 @@ impl MentionRelationService {
             ..ForumMentionPolicy::default()
         };
         let candidates = extract_forum_mention_candidates(document, policy)?;
-        let resolved = resolve_forum_mentions(
-            self.profiles.as_ref(),
+        let resolved = resolve_forum_mentions_with_reader(
+            self.profiles.as_deref(),
             tenant_id,
             candidates,
             Some(&locale),
