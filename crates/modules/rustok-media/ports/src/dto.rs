@@ -6,6 +6,13 @@ use uuid::Uuid;
 pub const DEFAULT_MAX_SIZE: u64 = 50 * 1024 * 1024;
 pub const ALLOWED_MIME_PREFIXES: &[&str] = &["image/", "video/", "audio/", "application/pdf"];
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MediaUsageSnapshot {
+    pub tenant_id: Uuid,
+    pub file_count: i64,
+    pub total_bytes: i64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MediaItem {
     pub id: Uuid,

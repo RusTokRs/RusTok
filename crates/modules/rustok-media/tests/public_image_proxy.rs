@@ -3,7 +3,8 @@ use std::time::Duration;
 use bytes::Bytes;
 use rustok_api::{PortActor, PortContext, PortErrorKind};
 use rustok_media::{
-    MediaPublicImageReadPort, MediaPublicImageService, MediaService, UploadInput, migrations,
+    MediaAdminPort, MediaPublicImageReadPort, MediaPublicImageService, MediaService, UploadInput,
+    migrations,
 };
 use rustok_storage::{LocalStorageConfig, StorageRuntime};
 use sea_orm::{ConnectionTrait, Database, DbBackend, Statement};
@@ -456,8 +457,9 @@ async fn public_image_pages_filter_before_counting_and_offset() {
         assert_eq!(total, expected, "literal filename filter: {term:?}");
         assert_eq!(items.len() as u64, expected);
     }
-    let (page_two, search_total) = service
-        .list_with_filters(tenant_id, 1, 1, true, Some("Герб"))
+    let admin: &dyn MediaAdminPort = &service;
+    let (page_two, search_total) = admin
+        .list(tenant_id, 1, 1, true, Some("Герб"))
         .await
         .unwrap();
     assert_eq!(search_total, 2);

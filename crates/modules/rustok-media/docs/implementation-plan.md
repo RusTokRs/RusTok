@@ -125,7 +125,13 @@ The database remains the index; consumers never derive or list these keys.
 - `scripts/verify/verify-media-admin-boundary.mjs` is the fast boundary
   guardrail for the module-owned admin package. It locks the host-neutral
   `HostRuntimeContext` native adapter alongside the parallel GraphQL and REST
-  adapters.
+  adapters. The embedded host supplies `MediaAdminProvider` only with the
+  Media build feature and initialized storage (or a host-selected provider).
+  The UI package and shared picker depend on the owner contract, not the
+  runtime. Every native endpoint verifies the authenticated tenant, action
+  permission and current effective Media policy before calling the provider.
+  The host pairs the provider with the uncached request authority rather than
+  the native router's cached operator list projection.
 - `contracts/media-fba-registry.json` is the machine-readable provider
   contract. Its static and degraded-path evidence is retained in
   `contracts/evidence/media-contract-test-static-matrix.json`,

@@ -1,14 +1,16 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use rustok_api::{PortCallPolicy, PortContext, PortError};
+use rustok_api::{
+    PortCallPolicy, PortContext, PortError, module_policy::SharedModuleEffectivePolicyReader,
+};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::dto::{
     DEFAULT_MAX_SIZE, MediaAssetReference, MediaAssetReferenceAdmission, MediaAssetReferenceInput,
     MediaImageDescriptor, MediaItem, MediaPublicImageAsset, MediaReconciliationReport,
-    MediaTranslationItem, UpsertTranslationInput,
+    MediaTranslationItem, MediaUsageSnapshot, UpsertTranslationInput,
 };
 
 /// An atomically selected read/write capability from ONE owner instance. This
@@ -115,6 +117,48 @@ pub struct MediaAssetReferenceListPage {
     pub references: Vec<MediaAssetReference>,
     pub next_reference_id: Option<Uuid>,
     pub has_more: bool,
+}
+
+/// In-process Admin transport capability, not a public RPC contract.
+#[derive(Clone)]
+pub struct MediaAdminProvider {
+    pub operations: Arc<dyn MediaAdminPort>,
+    /// The authority used to gate requests, not an operator list cache.
+    pub effective_policy: SharedModuleEffectivePolicyReader,
+}
+
+/// Owner operations for a trusted host transport. The caller must validate the
+/// authenticated tenant, its effective Media availability and action permission
+/// before calling. This does not change the remote asset ports or their receipts.
+#[async_trait]
+pub trait MediaAdminPort: Send + Sync {
+    async fn list(
+        &self,
+        tenant_id: Uuid,
+        limit: u64,
+        offset: u64,
+        public_images_only: bool,
+        filename_search: Option<&str>,
+    ) -> Result<(Vec<MediaItem>, u64), PortError>;
+
+    async fn get(&self, tenant_id: Uuid, media_id: Uuid) -> Result<MediaItem, PortError>;
+
+    async fn get_translations(
+        &self,
+        tenant_id: Uuid,
+        media_id: Uuid,
+    ) -> Result<Vec<MediaTranslationItem>, PortError>;
+
+    async fn upsert_translation(
+        &self,
+        tenant_id: Uuid,
+        media_id: Uuid,
+        input: UpsertTranslationInput,
+    ) -> Result<MediaTranslationItem, PortError>;
+
+    async fn delete(&self, tenant_id: Uuid, media_id: Uuid) -> Result<(), PortError>;
+
+    async fn usage_snapshot(&self, tenant_id: Uuid) -> Result<MediaUsageSnapshot, PortError>;
 }
 
 /// Transport-neutral read boundary for media asset metadata and SEO image descriptors.

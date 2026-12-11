@@ -21,10 +21,7 @@ ssr = [
   "rustok-auth-ui/ssr",
   "dep:leptos_axum",
   "rustok-api/server",
-  "dep:rustok-core",
-  "dep:rustok-media",
-  "dep:rustok-storage",
-  "dep:sea-orm",
+  "dep:rustok-media-ports",
 ]
 
 [dependencies]
@@ -40,16 +37,17 @@ rustok-api = { workspace = true, default-features = false }
 rustok-ui-i18n.workspace = true
 rustok-ui-leptos.workspace = true
 leptos-ui-routing.workspace = true
-rustok-core = { workspace = true, optional = true }
-rustok-media = { workspace = true, optional = true }
-rustok-storage = { workspace = true, optional = true }
-sea-orm = { workspace = true, optional = true }
+rustok-media-ports = { workspace = true, optional = true }
 serde = { workspace = true, features = ["derive"] }
 url.workspace = true
 uuid.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 web-sys = { version = "0.3", features = ["Event", "File", "FileList", "HtmlInputElement", "Location", "Window"] }
+
+[dev-dependencies]
+async-trait.workspace = true
+tokio.workspace = true
 
 [lints]
 workspace = true

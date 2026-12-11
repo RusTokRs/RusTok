@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
+use rustok_media_ports::{MediaAdminPort, MediaUsageSnapshot};
 use rustok_outbox_storage::idempotency;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, TransactionTrait};
 use serde::Serialize;
@@ -24,6 +25,67 @@ pub use rustok_media_ports::{
 
 const MAX_MEDIA_LIST_LIMIT: u64 = 100;
 const MAX_MEDIA_RECONCILIATION_LIMIT: u64 = 1_000;
+
+#[async_trait]
+impl MediaAdminPort for MediaService {
+    async fn list(
+        &self,
+        tenant_id: Uuid,
+        limit: u64,
+        offset: u64,
+        public_images_only: bool,
+        filename_search: Option<&str>,
+    ) -> Result<(Vec<MediaItem>, u64), PortError> {
+        self.list_with_filters(
+            tenant_id,
+            limit,
+            offset,
+            public_images_only,
+            filename_search,
+        )
+        .await
+        .map_err(media_error_to_port_error)
+    }
+
+    async fn get(&self, tenant_id: Uuid, media_id: Uuid) -> Result<MediaItem, PortError> {
+        self.get(tenant_id, media_id)
+            .await
+            .map_err(media_error_to_port_error)
+    }
+
+    async fn get_translations(
+        &self,
+        tenant_id: Uuid,
+        media_id: Uuid,
+    ) -> Result<Vec<MediaTranslationItem>, PortError> {
+        self.get_translations(tenant_id, media_id)
+            .await
+            .map_err(media_error_to_port_error)
+    }
+
+    async fn upsert_translation(
+        &self,
+        tenant_id: Uuid,
+        media_id: Uuid,
+        input: UpsertTranslationInput,
+    ) -> Result<MediaTranslationItem, PortError> {
+        self.upsert_translation(tenant_id, media_id, input)
+            .await
+            .map_err(media_error_to_port_error)
+    }
+
+    async fn delete(&self, tenant_id: Uuid, media_id: Uuid) -> Result<(), PortError> {
+        self.delete(tenant_id, media_id)
+            .await
+            .map_err(media_error_to_port_error)
+    }
+
+    async fn usage_snapshot(&self, tenant_id: Uuid) -> Result<MediaUsageSnapshot, PortError> {
+        self.usage_snapshot(tenant_id)
+            .await
+            .map_err(media_error_to_port_error)
+    }
+}
 
 #[async_trait]
 impl MediaAssetReadPort for MediaService {

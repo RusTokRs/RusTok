@@ -129,6 +129,9 @@ pub fn initialize_host_runtime_context(ctx: &ServerRuntimeContext) -> Result<()>
     let host = attach_storage_runtime(host, ctx);
     let host = attach_cache_runtime(host, ctx);
 
+    #[cfg(feature = "mod-media")]
+    let host = attach_media_admin_provider(host, policy_reader.clone());
+
     #[cfg(all(feature = "mod-forum", feature = "mod-media"))]
     let host = attach_forum_media_asset_read_provider(host, ctx);
 
@@ -257,6 +260,30 @@ fn attach_cache_runtime(
             host
         }
     }
+}
+
+#[cfg(feature = "mod-media")]
+fn attach_media_admin_provider(
+    host: HostRuntimeContext,
+    effective_policy: rustok_api::module_policy::SharedModuleEffectivePolicyReader,
+) -> HostRuntimeContext {
+    use rustok_media::MediaAdminProvider;
+
+    // Pair a chosen implementation with the host's uncached request authority,
+    // not the cached operator projection exposed by the native router.
+    let operations = match host.shared_get::<MediaAdminProvider>() {
+        Some(selected) => selected.operations,
+        None => {
+            let Some(storage) = host.shared_get::<rustok_storage::StorageRuntime>() else {
+                return host;
+            };
+            Arc::new(rustok_media::MediaService::new(host.db_clone(), storage))
+        }
+    };
+    host.with_shared_value(MediaAdminProvider {
+        operations,
+        effective_policy,
+    })
 }
 
 #[cfg(all(feature = "mod-forum", feature = "mod-media"))]

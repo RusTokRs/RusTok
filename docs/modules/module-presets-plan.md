@@ -317,8 +317,11 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   ordinary default storefront still includes Profiles. Server default roots
   for Media and Profiles still block an exact Media-free release. Even with
   those server roots manually excluded, Cargo retains the Media implementation
-  through the admin picker (also used by Brand and Pages), Profiles brought in
-  by Blog and Customer, and the composed migration package.
+  through Profiles brought in by Blog and Customer, and the composed
+  migration package. The Leptos admin picker used by Brand and Pages now links
+  only the Media admin capability contract; the embedded host supplies the
+  owner when selected. Native Media admin requests require effective tenant
+  availability; the picker cannot access an unselected or disabled owner.
   Separate the migration provider from runtime linkage without removing
   historical migrations. Media remains outside live native membership
   candidate admission.
