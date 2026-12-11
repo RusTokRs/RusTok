@@ -8,8 +8,9 @@ use rustok_installer::{
     InstallDistributionDeploymentRequest, InstallExecutionError, InstallPersistencePort,
     InstallPlan, InstallReceipt, InstallReceiptRecord, InstallRoleDeploymentObservation,
     InstallSchemaPort, InstallSeedOutcome, InstallSeedPort, InstallSessionRecord, InstallState,
-    InstallTopology, InstallTopologyMode, InstallVerificationOutcome, InstallVerificationPort,
-    InstancePlacement, SecretRef, SecretValue, TenantBootstrap, execute_install_apply,
+    InstallStep, InstallTopology, InstallTopologyMode, InstallVerificationOutcome,
+    InstallVerificationPort, InstancePlacement, SecretRef, SecretValue, TenantBootstrap,
+    execute_install_apply,
 };
 use uuid::Uuid;
 
@@ -23,6 +24,7 @@ struct TestPorts {
     pub tenant_id: Mutex<Option<Uuid>>,
     pub lock_owner: Mutex<Option<String>>,
     pub verified_ids: Mutex<Option<(Uuid, Uuid)>>,
+    pub verified_modules: Mutex<Option<Vec<String>>>,
 }
 
 #[async_trait]
@@ -164,7 +166,7 @@ impl InstallSeedPort<()> for TestPorts {
     async fn apply_seed(
         &self,
         _runtime: &(),
-        _plan: &InstallPlan,
+        plan: &InstallPlan,
     ) -> Result<InstallSeedOutcome, InstallExecutionError> {
         if *self.fail_at_seed.lock().unwrap() {
             return Err(InstallExecutionError::new("simulated seed error"));
@@ -174,7 +176,7 @@ impl InstallSeedPort<()> for TestPorts {
             tenant_slug: "main".to_string(),
             tenant_created: true,
             enabled_modules: vec!["content".to_string(), "commerce".to_string()],
-            disabled_modules: Vec::new(),
+            disabled_modules: plan.modules.disable.clone(),
             demo_customer_created: false,
         })
     }
@@ -214,7 +216,12 @@ impl InstallVerificationPort<()> for TestPorts {
             tenant_id,
             tenant_slug: "main".to_string(),
             admin_user_id,
-            enabled_modules: vec!["content".to_string(), "commerce".to_string()],
+            enabled_modules: self
+                .verified_modules
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| vec!["content".into(), "commerce".into()]),
         })
     }
 }
@@ -498,6 +505,62 @@ async fn verification_with_different_identities_never_finalizes_installation() {
         assert!(!states.contains(&InstallState::Verified));
         cleanup_temp_dir(&temp);
     }
+}
+
+#[tokio::test]
+async fn module_selection_mismatch_cannot_write_a_successful_verify_receipt() {
+    for (observed, expected_message) in [
+        (
+            vec!["content"],
+            "expected enabled but unavailable: commerce",
+        ),
+        (
+            vec!["content", "commerce", "forum"],
+            "expected disabled but enabled: forum",
+        ),
+    ] {
+        let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let ports = TestPorts::default();
+        *ports.verified_modules.lock().unwrap() =
+            Some(observed.into_iter().map(str::to_owned).collect());
+        let mut plan = sample_plan(&temp);
+        plan.modules.disable.push("forum".into());
+        let error = execute_install_apply(&ports, plan, InstallApplyOptions::default())
+            .await
+            .unwrap_err();
+
+        assert!(error.to_string().contains(expected_message), "{error}");
+        let states = ports.states.lock().unwrap();
+        assert_eq!(states.last(), Some(&InstallState::RecoveryRequired));
+        assert!(!states.contains(&InstallState::Verified));
+        assert!(!states.contains(&InstallState::Completed));
+        assert!(
+            !ports
+                .receipts
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|receipt| receipt.step == InstallStep::Verify)
+        );
+        cleanup_temp_dir(&temp);
+    }
+}
+
+#[tokio::test]
+async fn module_selection_allows_extra_modules_outside_the_seed_selection() {
+    let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp).unwrap();
+    let ports = TestPorts::default();
+    *ports.verified_modules.lock().unwrap() =
+        Some(vec!["content".into(), "commerce".into(), "channel".into()]);
+    let mut plan = sample_plan(&temp);
+    plan.modules.disable.push("forum".into());
+    let output = execute_install_apply(&ports, plan, InstallApplyOptions::default())
+        .await
+        .expect("unrelated modules are not required to be disabled");
+    assert_eq!(output.status, "completed");
+    cleanup_temp_dir(&temp);
 }
 
 #[tokio::test]

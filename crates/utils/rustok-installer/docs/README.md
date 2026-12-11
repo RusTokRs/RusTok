@@ -20,6 +20,13 @@ The crate defines the common installer contract reused by:
   physical exclusion of module-owned schema from the global `Migrator`.
 - `SeedProfile` owns its canonical default module set; host installers may only
   apply explicit enable/disable overrides from the install plan.
+- After deployment, the shared executor checks the verifier's effective
+  module set against the applied seed selection. Every module selected for
+  enablement must be available and every module selected for disablement
+  must remain unavailable. Unselected modules can remain enabled by the
+  composition or the tenant. A mismatch records `RecoveryRequired` without
+  writing a successful verification or finalization receipt. This check
+  observes the adapter's policy snapshot and does not change module state.
 - `SeedExecutionRequest` composes tenant, identity, role and module owner ports;
   it has no server model or database adapter dependency and is exposed by the
   default `seed-runtime` feature.

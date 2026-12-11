@@ -3,7 +3,7 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 #[cfg(feature = "host-runtime")]
-use std::future::Future;
+use std::{collections::BTreeSet, future::Future};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -620,6 +620,7 @@ where
                     "installer verification returned a different tenant or administrator identity",
                 ));
             }
+            verify_seed_module_selection(&seed_outcome, &outcome)?;
             Ok(outcome)
         }) {
         Ok(outcome) => outcome,
@@ -782,6 +783,53 @@ where
     let receipt = InstallReceipt::success(session.id.to_string(), step, snapshot, diagnostics)
         .map_err(|error| InstallExecutionError::new(error.to_string()))?;
     ports.record_receipt(runtime, session, &receipt).await
+}
+
+#[cfg(feature = "host-runtime")]
+fn verify_seed_module_selection(
+    seed: &InstallSeedOutcome,
+    verified: &InstallVerificationOutcome,
+) -> Result<(), InstallExecutionError> {
+    // The seed outcome already contains the normalized selection (including
+    // profile defaults and disable precedence). Modules outside that
+    // selection may be enabled by the composition or an existing tenant.
+    let observed = verified
+        .enabled_modules
+        .iter()
+        .map(String::as_str)
+        .collect::<BTreeSet<_>>();
+    let missing = seed
+        .enabled_modules
+        .iter()
+        .map(String::as_str)
+        .filter(|slug| !observed.contains(slug))
+        .collect::<BTreeSet<_>>();
+    let unexpected = seed
+        .disabled_modules
+        .iter()
+        .map(String::as_str)
+        .filter(|slug| observed.contains(slug))
+        .collect::<BTreeSet<_>>();
+    let mut differences = Vec::new();
+    if !missing.is_empty() {
+        differences.push(format!(
+            "expected enabled but unavailable: {}",
+            missing.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if !unexpected.is_empty() {
+        differences.push(format!(
+            "expected disabled but enabled: {}",
+            unexpected.into_iter().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if differences.is_empty() {
+        return Ok(());
+    }
+    Err(InstallExecutionError::new(format!(
+        "installer effective module verification disagrees with the seed selection ({})",
+        differences.join("; ")
+    )))
 }
 
 #[derive(Debug, Error)]
