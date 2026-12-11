@@ -135,6 +135,27 @@ impl OfflineContractDrainObserver {
         let txn = db.begin().await?;
         let result = async {
             txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            // Neutral receipt identities are global, not journal-route
+            // scoped. Check every retained decision, not just the host or
+            // Social Graph group, before any future route release.
+            use rustok_iggy_connector::migrations::ConsumerPoisonReceiptStore;
+            ConsumerPoisonReceiptStore::lock_receipts_for_offline_reconciliation_on(&txn)
+                .await.map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
+            let mut old_tails = std::collections::BTreeMap::new();
+            for boundary in &old {
+                for (&partition, &tail) in boundary.offsets() {
+                    if let Some(tail) = tail {
+                        let key = (boundary.group_name().to_owned(), boundary.stream().to_owned(),
+                            boundary.topic().to_owned(), partition);
+                        if old_tails.insert(key, tail).is_some() {
+                            return Err(rustok_core::Error::Validation("Duplicate journal drain coordinate".into()));
+                        }
+                    }
+                }
+            }
+            let target_groups = new.iter().map(|boundary| boundary.group_name().to_owned()).collect();
+            ConsumerPoisonReceiptStore::verify_global_rebind_receipts_on(&txn, &old_tails, &target_groups)
+                .await.map_err(|error| rustok_core::Error::Validation(error.to_string()))?;
             let source = self.verify_offline_contract_source_drain_on(
                 &txn, self.broker.route_fingerprint(),
             ).await?;

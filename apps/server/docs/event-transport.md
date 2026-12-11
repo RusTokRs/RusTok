@@ -486,3 +486,11 @@ status distinguishes this state from an ordinary pause. The API is not yet
 an operator transition procedure: publisher/journal source rebinding and
 successor runtime admission remain pending. Do not invoke it in a serving
 deployment or attempt to reopen either namespace manually.
+
+Standalone Iggy publisher rebind is global, not an owner-local operation.
+Events exposes a read-only journal-wide preflight for both broker routes
+and explicit deployment group inventories, including the canonical host
+consumer, global neutral receipt history and WAL/host completion settlement.
+It rejects unacknowledged or uncovered neutral history and target reuse of
+any group with neutral receipts. There is no operator source-release
+command or checkpoint mutation yet; every owner must be coordinated.

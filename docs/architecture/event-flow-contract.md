@@ -504,3 +504,13 @@ exclusion. Retirement serializes with resume, and historical observations
 lose current eligibility. This is not yet an operational cutover: source
 release (including journal/publisher rebinding) and successor runtime
 admission are pending. The operator CLI exposes status only for this step.
+
+The next publisher rebind precondition is deployment-wide: all canonical
+journal topics and actual/required group inventories must be verified on
+both routes, with exact old tail ACKs and pristine target offsets. Events
+now has this read-only preflight plus global neutral receipt coverage, idle
+confirmed WAL and durable host completion checks. Unknown neutral history
+and reuse of a target physical group with neutral history are blockers.
+The existing checkpoint remains untouched; other owners' logical and
+physical receipt authorities and global publisher route release still need
+coordination. Social Graph proof alone cannot authorize a global rebind.

@@ -417,3 +417,11 @@ from its retired predecessor. Normal intake checks observe retirement and
 generation in one SQL statement; they reject all reserved successor names
 until source release exists. Retired namespaces are not eligible for new
 drain, successor selection, or target admission operations.
+
+The publisher checkpoint is deployment-wide, not Social Graph-owned. The
+Events standalone journal rebind preflight now checks all canonical journal
+topics, declared and observed groups on both routes, global neutral receipt
+settlement/coordinate coverage, closed WAL and host completion coverage.
+A target group that reuses a neutral receipt namespace with history is
+rejected. This does not settle other owner-specific receipt stores, perform
+source rebinding or authorize this owner's closed handover in production.

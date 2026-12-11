@@ -117,3 +117,10 @@ method.
 - Receipt and inspection errors expose bounded codes under `iggy.connector.poison_*` for invalid identity, identity conflict, invalid stored state, lost claim, and storage failure.
 - Only lost-claim and storage outcomes are classified retryable.
 - Infrastructure details must not leak into domain-facing owner errors.
+
+- `ConsumerPoisonReceiptStore::verify_global_rebind_receipts_on` is a
+  conservative first-route global drain component under offline receipt
+  write exclusion. All neutral decisions must be acknowledged and covered
+  by observed old group/stream/topic/partition tails. Unknown history or
+  reuse of any group with physical neutral history on the target fails
+  closed. It neither deletes receipts nor grants route activation.

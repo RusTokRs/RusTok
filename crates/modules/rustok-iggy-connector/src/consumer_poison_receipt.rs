@@ -339,6 +339,49 @@ impl ConsumerPoisonReceiptStore {
         Ok(())
     }
 
+    /// Check the complete neutral receipt inventory before a first global
+    /// route rebind. The caller holds offline receipt write exclusion and
+    /// supplies observed old tails and every target group. Unknown historical
+    /// coordinates fail closed; target groups must not reuse a group with
+    /// physical history because neutral keys do not contain a route fingerprint.
+    pub async fn verify_global_rebind_receipts_on(
+        transaction: &DatabaseTransaction,
+        old_tails: &std::collections::BTreeMap<(String, String, String, u32), u64>,
+        target_groups: &std::collections::BTreeSet<String>,
+    ) -> Result<(), ConsumerPoisonReceiptError> {
+        let backend = transaction.get_database_backend();
+        if backend != DbBackend::Postgres {
+            return Err(ConsumerPoisonReceiptError::Storage("global receipt drain requires PostgreSQL".into()));
+        }
+        let pending = transaction.query_one_raw(Statement::from_string(
+            backend,
+            "SELECT 1 FROM iggy_consumer_poison_receipts WHERE state <> 'acknowledged' LIMIT 1".to_owned(),
+        )).await.map_err(storage_error)?;
+        if pending.is_some() {
+            return Err(ConsumerPoisonReceiptError::IdentityConflict);
+        }
+        let rows = transaction.query_all_raw(Statement::from_string(
+            backend,
+            "SELECT consumer_group, source_stream, source_topic, CAST(source_partition AS BIGINT) AS partition_number, MAX(source_offset) AS last_offset FROM iggy_consumer_poison_receipts GROUP BY consumer_group, source_stream, source_topic, source_partition".to_owned(),
+        )).await.map_err(storage_error)?;
+        for row in rows {
+            let group: String = row.try_get("", "consumer_group").map_err(storage_error)?;
+            let stream: String = row.try_get("", "source_stream").map_err(storage_error)?;
+            let topic: String = row.try_get("", "source_topic").map_err(storage_error)?;
+            let partition: i64 = row.try_get("", "partition_number").map_err(storage_error)?;
+            let offset: i64 = row.try_get("", "last_offset").map_err(storage_error)?;
+            if target_groups.contains(&group)
+                || !u32::try_from(partition).ok().zip(u64::try_from(offset).ok())
+                    .is_some_and(|(partition, offset)| {
+                        old_tails.get(&(group, stream, topic, partition)).is_some_and(|tail| offset <= *tail)
+                    })
+            {
+                return Err(ConsumerPoisonReceiptError::IdentityConflict);
+            }
+        }
+        Ok(())
+    }
+
     /// Install the owner-side read port at runtime composition, not at send time.
     pub fn with_claim_guard(mut self, guard: Arc<dyn ConsumerPoisonClaimGuard>) -> Self {
         self.claim_guard = Some(guard);
