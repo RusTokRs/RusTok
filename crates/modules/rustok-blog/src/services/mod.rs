@@ -27,7 +27,7 @@ pub(crate) use post::BLOG_POST_TARGET_TYPE;
 pub(crate) use post::MAX_POST_ARTICLE_BYTES;
 pub use post::{
     BLOG_ROUTE_PREFIX, BlogPostRedirect, BlogPostRouteOwner, CANONICAL_POST_ROUTE_LOCALE,
-    PostService, canonical_post_route,
+    PostService, ScheduledPublishReport, canonical_post_route,
 };
 #[cfg(any(feature = "runtime", test))]
 pub(crate) use post::{MAX_SCHEDULED_PUBLISH_BATCH, status_to_storage};

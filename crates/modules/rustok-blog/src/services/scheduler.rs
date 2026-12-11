@@ -91,7 +91,7 @@ fn work_item_tenant(item: &ModuleWorkItem, expected_slug: &str) -> Result<Uuid, 
         .ok_or_else(|| ModuleWorkError::Handler("blog work item has no tenant_id".to_string()))?;
     let tenant_id = Uuid::parse_str(value)
         .map_err(|_| ModuleWorkError::Handler("blog work item tenant_id is invalid".to_string()))?;
-    if tenant_id != item.id || tenant_id != item.tenant_id {
+    if tenant_id.is_nil() || tenant_id != item.id || tenant_id != item.tenant_id {
         return Err(ModuleWorkError::Handler(
             "blog work item identity mismatch".to_string(),
         ));
@@ -234,17 +234,26 @@ impl ModuleWorkHandler for BlogScheduledPublishWorkAdapter {
     async fn execute(&self, item: ModuleWorkItem) -> Result<ModuleWorkOutcome, ModuleWorkError> {
         let tenant_id = work_item_tenant(&item, BLOG_SCHEDULED_PUBLISH_WORKER)?;
         let service = PostService::new(self.database.clone(), self.events.clone());
-        let published = service
+        let report = service
             .publish_scheduled_posts(tenant_id, MAX_SCHEDULED_PUBLISH_BATCH)
             .await
             .map_err(|error| ModuleWorkError::Handler(error.to_string()))?;
 
-        if !published.is_empty() {
+        if !report.published_ids.is_empty() {
             tracing::info!(
                 tenant_id = %tenant_id,
-                published = published.len(),
+                published = report.published_ids.len(),
                 "Blog scheduled publishing published due drafts"
             );
+        }
+        if report.unconfirmed_attempts > 0 {
+            return Ok(ModuleWorkOutcome::Retryable {
+                message: format!(
+                    "Scheduled Blog publication: {} committed, {} unconfirmed attempts",
+                    report.published_ids.len(),
+                    report.unconfirmed_attempts,
+                ),
+            });
         }
         Ok(ModuleWorkOutcome::Completed)
     }
@@ -300,7 +309,7 @@ impl BlogPreviewTokenCleanupWorkAdapter {
         let expired_tokens = || {
             blog_preview_token::Entity::find()
                 .filter(blog_preview_token::Column::TenantId.is_not_null())
-                .filter(blog_preview_token::Column::ExpiresAt.lt(now))
+                .filter(blog_preview_token::Column::ExpiresAt.lte(now))
         };
 
         let next = if let Some(last_tenant) = *last {

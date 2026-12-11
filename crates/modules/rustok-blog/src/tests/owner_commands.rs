@@ -253,7 +253,7 @@ async fn scheduled_publish_claims_only_due_drafts_of_the_tenant() {
         .expect("the scheduled scan should run");
 
     assert_eq!(
-        published,
+        published.published_ids,
         vec![due],
         "only the tenant's due draft is published"
     );
@@ -301,7 +301,8 @@ async fn scheduled_publish_claims_only_due_drafts_of_the_tenant() {
         .publish_scheduled_posts(tenant_id, MAX_SCHEDULED_PUBLISH_BATCH)
         .await
         .expect("the second scan should run");
-    assert!(second.is_empty(), "a drained queue must not republish");
+    assert!(second.published_ids.is_empty(), "a drained queue must not republish");
+    assert_eq!(second.unconfirmed_attempts, 0);
     assert_eq!(
         outbox_event_count(&db, "blog.post.published").await,
         1,
@@ -329,7 +330,7 @@ async fn scheduled_publish_drains_oldest_due_first_and_clamps_its_limit() {
         .await
         .expect("the scheduled scan should run");
     assert_eq!(
-        first,
+        first.published_ids,
         vec![oldest],
         "a zero limit publishes exactly the oldest due post"
     );
@@ -339,7 +340,7 @@ async fn scheduled_publish_drains_oldest_due_first_and_clamps_its_limit() {
         .await
         .expect("the second scan should run");
     assert_eq!(
-        rest,
+        rest.published_ids,
         vec![middle, newest],
         "the remaining due drafts drain oldest first"
     );

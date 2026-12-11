@@ -9,6 +9,15 @@
 use super::commands::apply_status_transition_in_tx;
 use super::*;
 
+/// Confirmed outcomes of a tenant's scheduled publication pass.
+/// An unconfirmed attempt can be a concurrent change or a storage failure;
+/// it is not counted as a committed publication.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ScheduledPublishReport {
+    pub published_ids: Vec<Uuid>,
+    pub unconfirmed_attempts: u64,
+}
+
 impl PostService {
     /// Publish up to `limit` successful due drafts for **one tenant**.
     ///
@@ -22,10 +31,13 @@ impl PostService {
         &self,
         tenant_id: Uuid,
         limit: u32,
-    ) -> BlogResult<Vec<Uuid>> {
+    ) -> BlogResult<ScheduledPublishReport> {
+        if tenant_id.is_nil() {
+            return Err(BlogError::validation("Tenant ID must not be nil"));
+        }
         let limit = limit.clamp(1, MAX_SCHEDULED_PUBLISH_BATCH);
         let now = chrono::Utc::now();
-        let mut published = Vec::new();
+        let mut report = ScheduledPublishReport::default();
         let mut after: Option<(chrono::DateTime<chrono::FixedOffset>, Uuid)> = None;
 
         loop {
@@ -83,6 +95,7 @@ impl PostService {
                 )
                 .await
                 {
+                    report.unconfirmed_attempts += 1;
                     match error {
                         BlogError::Conflict(message) => tracing::warn!(
                             tenant_id = %post.tenant_id,
@@ -115,6 +128,7 @@ impl PostService {
                     )
                     .await
                 {
+                    report.unconfirmed_attempts += 1;
                     tracing::error!(
                         tenant_id = %post.tenant_id,
                         post_id = %post.id,
@@ -126,6 +140,7 @@ impl PostService {
                 }
 
                 if let Err(error) = txn.commit().await {
+                    report.unconfirmed_attempts += 1;
                     tracing::error!(
                         tenant_id = %post.tenant_id,
                         post_id = %post.id,
@@ -134,9 +149,9 @@ impl PostService {
                     );
                     continue;
                 }
-                published.push(post.id);
-                if published.len() == limit as usize {
-                    return Ok(published);
+                report.published_ids.push(post.id);
+                if report.published_ids.len() == limit as usize {
+                    return Ok(report);
                 }
             }
 
@@ -145,7 +160,7 @@ impl PostService {
             }
         }
 
-        Ok(published)
+        Ok(report)
     }
 
     /// Count due drafts for one tenant.

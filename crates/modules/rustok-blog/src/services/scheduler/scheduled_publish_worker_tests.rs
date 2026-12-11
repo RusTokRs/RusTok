@@ -154,7 +154,8 @@ async fn failed_due_draft_does_not_starve_a_later_healthy_draft() {
         .publish_scheduled_posts(tenant_id, 1)
         .await
         .expect("a failed row must not abort the batch");
-    assert_eq!(published, vec![healthy]);
+    assert_eq!(published.published_ids, vec![healthy]);
+    assert_eq!(published.unconfirmed_attempts, 1);
     assert_eq!(
         post_status(&db, healthy).await,
         status_to_storage(BlogPostStatus::Published)
@@ -164,6 +165,39 @@ async fn failed_due_draft_does_not_starve_a_later_healthy_draft() {
         status_to_storage(BlogPostStatus::Draft),
         "the poisoned post stays due for explicit repair/retry"
     );
+}
+
+/// A poisoned draft must not appear as a completed scheduler pass.
+#[tokio::test]
+async fn scheduled_worker_reports_unconfirmed_attempts_as_retryable() {
+    let (db, events) = setup_hardening_schema().await;
+    let tenant_id = Uuid::new_v4();
+    let invalid = create_draft_post(&db, &events, tenant_id, "invalid-worker").await;
+    let healthy = create_draft_post(&db, &events, tenant_id, "healthy-worker").await;
+    make_post_due(&db, invalid, 3).await;
+    make_post_due(&db, healthy, 1).await;
+    blog_post::Entity::update_many()
+        .col_expr(blog_post::Column::Version, Expr::value(i32::MAX))
+        .filter(blog_post::Column::Id.eq(invalid))
+        .exec(&db)
+        .await
+        .unwrap();
+
+    let adapter = adapter(&db, &events);
+    let item = adapter.claim(BLOG_SCHEDULED_PUBLISH_WORKER).await.unwrap().unwrap();
+    let outcome = adapter.execute(item).await.unwrap();
+    assert!(matches!(outcome, ModuleWorkOutcome::Retryable { .. }));
+    assert_eq!(post_status(&db, healthy).await, status_to_storage(BlogPostStatus::Published));
+    assert_eq!(post_status(&db, invalid).await, status_to_storage(BlogPostStatus::Draft));
+
+    let item = adapter.claim(BLOG_SCHEDULED_PUBLISH_WORKER).await.unwrap().unwrap();
+    assert!(matches!(adapter.execute(item).await.unwrap(), ModuleWorkOutcome::Retryable { .. }));
+}
+
+#[test]
+fn work_envelope_rejects_nil_tenant() {
+    let item = tenant_scoped_work_item(BLOG_SCHEDULED_PUBLISH_WORKER, Uuid::nil());
+    assert!(work_item_tenant(&item, BLOG_SCHEDULED_PUBLISH_WORKER).is_err());
 }
 
 /// A schedule in the future is not due work, and another Blog worker's slug is not this

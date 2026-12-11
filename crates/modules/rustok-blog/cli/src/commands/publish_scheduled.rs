@@ -96,15 +96,15 @@ pub(crate) async fn execute(
         );
     }
 
-    let (published_ids, processed_tenants) = match options.tenant_id {
+    let (published_ids, unconfirmed_attempts, processed_tenants) = match options.tenant_id {
         Some(tenant_id) => {
-            let ids = service
+            let report = service
                 .publish_scheduled_posts(tenant_id, options.limit)
                 .await
                 .map_err(|error| CliCoreError::CommandFailed {
                     message: format!("scheduled publish failed: {error}"),
                 })?;
-            (ids, 1)
+            (report.published_ids, report.unconfirmed_attempts, 1)
         }
         None => {
             let tenants = service
@@ -115,12 +115,13 @@ pub(crate) async fn execute(
                 })?;
             let mut all_ids = Vec::new();
             let mut remaining = options.limit;
-            let tenant_count = tenants.len();
+            let mut tenant_count = 0;
+            let mut unconfirmed_attempts = 0u64;
             for tenant_id in tenants {
                 if remaining == 0 {
                     break;
                 }
-                let ids = service
+                let report = service
                     .publish_scheduled_posts(tenant_id, remaining)
                     .await
                     .map_err(|error| CliCoreError::CommandFailed {
@@ -128,10 +129,12 @@ pub(crate) async fn execute(
                             "scheduled publish failed for tenant {tenant_id}: {error}"
                         ),
                     })?;
-                remaining = remaining.saturating_sub(ids.len() as u32);
-                all_ids.extend(ids);
+                remaining = remaining.saturating_sub(report.published_ids.len() as u32);
+                all_ids.extend(report.published_ids);
+                unconfirmed_attempts += report.unconfirmed_attempts;
+                tenant_count += 1;
             }
-            (all_ids, tenant_count)
+            (all_ids, unconfirmed_attempts, tenant_count)
         }
     };
 
@@ -150,8 +153,15 @@ pub(crate) async fn execute(
         }
     };
 
-    Ok(CommandOutcome::success(message).with_data(serde_json::json!({
+    let outcome = if unconfirmed_attempts == 0 {
+        CommandOutcome::success(message)
+    } else {
+        CommandOutcome::failure(1, format!("{message}; {unconfirmed_attempts} unconfirmed publication attempts"))
+    };
+    Ok(outcome.with_data(serde_json::json!({
         "dry_run": false,
+        "unconfirmed_attempts": unconfirmed_attempts,
+        "processed_tenants": processed_tenants,
         "published_count": published_ids.len(),
         "published_post_ids": published_ids.into_iter().map(|id| id.to_string()).collect::<Vec<_>>(),
         "tenant_id": options.tenant_id.map(|id| id.to_string()),

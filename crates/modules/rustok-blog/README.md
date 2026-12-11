@@ -359,7 +359,13 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   rows can inspect more than 200 candidates. Each post runs the same versioned
   transition as manual publishing in its own transaction, with
   `BlogPostPublished` atomically announced under the system actor. The owner
-  command is not reachable from an end-user transport.
+  command is not reachable from an end-user transport. Its report distinguishes
+  confirmed published IDs from unconfirmed attempts (including concurrent CAS
+  conflicts and transaction/outbox errors). The worker reports Retryable when
+  any attempt is unconfirmed; the CLI preserves committed IDs, reports the
+  actual number of tenants processed, and returns a nonzero exit code for
+  unconfirmed attempts. An unconfirmed attempt does not prove the post is
+  still due: another transaction may already have resolved it.
 - `scheduled_at` is a draft-only intent on both write paths. On create, setting it together
   with `publish: true` is rejected; on update, a `Set` patch is refused unless the row is a
   draft, and a past timestamp is refused on both. Publishing clears the schedule it consumed,
