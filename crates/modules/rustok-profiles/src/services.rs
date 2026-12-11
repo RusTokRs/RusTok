@@ -1,5 +1,9 @@
 use chrono::Utc;
 use rustok_api::normalize_locale_tag;
+use rustok_profiles_ports::{
+    MAX_PROFILE_HANDLE_LENGTH, MIN_PROFILE_HANDLE_LENGTH, ProfileHandleError,
+    normalize_profile_handle,
+};
 use rustok_taxonomy::{TaxonomyOwnerReader, TaxonomyService, TaxonomyTermKind};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction,
@@ -14,13 +18,10 @@ use crate::entities::{self, ProfileRecord};
 use crate::error::{ProfileError, ProfileResult};
 
 const PROFILE_SCOPE_VALUE: &str = "profiles";
-const MIN_HANDLE_LENGTH: usize = 3;
-const MAX_HANDLE_LENGTH: usize = 32;
 const MAX_DISPLAY_NAME_LENGTH: usize = 255;
 const MAX_LOCALE_LENGTH: usize = 32;
 const MAX_HANDLE_SUFFIX_ATTEMPTS: usize = 100;
 pub const MAX_PROFILE_HANDLE_BATCH: usize = 64;
-const RESERVED_HANDLES: &[&str] = &["admin", "api", "me", "root", "support", "system"];
 
 impl ProfileService {
     pub fn new(db: DatabaseConnection) -> Self {
@@ -28,31 +29,13 @@ impl ProfileService {
     }
 
     pub fn normalize_handle(handle: &str) -> ProfileResult<String> {
-        let normalized = handle.trim().to_ascii_lowercase();
-        if normalized.is_empty() {
-            return Err(ProfileError::EmptyHandle);
-        }
-
-        if normalized.len() < MIN_HANDLE_LENGTH {
-            return Err(ProfileError::HandleTooShort);
-        }
-
-        if normalized.len() > MAX_HANDLE_LENGTH {
-            return Err(ProfileError::HandleTooLong);
-        }
-
-        if !normalized
-            .chars()
-            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_' || ch == '-')
-        {
-            return Err(ProfileError::InvalidHandle);
-        }
-
-        if RESERVED_HANDLES.contains(&normalized.as_str()) {
-            return Err(ProfileError::ReservedHandle(normalized));
-        }
-
-        Ok(normalized)
+        normalize_profile_handle(handle).map_err(|error| match error {
+            ProfileHandleError::Empty => ProfileError::EmptyHandle,
+            ProfileHandleError::TooShort => ProfileError::HandleTooShort,
+            ProfileHandleError::TooLong => ProfileError::HandleTooLong,
+            ProfileHandleError::InvalidCharacters => ProfileError::InvalidHandle,
+            ProfileHandleError::Reserved(handle) => ProfileError::ReservedHandle(handle),
+        })
     }
 
     pub fn normalize_display_name(display_name: &str) -> ProfileResult<String> {
@@ -1058,8 +1041,8 @@ fn build_handle_candidate(base: &str, suffix: usize) -> Option<String> {
     } else {
         format!("-{}", suffix + 1)
     };
-    let max_base_len = MAX_HANDLE_LENGTH.checked_sub(suffix.len())?;
-    if max_base_len < MIN_HANDLE_LENGTH {
+    let max_base_len = MAX_PROFILE_HANDLE_LENGTH.checked_sub(suffix.len())?;
+    if max_base_len < MIN_PROFILE_HANDLE_LENGTH {
         return None;
     }
 
@@ -1069,7 +1052,7 @@ fn build_handle_candidate(base: &str, suffix: usize) -> Option<String> {
         .collect::<String>()
         .trim_matches('-')
         .to_string();
-    if trimmed_base.len() < MIN_HANDLE_LENGTH {
+    if trimmed_base.len() < MIN_PROFILE_HANDLE_LENGTH {
         return None;
     }
 

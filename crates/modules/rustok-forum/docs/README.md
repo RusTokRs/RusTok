@@ -98,8 +98,10 @@ solution reconciliation uses the same topic visibility rule.
   data. Rebuild affected indexes before serving a distribution that removed Profiles
   if its indexes still contain previously projected author fields.
 - GraphQL author presentation also uses the same optional Profiles port, with
-  the request audience attached by the host. Mention resolution and import
-  relation preparation still depend on the Profiles implementation;
+  the request audience attached by the host. Mention resolution uses the
+  narrower Profiles mention port and import preparation uses the published
+  handle grammar. The relation service still constructs the embedded reader;
+  deployment selection and a transaction-bound recheck remain separate work;
 - uses `rustok-channel` for visibility and SEO gating;
 - the canonical `use_reactions` engagement setting is persisted in static module
   settings and consumed through the tenant-module runtime API. Forum never imports

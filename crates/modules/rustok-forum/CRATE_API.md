@@ -105,7 +105,7 @@ See [the decision](../../../DECISIONS/2026-10-17-forum-topic-feed-selection.md).
 - `ModerationService::*_with_audience_context(..., PortContext) -> ForumResult<()>` for reply status, topic pin/lock/status, and solution commands
 - `TaxonomyOwnerCategory`, Taxonomy-backed Category owner mutation adapters and Media owner-reference retention
 - `extract_forum_mention_candidates(document: &RichTextDocument, policy) -> ForumResult<ForumMentionCandidates>`
-- `resolve_forum_mentions(profiles, tenant_id, candidates, requested_locale, tenant_default_locale) -> ForumResult<ForumResolvedMentions>`
+- `resolve_forum_mentions(profiles: &dyn ProfileMentionReader, tenant_id, candidates, requested_locale, tenant_default_locale) -> ForumResult<ForumResolvedMentions>` uses the bounded Profiles mention port, not profile records.
 - `validate_forum_quote_references(source, references) -> ForumResult<Vec<ForumQuoteReference>>`
 - `diff_forum_mentions(previous, current) -> ForumResult<ForumMentionDiff>`
 - `ForumRevisionIdentity`, `ForumMentionRevisionProjection`, `ForumMentionEventCandidate`, `ForumQuoteReference`
@@ -339,6 +339,12 @@ remains mandatory in the canonical plan.
 - `FORUM_QUOTE_TARGET_UNAVAILABLE` safely covers missing, foreign-tenant or mismatched quoted revision identity without exposing target existence.
 - Run `node scripts/verify/verify-forum-mention-persistence.mjs` and `node scripts/verify/verify-forum-mention-integration.mjs` after changing this boundary.
 ### Mention events and relation owner read
+- The mention contract and import preparation share Profiles' public handle grammar.
+  The narrow lookup port returns only admitted tenant, user and handle identities.
+  The Forum relation owner revalidates the exact identity before persistence.
+  It still constructs the embedded Profiles reader, which reads on its own
+  connection; the recheck is not an atomic cross-owner transaction fence.
+
 - `ForumMentionEvent` is a sealed `rustok-events` family with v1 `forum.mention.user_added` and `forum.mention.audience_added` contracts.
 - Event payloads contain the source kind/ID/relation revision/locale plus resolved user ID or typed audience; they contain no contact data, profile handle snapshot or rendered body.
 - Only `MentionRelationSyncResult.added_user_ids` and `added_audiences` are published. Identical replay, removed targets and unchanged targets emit nothing.

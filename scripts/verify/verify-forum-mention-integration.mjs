@@ -92,15 +92,38 @@ const topicOwner = read(contract.owner_entrypoints?.topic_create?.owner ?? "");
 const replyOwner = read(contract.owner_entrypoints?.reply_create?.owner ?? "");
 const mentionSource = read("crates/modules/rustok-forum/src/mentions.rs");
 const profilesReader = read("crates/modules/rustok-profiles/src/reader.rs");
+const profileMentionPort = read("crates/modules/rustok-profiles/ports/src/mention.rs");
 const profileServices = read("crates/modules/rustok-profiles/src/services.rs");
 const mentionService = read("crates/modules/rustok-forum/src/services/mention_relation.rs");
+const replyPublication = read("crates/modules/rustok-forum/src/services/reply_publication.rs");
+const importRelations = read("crates/modules/rustok-forum/src/import_relation_preparation.rs");
 const api = read("crates/modules/rustok-forum/CRATE_API.md");
 
 requireText(profilesReader, "find_profile_records_by_handles", "ProfilesReader must expose bounded batch handle lookup");
 requireText(profileServices, "pub const MAX_PROFILE_HANDLE_BATCH: usize = 64", "Profiles owner must expose a hard batch bound");
 requireText(profileServices, "if handles.len() > MAX_PROFILE_HANDLE_BATCH", "Profiles batch lookup must reject over-limit requests");
 requireText(profileServices, "pub async fn find_profile_records_by_handles", "Profiles owner must implement bounded batch handle lookup");
-requireText(mentionSource, "find_profile_records_by_handles(", "Forum mention resolution must use bounded Profiles handle lookup");
+requireText(profileMentionPort, "pub trait ProfileMentionReader", "Profiles must publish the narrow mention lookup contract");
+requireText(profilesReader, "impl ProfileMentionReader for ProfileService", "Profiles must own the mention lookup adapter");
+requireText(profilesReader, "record.status != ProfileStatus::Active", "Profiles must exclude inactive mention targets");
+requireText(profilesReader, "ProfileVisibility::Public | ProfileVisibility::Authenticated", "Profiles must exclude private mention targets");
+requireText(mentionSource, ".find_mention_targets(", "Forum mention resolution must use bounded Profiles mention lookup");
+requireText(mentionService, ".find_mention_targets(", "Forum mention persistence must recheck eligibility through the same port");
+requireText(importRelations, "normalize_profile_handle(&binding.handle)", "Import mention bindings must use the same canonical handle grammar");
+if (importRelations.includes("rustok_profiles::")) {
+  failures.push("Forum import mention preparation must not link the Profiles implementation");
+}
+requireOrder(
+  replyPublication,
+  [
+    "pub(crate) async fn publish_topic_replied_in_tx(",
+    "ReplyService::find_reply_for_update_in_tx(txn, tenant_id, reply_id)",
+    "reply.status != ReplyStatus::Approved",
+    ".publish_in_tx(",
+    "DomainEvent::ForumTopicReplied",
+  ],
+  "reply publication must verify the approved owner row before emitting the event",
+);
 for (const forbidden of [
   ".get_profile_by_handle(",
   "for handle in candidates.handles",
@@ -173,7 +196,7 @@ requireOrder(
     "let txn = self.db.begin().await?;",
     "forum_reply_body::ActiveModel",
     ".persist_in_tx(&txn, prepared_relations)",
-    "DomainEvent::ForumTopicReplied",
+    "publish_topic_replied_in_tx(",
     "txn.commit().await?;",
   ],
   "reply create must persist relations after the body write",

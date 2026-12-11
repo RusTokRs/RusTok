@@ -1,6 +1,13 @@
+mod handle;
+mod mention;
 mod model;
 mod provider;
 
+pub use handle::{
+    MAX_PROFILE_HANDLE_LENGTH, MIN_PROFILE_HANDLE_LENGTH, ProfileHandleError,
+    normalize_profile_handle,
+};
+pub use mention::{ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget};
 pub use model::{
     GqlProfileSummary, GqlProfileVisibility, ProfileSummary, ProfileSummaryAudience,
     ProfileSummaryVisibility,

@@ -286,3 +286,68 @@ async fn single_summary_uses_the_same_policy_as_the_batch_path() {
     .expect("owner should receive the private summary");
     assert_eq!(owner.user_id, private_id);
 }
+
+#[tokio::test]
+async fn mention_port_returns_only_admitted_identities_in_the_requested_tenant() {
+    use rustok_profiles_ports::ProfileMentionReader;
+
+    let db = support::setup_profiles_test_db().await;
+    let reader = ProfileService::new(db.clone());
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let public = Uuid::new_v4();
+    let authenticated = Uuid::new_v4();
+    let hidden = Uuid::new_v4();
+
+    for (profile_tenant, id, handle, visibility) in [
+        (tenant, public, "public-user", ProfileVisibility::Public),
+        (
+            tenant,
+            authenticated,
+            "members-only",
+            ProfileVisibility::Authenticated,
+        ),
+        (
+            tenant,
+            Uuid::new_v4(),
+            "private-user",
+            ProfileVisibility::Private,
+        ),
+        (
+            tenant,
+            Uuid::new_v4(),
+            "followers-user",
+            ProfileVisibility::FollowersOnly,
+        ),
+        (tenant, hidden, "hidden-user", ProfileVisibility::Public),
+        (
+            other,
+            Uuid::new_v4(),
+            "different-tenant",
+            ProfileVisibility::Public,
+        ),
+    ] {
+        create_profile(&db, profile_tenant, id, handle, handle, visibility).await;
+    }
+    hide_profile(&db, tenant, hidden).await;
+    let handles = [
+        "public-user",
+        "members-only",
+        "private-user",
+        "followers-user",
+        "hidden-user",
+        "different-tenant",
+        "missing-user",
+    ]
+    .map(str::to_string);
+    let targets = reader
+        .find_mention_targets(tenant, &handles, Some("en"), Some("en"))
+        .await
+        .expect("mention identities");
+    assert_eq!(targets.len(), 2);
+    for (handle, user_id) in [("public-user", public), ("members-only", authenticated)] {
+        let target = &targets[handle];
+        assert_eq!((target.tenant_id, target.user_id), (tenant, user_id));
+        assert_eq!(target.handle, handle);
+    }
+}

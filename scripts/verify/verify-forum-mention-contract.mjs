@@ -49,9 +49,11 @@ for (const marker of [
   "RichTextNode",
   "document: &RichTextDocument",
   "collect_document_mentions",
-  "ProfileService::normalize_handle",
-  "ProfilesReader",
-  "ProfileVisibility::Public | ProfileVisibility::Authenticated",
+  "normalize_profile_handle(",
+  "ProfileMentionReader",
+  "find_mention_targets(",
+  "profile.tenant_id != tenant_id",
+  "profile.handle != requested_handle",
   "ForumRevisionIdentity",
   "impl ForumQuoteReference",
   "pub fn new(target: ForumContentTarget, revision_id: i64)",
@@ -111,8 +113,8 @@ reject(
 );
 reject(
   contract,
-  /rustok_profiles::entities|ProfileService::new|profile::Entity/,
-  `${contractPath}: mention resolution must use the public ProfilesReader boundary`,
+  /rustok_profiles::|ProfileService::|ProfileRecord|profile::Entity/,
+  `${contractPath}: mention resolution must use the public ProfileMentionReader boundary`,
 );
 reject(
   contract,

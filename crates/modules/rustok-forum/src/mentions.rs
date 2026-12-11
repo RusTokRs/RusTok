@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use rustok_api::{RichTextDocument, RichTextNode, normalize_locale_tag};
-use rustok_profiles::{
-    ProfileError, ProfileRecord, ProfileService, ProfileStatus, ProfileVisibility, ProfilesReader,
+use rustok_profiles_ports::{
+    ProfileMentionReadError, ProfileMentionReader, ProfileMentionTarget, normalize_profile_handle,
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -60,7 +60,7 @@ impl ForumMentionCandidates {
         let policy = policy.validated()?;
         let mut normalized_handles = BTreeSet::new();
         for handle in handles {
-            let normalized = ProfileService::normalize_handle(&handle).map_err(|_| {
+            let normalized = normalize_profile_handle(&handle).map_err(|_| {
                 ForumError::Validation(
                     "Forum mention contains an invalid profile handle".to_string(),
                 )
@@ -253,7 +253,7 @@ impl ForumResolvedMentions {
                     "Forum import mention admission requires non-nil user IDs".to_string(),
                 ));
             }
-            let normalized = ProfileService::normalize_handle(&handle).map_err(|_| {
+            let normalized = normalize_profile_handle(&handle).map_err(|_| {
                 ForumError::Validation(
                     "Forum import mention admission contains an invalid profile handle".to_string(),
                 )
@@ -396,7 +396,7 @@ pub fn extract_forum_mention_candidates(
 }
 
 pub async fn resolve_forum_mentions(
-    profiles: &dyn ProfilesReader,
+    profiles: &dyn ProfileMentionReader,
     tenant_id: Uuid,
     candidates: ForumMentionCandidates,
     requested_locale: Option<&str>,
@@ -407,13 +407,14 @@ pub async fn resolve_forum_mentions(
         FORUM_MAX_MENTION_TARGETS_PER_REVISION,
     )?;
     let handles = candidates.handles.into_iter().collect::<Vec<_>>();
+    if handles.is_empty() {
+        return Ok(ForumResolvedMentions {
+            users: Vec::new(),
+            audiences: candidates.audiences,
+        });
+    }
     let profiles_by_handle = profiles
-        .find_profile_records_by_handles(
-            tenant_id,
-            &handles,
-            requested_locale,
-            tenant_default_locale,
-        )
+        .find_mention_targets(tenant_id, &handles, requested_locale, tenant_default_locale)
         .await
         .map_err(map_profile_mention_error)?;
 
@@ -663,7 +664,7 @@ fn classify_mention_token(
         audiences.insert(ForumMentionAudience::Moderators);
         return Ok(());
     }
-    if let Ok(handle) = ProfileService::normalize_handle(&normalized) {
+    if let Ok(handle) = normalize_profile_handle(&normalized) {
         handles.insert(handle);
     }
     Ok(())
@@ -678,36 +679,30 @@ fn ensure_mention_limit(count: usize, max_targets: usize) -> ForumResult<()> {
     Ok(())
 }
 
-fn validate_resolved_profile(
+pub(crate) fn validate_resolved_profile(
     tenant_id: Uuid,
     requested_handle: &str,
-    profile: &ProfileRecord,
+    profile: &ProfileMentionTarget,
 ) -> ForumResult<()> {
-    let visible = profile.tenant_id == tenant_id
-        && profile.handle == requested_handle
-        && profile.status == ProfileStatus::Active
-        && matches!(
-            profile.visibility,
-            ProfileVisibility::Public | ProfileVisibility::Authenticated
-        );
-    if !visible {
+    if profile.tenant_id != tenant_id
+        || profile.handle != requested_handle
+        || profile.user_id.is_nil()
+    {
         return Err(ForumError::mention_target_unavailable());
     }
     Ok(())
 }
 
-fn map_profile_mention_error(error: ProfileError) -> ForumError {
+fn map_profile_mention_error(error: ProfileMentionReadError) -> ForumError {
     match error {
-        ProfileError::ProfileByHandleNotFound(_) | ProfileError::ProfileNotFound(_) => {
-            ForumError::mention_target_unavailable()
-        }
-        ProfileError::Database(_) => ForumError::capability_failure(
+        ProfileMentionReadError::TargetUnavailable => ForumError::mention_target_unavailable(),
+        ProfileMentionReadError::StorageUnavailable => ForumError::capability_failure(
             FORUM_MENTION_PROFILES_CAPABILITY,
             "profiles.database",
             "Profile mention lookup failed",
             true,
         ),
-        _ => ForumError::capability_failure(
+        ProfileMentionReadError::LookupFailed => ForumError::capability_failure(
             FORUM_MENTION_PROFILES_CAPABILITY,
             "profiles.lookup_failed",
             "Profile mention lookup failed",
