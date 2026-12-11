@@ -17,6 +17,8 @@ use crate::{
 };
 
 mod native_plan;
+mod native_server;
+pub use native_server::{NativeCandidateServerArtifact, compile_native_candidate_server};
 mod pipeline;
 mod workspace;
 use pipeline::{CargoPipelineEvidence, run_cargo_pipeline, validate_cargo_home};

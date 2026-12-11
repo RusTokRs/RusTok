@@ -32,22 +32,29 @@ fn create_source_store_and_limits(
 /// and digest instead of the platform archive's default modules.toml.
 #[derive(Debug)]
 pub struct PreparedNativeCandidateWorkspace {
-    workspace: PathBuf,
-    manifest_path: PathBuf,
-    manifest_sha256: String,
+    pub(super) files: NativeCandidateFiles,
+    pub(super) binding: rustok_build::NativeCandidateOverlayBinding,
+    pub(super) source_lock_digest: String,
+}
+
+#[derive(Debug)]
+pub(super) struct NativeCandidateFiles {
+    pub(super) workspace: PathBuf,
+    pub(super) manifest_path: PathBuf,
+    pub(super) manifest_sha256: String,
 }
 
 impl PreparedNativeCandidateWorkspace {
     pub fn workspace(&self) -> &Path {
-        &self.workspace
+        &self.files.workspace
     }
 
     pub fn manifest_path(&self) -> &Path {
-        &self.manifest_path
+        &self.files.manifest_path
     }
 
     pub fn manifest_sha256(&self) -> &str {
-        &self.manifest_sha256
+        &self.files.manifest_sha256
     }
 }
 
@@ -83,25 +90,50 @@ pub fn materialize_native_candidate_workspace(
     )?;
     // The CAS archive can be from a different source revision than the
     // control plane. Never hand that workspace back as build-ready on drift.
-    let validation = read_bounded_regular(
-        &prepared.workspace.join("apps/server/Cargo.toml"),
-        MAX_CARGO_MANIFEST_BYTES,
-    )
-    .and_then(|server_cargo| {
-        super::native_plan::validate_native_server_plan(
-            release.manifest_bytes(),
-            &server_cargo,
-            plan,
-            &config.build_target,
+    let validation = (|| {
+        validate_native_workspace_plan(&prepared, release.manifest_bytes(), plan, config)?;
+        super::digest_bounded_regular(
+            &prepared.workspace.join(super::WORKSPACE_LOCK_FILE),
+            MAX_CARGO_LOCK_BYTES,
         )
-    });
-    if let Err(error) = validation {
-        if let Some(parent) = prepared.workspace.parent() {
-            remove_owned_workspace(parent, &prepared.workspace);
+    })();
+    match validation {
+        Ok(source_lock_digest) => Ok(PreparedNativeCandidateWorkspace {
+            files: prepared,
+            binding: input.admission().binding.clone(),
+            source_lock_digest,
+        }),
+        Err(error) => {
+            if let Some(parent) = prepared.workspace.parent() {
+                remove_owned_workspace(parent, &prepared.workspace);
+            }
+            Err(error)
         }
-        return Err(error);
     }
-    Ok(prepared)
+}
+
+pub(super) fn validate_native_workspace_plan(
+    files: &NativeCandidateFiles,
+    admitted_manifest: &[u8],
+    plan: &rustok_build::BuildExecutionPlan,
+    config: &StaticDistributionJobConfig,
+) -> Result<(), StaticDistributionJobError> {
+    let manifest = read_bounded_regular(&files.manifest_path, admitted_manifest.len() as u64)?;
+    if manifest != admitted_manifest {
+        return Err(StaticDistributionJobError::InvalidInput(
+            "native candidate manifest no longer matches the owner's exact bytes".into(),
+        ));
+    }
+    let server_cargo = read_bounded_regular(
+        &files.workspace.join("apps/server/Cargo.toml"),
+        MAX_CARGO_MANIFEST_BYTES,
+    )?;
+    super::native_plan::validate_native_server_plan(
+        &manifest,
+        &server_cargo,
+        plan,
+        &config.build_target,
+    )
 }
 
 fn prepare_native_workspace(
@@ -112,7 +144,7 @@ fn prepare_native_workspace(
     manifest_sha256: &str,
     limits: ArchiveLimits,
     max_total_extracted_bytes: u64,
-) -> Result<PreparedNativeCandidateWorkspace, StaticDistributionJobError> {
+) -> Result<NativeCandidateFiles, StaticDistributionJobError> {
     if digest_bytes(manifest).strip_prefix("sha256:") != Some(manifest_sha256) {
         return Err(StaticDistributionJobError::InvalidInput(
             "native candidate manifest digest does not match its admitted bytes".into(),
@@ -140,7 +172,7 @@ fn prepare_native_workspace(
         }
         let manifest_path = workspace.join(".rustok-native-candidate.toml");
         write_new_file(&manifest_path, manifest)?;
-        Ok(PreparedNativeCandidateWorkspace {
+        Ok(NativeCandidateFiles {
             workspace: workspace.clone(),
             manifest_path,
             manifest_sha256: manifest_sha256.to_owned(),
@@ -617,10 +649,10 @@ mod native_candidate_tests {
             32768,
         )
         .unwrap();
-        assert_eq!(fs::read(prepared.manifest_path()).unwrap(), manifest);
-        assert_eq!(prepared.manifest_sha256(), sha);
+        assert_eq!(fs::read(&prepared.manifest_path).unwrap(), manifest);
+        assert_eq!(prepared.manifest_sha256, sha);
         assert_eq!(
-            fs::read(prepared.workspace().join("modules.toml")).unwrap(),
+            fs::read(prepared.workspace.join("modules.toml")).unwrap(),
             b"schema = 2\n[modules]\n"
         );
         assert!(matches!(
@@ -637,7 +669,7 @@ mod native_candidate_tests {
                 CasArchiveError::DestinationExists
             ))
         ));
-        assert_eq!(fs::read(prepared.manifest_path()).unwrap(), manifest);
+        assert_eq!(fs::read(&prepared.manifest_path).unwrap(), manifest);
     }
 
     #[test]

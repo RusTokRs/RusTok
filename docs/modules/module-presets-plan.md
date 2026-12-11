@@ -439,11 +439,15 @@ A local before/after check with digest-verified snapshots confirmed that the
 release resolver selects the Blog and Forum packages for embedded storefront
 and admin hydration, adds the AI ↔ Blog connector to the server, and keeps
 Content, Events and Taxonomy in both server graphs. This checked Cargo
-dependency graphs, not output artifacts. The worker still does not execute
-the candidate build and asset plan through its fixed signing and role-bundle
-publication path. Neither the promoted-module publisher nor the signed-tag
-platform release is evidence of a matching candidate bundle. Do not install
-an unsigned or unmatched binary as a shortcut.
+dependency graphs, not output artifacts. The worker now has a separate
+unpublished native server stage: fixed locked and offline Cargo, the exact
+owner-claimed manifest, the archive's unchanged dependency lock, and a fresh
+output directory. A fixture exercises real Cargo linking with Blog, Forum and
+their connector feature roots. It is not a build of the full platform modules.
+The promotion launcher is not the native orchestrator. Candidate browser asset
+generation, complete signed role-bundle publication, admission and observed
+rollout are not yet verified. Do not install an unsigned or unmatched binary
+as a shortcut.
 
 ```sh
 # Set RUSTOK_PRESET_TEST_DATABASE_URL to a disposable PostgreSQL database first.

@@ -9,7 +9,9 @@ Trusted CI executor and evidence publisher boundary for reviewed native module p
 - `StaticDistributionJobConfig`, `StaticDistributionJobError`, `StaticDistributionJobPaths`: Job execution configuration, error types, and argument paths for `rustok-static-distribution-job`.
 - `StaticDistributionPublisherConfig`, `StaticDistributionPublisherError`, `StaticDistributionPublisherPaths`: Publisher configuration, error types, and argument paths for `rustok-static-distribution-publisher`.
 - `StaticDistributionTestEvidence`, `StaticDistributionPublisherRequest`, `StaticDistributionPublicationReceipt`: Schemas for test results, publication requests, and final cryptographic publication receipts.
-- `materialize_static_distribution_workspace`, `run_static_distribution_job`, `run_static_distribution_publisher`: Functional entrypoints executing workspace materialization, cargo pipelines, and evidence publication.
+- `materialize_static_distribution_workspace`, `run_static_distribution_job`, `run_static_distribution_publisher`: Promotion entrypoints for workspace materialization, Cargo pipelines, and evidence publication.
+- `materialize_native_candidate_workspace`, `compile_native_candidate_server`: Native preparation and unpublished Linux server compilation. Requires the owner claim and reviewed manifest/lock bytes; embedded Admin assets must already be staged.
+- `NativeCandidateServerArtifact`: In-process result binding the binary and digest to the candidate, claim, source lock, target and toolchain. Not a test record, signer request, deployable role bundle or release admission.
 
 ## Operational Framing & Execution Lifecycle
 1. **Admission & Identity Verification**: Verifies that work item toolchain, build target, launcher digest, job config digest, and active deployment identities match.
@@ -34,7 +36,7 @@ Trusted CI executor and evidence publisher boundary for reviewed native module p
 
 ### Domain Invariants
 - **Digest Pinning & Anti-Tamper**: Launcher, job configuration, toolchain, cargo, rustc, and publisher binaries must match their lowercase SHA-256 digests (`verify_file_digest`).
-- **Offline & Locked Pipeline**: Cargo commands must run with `--locked --offline` and closed standard streams with a cleared environment.
+- **Offline & Locked Pipeline**: Cargo commands must run with `--locked --offline` and closed standard streams and a cleared environment with fixed, image-owned linker search paths.
 - **Single Job Concurrency per Attempt**: `ActiveJobGuard` enforces in-process attempt exclusivity preventing concurrent execution of identical build IDs and attempt numbers.
 - **Fail-Closed Verification**: Any mismatch in generated file content, receipt digests, or timeout results in terminal error without retrying corrupted state.
 - **Workspace Isolation**: Derived workspaces are isolated per attempt and removed upon error or successful terminal publication.
