@@ -9,3 +9,5 @@ Next.js storefront package for RusToK Blog articles, rich editorial reading expe
 - **Threaded Commenting:** Full hierarchical comment rendering (`ThreadedCommentsList`) with deep tree traversal, cycle resilience, orphan promotion, and rich text comment composition (`BlogCommentComposer`).
 - **Taxonomy & Search:** Full-text post searching (`searchPublishedPosts`) and complete dictionary pagination for categories (`fetchBlogCategories`) and tags (`fetchBlogTags`).
 - **SEO & Social Sharing:** Native JSON-LD article structured data generation (`buildArticleJsonLd`) and share button toolbars (`BlogShareButtons`).
+
+Public comment navigation accepts only positive integer page inputs, caps requests and navigation at 10,000, and lets readers return directly to the last existing page after moderation shrinks the thread. Retired-slug redirects retain the normalized comment page.

@@ -23,7 +23,7 @@ Leptos storefront UI package for the `rustok-blog` module.
   as an error rather than silently disappearing.
 - Renders the selected post's approved public comments from the Comments-owned projection; pending, spam, trash, and deleted comments never enter the storefront DTO.
 - Composes the reusable Comments-owned public composer with a Blog-owned post-bound command; the browser cannot choose a generic Comments target.
-- Owns public comment pagination through the `commentsPage` route query. Page parsing, upper bounds, total-page calculation, and canonical first-page clearing live in the framework-free `comments_pagination` policy.
+- Owns public comment pagination through the `commentsPage` route query. Page parsing, upper bounds, total-page calculation, and canonical first-page clearing live in the framework-free `comments_pagination` policy. Both storefronts cap navigable pages at 10,000. If moderation removes the requested page, the visible page remains the one fetched and Previous returns directly to the last remaining page.
 - Keeps storefront shell copy, selected-post route/query state, fetch request state, and presentation view-model helpers in framework-agnostic modules so Leptos remains a thin render/host-context adapter.
 - Keeps Leptos render/bind code in `storefront/src/ui/leptos/mod.rs`; `storefront/src/lib.rs` only wires modules and re-exports `BlogView`.
 - Native Leptos `#[server]` calls are isolated in `transport/native_server_adapter.rs`, with GraphQL kept as the required parallel selected path in `transport/graphql_adapter.rs` behind the build-profile-selected facade.

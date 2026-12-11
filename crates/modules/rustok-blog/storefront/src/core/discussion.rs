@@ -237,7 +237,13 @@ pub fn comments_view(comments: &BlogCommentList, requested_page: u64) -> Comment
         )),
     };
     let total_pages = super::comments_pagination::comments_total_pages(comments.total);
-    let page = super::comments_pagination::bounded_comments_page(requested_page, comments.total);
+    // Keep the page actually fetched, not an imaginary last page. If the
+    // thread shrank, Previous takes the reader directly to its last valid page.
+    let page = if comments.total == 0 {
+        1
+    } else {
+        super::comments_pagination::bounded_comments_request_page(requested_page)
+    };
     CommentsView {
         show_section: comments.availability != Disabled,
         show_comments: matches!(comments.availability, Available | ReadOnly),
@@ -245,7 +251,7 @@ pub fn comments_view(comments: &BlogCommentList, requested_page: u64) -> Comment
         degraded_message,
         page,
         total_pages,
-        previous_page: page.saturating_sub(1).max(1),
+        previous_page: page.saturating_sub(1).clamp(1, total_pages),
         next_page: page.saturating_add(1).min(total_pages),
         can_previous: page > 1,
         can_next: page < total_pages,
@@ -313,6 +319,28 @@ mod availability_tests {
         );
         assert!(available.show_comments);
         assert!(available.can_reply);
+    }
+
+    #[test]
+    fn comment_navigation_recovers_from_a_shrunken_thread_and_stops_at_the_cap() {
+        let mut comments = BlogCommentList {
+            availability: BlogCommentsAvailability::Available,
+            total: 21,
+            ..Default::default()
+        };
+        let view = comments_view(&comments, 9);
+        assert_eq!((view.page, view.total_pages, view.previous_page), (9, 2, 2));
+        assert!(view.can_previous);
+        assert!(!view.can_next);
+        comments.total = 1;
+        let view = comments_view(&comments, 2);
+        assert_eq!((view.page, view.previous_page), (2, 1));
+        assert!(view.can_previous);
+        comments.total = u64::MAX;
+        let cap = super::super::comments_pagination::MAX_COMMENTS_PAGE;
+        let view = comments_view(&comments, cap);
+        assert_eq!((view.page, view.total_pages, view.next_page), (cap, cap, cap));
+        assert!(!view.can_next);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 import { cache } from "react";
+import { boundCommentsPage } from '../utils/comments-pagination';
 import type { storefrontGraphql } from "@/shared/lib/graphql";
 import type { RichTextDocument, RichTextView } from "@rustok/richtext";
 
@@ -350,7 +351,7 @@ export async function fetchPublishedPost(
     tenantSlug,
     slug,
     locale,
-    commentsPage,
+    boundCommentsPage(commentsPage),
     commentsPerPage,
   );
 }
