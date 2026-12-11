@@ -308,6 +308,37 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for PhysicalSuccessorSele
         }.await;
         result.map_err(|error| rustok_core::Error::Validation(error.stable_code().into()))
     }
+
+    async fn commit_closed_on(
+        &self,
+        txn: &DatabaseTransaction,
+        predecessor: &rustok_events_module::OfflineContractBoundary,
+        successor: &rustok_events_module::OfflineContractBoundary,
+        source: &serde_json::Value,
+        operator: Uuid,
+    ) -> rustok_core::Result<()> {
+        // Reuse the same owner verification and the private namespace
+        // transition writer, without a second connection or nested commit.
+        self.verify_on(txn, predecessor, successor).await?;
+        let result: Result<(), SocialGraphIndexDlqReceiptError> = async {
+            let operator = operator.to_string();
+            validate_identity_part("operator", &operator)?;
+            txn.execute_unprepared(
+                "LOCK TABLE social_graph_index_source_transitions IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+            ).await.map_err(storage_error)?;
+            let old = serde_json::to_value(predecessor).map_err(storage_error)?;
+            let new = serde_json::to_value(successor).map_err(storage_error)?;
+            SocialGraphIndexDlqReceiptStore::require_drain_observation_on(
+                txn, &self.predecessor_group, self.predecessor_generation,
+                serde_json::json!({"broker": old, "source": source}),
+            ).await?;
+            SocialGraphIndexDlqReceiptStore::commit_closed_transition_on(
+                txn, &self.predecessor_group, self.predecessor_generation,
+                self, new, &operator,
+            ).await
+        }.await;
+        result.map_err(|error| rustok_core::Error::Validation(error.stable_code().into()))
+    }
 }
 
 enum DrainOperation<'a> {

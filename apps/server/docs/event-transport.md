@@ -606,3 +606,18 @@ workers and administrators must remain stopped. There is no activation or
 reverse command in this release. If output/observer shutdown fails after
 commit, inspect the checkpoint and immutable transition before taking further
 action; do not retry as if it were an uncommitted observation.
+
+#### Owner-coordinated closed handover
+
+The closed journal command now also commits the Social Graph predecessor
+retirement and successor binding at closed owner admission generation 1 in
+the same maintenance transaction. It revalidates the stored exact owner
+drain evidence (both broker boundary and SQL source evidence). Forum Search
+and Module Build explicitly recheck their settled owner ledgers while
+retaining the canonical groups. Any owner without a closed-handover
+implementation refuses the whole transaction. Global maintenance disables
+RLS filtering locally (roles that cannot see all rows fail, not silently
+filter). No owner or host runtime is opened by this operation. A journal
+transition committed by an earlier binary without the Social Graph binding
+requires explicit reconciliation; do not synthesize a missing owner
+transition or manually reopen admission.

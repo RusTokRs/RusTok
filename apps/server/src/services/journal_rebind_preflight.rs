@@ -69,6 +69,20 @@ impl OfflineOwnerRouteSettlement for ModuleBuildOfflineRouteSettlement {
             .await
             .map_err(|error| Error::Validation(error.to_string()))
     }
+
+    async fn commit_closed_on(
+        &self,
+        txn: &DatabaseTransaction,
+        predecessor: &OfflineContractBoundary,
+        successor: &OfflineContractBoundary,
+        _source: &serde_json::Value,
+        _operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        // The immutable build request ledger is global, not a mutable
+        // physical namespace. Retain the canonical group only after
+        // rechecking every terminal obligation under its existing fence.
+        self.verify_on(txn, predecessor, successor).await
+    }
 }
 
 fn require_manifest_inventory(

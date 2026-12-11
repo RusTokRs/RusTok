@@ -238,3 +238,10 @@ A closed admission still permits drain. Consumer roles need the privileges
 for the admission row share lock and complete evidence visibility. No broker
 ACK is sent on verification failure. Future transitions must acquire the
 exclusive admission fence; the broker ACK remains outside the SQL commit.
+
+The closed journal handover invokes each owner's explicit `commit_closed_on`
+under the same fences after final broker observation. Unimplemented owner
+handover refuses the transaction. Owner mutation, global observation and
+checkpoint change commit or roll back together. Global maintenance runs
+with transaction-local `row_security = off` to reject incomplete visibility.
+This contract binds closed state only, not runtime activation.

@@ -125,6 +125,20 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for ForumSearchOfflineRou
         }
         Ok(())
     }
+
+    async fn commit_closed_on(
+        &self,
+        txn: &DatabaseTransaction,
+        predecessor: &rustok_events_module::OfflineContractBoundary,
+        successor: &rustok_events_module::OfflineContractBoundary,
+        _source: &serde_json::Value,
+        _operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        // Forum owns the revision ledger and Search the projection
+        // checkpoints, not a separate mutable physical namespace.
+        // Retain the canonical group only after exact owner settlement.
+        self.verify_on(txn, predecessor, successor).await
+    }
 }
 
 fn map_forum_error(error: ForumError) -> PortError {

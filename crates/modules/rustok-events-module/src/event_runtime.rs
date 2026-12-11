@@ -52,6 +52,8 @@ async fn verify_offline_source_settlement_on(
 /// READ COMMITTED transaction, acquire any required write-exclusion locks
 /// with NOWAIT, and never call the broker or another database connection.
 /// A successful check is preflight evidence, not permission to activate.
+/// Closed handover requires an explicit owner implementation, even for
+/// owners that retain their existing logical and physical group name.
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
 #[async_trait::async_trait]
 pub trait OfflineOwnerRouteSettlement: Send + Sync {
@@ -65,6 +67,23 @@ pub trait OfflineOwnerRouteSettlement: Send + Sync {
         predecessor: &rustok_iggy::IggyCutoverBoundary,
         successor: &rustok_iggy::IggyCutoverBoundary,
     ) -> rustok_core::Result<()>;
+
+    /// Run only after fresh global settlement and final broker observation,
+    /// under the same maintenance transaction. Bind any owner-specific
+    /// closed successor namespace; never activate it. Missing adapters
+    /// refuse the entire transition instead of silently doing nothing.
+    async fn commit_closed_on(
+        &self,
+        _txn: &sea_orm::DatabaseTransaction,
+        _predecessor: &rustok_iggy::IggyCutoverBoundary,
+        _successor: &rustok_iggy::IggyCutoverBoundary,
+        _source: &serde_json::Value,
+        _operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        Err(rustok_core::Error::Validation(
+            "Journal owner does not implement closed handover".into(),
+        ))
+    }
 }
 
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
@@ -300,6 +319,9 @@ impl OfflineContractDrainObserver {
         let txn = db.begin().await?;
         let result = async {
             txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            // Every global SQL scan must fail rather than silently apply a
+            // tenant RLS filter. Keep the setting local to maintenance.
+            txn.execute_unprepared("SET LOCAL row_security = off").await?;
             // Owner locks first, before the global neutral receipt and
             // journal locks. All checks share this transaction.
             let mut owner_pairs = Vec::with_capacity(owners.len());
@@ -390,6 +412,21 @@ impl OfflineContractDrainObserver {
             });
             if let Some((observation_id, operator_id, commit_closed)) = record {
                 if commit_closed {
+                    // The original owner fences remain held. Commit closed
+                    // namespace bindings in the same deterministic order
+                    // before moving the shared checkpoint. Any refusal
+                    // rolls back every owner's writes and the observation.
+                    for owner in &owners {
+                        let predecessor = old.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.predecessor_group())
+                            .ok_or_else(|| rustok_core::Error::Validation("Missing predecessor owner boundary".into()))?;
+                        let successor = new.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.successor_group())
+                            .ok_or_else(|| rustok_core::Error::Validation("Missing successor owner boundary".into()))?;
+                        owner.commit_closed_on(
+                            &txn, predecessor, successor,
+                            evidence.get("source").ok_or_else(|| rustok_core::Error::Validation("Missing source settlement evidence".into()))?,
+                            operator_id,
+                        ).await?;
+                    }
                     PostgresJournalTransport::commit_closed_first_rebind_on(
                         &txn, observation_id, operator_id,
                         self.broker.route_fingerprint(), target.broker.route_fingerprint(), &evidence,

@@ -425,3 +425,16 @@ settlement/coordinate coverage, closed WAL and host completion coverage.
 A target group that reuses a neutral receipt namespace with history is
 rejected. This does not settle other owner-specific receipt stores, perform
 source rebinding or authorize this owner's closed handover in production.
+
+### Global closed journal handover
+
+For standalone Iggy journal transitions the Events global operator invokes
+the Social Graph closed-handover adapter inside its maintenance transaction.
+The adapter reuses the canonical paused receipt checks, verifies the exact
+stored drain observation including SQL source evidence, and binds the
+reserved successor at closed admission generation 1 while retiring the
+predecessor. It never opens the successor cursor or commits independently.
+The journal checkpoint and owner transition therefore cannot be committed
+separately by this operator. Successor release remains unavailable. Earlier
+journal transitions without the corresponding owner binding need explicit
+reconciliation, not manual admission changes.
