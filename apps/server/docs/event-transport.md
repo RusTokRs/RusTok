@@ -635,3 +635,10 @@ fences. Missing owner verification refuses the command. It does not reopen
 admission or change any owner state. Output explicitly reports
 `successor_activation_admitted: false`. External quiescence remains a
 mandatory operator prerequisite; these checks do not reserve broker state.
+
+The journal publisher now checks the committed publication identity, slot PID,
+route and generation before broker send, and rejects event transactions at
+or below the captured replay floor. Heartbeats and checkpoint updates retain
+the same generation guard. Generation 2 is still closed; the immutable
+transition's replay floor is a prerequisite to its eventual runtime admission,
+not an activation permission.

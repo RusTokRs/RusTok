@@ -352,3 +352,18 @@ activation protocol. Publisher startup takes a transaction-bound checkpoint
 relation lock until replication has started. This is not a live migration:
 external broker and owner workers must remain stopped and no runtime is
 activated. A committed transition cannot be rolled back by migration.
+
+### Publisher delivery provenance and replay-floor guard
+
+The journal publisher captures its generation and initial replay boundary
+during fenced startup. Before sending each WAL event it verifies the active
+slot PID, route, generation, retained position and exact semantic publication
+identity under a checkpoint relation fence retained through broker send.
+Unscoped legacy publications are accepted only in generation 1. Transactions
+at or below the generation floor fail without sending; heartbeat and WAL
+feedback also require the captured generation and a slot at or above the
+floor. The generation 2 floor is defined by the immutable closed transition,
+not the original checkpoint initial LSN. Generation 2 startup remains
+disabled until the successor release protocol and owner startup are wired.
+The new per-event SQL read and transaction add overhead; this is intentional
+to enforce provenance before broker side effects.

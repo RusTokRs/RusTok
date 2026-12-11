@@ -246,6 +246,32 @@ impl PostgresEventJournal {
         if !self.verify_checkpoint(&startup, &after, route).await? {
             self.bind_broker_route(&startup, pid, route).await?;
         }
+        let scope = startup.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT generation, initial_lsn::text AS initial
+             FROM iggy_journal_checkpoint WHERE singleton AND broker_route = $1",
+            [route.into()],
+        )).await?.ok_or_else(|| Error::Validation("Iggy publisher scope unavailable".into()))?;
+        let generation = scope.try_get::<i64>("", "generation")?;
+        let replay_floor = match generation {
+            1 => parse_journal_position(&scope.try_get::<String>("", "initial")?)?,
+            2 => {
+                // The startup admission guard still refuses generation 2.
+                // Once release is implemented, it must retain this independent
+                // floor rather than inheriting the predecessor's replay window.
+                let row = startup.query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT replay_floor::text AS floor FROM iggy_journal_closed_rebind
+                     WHERE singleton AND target_route = $1",
+                    [route.into()],
+                )).await?.ok_or_else(|| Error::Validation("Iggy successor replay floor missing".into()))?;
+                parse_journal_position(&row.try_get::<String>("", "floor")?)?
+            }
+            _ => return Err(Error::Validation("Unsupported Iggy publisher generation".into())),
+        };
+        if parse_journal_position(&after.confirmed_lsn)? < replay_floor {
+            return Err(Error::Validation("Iggy publisher slot is behind its generation replay floor".into()));
+        }
         startup.commit().await?;
         Ok(PostgresJournalPublisher {
             client,
@@ -253,6 +279,8 @@ impl PostgresEventJournal {
             db: db.clone(),
             slot: self.slot.clone(),
             slot_pid: pid,
+            generation,
+            replay_floor,
             transaction: None,
             checkpoint_eligible: false,
             next_heartbeat: Instant::now() + HEARTBEAT_INTERVAL,
@@ -1559,6 +1587,25 @@ async fn first_rebind_requires_exact_single_generation_host_history() -> Result<
     Ok(())
 }
 
+/// An event transaction from at or below a generation's initial boundary
+/// must never be emitted on that generation's broker route.
+fn require_publisher_transaction_after_floor(position: Lsn, floor: Lsn) -> Result<()> {
+    if position <= floor {
+        return Err(Error::Validation("Iggy publisher transaction is at or below its generation replay floor".into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn publisher_rejects_transactions_at_or_below_generation_floor() -> Result<()> {
+    let floor = parse_journal_position("0/30")?;
+    assert!(require_publisher_transaction_after_floor(parse_journal_position("0/20")?, floor).is_err());
+    assert!(require_publisher_transaction_after_floor(floor, floor).is_err());
+    assert!(require_publisher_transaction_after_floor(parse_journal_position("0/31")?, floor).is_ok());
+    Ok(())
+}
+
 #[cfg(test)]
 #[test]
 fn rebind_floor_rejects_same_route_replay_window_and_invalid_order() {
@@ -1673,6 +1720,8 @@ pub struct PostgresJournalPublisher {
     db: DatabaseConnection,
     slot: String,
     slot_pid: i32,
+    generation: i64,
+    replay_floor: Lsn,
     transaction: Option<Lsn>,
     checkpoint_eligible: bool,
     next_heartbeat: Instant,
@@ -1795,8 +1844,19 @@ impl PostgresJournalPublisher {
                     envelope
                         .validate_registered_schema()
                         .map_err(|error| Error::Validation(error.to_string()))?;
-                    // The broker transport verifies the admitted topic and
-                    // its durability immediately before each send.
+                    // Before any broker side effect, prove the live publisher
+                    // scope and the original committed publication. Keep the
+                    // checkpoint relation fence until the broker send finishes.
+                    let final_lsn = self.transaction.ok_or_else(invalid_transaction)?;
+                    require_publisher_transaction_after_floor(final_lsn, self.replay_floor)?;
+                    let txn = self.db.begin().await?;
+                    txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+                    txn.execute_unprepared(
+                        "LOCK TABLE iggy_journal_checkpoint IN ROW SHARE MODE NOWAIT",
+                    ).await?;
+                    self.verify_publication_on(&txn, &envelope).await?;
+                    // The broker transport independently verifies the admitted
+                    // topic and its durability immediately before each send.
                     match envelope
                         .payload()
                         .map_err(|error| Error::Validation(error.to_string()))?
@@ -1809,6 +1869,7 @@ impl PostgresJournalPublisher {
                         }
                         _ => self.broker.publish_contract(envelope).await?,
                     }
+                    txn.commit().await?;
                     self.checkpoint_eligible = true;
                 }
                 ReplicationEvent::Message {
@@ -1860,6 +1921,44 @@ impl PostgresJournalPublisher {
         ))
     }
 
+    /// The generation and active slot must match before publishing, not
+    /// merely when acknowledging WAL. Same-route legacy reservations retain
+    /// their exact semantic identity only for generation 1.
+    async fn verify_publication_on(
+        &self,
+        txn: &DatabaseTransaction,
+        envelope: &ContractEventEnvelope,
+    ) -> Result<()> {
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT 1 FROM iggy_journal_checkpoint c
+             JOIN pg_catalog.pg_replication_slots s
+               ON s.slot_name = c.slot_name AND s.datoid = c.database_oid
+             JOIN iggy_event_publications p ON p.event_id = $5
+             WHERE c.singleton AND c.generation = $3 AND c.broker_route = $4
+               AND s.slot_name::text = $1 AND s.active_pid = $2
+               AND s.wal_status IN ('reserved', 'extended')
+               AND s.confirmed_flush_lsn BETWEEN c.initial_lsn AND c.admitted_lsn
+               AND s.confirmed_flush_lsn >= $8::text::pg_lsn
+               AND p.publication_hash = $6
+               AND ((p.journal_generation = $3 AND p.journal_route = $4 AND p.journal_topic = $7)
+                 OR ($3 = 1 AND p.journal_generation IS NULL AND p.journal_route IS NULL AND p.journal_topic IS NULL))
+               AND NOT pg_catalog.row_security_active('iggy_event_publications'::regclass)
+               AND NOT pg_catalog.row_security_active('iggy_journal_checkpoint'::regclass)",
+            [
+                self.slot.as_str().into(), self.slot_pid.into(), self.generation.into(),
+                self.broker.admitted_route_fingerprint().into(), envelope.id().into(),
+                publication_hash(envelope)?.into(),
+                crate::producer::event_topic(envelope.event_type()).into(),
+                self.replay_floor.to_pg_string().into(),
+            ],
+        )).await?;
+        if row.is_none() {
+            return Err(Error::Validation("Iggy publisher event has no matching publication in its active slot generation".into()));
+        }
+        Ok(())
+    }
+
     async fn emit_heartbeat(&mut self) -> Result<()> {
         let emitted = self
             .db
@@ -1870,7 +1969,8 @@ impl PostgresJournalPublisher {
                  JOIN iggy_journal_checkpoint checkpoint
                    ON checkpoint.slot_name = slot.slot_name AND checkpoint.database_oid = slot.datoid
                  WHERE slot.slot_name::text = $1 AND slot.active_pid = $2
-                   AND checkpoint.broker_route = $4
+                   AND checkpoint.broker_route = $4 AND checkpoint.generation = $5
+                   AND slot.confirmed_flush_lsn >= $6::text::pg_lsn
                    AND slot.wal_status IN ('reserved', 'extended')
                    AND slot.confirmed_flush_lsn BETWEEN checkpoint.initial_lsn AND checkpoint.admitted_lsn
                    AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
@@ -1879,6 +1979,7 @@ impl PostgresJournalPublisher {
                     self.slot_pid.into(),
                     HEARTBEAT_PREFIX.into(),
                     self.broker.admitted_route_fingerprint().into(),
+                    self.generation.into(), self.replay_floor.to_pg_string().into(),
                 ],
             ))
             .await?;
@@ -1892,6 +1993,7 @@ impl PostgresJournalPublisher {
     }
 
     async fn confirm(&mut self, lsn: Lsn) -> Result<()> {
+        require_publisher_transaction_after_floor(lsn, self.replay_floor)?;
         let updated = self
             .db
             .execute_raw(Statement::from_sql_and_values(
@@ -1903,11 +2005,13 @@ impl PostgresJournalPublisher {
                    AND slot.slot_name::text = $1 AND slot.active_pid = $2
                    AND slot.wal_status IN ('reserved', 'extended')
                    AND slot.confirmed_flush_lsn BETWEEN checkpoint.initial_lsn AND checkpoint.admitted_lsn
-                   AND checkpoint.broker_route = $4
+                   AND checkpoint.broker_route = $4 AND checkpoint.generation = $5
+                   AND slot.confirmed_flush_lsn >= $6::text::pg_lsn
                    AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
                 [
                     self.slot.as_str().into(), self.slot_pid.into(), lsn.to_pg_string().into(),
                     self.broker.admitted_route_fingerprint().into(),
+                    self.generation.into(), self.replay_floor.to_pg_string().into(),
                 ],
             ))
             .await?;
