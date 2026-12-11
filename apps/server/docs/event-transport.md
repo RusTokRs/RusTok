@@ -257,7 +257,13 @@ terminal processing failure remain distinct through cursor close; a failed
 receive, exhausted retry, or unresolved poison remains a failed worker even
 when closing the cursor succeeds. A secondary close failure cannot hide the
 primary failure. This does not change their ACK, retry or poison policies.
-Source regression tests for cursor finalization are authored, not run.
+Events also admits specialized consumer opening immediately before broker
+setup, settles admitted setup without cancellation, and closes unpublished
+cursors if stop arrives during opening. Open and cleanup errors remain
+visible to startup. The host retains the final registration fence; a close
+failure during either unpublished cleanup path is recorded as incomplete shutdown. Social Graph still
+owns legacy Outbox obligation registration and backfill. Source regression
+tests for cursor opening and finalization are authored, not run.
 
 Settings and runtime locations:
 

@@ -46,7 +46,10 @@ evolves in its owning crates.
   connection; the host retains the durable claim, publication receipt and
   acknowledgement sequencing. Events also settles the three specialized
   consumer cursor close results without losing an earlier terminal failure;
-  their ACK, retry and DLQ policy remains unchanged. The remaining broker-specific cursor types
+  their ACK, retry and DLQ policy remains unchanged. Events admits cursor
+  opening against shutdown for all three consumers and owns the sealed
+  cursor factory for Forum Search and Product Index. Social Graph retains
+  owner-specific retention preparation. The remaining broker-specific cursor types
   and host transport dependencies still require boundary review.
   Notifications now receives its SQL event source through a shared port;
   Events owns the source entity, page selection, row locking and consumer

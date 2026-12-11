@@ -272,24 +272,33 @@ pub async fn start_product_index_refresh_worker_if_enabled(
     }
     let config = ProductIndexRefreshWorkerConfig::from_context(ctx)?;
 
-    let group = Arc::new(
-        transport
-            .open_persistent_contract_consumer_group(
-                PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
-                PRODUCT_INDEX_REFRESH_TOPIC,
-            )
-            .await
-            .map_err(|error| {
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_STARTUP,
-                    "product_index.refresh.consumer_open_failed",
-                );
-                Error::Message(format!(
-                    "Product Index refresh consumer startup failed: {error}"
-                ))
-            })?,
-    );
+    let group = rustok_events_module::open_contract_consumer(
+        &transport,
+        PRODUCT_INDEX_REFRESH_CONSUMER_GROUP,
+        PRODUCT_INDEX_REFRESH_TOPIC,
+        &stop.subscribe(),
+    )
+    .await
+    .map_err(|error| {
+        if matches!(&error, rustok_events_module::ConsumerOpenError::Close(_)) {
+            crate::services::app_lifecycle::record_runtime_shutdown_failure(
+                ctx,
+                "Product Index refresh consumer",
+            );
+        }
+        runtime_consumer_metrics::record_failure(
+            METRICS_CONSUMER,
+            STAGE_STARTUP,
+            "product_index.refresh.consumer_open_failed",
+        );
+        Error::Message(format!(
+            "Product Index refresh consumer startup failed: {error}"
+        ))
+    })?
+    .ok_or_else(|| {
+        Error::Message("Product Index refresh consumer startup interrupted by server shutdown".into())
+    })?;
+    let group = Arc::new(group);
     let acknowledger = ProductIndexRefreshAcknowledger {
         group: Arc::clone(&group),
     };
@@ -333,10 +342,18 @@ pub async fn start_product_index_refresh_worker_if_enabled(
             return Ok(());
         }
     }
-    if runtime.group.shutdown().await.is_err() {
-        tracing::warn!(
-            "Product Index refresh consumer group shutdown failed after interrupted startup"
+    if let Err(error) = finish_iggy_consumer(
+        "Product Index refresh consumer",
+        ConsumerLoopExit::Stopped,
+        runtime.group.shutdown(),
+    )
+    .await
+    {
+        crate::services::app_lifecycle::record_runtime_shutdown_failure(
+            ctx,
+            "Product Index refresh consumer",
         );
+        return Err(Error::Message(error.to_string()));
     }
     Err(Error::Message(
         "Product Index refresh consumer startup interrupted by server shutdown".to_string(),

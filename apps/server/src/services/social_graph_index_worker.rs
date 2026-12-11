@@ -210,14 +210,36 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
         return Ok(());
     }
     let config = SocialGraphIndexWorkerConfig::from_context(ctx)?;
-    let consumer = if profile == EventDeliveryProfile::Iggy {
-        SocialGraphIndexConsumer::open_standalone(Arc::clone(&transport), ctx.db_clone()).await
-    } else {
-        SocialGraphIndexConsumer::open(Arc::clone(&transport), ctx.db_clone()).await
-    };
+    let consumer = rustok_events_module::open_iggy_consumer(
+        &stop.subscribe(),
+        || async {
+            if profile == EventDeliveryProfile::Iggy {
+                SocialGraphIndexConsumer::open_standalone(Arc::clone(&transport), ctx.db_clone()).await
+            } else {
+                SocialGraphIndexConsumer::open(Arc::clone(&transport), ctx.db_clone()).await
+            }
+        },
+        |consumer| async move { consumer.shutdown().await },
+    )
+    .await;
     let consumer = match consumer {
-        Ok(consumer) => consumer,
+        Ok(Some(consumer)) => consumer,
+        Ok(None) => {
+            return Err(Error::Message(
+                "Social Graph Index startup interrupted by server shutdown".into(),
+            ));
+        }
         Err(error) => {
+            let error = match error {
+                rustok_events_module::ConsumerOpenError::Open(error) => error,
+                rustok_events_module::ConsumerOpenError::Close(error) => {
+                    crate::services::app_lifecycle::record_runtime_shutdown_failure(
+                        ctx,
+                        "Social Graph Index consumer",
+                    );
+                    error
+                }
+            };
             runtime_consumer_metrics::record_failure(
                 METRICS_CONSUMER,
                 STAGE_STARTUP,
@@ -268,10 +290,18 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
             return Ok(());
         }
     }
-    if consumer.shutdown().await.is_err() {
-        tracing::warn!(
-            "Social Graph Index consumer group shutdown failed after interrupted startup"
+    if let Err(error) = finish_iggy_consumer(
+        "Social Graph Index consumer",
+        ConsumerLoopExit::Stopped,
+        consumer.shutdown(),
+    )
+    .await
+    {
+        crate::services::app_lifecycle::record_runtime_shutdown_failure(
+            ctx,
+            "Social Graph Index consumer",
         );
+        return Err(Error::Message(error.to_string()));
     }
     Err(Error::Message(
         "Social Graph Index startup interrupted by server shutdown".to_string(),

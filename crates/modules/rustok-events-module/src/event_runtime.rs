@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use rustok_core::events::{EventBus, EventTransport};
 #[cfg(feature = "iggy-worker")]
-use rustok_iggy::{IggyConfig, IggyTransport};
+use rustok_iggy::{IggyConfig, IggyTransport, PersistentContractConsumerGroup};
 #[cfg(feature = "profile-control")]
 use rustok_outbox::{IggyBrokerDelivery, OutboxRelay};
 #[cfg(feature = "profile-control")]
@@ -130,6 +130,70 @@ pub async fn finish_iggy_consumer<E>(
         )),
         ConsumerLoopExit::Stopped => Ok(()),
     }
+}
+
+/// Distinguish startup failure from failure to close an unpublished cursor.
+/// The host must record the latter as incomplete shutdown.
+#[cfg(feature = "iggy-worker")]
+#[derive(Debug, PartialEq, Eq)]
+pub enum ConsumerOpenError<E> {
+    Open(E),
+    Close(E),
+}
+
+#[cfg(feature = "iggy-worker")]
+impl<E: std::fmt::Display> std::fmt::Display for ConsumerOpenError<E> {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Open(error) => write!(formatter, "consumer open failed: {error}"),
+            Self::Close(error) => write!(formatter, "unpublished consumer close failed: {error}"),
+        }
+    }
+}
+
+/// Open a consumer only while admission is open. Once admitted, opening
+/// must settle: it can create broker membership or durable owner obligations.
+/// If shutdown arrives during setup, close the unpublished consumer without
+/// acknowledging any delivery. Neither open nor close errors are masked by
+/// a concurrent stop. The caller still fences final worker publication.
+#[cfg(feature = "iggy-worker")]
+pub async fn open_iggy_consumer<T, E, Open, Close, OpenFuture, CloseFuture>(
+    stop: &tokio::sync::watch::Receiver<bool>,
+    open: Open,
+    close: Close,
+) -> std::result::Result<Option<T>, ConsumerOpenError<E>>
+where
+    Open: FnOnce() -> OpenFuture,
+    OpenFuture: std::future::Future<Output = std::result::Result<T, E>>,
+    Close: FnOnce(T) -> CloseFuture,
+    CloseFuture: std::future::Future<Output = std::result::Result<(), E>>,
+{
+    if !rustok_runtime::may_admit_next_worker_operation(stop) {
+        return Ok(None);
+    }
+    let consumer = open().await.map_err(ConsumerOpenError::Open)?;
+    if !rustok_runtime::may_admit_next_worker_operation(stop) {
+        close(consumer).await.map_err(ConsumerOpenError::Close)?;
+        return Ok(None);
+    }
+    Ok(Some(consumer))
+}
+
+/// Open a sealed-contract cursor on the admitted broker, retaining the same
+/// group, topic and cursor identity for subsequent receive and ACK.
+#[cfg(feature = "iggy-worker")]
+pub async fn open_contract_consumer(
+    transport: &IggyTransport,
+    group: &str,
+    topic: &str,
+    stop: &tokio::sync::watch::Receiver<bool>,
+) -> std::result::Result<Option<PersistentContractConsumerGroup>, ConsumerOpenError<rustok_core::Error>> {
+    open_iggy_consumer(
+        stop,
+        || transport.open_persistent_contract_consumer_group(group, topic),
+        |consumer| async move { consumer.shutdown().await },
+    )
+    .await
 }
 
 /// Open one admitted connector for the delivery graph. A stop before
@@ -298,6 +362,87 @@ mod tests {
             .to_string()
             .contains("shutdown failed")
         );
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn consumer_open_rejects_stopped_or_closed_admission() {
+        let (signal, stop) = tokio::sync::watch::channel(true);
+        let result = open_iggy_consumer(
+            &stop,
+            || async { panic!("open after stop") },
+            |_: ()| async { Ok::<(), &str>(()) },
+        )
+        .await;
+        assert_eq!(result, Ok(None));
+        drop(signal);
+        let (signal, stop) = tokio::sync::watch::channel(false);
+        drop(signal);
+        let result = open_iggy_consumer(
+            &stop,
+            || async { panic!("open after channel close") },
+            |_: ()| async { Ok::<(), &str>(()) },
+        )
+        .await;
+        assert_eq!(result, Ok(None));
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn consumer_open_closes_unpublished_cursor_on_stop() {
+        for close_failed in [false, true] {
+            let (signal, stop) = tokio::sync::watch::channel(false);
+            let closed = std::cell::Cell::new(false);
+            let result = open_iggy_consumer(
+                &stop,
+                || async {
+                    signal.send(true).unwrap();
+                    Ok(42)
+                },
+                |cursor| {
+                    let closed = &closed;
+                    async move {
+                        assert_eq!(cursor, 42);
+                        closed.set(true);
+                        if close_failed { Err("close failed") } else { Ok(()) }
+                    }
+                },
+            )
+            .await;
+            assert!(closed.get());
+            assert_eq!(
+                result,
+                if close_failed {
+                    Err(ConsumerOpenError::Close("close failed"))
+                } else {
+                    Ok(None)
+                }
+            );
+        }
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn consumer_open_preserves_open_failure_and_live_cursor() {
+        let (signal, stop) = tokio::sync::watch::channel(false);
+        let result = open_iggy_consumer(
+            &stop,
+            || async { Ok(42) },
+            |_: i32| async { panic!("close while admission is open") },
+        )
+        .await;
+        assert_eq!(result, Ok::<_, ConsumerOpenError<&str>>(Some(42)));
+
+        let result = open_iggy_consumer(
+            &stop,
+            || async {
+                signal.send(true).unwrap();
+                Err("open failed")
+            },
+            |_: i32| async { panic!("close after failed open") },
+        )
+        .await;
+        assert_eq!(result, Err(ConsumerOpenError::Open("open failed")));
     }
 
     #[cfg(feature = "iggy-worker")]

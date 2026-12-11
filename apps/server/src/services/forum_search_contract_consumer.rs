@@ -201,17 +201,27 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
     }
     let config = ForumSearchContractWorkerConfig::from_context(ctx)?;
 
-    let group = transport
-        .open_persistent_contract_consumer_group(
-            FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
-            FORUM_SEARCH_CONTRACT_TOPIC,
-        )
-        .await
-        .map_err(|error| {
-            Error::Message(format!(
-                "Forum Search typed invalidation consumer startup failed: {error}"
-            ))
-        })?;
+    let group = rustok_events_module::open_contract_consumer(
+        &transport,
+        FORUM_SEARCH_CONTRACT_CONSUMER_GROUP,
+        FORUM_SEARCH_CONTRACT_TOPIC,
+        &stop.subscribe(),
+    )
+    .await
+    .map_err(|error| {
+        if matches!(&error, rustok_events_module::ConsumerOpenError::Close(_)) {
+            crate::services::app_lifecycle::record_runtime_shutdown_failure(
+                ctx,
+                "Forum Search contract consumer",
+            );
+        }
+        Error::Message(format!(
+            "Forum Search typed invalidation consumer startup failed: {error}"
+        ))
+    })?
+    .ok_or_else(|| {
+        Error::Message("Forum Search contract consumer startup interrupted by server shutdown".into())
+    })?;
 
     // The startup reservation excludes competing initializers; this short
     // registration gate excludes shutdown taking the handle between the final
@@ -253,10 +263,18 @@ pub async fn start_forum_search_contract_consumer_if_enabled(
             return Ok(());
         }
     }
-    if group.shutdown().await.is_err() {
-        tracing::warn!(
-            "Forum Search contract consumer group shutdown failed after interrupted startup"
+    if let Err(error) = finish_iggy_consumer(
+        "Forum Search contract consumer",
+        ConsumerLoopExit::Stopped,
+        group.shutdown(),
+    )
+    .await
+    {
+        crate::services::app_lifecycle::record_runtime_shutdown_failure(
+            ctx,
+            "Forum Search contract consumer",
         );
+        return Err(Error::Message(error.to_string()));
     }
     Err(Error::Message(
         "Forum Search contract consumer startup interrupted by server shutdown".to_string(),
