@@ -78,8 +78,12 @@ evolves in its owning crates.
   Raw positive-result ACK recovery now checks exact coordinates and SHA-256
   before neutral poison selection, prepares owner retention, and uses Events
   ACK without projecting or publishing again. Recovery execution evidence and
-  source-incarnation-bound replay floor/compaction remain open. Retain positive
-  completions without TTL until that boundary is proven.
+  source-incarnation-bound replay floor/compaction remain open. Social Graph
+  server startup pins the physical receipt namespace to the verified Events
+  route before opening a cursor. Fresh groups bind once; different routes and
+  legacy unbound physical history fail closed. Adoption/reconciliation for
+  existing history and live PostgreSQL verification are pending. Retain
+  positive completions without TTL until a replay boundary is proven.
   Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.
   Events admits cursor opening against shutdown for all three consumers and

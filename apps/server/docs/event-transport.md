@@ -325,7 +325,13 @@ group cursors reject a changed or unobservable admitted topic incarnation
 before exposing polled bytes or committing an ACK; restart/reconcile rather
 than reusing an invalidated cursor. This does not authorize deleting physical
 completions: broker restores, cursor resets and source recreation remain
-separate operator-controlled risks. Before
+separate operator-controlled risks. Social Graph Index startup pins its
+physical receipt namespace to the observed Events route. Stop all older
+workers before deployment. If this group already contains unbound owner DLQ,
+neutral poison or physical completion rows, keep the worker stopped pending
+reviewed adoption/reconciliation; the new startup rejects that history rather
+than guessing its route. Do not delete receipts or reset offsets to bypass
+admission. A changed route is also rejected. Before
 switching, drain work on the route that originally accepted it, including
 delivery obligations and recoverable failures. The Outbox service's
 [`--check-drained` preflight](../../../crates/modules/rustok-outbox/docs/README.md#durable-consumer-retention-contract)

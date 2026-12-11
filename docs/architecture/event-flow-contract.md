@@ -337,8 +337,13 @@ Compaction needs a durable source-incarnation-bound replay floor covering
 reset, restore and recreation; no automated compaction is admitted yet.
 The persistent Iggy connector cursor checks its pinned topic incarnation and
 policy at open, after receiving bytes and before ACK. Observation failure
-invalidates that cursor. This is not an atomic broker fence, persistent
-receipt route binding, or proof that earlier offsets cannot replay.
+invalidates that cursor. Social Graph canonical server startup also pins
+the group-wide physical receipt namespace to the verified Events route in
+SQL before retention preparation and cursor opening. Concurrent startups
+must agree. Unbound historical owner or neutral decisions cannot be assigned
+to the current route automatically; operator adoption is still pending.
+Neither guard is an atomic broker fence or proof that earlier offsets cannot
+replay; metadata-preserving restore remains outside the observed identity.
 Stop old workers before
 mixed-version rollout; unguarded maintenance/direct SQL writers are not admitted.
 The host/domain still selects poison and satisfies owner-specific ACK obligations.

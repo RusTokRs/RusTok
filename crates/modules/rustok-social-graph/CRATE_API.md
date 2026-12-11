@@ -200,6 +200,9 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
 - For broker deliveries the physical source fence also covers Index admission;
   the owner records the positive physical completion in the same transaction
   (coordinates, owner identity, SHA-256). Both poison claims reject it.
+- `bind_physical_source_route` pins the canonical consumer group's physical
+  namespace to the verified Events route before preparation/cursor startup.
+  A different route or existing unbound physical history is rejected.
 - `prepare_raw_projection_acknowledgement` verifies the exact positive physical
   result and prepares any Outbox retention obligation without decoding or
   applying a mutation. The host excludes neutral poison and invokes Events ACK.
