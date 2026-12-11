@@ -355,7 +355,9 @@ pub async fn create_role_native(
             }),
         )
         .await?;
-        decode_owner_role_mutation(data, "createRole")
+        decode_owner_role_mutation(data, "createRole")?
+            .confirm_creation(&slug)
+            .map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {

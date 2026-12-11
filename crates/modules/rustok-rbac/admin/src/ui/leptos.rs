@@ -242,6 +242,9 @@ fn RbacRolesGridSection(
     let create_title = StoredValue::new(create_label.clone());
 
     let open_create = Callback::new(move |_| {
+        if saving.get_untracked() {
+            return;
+        }
         set_editing_role.set(None);
         set_name.set(String::new());
         set_slug.set(String::new());
@@ -532,7 +535,7 @@ fn RbacRolesGridSection(
                         class="w-full sm:w-64"
                     />
                     {can_manage_roles.then(|| view! {
-                        <Button on_click=Box::new(move || open_create.run(()))>
+                        <Button disabled=editor_disabled on_click=Box::new(move || open_create.run(()))>
                             {create_label.clone()}
                         </Button>
                     })}

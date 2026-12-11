@@ -14,6 +14,7 @@ import { Input } from '@/shared/ui/shadcn/input';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Badge } from '@/shared/ui/shadcn/badge';
 import { toast } from 'sonner';
+import { useRoleSubmission } from './use-role-submission';
 import {
   updateRole,
   type PlatformPermissionItem,
@@ -54,7 +55,7 @@ export function EditRoleDialog({
   const [selectedPermissions, setSelectedPermissions] = React.useState<
     string[]
   >([]);
-  const [submitting, setSubmitting] = React.useState(false);
+  const { submitting, pending, mounted, submit } = useRoleSubmission();
 
   React.useEffect(() => {
     if (open && role) {
@@ -73,7 +74,8 @@ export function EditRoleDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting || !role.id) return;
+    const roleId = role.id;
+    if (pending.current || !roleId) return;
     const cleanName = name.trim();
 
     if (!cleanName) {
@@ -87,45 +89,50 @@ export function EditRoleDialog({
           rolePermissionSelection(role.permissions, role.inactivePermissions ?? []),
           selectedPermissions
         );
-    if (permissionPatch !== undefined && platformPermissions.length === 0) {
-      toast.error(t('catalog-load-error'));
+    const cleanDescription = description.trim();
+    const namePatch = cleanName === role.displayName.trim() ? undefined : cleanName;
+    const descriptionPatch = cleanDescription === (role.description ?? '').trim()
+      ? undefined
+      : cleanDescription || null;
+
+    if (namePatch === undefined && descriptionPatch === undefined && permissionPatch === undefined) {
+      onOpenChange(false);
       return;
     }
 
-    setSubmitting(true);
-    try {
-      const result = await updateRole(
-        {
-          slug: role.slug,
-          roleId: role.id,
-          name: cleanName === role.displayName.trim() ? undefined : cleanName,
-          description: description.trim() === (role.description ?? '').trim()
-            ? undefined
-            : (description.trim() || null),
-          permissions: permissionPatch,
-          expectedGrantSnapshot: role.grantSnapshot,
-          expectedMetadataSnapshot: role.metadataSnapshot
-        },
-        { token, tenantSlug, tenantId, expectedSessionId }
-      );
+    await submit(async () => {
+      try {
+        const result = await updateRole(
+          {
+            slug: role.slug,
+            roleId,
+            name: namePatch,
+            description: descriptionPatch,
+            permissions: permissionPatch,
+            expectedGrantSnapshot: role.grantSnapshot,
+            expectedMetadataSnapshot: role.metadataSnapshot
+          },
+          { token, tenantSlug, tenantId, expectedSessionId }
+        );
 
-      if (result.success && result.role) {
-        toast.success(t('toast-update-success'));
-        onUpdated?.(result.role);
-        onOpenChange(false);
-      } else {
-        toast.error(t('toast-error'));
+        if (!mounted.current) return;
+        if (result.success && result.role) {
+          toast.success(t('toast-update-success'));
+          onUpdated?.(result.role);
+          onOpenChange(false);
+        } else {
+          toast.error(t('toast-error'));
+        }
+      } catch (err: unknown) {
+        if (!mounted.current) return;
+        const message = err instanceof Error ? err.message : t('toast-error');
+        toast.error(message);
       }
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : t('toast-error');
-      toast.error(message);
-    } finally {
-      setSubmitting(false);
-    }
+    });
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!pending.current) onOpenChange(next); }}>
       <DialogContent className='flex max-h-[90vh] max-w-4xl flex-col overflow-hidden p-6'>
         <DialogHeader>
           <div className='flex items-center gap-2'>
@@ -157,6 +164,7 @@ export function EditRoleDialog({
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
+                disabled={submitting}
                 className='h-9 text-xs'
               />
             </div>
@@ -179,6 +187,7 @@ export function EditRoleDialog({
               <Input
                 placeholder={t('field-description-placeholder')}
                 value={description}
+                disabled={submitting}
                 onChange={(e) => setDescription(e.target.value)}
                 className='h-9 text-xs'
               />
@@ -194,6 +203,7 @@ export function EditRoleDialog({
               permissions={platformPermissions}
               selectedPermissions={selectedPermissions}
               onChange={setSelectedPermissions}
+              disabled={submitting}
               isSuperAdmin={isSuperAdmin}
             />
           </div>
@@ -202,7 +212,7 @@ export function EditRoleDialog({
             <Button
               type='button'
               variant='outline'
-              onClick={() => onOpenChange(false)}
+              onClick={() => { if (!pending.current) onOpenChange(false); }}
               disabled={submitting}
               className='text-xs'
             >

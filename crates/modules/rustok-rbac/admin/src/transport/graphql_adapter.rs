@@ -187,11 +187,12 @@ pub async fn create_role(
     if !response.create_role.success {
         return Err("RBAC owner rejected role creation".to_string());
     }
-    response
+    let role = response
         .create_role
         .role
-        .map(Into::into)
-        .ok_or_else(|| "RBAC owner returned no created role payload".to_string())
+        .map(RbacRoleInfo::from)
+        .ok_or_else(|| "RBAC owner returned no created role payload".to_string())?;
+    role.confirm_creation(&slug)
 }
 
 pub async fn update_role(

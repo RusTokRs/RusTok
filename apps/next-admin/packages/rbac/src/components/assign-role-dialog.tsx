@@ -21,6 +21,7 @@ import {
   SelectValue
 } from '@/shared/ui/shadcn/select';
 import { toast } from 'sonner';
+import { useRoleSubmission } from './use-role-submission';
 import { assignUserRole, type RoleInfo } from '../api/roles';
 
 interface AssignRoleDialogProps {
@@ -63,21 +64,14 @@ function AssignRoleForm({
   const t = useTranslations('rbac');
   const [userId, setUserId] = React.useState(defaultUserId);
   const [draftRoleId, setRoleId] = React.useState<string>();
-  const [isSubmitting, setIsSubmitting] = React.useState(false);
-  const submission = React.useRef(false);
-  const mounted = React.useRef(false);
-
-  React.useEffect(() => {
-    mounted.current = true;
-    return () => { mounted.current = false; };
-  }, []);
+  const { submitting: isSubmitting, pending, mounted, submit } = useRoleSubmission();
 
   const eligibleRoles = roles.filter((role): role is RoleInfo & { id: string } => Boolean(role.id));
   const selectedRole = eligibleRoles.find((role) => role.id === (draftRoleId ?? defaultRoleId));
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submission.current) return;
+    if (pending.current) return;
     const trimmedId = userId.trim();
     if (!trimmedId) {
       toast.error(t('assign.err.user.id.required'));
@@ -92,32 +86,29 @@ function AssignRoleForm({
       return;
     }
 
-    submission.current = true;
-    setIsSubmitting(true);
-    try {
-      await assignUserRole(
-        { userId: trimmedId, roleId: selectedRole.id, roleSlug: selectedRole.slug },
-        { token, tenantSlug, tenantId, expectedSessionId }
-      );
-      if (!mounted.current) return;
-      toast.success(t('assign.toast.success'));
-      onOpenChange(false);
-      onSuccess?.();
-    } catch (err: unknown) {
-      if (!mounted.current) return;
-      if (err instanceof Error) {
-        toast.error(t('assign.toast.error', { error: err.message }));
-      } else {
-        toast.error(t('assign.toast.fail'));
+    await submit(async () => {
+      try {
+        await assignUserRole(
+          { userId: trimmedId, roleId: selectedRole.id, roleSlug: selectedRole.slug },
+          { token, tenantSlug, tenantId, expectedSessionId }
+        );
+        if (!mounted.current) return;
+        toast.success(t('assign.toast.success'));
+        onOpenChange(false);
+        onSuccess?.();
+      } catch (err: unknown) {
+        if (!mounted.current) return;
+        if (err instanceof Error) {
+          toast.error(t('assign.toast.error', { error: err.message }));
+        } else {
+          toast.error(t('assign.toast.fail'));
+        }
       }
-    } finally {
-      submission.current = false;
-      if (mounted.current) setIsSubmitting(false);
-    }
+    });
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!submission.current) onOpenChange(next); }}>
+    <Dialog open={open} onOpenChange={(next) => { if (!pending.current) onOpenChange(next); }}>
       <DialogContent className='sm:max-w-[440px]'>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
@@ -169,7 +160,7 @@ function AssignRoleForm({
             <Button
               type='button'
               variant='outline'
-              onClick={() => onOpenChange(false)}
+              onClick={() => { if (!pending.current) onOpenChange(false); }}
               disabled={isSubmitting}
             >
               {t('btn-cancel')}

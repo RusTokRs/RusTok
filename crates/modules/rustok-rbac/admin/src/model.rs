@@ -35,6 +35,22 @@ pub struct RbacRoleInfo {
     pub inactive_permissions: Vec<String>,
 }
 
+impl RbacRoleInfo {
+    /// Creation has no known UUID yet, but must return a persisted identity
+    /// and both snapshots for the requested role before it enters the editor.
+    pub(crate) fn confirm_creation(self, requested_slug: &str) -> Result<Self, String> {
+        if self.slug == requested_slug.trim().to_lowercase()
+            && self.id.as_deref().is_some_and(|id| !id.trim().is_empty())
+            && !self.grant_snapshot.is_empty()
+            && !self.metadata_snapshot.is_empty()
+        {
+            Ok(self)
+        } else {
+            Err("Role creation was not confirmed for the requested slug".to_string())
+        }
+    }
+}
+
 /// A complete grant replacement from the role version opened by the operator.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RbacGrantReplacement {

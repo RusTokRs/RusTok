@@ -105,14 +105,6 @@ query Roles {
 }
 `;
 
-export const PLATFORM_PERMISSIONS_QUERY = `
-query PlatformPermissions {
-  platformPermissions {
-    ${PERMISSION_FIELDS}
-  }
-}
-`;
-
 export const RBAC_OVERVIEW_QUERY = `
 query RbacOverview {
   roles { ${ROLE_FIELDS} }
@@ -170,10 +162,6 @@ interface RolesQueryResponse {
   roles: RoleInfo[];
 }
 
-interface PlatformPermissionsResponse {
-  platformPermissions: PlatformPermissionItem[];
-}
-
 export interface RbacOverview {
   roles: RoleInfo[];
   platformPermissions: PlatformPermissionItem[];
@@ -220,17 +208,6 @@ export async function listRoles(opts: GqlOpts = {}): Promise<RoleInfo[]> {
   return data.roles;
 }
 
-export async function listPlatformPermissions(
-  opts: GqlOpts = {}
-): Promise<PlatformPermissionItem[]> {
-  const data = await graphqlRequest<
-    Record<string, never>,
-    PlatformPermissionsResponse
-  >(PLATFORM_PERMISSIONS_QUERY, {}, opts.token, opts.tenantSlug,
-    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
-  return data.platformPermissions;
-}
-
 export async function createRole(
   input: CreateRoleInput,
   opts: GqlOpts = {}
@@ -258,15 +235,29 @@ export async function createRole(
     CreateRoleResponse
   >(CREATE_ROLE_MUTATION, { input: payload }, opts.token, opts.tenantSlug,
     { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId });
-  return data.createRole;
+  const receipt = data.createRole;
+  if (
+    receipt?.success !== true ||
+    receipt.role?.slug !== cleanSlug ||
+    !isRoleId(receipt.role.id) ||
+    !receipt.role.grantSnapshot ||
+    !receipt.role.metadataSnapshot
+  ) {
+    throw new Error('Role creation was not confirmed for the requested slug');
+  }
+  return receipt;
 }
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 
+function isRoleId(value: unknown): value is string {
+  return typeof value === 'string' && UUID_PATTERN.test(value) && value !== NIL_UUID;
+}
+
 function requireRoleId(value: string): string {
   const roleId = value?.trim().toLowerCase();
-  if (!roleId || !UUID_PATTERN.test(roleId) || roleId === NIL_UUID) {
+  if (!isRoleId(roleId)) {
     throw new Error('Role ID must be a non-nil UUID');
   }
   return roleId;

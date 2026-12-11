@@ -30,13 +30,12 @@ const createApiModule = (mockGraphqlRequest) => {
   compileFunction(
     `${cleanApiSource}\nObject.assign(exports, {
       ROLES_QUERY,
-      PLATFORM_PERMISSIONS_QUERY,
+      RBAC_OVERVIEW_QUERY,
       CREATE_ROLE_MUTATION,
       UPDATE_ROLE_MUTATION,
       DELETE_ROLE_MUTATION,
       ASSIGN_USER_ROLE_MUTATION,
       listRoles,
-      listPlatformPermissions,
       loadRbacOverview,
       createRole,
       updateRole,
@@ -80,9 +79,9 @@ test('GraphQL queries and mutations expose required RBAC schema types and operat
     api.ROLES_QUERY,
     /slug[\s\S]+displayName[\s\S]+permissions[\s\S]+inactivePermissions/
   );
-  assert.match(api.PLATFORM_PERMISSIONS_QUERY, /query PlatformPermissions/);
+  assert.match(api.RBAC_OVERVIEW_QUERY, /query RbacOverview/);
   assert.match(
-    api.PLATFORM_PERMISSIONS_QUERY,
+    api.RBAC_OVERVIEW_QUERY,
     /resource[\s\S]+action[\s\S]+moduleSlug[\s\S]+moduleStatus/
   );
   assert.match(
@@ -111,6 +110,9 @@ test('createRole validates input bounds and rejects reserved system role slugs',
       createRole: {
         success: true,
         role: {
+          id: '11111111-1111-4111-8111-111111111111',
+          grantSnapshot: 'created-grant-snapshot',
+          metadataSnapshot: 'created-metadata-snapshot',
           slug: vars.input.slug,
           displayName: vars.input.name,
           permissions: vars.input.permissions
@@ -163,6 +165,45 @@ test('createRole validates input bounds and rejects reserved system role slugs',
       permissions: ['forum:read', 'forum:moderate']
     }
   });
+});
+
+test('createRole only accepts an owner receipt for a persisted role matching the requested slug', async () => {
+  const role = {
+    id: '11111111-1111-4111-8111-111111111111',
+    slug: 'editor',
+    grantSnapshot: 'grant-snapshot',
+    metadataSnapshot: 'metadata-snapshot'
+  };
+  for (const createRole of [
+    null,
+    { success: false, role },
+    { success: true },
+    ...[
+      { slug: 'another-role' },
+      { id: '00000000-0000-0000-0000-000000000000' },
+      { grantSnapshot: '' },
+      { metadataSnapshot: undefined }
+    ].map(patch => ({ success: true, role: { ...role, ...patch } }))
+  ]) {
+    const api = createApiModule(async () => ({ createRole }));
+    await assert.rejects(
+      () => api.createRole({ name: 'Editor', slug: 'editor', permissions: [] }),
+      /Role creation was not confirmed/
+    );
+  }
+});
+
+test('RBAC overview accepts an authoritative empty catalog without a second read', async () => {
+  let calls = 0;
+  const api = createApiModule(async (query) => {
+    assert.equal(query, api.RBAC_OVERVIEW_QUERY);
+    calls += 1;
+    return { roles: [], platformPermissions: [] };
+  });
+  assert.deepEqual(await api.loadRbacOverview(), { roles: [], platformPermissions: [] });
+  assert.equal(calls, 1);
+  const view = readFileSync(new URL('./components/rbac-view.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(view, /listRoles|listPlatformPermissions|useEffect/);
 });
 
 test('updateRole validates slug and preserves super_admin permission immutability', async () => {
@@ -493,7 +534,7 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
     calls.push(args);
     return {
       roles: [], platformPermissions: [],
-      createRole: { success: true }, updateRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111' } },
+      createRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111', grantSnapshot: 'grant-snapshot', metadataSnapshot: 'metadata-snapshot' } }, updateRole: { success: true, role: { slug: 'editor', id: '11111111-1111-4111-8111-111111111111' } },
       deleteRole: { success: true, slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111' }, assignUserRole: {
         success: true, userId: '11111111-1111-4111-8111-111111111111', roleId: '11111111-1111-4111-8111-111111111111', role: 'editor'
       }
@@ -502,7 +543,6 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
   const opts = { tenantSlug: 'tenant', tenantId: 'tenant-id', expectedSessionId: 'session-id' };
   await api.loadRbacOverview(opts);
   await api.listRoles(opts);
-  await api.listPlatformPermissions(opts);
   await api.createRole({ name: 'Editor', slug: 'editor', permissions: [] }, opts);
   await api.updateRole({ slug: 'editor', roleId: '11111111-1111-4111-8111-111111111111', name: 'Editor', expectedMetadataSnapshot: 'opened-metadata' }, opts);
   await api.deleteRole({
@@ -510,10 +550,43 @@ test('RBAC overview and mutations carry the frozen browser tenant and session in
     expectedGrantSnapshot: 'opened-grants', expectedMetadataSnapshot: 'opened-metadata'
   }, opts);
   await api.assignUserRole({ userId: '11111111-1111-4111-8111-111111111111', roleId: '11111111-1111-4111-8111-111111111111', roleSlug: 'editor' }, opts);
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 6);
   for (const call of calls) {
     assert.equal(call[2], undefined);
     assert.equal(call[3], 'tenant');
     assert.deepEqual(call[4], { tenantId: 'tenant-id', expectedSessionId: 'session-id' });
   }
+});
+
+test('role submissions reject a second write immediately and skip state updates after unmount', async () => {
+  const hookSource = stripTypeScriptTypes(
+    readFileSync(new URL('./components/use-role-submission.ts', import.meta.url), 'utf8')
+      .replace("import * as React from 'react';", '')
+      .replace('export function', 'function')
+  );
+  const renderedStates = [];
+  let unmount;
+  const React = {
+    useState: value => [value, next => renderedStates.push(next)],
+    useRef: current => ({ current }),
+    useEffect: effect => { unmount = effect(); }
+  };
+  const hook = compileFunction(hookSource + '\nreturn useRoleSubmission();', ['React'])(React);
+  let finish;
+  const write = hook.submit(() => new Promise(resolve => { finish = resolve; }));
+  assert.equal(hook.pending.current, true);
+  await hook.submit(() => assert.fail('a second write must not start'));
+  finish();
+  await write;
+  assert.equal(hook.pending.current, false);
+  assert.deepEqual(renderedStates, [true, false]);
+
+  let finishAfterUnmount;
+  const laterWrite = hook.submit(() => new Promise(resolve => { finishAfterUnmount = resolve; }));
+  unmount();
+  finishAfterUnmount();
+  await laterWrite;
+  assert.equal(hook.pending.current, false);
+  assert.equal(hook.mounted.current, false);
+  assert.deepEqual(renderedStates, [true, false, true]);
 });

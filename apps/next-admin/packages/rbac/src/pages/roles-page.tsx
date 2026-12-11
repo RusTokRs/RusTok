@@ -39,7 +39,7 @@ function OverviewLoader({ tenantSlug, tenantId, expectedSessionId }: {
   );
   if (!result.data) return <DataTableSkeleton columnCount={3} rowCount={4} />;
   return <RbacView roles={result.data.roles}
-    initialPlatformPermissions={result.data.platformPermissions}
+    platformPermissions={result.data.platformPermissions}
     tenantSlug={tenantSlug} tenantId={tenantId} expectedSessionId={expectedSessionId} />;
 }
 

@@ -222,15 +222,17 @@ does not establish artifact-runtime entitlement or global inter-module
 lock ordering; compile and contention evidence remain pending.
 
 - **Role assignment replaces all tenant memberships with a single role.**
-  `assign_user_role` accepts a built-in role enum (`role`) or any
-  tenant-persisted role slug (`roleSlug`), including custom roles. Built-in
-  assignments enforce the canonical role hierarchy; custom-role assignments
-  have no platform rank, so the owner requires every grant of the custom
-  role to fit inside the actor's own effective permissions (authority
-  ceiling), plus target-management and last-super-administrator continuity
-  rules. Multi-role membership is not exposed as an assignment model: the
-  read path unions permissions across all persisted memberships, but
-  assignment always converges the user to exactly one tenant role.
+  GraphQL `assignUserRole` requires the selected tenant role UUID and slug
+  (`roleId` and `roleSlug`) for both built-in and custom roles. The host checks
+  the exact selection in the mutation transaction. Built-in assignments
+  enforce the canonical role hierarchy; custom roles require each grant to
+  fit within the actor's effective permissions. Target-management and
+  last-super-administrator continuity rules still apply. The read path unions
+  all persisted memberships, but assignment converges them to one tenant role.
+- **Leptos RBAC role assignment is not wired.** The RBAC page can create,
+  edit, and delete role definitions but does not expose the identity-bound
+  user assignment available in Next Admin. The [local plan](docs/implementation-plan.md)
+  records the remaining native and GraphQL adapter work.
 - **`BuiltinTenantRbacCatalog` publishes platform defaults, not tenant
   state.** The synchronous `TenantRbacCatalog` contract cannot read the
   database, so it exposes the built-in role vocabulary. Tenant-persisted

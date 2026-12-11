@@ -1,6 +1,5 @@
 'use client';
 
-import * as React from 'react';
 import { useTranslations } from '@rustok/next-fluent/client';
 import {
   Dialog,
@@ -13,6 +12,7 @@ import {
 import { Button } from '@/shared/ui/shadcn/button';
 import { IconAlertTriangle, IconLock } from '@tabler/icons-react';
 import { toast } from 'sonner';
+import { useRoleSubmission } from './use-role-submission';
 import { deleteRole, type RoleInfo } from '../api/roles';
 
 interface DeleteRoleDialogProps {
@@ -37,7 +37,7 @@ export function DeleteRoleDialog({
   expectedSessionId
 }: DeleteRoleDialogProps) {
   const t = useTranslations('rbac');
-  const [submitting, setSubmitting] = React.useState(false);
+  const { submitting, pending, mounted, submit } = useRoleSubmission();
 
   if (!role) return null;
 
@@ -46,36 +46,38 @@ export function DeleteRoleDialog({
   const isSuperAdmin = role.slug === 'super_admin';
 
   const handleDelete = async () => {
-    if (submitting || !role.id) return;
+    const roleId = role.id;
+    if (pending.current || !roleId) return;
     if (isSuperAdmin) {
       toast.error(t('system-protected-tooltip'));
       return;
     }
 
-    setSubmitting(true);
-    try {
-      const result = await deleteRole(
-        {
-          slug: role.slug,
-          roleId: role.id,
-          expectedGrantSnapshot: role.grantSnapshot,
-          expectedMetadataSnapshot: role.metadataSnapshot
-        },
-        { token, tenantSlug, tenantId, expectedSessionId }
-      );
-      toast.success(t('toast-delete-success'));
-      onDeleted?.(result.roleId);
-      onOpenChange(false);
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : t('toast-error');
-      toast.error(message);
-    } finally {
-      setSubmitting(false);
-    }
+    await submit(async () => {
+      try {
+        const result = await deleteRole(
+          {
+            slug: role.slug,
+            roleId,
+            expectedGrantSnapshot: role.grantSnapshot,
+            expectedMetadataSnapshot: role.metadataSnapshot
+          },
+          { token, tenantSlug, tenantId, expectedSessionId }
+        );
+        if (!mounted.current) return;
+        toast.success(t('toast-delete-success'));
+        onDeleted?.(result.roleId);
+        onOpenChange(false);
+      } catch (err: unknown) {
+        if (!mounted.current) return;
+        const message = err instanceof Error ? err.message : t('toast-error');
+        toast.error(message);
+      }
+    });
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!submitting) onOpenChange(next); }}>
+    <Dialog open={open} onOpenChange={(next) => { if (!pending.current) onOpenChange(next); }}>
       <DialogContent className='max-w-md p-6'>
         <DialogHeader>
           <div className='flex items-center gap-3'>
@@ -113,7 +115,7 @@ export function DeleteRoleDialog({
           <Button
             type='button'
             variant='outline'
-            onClick={() => onOpenChange(false)}
+            onClick={() => { if (!pending.current) onOpenChange(false); }}
             disabled={submitting}
             className='text-xs'
           >
