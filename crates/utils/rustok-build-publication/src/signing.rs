@@ -1,6 +1,6 @@
 use std::{path::PathBuf, time::Duration};
 
-use rustok_modules::OciArtifactReference;
+use rustok_modules::{COSIGN_OCI_TAGGED_EVIDENCE_FLAG, OciArtifactReference};
 use thiserror::Error;
 use tokio::{
     process::Command,
@@ -109,7 +109,18 @@ impl CosignArtifactSigner {
         let mut command = Command::new(&self.program);
         command
             .env_clear()
-            .args(["sign", "--yes", "--key", &self.key_reference])
+            .args([
+                "sign",
+                "--yes",
+                COSIGN_OCI_TAGGED_EVIDENCE_FLAG,
+                "--registry-referrers-mode=legacy",
+                "--key",
+                &self.key_reference,
+            ])
+            // Modern Cosign still needs a bundle output when using its signing
+            // config, even when the registry representation is tag-based.
+            .arg("--bundle")
+            .arg(docker_config.path().join("signature.bundle.json"))
             .arg(artifact.canonical())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
@@ -173,6 +184,7 @@ impl CosignArtifactSigner {
             .args([
                 "attest",
                 "--yes",
+                COSIGN_OCI_TAGGED_EVIDENCE_FLAG,
                 "--key",
                 &self.key_reference,
                 "--type",
@@ -180,6 +192,8 @@ impl CosignArtifactSigner {
                 "--predicate",
             ])
             .arg(&predicate_path)
+            .arg("--bundle")
+            .arg(docker_config.path().join("attestation.bundle.json"))
             .arg(artifact.canonical())
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

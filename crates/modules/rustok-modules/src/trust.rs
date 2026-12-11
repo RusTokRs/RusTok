@@ -7,6 +7,11 @@ use crate::{ModuleArtifactDescriptor, OciArtifactReference};
 
 const MAX_TRUST_EVIDENCE_REFERENCE_BYTES: usize = 512;
 
+/// The deployed Cosign CLI must explicitly select the OCI tag-based evidence
+/// layout used by RusToK's digest-pinned signature receipts. Bundle-only
+/// publishing and verification need a coordinated receipt-format migration.
+pub const COSIGN_OCI_TAGGED_EVIDENCE_FLAG: &str = "--new-bundle-format=false";
+
 /// Stable SLSA builder identity for an OCI package assembled from an immutable
 /// owner-receipted Alloy workspace. This is deliberately distinct from the
 /// isolated WASM build-worker identity: no Alloy release may claim to have

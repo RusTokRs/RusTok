@@ -11,6 +11,11 @@ or exposes trust credentials to the server.
 
 ## Deployment contract
 
+Pin the verifier and publisher to Cosign versions supporting the OCI
+tag-based evidence layout. Both use an explicit format flag rather than the
+Cosign default, which may select a bundle-only layout. This does not change
+configured trust roots, offline mode, or transparency-log verification.
+
 The worker reads `RUSTOK_VERIFICATION_POLICY_JSON` and fails startup when its
 allow-lists or trust root are incomplete. It requires all of the following
 listener variables; there is no plaintext fallback:

@@ -38,9 +38,8 @@ pub enum SignedOciArtifactPublicationError {
 /// artifact with Cosign, creates the required SLSA and CycloneDX Cosign
 /// attestations. This is the single credential/signing path shared by isolated
 /// build workers and owner-receipted publication workers. The independent
-/// verifier records the digest of its actual verified evidence output, so this
-/// boundary does not assume a legacy Cosign attestation tag or one registry
-/// referrer layout.
+/// verifier records the digest of its actual verified evidence output rather
+/// than treating an attestation discovery tag as identity.
 pub async fn publish_signed_oci_artifact(
     credentials: &dyn RegistryCredentialBroker,
     signer: &CosignArtifactSigner,

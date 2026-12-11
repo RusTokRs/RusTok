@@ -25,6 +25,7 @@ To eliminate ambient credentials and secret sprawl in worker processes:
 ## 3. Cosign Signing & In-Toto Attestation Normalization
 
 - **KMS-Only Key Policy**: Rejects local raw private keys or file paths; requires explicit URI schemes (`awskms://`, `azurekms://`, `gcpkms://`, `hashivault://`).
+- **Registry evidence layout**: Signing and attestation select the OCI tag-based evidence format explicitly. The signature command selects the tag-based referrers mode so the owner can resolve `sha256-<subject>.sig`. Cosign may require a bundle output with its signing configuration; it writes to the same private working directory and is removed instead of becoming a receipt or trust input. Deployment must pin a Cosign binary supporting these flags. Moving to bundle-only evidence requires migrating receipt discovery and verification together.
 - **Standardized Attestation Predicates**:
   - `SlsaProvenance`: `https://slsa.dev/provenance/v1`
   - `CycloneDx`: `https://cyclonedx.org/bom`
