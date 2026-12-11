@@ -14,6 +14,7 @@ pub struct Model {
     pub recipe: Json,
     pub purpose: String,
     pub state: String,
+    pub attempt_id: Option<Uuid>,
     pub created_at: DateTimeWithTimeZone,
     pub updated_at: DateTimeWithTimeZone,
     pub last_error: Option<String>,

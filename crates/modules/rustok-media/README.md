@@ -167,3 +167,9 @@ The optional AI Media Connector calls the embedded owner's
 object reconciliation as ordinary uploads. The asset, blob and initial
 translation/evidence commit in one Media DB transaction. Media has no AI
 dependency. The separate-process Media upload contract is unchanged.
+
+Upload finalization and rendition processing use per-attempt UUID fences. A
+fresh in-progress claim is not displaced; an unexpired upload can be reclaimed
+after 60 seconds and a rendition after five minutes. Retryable storage/DB
+failures release only the matching upload claim; validation failures remain
+terminal. A replaced attempt cannot publish or settle its successor.

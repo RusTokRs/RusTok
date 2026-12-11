@@ -163,3 +163,17 @@ behavior and durable deletion after power loss remain separate evidence gates.
 Deploy the migration before starting new writers and drain old writers before
 claiming complete coverage. Do not downgrade with unresolved intents. Live
 multi-replica, provider quiescence and power-loss verification remain open.
+
+## Recovery of interrupted processing attempts
+
+The nullable `attempt_id` columns in upload sessions and renditions identify
+one claim, independent of database timestamp precision. Finalization may be
+reclaimed after 60 seconds, provided the upload has not expired. Rendition
+processing may be reclaimed after five minutes. These are soft takeover
+windows, not worker cancellation or provider quiescence: the older worker may
+continue I/O, but its UUID cannot publish or settle a replacement. Object-write
+intents protect separately keyed output. Retryable staging/storage/DB failures
+release the exact upload claim to Pending; content validation stays terminal.
+Recovery is request-driven; there is no autonomous rendition re-encoder.
+Drain older binaries before enabling this protocol, and before rollback; old
+writers do not enforce the new attempt fence. Apply the schema migration first.

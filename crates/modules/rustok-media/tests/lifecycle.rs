@@ -552,6 +552,41 @@ async fn rendition_is_content_addressed_by_source_and_recipe_and_reuses_ready_re
 }
 
 #[tokio::test]
+async fn rendition_reclaims_stale_processing_attempt_and_clears_fence() {
+    use sea_orm::{ActiveModelTrait, Set};
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage);
+    let item = service.upload(png_upload(tenant_id)).await.unwrap();
+    let source = blob::Entity::find().filter(blob::Column::AssetId.eq(item.id)).one(&database).await.unwrap().unwrap();
+    let id = Uuid::new_v4();
+    let now = chrono::Utc::now().fixed_offset();
+    let recipe = webp_recipe();
+    rendition::ActiveModel {
+        id: Set(id), tenant_id: Set(tenant_id), asset_id: Set(item.id),
+        source_blob_id: Set(source.id), result_blob_id: Set(None),
+        recipe_hash: Set(recipe.digest().unwrap()), recipe: Set(serde_json::to_value(&recipe).unwrap()),
+        purpose: Set("thumbnail".to_string()), state: Set(RenditionState::Processing.as_str().to_string()),
+        attempt_id: Set(Some(Uuid::new_v4())), created_at: Set(now), updated_at: Set(now),
+        last_error: Set(None),
+    }.insert(&database).await.unwrap();
+    let create = || CreateRenditionInput { tenant_id, asset_id: item.id, purpose: "thumbnail".into(), recipe: webp_recipe() };
+    assert!(matches!(service.create_rendition(create()).await, Err(MediaError::RenditionInProgress(found)) if found == id));
+    rendition::Entity::update_many()
+        .col_expr(rendition::Column::UpdatedAt, sea_orm::sea_query::Expr::value(now - chrono::Duration::minutes(6)))
+        .filter(rendition::Column::Id.eq(id))
+        .exec(&database).await.unwrap();
+    let result = service.create_rendition(create()).await.unwrap();
+    assert_eq!(result.id, id);
+    let ready = rendition::Entity::find_by_id(id).one(&database).await.unwrap().unwrap();
+    assert_eq!(ready.state, RenditionState::Ready.as_str());
+    assert!(ready.attempt_id.is_none());
+    assert_eq!(ready.result_blob_id, Some(result.result_blob_id));
+    assert_eq!(blob::Entity::find().filter(blob::Column::AssetId.eq(item.id)).count(&database).await.unwrap(), 2);
+}
+
+#[tokio::test]
 async fn rendition_requires_ready_source_and_rejects_same_size_corruption() {
     let (database, storage, directory) = test_runtime().await;
     let tenant_id = Uuid::new_v4();
@@ -589,6 +624,52 @@ async fn rendition_requires_ready_source_and_rejects_same_size_corruption() {
     let recovered = service.create_rendition(create()).await.unwrap();
     assert_eq!(recovered.id, failed.id);
     assert_eq!(blob::Entity::find().filter(blob::Column::AssetId.eq(item.id)).count(&database).await.unwrap(), 2);
+}
+
+#[tokio::test]
+async fn presigned_finalization_retries_missing_staging_and_reclaims_stale_attempt() {
+    let (database, storage, _directory) = test_runtime().await;
+    let storage = storage.with_signer(Arc::new(TestSigner));
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let upload = png_upload(tenant_id);
+    let prepared = service.prepare_upload_session(PrepareUploadSessionInput {
+        tenant_id,
+        actor_id: None,
+        original_name: upload.original_name.clone(),
+        content_type: upload.content_type.clone(),
+        content_length: Some(upload.data.len() as u64),
+        expires_in: Duration::from_secs(300),
+        owner_module: None,
+    }).await.unwrap();
+
+    assert!(matches!(service.complete_upload_session(tenant_id, prepared.id).await, Err(MediaError::Storage(_))));
+    let session = upload_session::Entity::find_by_id(prepared.id).one(&database).await.unwrap().unwrap();
+    assert_eq!(session.state, UploadState::Pending.as_str());
+    assert!(session.attempt_id.is_none());
+    storage.objects.put(&object_store::path::Path::from(session.staging_key.as_str()), upload.data.into()).await.unwrap();
+
+    let old_attempt = Uuid::new_v4();
+    upload_session::Entity::update_many()
+        .col_expr(upload_session::Column::State, sea_orm::sea_query::Expr::value(UploadState::Finalizing.as_str()))
+        .col_expr(upload_session::Column::AttemptId, sea_orm::sea_query::Expr::value(old_attempt))
+        .col_expr(upload_session::Column::UpdatedAt, sea_orm::sea_query::Expr::value(chrono::Utc::now().fixed_offset()))
+        .filter(upload_session::Column::Id.eq(prepared.id))
+        .exec(&database).await.unwrap();
+    assert!(matches!(service.complete_upload_session(tenant_id, prepared.id).await,
+        Err(MediaError::RenditionInProgress(id)) if id == prepared.id));
+
+    upload_session::Entity::update_many()
+        .col_expr(upload_session::Column::UpdatedAt, sea_orm::sea_query::Expr::value((chrono::Utc::now() - chrono::Duration::seconds(61)).fixed_offset()))
+        .filter(upload_session::Column::Id.eq(prepared.id))
+        .exec(&database).await.unwrap();
+    let published = service.complete_upload_session(tenant_id, prepared.id).await.unwrap();
+    let completed = upload_session::Entity::find_by_id(prepared.id).one(&database).await.unwrap().unwrap();
+    assert_eq!(completed.state, UploadState::Completed.as_str());
+    assert!(completed.attempt_id.is_none());
+    assert_eq!(service.complete_upload_session(tenant_id, prepared.id).await.unwrap().id, published.id);
+    assert_eq!(asset::Entity::find().filter(asset::Column::UploadSessionId.eq(prepared.id)).count(&database).await.unwrap(), 1);
 }
 
 #[tokio::test]

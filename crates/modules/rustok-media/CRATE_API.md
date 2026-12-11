@@ -74,3 +74,6 @@
 ### Errors / Failure Codes
 - `MediaError` variants: `NotFound`, `Forbidden`, `UnsupportedMimeType`, `InvalidMediaContent`, `FileTooLarge`, `AssetReferenced`, `AssetReferenceConflict`, `UploadSessionExpired`.
 - `PortError` mapped to `Validation`, `NotFound`, `Forbidden`, `Conflict`, `Timeout`, `Unavailable`, or `InvariantViolation`.
+
+- Upload finalization and rendition processing use owner-local attempt UUIDs;
+  retries may reclaim stale claims without changing transport DTOs.
