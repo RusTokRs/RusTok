@@ -63,6 +63,7 @@ pub struct PostService {
     event_bus: TransactionalEventBus,
     pub(crate) taxonomy_port: Arc<dyn BlogTaxonomyPort>,
     channel_availability: crate::BlogChannelAvailability,
+    scheduled_publish_admission: Option<SharedScheduledPublishAdmission>,
 }
 
 #[derive(Debug, Clone)]
@@ -86,7 +87,10 @@ mod routes;
 mod scheduled;
 
 pub use routes::{BLOG_POST_TARGET_TYPE, BLOG_ROUTE_PREFIX, BlogPostRedirect, BlogPostRouteOwner};
-pub use scheduled::{ScheduledPublishCursor, ScheduledPublishReport};
+pub use scheduled::{
+    ScheduledPublishAdmission, ScheduledPublishCursor, ScheduledPublishReport,
+    SharedScheduledPublishAdmission,
+};
 
 pub(crate) use queries::{
     order_published_post_scan, published_post_scan_after_condition, published_post_scan_cursor,
@@ -105,7 +109,17 @@ impl PostService {
             db,
             event_bus,
             taxonomy_port: Arc::new(NoopBlogTaxonomyPort),
+            scheduled_publish_admission: None,
         }
+    }
+
+    /// Required for scheduled mutations; ordinary reads and editor commands do not use it.
+    pub fn with_scheduled_publish_admission(
+        mut self,
+        admission: SharedScheduledPublishAdmission,
+    ) -> Self {
+        self.scheduled_publish_admission = Some(admission);
+        self
     }
 
     pub fn with_taxonomy_port(mut self, port: Arc<dyn BlogTaxonomyPort>) -> Self {

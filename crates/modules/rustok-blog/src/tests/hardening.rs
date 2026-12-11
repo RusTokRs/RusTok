@@ -91,11 +91,30 @@ pub(crate) fn admin() -> SecurityContext {
     SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()))
 }
 
+/// Explicit test-only admission for fixtures that do not exercise Modules policy.
+pub(crate) struct AllowScheduledPublishFixture;
+
+#[async_trait::async_trait]
+impl crate::services::ScheduledPublishAdmission for AllowScheduledPublishFixture {
+    async fn admit(
+        &self,
+        _transaction: &sea_orm::DatabaseTransaction,
+        _tenant_id: Uuid,
+    ) -> crate::BlogResult<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn scheduled_publish_fixture() -> crate::services::SharedScheduledPublishAdmission {
+    crate::services::SharedScheduledPublishAdmission(Arc::new(AllowScheduledPublishFixture))
+}
+
 pub(crate) fn post_service(
     db: &DatabaseConnection,
     event_bus: &TransactionalEventBus,
 ) -> PostService {
     PostService::new(db.clone(), event_bus.clone())
+        .with_scheduled_publish_admission(scheduled_publish_fixture())
 }
 
 pub(crate) async fn create_draft_post(

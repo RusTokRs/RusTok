@@ -341,6 +341,14 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
 
 ## Scheduled publishing
 
+Scheduled mutation requires host `SharedScheduledPublishAdmission`. The server
+locks the active tenant, serving composition and Modules lifecycle cursor in
+that order on the same transaction as the post CAS and event append. Denial or
+unavailable admission stops the pass before consuming the candidate. The
+standalone CLI runtime does not yet compose this authority; its write command
+fails closed until a canonical distribution/Modules adapter is attached. Dry
+runs remain read-only. No simplified tenant-row policy is substituted.
+
 - Blog owns four durable work queues and publishes them to the host scheduler as
   `ModuleWorkRegistrations`; there is no module-local timer. The registration is
   `runtime`-gated in `src/module.rs`, the adapters live in `src/services/scheduler.rs`, and the

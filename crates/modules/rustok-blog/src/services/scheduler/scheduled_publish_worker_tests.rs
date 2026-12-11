@@ -1,14 +1,15 @@
 use super::*;
 use crate::services::status_to_storage;
 use crate::tests::hardening::{
-    create_draft_post, make_post_due, set_post_schedule, setup_hardening_schema,
+    create_draft_post, make_post_due, scheduled_publish_fixture, set_post_schedule,
+    setup_hardening_schema,
 };
 
 fn adapter(
     db: &DatabaseConnection,
     events: &TransactionalEventBus,
 ) -> BlogScheduledPublishWorkAdapter {
-    BlogScheduledPublishWorkAdapter::new(db.clone(), events.clone())
+    BlogScheduledPublishWorkAdapter::new(db.clone(), events.clone(), scheduled_publish_fixture())
 }
 
 /// The stored status of a post row, read from the owner table.
@@ -150,7 +151,8 @@ async fn failed_due_draft_does_not_starve_a_later_healthy_draft() {
         .await
         .expect("invalid post revision fixture should be stored");
 
-    let service = PostService::new(db.clone(), events.clone());
+    let service = PostService::new(db.clone(), events.clone())
+        .with_scheduled_publish_admission(scheduled_publish_fixture());
     let (first, cursor) = service
         .publish_scheduled_posts_after(tenant_id, 1, None)
         .await
@@ -326,4 +328,44 @@ async fn claim_ignores_future_schedules_and_foreign_worker_slugs() {
         .expect("claim should not fail")
         .expect("a due draft becomes claimable once its schedule passes");
     assert_eq!(item.tenant_id, tenant_id);
+}
+
+struct DenyScheduledPublishFixture;
+
+#[async_trait]
+impl crate::services::ScheduledPublishAdmission for DenyScheduledPublishFixture {
+    async fn admit(
+        &self,
+        _transaction: &sea_orm::DatabaseTransaction,
+        _tenant_id: Uuid,
+    ) -> crate::BlogResult<()> {
+        Err(crate::BlogError::Forbidden("Blog disabled".into()))
+    }
+}
+
+#[tokio::test]
+async fn denied_or_missing_admission_leaves_due_post_and_cursor_unchanged() {
+    let (db, events) = setup_hardening_schema().await;
+    let tenant = Uuid::new_v4();
+    let post = create_draft_post(&db, &events, tenant, "denied-schedule").await;
+    make_post_due(&db, post, 1).await;
+
+    for service in [
+        PostService::new(db.clone(), events.clone()),
+        PostService::new(db.clone(), events.clone()).with_scheduled_publish_admission(
+            SharedScheduledPublishAdmission(Arc::new(DenyScheduledPublishFixture)),
+        ),
+    ] {
+        let (report, cursor) = service.publish_scheduled_posts_after(tenant, 1, None).await.unwrap();
+        assert!(report.interruption.is_some());
+        assert!(report.published_ids.is_empty());
+        assert_eq!(report.unconfirmed_attempts, 0);
+        assert!(cursor.is_none());
+        assert_eq!(post_status(&db, post).await, status_to_storage(BlogPostStatus::Draft));
+    }
+
+    let allowed = adapter(&db, &events);
+    let item = allowed.claim(BLOG_SCHEDULED_PUBLISH_WORKER).await.unwrap().unwrap();
+    assert!(matches!(allowed.execute(item).await.unwrap(), ModuleWorkOutcome::Completed));
+    assert_eq!(post_status(&db, post).await, status_to_storage(BlogPostStatus::Published));
 }

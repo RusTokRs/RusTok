@@ -23,6 +23,12 @@ before runtime admission, including on dry runs.
 
 ## Publish scheduled posts
 
+Write invocations require `SharedScheduledPublishAdmission` from host composition.
+The autonomous environment-only CLI runtime does not yet attach the canonical
+Modules authority and therefore rejects writes rather than bypassing module
+disablement. Dry-run still counts due drafts without writing. Host-integrated
+callers may provide the transaction admission capability.
+
 `blog publish-scheduled` reports confirmed committed IDs in
 `published_post_ids`, `published_count`, the actual number of attempted tenant
 passes in `processed_tenants`, and `unconfirmed_attempts`. A scan or

@@ -41,7 +41,7 @@ use crate::services::{
     BLOG_POST_TARGET_TYPE, BlogPostRouteOwner, MAX_SCHEDULED_PUBLISH_BATCH, PostService,
     status_to_storage,
 };
-use crate::services::post::ScheduledPublishCursor;
+use crate::services::post::{ScheduledPublishCursor, SharedScheduledPublishAdmission};
 use crate::state_machine::BlogPostStatus;
 
 /// Stable scheduler identity for Blog scheduled publishing.
@@ -110,6 +110,7 @@ fn work_item_tenant(item: &ModuleWorkItem, expected_slug: &str) -> Result<Uuid, 
 pub struct BlogScheduledPublishWorkAdapter {
     database: DatabaseConnection,
     events: TransactionalEventBus,
+    admission: SharedScheduledPublishAdmission,
     // Fairness hint only: due drafts remain the durable source of work. Share
     // the cursor across adapter clones and serialize local claims; another host
     // can still claim the same tenant, which the owner version CAS tolerates.
@@ -120,10 +121,15 @@ pub struct BlogScheduledPublishWorkAdapter {
 }
 
 impl BlogScheduledPublishWorkAdapter {
-    pub fn new(database: DatabaseConnection, events: TransactionalEventBus) -> Self {
+    pub fn new(
+        database: DatabaseConnection,
+        events: TransactionalEventBus,
+        admission: SharedScheduledPublishAdmission,
+    ) -> Self {
         Self {
             database,
             events,
+            admission,
             last_claimed_tenant: Arc::new(tokio::sync::Mutex::new(None)),
             post_cursors: Arc::new(tokio::sync::Mutex::new(HashMap::new())),
         }
@@ -204,7 +210,12 @@ impl ModuleWorkRegistration for BlogScheduledPublishWorkRegistration {
                 "blog scheduled publishing requires the host transactional event bus".to_string(),
             )
         })?;
-        BlogScheduledPublishWorkAdapter::new(host.db_clone(), events)
+        let admission = host.shared_get::<SharedScheduledPublishAdmission>().ok_or_else(|| {
+            ModuleWorkError::Handler(
+                "blog scheduled publishing requires transaction admission".to_string(),
+            )
+        })?;
+        BlogScheduledPublishWorkAdapter::new(host.db_clone(), events, admission)
             .register_with(scheduler)
             .await
     }
@@ -241,7 +252,8 @@ impl ModuleWorkHandler for BlogScheduledPublishWorkAdapter {
 
     async fn execute(&self, item: ModuleWorkItem) -> Result<ModuleWorkOutcome, ModuleWorkError> {
         let tenant_id = work_item_tenant(&item, BLOG_SCHEDULED_PUBLISH_WORKER)?;
-        let service = PostService::new(self.database.clone(), self.events.clone());
+        let service = PostService::new(self.database.clone(), self.events.clone())
+            .with_scheduled_publish_admission(self.admission.clone());
         let mut cursors = self.post_cursors.lock().await;
         let after = cursors.get(&tenant_id).copied();
         let (report, next) = service

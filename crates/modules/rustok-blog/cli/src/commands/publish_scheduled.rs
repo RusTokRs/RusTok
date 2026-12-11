@@ -145,6 +145,17 @@ pub(crate) async fn execute(
         );
     }
 
+    let admission = runtime
+        .require_host()
+        .map_err(|error| CliCoreError::CommandFailed {
+            message: format!("blog CLI requires a database runtime: {error}"),
+        })?
+        .shared_get::<rustok_blog::services::SharedScheduledPublishAdmission>()
+        .ok_or_else(|| CliCoreError::CommandFailed {
+            message: "blog scheduled publishing requires host transaction admission".into(),
+        })?;
+    let service = service.with_scheduled_publish_admission(admission);
+
     let tenants = match options.tenant_id {
         Some(tenant_id) => vec![tenant_id],
         None => service

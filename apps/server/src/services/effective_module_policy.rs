@@ -360,6 +360,41 @@ pub(super) async fn begin_governed_flex_write(
     }
 }
 
+/// Blog scheduled publication uses the same tenant and Modules fences as
+/// other governed owner commands. Retain them through the Blog outbox commit.
+#[cfg(feature = "mod-blog")]
+pub(crate) struct BlogScheduledPublishAdmission {
+    pub db: DatabaseConnection,
+    pub registry: ModuleRegistry,
+}
+
+#[cfg(feature = "mod-blog")]
+#[async_trait]
+impl rustok_blog::services::ScheduledPublishAdmission for BlogScheduledPublishAdmission {
+    async fn admit(
+        &self,
+        transaction: &sea_orm::DatabaseTransaction,
+        tenant_id: uuid::Uuid,
+    ) -> rustok_blog::BlogResult<()> {
+        use rustok_blog::BlogError;
+        if !rustok_auth::lock_active_auth_tenant(transaction, tenant_id).await? {
+            return Err(BlogError::Forbidden("Blog tenant is unavailable".into()));
+        }
+        let (snapshot, policy, _) = lock_static_module_policy_snapshot_in_transaction(
+            &self.db, transaction, &self.registry, tenant_id,
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(tenant_id = %tenant_id, error = %error, "Blog scheduled policy unavailable");
+            BlogError::invariant("Blog scheduled publication policy unavailable")
+        })?;
+        if !snapshot.manifest.modules.contains_key("blog") || !policy.decision("blog").enabled {
+            return Err(BlogError::Forbidden("Blog is not enabled for this tenant".into()));
+        }
+        Ok(())
+    }
+}
+
 /// Product executes this adapter on its own receipt-bound mutation transaction.
 #[cfg(feature = "mod-product")]
 pub(crate) struct ProductFlexWriteAdmission(ModuleRegistry);

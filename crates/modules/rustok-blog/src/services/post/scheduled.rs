@@ -9,6 +9,22 @@
 use super::commands::apply_status_transition_in_tx;
 use super::*;
 
+/// Host-provided transaction admission for scheduled Blog publication.
+/// Implementations must lock current tenant, composition and Modules policy
+/// authority on this exact transaction before returning success. No cached or
+/// pre-transaction decision may authorize the mutation.
+#[async_trait::async_trait]
+pub trait ScheduledPublishAdmission: Send + Sync {
+    async fn admit(
+        &self,
+        transaction: &DatabaseTransaction,
+        tenant_id: Uuid,
+    ) -> BlogResult<()>;
+}
+
+#[derive(Clone)]
+pub struct SharedScheduledPublishAdmission(pub Arc<dyn ScheduledPublishAdmission>);
+
 /// Exclusive continuation for one tenant's due-draft scan; never a lease.
 pub type ScheduledPublishCursor = (chrono::DateTime<chrono::FixedOffset>, Uuid);
 
@@ -104,13 +120,44 @@ impl PostService {
                 ));
                 return Ok((report, last_attempted));
             };
-            let txn = match self.db.begin().await {
+            // PostgreSQL must observe a disable committed while waiting for
+            // the lifecycle fence, even if the pool default changes.
+            use sea_orm::{ConnectionTrait, DbBackend, IsolationLevel};
+            let transaction = match self.db.get_database_backend() {
+                DbBackend::Postgres => self.db
+                    .begin_with_config(Some(IsolationLevel::ReadCommitted), None)
+                    .await,
+                DbBackend::Sqlite => self.db.begin().await,
+                _ => {
+                    report.interruption = Some(BlogError::invariant(
+                        "Unsupported scheduled publication database backend",
+                    ));
+                    return Ok((report, last_attempted));
+                }
+            };
+            let txn = match transaction {
                 Ok(txn) => txn,
                 Err(error) => {
                     report.interruption = Some(BlogError::from(error));
                     return Ok((report, last_attempted));
                 }
             };
+            let admitted = match self.scheduled_publish_admission.as_ref() {
+                Some(admission) => admission.0.admit(&txn, tenant_id).await,
+                None => Err(BlogError::invariant(
+                    "Scheduled Blog publication requires transaction admission",
+                )),
+            };
+            if let Err(error) = admitted {
+                report.interruption = Some(match txn.rollback().await {
+                    Ok(()) => error,
+                    Err(rollback) => BlogError::invariant(format!(
+                        "Scheduled Blog admission failed: {error}; rollback failed: {rollback}"
+                    )),
+                });
+                // No attempt was made; retain the preceding cursor and draft.
+                return Ok((report, last_attempted));
+            }
             last_attempted = Some((scheduled_at, post.id));
 
             // Same transition as manual publishing, with an additional exact
