@@ -95,6 +95,33 @@ evolves in its owning crates.
   dependency, while server translations are resolved by the host route and
   passed into the package boundary.
 
+## Neutral poison identity cutover
+
+- Current defect: the physical decode-failure UUID identifies exact broker
+  coordinates and bytes, not a consumer group, while the connector receipt
+  table uses that UUID as a global primary key. Two independent groups
+  reading the same domain topic can therefore conflict before terminalizing
+  a malformed delivery.
+- Preserve the physical delivery UUID and exact bytes. Scope receipt identity
+  and all receipt lookup, claim, settlement and inspection authority to the
+  consumer group. Retain the source-coordinate uniqueness fence within each
+  group. Do not turn an identity conflict into a retry or successful ACK.
+- Define a stable, separately identifiable DLQ publication per group. Preserve
+  the actual publication identity of existing receipts, including unresolved
+  publishing claims; a new identity or lease expiry must never authorize
+  replay of a previously attempted send. Migrate without dropping or
+  resetting durable results.
+- Update the connector migration and receipt store, Events publication
+  boundary, affected host consumers and current verification contracts
+  together. Historical retained evidence remains historical, not proof of
+  the replacement design.
+- Required evidence: two independent groups terminalize the same physical
+  malformed delivery without interfering; each group still rejects UUID or
+  byte conflicts; existing receipts survive upgrade; confirmed-send
+  settlement failures and ambiguous sends retain their no-republish
+  guarantees; PostgreSQL and the supported broker profile exercise restart
+  and acknowledgement for both groups. This cutover remains open.
+
 ## Single-transport native builds
 
 Events is required; one durable delivery transport is sufficient. Outbox and

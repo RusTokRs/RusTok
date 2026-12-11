@@ -45,6 +45,18 @@
 - No-compile source guardrail: `node scripts/verify/verify-iggy-connector-source.mjs` from the repository root
 - [Platform docs index](../../../docs/index.md)
 
+## Known Limitations / Pending Implementation
+
+- Neutral poison receipts currently use a globally unique physical
+  `delivery_id`, even though the source key includes the consumer group.
+  Independent Forum Search and Social Graph groups can receive the same
+  malformed broker bytes at the same offset; the second group's receipt
+  then conflicts with the first. The current exact-identity transition fence
+  prevents mutation of another receipt but does not resolve this admission
+  conflict. Complete the group-scoped receipt and DLQ publication identity
+  cutover in the [Events implementation plan](../rustok-events-module/docs/implementation-plan.md)
+  before claiming multi-group poison recovery support.
+
 ## Publication identity and acknowledgement boundary (2026-11-27)
 
 Canonical root and sealed event UUIDs now populate the Iggy message header
