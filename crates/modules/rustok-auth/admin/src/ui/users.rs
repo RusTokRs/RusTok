@@ -624,10 +624,22 @@ pub fn Users() -> impl IntoView {
                                 </label>
                                 <Select id="create-user-role" options=role_options
                                     value=new_role set_value=set_new_role
-                                    disabled=Signal::derive(move || is_creating.get() || loading_choices.get()) />
+                                    disabled=Signal::derive(move || is_creating.get() || role_choices.with(|choices|
+                                        choices.as_ref().is_none_or(Vec::is_empty)
+                                    )) />
+                                <Show when=move || loading_choices.get()>
+                                    <p role="status" class="text-xs text-muted-foreground">
+                                        {t_local("users.create.roleChoicesLoading", "Checking which roles you can grant...")}
+                                    </p>
+                                </Show>
                                 <Show when=move || !loading_choices.get() && role_choices.with(Option::is_none)>
-                                    <p class="text-xs text-muted-foreground">
+                                    <p role="status" class="text-xs text-muted-foreground">
                                         {t_local("users.create.roleChoicesUnavailable", "Role choices are unavailable. You can still request creation with the default role.")}
+                                    </p>
+                                </Show>
+                                <Show when=move || role_choices.with(|choices| choices.as_ref().is_some_and(Vec::is_empty))>
+                                    <p role="status" class="text-xs text-muted-foreground">
+                                        {t_local("users.create.roleChoicesEmpty", "No explicit roles are available. You can still request creation with the default role.")}
                                     </p>
                                 </Show>
                             </div>

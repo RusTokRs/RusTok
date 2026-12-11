@@ -610,12 +610,12 @@ pub async fn is_last_active_super_admin_on<C: sea_orm::ConnectionTrait>(
 }
 
 /// Return the destinations protected by the separate artifact grant plane,
-/// and whether any of those grants currently protects the target user.
+/// and whether any of those grants currently protects an existing target user.
 /// Advisory only: the writer independently fences these facts at commit.
-pub async fn artifact_role_assignment_restrictions_on<C: sea_orm::ConnectionTrait>(
+pub async fn artifact_role_delegation_restrictions_on<C: sea_orm::ConnectionTrait>(
     db: &C,
     tenant_id: Uuid,
-    user_id: Uuid,
+    target_user_id: Option<Uuid>,
 ) -> Result<(std::collections::HashSet<Uuid>, bool), RbacRolePersistenceError> {
     if db.get_database_backend() == sea_orm::DbBackend::Postgres {
         let visible = db
@@ -643,7 +643,7 @@ pub async fn artifact_role_assignment_restrictions_on<C: sea_orm::ConnectionTrai
          WHERE r.tenant_id = ? AND EXISTS (
              SELECT 1 FROM rbac_artifact_role_permissions g WHERE g.role_id = r.id AND g.tenant_id = r.tenant_id
          )",
-        vec![user_id.into(), tenant_id.into()],
+        vec![target_user_id.into(), tenant_id.into()],
     )?).await?;
     let mut roles = std::collections::HashSet::new();
     let mut target_is_protected = false;
@@ -1734,6 +1734,8 @@ mod tests {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
             "CREATE TABLE roles (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL, slug TEXT NOT NULL, UNIQUE(tenant_id, slug));
+             CREATE TABLE users (id BLOB PRIMARY KEY, tenant_id BLOB NOT NULL);
+             CREATE TABLE user_roles (user_id BLOB NOT NULL, role_id BLOB NOT NULL);
              CREATE TABLE rbac_artifact_role_permissions (tenant_id BLOB NOT NULL, role_id BLOB NOT NULL);",
         ).await.unwrap();
         let tenant = Uuid::new_v4();
@@ -1770,6 +1772,39 @@ mod tests {
             .await
             .unwrap();
         }
+        let user = Uuid::new_v4();
+        tx.execute_raw(
+            role_statement(
+                &tx,
+                "INSERT INTO users VALUES (?, ?)",
+                vec![user.into(), tenant.into()],
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        tx.execute_raw(
+            role_statement(
+                &tx,
+                "INSERT INTO user_roles VALUES (?, ?)",
+                vec![user.into(), role.into()],
+            )
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+        let (destinations, protects_target) =
+            artifact_role_delegation_restrictions_on(&tx, tenant, None)
+                .await
+                .unwrap();
+        assert_eq!(destinations, std::collections::HashSet::from([role]));
+        assert!(!protects_target, "creation has no target membership");
+        let (destinations, protects_target) =
+            artifact_role_delegation_restrictions_on(&tx, tenant, Some(user))
+                .await
+                .unwrap();
+        assert_eq!(destinations, std::collections::HashSet::from([role]));
+        assert!(protects_target);
         let manage = [Permission::MODULES_MANAGE];
         let users = [Permission::USERS_MANAGE];
         for (principal, admitted, live) in [

@@ -1066,7 +1066,8 @@ impl RootQuery {
         Ok(user.as_ref().map(User::from))
     }
 
-    /// Persisted destinations; pass a user ID for an advisory assignment check.
+    /// Advisory role destinations for creation, or for replacement when a target user ID is supplied.
+    /// Requires users:manage. Default Customer creation does not require this query.
     async fn user_role_choices(
         &self,
         ctx: &Context<'_>,

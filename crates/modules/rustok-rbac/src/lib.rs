@@ -97,7 +97,7 @@ pub use role_mutation::{
     MAX_ROLE_PROJECTION_USERS, RbacCustomRoleAssignmentPlan, RbacCustomRoleAssignmentRequest,
     RbacRoleMutationChange, RbacRoleMutationFacts, RbacRoleMutationOutcome, RbacRoleMutationPlan,
     RbacRoleMutationPolicyError, RbacRolePersistenceError, RbacUserAuthorityChange,
-    RbacUserRoleMutationRequest, artifact_role_assignment_restrictions_on,
+    RbacUserRoleMutationRequest, artifact_role_delegation_restrictions_on,
     count_remaining_active_super_admins_on, ensure_role_artifact_delegation_on,
     ensure_user_artifact_management_on, ensure_user_authority_continuity_on,
     has_artifact_administration_authority, has_exact_tenant_role_assignment_on,
