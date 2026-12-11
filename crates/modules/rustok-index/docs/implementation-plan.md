@@ -538,6 +538,11 @@ needed for Direct.
       [axis invalidation decision](../../../../DECISIONS/2026-09-18-unified-variant-axis-architecture.md)
       and [Inventory delivery contract](../../rustok-distribution/docs/inventory-index.md).
       Keep final quoting, reservations and payment with the corresponding owners.
+      Pricing now exposes a bounded embedded read for one channel and one
+      explicit currency, returning each owner-verified Variant's storefront base
+      price or its absence before Product-level reduction. This is the first
+      price input; it does not persist prices in Index or admit contextual
+      price-list, regional, quantity or time-window rules.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.
       Distribution binds owner-published projections and parameter values. Prove a

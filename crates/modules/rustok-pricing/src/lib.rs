@@ -49,6 +49,6 @@ pub use services::{
     PriceListTranslationExactLocaleSnapshot, PriceListTranslationService, PriceResolutionContext,
     PriceResolutionSource, PricingService, ResolvedPrice, StorefrontPricingPrice,
     StorefrontPricingProductDetail, StorefrontPricingProductList, StorefrontPricingProductListItem,
-    StorefrontPricingProductTranslation, StorefrontPricingVariant, UpdatePriceListOwnerInput,
-    catalog_base_scope, legacy_amount_units,
+    StorefrontPricingProductTranslation, StorefrontPricingVariant, StorefrontVariantBasePriceItem,
+    UpdatePriceListOwnerInput, catalog_base_scope, legacy_amount_units,
 };

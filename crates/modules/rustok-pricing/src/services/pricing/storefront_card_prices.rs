@@ -9,7 +9,8 @@ use rustok_pricing_ports::{
     StorefrontCardPriceItem, StorefrontCardPriceReadPort, StorefrontCardPriceRequest,
 };
 use rustok_product::{
-    ProductVariantIdentityListRequest, validate_product_variant_identity_list_response,
+    ProductVariantIdentityListRequest, StorefrontProductListPrice,
+    validate_product_variant_identity_list_response,
 };
 use sea_orm::{
     AccessMode, ColumnTrait, ConnectionTrait, DatabaseBackend, DbErr, EntityTrait, QueryFilter,
@@ -21,12 +22,31 @@ use super::PricingService;
 use super::projections::pricing_identity_port_error;
 use super::types::{MAX_PUBLIC_PRICE_CATALOG_ROWS, validate_price_precision};
 use crate::entities::price;
-use crate::integrations::product_pricing_port::project_storefront_list_prices;
+use crate::integrations::product_pricing_port::{
+    project_storefront_base_prices, project_storefront_list_prices,
+};
 use crate::ports::{
     canonical_channel_scope, parse_port_tenant_id, pricing_error_to_port_error, read_with_deadline,
 };
 
 const OPERATION: &str = "read_storefront_card_prices";
+
+/// Pricing-owned base card price for a verified ProductVariant in one channel
+/// and currency. An absent row is distinct from a zero amount.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorefrontVariantBasePriceItem {
+    pub product_id: Uuid,
+    pub variant_id: Uuid,
+    pub price: Option<StorefrontCardPrice>,
+}
+
+struct StorefrontBasePriceInput {
+    product_ids: Vec<Uuid>,
+    product_by_variant: HashMap<Uuid, Uuid>,
+    currency: Option<String>,
+    channel: String,
+    prices: Vec<price::Model>,
+}
 
 #[async_trait]
 impl StorefrontCardPriceReadPort for PricingService {
@@ -47,6 +67,91 @@ impl PricingService {
         request: StorefrontCardPriceRequest,
         started: Instant,
     ) -> Result<Vec<StorefrontCardPriceItem>, PortError> {
+        let input = self
+            .load_storefront_base_price_input(context, request, started)
+            .await?;
+        let mut prices = project_storefront_list_prices(
+            &input.prices,
+            &input.product_by_variant,
+            input.currency.as_deref(),
+            Some(input.channel.as_str()),
+        );
+        let result = input
+            .product_ids
+            .into_iter()
+            .map(|product_id| {
+                Ok(StorefrontCardPriceItem {
+                    product_id,
+                    price: prices
+                        .remove(&product_id)
+                        .map(validate_card_price)
+                        .transpose()?,
+                })
+            })
+            .collect::<Result<Vec<_>, PortError>>()?;
+        remaining_context(context, started)?;
+        Ok(result)
+    }
+
+    /// Read a bounded Product batch as one base price per current Variant.
+    /// Uses the trusted catalog read claim and the existing card channel policy.
+    /// This is an embedded read seam, not a quote or a price-list projection.
+    pub async fn read_storefront_variant_base_prices(
+        &self,
+        context: PortContext,
+        product_ids: Vec<Uuid>,
+        currency_code: String,
+    ) -> Result<Vec<StorefrontVariantBasePriceItem>, PortError> {
+        let started = Instant::now();
+        read_with_deadline(&context, async {
+            let input = self
+                .load_storefront_base_price_input(
+                    &context,
+                    StorefrontCardPriceRequest {
+                        product_ids,
+                        currency_code: Some(currency_code),
+                    },
+                    started,
+                )
+                .await?;
+            let mut prices = project_storefront_base_prices(
+                &input.prices,
+                input.currency.as_deref(),
+                Some(input.channel.as_str()),
+                |variant_id| {
+                    input
+                        .product_by_variant
+                        .contains_key(&variant_id)
+                        .then_some(variant_id)
+                },
+            );
+            let mut result = input
+                .product_by_variant
+                .into_iter()
+                .map(|(variant_id, product_id)| {
+                    Ok(StorefrontVariantBasePriceItem {
+                        product_id,
+                        variant_id,
+                        price: prices
+                            .remove(&variant_id)
+                            .map(validate_card_price)
+                            .transpose()?,
+                    })
+                })
+                .collect::<Result<Vec<_>, PortError>>()?;
+            result.sort_unstable_by_key(|item| (item.product_id, item.variant_id));
+            remaining_context(&context, started)?;
+            Ok(result)
+        })
+        .await
+    }
+
+    async fn load_storefront_base_price_input(
+        &self,
+        context: &PortContext,
+        request: StorefrontCardPriceRequest,
+        started: Instant,
+    ) -> Result<StorefrontBasePriceInput, PortError> {
         context.require_policy(PortCallPolicy::read())?;
         parse_port_tenant_id(context, OPERATION)?;
         if context.actor.kind != PortActorKind::Service
@@ -152,40 +257,13 @@ impl PricingService {
                 false,
             ));
         }
-        let mut projected = project_storefront_list_prices(
-            &prices,
-            &product_by_variant,
-            currency.as_deref(),
-            Some(channel.as_str()),
-        );
-        let mut result = Vec::with_capacity(query.product_ids.len());
-        for product_id in query.product_ids {
-            let price = projected
-                .remove(&product_id)
-                .map(|price| {
-                    validate_price_precision(
-                        price.amount,
-                        price.compare_at_amount,
-                        &price.currency_code,
-                    )
-                    .map_err(|_| {
-                        PortError::invariant_violation(
-                            "pricing.storefront_card_amount_invalid",
-                            "a stored storefront price cannot be represented",
-                        )
-                    })?;
-                    Ok(StorefrontCardPrice {
-                        currency_code: price.currency_code,
-                        amount: price.amount,
-                        compare_at_amount: price.compare_at_amount,
-                        on_sale: price.on_sale,
-                    })
-                })
-                .transpose()?;
-            result.push(StorefrontCardPriceItem { product_id, price });
-        }
-        remaining_context(context, started)?;
-        Ok(result)
+        Ok(StorefrontBasePriceInput {
+            product_ids: query.product_ids,
+            product_by_variant,
+            currency,
+            channel,
+            prices,
+        })
     }
 
     async fn load_card_price_rows(
@@ -250,6 +328,25 @@ impl PricingService {
             }
         }
     }
+}
+
+fn validate_card_price(
+    price: StorefrontProductListPrice,
+) -> Result<StorefrontCardPrice, PortError> {
+    validate_price_precision(price.amount, price.compare_at_amount, &price.currency_code).map_err(
+        |_| {
+            PortError::invariant_violation(
+                "pricing.storefront_card_amount_invalid",
+                "a stored storefront price cannot be represented",
+            )
+        },
+    )?;
+    Ok(StorefrontCardPrice {
+        currency_code: price.currency_code,
+        amount: price.amount,
+        compare_at_amount: price.compare_at_amount,
+        on_sale: price.on_sale,
+    })
 }
 
 fn invalid_page() -> PortError {

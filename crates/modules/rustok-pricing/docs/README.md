@@ -23,7 +23,14 @@ price shadows only that SKU's unscoped price in the same currency; other
 channels are never fallbacks. Without an explicit currency, mixed eligible
 currencies suppress the summary. Equal minimum amounts use stable SKU and
 price IDs so the compare-at/sale metadata does not depend on database row
-order. Focused regression tests are authored; execution remains unverified.
+order.
+
+The embedded M8 read exposes the same base-price selection at Variant
+granularity with an explicit currency. It keeps channel precedence, exact
+amount/compare-at validation, and tenant owner verification. A missing SKU
+price returns no price for that SKU, not zero or a price from another channel.
+This is a read seam only; the storefront still requests its Product-level
+summary and there is no Pricing-to-Index event or stored Price projection.
 
 Product initial/base price writes and direct Pricing single/batch authoring
 validate exact currency minor-unit precision for both amount and compare-at

@@ -14,6 +14,7 @@ mod storefront_card_prices;
 pub mod types;
 
 pub(crate) use resolution::ResolutionError;
+pub use storefront_card_prices::StorefrontVariantBasePriceItem;
 pub use types::*;
 
 pub struct PricingService {

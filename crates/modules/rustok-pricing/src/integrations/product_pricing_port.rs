@@ -497,22 +497,32 @@ pub(crate) fn project_storefront_list_prices(
     currency_code: Option<&str>,
     public_channel_slug: Option<&str>,
 ) -> HashMap<Uuid, StorefrontProductListPrice> {
-    let mut candidates_by_product = HashMap::<Uuid, Vec<&price::Model>>::new();
+    project_storefront_base_prices(prices, currency_code, public_channel_slug, |variant_id| {
+        variant_to_product.get(&variant_id).copied()
+    })
+}
+
+/// Group by product for card minima or by SKU for Index candidates. Both reads
+/// apply the same channel-over-unscoped precedence before comparing amounts.
+pub(crate) fn project_storefront_base_prices(
+    prices: &[price::Model],
+    currency_code: Option<&str>,
+    public_channel_slug: Option<&str>,
+    group_for_variant: impl Fn(Uuid) -> Option<Uuid>,
+) -> HashMap<Uuid, StorefrontProductListPrice> {
+    let mut candidates_by_group = HashMap::<Uuid, Vec<&price::Model>>::new();
     for price in prices {
         if !is_storefront_list_price_candidate(price) {
             continue;
         }
-        let Some(product_id) = variant_to_product.get(&price.variant_id) else {
+        let Some(group_id) = group_for_variant(price.variant_id) else {
             continue;
         };
-        candidates_by_product
-            .entry(*product_id)
-            .or_default()
-            .push(price);
+        candidates_by_group.entry(group_id).or_default().push(price);
     }
 
     let mut result = HashMap::new();
-    for (product_id, candidates) in candidates_by_product {
+    for (group_id, candidates) in candidates_by_group {
         if let Some(price) =
             select_storefront_list_price(candidates, currency_code, public_channel_slug)
         {
@@ -520,7 +530,7 @@ pub(crate) fn project_storefront_list_prices(
                 .compare_at_amount
                 .is_some_and(|compare_at| compare_at > price.amount);
             result.insert(
-                product_id,
+                group_id,
                 StorefrontProductListPrice {
                     currency_code: price.currency_code.to_ascii_uppercase(),
                     amount: price.amount,
