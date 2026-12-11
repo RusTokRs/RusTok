@@ -90,6 +90,11 @@ impl ConsumerPoisonIdentity {
         self.delivery_id
     }
 
+    /// Publication ID for a new claim, not necessarily the ID of an old receipt.
+    pub fn publication_id(&self) -> Uuid {
+        crate::consumer_poison_publication_id(self.delivery_id, &self.consumer_group)
+    }
+
     pub fn consumer_group(&self) -> &str {
         &self.consumer_group
     }
@@ -118,6 +123,8 @@ impl ConsumerPoisonIdentity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsumerPoisonReceipt {
     pub state: ConsumerPoisonReceiptState,
+    /// Actual broker header ID, including publications made before group scoping.
+    pub publication_id: Uuid,
     pub stable_error_code: String,
     pub first_delivery_attempt_count: u32,
 }
@@ -257,14 +264,14 @@ impl ConsumerPoisonReceiptStore {
         let backend = transaction.get_database_backend();
         ensure_supported_backend(backend)?;
 
-        // A deterministic delivery UUID is globally bound to one source delivery.
+        // Within a consumer group, a deterministic delivery UUID binds one source delivery.
         // Check it before insert so a UUID collision is a terminal identity conflict,
         // not a retryable storage failure hidden behind ON CONFLICT DO NOTHING.
         if let Some(row) = transaction
             .query_one_raw(Statement::from_sql_and_values(
                 backend,
                 select_receipt_by_delivery_id_sql(backend, true),
-                vec![uuid_value(identity.delivery_id, backend)],
+                vec![uuid_value(identity.delivery_id, backend), identity.consumer_group.clone().into()],
             ))
             .await
             .map_err(storage_error)?
@@ -286,6 +293,7 @@ impl ConsumerPoisonReceiptStore {
                     identity.payload.clone().into(),
                     stable_error_code.to_owned().into(),
                     i64::from(observed_delivery_attempt_count).into(),
+                    uuid_value(identity.publication_id(), backend),
                 ],
             ))
             .await
@@ -306,7 +314,7 @@ impl ConsumerPoisonReceiptStore {
                     .query_one_raw(Statement::from_sql_and_values(
                         backend,
                         select_receipt_by_delivery_id_sql(backend, true),
-                        vec![uuid_value(identity.delivery_id, backend)],
+                        vec![uuid_value(identity.delivery_id, backend), identity.consumer_group.clone().into()],
                     ))
                     .await
                     .map_err(storage_error)?
@@ -349,6 +357,7 @@ impl ConsumerPoisonReceiptStore {
                 .into(),
         ];
         values.extend(source_key_values(identity));
+        values.push(uuid_value(identity.publication_id(), backend));
         let claimed = transaction
             .execute_raw(Statement::from_sql_and_values(
                 backend,
@@ -518,6 +527,7 @@ fn decode_and_validate_receipt(
         })?;
     Ok(ConsumerPoisonReceipt {
         state: ConsumerPoisonReceiptState::parse(&state)?,
+        publication_id: stored_uuid(row, "publication_id", backend)?,
         stable_error_code,
         first_delivery_attempt_count,
     })
@@ -647,7 +657,7 @@ fn exact_identity_values(identity: &ConsumerPoisonIdentity, backend: DbBackend) 
 fn insert_receipt_sql(backend: DbBackend) -> String {
     let prefix = placeholder_prefix(backend);
     format!(
-        "INSERT INTO iggy_consumer_poison_receipts (delivery_id, consumer_group, source_stream, source_topic, source_partition, source_offset, payload, stable_error_code, delivery_attempt_count, state) VALUES ({prefix}1, {prefix}2, {prefix}3, {prefix}4, {prefix}5, {prefix}6, {prefix}7, {prefix}8, {prefix}9, 'reserved') ON CONFLICT DO NOTHING"
+        "INSERT INTO iggy_consumer_poison_receipts (delivery_id, consumer_group, source_stream, source_topic, source_partition, source_offset, payload, stable_error_code, delivery_attempt_count, publication_id, state) VALUES ({prefix}1, {prefix}2, {prefix}3, {prefix}4, {prefix}5, {prefix}6, {prefix}7, {prefix}8, {prefix}9, {prefix}10, 'reserved') ON CONFLICT DO NOTHING"
     )
 }
 
@@ -657,7 +667,7 @@ fn publishing_claim_expired(row: &QueryResult) -> Result<bool, ConsumerPoisonRec
 }
 
 // Keep the receipt decoder's integer widths identical on PostgreSQL and SQLite.
-const RECEIPT_COLUMNS: &str = "delivery_id, consumer_group, source_stream, source_topic, \
+const RECEIPT_COLUMNS: &str = "delivery_id, publication_id, consumer_group, source_stream, source_topic, \
     CAST(source_partition AS BIGINT) AS source_partition, source_offset, payload, stable_error_code, \
     CAST(delivery_attempt_count AS BIGINT) AS delivery_attempt_count, state";
 
@@ -673,7 +683,7 @@ fn select_receipt_by_delivery_id_sql(backend: DbBackend, lock: bool) -> String {
     let prefix = placeholder_prefix(backend);
     let lock = row_lock(backend, lock);
     format!(
-        "SELECT {RECEIPT_COLUMNS} FROM iggy_consumer_poison_receipts WHERE delivery_id = {prefix}1 LIMIT 1{lock}"
+        "SELECT {RECEIPT_COLUMNS} FROM iggy_consumer_poison_receipts WHERE delivery_id = {prefix}1 AND consumer_group = {prefix}2 LIMIT 1{lock}"
     )
 }
 
@@ -693,7 +703,7 @@ fn claim_receipt_sql(backend: DbBackend) -> String {
     let prefix = placeholder_prefix(backend);
     let lease_expires = lease_expires_expression(backend, 2);
     format!(
-        "UPDATE iggy_consumer_poison_receipts SET state = 'publishing', publisher_id = {prefix}1, lease_expires_at = {lease_expires}, updated_at = CURRENT_TIMESTAMP WHERE consumer_group = {prefix}3 AND source_stream = {prefix}4 AND source_topic = {prefix}5 AND source_partition = {prefix}6 AND source_offset = {prefix}7 AND state = 'reserved'"
+        "UPDATE iggy_consumer_poison_receipts SET state = 'publishing', publisher_id = {prefix}1, lease_expires_at = {lease_expires}, publication_id = {prefix}8, updated_at = CURRENT_TIMESTAMP WHERE consumer_group = {prefix}3 AND source_stream = {prefix}4 AND source_topic = {prefix}5 AND source_partition = {prefix}6 AND source_offset = {prefix}7 AND state = 'reserved'"
     )
 }
 
@@ -758,7 +768,8 @@ mod tests {
         let db = Database::connect("sqlite::memory:").await.unwrap();
         db.execute_unprepared(
             "CREATE TABLE iggy_consumer_poison_receipts (\
-                delivery_id TEXT PRIMARY KEY,\
+                delivery_id TEXT NOT NULL,\
+                publication_id TEXT NOT NULL,\
                 consumer_group TEXT NOT NULL,\
                 source_stream TEXT NOT NULL,\
                 source_topic TEXT NOT NULL,\
@@ -774,6 +785,7 @@ mod tests {
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,\
                 published_at TEXT,\
                 acknowledged_at TEXT,\
+                PRIMARY KEY (consumer_group, delivery_id),\
                 UNIQUE (consumer_group, source_stream, source_topic, source_partition, source_offset)\
             );",
         )
@@ -1004,6 +1016,30 @@ mod tests {
             store.find(&original).await.unwrap().unwrap().state,
             ConsumerPoisonReceiptState::Acknowledged
         );
+    }
+
+    #[tokio::test]
+    async fn independent_groups_claim_and_settle_the_same_physical_delivery() {
+        let store = sqlite_store().await;
+        let first = identity(Uuid::new_v4(), 1, 42, vec![1, 2, 3]);
+        let second = ConsumerPoisonIdentity::new(
+            first.delivery_id(), "forum", "rustok", "domain", 1, 42, vec![1, 2, 3],
+        ).unwrap();
+        let first_publisher = Uuid::new_v4();
+        let second_publisher = Uuid::new_v4();
+        assert_ne!(first.publication_id(), second.publication_id());
+        for (delivery, publisher) in [(&first, first_publisher), (&second, second_publisher)] {
+            assert_eq!(
+                store.reserve_and_claim(delivery, "iggy.contract.decode_invalid", 1, publisher, Duration::from_secs(30)).await.unwrap(),
+                ConsumerPoisonPublishClaim::Claimed
+            );
+            assert_eq!(store.find(delivery).await.unwrap().unwrap().publication_id, delivery.publication_id());
+        }
+        store.mark_published(&first, first_publisher).await.unwrap();
+        store.mark_acknowledged(&first).await.unwrap();
+        assert_eq!(store.find(&second).await.unwrap().unwrap().state, ConsumerPoisonReceiptState::Publishing);
+        store.mark_published(&second, second_publisher).await.unwrap();
+        store.mark_acknowledged(&second).await.unwrap();
     }
 
     #[tokio::test]

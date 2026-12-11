@@ -174,15 +174,16 @@ impl ContractPoison {
         self.source.raw_payload()
     }
 
-    fn entry(&self) -> rustok_iggy::DlqEntry {
+    fn entry(&self, consumer_group: &str) -> rustok_iggy::DlqEntry {
         let mut entry = self.source.to_dlq_entry(self.attempts);
         entry.error = self.stable_error_code.clone();
         if let Some(event_id) = self.event_id {
             entry.event_id = event_id;
         }
-        if let Some(broker_message_id) = self.broker_message_id {
-            entry = entry.with_broker_message_id(broker_message_id);
-        }
+        let publication_id = self.broker_message_id.unwrap_or_else(|| {
+            rustok_iggy::consumer_poison_publication_id(self.delivery_id(), consumer_group)
+        });
+        entry = entry.with_broker_message_id(publication_id);
         entry
     }
 }
@@ -197,11 +198,16 @@ pub enum ContractDelivery {
 pub struct ContractConsumer {
     group: PersistentContractConsumerGroup,
     transport: Arc<IggyTransport>,
+    consumer_group: String,
 }
 
 impl ContractConsumer {
-    pub(crate) fn new(group: PersistentContractConsumerGroup, transport: Arc<IggyTransport>) -> Self {
-        Self { group, transport }
+    pub(crate) fn new(
+        group: PersistentContractConsumerGroup,
+        transport: Arc<IggyTransport>,
+        consumer_group: String,
+    ) -> Self {
+        Self { group, transport, consumer_group }
     }
 
     pub async fn receive_delivery(&self) -> Result<Option<ContractDelivery>> {
@@ -226,7 +232,7 @@ impl ContractConsumer {
     /// One physical send. The caller must establish its durable publishing
     /// claim first and treat an uncertain result as requiring reconciliation.
     pub async fn publish_poison(&self, poison: &ContractPoison) -> Result<()> {
-        self.transport.move_to_dlq(poison.entry()).await
+        self.transport.move_to_dlq(poison.entry(&self.consumer_group)).await
     }
 
     pub async fn shutdown(&self) -> Result<()> {
@@ -294,9 +300,9 @@ mod tests {
             .unwrap()
             .with_event_id(custom_event_id)
             .with_broker_message_id(custom_broker_message_id);
-        assert_eq!(custom_semantic.entry().event_id, custom_event_id);
+        assert_eq!(custom_semantic.entry("fixture-group").event_id, custom_event_id);
         assert_eq!(
-            custom_semantic.entry().broker_message_id(),
+            custom_semantic.entry("fixture-group").broker_message_id(),
             Some(custom_broker_message_id)
         );
         assert_eq!(event.envelope().id(), Uuid::from_u128(1));
@@ -307,17 +313,21 @@ mod tests {
         assert_eq!(semantic.partition(), 2);
         assert_eq!(semantic.offset(), 42);
         for poison in [&raw_poison, &semantic] {
-            let entry = poison.entry();
+            let entry = poison.entry("fixture-group");
             assert_eq!(entry.payload.as_slice(), &[0xff, 0x00, 0x7f]);
-            assert_eq!(entry.broker_message_id(), Some(poison.delivery_id()));
+            assert_eq!(
+                entry.broker_message_id(),
+                Some(rustok_iggy::consumer_poison_publication_id(poison.delivery_id(), "fixture-group"))
+            );
+            assert_ne!(entry.broker_message_id(), poison.entry("other-group").broker_message_id());
             assert_eq!(entry.event_id, poison.delivery_id());
             assert_eq!(entry.source_offset(), Some(42));
             assert_eq!(entry.ack_token(), Some("opaque-fixture-token"));
         }
-        assert_eq!(semantic.entry().error, "fixture.semantic");
-        assert_eq!(semantic.entry().retry_count, 3);
-        assert_eq!(raw_poison.entry().error, "iggy.contract.decode_invalid");
-        assert_eq!(raw_poison.entry().retry_count, 1);
+        assert_eq!(semantic.entry("fixture-group").error, "fixture.semantic");
+        assert_eq!(semantic.entry("fixture-group").retry_count, 3);
+        assert_eq!(raw_poison.entry("fixture-group").error, "iggy.contract.decode_invalid");
+        assert_eq!(raw_poison.entry("fixture-group").retry_count, 1);
         assert!(Arc::ptr_eq(&event.0, &event.clone().0));
         assert!(!format!("{event:?}").contains("opaque-fixture-token"));
     }

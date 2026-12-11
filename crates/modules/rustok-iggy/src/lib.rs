@@ -108,6 +108,7 @@ pub use dedup_recovery_window_policy::{
     IggyDeduplicationConfiguration,
 };
 pub use dlq::{DlqEntry, DlqManager};
+pub use rustok_iggy_connector::consumer_poison_publication_id;
 #[cfg(feature = "iggy")]
 pub use dlq_duplicate_alert_observer::{
     IggyDlqDuplicateAlertMovingWindowConfig, IggyDlqDuplicateAlertObserver,

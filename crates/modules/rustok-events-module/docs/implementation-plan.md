@@ -97,11 +97,11 @@ evolves in its owning crates.
 
 ## Neutral poison identity cutover
 
-- Current defect: the physical decode-failure UUID identifies exact broker
-  coordinates and bytes, not a consumer group, while the connector receipt
-  table uses that UUID as a global primary key. Two independent groups
-  reading the same domain topic can therefore conflict before terminalizing
-  a malformed delivery.
+- Source implementation: the connector migration scopes the receipt primary
+  key and UUID lookup to the consumer group. Events derives a group-scoped
+  broker publication UUID for neutral poison, and the receipt stores that
+  identity before a send. Existing receipts retain their original publication
+  UUID and state; the migration does not authorize replay.
 - Preserve the physical delivery UUID and exact bytes. Scope receipt identity
   and all receipt lookup, claim, settlement and inspection authority to the
   consumer group. Retain the source-coordinate uniqueness fence within each
@@ -111,10 +111,9 @@ evolves in its owning crates.
   publishing claims; a new identity or lease expiry must never authorize
   replay of a previously attempted send. Migrate without dropping or
   resetting durable results.
-- Update the connector migration and receipt store, Events publication
-  boundary, affected host consumers and current verification contracts
-  together. Historical retained evidence remains historical, not proof of
-  the replacement design.
+- The connector and Events boundary are source-wired. Direct lower-level
+  broker proof fixtures and retained evidence require reconciliation with the
+  group-scoped runtime before they can prove the replacement design.
 - Required evidence: two independent groups terminalize the same physical
   malformed delivery without interfering; each group still rejects UUID or
   byte conflicts; existing receipts survive upgrade; confirmed-send

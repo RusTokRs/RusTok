@@ -17,6 +17,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
     vec![
         Box::new(m20260723_000002_create_iggy_connector_settings::Migration),
         Box::new(m20260728_000001_create_consumer_poison_receipts::Migration),
+        Box::new(m20261211_000001_scope_consumer_poison_receipts::Migration),
     ]
 }
 
@@ -36,6 +37,7 @@ mod tests {
             [
                 "m20260723_000002_create_iggy_connector_settings",
                 "m20260728_000001_create_consumer_poison_receipts",
+                "m20261211_000001_scope_consumer_poison_receipts",
             ]
         );
     }
@@ -273,6 +275,135 @@ CREATE TABLE IF NOT EXISTS iggy_consumer_poison_receipts (
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     published_at TEXT,
     acknowledged_at TEXT,
+    UNIQUE (
+        consumer_group,
+        source_stream,
+        source_topic,
+        source_partition,
+        source_offset
+    ),
+    CHECK (length(consumer_group) BETWEEN 1 AND 191),
+    CHECK (length(source_stream) BETWEEN 1 AND 191),
+    CHECK (length(source_topic) BETWEEN 1 AND 191),
+    CHECK (source_partition > 0),
+    CHECK (source_offset >= 0),
+    CHECK (length(stable_error_code) BETWEEN 1 AND 191),
+    CHECK (delivery_attempt_count > 0),
+    CHECK (state IN ('reserved', 'publishing', 'published', 'acknowledged')),
+    CHECK (
+        (state = 'publishing' AND publisher_id IS NOT NULL AND lease_expires_at IS NOT NULL)
+        OR
+        (state <> 'publishing' AND publisher_id IS NULL AND lease_expires_at IS NULL)
+    ),
+    CHECK (
+        (state IN ('reserved', 'publishing') AND published_at IS NULL AND acknowledged_at IS NULL)
+        OR
+        (state = 'published' AND published_at IS NOT NULL AND acknowledged_at IS NULL)
+        OR
+        (state = 'acknowledged' AND published_at IS NOT NULL AND acknowledged_at IS NOT NULL)
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_iggy_consumer_poison_state
+    ON iggy_consumer_poison_receipts (state, lease_expires_at, updated_at);
+"#;
+}
+
+mod m20261211_000001_scope_consumer_poison_receipts {
+    use sea_orm_migration::prelude::*;
+    use sea_orm_migration::sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
+
+    pub struct Migration;
+
+    impl MigrationName for Migration {
+        fn name(&self) -> &str {
+            "m20261211_000001_scope_consumer_poison_receipts"
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl MigrationTrait for Migration {
+        async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+            let transaction = manager.get_connection().begin().await?;
+            match manager.get_database_backend() {
+                DatabaseBackend::Postgres => {
+                    transaction.execute_unprepared(r#"
+ALTER TABLE iggy_consumer_poison_receipts ADD COLUMN publication_id UUID;
+UPDATE iggy_consumer_poison_receipts SET publication_id = delivery_id;
+ALTER TABLE iggy_consumer_poison_receipts
+    ALTER COLUMN publication_id SET NOT NULL,
+    DROP CONSTRAINT iggy_consumer_poison_receipts_pkey,
+    ADD PRIMARY KEY (consumer_group, delivery_id);
+"#).await?;
+                }
+                DatabaseBackend::Sqlite => {
+                    transaction.execute_unprepared(RENAME_OLD).await?;
+                    transaction.execute_unprepared(SQLITE_UP).await?;
+                    transaction.execute_unprepared(&format!(
+                        "INSERT INTO iggy_consumer_poison_receipts ({COLUMNS}, publication_id) SELECT {COLUMNS}, delivery_id FROM iggy_consumer_poison_receipts_previous; DROP TABLE iggy_consumer_poison_receipts_previous;"
+                    )).await?;
+                }
+                backend => return Err(DbErr::Custom(format!("Unsupported poison receipt backend {backend:?}"))),
+            }
+            transaction.commit().await
+        }
+
+        async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+            let transaction = manager.get_connection().begin().await?;
+            // A downgrade cannot discard the actual identity of a new publication.
+            // Restoring the former primary key also rejects duplicate physical IDs.
+            let incompatible = transaction.query_one_raw(sea_orm_migration::sea_orm::Statement::from_string(
+                manager.get_database_backend(),
+                "SELECT 1 FROM iggy_consumer_poison_receipts WHERE publication_id <> delivery_id LIMIT 1".to_owned(),
+            )).await?;
+            if incompatible.is_some() {
+                return Err(DbErr::Custom("Cannot downgrade group-scoped poison publication receipts".to_owned()));
+            }
+            match manager.get_database_backend() {
+                DatabaseBackend::Postgres => {
+                    transaction.execute_unprepared(r#"
+ALTER TABLE iggy_consumer_poison_receipts
+    DROP CONSTRAINT iggy_consumer_poison_receipts_pkey,
+    ADD PRIMARY KEY (delivery_id),
+    DROP COLUMN publication_id;
+"#).await?;
+                }
+                DatabaseBackend::Sqlite => {
+                    transaction.execute_unprepared(RENAME_OLD).await?;
+                    super::m20260728_000001_create_consumer_poison_receipts::Migration
+                        .up(&SchemaManager::new(&transaction)).await?;
+                    transaction.execute_unprepared(&format!(
+                        "INSERT INTO iggy_consumer_poison_receipts ({COLUMNS}) SELECT {COLUMNS} FROM iggy_consumer_poison_receipts_previous; DROP TABLE iggy_consumer_poison_receipts_previous;"
+                    )).await?;
+                }
+                backend => return Err(DbErr::Custom(format!("Unsupported poison receipt backend {backend:?}"))),
+            }
+            transaction.commit().await
+        }
+    }
+
+    const COLUMNS: &str = "delivery_id, consumer_group, source_stream, source_topic, source_partition, source_offset, payload, stable_error_code, delivery_attempt_count, state, publisher_id, lease_expires_at, created_at, updated_at, published_at, acknowledged_at";
+    const RENAME_OLD: &str = "ALTER TABLE iggy_consumer_poison_receipts RENAME TO iggy_consumer_poison_receipts_previous; DROP INDEX idx_iggy_consumer_poison_state;";
+    const SQLITE_UP: &str = r#"
+CREATE TABLE IF NOT EXISTS iggy_consumer_poison_receipts (
+    delivery_id TEXT NOT NULL,
+    publication_id TEXT NOT NULL,
+    consumer_group TEXT NOT NULL,
+    source_stream TEXT NOT NULL,
+    source_topic TEXT NOT NULL,
+    source_partition INTEGER NOT NULL,
+    source_offset INTEGER NOT NULL,
+    payload BLOB NOT NULL,
+    stable_error_code TEXT NOT NULL,
+    delivery_attempt_count INTEGER NOT NULL,
+    state TEXT NOT NULL DEFAULT 'reserved',
+    publisher_id TEXT,
+    lease_expires_at TEXT,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    published_at TEXT,
+    acknowledged_at TEXT,
+    PRIMARY KEY (consumer_group, delivery_id),
     UNIQUE (
         consumer_group,
         source_stream,

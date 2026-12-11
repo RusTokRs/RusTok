@@ -47,7 +47,7 @@ impl IggyConsumerRuntime {
         )
         .await
         .map(|opened| {
-            opened.map(|cursor| ContractConsumer::new(cursor, Arc::clone(&self.transport)))
+            opened.map(|cursor| ContractConsumer::new(cursor, Arc::clone(&self.transport), group.to_owned()))
         })
     }
 
