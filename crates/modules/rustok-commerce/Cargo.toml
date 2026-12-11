@@ -101,9 +101,9 @@ rustok-payment = { workspace = true, optional = true }
 rustok-fulfillment = { workspace = true, optional = true }
 rustok-tenant = { workspace = true, optional = true }
 rustok-marketplace = { path = "../rustok-marketplace", optional = true }
-rustok-marketplace-allocation = { path = "../rustok-marketplace-allocation", optional = true }
-rustok-marketplace-commission = { path = "../rustok-marketplace-commission", optional = true }
-rustok-marketplace-balance = { path = "../rustok-marketplace-balance", optional = true }
+rustok-marketplace-allocation = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-commission = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-balance = { workspace = true, optional = true, features = ["server"] }
 flex = { workspace = true, optional = true }
 async-trait = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }

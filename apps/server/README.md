@@ -345,8 +345,10 @@ matching BFFs and revoke pre-cutover sessions; bare cookies are rejected.
   runtime and Leptos surfaces without deleting installer migration history.
   The
   [removal matrix](../../scripts/verify/verify-native-module-removal-matrix.py)
-  reports these package edges without deploying; `--strict` fails while
-  removable modules remain linked.
+  reports these package edges without deploying. The focused Commerce,
+  Marketplace and Order fixtures also pass `--strict`, preserving historical
+  migrations and excluding the unselected runtimes and UI packages. This does
+  not admit live removal or an operator-triggered rollout.
 - Managed native candidate snapshots are not yet wired to trusted signed-build
   admission and activation. Staging must prove uninstall, reinstall, preserved
   data and rollback before operators rely on the controls in production.

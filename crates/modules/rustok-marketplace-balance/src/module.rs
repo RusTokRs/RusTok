@@ -25,7 +25,7 @@ pub type Marketplace_balanceModule = MarketplaceBalanceModule;
 #[async_trait]
 impl RusToKModule for MarketplaceBalanceModule {
     fn slug(&self) -> &'static str {
-        "marketplace_balance"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -56,6 +56,6 @@ impl RusToKModule for MarketplaceBalanceModule {
 
 impl MigrationSource for MarketplaceBalanceModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::MarketplaceBalanceMigrationSource.migrations()
     }
 }

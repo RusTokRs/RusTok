@@ -219,6 +219,20 @@ pub fn leptos_features(
         .collect()
 }
 
+// These default runtime roots follow reviewed build membership without admitting
+// live removal. Omitting their runtimes does not erase schema history.
+const BUILD_SELECTED_DEFAULTS: &[&str] = &[
+    "media",
+    "profiles",
+    "order",
+    "commerce",
+    "marketplace",
+    "marketplace_allocation",
+    "marketplace_commission",
+    "marketplace_balance",
+    "marketplace_payout",
+];
+
 /// Preserve unrelated defaults. Embedding and additional deployment surfaces are
 /// the caller's responsibility, independent of installed module membership.
 pub fn server_features(
@@ -245,17 +259,15 @@ pub fn server_features(
             if matches!(feature.as_str(), "mod-ai" | "ai-translation") && !installed("ai") {
                 return false;
             }
-            // These defaults apply to plain Cargo builds, not to reviewed
-            // release membership. Keep them separate from live admission:
-            // their schema history survives even with both runtimes omitted.
-            match feature.as_str() {
-                "mod-media" => installed("media"),
-                "mod-profiles" => installed("profiles"),
-                name => MANAGED_MODULES
-                    .iter()
-                    .find(|module| module.server_feature == name)
-                    .is_none_or(|module| installed(module.slug)),
+            if let Some(slug) = feature.strip_prefix("mod-")
+                && BUILD_SELECTED_DEFAULTS.contains(&slug)
+            {
+                return installed(slug);
             }
+            MANAGED_MODULES
+                .iter()
+                .find(|module| module.server_feature == feature.as_str())
+                .is_none_or(|module| installed(module.slug))
         })
         .cloned()
         .collect())

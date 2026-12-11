@@ -572,16 +572,22 @@ mod composition {
             super::ModuleMigrationSource::new(
                 &rustok_marketplace_listing::MarketplaceListingModule,
             ),
-            super::ModuleMigrationSource::new(
-                &rustok_marketplace_allocation::MarketplaceAllocationModule,
+            super::ModuleMigrationSource::from_source(
+                rustok_marketplace_allocation::migrations::MODULE_SLUG,
+                &rustok_marketplace_allocation::migrations::MarketplaceAllocationMigrationSource,
             ),
-            super::ModuleMigrationSource::new(
-                &rustok_marketplace_commission::MarketplaceCommissionModule,
+            super::ModuleMigrationSource::from_source(
+                rustok_marketplace_commission::migrations::MODULE_SLUG,
+                &rustok_marketplace_commission::migrations::MarketplaceCommissionMigrationSource,
             ),
-            super::ModuleMigrationSource::new(
-                &rustok_marketplace_balance::MarketplaceBalanceModule,
+            super::ModuleMigrationSource::from_source(
+                rustok_marketplace_balance::migrations::MODULE_SLUG,
+                &rustok_marketplace_balance::migrations::MarketplaceBalanceMigrationSource,
             ),
-            super::ModuleMigrationSource::new(&rustok_marketplace_payout::MarketplacePayoutModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_marketplace_payout::migrations::MODULE_SLUG,
+                &rustok_marketplace_payout::migrations::MarketplacePayoutMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_moderation::ModerationModule),
             super::ModuleMigrationSource::new(&rustok_content::ContentModule),
             super::ModuleMigrationSource::from_source(

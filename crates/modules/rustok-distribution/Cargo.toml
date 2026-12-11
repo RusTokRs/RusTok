@@ -126,10 +126,10 @@ rustok-fulfillment = { workspace = true, optional = true }
 rustok-commerce = { workspace = true, optional = true, default-features = false, features = ["server"] }
 rustok-marketplace-seller = { workspace = true, optional = true }
 rustok-marketplace-listing = { workspace = true, optional = true }
-rustok-marketplace-allocation = { workspace = true, optional = true }
-rustok-marketplace-commission = { workspace = true, optional = true }
-rustok-marketplace-balance = { workspace = true, optional = true }
-rustok-marketplace-payout = { workspace = true, optional = true }
+rustok-marketplace-allocation = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-commission = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-balance = { workspace = true, optional = true, features = ["server"] }
+rustok-marketplace-payout = { workspace = true, optional = true, features = ["server"] }
 rustok-marketplace = { workspace = true, optional = true }
 rustok-accounting = { workspace = true, optional = true }
 rustok-moderation = { workspace = true, optional = true, features = ["server"] }

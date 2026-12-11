@@ -5,23 +5,35 @@
 
 #![deny(clippy::float_arithmetic)]
 
+#[cfg(feature = "server")]
 mod allocation_filter;
-#[cfg(test)]
+#[cfg(all(test, feature = "server"))]
 mod cancelled_allocation_tests;
+#[cfg(feature = "server")]
 mod commission_service;
+#[cfg(feature = "server")]
 mod receipts;
+#[cfg(feature = "server")]
 mod service;
-#[cfg(test)]
+#[cfg(all(test, feature = "server"))]
 mod tests;
 
+#[cfg(feature = "server")]
 pub mod dto;
+#[cfg(feature = "server")]
 pub mod entities;
+#[cfg(feature = "server")]
 pub mod error;
+#[cfg(feature = "migrations")]
 pub mod migrations;
+#[cfg(feature = "server")]
 pub mod module;
+#[cfg(feature = "server")]
 pub mod ports;
 
+#[cfg(feature = "server")]
 pub use commission_service::MarketplaceCommissionService;
+#[cfg(feature = "server")]
 pub use dto::{
     AssessMarketplaceOrderCommissionsInput, AssessMarketplaceOrderCommissionsResponse,
     CreateMarketplaceCommissionRuleVersionInput,
@@ -33,12 +45,15 @@ pub use dto::{
     MarketplaceCommissionRuleResponse, MarketplaceCommissionRuleStatus,
     ReadMarketplaceCommissionAssessmentRequest,
 };
+#[cfg(feature = "server")]
 pub use error::{MarketplaceCommissionError, MarketplaceCommissionResult};
+#[cfg(feature = "server")]
 pub use module::MarketplaceCommissionModule;
+#[cfg(feature = "server")]
 pub use ports::{
     MarketplaceCommissionCommandPort, MarketplaceCommissionReadPort,
     in_process_marketplace_commission_command_port,
 };
 
-#[cfg(test)]
+#[cfg(all(test, feature = "server"))]
 mod contract_tests;

@@ -357,11 +357,9 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   dependency ordering without linking their runtime services through the
   installer. At `491f74dfeb0236ad34649303bcff2f7e9997a5f1`, the exported
   Standard (794 steps) and Iggy (748 steps) plans were byte-identical before
-  and after the split. In the diagnostic backend graph with the Order-dependent roots
-  and both UI hosts omitted, neither runtime nor AI ↔ Order is linked.
-  The production server selector still rejects those missing roots. Native
-  Leptos Admin now selects the Order and Commerce UI packages from their
-  respective owners, with matching hydration and embedded SSR edges. Native
+  and after the split. Native Leptos Admin selects the Order and Commerce
+  UI packages from their respective owners, with matching hydration and
+  embedded SSR edges. Native
   Admin SSR and Wasm hydration both type-check with and without the two owners;
   their generated routes and navigation follow the same selection. The
   diagnostic server graph retains Admin while the historical Order and Commerce
@@ -369,12 +367,20 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   selects Commerce checkout and its Cart, Fulfillment, Order and Payment
   surfaces from Commerce membership. Product keeps its independent catalog
   and shared client-side Cart types without enabling the Cart SSR adapter.
-  A diagnostic graph retaining both UI hosts keeps Product and AI ↔ Media
-  while selecting only the migration features for Order and Commerce.
-  The server selector still rejects the Order-removal fixture's old Order,
-  Commerce and dependent Marketplace roots. The global migrator still selects
-  the full Allocation, Commission, Balance and Payout crates. Exact release
-  slicing and live removal remain open.
+  The global migrator now takes only historical schema from Marketplace
+  Allocation, Commission, Balance and Payout as well. Against
+  `6d312927795bb107ff6e268f46de7014c7333764`, the exported Standard (796)
+  and Iggy (750) plans match byte for byte; no numbered migration changed.
+  The native server build selector follows reviewed membership for Order,
+  Commerce, Marketplace and those four financial owners. A snapshot that omits Order must explicitly
+  omit its ordinary dependents; only AI ↔ Order is automatically pruned.
+  The strict Commerce, Marketplace and Order removal fixtures now slice the
+  effective Cargo graph. The Order fixture retains both Leptos hosts, Product,
+  Marketplace Seller and Listing, and AI ↔ Media. It retains the Order,
+  Commerce and four financial owners only as historical migrations. The
+  repository's release selector produced this exact feature set, which passed
+  a server binary target type-check with both embedded Leptos hosts. No linked
+  executable, database-backed boot or live membership admission was tested.
 - AI ↔ Product follows the same automatic membership rule. It binds to the
   host-selected Product catalogue; matched read and write authority is
   required to save localized copy with a predecessor revision.
