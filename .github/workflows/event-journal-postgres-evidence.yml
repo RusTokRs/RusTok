@@ -13,6 +13,8 @@ on:
       - "crates/modules/rustok-events-module/src/module_consumer.rs"
       - "crates/modules/rustok-events-module/src/event_runtime.rs"
       - "crates/modules/rustok-events-module/src/profile_control.rs"
+      - "crates/modules/rustok-events-module/src/outbox_metrics.rs"
+      - "crates/modules/rustok-events-module/src/publisher.rs"
       - "crates/libs/rustok-outbox-storage/src/transport.rs"
 
 permissions:
@@ -54,6 +56,8 @@ jobs:
           cargo test --locked -p rustok-outbox-storage --lib --no-run 2>&1 | tee "$evidence/compile-outbox.log"
           cargo test --locked -p rustok-iggy --test postgres_journal --no-run 2>&1 | tee "$evidence/compile-journal.log"
           cargo test --locked -p rustok-events-module --features profile-control --lib --no-run 2>&1 | tee "$evidence/compile-events.log"
+          cargo test --locked -p rustok-events-module --features profile-control --lib scrape_distinguishes_inactive_missing_and_empty_queue -- --nocapture 2>&1 | tee "$evidence/outbox-metrics.log"
+          grep -F 'test result: ok. 1 passed; 0 failed;' "$evidence/outbox-metrics.log"
 
       - name: Run focused evidence on disposable PostgreSQL and Iggy
         shell: bash
