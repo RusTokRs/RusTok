@@ -1367,11 +1367,15 @@ mod tests {
             limits,
         )
         .expect("canonical publication bundle");
-        let reference = OciDistributionArtifactPublisher::strict(RegistryAuth::Anonymous)
-            .expect("construct strict OCI publisher")
-            .publish(target.clone(), bundle, limits)
-            .await
-            .expect("publish and verify the OCI manifest by digest");
+        let publisher = OciDistributionArtifactPublisher::strict(RegistryAuth::Anonymous)
+            .expect("construct strict OCI publisher");
+        let reference = tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            publisher.publish(target.clone(), bundle, limits),
+        )
+        .await
+        .expect("publication must not stall on the shared request permit")
+        .expect("publish and verify the OCI manifest by digest");
         assert_eq!(reference.registry, target.registry);
         assert_eq!(reference.repository, target.repository);
         assert_ne!(reference.digest, descriptor.artifact_digest);

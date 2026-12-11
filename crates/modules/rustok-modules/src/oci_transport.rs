@@ -552,7 +552,9 @@ impl OciRegistryTransport {
             .await?;
         match response.response.status() {
             StatusCode::OK => return Ok(()),
-            StatusCode::NOT_FOUND => {}
+            // The response owns a request permit, which must be released
+            // before starting the upload with the same transport.
+            StatusCode::NOT_FOUND => drop(response),
             _ => return Err(status_error(response, "check an OCI blob")),
         }
         let response = self
