@@ -125,8 +125,10 @@ An expired page is discarded; a commit that completes at or after the deadline
 cannot make that page available. SQL phases retain their server-side timeouts.
 The request also bounds waiting for readiness, page rows and exact count;
 a delayed PostgreSQL reply cannot hold the caller past the deadline. The
-loopback regression holds a real database lock and pauses only server replies,
-then checks the typed page timeout and a successful retry after release.
+loopback regressions hold a real database lock and pause only server replies,
+then check typed timeouts for the page and exact-count phases and a successful
+retry after release. A stalled count never returns the already-read page as a
+partial success; with exact count disabled, the same request still reads the page.
 If no time remains for synchronous rollback, dropping the unfinished read-only
 transaction leaves rollback to the driver without replacing the original error.
 This is not new Storefront serving admission.

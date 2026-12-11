@@ -75,6 +75,13 @@ requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/postgres
   'postgres_mutation_and_checkpoint_rollback_if_lease_expires_during_write',
 ]);
 
+requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/postgres_reference_equivalence_tests/timed_transport.rs', [
+  'postgres_localized_page_deadline_does_not_wait_for_a_stalled_sql_reply',
+  'postgres_localized_exact_count_deadline_rejects_a_page_when_reply_stalls',
+  'forward.send(false)?;',
+  'no_count.query.include_exact_count = false;',
+]);
+
 const referencePath = 'crates/modules/rustok-index/src/infrastructure/postgres/postgres_reference_equivalence_tests/reference_fixture.rs';
 requireMarkers(referencePath, [
   'CursorCodec::decode_scoped_for_query',

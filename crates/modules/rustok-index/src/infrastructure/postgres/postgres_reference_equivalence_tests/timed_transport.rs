@@ -17,7 +17,10 @@ use tokio::{
 };
 
 use super::*;
-use crate::{IndexQueryExecutionError, LocalizedEntityQuery};
+use crate::{
+    IndexQueryExecutionError, LocalizedEntityQuery, PostgresIndexQueryAdmissionCatalog,
+    PostgresQueryEntityAdmission,
+};
 
 async fn forward_replies(
     mut input: impl AsyncRead + Unpin,
@@ -42,19 +45,57 @@ async fn forward_replies(
 #[ignore = "requires a disposable PostgreSQL database on loopback"]
 async fn postgres_localized_page_deadline_does_not_wait_for_a_stalled_sql_reply() -> TestResult<()>
 {
+    verify_stalled_reply(StalledStatement::Page).await
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL database on loopback"]
+async fn postgres_localized_exact_count_deadline_rejects_a_page_when_reply_stalls() -> TestResult<()>
+{
+    verify_stalled_reply(StalledStatement::ExactCount).await
+}
+
+#[derive(Clone, Copy)]
+enum StalledStatement {
+    Page,
+    ExactCount,
+}
+
+async fn verify_stalled_reply(statement: StalledStatement) -> TestResult<()> {
     let database = PostgresTestDb::setup().await?;
-    let result = exercise_stalled_page_reply(&database).await;
+    let result = exercise_stalled_reply(&database, statement).await;
     let cleanup = database.cleanup().await;
     result?;
     cleanup
 }
 
-async fn exercise_stalled_page_reply(database: &PostgresTestDb) -> TestResult<()> {
+async fn exercise_stalled_reply(
+    database: &PostgresTestDb,
+    statement: StalledStatement,
+) -> TestResult<()> {
     let fixture = Fixture::new();
     let ordinary = query(vec![root_path("id")], None, Vec::new());
     let schema = &fixture.registry.get(&ordinary.schema).unwrap().schema;
     PostgresSchemaRegistrationStore::new(database.db.clone())
         .register(TENANT, schema)
+        .await?;
+    let mut record = fixture
+        .records
+        .into_iter()
+        .find(|record| record.key.entity_id == Uuid::from_u128(101))
+        .unwrap();
+    record.links.clear();
+    PostgresMutationStore::new(database.db.clone())
+        .apply(
+            &fixture.registry,
+            &MutationDelivery::from_event(
+                "query-transport-test",
+                IndexMutation::Upsert {
+                    event_id: Uuid::new_v4(),
+                    record,
+                },
+            )?,
+        )
         .await?;
     let localized = LocalizedEntityQuery::new(ordinary, None, None);
 
@@ -111,21 +152,62 @@ async fn exercise_stalled_page_reply(database: &PostgresTestDb) -> TestResult<()
     let pid: i32 = sea_orm::sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&pool)
         .await?;
-    let port = PostgresIndexQueryPort::new(reader.clone(), fixture.registry);
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
     let lock = database.db.begin().await?;
-    lock.execute_unprepared("LOCK TABLE index_entities IN ACCESS EXCLUSIVE MODE")
-        .await?;
+    let stage = match statement {
+        StalledStatement::Page => {
+            lock.execute_unprepared("LOCK TABLE index_entities IN ACCESS EXCLUSIVE MODE")
+                .await?;
+            "page"
+        }
+        StalledStatement::ExactCount => {
+            // Let the page finish normally. Only the exact-count SQL waits for
+            // the advisory lock, leaving time to pause the server replies.
+            lock.execute_unprepared(&format!("SELECT pg_advisory_xact_lock({pid}, 0)"))
+                .await?;
+            admissions.register(
+                "catalog",
+                localized.query.schema.clone(),
+                PostgresQueryEntityAdmission::new(format!(
+                    "{{{{entity}}}}.entity_id IS NOT NULL AND (CASE WHEN current_query() LIKE 'SELECT COUNT(%' THEN EXISTS (SELECT 1 FROM pg_advisory_xact_lock_shared({pid}, 0)) ELSE TRUE END)"
+                ))?,
+            )?;
+            "exact count"
+        }
+    };
+    let port =
+        PostgresIndexQueryPort::with_admissions(reader.clone(), fixture.registry, admissions);
+    if matches!(statement, StalledStatement::ExactCount) {
+        let mut no_count = localized.clone();
+        no_count.query.include_exact_count = false;
+        let page = port
+            .execute_localized_query_before(no_count, Instant::now() + Duration::from_secs(2))
+            .await?;
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.exact_count, None);
+    }
     let request = port
         .execute_localized_query_before(localized.clone(), Instant::now() + Duration::from_secs(2));
     tokio::pin!(request);
 
     let observe = timeout(Duration::from_secs(1), async {
         loop {
-            let row = database.db.query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE pid = $1 AND wait_event_type = 'Lock') AS waiting",
-                [pid.into()],
-            )).await?.ok_or("missing lock observation")?;
+            let row = database
+                .db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "SELECT EXISTS (
+                    SELECT 1 FROM pg_stat_activity
+                    WHERE pid = $1 AND wait_event_type = 'Lock'
+                      AND (query LIKE 'SELECT COUNT(%') = $2
+                ) AS waiting",
+                    [
+                        pid.into(),
+                        matches!(statement, StalledStatement::ExactCount).into(),
+                    ],
+                ))
+                .await?
+                .ok_or("missing lock observation")?;
             if row.try_get::<bool>("", "waiting")? {
                 return Ok::<(), Box<dyn std::error::Error + Send + Sync>>(());
             }
@@ -142,12 +224,14 @@ async fn exercise_stalled_page_reply(database: &PostgresTestDb) -> TestResult<()
     lock.rollback().await?;
     assert!(matches!(
         result?,
-        Err(IndexQueryExecutionError::BudgetExceeded { stage: "page" })
+        Err(IndexQueryExecutionError::BudgetExceeded { stage: actual }) if actual == stage
     ));
     let page = port
         .execute_localized_query_before(localized, Instant::now() + Duration::from_secs(2))
         .await?;
-    assert_eq!(page.exact_count, Some(0));
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].entity_id, Uuid::from_u128(101));
+    assert_eq!(page.exact_count, Some(1));
     reader.close().await?;
     Ok(())
 }
