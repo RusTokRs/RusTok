@@ -55,6 +55,36 @@ impl RbacQuery {
         RbacWriteCapabilities::from_admitted_permissions(&auth.permissions)
     }
 
+    /// Advisory role choices for one target, not permission to write.
+    async fn assignable_user_roles(
+        &self,
+        ctx: &Context<'_>,
+        user_id: uuid::Uuid,
+    ) -> Result<Vec<super::RbacAssignableRole>> {
+        let denied = || <FieldError as GraphQLError>::unauthenticated();
+        let auth = ctx.data::<AuthContext>().map_err(|_| denied())?;
+        let principal = ctx.data::<AuthPrincipalContext>().map_err(|_| denied())?;
+        let tenant = ctx.data::<TenantContext>()?;
+        require_direct_control_plane_user(auth, *principal, tenant.id)?;
+        if user_id.is_nil() {
+            return Err(<FieldError as GraphQLError>::bad_user_input(
+                "User ID must not be nil",
+            ));
+        }
+        if !RbacWriteCapabilities::from_admitted_permissions(&auth.permissions).assign_user_roles {
+            return Err(<FieldError as GraphQLError>::permission_denied(
+                "users:manage required to list assignment roles",
+            ));
+        }
+        let locale = requested_role_locale(ctx)
+            .map_err(|error| internal_db_error("resolve role locale", error))?;
+        ctx.data::<super::RbacGraphqlRoleWriterHandle>()?
+            .0
+            .list_assignable_roles(tenant.id, auth.user_id, user_id, locale.to_string())
+            .await
+            .map_err(super::mutation::map_role_write_error)
+    }
+
     /// List all platform roles with their permission sets.
     /// Requires a direct, session-bound user principal with `settings:read` or `users:read`.
     async fn roles(&self, ctx: &Context<'_>) -> Result<Vec<RoleInfo>> {

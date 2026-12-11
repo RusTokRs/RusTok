@@ -51,6 +51,10 @@ rbac-roles-assignUserId = UUID пользователя
 rbac-roles-assignRole = Роль
 rbac-roles-assignSelect = Выберите роль
 rbac-roles-assignInvalid = Введите действительный UUID пользователя и выберите существующую роль.
+rbac-roles-assignLoading = Проверяем доступные роли…
+rbac-roles-assignEmpty = Нет ролей, доступных для назначения этому пользователю.
+rbac-roles-assignUnavailable = Не удалось проверить доступные роли.
+rbac-roles-assignRetry = Повторить
 rbac-roles-assignSuccess = Роль назначена.
 
 rbac-roles-readOnlyScope = Изменения ролей в этом представлении недоступны. Обновите RBAC перед редактированием.

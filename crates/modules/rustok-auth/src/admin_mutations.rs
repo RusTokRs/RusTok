@@ -351,9 +351,12 @@ pub fn require_auth_admin_tenant_match(
 
 #[async_trait]
 pub trait UserAdminMutationPort: Send + Sync {
+    /// Without a target, read the creation catalog. With a target, read the
+    /// advisory destinations for replacing that user's role in this tenant.
     async fn list_user_role_choices(
         &self,
         context: &AuthAdminMutationContext,
+        target_user_id: Option<Uuid>,
     ) -> Result<Vec<UserRoleChoice>, AuthAdminMutationError>;
 
     async fn create_user(

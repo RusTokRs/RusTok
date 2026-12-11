@@ -136,9 +136,9 @@ for (const [operation, handler, safety, fallback, document] of [
     const graphqlBody = graphqlAdapter.split(`pub async fn ${handler}(`)[1]?.split("pub async fn ")[0] ?? "";
     const nativeBody = nativeAdapter.split(`pub async fn ${handler}_native(`)[1]?.split("#[server")[0] ?? "";
     assertContains(graphqlBody, "scope: RbacMutationScope", `${graphqlAdapterPath}: ${handler} must require a draft scope`);
-    assertContains(graphqlBody, "execute_scoped_mutation(", `${graphqlAdapterPath}: ${handler} must check the draft scope before sending`);
+    assertContains(graphqlBody, "execute_scoped_graphql_request(", `${graphqlAdapterPath}: ${handler} must check the draft scope before sending`);
     assertContains(nativeBody, "scope: RbacMutationScope", `${nativeAdapterPath}: ${handler} must require a draft scope`);
-    assertContains(nativeBody, /execute_owner_mutation\([\s\S]*?\bscope[\s,)]/, `${nativeAdapterPath}: ${handler} must forward the draft scope to owner dispatch`);
+    assertContains(nativeBody, /execute_scoped_owner_request\([\s\S]*?\bscope[\s,)]/, `${nativeAdapterPath}: ${handler} must forward the draft scope to owner dispatch`);
   }
 }
 
@@ -154,6 +154,11 @@ assertContains(nativeAdapter, "infer_user_role_from_permissions", `${nativeAdapt
 assertContains(localPlan, "selected native/GraphQL", `${localPlanPath}: local plan must document selected native/GraphQL transport`);
 assertContains(localPlan, "verify-rbac-admin-boundary.mjs", `${localPlanPath}: local plan must record fast boundary guardrail evidence`);
 assertContains(registry, "verify-rbac-admin-boundary.mjs", `${registryPath}: central registry must record RBAC admin boundary guardrail`);
+
+// The assignment picker must use target-bound choices, never the broad catalog.
+const assignDialog = readRepo("apps/next-admin/packages/rbac/src/components/assign-role-dialog.tsx");
+assertContains(assignDialog, "listAssignableUserRoles(targetId", "Next assignment must load choices for the selected user");
+assertContains(readRepo("crates/modules/rustok-rbac/admin/src/ui/leptos.rs"), "current_preview.get_untracked()", "Leptos submission must check the current preview");
 
 if (failures.length > 0) {
   console.error("RBAC admin boundary verification failed:");

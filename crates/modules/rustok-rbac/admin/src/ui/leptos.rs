@@ -293,18 +293,96 @@ fn RbacRolesGridSection(
         "rbac.roles.assignInvalid",
         "Enter a valid user UUID and select a persisted role.",
     ));
-    let assignment_options = Signal::derive(move || {
-        roles
+    let assignment_preview_loading = StoredValue::new(t(
+        loc_str,
+        "rbac.roles.assignLoading",
+        "Checking available roles…",
+    ));
+    let assignment_preview_empty = StoredValue::new(t(
+        loc_str,
+        "rbac.roles.assignEmpty",
+        "No roles can be assigned to this user.",
+    ));
+    let assignment_preview_unavailable = StoredValue::new(t(
+        loc_str,
+        "rbac.roles.assignUnavailable",
+        "Could not check available roles.",
+    ));
+    let assignment_preview_retry = StoredValue::new(t(loc_str, "rbac.roles.assignRetry", "Retry"));
+    let (assignment_default_role, set_assignment_default_role) = signal(String::new());
+    let (preview_revision, set_preview_revision) = signal(0u32);
+    let assignment_target = Memo::new(move |_| {
+        let value = assignment_user_id.get();
+        let trimmed = value.trim();
+        assignment_open
             .get()
+            .then(|| uuid::Uuid::parse_str(trimmed).ok())
+            .flatten()
+            .filter(|id| !id.is_nil() && id.to_string().eq_ignore_ascii_case(trimmed))
+    });
+    Effect::new(move |previous: Option<Option<uuid::Uuid>>| {
+        let target = assignment_target.get();
+        if previous.is_some_and(|previous| previous != target) {
+            set_assignment_role_id.set(assignment_default_role.get_untracked());
+            set_error.set(None);
+        }
+        target
+    });
+    let preview_token = token.clone();
+    let preview_tenant = tenant.clone();
+    let preview_locale = locale.clone();
+    let preview = LocalResource::new(move || {
+        let target = assignment_target.get();
+        let revision = preview_revision.get();
+        let scope = mutation_scope.get_value();
+        let token = preview_token.clone();
+        let tenant = preview_tenant.clone();
+        let locale = preview_locale.clone();
+        async move {
+            match (target, scope) {
+                (Some(user_id), Some(scope)) => Some((
+                    user_id,
+                    revision,
+                    transport::fetch_assignable_roles(token, tenant, locale, scope, user_id)
+                        .await
+                        .map_err(|error| error.to_string()),
+                )),
+                _ => None,
+            }
+        }
+    });
+    let current_preview = Memo::new(move |_| {
+        preview
+            .get()
+            .flatten()
+            .and_then(|(target, revision, choices)| {
+                (Some(target) == assignment_target.get() && revision == preview_revision.get())
+                    .then_some(choices)
+            })
+    });
+    let assignment_options = Signal::derive(move || {
+        current_preview
+            .get()
+            .and_then(Result::ok)
+            .unwrap_or_default()
             .into_iter()
-            .filter_map(|role| {
-                let id = role.id?;
-                Some(SelectOption::new(
-                    id,
+            .map(|role| {
+                SelectOption::new(
+                    role.id.to_string(),
                     format!("{} ({})", role.display_name, role.slug),
-                ))
+                )
             })
             .collect::<Vec<_>>()
+    });
+    let effective_assignment_role = Signal::derive(move || {
+        let selected_id = assignment_role_id.get();
+        if assignment_options
+            .with(|options| options.iter().any(|option| option.value == selected_id))
+        {
+            selected_id
+        } else {
+            String::new()
+        }
     });
     let open_assignment = Callback::new(move |role_id: String| {
         if saving.get_untracked() || !can_assign_role {
@@ -314,7 +392,9 @@ fn RbacRolesGridSection(
         set_editor_open.set(false);
         set_editing_role.set(None);
         set_assignment_user_id.set(String::new());
+        set_assignment_default_role.set(role_id.clone());
         set_assignment_role_id.set(role_id);
+        set_preview_revision.update(|revision| *revision = revision.wrapping_add(1));
         set_error.set(None);
         on_assign_started.run(());
         set_assignment_open.set(true);
@@ -329,11 +409,11 @@ fn RbacRolesGridSection(
         let Some(scope) = mutation_scope.get_value() else {
             return;
         };
-        let Some(intent) = build_role_assignment(
-            &roles.get_untracked(),
-            &assignment_role_id.get_untracked(),
-            &assignment_user_id.get_untracked(),
-        ) else {
+        let intent = assignment_target.get_untracked().and_then(|user_id| {
+            let choices = current_preview.get_untracked()?.ok()?;
+            build_role_assignment(&choices, &assignment_role_id.get_untracked(), user_id)
+        });
+        let Some(intent) = intent else {
             set_error.set(Some(assignment_invalid.get_value()));
             return;
         };
@@ -352,7 +432,10 @@ fn RbacRolesGridSection(
                     set_assignment_open.set(false);
                     on_assigned.run(());
                 }
-                Err(error) => set_error.set(Some(error.to_string())),
+                Err(error) => {
+                    set_error.set(Some(error.to_string()));
+                    set_preview_revision.update(|revision| *revision = revision.wrapping_add(1));
+                }
             }
         });
     });
@@ -685,7 +768,7 @@ fn RbacRolesGridSection(
                     {can_assign_role.then(|| view! {
                         <Button
                             variant=ButtonVariant::Outline
-                            disabled=Signal::derive(move || saving.get() || assignment_options.get().is_empty())
+                            disabled=editor_disabled
                             on_click=Box::new(move || open_assignment.run(String::new()))
                         >
                             {assign_label.get_value()}
@@ -718,16 +801,41 @@ fn RbacRolesGridSection(
                             <Label r#for="rbac-assignment-role">{assignment_role_label.get_value()}</Label>
                             <Select id="rbac-assignment-role" options=assignment_options
                                 placeholder=assignment_placeholder.get_value() value=assignment_role_id
-                                set_value=set_assignment_role_id required=true disabled=editor_disabled />
+                                set_value=set_assignment_role_id required=true
+                                disabled=Signal::derive(move || saving.get() || assignment_options.get().is_empty()) />
                         </div>
                     </div>
+                    {move || {
+                        if assignment_target.get().is_none() {
+                            return ().into_any();
+                        }
+                        match current_preview.get() {
+                            None => view! { <p role="status" class="text-sm text-muted-foreground">
+                                {assignment_preview_loading.get_value()}
+                            </p> }.into_any(),
+                            Some(Ok(roles)) if roles.is_empty() => view! { <p role="status" class="text-sm text-muted-foreground">
+                                {assignment_preview_empty.get_value()}
+                            </p> }.into_any(),
+                            Some(Err(_)) => view! { <div class="flex items-center gap-2">
+                                <p role="alert" class="text-sm text-destructive">
+                                    {assignment_preview_unavailable.get_value()}
+                                </p>
+                                <button type="button" class="text-sm underline" on:click=move |_| {
+                                    set_preview_revision.update(|revision| *revision = revision.wrapping_add(1));
+                                }>
+                                    {assignment_preview_retry.get_value()}
+                                </button>
+                            </div> }.into_any(),
+                            Some(Ok(_)) => ().into_any(),
+                        }
+                    }}
                     <Show when=move || error.get().is_some()>
                         <p role="alert" class="text-sm text-destructive">{move || error.get().unwrap_or_default()}</p>
                     </Show>
                     <div class="flex items-center gap-2">
                         <Button
                             r#type="submit"
-                            disabled=editor_disabled
+                            disabled=Signal::derive(move || saving.get() || effective_assignment_role.get().is_empty())
                             loading=Signal::derive(move || saving.get())
                         >{assign_label.get_value()}</Button>
                         <Button

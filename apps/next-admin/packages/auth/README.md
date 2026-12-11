@@ -24,7 +24,8 @@ The Users table and profile use the same RBAC role-assignment dialog.
 The dashboard's tenant/session-bound owner hint controls whether either
 entry point appears. An unavailable or negative hint leaves assignment
 unavailable; it does not block profile metadata editing. The dialog loads
-the persisted tenant role catalog only when opened. Both entry points pin
+the server-filtered choices only for the selected user, and does not fall back
+to the tenant catalog. Both entry points pin
 the target user, selected role UUID and slug, and dashboard session.
 Role assignment is a separate action from saving a profile name. After a
 matching owner receipt, the table re-fetches its current query and the

@@ -109,7 +109,8 @@ PEM, deployment paths or host credentials.
   clears the password on submission, and only closes as successful for a
   matching account receipt. To use the new GraphQL input, deploy the server
   and standalone Leptos admin together.
-- User details offer persisted tenant roles by UUID, including custom roles.
+- User details ask the owner for role choices for the exact user UUID. The list
+  is advisory, including eligible custom roles, and the write rechecks policy.
   Loading role choices requires `users:manage`; a denied or unavailable
   lookup never prevents profile-only changes. Selecting “Keep current role”
   omits the role field. The server validates the chosen ID and slug together;

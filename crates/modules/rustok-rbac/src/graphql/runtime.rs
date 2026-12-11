@@ -15,8 +15,28 @@ pub enum RbacGraphqlRoleWriteError {
     Internal(String),
 }
 
+#[derive(async_graphql::SimpleObject)]
+pub struct RbacAssignableRole {
+    pub id: Uuid,
+    pub slug: String,
+    pub display_name: String,
+}
+
 #[async_trait]
 pub trait RbacGraphqlRoleWriter: Send + Sync {
+    /// Advisory choices for the same user administration owner as assignment.
+    async fn list_assignable_roles(
+        &self,
+        _tenant_id: Uuid,
+        _actor_id: Uuid,
+        _user_id: Uuid,
+        _locale: String,
+    ) -> Result<Vec<RbacAssignableRole>, RbacGraphqlRoleWriteError> {
+        Err(RbacGraphqlRoleWriteError::Internal(
+            "RBAC host must implement assignment role choices".to_string(),
+        ))
+    }
+
     /// Assign the exact tenant role selected by the caller. Implementations
     /// must check UUID and slug in the same transaction that writes membership.
     async fn assign_user_role(

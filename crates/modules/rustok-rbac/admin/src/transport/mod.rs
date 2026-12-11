@@ -142,3 +142,24 @@ pub async fn assign_user_role(
     )
     .await
 }
+
+/// Read choices with the same scope as the eventual operation. A fallback
+/// transport cannot attest to the authority of that original draft.
+pub async fn fetch_assignable_roles(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    scope: RbacMutationScope,
+    user_id: uuid::Uuid,
+) -> UiTransportResult<Vec<crate::model::AssignableRole>> {
+    let native_scope = scope.clone();
+    execute_transport_policy(
+        "rbac.assignable_roles",
+        selected_transport_path(),
+        UiTransportRetrySafety::SafeToRetry,
+        false,
+        || native_server_adapter::assignable_roles_native(native_scope, user_id),
+        || graphql_adapter::fetch_assignable_roles(token, tenant_slug, locale, scope, user_id),
+    )
+    .await
+}

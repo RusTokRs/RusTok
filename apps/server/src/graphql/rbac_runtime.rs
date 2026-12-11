@@ -5,7 +5,8 @@ use rustok_auth::{AuthAdminMutationError, UpdateUserCommand, UserAdminMutationRu
 use rustok_cache::CacheService;
 use rustok_core::ModuleRuntimeExtensions;
 use rustok_rbac::graphql::{
-    RbacGraphqlRoleWriteError, RbacGraphqlRoleWriter, RbacGraphqlRoleWriterHandle,
+    RbacAssignableRole, RbacGraphqlRoleWriteError, RbacGraphqlRoleWriter,
+    RbacGraphqlRoleWriterHandle,
 };
 use uuid::Uuid;
 
@@ -19,6 +20,37 @@ struct ServerRbacGraphqlRoleWriter {
 
 #[async_trait]
 impl RbacGraphqlRoleWriter for ServerRbacGraphqlRoleWriter {
+    async fn list_assignable_roles(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        user_id: Uuid,
+        locale: String,
+    ) -> Result<Vec<RbacAssignableRole>, RbacGraphqlRoleWriteError> {
+        let context = crate::services::rbac_request_scope::bind_admin_context(
+            tenant_id,
+            actor_id,
+            rustok_api::AuthPrincipalKind::DirectUser,
+            Some(locale),
+        )
+        .map_err(map_auth_admin_error)?;
+        self.runtime
+            .port()
+            .list_user_role_choices(&context, Some(user_id))
+            .await
+            .map(|choices| {
+                choices
+                    .into_iter()
+                    .map(|role| RbacAssignableRole {
+                        id: role.id,
+                        slug: role.slug,
+                        display_name: role.display_name,
+                    })
+                    .collect()
+            })
+            .map_err(map_auth_admin_error)
+    }
+
     async fn assign_user_role(
         &self,
         tenant_id: &Uuid,

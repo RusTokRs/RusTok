@@ -22,14 +22,12 @@ import {
 } from '@/shared/ui/shadcn/select';
 import { toast } from 'sonner';
 import { useRoleSubmission } from './use-role-submission';
-import { assignUserRole, type AssignUserRolePayload, type RoleInfo } from '../api/roles';
+import { useAdminQuery } from '@/shared/hooks/use-admin-query';
+import { assignUserRole, listAssignableUserRoles, type AssignUserRolePayload } from '../api/roles';
 
 interface AssignRoleDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  roles: RoleInfo[];
-  catalogStatus?: 'loading' | 'ready' | 'error';
-  onRetryCatalog?: () => void;
   defaultRoleId?: string;
   defaultUserId?: string;
   token?: string | null;
@@ -54,9 +52,6 @@ export function AssignRoleDialog(props: AssignRoleDialogProps) {
 function AssignRoleForm({
   open,
   onOpenChange,
-  roles,
-  catalogStatus = 'ready',
-  onRetryCatalog,
   defaultRoleId,
   defaultUserId = '',
   token,
@@ -70,7 +65,17 @@ function AssignRoleForm({
   const [draftRoleId, setRoleId] = React.useState<string>();
   const { submitting: isSubmitting, pending, mounted, submit } = useRoleSubmission();
 
-  const eligibleRoles = roles.filter((role): role is RoleInfo & { id: string } => Boolean(role.id));
+  const targetId = userId.trim().toLowerCase();
+  const validUser = UUID_REGEX.test(targetId) && targetId !== '00000000-0000-0000-0000-000000000000';
+  const loadRoles = React.useCallback(
+    () => validUser
+      ? listAssignableUserRoles(targetId, { token, tenantSlug, tenantId, expectedSessionId })
+      : Promise.resolve([]),
+    [validUser, targetId, token, tenantSlug, tenantId, expectedSessionId]
+  );
+  const { result, reload } = useAdminQuery(loadRoles);
+  const catalogStatus = validUser ? result.status : 'idle';
+  const eligibleRoles = validUser && result.status === 'ready' ? result.data : [];
   const selectedRole = eligibleRoles.find((role) => role.id === (draftRoleId ?? defaultRoleId));
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -81,7 +86,7 @@ function AssignRoleForm({
       toast.error(t('assign.err.user.id.required'));
       return;
     }
-    if (!UUID_REGEX.test(trimmedId)) {
+    if (!validUser) {
       toast.error(t('assign.err.uuid.invalid'));
       return;
     }
@@ -93,7 +98,7 @@ function AssignRoleForm({
     await submit(async () => {
       try {
         const receipt = await assignUserRole(
-          { userId: trimmedId, roleId: selectedRole.id, roleSlug: selectedRole.slug },
+          { userId: targetId, roleId: selectedRole.id, roleSlug: selectedRole.slug },
           { token, tenantSlug, tenantId, expectedSessionId }
         );
         if (!mounted.current) return;
@@ -102,6 +107,8 @@ function AssignRoleForm({
         onSuccess?.(receipt);
       } catch (err: unknown) {
         if (!mounted.current) return;
+        // Refresh only the read projection. Never resubmit an uncertain write.
+        reload();
         if (err instanceof Error) {
           toast.error(t('assign.toast.error', { error: err.message }));
         } else {
@@ -127,7 +134,10 @@ function AssignRoleForm({
                 id='user-id'
                 placeholder={t('assign.field.user.id.placeholder')}
                 value={userId}
-                onChange={(e) => setUserId(e.target.value)}
+                onChange={(e) => {
+                  setUserId(e.target.value);
+                  setRoleId(undefined);
+                }}
                 readOnly={Boolean(defaultUserId)}
                 disabled={isSubmitting}
                 className='font-mono text-sm'
@@ -157,17 +167,18 @@ function AssignRoleForm({
                   ))}
                 </SelectContent>
               </Select>
+              {catalogStatus === 'idle' && (
+                <p className='text-muted-foreground text-xs'>{t('assign.catalog.target')}</p>
+              )}
               {catalogStatus === 'loading' && (
                 <p role='status' className='text-muted-foreground text-xs'>{t('assign.catalog.loading')}</p>
               )}
               {catalogStatus === 'error' && (
                 <div className='flex items-center gap-3'>
-                  <p role='alert' className='text-destructive text-xs'>{t('load-error-desc')}</p>
-                  {onRetryCatalog && (
-                    <Button type='button' size='sm' variant='outline' onClick={onRetryCatalog}>
-                      {t('btn-retry')}
-                    </Button>
-                  )}
+                  <p role='alert' className='text-destructive text-xs'>{t('assign.catalog.error')}</p>
+                  <Button type='button' size='sm' variant='outline' onClick={reload}>
+                    {t('btn-retry')}
+                  </Button>
                 </div>
               )}
               {catalogStatus === 'ready' && eligibleRoles.length === 0 && (

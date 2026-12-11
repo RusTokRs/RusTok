@@ -363,6 +363,7 @@ pub fn Users() -> impl IntoView {
                 intent.token.clone(),
                 intent.tenant.clone(),
                 intent.scope.clone(),
+                None,
             )
             .await;
             if is_current(&intent) {

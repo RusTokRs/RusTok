@@ -121,6 +121,15 @@ the display role.
 
 ## Role assignment identity
 
+`assignableUserRoles(userId:)` returns advisory choices for a selected user
+from the user administration owner. A missing or foreign target, self-target,
+or target outside the actor's hierarchy has no choices. The read checks the
+request and current grant ceilings, current role definitions, last active
+SuperAdmin continuity and artifact delegation. It does not seed, assign or lock
+roles. Both admin clients clear choices on target or scope changes and require
+an exact returned UUID and slug before submitting. The mutation still takes the
+usual locks and independently rechecks the current policy before commit.
+
 `assignUserRole` requires `userId`, `roleId` and `roleSlug` for built-in
 and custom roles. There is no slug-only or enum-only assignment through
 this operation. The host checks the UUID of the role in the ordered,

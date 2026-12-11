@@ -354,16 +354,20 @@ pub fn UserDetails() -> impl IntoView {
                                     set_form_state.set(FormState::idle());
                                     set_is_editing.set(true);
                                     spawn_local(async move {
-                                        let result = fetch_user_role_choices(
-                                            intent.token.clone(), intent.tenant.clone(), intent.scope.clone(),
-                                        ).await;
+                                        let result = match uuid::Uuid::parse_str(&intent.id) {
+                                            Ok(user_id) => fetch_user_role_choices(
+                                                intent.token.clone(), intent.tenant.clone(), intent.scope.clone(),
+                                                Some(user_id),
+                                            ).await.ok(),
+                                            Err(_) => None,
+                                        };
                                         let current = edit_baseline.try_with_untracked(|baseline|
                                             baseline.as_ref().is_some_and(|baseline| baseline.revision == revision)
                                         ) == Some(true);
                                         if current && intent_is_current(&intent) {
                                             set_role_choices.set(match result {
-                                                Ok(choices) => RoleChoicesState::Ready(choices),
-                                                Err(_) => RoleChoicesState::Unavailable,
+                                                Some(choices) => RoleChoicesState::Ready(choices),
+                                                None => RoleChoicesState::Unavailable,
                                             });
                                         }
                                     });

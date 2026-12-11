@@ -66,6 +66,14 @@ pub struct RbacRoleCreation {
     pub permissions: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AssignableRole {
+    pub id: Uuid,
+    pub slug: String,
+    pub display_name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RbacRoleAssignment {

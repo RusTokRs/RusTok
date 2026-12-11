@@ -210,6 +210,35 @@ interface AssignUserRoleResponse {
   assignUserRole: AssignUserRolePayload;
 }
 
+const ASSIGNABLE_USER_ROLES_QUERY = `
+query AssignableUserRoles($userId: UUID!) {
+  assignableUserRoles(userId: $userId) { id slug displayName }
+}
+`;
+
+export interface AssignableRole {
+  id: string;
+  slug: string;
+  displayName: string;
+}
+
+export async function listAssignableUserRoles(userId: string, opts: GqlOpts): Promise<AssignableRole[]> {
+  const { assignableUserRoles } = await graphqlRequest<
+    { userId: string },
+    { assignableUserRoles: AssignableRole[] }
+  >(
+    ASSIGNABLE_USER_ROLES_QUERY,
+    { userId },
+    opts.token,
+    opts.tenantSlug,
+    { tenantId: opts.tenantId, expectedSessionId: opts.expectedSessionId }
+  );
+  if (!Array.isArray(assignableUserRoles)) {
+    throw new Error('Invalid assignment role choices');
+  }
+  return assignableUserRoles;
+}
+
 export async function listRoles(opts: GqlOpts = {}): Promise<RoleInfo[]> {
   const data = await graphqlRequest<Record<string, never>, RolesQueryResponse>(
     ROLES_QUERY,
