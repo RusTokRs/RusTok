@@ -480,3 +480,11 @@ Physical poison identities remain group-scoped; the Index inbox source and
 logical Outbox consumer key remain stable. The original namespace is still
 the only admitted runtime group. Selecting a fresh successor is intentionally
 blocked until commit-time cutover authority and target admission are defined.
+
+Durable successor reservation is now implemented: the owner revalidates the
+old drain and records one unique reserved group per exact paused generation
+under the same SQL locks. The target fingerprint is intent only. Resume
+invalidates the reservation; normal binding/adoption cannot activate a
+reserved name. A subsequent transition must prove target readiness and
+revalidate the old source at the commit boundary before changing selection
+authority. Reservation does not create a broker group or seed offsets.

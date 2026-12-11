@@ -466,3 +466,10 @@ not the logical Outbox retention identity. Existing deployments still select
 the original group. Do not manually provision a replacement runtime group or
 reset offsets to simulate a namespace transition; activation remains gated on
 a durable transition protocol.
+
+The Social Graph owner CLI also supports durable successor reservation and
+inspection after old-route drain revalidation. See the owner
+[successor reservation procedure](../../../crates/modules/rustok-social-graph/README.md#durable-successor-reservation).
+This records an intended target fingerprint and reserves a unique SQL
+namespace, not a broker group or an active cursor. Existing runtime selection
+remains unchanged until target readiness and atomic activation are implemented.

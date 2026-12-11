@@ -417,3 +417,11 @@ The physical cursor group is carried by the prepared consumer and exposed via
 is `SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY`, distinct from physical identity.
 Current preparation still admits the original group only; successor selection
 requires the durable transition protocol.
+
+- `select_physical_successor` repeats old-route drain revalidation and
+  records a fresh group plus intended target fingerprint in the same SQL
+  transaction. `current_successor_selection` returns only the current
+  pause's reservation. The operator CLI exposes select/show-successor.
+  Matching retries are idempotent; resume invalidates eligibility without
+  deleting history. Ordinary bind/adopt refuse reserved names. No broker
+  group creation, target admission, or active route switching occurs yet.

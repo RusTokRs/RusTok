@@ -344,3 +344,16 @@ Resume invalidates selection eligibility; later pauses cannot reuse the
 reserved group. The original binding, receipts, admission and broker offsets
 are not changed by reservation. The next stage must prove target readiness
 and atomically activate the successor before any worker may open its cursor.
+
+The existing operator CLI exposes reservation and inspection:
+
+```sh
+cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- select-successor <bound-route> <paused-generation> <old-iggy-config.json> <target-route> <operator-id> --attest-offline
+cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- show-successor
+```
+
+Use the historical broker configuration for the old-route revalidation, and
+the intended distinct target fingerprint as the selection. Do not configure
+a server to use the reserved group manually. The selection is not an observed
+target boundary or a broker-side reservation. A resume abandons the current
+selection permanently; the recorded name remains reserved and cannot be reused.

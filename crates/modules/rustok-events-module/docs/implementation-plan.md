@@ -332,3 +332,8 @@ evidence are retained.
   Outbox obligation; the host opens the exact group carried by preparation.
   Existing namespace and receipt formats are unchanged. Successor selection
   remains gated on a durable, revalidated transition and target admission.
+
+- Social Graph now reserves a unique successor physical group under the
+  revalidated old pause and immutable drain evidence. Operator CLI supports
+  select/show-successor. The reservation has no runtime activation authority;
+  target broker admission, offset initialization and atomic switch remain pending.
