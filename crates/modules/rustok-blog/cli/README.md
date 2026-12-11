@@ -26,8 +26,14 @@ discarding previously committed IDs. Either kind of incomplete result has
 exit code 1; a fully confirmed pass has exit code 0. The same command can be
 run again: already-published drafts are not republished. The `--limit` is a
 shared attempt budget across tenants, including unsuccessful attempts (default
-100, maximum 200). Standalone invocations restart discovery from the beginning;
-use the runtime worker for fair rotation through a persistently failing backlog.
+100, maximum 200). For a resumable sweep, persist the returned `next_cursor` string, even on exit
+code 1, and pass it back unchanged as `--cursor '<token>'` on the next invocation.
+It resumes at the indicated tenant and after the last attempted scheduled post.
+A null cursor ends the sweep; begin a new sweep without a cursor to retry
+failed or newly due posts. The cursor is a caller-retained fairness hint, not
+an acknowledgement or lease. A tenant-specific cursor must match `--tenant-id`;
+`--dry-run` does not accept cursors. Without retaining the cursor, standalone
+invocations still start discovery from the beginning.
 
 ## Reconcile persisted comment counts
 

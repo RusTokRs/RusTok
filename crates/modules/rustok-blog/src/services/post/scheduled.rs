@@ -9,7 +9,8 @@
 use super::commands::apply_status_transition_in_tx;
 use super::*;
 
-pub(crate) type ScheduledPublishCursor = (chrono::DateTime<chrono::FixedOffset>, Uuid);
+/// Exclusive continuation for one tenant's due-draft scan; never a lease.
+pub type ScheduledPublishCursor = (chrono::DateTime<chrono::FixedOffset>, Uuid);
 
 /// Confirmed outcomes of a tenant's scheduled publication pass.
 /// An unconfirmed attempt can be a concurrent change or a storage failure;
@@ -31,8 +32,8 @@ impl ScheduledPublishReport {
 
 impl PostService {
     /// Attempt at most `limit` due drafts for one tenant, including failures.
-    /// The standalone command starts at the beginning; the runtime worker uses
-    /// the resumable variant to rotate past failed drafts between passes.
+    /// Starts at the beginning; callers that retain a continuation use
+    /// `publish_scheduled_posts_after` to rotate past failed drafts.
     pub async fn publish_scheduled_posts(
         &self,
         tenant_id: Uuid,
@@ -47,7 +48,7 @@ impl PostService {
     /// On exhaustion return to the start on the next pass; on interruption
     /// resume after the last attempted candidate, not the last fetched one.
     #[instrument(skip(self, after), fields(tenant_id = %tenant_id, limit))]
-    pub(crate) async fn publish_scheduled_posts_after(
+    pub async fn publish_scheduled_posts_after(
         &self,
         tenant_id: Uuid,
         limit: u32,
@@ -55,6 +56,9 @@ impl PostService {
     ) -> BlogResult<(ScheduledPublishReport, Option<ScheduledPublishCursor>)> {
         if tenant_id.is_nil() {
             return Err(BlogError::validation("Tenant ID must not be nil"));
+        }
+        if after.is_some_and(|(_, id)| id.is_nil()) {
+            return Err(BlogError::validation("Scheduled publication cursor ID must not be nil"));
         }
         let limit = limit.clamp(1, MAX_SCHEDULED_PUBLISH_BATCH);
         let now = chrono::Utc::now();

@@ -370,8 +370,9 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   any attempt is unconfirmed; the CLI preserves committed IDs, reports the
   actual number of tenants processed, and returns a nonzero exit code for
   unconfirmed attempts. Its limit is a global attempt budget across tenants;
-  each standalone invocation starts a new scan, so use the runtime worker for
-  continuous fair processing of a backlog. An unconfirmed attempt does not prove the post is
+  a standalone caller may persist the returned `next_cursor` and resume using
+  `--cursor`, including after partial failures. A null cursor ends a sweep;
+  restarting without a cursor revisits failed drafts and newly due work. An unconfirmed attempt does not prove the post is
   still due: another transaction may already have resolved it. A fatal scan or
   transaction-admission error interrupts the pass and is retained as a typed
   error in the same report, without dropping IDs already committed. The CLI

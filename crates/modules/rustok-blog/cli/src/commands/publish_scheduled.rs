@@ -1,4 +1,4 @@
-use rustok_blog::PostService;
+use rustok_blog::{PostService, ScheduledPublishCursor};
 use rustok_cli_core::{CliCoreError, CliCoreResult, CommandOutcome, CommandRequest};
 use rustok_runtime::RuntimeComposition;
 use uuid::Uuid;
@@ -9,10 +9,15 @@ use crate::runtime::owner_resources;
 const SCHEDULED_PUBLISH_DEFAULT_LIMIT: u32 = 100;
 const SCHEDULED_PUBLISH_MAX_LIMIT: u32 = 200;
 
+/// Tenant to resume, followed by its exclusive post continuation, if any.
+/// The opaque CLI token is a fairness hint, not a durable acknowledgement.
+pub type PublishScheduledContinuation = (Uuid, Option<ScheduledPublishCursor>);
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PublishScheduledOptions {
     pub tenant_id: Option<Uuid>,
     pub limit: u32,
+    pub cursor: Option<PublishScheduledContinuation>,
 }
 
 pub fn parse_publish_scheduled_options(
@@ -35,7 +40,37 @@ pub fn parse_publish_scheduled_options(
         SCHEDULED_PUBLISH_MAX_LIMIT,
     )?;
 
-    Ok(PublishScheduledOptions { tenant_id, limit })
+    let cursor = options.get("cursor").map(parse_cursor).transpose()?;
+    if request.dry_run && cursor.is_some() {
+        return Err(CliCoreError::InvalidInput {
+            message: "--cursor is not supported with --dry-run; dry-run counts all due posts".into(),
+        });
+    }
+    if let (Some(tenant), Some((resume_tenant, _))) = (tenant_id, cursor)
+        && tenant != resume_tenant
+    {
+        return Err(CliCoreError::InvalidInput {
+            message: "--cursor does not belong to --tenant-id".into(),
+        });
+    }
+    Ok(PublishScheduledOptions { tenant_id, limit, cursor })
+}
+
+fn parse_cursor(value: &serde_json::Value) -> CliCoreResult<PublishScheduledContinuation> {
+    let invalid = || CliCoreError::InvalidInput {
+        message: "--cursor must be a valid next_cursor token returned by blog publish-scheduled".into(),
+    };
+    let token = value.as_str().filter(|s| s.len() <= 512).ok_or_else(invalid)?;
+    let cursor: PublishScheduledContinuation = serde_json::from_str(token).map_err(|_| invalid())?;
+    if cursor.0.is_nil() || cursor.1.is_some_and(|(_, id)| id.is_nil()) {
+        return Err(invalid());
+    }
+    Ok(cursor)
+}
+
+fn continuation_token(cursor: PublishScheduledContinuation) -> String {
+    // UUIDs and RFC3339 timestamps are representable JSON strings.
+    serde_json::json!(cursor).to_string()
 }
 
 pub(crate) async fn execute(
@@ -106,27 +141,43 @@ pub(crate) async fn execute(
             })?,
     };
     let mut published_ids = Vec::new();
+    let mut next_cursor = None;
     let mut remaining = options.limit;
     let mut processed_tenants = 0;
     let mut unconfirmed_attempts = 0u64;
     let mut interruption = None;
     for tenant_id in tenants {
+        // Tenant discovery is ordered by UUID. Deleted or no-longer-due
+        // cursor tenants must not prevent later tenants from being reached.
+        if options.cursor.is_some_and(|(resume, _)| tenant_id < resume) {
+            continue;
+        }
+        let after = options.cursor.and_then(|(resume, after)| {
+            if resume == tenant_id { after } else { None }
+        });
         if remaining == 0 {
+            next_cursor = Some((tenant_id, after));
             break;
         }
         processed_tenants += 1;
-        match service.publish_scheduled_posts(tenant_id, remaining).await {
-            Ok(report) => {
+        match service.publish_scheduled_posts_after(tenant_id, remaining, after).await {
+            Ok((report, continuation)) => {
                 let attempted = report.published_ids.len() as u64 + report.unconfirmed_attempts;
                 remaining = remaining.saturating_sub(attempted as u32);
                 published_ids.extend(report.published_ids);
                 unconfirmed_attempts += report.unconfirmed_attempts;
                 if let Some(error) = report.interruption {
                     interruption = Some(format!("tenant {tenant_id}: {error}"));
+                    next_cursor = Some((tenant_id, continuation));
+                    break;
+                }
+                if let Some(continuation) = continuation {
+                    next_cursor = Some((tenant_id, Some(continuation)));
                     break;
                 }
             }
             Err(error) => {
+                next_cursor = Some((tenant_id, after));
                 interruption = Some(format!("tenant {tenant_id}: {error}"));
                 break;
             }
@@ -139,6 +190,7 @@ pub(crate) async fn execute(
         unconfirmed_attempts,
         processed_tenants,
         interruption,
+        next_cursor,
     ))
 }
 
@@ -148,6 +200,7 @@ fn publication_outcome(
     unconfirmed_attempts: u64,
     processed_tenants: usize,
     interruption: Option<String>,
+    next_cursor: Option<PublishScheduledContinuation>,
 ) -> CommandOutcome {
     let mut message = match tenant_id {
         Some(tenant_id) => format!(
@@ -178,6 +231,7 @@ fn publication_outcome(
             "unconfirmed_attempts": unconfirmed_attempts,
             "processed_tenants": processed_tenants,
             "interruption": interruption,
+            "next_cursor": next_cursor.map(continuation_token),
             "published_count": published_ids.len(),
             "published_post_ids": published_ids,
             "tenant_id": tenant_id,
@@ -193,23 +247,63 @@ mod tests {
     fn partial_publication_preserves_committed_ids_and_reports_failure() {
         let id = Uuid::new_v4();
         let outcome =
-            publication_outcome(None, vec![id], 1, 2, Some("database unavailable".into()));
+            publication_outcome(None, vec![id], 1, 2, Some("database unavailable".into()), Some((id, None)));
         assert!(!outcome.is_success());
         assert_eq!(outcome.data["published_count"], 1);
         assert_eq!(outcome.data["published_post_ids"], serde_json::json!([id]));
         assert_eq!(outcome.data["processed_tenants"], 2);
         assert_eq!(outcome.data["unconfirmed_attempts"], 1);
         assert_eq!(outcome.data["interruption"], "database unavailable");
+        assert_eq!(parse_cursor(&outcome.data["next_cursor"]).unwrap(), (id, None));
         assert!(outcome.message.contains("interrupted"));
     }
 
     #[test]
     fn fully_confirmed_pass_retains_success_and_empty_pass_is_valid() {
         let tenant = Uuid::new_v4();
-        let outcome = publication_outcome(Some(tenant), vec![], 0, 1, None);
+        let outcome = publication_outcome(Some(tenant), vec![], 0, 1, None, None);
         assert!(outcome.is_success());
         assert_eq!(outcome.data["tenant_id"], serde_json::json!(tenant));
         assert_eq!(outcome.data["published_count"], 0);
         assert!(outcome.data["interruption"].is_null());
+        assert!(outcome.data["next_cursor"].is_null());
+    }
+}
+
+#[cfg(test)]
+mod continuation_tests {
+    use super::*;
+
+    #[test]
+    fn continuation_round_trips_and_rejects_other_tenant_or_dry_run() {
+        let tenant = Uuid::new_v4();
+        let post = Uuid::new_v4();
+        let token = serde_json::json!([tenant, ["2026-12-01T12:00:00+00:00", post]]).to_string();
+        let mut request = CommandRequest {
+            namespace: "blog".into(),
+            name: "publish-scheduled".into(),
+            args: serde_json::json!({"options": {"tenant_id": tenant, "cursor": token}}),
+            dry_run: false,
+        };
+        let cursor = parse_publish_scheduled_options(&request).unwrap().cursor.unwrap();
+        assert_eq!(cursor.0, tenant);
+        assert_eq!(cursor.1.unwrap().1, post);
+        let encoded = serde_json::json!(continuation_token(cursor));
+        assert_eq!(parse_cursor(&encoded).unwrap(), cursor);
+        request.dry_run = true;
+        assert!(parse_publish_scheduled_options(&request).is_err());
+        request.dry_run = false;
+        request.args["options"]["tenant_id"] = serde_json::json!(Uuid::new_v4());
+        assert!(parse_publish_scheduled_options(&request).is_err());
+        let invalid_tokens = [
+            serde_json::json!(true),
+            serde_json::json!("invalid"),
+            serde_json::json!("x".repeat(513)),
+            serde_json::json!(serde_json::json!([Uuid::nil(), null]).to_string()),
+            serde_json::json!(serde_json::json!([tenant, ["2026-12-01T12:00:00+00:00", Uuid::nil()]]).to_string()),
+        ];
+        for invalid in invalid_tokens {
+            assert!(parse_cursor(&invalid).is_err());
+        }
     }
 }
