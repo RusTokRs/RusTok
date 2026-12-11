@@ -274,3 +274,67 @@ fn test_storage_config_bind_local_base_dir() {
     config.bind_local_base_dir("/var/data/rustok-storage");
     assert_eq!(config.local.base_dir, "/var/data/rustok-storage");
 }
+
+
+#[test]
+fn public_delivery_rejects_unsafe_base_before_creating_local_directory() {
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("must-not-be-created");
+    for base in [
+        "//other.example", "javascript:alert(1)", "relative/path",
+        "https://user:secret@cdn.example", "https://cdn.example?token=secret",
+        "/media#fragment", "/media/../private", "/media/%2e%2e/private",
+        "/\\other.example", "https:///other.example",
+    ] {
+        let config = crate::LocalStorageConfig {
+            base_dir: target.display().to_string(),
+            base_url: base.to_string(),
+            fsync: false,
+        };
+        let error = StorageRuntime::local(&config).err().expect("invalid base must fail");
+        assert!(!error.to_string().contains("secret"));
+        assert!(!format!("{config:?}").contains("secret"));
+        assert!(!target.exists());
+    }
+}
+
+#[tokio::test]
+async fn public_delivery_base_and_key_contract() {
+    let directory = tempfile::tempdir().unwrap();
+    for (base, expected) in [
+        ("", None),
+        ("/", Some("/media/test.png")),
+        ("/cdn/", Some("/cdn/media/test.png")),
+        ("https://cdn.example/assets/", Some("https://cdn.example/assets/media/test.png")),
+    ] {
+        let runtime = StorageRuntime::local_async(&crate::LocalStorageConfig {
+            base_dir: directory.path().display().to_string(),
+            base_url: base.to_string(),
+            fsync: false,
+        }).await.unwrap();
+        assert_eq!(runtime.public_url(&Path::from("media/test.png")).as_deref(), expected);
+        assert!(runtime.public_url(&Path::from("")).is_none());
+        assert!(runtime.public_url(&Path::from("media/a?b.png")).is_none());
+        assert!(runtime.public_url(&Path::from("media/a#b.png")).is_none());
+    }
+}
+
+#[cfg(feature = "s3")]
+#[tokio::test]
+async fn explicit_s3_credentials_and_endpoint_fail_closed() {
+    for s3 in [
+        S3StorageConfig { bucket: "assets".into(), access_key_id: Some("secret-id".into()), ..Default::default() },
+        S3StorageConfig { bucket: "assets".into(), session_token: Some("secret-token".into()), ..Default::default() },
+        S3StorageConfig { bucket: "assets".into(), endpoint_url: Some("https://user:secret@cdn.example".into()), ..Default::default() },
+        S3StorageConfig { bucket: "assets".into(), endpoint_url: Some("http://localhost:9000".into()), ..Default::default() },
+    ] {
+        let error = StorageRuntime::from_config(&StorageConfig {
+            driver: StorageDriver::S3,
+            s3,
+            ..Default::default()
+        }).await.err().expect("invalid S3 configuration must fail before builder initialization");
+        assert!(!error.to_string().contains("secret-id"));
+        assert!(!error.to_string().contains("secret-token"));
+        assert!(!error.to_string().contains("user:secret"));
+    }
+}

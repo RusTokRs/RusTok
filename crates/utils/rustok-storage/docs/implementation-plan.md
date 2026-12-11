@@ -26,6 +26,7 @@ This crate has no UI or cross-module business port.
   supplies `<instance-root>/storage`; `rustok-storage` persists no host path in
   object keys or domain state.
 - Local mode cleans empty directories and exposes explicit `fsync` policy.
+- Runtime initialization rejects malformed public delivery bases before filesystem or S3 setup, and rejects incomplete explicit S3 credential configuration. Public URLs are emitted only for URL-safe key segments. Source regression tests are authored; current-revision runtime verification remains open.
 - `put_options` emits no attributes for Local and `Content-Type` for S3.
 - Credentials come from host configuration and never enter keys, rows, traces,
   metrics, or logs.
