@@ -105,7 +105,8 @@ The SMTP delivery port derives a stable tenant-scoped `Message-ID` from the
 write idempotency key for correlation. This header is not a provider-side
 idempotency receipt; ambiguous outcomes still require reconciliation.
 The SMTP delivery port consumes the request deadline before dispatch and during
-the exchange. If the deadline expires before dispatch, the call is safe to
+the exchange. Explicit SMTP 4xx and 5xx negative responses are distinguished
+from ambiguous transport outcomes; only the former is retryable. If the deadline expires before dispatch, the call is safe to
 retry. After dispatch starts, a timeout or transport failure returns
 `email.smtp_outcome_unknown` with automatic retry disabled. Durable admission
 and reconciliation for the Notifications consumer are tracked in the

@@ -21,7 +21,9 @@ typed email rendering and delivery helpers for auth and operational notification
   and write idempotency key; it is independent of correlation IDs and does not
   guarantee relay deduplication or authorize replay after an ambiguous outcome.
 - SMTP delivery applies the remaining request deadline after message preparation.
-  An unknown SMTP outcome is nonretryable and requires caller reconciliation;
+  Explicit 4xx refusals return `email.smtp_temporary_refusal` (retryable),
+  explicit 5xx refusals return `email.smtp_permanent_refusal` (terminal), and
+  an unknown SMTP outcome is nonretryable and requires caller reconciliation;
 - targeted contract tests for policy mapping, typed validation and disabled-provider noop fallback are located in `src/ports.rs`.
 - no own RBAC vocabulary or UI surface.
 

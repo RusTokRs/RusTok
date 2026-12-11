@@ -14,6 +14,12 @@ pub enum EmailError {
     #[error("Failed to build email: {0}")]
     Build(String),
 
+    #[error("SMTP explicitly refused the message temporarily")]
+    SmtpTemporaryRefusal,
+
+    #[error("SMTP explicitly refused the message permanently")]
+    SmtpPermanentRefusal,
+
     #[error("Failed to send email: {0}")]
     Send(String),
 

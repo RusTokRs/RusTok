@@ -65,5 +65,5 @@
 - Successful or failed transactional deliveries emit structured telemetry log events; future outbox integration records delivery outcomes.
 
 ### Errors / Failure Codes
-- `EmailError` variants: `Disabled`, `Template`, `InvalidAddress`, `Build`, `SmtpConfig`, `Send`.
-- `email.deadline_before_send` is retryable because SMTP dispatch has not begun. `email.smtp_outcome_unknown` is a nonretryable conflict. It covers SMTP transport errors and expiration during the exchange, with a stable message suitable for diagnostics.
+- `EmailError` variants: `Disabled`, `Template`, `InvalidAddress`, `Build`, `SmtpConfig`, `SmtpTemporaryRefusal`, `SmtpPermanentRefusal`, `Send`.
+- `email.deadline_before_send` is retryable because SMTP dispatch has not begun. `email.smtp_outcome_unknown` is a nonretryable conflict. It covers ambiguous SMTP transport errors and expiration during the exchange, with a stable message suitable for diagnostics. `email.smtp_temporary_refusal` reports an explicit SMTP 4xx refusal and is retryable; `email.smtp_permanent_refusal` reports an explicit 5xx refusal and is terminal. These codes never contain recipient addresses or raw SMTP replies. A caller may retry only after durable admission and fresh policy checks, not merely because an arbitrary port error is marked retryable.

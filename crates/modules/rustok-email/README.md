@@ -33,7 +33,8 @@
 
 SMTP is the current provider. The delivery port derives a stable tenant-scoped
 `Message-ID` from the idempotency key for correlation; SMTP does not guarantee
-deduplication from this header. Durable delivery and restart recovery for the
+deduplication from this header. Explicit SMTP 4xx refusals are retryable, 5xx
+refusals are terminal, and ambiguous transport errors remain nonretryable. Durable delivery and restart recovery for the
 first Notifications consumer are tracked in the
 [implementation plan](docs/implementation-plan.md#provider-expansion).
 

@@ -203,6 +203,14 @@ fn map_email_error(error: EmailError) -> PortError {
             PortError::validation("email.delivery_invalid", "email could not be prepared")
         }
         EmailError::SmtpConfig(message) => PortError::unavailable("email.delivery_failed", message),
+        EmailError::SmtpTemporaryRefusal => PortError::unavailable(
+            "email.smtp_temporary_refusal",
+            "SMTP explicitly refused the message temporarily",
+        ),
+        EmailError::SmtpPermanentRefusal => PortError::conflict(
+            "email.smtp_permanent_refusal",
+            "SMTP explicitly refused the message permanently",
+        ),
         EmailError::Send(_) => smtp_outcome_unknown(),
     }
 }

@@ -275,7 +275,18 @@ impl SmtpEmailSender {
         self.transport
             .send(message)
             .await
-            .map_err(|e| EmailError::Send(e.to_string()))?;
+            .map_err(|error| {
+                // lettre 0.11 returns explicit 4xx/5xx errors from connection
+                // establishment or the SMTP transaction, not from post-acceptance
+                // cleanup. A transport/parse error is not evidence of refusal.
+                if error.is_transient() {
+                    EmailError::SmtpTemporaryRefusal
+                } else if error.is_permanent() {
+                    EmailError::SmtpPermanentRefusal
+                } else {
+                    EmailError::Send("SMTP acceptance could not be determined".into())
+                }
+            })?;
 
         Ok(())
     }
@@ -390,8 +401,10 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn delivery_port_treats_a_lost_smtp_acknowledgement_as_ambiguous() {
+    async fn smtp_exchange(final_reply: Option<&str>) -> (
+        std::result::Result<crate::EmailDeliveryReceipt, rustok_api::PortError>,
+        String,
+    ) {
         use std::{sync::Arc, time::Duration};
 
         use rustok_api::{PortActor, PortContext};
@@ -453,14 +466,30 @@ mod tests {
                     }
                     message.push_str(&command);
                 }
-                // DATA arrived. Withhold the final reply until the client closes the socket.
-                command.clear();
-                assert_eq!(stream.read_line(&mut command).await.unwrap(), 0);
+                // In the lost-ack case the client must time out without
+                // receiving any evidence of acceptance or refusal.
+                if let Some(reply) = final_reply {
+                    stream.get_mut().write_all(reply.as_bytes()).await.unwrap();
+                    command.clear();
+                    if stream.read_line(&mut command).await.unwrap() != 0 {
+                        assert_eq!(command, "QUIT\r\n");
+                        stream.get_mut().write_all(b"221 goodbye\r\n").await.unwrap();
+                    }
+                } else {
+                    command.clear();
+                    assert_eq!(stream.read_line(&mut command).await.unwrap(), 0);
+                }
                 message
             })
         })
         .await
         .expect("the delivery port must enforce its deadline");
+        (result, message)
+    }
+
+    #[tokio::test]
+    async fn delivery_port_treats_a_lost_smtp_acknowledgement_as_ambiguous() {
+        let (result, message) = smtp_exchange(None).await;
         assert!(message.contains("Subject: Test"));
         let namespace = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, b"rustok.email.delivery.v1");
         let tenant = uuid::Uuid::new_v5(&namespace, b"tenant");
@@ -469,6 +498,24 @@ mod tests {
         let error = result.expect_err("the peer did not acknowledge the message");
         assert_eq!(error.code, "email.smtp_outcome_unknown");
         assert!(!error.retryable);
+    }
+
+    #[tokio::test]
+    async fn delivery_port_distinguishes_explicit_smtp_refusals() {
+        let (temporary, first) = smtp_exchange(Some("451 temporary failure\r\n")).await;
+        let error = temporary.expect_err("4xx explicitly refused DATA");
+        assert_eq!(error.code, "email.smtp_temporary_refusal");
+        assert!(error.retryable);
+
+        let (permanent, second) = smtp_exchange(Some("550 permanent failure\r\n")).await;
+        let error = permanent.expect_err("5xx explicitly refused DATA");
+        assert_eq!(error.code, "email.smtp_permanent_refusal");
+        assert!(!error.retryable);
+
+        let message_id = |message: &str| {
+            message.lines().find(|line| line.starts_with("Message-ID:")).unwrap().to_string()
+        };
+        assert_eq!(message_id(&first), message_id(&second));
     }
 
     fn config_with_reset_base_url(reset_base_url: &str) -> EmailConfig {
