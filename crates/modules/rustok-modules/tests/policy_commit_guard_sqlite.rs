@@ -41,7 +41,7 @@ impl RusToKModule for NotificationsTestModule {
     }
 }
 
-struct ConnectorTestModule(&'static str, &'static [&'static str]);
+struct ConnectorTestModule(&'static str, Vec<&'static str>);
 
 impl MigrationSource for ConnectorTestModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
@@ -77,32 +77,44 @@ impl RusToKModule for ConnectorTestModule {
     }
 
     fn dependencies(&self) -> &[&'static str] {
-        self.1
+        &self.1
     }
 
     fn is_dependency_gated_connector(&self) -> bool {
-        self.0 == "ai_media_connector"
+        self.1.len() == 2 && self.1.contains(&"ai")
     }
 }
 
 #[tokio::test]
-async fn ai_media_connector_follows_owner_toggles_and_preserves_opt_out() {
+async fn native_ai_connectors_follow_owner_toggles_and_preserve_opt_out() {
+    let db = setup().await;
+    for (owner, connector) in [
+        ("media", "ai_media_connector"),
+        ("blog", "ai_blog_connector"),
+        ("product", "ai_product_connector"),
+        ("order", "ai_order_connector"),
+    ] {
+        assert_native_ai_connector_lifecycle(&db, owner, connector).await;
+    }
+}
+
+async fn assert_native_ai_connector_lifecycle(
+    db: &DatabaseConnection,
+    owner: &'static str,
+    connector: &'static str,
+) {
     use rustok_modules::{
         ModuleDefinitionCatalog, ModuleToggleValidationError, validate_module_toggle,
     };
 
-    let db = setup().await;
     let registry_without_ai = || {
         ModuleRegistry::new()
-            .register(ConnectorTestModule("media", &[]))
-            .register(ConnectorTestModule("ai_media_connector", &["ai", "media"]))
+            .register(ConnectorTestModule(owner, vec![]))
+            .register(ConnectorTestModule(connector, vec!["ai", owner]))
     };
     let registry = registry_without_ai()
-        .register(ConnectorTestModule("ai", &[]))
-        .register(ConnectorTestModule(
-            "image_consumer",
-            &["ai_media_connector"],
-        ));
+        .register(ConnectorTestModule("ai", vec![]))
+        .register(ConnectorTestModule("connector_consumer", vec![connector]));
     let catalog = ModuleDefinitionCatalog::from_static_registry(&registry).unwrap();
     let no_ai = registry_without_ai();
     let consumer = SeaOrmModulePolicyRevisionConsumer::new(db.clone());
@@ -118,6 +130,8 @@ async fn ai_media_connector_follows_owner_toggles_and_preserves_opt_out() {
             .iter()
             .map(|value| value.as_str().unwrap().to_owned())
             .collect::<Vec<_>>();
+        let owner_default = defaults.iter().any(|slug| slug == owner);
+        assert!(defaults.iter().any(|slug| slug == connector), "{connector}");
         let tenant_id = Uuid::new_v4();
         let tx = db.begin().await.unwrap();
         tx.execute_raw(Statement::from_sql_and_values(
@@ -128,64 +142,53 @@ async fn ai_media_connector_follows_owner_toggles_and_preserves_opt_out() {
         .await
         .unwrap();
 
-        for (step, overrides, active_registry, media_enabled, connector_enabled) in [
-            ("initial", &[][..], &registry, false, false),
+        for (step, overrides, active_registry, owner_enabled, connector_enabled) in [
+            ("initial", &[][..], &registry, owner_default, owner_default),
+            ("enable owner", &[(owner, true)][..], &registry, true, true),
             (
-                "enable Media",
-                &[("media", true)][..],
-                &registry,
-                true,
-                true,
-            ),
-            (
-                "disable Media",
-                &[("media", false)][..],
+                "disable owner",
+                &[(owner, false)][..],
                 &registry,
                 false,
                 false,
             ),
             (
-                "re-enable Media",
-                &[("media", true)][..],
+                "re-enable owner",
+                &[(owner, true)][..],
                 &registry,
                 true,
                 true,
             ),
             (
                 "consumer enabled",
-                &[("image_consumer", true)][..],
+                &[("connector_consumer", true)][..],
                 &registry,
                 true,
                 true,
             ),
             (
                 "manual opt-out",
-                &[("ai_media_connector", false)][..],
+                &[("connector_consumer", false), (connector, false)][..],
                 &registry,
                 true,
                 false,
             ),
-            (
-                "owner off",
-                &[("media", false)][..],
-                &registry,
-                false,
-                false,
-            ),
+            ("owner off", &[(owner, false)][..], &registry, false, false),
             (
                 "owner on after opt-out",
-                &[("media", true)][..],
+                &[(owner, true)][..],
                 &registry,
                 true,
                 false,
             ),
             (
-                "AI absent",
-                &[("ai_media_connector", true)][..],
-                &no_ai,
+                "manual opt-in",
+                &[(connector, true)][..],
+                &registry,
                 true,
-                false,
+                true,
             ),
+            ("AI absent", &[][..], &no_ai, true, false),
         ] {
             for (slug, enabled) in overrides {
                 tx.execute_raw(Statement::from_sql_and_values(
@@ -207,24 +210,20 @@ async fn ai_media_connector_follows_owner_toggles_and_preserves_opt_out() {
                 )
                 .await
                 .unwrap();
-            assert_eq!(policy.contains("media"), media_enabled, "{step}");
+            assert_eq!(policy.contains(owner), owner_enabled, "{connector}: {step}");
             assert_eq!(
-                policy.contains("ai_media_connector"),
+                policy.contains(connector),
                 connector_enabled,
-                "{step}"
+                "{connector}: {step}"
             );
-            if matches!(step, "enable Media" | "consumer enabled") {
-                let result = validate_module_toggle(
-                    &catalog,
-                    &policy.into_enabled_modules(),
-                    "media",
-                    false,
-                );
+            if matches!(step, "enable owner" | "consumer enabled") {
+                let result =
+                    validate_module_toggle(&catalog, &policy.into_enabled_modules(), owner, false);
                 if step == "consumer enabled" {
                     assert_eq!(
                         result,
                         Err(ModuleToggleValidationError::HasDependents(vec![
-                            "image_consumer".to_owned()
+                            "connector_consumer".to_owned()
                         ]))
                     );
                 } else {

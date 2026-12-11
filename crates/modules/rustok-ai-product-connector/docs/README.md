@@ -16,6 +16,10 @@ The module registers an AI catalogue factory via runtime extensions. The host
 supplies the effective policy reader and its selected Product runtimes. A
 missing or mismatched command runtime leaves read-only enrichment available.
 
+The connector's effective availability requires both owners. Disabling either
+owner makes it unavailable without changing connector intent. Re-enabling the
+owner restores availability only when the connector is not explicitly disabled.
+
 ## Verification
 Run the connector, AI and manifest checks in the linked plan.
 

@@ -182,15 +182,24 @@ async fn registered_connector_saves_localized_drafts_and_rejects_stale_or_public
         PortErrorKind::Forbidden
     );
     let create = copy(None, "Original draft");
-    policy.connector.store(false, Ordering::SeqCst);
-    assert_eq!(
-        port.save(request.clone(), PERMISSIONS, create.clone())
-            .await
-            .unwrap_err()
-            .code,
-        "ai_blog.connector_disabled"
-    );
-    policy.connector.store(true, Ordering::SeqCst);
+    for enabled in [&policy.blog, &policy.connector] {
+        enabled.store(false, Ordering::SeqCst);
+        assert_eq!(
+            port.prepare(request.clone(), PERMISSIONS, None)
+                .await
+                .unwrap_err()
+                .code,
+            "ai_blog.connector_disabled"
+        );
+        assert_eq!(
+            port.save(request.clone(), PERMISSIONS, create.clone())
+                .await
+                .unwrap_err()
+                .code,
+            "ai_blog.connector_disabled"
+        );
+        enabled.store(true, Ordering::SeqCst);
+    }
     let draft = port
         .save(request.clone(), PERMISSIONS, create.clone())
         .await

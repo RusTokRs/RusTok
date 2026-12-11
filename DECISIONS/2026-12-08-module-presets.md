@@ -55,8 +55,8 @@ connector hooks, create or clear overrides, or disable ordinary dependents.
 An enabled ordinary dependent of the owner or of a connector that would lose
 availability still blocks the owner toggle. The Modules owner applies both
 rules; the connector still authorizes each request before any provider call.
-AI ↔ Media uses this contract in the shipped profiles. Custom profiles keep
-control of their tenant defaults.
+The native AI connectors for Media, Blog, Product and Order use this contract.
+Custom profiles keep control of their tenant defaults.
 
 ## Invariants
 

@@ -12,6 +12,7 @@ fn native_contract_matches_the_declared_module() {
     );
     assert_eq!(module.kind(), ModuleKind::Optional);
     assert_eq!(module.dependencies(), &["ai", "blog"]);
+    assert!(module.is_dependency_gated_connector());
     assert!(module.migrations().is_empty());
 }
 

@@ -15,6 +15,10 @@ The module registers an optional AI draft port. It binds the host's effective
 module policy, actor role and Blog owner service. Only Blog writes Blog data.
 Build membership is derived from the presence of `ai` and `blog`.
 
+The connector's effective availability requires both owners. Disabling either
+owner makes it unavailable without changing connector intent. Re-enabling the
+owner restores availability only when the connector is not explicitly disabled.
+
 ## Verification
 Run the scoped connector, AI and manifest checks in the linked plan.
 
