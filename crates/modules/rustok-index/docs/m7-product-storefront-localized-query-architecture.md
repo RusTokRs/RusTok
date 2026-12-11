@@ -98,6 +98,11 @@ The localized compiler/decoder/runtime remains source-complete:
 - `%`, `_` and backslash escape use PostgreSQL `LIKE` semantics;
 - the reference engine mirrors those wildcard semantics.
 
+A PostgreSQL regression pauses page execution after its snapshot is taken,
+commits a deletion through the mutation store, then checks that the page
+and exact count both see the original row. A new request sees no row and a
+count of zero.
+
 ### PostgreSQL statement limits
 
 The ordinary and localized query paths cap each page statement at 2,000 ms and

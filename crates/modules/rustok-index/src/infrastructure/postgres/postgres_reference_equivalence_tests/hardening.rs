@@ -826,6 +826,105 @@ async fn postgres_linked_schema_readiness_is_tenant_scoped_across_promotion() ->
 
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
+async fn postgres_localized_page_and_count_share_snapshot_during_delete() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let outcome = exercise_localized_snapshot_during_delete(&test).await;
+    let cleanup = test.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+async fn exercise_localized_snapshot_during_delete(test: &PostgresTestDb) -> TestResult<()> {
+    let fixture = Fixture::new();
+    let mut record = fixture
+        .records
+        .into_iter()
+        .find(|record| record.key.entity_id == Uuid::from_u128(101))
+        .unwrap();
+    record.links.clear();
+    let schema = &fixture.registry.get(&record.key.schema).unwrap().schema;
+    PostgresSchemaRegistrationStore::new(test.db.clone())
+        .register(TENANT, schema)
+        .await?;
+    save(&test.db, &fixture.registry, record.clone()).await?;
+
+    let writer = test.db.begin().await?;
+    let writer_pid: i32 = writer
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT pg_backend_pid() AS pid",
+        ))
+        .await?
+        .ok_or("missing writer PID")?
+        .try_get("", "pid")?;
+    writer
+        .execute_unprepared(&format!("SELECT pg_advisory_xact_lock({writer_pid}, 0)"))
+        .await?;
+    let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+    // Block inside SQL execution, after the page snapshot has been taken.
+    // The writer can still change index_entities without blocking on the reader.
+    admissions.register(
+        "catalog",
+        schema.reference.clone(),
+        PostgresQueryEntityAdmission::new(format!(
+            "{{{{entity}}}}.entity_id IS NOT NULL AND EXISTS (SELECT 1 FROM pg_advisory_xact_lock_shared({writer_pid}, 0))"
+        ))?,
+    )?;
+    let port = PostgresIndexQueryPort::with_admissions(
+        test.db.clone(),
+        fixture.registry.clone(),
+        admissions,
+    );
+    let query = LocalizedEntityQuery::new(query(vec![root_path("id")], None, vec![]), None, None);
+    let read = port.execute_localized_query(query.clone());
+    tokio::pin!(read);
+
+    let blocked = tokio::time::timeout(Duration::from_secs(1), async {
+        let mut poll = tokio::time::interval(Duration::from_millis(10));
+        loop {
+            poll.tick().await;
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks
+                 WHERE locktype = 'advisory' AND NOT granted AND $1 = ANY(pg_blocking_pids(pid)))",
+            )
+            .bind(writer_pid)
+            .fetch_one(test.db.get_postgres_connection_pool())
+            .await?;
+            if waiting {
+                return Ok::<_, sqlx::Error>(());
+            }
+        }
+    });
+    tokio::select! {
+        result = &mut read => return Err(format!("page returned before the concurrent delete: {result:?}").into()),
+        observed = blocked => observed??,
+    }
+
+    let delivery = MutationDelivery::from_event(
+        "query-hardening",
+        IndexMutation::Delete {
+            event_id: Uuid::new_v4(),
+            key: record.key.clone(),
+            source_version: record.source_version + 1,
+        },
+    )?;
+    PostgresMutationStore::new(test.db.clone())
+        .apply_in_transaction(&writer, &fixture.registry, &delivery)
+        .await?;
+    writer.commit().await?;
+
+    let page = read.await?;
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].entity_id, record.key.entity_id);
+    assert_eq!(page.exact_count, Some(1));
+    let fresh = port.execute_localized_query(query).await?;
+    assert!(fresh.items.is_empty());
+    assert_eq!(fresh.exact_count, Some(0));
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_nested_projection_over_budget_returns_no_partial_page() -> TestResult<()> {
     let test = PostgresTestDb::setup().await?;
     let fixture = Fixture::new();
