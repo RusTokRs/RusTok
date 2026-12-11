@@ -104,7 +104,8 @@ impl CosignArtifactSigner {
         artifact
             .validate()
             .map_err(|_| CosignSigningError::Rejected)?;
-        let docker_config = credentials.write_cosign_docker_config(&artifact.registry)?;
+        let docker_config =
+            credentials.write_cosign_docker_config(&artifact.registry, &artifact.repository)?;
         let mut command = Command::new(&self.program);
         command
             .env_clear()
@@ -161,7 +162,8 @@ impl CosignArtifactSigner {
             .validate()
             .map_err(|_| CosignSigningError::Rejected)?;
         let normalized_predicate = normalize_cosign_predicate(predicate, predicate_bytes)?;
-        let docker_config = credentials.write_cosign_docker_config(&artifact.registry)?;
+        let docker_config =
+            credentials.write_cosign_docker_config(&artifact.registry, &artifact.repository)?;
         let predicate_path = docker_config
             .write_file("predicate.json", &normalized_predicate)
             .map_err(|error| CosignSigningError::Unavailable(error.to_string()))?;

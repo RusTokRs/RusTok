@@ -271,12 +271,22 @@ impl ModulePublicationArtifactRegistryProvider for CredentialedOciRegistryProvid
                     )
                 }
             })?;
-        lease.ensure_valid().map_err(|_| {
-            ModulePublicationRegistryError::InvalidResponse(
-                "registry credential broker returned an expired credential".to_string(),
-            )
-        })?;
-        let registry = OciDistributionArtifactRegistry::strict(lease.registry_auth())
+        let auth = lease
+            .registry_auth_for(&target)
+            .map_err(|error| match error {
+                RegistryCredentialError::Rejected => {
+                    ModulePublicationRegistryError::InvalidResponse(
+                        "registry credential lease is not valid for the requested destination"
+                            .to_string(),
+                    )
+                }
+                RegistryCredentialError::TimedOut | RegistryCredentialError::Unavailable(_) => {
+                    ModulePublicationRegistryError::Unavailable(
+                        "registry credential lease could not be validated".to_string(),
+                    )
+                }
+            })?;
+        let registry = OciDistributionArtifactRegistry::strict(auth)
             .map_err(|error| ModulePublicationRegistryError::InvalidRequest(error.to_string()))?;
         Ok(Arc::new(registry))
     }

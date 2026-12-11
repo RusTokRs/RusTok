@@ -53,6 +53,8 @@ impl std::fmt::Debug for CommandRegistryCredentialBroker {
 }
 
 pub struct RegistryCredentialLease {
+    registry: String,
+    repository: String,
     username: String,
     password: String,
     expires_at_unix_seconds: u64,
@@ -196,14 +198,35 @@ impl RegistryCredentialLease {
             return Err(RegistryCredentialError::Rejected);
         }
         Ok(Self {
+            registry: response.registry,
+            repository: response.repository,
             username: response.username,
             password: response.password,
             expires_at_unix_seconds: response.expires_at_unix_seconds,
         })
     }
 
-    pub fn registry_auth(&self) -> RegistryAuth {
-        RegistryAuth::Basic(self.username.clone(), self.password.clone())
+    /// Expose registry authentication only after checking its exact destination.
+    pub fn registry_auth_for(
+        &self,
+        target: &OciArtifactPublicationTarget,
+    ) -> Result<RegistryAuth, RegistryCredentialError> {
+        self.ensure_destination(&target.registry, &target.repository)?;
+        Ok(RegistryAuth::Basic(
+            self.username.clone(),
+            self.password.clone(),
+        ))
+    }
+
+    fn ensure_destination(
+        &self,
+        registry: &str,
+        repository: &str,
+    ) -> Result<(), RegistryCredentialError> {
+        if self.registry != registry || self.repository != repository {
+            return Err(RegistryCredentialError::Rejected);
+        }
+        self.ensure_valid()
     }
 
     pub fn ensure_valid(&self) -> Result<(), RegistryCredentialError> {
@@ -237,14 +260,9 @@ impl RegistryCredentialLease {
     pub(crate) fn write_cosign_docker_config(
         &self,
         registry: &str,
+        repository: &str,
     ) -> Result<CosignWorkDirectory, RegistryCredentialError> {
-        self.ensure_valid()?;
-        if registry.trim().is_empty()
-            || registry.trim() != registry
-            || registry.chars().any(char::is_control)
-        {
-            return Err(RegistryCredentialError::Rejected);
-        }
+        self.ensure_destination(registry, repository)?;
         let directory = CosignWorkDirectory::create()
             .map_err(|error| RegistryCredentialError::Unavailable(error.to_string()))?;
         let auth = STANDARD.encode(format!("{}:{}", self.username, self.password));
@@ -416,6 +434,48 @@ mod tests {
     };
 
     #[test]
+    fn lease_exports_auth_only_for_the_brokers_exact_destination() {
+        let target = rustok_modules::OciArtifactPublicationTarget {
+            registry: "registry.example".into(),
+            repository: "rustok/modules".into(),
+        };
+        let lease = RegistryCredentialLease::from_response(
+            super::RegistryCredentialResponse {
+                contract: super::CREDENTIAL_RESPONSE_CONTRACT.into(),
+                registry: target.registry.clone(),
+                repository: target.repository.clone(),
+                username: "test-user".into(),
+                password: "not-a-real-secret".into(),
+                expires_at_unix_seconds: current_unix_time().expect("clock").as_secs() + 60,
+            },
+            &target,
+            1,
+        )
+        .expect("lease for the configured destination");
+
+        assert!(lease.registry_auth_for(&target).is_ok());
+        for other in [
+            rustok_modules::OciArtifactPublicationTarget {
+                registry: "alternate.example".into(),
+                repository: target.repository.clone(),
+            },
+            rustok_modules::OciArtifactPublicationTarget {
+                registry: target.registry.clone(),
+                repository: "rustok/another-module".into(),
+            },
+        ] {
+            assert!(matches!(
+                lease.registry_auth_for(&other),
+                Err(RegistryCredentialError::Rejected)
+            ));
+            assert!(matches!(
+                lease.write_cosign_docker_config(&other.registry, &other.repository),
+                Err(RegistryCredentialError::Rejected)
+            ));
+        }
+    }
+
+    #[test]
     fn lease_requests_round_up_and_never_clamp_to_an_insufficient_ttl() {
         assert_eq!(request_ttl_seconds(Duration::from_millis(1501)).unwrap(), 2);
         assert_eq!(request_ttl_seconds(Duration::from_secs(900)).unwrap(), 900);
@@ -430,6 +490,8 @@ mod tests {
     #[test]
     fn live_lease_must_cover_the_full_remaining_publication_time() {
         let lease = RegistryCredentialLease {
+            registry: "registry.example".into(),
+            repository: "rustok/modules".into(),
             username: "test-user".into(),
             password: "not-a-real-secret".into(),
             expires_at_unix_seconds: 100,
@@ -503,12 +565,14 @@ mod tests {
         let (staged, observe) = tokio::sync::oneshot::channel();
         let task = tokio::spawn(async move {
             let lease = RegistryCredentialLease {
+                registry: "registry.example".into(),
+                repository: "rustok/modules".into(),
                 username: "test-user".into(),
                 password: "not-a-real-secret".into(),
                 expires_at_unix_seconds: current_unix_time().expect("clock").as_secs() + 60,
             };
             let dir = lease
-                .write_cosign_docker_config("registry.example")
+                .write_cosign_docker_config("registry.example", "rustok/modules")
                 .expect("stage Docker config");
             let predicate = br#"{"bomFormat":"CycloneDX"}"#;
             let predicate_path = dir

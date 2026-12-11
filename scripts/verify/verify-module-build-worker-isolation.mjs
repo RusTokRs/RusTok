@@ -331,6 +331,7 @@ try {
     !jobLauncher.includes('publication_target\n            .validate()') ||
     !jobLauncher.includes('publish_signed_oci_artifact(') ||
     !sharedPublication.includes('target\n        .validate()') ||
+    !sharedPublication.includes('.registry_auth_for(target)') ||
     !sharedPublication.includes('.ensure_valid_for(remaining(deadline)?)')
   ) {
     fail('worker must validate its fixed publication target and credential lease before OCI publication');
@@ -355,6 +356,7 @@ try {
   if (
     !signing.includes('CosignArtifactSigner') ||
     !signing.includes('.env_clear()') ||
+    !signing.includes('write_cosign_docker_config(&artifact.registry, &artifact.repository)') ||
     !signing.includes('.env("DOCKER_CONFIG", docker_config.path())')
   ) {
     fail('Cosign signing must clear its environment and use only the private Docker configuration');

@@ -23,7 +23,9 @@ exceed the ceiling fail closed. Before OCI writes, the publisher checks that
 the actual remaining lease lifetime covers the rest of the publication budget.
 Unknown fields, cross-repository responses,
 expired leases, oversized output, command failure, and timeout fail closed.
-The broker environment and stderr are discarded. One exchange deadline covers
+The lease retains its checked registry and repository. OCI authentication
+and the Cosign Docker configuration are provided only after checking the
+exact destination again. The broker environment and stderr are discarded. One exchange deadline covers
 request writing, bounded response reading and process exit. Timeout, failure
 or cancellation closes the pipes and drops the broker child.
 

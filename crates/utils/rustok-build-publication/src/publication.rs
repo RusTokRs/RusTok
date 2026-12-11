@@ -71,7 +71,10 @@ pub async fn publish_signed_oci_artifact(
         .await
         .map_err(|_| SignedOciArtifactPublicationError::TimedOut)?
         .map_err(map_credential_error)?;
-    let publisher = OciDistributionArtifactPublisher::strict(credential_lease.registry_auth())
+    let auth = credential_lease
+        .registry_auth_for(target)
+        .map_err(map_credential_error)?;
+    let publisher = OciDistributionArtifactPublisher::strict(auth)
         .map_err(|error| SignedOciArtifactPublicationError::Unavailable(error.to_string()))?;
     let sbom = bundle.sbom.clone();
     let provenance = bundle.provenance.clone();
