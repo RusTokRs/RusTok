@@ -259,6 +259,10 @@ copy must use the canonical Taxonomy owner contract.
   retains its separate system-authorized path. Bounded route reconciliation
   limits the SQL read itself and reports purge events only for bindings that
   were actually removed, without deleting a concurrently reassigned target.
+  The final source read checks both the editorial revision and the projected
+  comment-count value. Comment reconciliation does not advance the editorial
+  revision; a changed count must therefore independently invalidate a stale
+  Search document, while an unchanged-count receipt does not.
 - Public Blog reads honor channel module bindings and typed post visibility
   allowlists. **Authentication alone does not bypass** that gate: only a
   tenant-wide editor may read posts independently of storefront channels.

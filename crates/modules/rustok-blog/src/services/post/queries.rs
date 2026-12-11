@@ -537,11 +537,11 @@ impl PostService {
 
         let post_ids = posts.iter().map(|post| post.id).collect::<Vec<_>>();
         let translations_map = self.load_translations_map(tenant_id, &post_ids).await?;
-        let versions = published_post_versions(&self.db, tenant_id, &post_ids).await?;
+        let versions = published_post_source_stamps(&self.db, tenant_id, &post_ids).await?;
 
         let mut items = Vec::with_capacity(posts.len());
         for post in posts {
-            if versions.get(&post.id) != Some(&post.version) {
+            if versions.get(&post.id).is_none_or(|stamp| stamp.version != post.version) {
                 continue;
             }
             // `published_at` is stamped by every path that enters the published

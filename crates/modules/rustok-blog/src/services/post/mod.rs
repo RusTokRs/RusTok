@@ -580,14 +580,21 @@ pub(crate) fn apply_public_post_channel_filter(
     select.filter(condition)
 }
 
-/// Current published revisions across all channels. Search ingestion and SEO
+/// The owner values that can independently change a Search post document.
+/// Comment count is derived state and does not advance the editorial revision.
+pub(crate) struct PublishedPostSourceStamp {
+    pub(crate) version: i32,
+    pub(crate) comment_count: i32,
+}
+
+/// Current published source stamps across all channels. Search ingestion and SEO
 /// bulk scans need the owner corpus; request-facing reads additionally apply
 /// their channel-specific admission rule.
-pub(crate) async fn published_post_versions(
+pub(crate) async fn published_post_source_stamps(
     db: &DatabaseConnection,
     tenant_id: Uuid,
     post_ids: &[Uuid],
-) -> BlogResult<HashMap<Uuid, i32>> {
+) -> BlogResult<HashMap<Uuid, PublishedPostSourceStamp>> {
     if post_ids.is_empty() {
         return Ok(HashMap::new());
     }
@@ -599,11 +606,15 @@ pub(crate) async fn published_post_versions(
         .select_only()
         .column(blog_post::Column::Id)
         .column(blog_post::Column::Version)
-        .into_tuple::<(Uuid, i32)>()
+        .column(blog_post::Column::CommentCount)
+        .into_tuple::<(Uuid, i32, i32)>()
         .all(db)
         .await
         .map_err(BlogError::from)?;
-    Ok(versions.into_iter().collect())
+    Ok(versions
+        .into_iter()
+        .map(|(id, version, comment_count)| (id, PublishedPostSourceStamp { version, comment_count }))
+        .collect())
 }
 
 fn all_blog_post_channel_visibility_subquery(tenant_id: Uuid) -> SelectStatement {
