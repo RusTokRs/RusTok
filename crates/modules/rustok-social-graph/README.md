@@ -106,6 +106,11 @@ UI remain deferred until matching owner contracts are implemented.
 - With the standalone `iggy` profile the Index consumer settles deliveries
   through durable Index or DLQ receipts and Iggy offsets. Source-row retention
   and the startup acknowledgement backfill below apply to `outbox_iggy`.
+- Semantic DLQ publishing claims are not reclaimed after lease expiry. An
+  ambiguous broker send remains `publishing` and requires operator
+  reconciliation; the deterministic broker message ID is supplemental
+  deduplication only. If the send was confirmed but receipt/Outbox settlement
+  failed, the same process retries settlement only and never sends again.
 - Raw contract deserialization failures have no trusted candidate envelope identity or
   canonical payload. The neutral poison receipt can preserve exact broker bytes and the
   worker can commit the exact Events cursor after its terminal poison result, but it cannot
