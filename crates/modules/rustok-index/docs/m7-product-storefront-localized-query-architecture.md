@@ -103,6 +103,10 @@ commits a deletion through the mutation store, then checks that the page
 and exact count both see the original row. A new request sees no row and a
 count of zero.
 
+When a page has no explicitly localized projection fields, it reads from the
+admitted identity anchor without joining the requested and fallback locale rows.
+The any-locale filter and the exact count keep the same matching rules.
+
 ### PostgreSQL statement limits
 
 The ordinary and localized query paths cap each page statement at 2,000 ms and

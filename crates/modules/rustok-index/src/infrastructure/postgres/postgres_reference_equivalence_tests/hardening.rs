@@ -325,6 +325,27 @@ async fn postgres_localized_cursor_excludes_stale_rows_before_fold_and_count() -
             }
         }
 
+        // Reading the anchor rather than an explicit localized projection
+        // preserves the match set and exposes the admitted anchor's title.
+        let mut anchor_only = localized.clone();
+        anchor_only.localized_projection_fields.clear();
+        anchor_only.query.pagination = Pagination::Cursor {
+            first: 10,
+            after: None,
+        };
+        let page = port.execute_localized_query(anchor_only).await?;
+        assert_eq!(page.exact_count, Some(3));
+        assert_eq!(
+            page.items
+                .iter()
+                .map(|item| item.entity_id.as_u128())
+                .collect::<Vec<_>>(),
+            [101, 102, 104],
+        );
+        assert_eq!(
+            page.items[2].fields[0].value,
+            IndexValue::String("needle in a third locale".to_owned())
+        );
         save(
             &test.db,
             port.registry(),

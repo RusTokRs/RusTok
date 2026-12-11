@@ -147,7 +147,11 @@ fn compile_localized_page(
 ) -> Result<CompiledPostgresLocalizedPageQuery, PostgresQueryCompileError> {
     let requested_page_size = page_size(&plan.pagination);
     let mut bindings = Bindings::default();
-    let base = compile_base(query, plan, &mut bindings, Some(requested_locale))?;
+    // Requested and fallback rows provide copy only for explicit localized
+    // projections. The anchor and any-locale filter remain independent.
+    let projection_locale =
+        (!query.localized_projection_fields.is_empty()).then_some(requested_locale);
+    let base = compile_base(query, plan, &mut bindings, projection_locale)?;
     let mut select = vec![format!(
         "{}.entity_id AS {}",
         quote_identifier(ROOT_ALIAS),
@@ -743,6 +747,35 @@ mod tests {
         assert!(count.sql.contains("index_entities AS \"t4\""));
         assert!(count.sql.contains(" LIKE "));
         assert!(!count.sql.contains("index_entities AS \"t1\""));
+    }
+
+    #[test]
+    fn anchor_only_page_omits_projection_locale_joins() {
+        let schema = schema();
+        let mut registry = SchemaRegistry::new();
+        registry.register(schema.clone()).unwrap();
+        let with_projection = query(&schema);
+        let mut anchor_only = with_projection.clone();
+        anchor_only.localized_projection_fields.clear();
+        let compiled = registry
+            .compile_postgres_localized_page_query(&anchor_only)
+            .unwrap();
+        let with_projection = registry
+            .compile_postgres_localized_page_query(&with_projection)
+            .unwrap();
+        let page = compiled.compiled();
+        assert!(
+            !page.sql.contains("LEFT JOIN index_entities"),
+            "{}",
+            page.sql
+        );
+        assert!(page.sql.contains(r#"index_entities AS "t3""#));
+        assert!(page.sql.contains(r#"index_entities AS "t4""#));
+        assert_eq!(
+            page.binds.as_slice(),
+            &with_projection.compiled().binds[2..]
+        );
+        assert_eq!(page.exact_count, with_projection.compiled().exact_count);
     }
 
     #[test]

@@ -46,6 +46,7 @@ requireMarkers(compilerPath, [
   'LocalizedProjectionFallback::Null => "localized_entity_fold_plan_v1"',
   '"localized_entity_fold_plan_first_admitted_locale"',
   'last_resort_projection_changes_no_bind_count_or_page_selection',
+  'anchor_only_page_omits_projection_locale_joins',
   'b"rustok-index-localized-plan-v1"',
   'compile_pagination_with_lookahead',
   'COUNT(*)::bigint AS',
