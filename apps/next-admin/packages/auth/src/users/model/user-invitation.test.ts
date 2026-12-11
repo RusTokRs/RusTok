@@ -1,0 +1,112 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  buildInvitationLink,
+  confirmedInviteToken,
+  DEFAULT_INVITE_ROLE,
+  INVITE_LIST_LIMIT,
+  isConfirmedRevocation,
+  prepareInvite,
+  readInvitations
+} from './user-invitation';
+
+const actorId = '11111111-1111-4111-8111-111111111111';
+const roleId = '22222222-2222-4222-8222-222222222222';
+const invite = {
+  id: '33333333-3333-4333-8333-333333333333',
+  email: 'editor@example.test',
+  role: 'customer',
+  expiresAt: '2026-12-18T15:00:00+00:00',
+  revokedAt: null
+};
+const role = { id: roleId, slug: 'editor', displayName: 'Editor' };
+const token = 'synthetic.payload.signature';
+
+test('a missing explicit role never becomes a default Customer invitation', () => {
+  assert.deepEqual(
+    prepareInvite(' editor@example.test ', DEFAULT_INVITE_ROLE, []),
+    {
+      email: invite.email
+    }
+  );
+  assert.deepEqual(prepareInvite(invite.email, role.id, [role]), {
+    email: invite.email,
+    roleTarget: { id: role.id, slug: role.slug }
+  });
+  assert.equal(prepareInvite(invite.email, role.id, []), null);
+  assert.equal(
+    prepareInvite(invite.email, role.id, [{ ...role, slug: 'customer' }]),
+    null
+  );
+  assert.equal(prepareInvite(' ', DEFAULT_INVITE_ROLE, []), null);
+});
+
+test('ledger rejects duplicate rows and strips unsolicited credentials', () => {
+  assert.deepEqual(readInvitations([{ ...invite, token }]), [invite]);
+  assert.throws(() => readInvitations([invite, invite]));
+  assert.throws(() => readInvitations([{ ...invite, expiresAt: 'unknown' }]));
+  assert.throws(() => readInvitations([{ ...invite, revokedAt: '' }]));
+  assert.throws(() =>
+    readInvitations(Array(INVITE_LIST_LIMIT + 1).fill(invite))
+  );
+});
+
+test('issuance exposes a token only for the expected actor, email and role', () => {
+  const input = { email: ' Editor@Example.test ' };
+  const issued = { invite: { ...invite, issuedBy: actorId }, token };
+  assert.equal(confirmedInviteToken(issued, input, actorId), token);
+  assert.equal(confirmedInviteToken(issued, input, roleId), null);
+  assert.equal(
+    confirmedInviteToken(issued, { email: 'other@example.test' }, actorId),
+    null
+  );
+  assert.equal(
+    confirmedInviteToken(issued, { ...input, roleTarget: role }, actorId),
+    null
+  );
+  for (const invalid of [
+    null,
+    { ...issued, token: ' ' },
+    { ...issued, invite: { ...issued.invite, id: '' } },
+    { ...issued, invite: { ...issued.invite, revokedAt: invite.expiresAt } }
+  ]) {
+    assert.equal(confirmedInviteToken(invalid, input, actorId), null);
+  }
+});
+
+test('revocation requires a receipt for the same invitation with a real revocation instant', () => {
+  const receipt = { ...invite, revokedAt: '2026-12-12T15:00:00Z' };
+  assert.equal(isConfirmedRevocation(receipt, invite), true);
+  assert.equal(isConfirmedRevocation(invite, invite), false);
+  assert.equal(
+    isConfirmedRevocation({ ...receipt, id: actorId }, invite),
+    false
+  );
+  assert.equal(
+    isConfirmedRevocation({ ...receipt, role: 'editor' }, invite),
+    false
+  );
+  assert.equal(
+    isConfirmedRevocation({ ...receipt, expiresAt: receipt.revokedAt }, invite),
+    false
+  );
+});
+
+test('one-time links use the public route and keep the tenant and token separate', () => {
+  const url = new URL(
+    buildInvitationLink(
+      'https://admin.example.test/dashboard/users',
+      'safe+value',
+      'x&token=other'
+    )
+  );
+  assert.equal(url.origin, 'https://admin.example.test');
+  assert.equal(url.pathname, '/accept-invite');
+  assert.deepEqual(
+    [...url.searchParams],
+    [
+      ['token', 'safe+value'],
+      ['tenant', 'x&token=other']
+    ]
+  );
+});

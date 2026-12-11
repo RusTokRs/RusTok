@@ -1,0 +1,127 @@
+import { isCanonicalSessionId } from '@/shared/api/auth-session';
+import {
+  isUserRoleSlug,
+  type RoleTarget,
+  type UserRoleChoice
+} from './user-role-choice';
+
+export const INVITE_LIST_LIMIT = 100;
+export const DEFAULT_INVITE_ROLE = 'default';
+
+export type InviteInput = { email: string; roleTarget?: RoleTarget };
+export type UserInvitation = {
+  id: string;
+  email: string;
+  role: string;
+  expiresAt: string;
+  revokedAt: string | null;
+};
+
+export function prepareInvite(
+  email: string,
+  selectedRole: string,
+  choices: readonly UserRoleChoice[]
+): InviteInput | null {
+  const mailbox = email.trim();
+  if (!mailbox) return null;
+  if (selectedRole === DEFAULT_INVITE_ROLE) return { email: mailbox };
+  const selected = choices.find((role) => role.id === selectedRole);
+  return selected && selected.slug !== 'customer'
+    ? { email: mailbox, roleTarget: { id: selected.id, slug: selected.slug } }
+    : null;
+}
+
+function readRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+function isOwnerTimestamp(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/.test(
+      value
+    ) &&
+    Number.isFinite(Date.parse(value))
+  );
+}
+
+function readInvite(value: unknown): UserInvitation | null {
+  const row = readRecord(value);
+  if (!row) return null;
+  const { id, email, role, expiresAt, revokedAt } = row;
+  if (
+    !isCanonicalSessionId(id) ||
+    typeof email !== 'string' ||
+    !email ||
+    /[\s\p{Cc}]/u.test(email) ||
+    !isUserRoleSlug(role) ||
+    !isOwnerTimestamp(expiresAt) ||
+    (revokedAt !== null && !isOwnerTimestamp(revokedAt))
+  ) {
+    return null;
+  }
+  return { id, email, role, expiresAt, revokedAt };
+}
+
+export function readInvitations(value: unknown): UserInvitation[] {
+  if (!Array.isArray(value) || value.length > INVITE_LIST_LIMIT) {
+    throw new Error('Invalid invitation ledger response');
+  }
+  const ids = new Set<string>();
+  return value.map((row: unknown) => {
+    const invite = readInvite(row);
+    if (!invite || ids.has(invite.id)) {
+      throw new Error('Invalid invitation ledger row');
+    }
+    ids.add(invite.id);
+    return invite;
+  });
+}
+
+/** Return the one-time credential only after verifying its owner receipt. */
+export function confirmedInviteToken(
+  value: unknown,
+  input: InviteInput,
+  actorId: string
+): string | null {
+  const issued = readRecord(value);
+  const invite = readInvite(issued?.invite);
+  return invite &&
+    invite.revokedAt === null &&
+    invite.email === input.email.trim().toLowerCase() &&
+    invite.role === (input.roleTarget?.slug ?? 'customer') &&
+    readRecord(issued?.invite)?.issuedBy === actorId &&
+    typeof issued?.token === 'string' &&
+    /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(issued.token)
+    ? issued.token
+    : null;
+}
+
+export function isConfirmedRevocation(
+  value: unknown,
+  expected: UserInvitation
+): boolean {
+  const receipt = readInvite(value);
+  return (
+    receipt !== null &&
+    expected.revokedAt === null &&
+    receipt.id === expected.id &&
+    receipt.email === expected.email &&
+    receipt.role === expected.role &&
+    receipt.expiresAt === expected.expiresAt &&
+    receipt.revokedAt !== null
+  );
+}
+
+export function buildInvitationLink(
+  origin: string,
+  token: string,
+  tenant: string
+): string {
+  const url = new URL('/accept-invite', origin);
+  url.searchParams.set('token', token);
+  url.searchParams.set('tenant', tenant);
+  return url.toString();
+}

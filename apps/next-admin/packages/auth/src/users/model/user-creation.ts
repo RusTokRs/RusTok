@@ -1,11 +1,10 @@
 import { isCanonicalSessionId } from '@/shared/api/auth-session';
 import { parseUserDirectoryStatus } from './user-status';
+import type { RoleTarget } from './user-role-choice';
 
 export type CreationStatus = NonNullable<
   ReturnType<typeof parseUserDirectoryStatus>
 >;
-export type RoleTarget = { id: string; slug: string };
-export type CreationRole = RoleTarget & { displayName: string };
 
 export type CreateUserInput = {
   email: string;
@@ -36,29 +35,6 @@ export function readUserDirectoryAccess(me: unknown, actorId: string) {
     canCreate: row.create || row.manage,
     canManage: row.manage
   };
-}
-
-export function readCreationRoles(value: unknown): CreationRole[] {
-  if (!Array.isArray(value)) throw new Error('Invalid creation role choices');
-  const ids = new Set<string>();
-  const slugs = new Set<string>();
-  return value.map((choice) => {
-    const row = asRecord(choice);
-    if (
-      !row ||
-      !isCanonicalSessionId(row.id) ||
-      typeof row.slug !== 'string' ||
-      !/^[a-z0-9_-]{2,64}$/.test(row.slug) ||
-      typeof row.displayName !== 'string' ||
-      ids.has(row.id) ||
-      slugs.has(row.slug)
-    ) {
-      throw new Error('Invalid creation role choice');
-    }
-    ids.add(row.id);
-    slugs.add(row.slug);
-    return { id: row.id, slug: row.slug, displayName: row.displayName };
-  });
 }
 
 export function isConfirmedCreation(

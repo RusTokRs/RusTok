@@ -23,7 +23,8 @@ manually. Invitation acceptance does not sign in or change the current session.
 The Users entry point, dashboard link and page share a tenant/session-bound
 directory decision from `me.can`. The Auth module must be enabled, and the
 operator must be able to list or create users. The page never loads the
-directory for a create-only operator; it shows only the creation action.
+directory for a create-only operator; it offers user creation and default
+Customer invitations without listing either users or invitations.
 Pending, unavailable and denied observations do not mount either operation.
 The default command creates an active Customer without an explicit role or
 status. An operator with `users:manage` can choose a status and roles from `userRoleChoices`
@@ -33,6 +34,24 @@ and clears the password on submission. The owner checks live write authority
 and the client verifies the receipt's user ID, email, role and status.
 A missing or mismatched receipt never triggers a retry. The operator checks
 the directory before trying again, or asks someone with list access to check.
+
+On **Users → Invitations**, `users:list` can read the latest 100 ledger rows,
+`users:create` can issue a default Customer link without reading the ledger,
+and `users:manage` can also request explicit roles and revoke. Only managers
+opening the issue form read the Auth owner's `inviteRoleChoices`. An explicit
+choice sends the exact UUID and slug to `issueUserInvite`; an unavailable
+explicit choice never falls back to Customer. The owner applies live policy
+in the write transaction. The ledger reports issuance and revocation, not
+consumption, so “Issued” does not mean that a link is still usable.
+
+All invitation operations use the shared no-cache dashboard GraphQL gateway
+and the original tenant/session. Changing the verified scope or capabilities
+discards the panel's drafts and any displayed link. Only a matching issuance
+receipt reveals the one-time link, and only a matching revocation receipt
+confirms revocation. After a response or uncertain outcome, the panel re-reads
+the ledger if permitted. It never retries a write or recovers a lost token
+from the ledger. A create-only operator asks someone with list access to
+check before issuing another invitation. The app does not send email.
 
 The Users table and profile use the same RBAC role-assignment dialog.
 The dashboard's tenant/session-bound owner hint controls whether either

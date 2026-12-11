@@ -1,6 +1,5 @@
 'use client';
 
-import { graphqlRequest } from '@/shared/api/graphql';
 import {
   useDashboardSessionScope,
   type DashboardSessionScope
@@ -15,6 +14,8 @@ import { parseUserDirectoryStatus } from '../model/user-status';
 import { Button } from '@/shared/ui/shadcn/button';
 import { useUsersAccess } from '../access';
 import { UserCreationAction } from './user-creation-action';
+import { UserInvitations } from './user-invitations';
+import { requestInUsersScope } from '../api/session-scope';
 
 const USERS_QUERY = `
 query Users($pagination: PaginationInput, $filter: UsersFilter, $search: String) {
@@ -91,20 +92,14 @@ function UsersDirectory({
 
   const fetchUsers = useCallback(async () => {
     if (!canList) return null;
-    return graphqlRequest<object, UsersResponse>(
-      USERS_QUERY,
-      {
-        pagination: { first: perPage, offset: (page - 1) * perPage },
-        filter: {
-          roleSlug: roleFilter || undefined,
-          status: statusFilter
-        },
-        search: search || undefined
+    return requestInUsersScope<object, UsersResponse>(scope, USERS_QUERY, {
+      pagination: { first: perPage, offset: (page - 1) * perPage },
+      filter: {
+        roleSlug: roleFilter || undefined,
+        status: statusFilter
       },
-      undefined,
-      scope.tenantSlug,
-      { tenantId: scope.tenantId, expectedSessionId: scope.sessionId }
-    );
+      search: search || undefined
+    });
   }, [scope, canList, page, perPage, search, roleFilter, statusFilter]);
   const { result, reload } = useAdminQuery(fetchUsers);
   const users = result.status === 'ready' ? result.data?.users : null;
@@ -134,6 +129,13 @@ function UsersDirectory({
           onRoleAssigned={reload}
         />
       )}
+      <UserInvitations
+        key={JSON.stringify([scope.key, canList, canCreate, canManage])}
+        scope={scope}
+        canList={canList}
+        canCreate={canCreate}
+        canManage={canManage}
+      />
     </div>
   );
 }

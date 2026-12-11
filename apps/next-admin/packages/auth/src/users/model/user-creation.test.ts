@@ -1,10 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {
-  isConfirmedCreation,
-  readUserDirectoryAccess,
-  readCreationRoles
-} from './user-creation';
+import { isConfirmedCreation, readUserDirectoryAccess } from './user-creation';
+import { readUserRoleChoices } from './user-role-choice';
 
 const actorId = '11111111-1111-4111-8111-111111111111';
 const newUserId = '22222222-2222-4222-8222-222222222222';
@@ -36,8 +33,8 @@ test('directory decisions separate listing, creation and management', () => {
 });
 
 test('creation role choices preserve the owner identity and reject ambiguous catalogs', () => {
-  assert.deepEqual(readCreationRoles([]), []);
-  assert.deepEqual(readCreationRoles([role]), [role]);
+  assert.deepEqual(readUserRoleChoices([]), []);
+  assert.deepEqual(readUserRoleChoices([role]), [role]);
   for (const value of [
     null,
     [role, { ...role, slug: 'translator' }],
@@ -45,7 +42,7 @@ test('creation role choices preserve the owner identity and reject ambiguous cat
     [{ ...role, id: '00000000-0000-0000-0000-000000000000' }],
     [{ ...role, slug: ' CONTENT_EDITOR ' }]
   ]) {
-    assert.throws(() => readCreationRoles(value));
+    assert.throws(() => readUserRoleChoices(value));
   }
 });
 

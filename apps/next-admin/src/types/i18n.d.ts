@@ -3166,6 +3166,62 @@ export type AppMessageKey =
   | 'users.graphql.total'
   | 'users-graphql-unauthorized'
   | 'users.graphql.unauthorized'
+  | 'users-invites-cancel'
+  | 'users.invites.cancel'
+  | 'users-invites-defaultRole'
+  | 'users.invites.defaultRole'
+  | 'users-invites-done'
+  | 'users.invites.done'
+  | 'users-invites-emailLabel'
+  | 'users.invites.emailLabel'
+  | 'users-invites-empty'
+  | 'users.invites.empty'
+  | 'users-invites-expires'
+  | 'users.invites.expires'
+  | 'users-invites-issueButton'
+  | 'users.invites.issueButton'
+  | 'users-invites-issued'
+  | 'users.invites.issued'
+  | 'users-invites-issuedNotice'
+  | 'users.invites.issuedNotice'
+  | 'users-invites-issueSubmit'
+  | 'users.invites.issueSubmit'
+  | 'users-invites-issueTitle'
+  | 'users.invites.issueTitle'
+  | 'users-invites-issueUnconfirmed'
+  | 'users.invites.issueUnconfirmed'
+  | 'users-invites-issuing'
+  | 'users.invites.issuing'
+  | 'users-invites-loadError'
+  | 'users.invites.loadError'
+  | 'users-invites-loading'
+  | 'users.invites.loading'
+  | 'users-invites-recent'
+  | 'users.invites.recent'
+  | 'users-invites-revoke'
+  | 'users.invites.revoke'
+  | 'users-invites-revoked'
+  | 'users.invites.revoked'
+  | 'users-invites-revokeDescription'
+  | 'users.invites.revokeDescription'
+  | 'users-invites-revokeTitle'
+  | 'users.invites.revokeTitle'
+  | 'users-invites-revokeUnconfirmed'
+  | 'users.invites.revokeUnconfirmed'
+  | 'users-invites-revoking'
+  | 'users.invites.revoking'
+  | 'users-invites-roleLabel'
+  | 'users.invites.roleLabel'
+  | 'users-invites-rolesLoading'
+  | 'users.invites.rolesLoading'
+  | 'users-invites-rolesUnavailable'
+  | 'users.invites.rolesUnavailable'
+  | 'users-invites-selectRole'
+  | 'users.invites.selectRole'
+  | 'users-invites-subtitle'
+  | 'users.invites.subtitle'
+  | 'users-invites-title'
+  | 'users.invites.title'
   | 'users-noName'
   | 'users.noName'
   | 'users-pagination-next'
@@ -6390,6 +6446,62 @@ export interface AppMessageArgs {
   'users.graphql.total'?: Record<string, never>;
   'users-graphql-unauthorized'?: Record<string, never>;
   'users.graphql.unauthorized'?: Record<string, never>;
+  'users-invites-cancel'?: Record<string, never>;
+  'users.invites.cancel'?: Record<string, never>;
+  'users-invites-defaultRole'?: Record<string, never>;
+  'users.invites.defaultRole'?: Record<string, never>;
+  'users-invites-done'?: Record<string, never>;
+  'users.invites.done'?: Record<string, never>;
+  'users-invites-emailLabel'?: Record<string, never>;
+  'users.invites.emailLabel'?: Record<string, never>;
+  'users-invites-empty'?: Record<string, never>;
+  'users.invites.empty'?: Record<string, never>;
+  'users-invites-expires'?: Record<string, never>;
+  'users.invites.expires'?: Record<string, never>;
+  'users-invites-issueButton'?: Record<string, never>;
+  'users.invites.issueButton'?: Record<string, never>;
+  'users-invites-issued'?: Record<string, never>;
+  'users.invites.issued'?: Record<string, never>;
+  'users-invites-issuedNotice'?: Record<string, never>;
+  'users.invites.issuedNotice'?: Record<string, never>;
+  'users-invites-issueSubmit'?: Record<string, never>;
+  'users.invites.issueSubmit'?: Record<string, never>;
+  'users-invites-issueTitle'?: Record<string, never>;
+  'users.invites.issueTitle'?: Record<string, never>;
+  'users-invites-issueUnconfirmed'?: Record<string, never>;
+  'users.invites.issueUnconfirmed'?: Record<string, never>;
+  'users-invites-issuing'?: Record<string, never>;
+  'users.invites.issuing'?: Record<string, never>;
+  'users-invites-loadError'?: Record<string, never>;
+  'users.invites.loadError'?: Record<string, never>;
+  'users-invites-loading'?: Record<string, never>;
+  'users.invites.loading'?: Record<string, never>;
+  'users-invites-recent': { 'limit': string | number | Date };
+  'users.invites.recent': { 'limit': string | number | Date };
+  'users-invites-revoke'?: Record<string, never>;
+  'users.invites.revoke'?: Record<string, never>;
+  'users-invites-revoked'?: Record<string, never>;
+  'users.invites.revoked'?: Record<string, never>;
+  'users-invites-revokeDescription': { 'email': string | number | Date };
+  'users.invites.revokeDescription': { 'email': string | number | Date };
+  'users-invites-revokeTitle'?: Record<string, never>;
+  'users.invites.revokeTitle'?: Record<string, never>;
+  'users-invites-revokeUnconfirmed'?: Record<string, never>;
+  'users.invites.revokeUnconfirmed'?: Record<string, never>;
+  'users-invites-revoking'?: Record<string, never>;
+  'users.invites.revoking'?: Record<string, never>;
+  'users-invites-roleLabel'?: Record<string, never>;
+  'users.invites.roleLabel'?: Record<string, never>;
+  'users-invites-rolesLoading'?: Record<string, never>;
+  'users.invites.rolesLoading'?: Record<string, never>;
+  'users-invites-rolesUnavailable'?: Record<string, never>;
+  'users.invites.rolesUnavailable'?: Record<string, never>;
+  'users-invites-selectRole'?: Record<string, never>;
+  'users.invites.selectRole'?: Record<string, never>;
+  'users-invites-subtitle'?: Record<string, never>;
+  'users.invites.subtitle'?: Record<string, never>;
+  'users-invites-title'?: Record<string, never>;
+  'users.invites.title'?: Record<string, never>;
   'users-noName'?: Record<string, never>;
   'users.noName'?: Record<string, never>;
   'users-pagination-next'?: Record<string, never>;
@@ -9615,6 +9727,62 @@ export interface AppMessages {
   'users.graphql.total': Record<string, never>;
   'users-graphql-unauthorized': Record<string, never>;
   'users.graphql.unauthorized': Record<string, never>;
+  'users-invites-cancel': Record<string, never>;
+  'users.invites.cancel': Record<string, never>;
+  'users-invites-defaultRole': Record<string, never>;
+  'users.invites.defaultRole': Record<string, never>;
+  'users-invites-done': Record<string, never>;
+  'users.invites.done': Record<string, never>;
+  'users-invites-emailLabel': Record<string, never>;
+  'users.invites.emailLabel': Record<string, never>;
+  'users-invites-empty': Record<string, never>;
+  'users.invites.empty': Record<string, never>;
+  'users-invites-expires': Record<string, never>;
+  'users.invites.expires': Record<string, never>;
+  'users-invites-issueButton': Record<string, never>;
+  'users.invites.issueButton': Record<string, never>;
+  'users-invites-issued': Record<string, never>;
+  'users.invites.issued': Record<string, never>;
+  'users-invites-issuedNotice': Record<string, never>;
+  'users.invites.issuedNotice': Record<string, never>;
+  'users-invites-issueSubmit': Record<string, never>;
+  'users.invites.issueSubmit': Record<string, never>;
+  'users-invites-issueTitle': Record<string, never>;
+  'users.invites.issueTitle': Record<string, never>;
+  'users-invites-issueUnconfirmed': Record<string, never>;
+  'users.invites.issueUnconfirmed': Record<string, never>;
+  'users-invites-issuing': Record<string, never>;
+  'users.invites.issuing': Record<string, never>;
+  'users-invites-loadError': Record<string, never>;
+  'users.invites.loadError': Record<string, never>;
+  'users-invites-loading': Record<string, never>;
+  'users.invites.loading': Record<string, never>;
+  'users-invites-recent': { 'limit': string | number | Date };
+  'users.invites.recent': { 'limit': string | number | Date };
+  'users-invites-revoke': Record<string, never>;
+  'users.invites.revoke': Record<string, never>;
+  'users-invites-revoked': Record<string, never>;
+  'users.invites.revoked': Record<string, never>;
+  'users-invites-revokeDescription': { 'email': string | number | Date };
+  'users.invites.revokeDescription': { 'email': string | number | Date };
+  'users-invites-revokeTitle': Record<string, never>;
+  'users.invites.revokeTitle': Record<string, never>;
+  'users-invites-revokeUnconfirmed': Record<string, never>;
+  'users.invites.revokeUnconfirmed': Record<string, never>;
+  'users-invites-revoking': Record<string, never>;
+  'users.invites.revoking': Record<string, never>;
+  'users-invites-roleLabel': Record<string, never>;
+  'users.invites.roleLabel': Record<string, never>;
+  'users-invites-rolesLoading': Record<string, never>;
+  'users.invites.rolesLoading': Record<string, never>;
+  'users-invites-rolesUnavailable': Record<string, never>;
+  'users.invites.rolesUnavailable': Record<string, never>;
+  'users-invites-selectRole': Record<string, never>;
+  'users.invites.selectRole': Record<string, never>;
+  'users-invites-subtitle': Record<string, never>;
+  'users.invites.subtitle': Record<string, never>;
+  'users-invites-title': Record<string, never>;
+  'users.invites.title': Record<string, never>;
   'users-noName': Record<string, never>;
   'users.noName': Record<string, never>;
   'users-pagination-next': Record<string, never>;

@@ -1,11 +1,11 @@
-import { graphqlRequest } from '@/shared/api/graphql';
 import type { DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import {
   type CreateUserInput,
   isConfirmedCreation,
-  readUserDirectoryAccess,
-  readCreationRoles
+  readUserDirectoryAccess
 } from '../model/user-creation';
+import { readUserRoleChoices } from '../model/user-role-choice';
+import { requestInUsersScope } from './session-scope';
 
 const USER_DIRECTORY_ACCESS = `
 query UserDirectoryAccess {
@@ -27,22 +27,8 @@ mutation CreateUser($input: CreateUserInput!) {
   createUser(input: $input) { id email role status }
 }`;
 
-function scopedRequest<V, T>(
-  scope: DashboardSessionScope,
-  document: string,
-  variables?: V
-) {
-  return graphqlRequest<V, T>(
-    document,
-    variables,
-    undefined,
-    scope.tenantSlug,
-    { tenantId: scope.tenantId, expectedSessionId: scope.sessionId }
-  );
-}
-
 export async function loadUserDirectoryAccess(scope: DashboardSessionScope) {
-  const { me } = await scopedRequest<undefined, { me?: unknown }>(
+  const { me } = await requestInUsersScope<undefined, { me?: unknown }>(
     scope,
     USER_DIRECTORY_ACCESS
   );
@@ -50,18 +36,18 @@ export async function loadUserDirectoryAccess(scope: DashboardSessionScope) {
 }
 
 export async function loadUserCreationRoles(scope: DashboardSessionScope) {
-  const { userRoleChoices } = await scopedRequest<
+  const { userRoleChoices } = await requestInUsersScope<
     undefined,
     { userRoleChoices?: unknown }
   >(scope, CREATION_ROLES);
-  return readCreationRoles(userRoleChoices);
+  return readUserRoleChoices(userRoleChoices);
 }
 
 export async function createUser(
   scope: DashboardSessionScope,
   input: CreateUserInput
 ) {
-  const { createUser } = await scopedRequest<
+  const { createUser } = await requestInUsersScope<
     { input: CreateUserInput },
     { createUser?: unknown }
   >(scope, CREATE_USER, { input });
