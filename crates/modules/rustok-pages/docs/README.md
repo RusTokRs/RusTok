@@ -286,3 +286,7 @@ the gate, the mutation returns the retryable conflict
 `PAGE_MODULE_SETTINGS_BUSY`; retry the whole command with its original
 idempotency key. A settled receipt can still be replayed without re-admitting
 a write. SQLite continues to use its existing immediate transaction.
+The SQLite read now resolves both native and text-backed tenant UUIDs; an
+explicit Builder disable remains visible regardless of the stored UUID format.
+Duplicate overrides for the same logical tenant/module fail instead of using
+defaults.

@@ -503,16 +503,17 @@ impl TenantService {
             ));
         }
         tracing::debug!(tenant_id = %tenant_id, "listing tenant modules");
-        tenant::Entity::find_by_id(tenant_id)
-            .one(&self.db)
-            .await?
-            .ok_or(TenantError::NotFound)?;
-
-        let modules = tenant_module::Entity::find()
-            .filter(tenant_module::Column::TenantId.eq(tenant_id))
+        self.get_tenant(tenant_id).await?;
+        let modules = tenant_module_projection_query(self.db.get_database_backend(), tenant_id)
+            .order_by_asc(tenant_module::Column::ModuleSlug)
             .all(&self.db)
             .await?;
-
+        if modules
+            .windows(2)
+            .any(|pair| pair[0].module_slug == pair[1].module_slug)
+        {
+            return Err(DbErr::Type("ambiguous persisted tenant module settings".into()).into());
+        }
         Ok(modules.into_iter().map(to_module_response).collect())
     }
 
@@ -535,13 +536,7 @@ impl TenantService {
             return Ok(None);
         }
         tracing::debug!(tenant_id = %tenant_id, module_slug = %module_slug, "finding tenant module");
-        tenant_module::Entity::find()
-            .filter(tenant_module::Column::TenantId.eq(tenant_id))
-            .filter(tenant_module::Column::ModuleSlug.eq(module_slug))
-            .one(&self.db)
-            .await
-            .map(|module| module.map(to_module_response))
-            .map_err(Into::into)
+        read_tenant_module_projection(&self.db, tenant_id, module_slug).await
     }
 
     /// Returns one tenant module configuration for a consumer write transaction.
@@ -574,7 +569,9 @@ impl TenantService {
                 .filter(tenant_module::Column::ModuleSlug.eq(module_slug))
         };
         let module = match txn.get_database_backend() {
-            DbBackend::Sqlite => query().one(txn).await?,
+            DbBackend::Sqlite => {
+                return read_tenant_module_projection(txn, tenant_id, module_slug).await;
+            }
             DbBackend::Postgres => {
                 if !rustok_core::module::try_lock_postgres_module_slug_for_read(txn, module_slug)
                     .await?
@@ -869,6 +866,53 @@ impl TenantService {
             .await
             .map_err(|error| TenantError::EventPublish(error.to_string()))
     }
+}
+
+/// Read-only persisted override projection, not an admission or effective
+/// policy decision. Match all supported encodings of the caller's typed
+/// tenant ID, but never pick an arbitrary row if both encodings are present.
+fn tenant_module_projection_query(
+    backend: DbBackend,
+    tenant_id: Uuid,
+) -> Select<tenant_module::Entity> {
+    let query = tenant_module::Entity::find();
+    if backend != DbBackend::Sqlite {
+        return query.filter(tenant_module::Column::TenantId.eq(tenant_id));
+    }
+    use tenant_module::Column;
+    // Decode identifier columns to the shape expected by SQLx without
+    // rewriting either stored UUID. The index applies to the raw tenant key.
+    let normalized_id = crate::sqlite_active_tenant_cursor::UUID_KEY;
+    query
+        .filter(Expr::cust_with_values(
+            "tenant_id COLLATE NOCASE IN (?, ?, ?)",
+            sqlite_tenant_uuid_values(tenant_id),
+        ))
+        .select_only()
+        .columns(Column::iter().filter(|column| !matches!(column, Column::Id | Column::TenantId)))
+        .column_as(
+            Expr::cust(format!(
+                "CASE WHEN typeof(id) = 'blob' THEN id ELSE unhex({normalized_id}) END"
+            )),
+            "id",
+        )
+        .column_as(Expr::val(tenant_id), "tenant_id")
+}
+
+async fn read_tenant_module_projection(
+    db: &impl ConnectionTrait,
+    tenant_id: Uuid,
+    module_slug: &str,
+) -> TenantResult<Option<TenantModuleResponse>> {
+    let mut rows = tenant_module_projection_query(db.get_database_backend(), tenant_id)
+        .filter(tenant_module::Column::ModuleSlug.eq(module_slug))
+        .limit(2)
+        .all(db)
+        .await?;
+    if rows.len() > 1 {
+        return Err(DbErr::Type("ambiguous persisted tenant module settings".into()).into());
+    }
+    Ok(rows.pop().map(to_module_response))
 }
 
 /// Tenant metadata reads expose a typed UUID independently of how SQLite

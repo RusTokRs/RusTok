@@ -83,6 +83,11 @@ domain contract and must not dissolve into middleware or host-specific logic.
   lifecycle revisions and receipts. `TenantService` exposes no low-level
   module-state or module-settings writer; SEO defaults use the host-composed
   lifecycle path rather than editing the tenant module row directly;
+- The read-only tenant-module override projection matches both native and
+  supported text tenant UUIDs in SQLite without changing stored keys. It
+  preserves an unset enablement intent, and a duplicate logical override
+  fails instead of returning an arbitrary row or applying feature defaults.
+  These reads do not replace the Modules effective-policy or admission ports.
 - PostgreSQL Pages writes obtain a nonblocking shared Modules slug gate
   before reading tenant-module settings, including the absent-override case.
   The settings query runs after admission at READ COMMITTED; SQLite callers

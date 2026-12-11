@@ -46,7 +46,7 @@ async fn create_sqlite_test_tables(db: &DatabaseConnection) {
             id TEXT PRIMARY KEY NOT NULL,
             tenant_id TEXT NOT NULL,
             module_slug TEXT NOT NULL,
-            enabled INTEGER NOT NULL DEFAULT 1,
+            enabled INTEGER DEFAULT 1,
             settings TEXT NOT NULL DEFAULT '{}',
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
             updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -597,6 +597,92 @@ async fn sqlite_tenant_and_locale_writes_preserve_text_keys_and_receipts() {
             .unwrap(),
         applied
     );
+}
+
+#[tokio::test]
+async fn sqlite_module_settings_reads_resolve_text_ids_and_refuse_mixed_overrides() {
+    use uuid::Uuid;
+
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    let tenant_id = Uuid::from_u128(10);
+    db.execute_unprepared(
+        r#"INSERT INTO tenants (id, name, slug, default_locale) VALUES
+           ('00000000-0000-0000-0000-00000000000A', 'Legacy', 'legacy', 'en'),
+           ('00000000-0000-0000-0000-00000000000B', 'Other', 'other', 'en');
+           INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings) VALUES
+           ('0000000000000000000000000000000c', '00000000-0000-0000-0000-00000000000A', 'pages', NULL, '{"builder": {"enabled": false}}'),
+           ('0000000000000000000000000000000d', '00000000-0000-0000-0000-00000000000B', 'pages', 1, '{"builder": {"enabled": true}}');"#,
+    )
+    .await
+    .unwrap();
+    let settings = service
+        .find_tenant_module(tenant_id, "pages")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(settings.id, Uuid::from_u128(12));
+    assert_eq!(settings.tenant_id, tenant_id);
+    assert_eq!(settings.enabled, None);
+    assert_eq!(settings.settings["builder"]["enabled"], false);
+    assert_eq!(
+        service.list_tenant_modules(tenant_id).await.unwrap().len(),
+        1
+    );
+    assert!(
+        service
+            .find_tenant_module(tenant_id, "forum")
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let tx = db.begin().await.unwrap();
+    tx.execute_unprepared(
+        r#"UPDATE tenant_modules SET settings = '{"builder": {"enabled": true}}'
+           WHERE tenant_id = '00000000-0000-0000-0000-00000000000A'"#,
+    )
+    .await
+    .unwrap();
+    let within = TenantService::find_tenant_module_locked_in_tx(&tx, tenant_id, "pages")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(within.settings["builder"]["enabled"], true);
+    tx.rollback().await.unwrap();
+    let rolled_back = service
+        .find_tenant_module(tenant_id, "pages")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(rolled_back.settings["builder"]["enabled"], false);
+
+    let tx = db.begin().await.unwrap();
+    tx.execute_unprepared(
+        "INSERT INTO tenant_modules (id, tenant_id, module_slug, enabled, settings)
+         VALUES (x'0000000000000000000000000000000e', x'0000000000000000000000000000000a', 'pages', 1, '{}')",
+    )
+    .await
+    .unwrap();
+    let error = TenantService::find_tenant_module_locked_in_tx(&tx, tenant_id, "pages")
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("ambiguous persisted tenant module settings")
+    );
+    tx.commit().await.unwrap();
+    let error = service
+        .find_tenant_module(tenant_id, "pages")
+        .await
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("ambiguous persisted tenant module settings")
+    );
+    assert!(service.list_tenant_modules(tenant_id).await.is_err());
 }
 
 #[tokio::test]
