@@ -11,13 +11,6 @@ import type { User } from '@/entities/user';
 import { CellAction } from './cell-action';
 import { useTranslations } from '@rustok/next-fluent/client';
 
-export const ROLE_OPTIONS = [
-  { label: 'Super Admin', value: 'SUPER_ADMIN' },
-  { label: 'Admin', value: 'ADMIN' },
-  { label: 'Manager', value: 'MANAGER' },
-  { label: 'Customer', value: 'CUSTOMER' }
-];
-
 export const STATUS_OPTIONS = [
   { label: 'Active', value: 'ACTIVE' },
   { label: 'Inactive', value: 'INACTIVE' },
@@ -147,8 +140,7 @@ const userColumns: ColumnDef<StockFeatures, User, any>[] = [
     enableColumnFilter: true,
     meta: {
       label: 'Role',
-      variant: 'select',
-      options: ROLE_OPTIONS
+      variant: 'text'
     }
   },
   {
@@ -195,9 +187,11 @@ const userColumns: ColumnDef<StockFeatures, User, any>[] = [
   }
 ];
 
-export function createColumns(onRoleAssigned: () => void): typeof userColumns {
+export function createColumns(onRoleAssigned: () => void, roleFilterLabel: string): typeof userColumns {
   return [
-    ...userColumns,
+    ...userColumns.map((column) => column.id === 'role'
+      ? { ...column, meta: { ...column.meta, placeholder: roleFilterLabel } }
+      : column),
     {
       id: 'actions',
       cell: ({ row }) => <CellAction data={row.original} onRoleAssigned={onRoleAssigned} />,

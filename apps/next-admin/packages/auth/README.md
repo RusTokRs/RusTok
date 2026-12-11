@@ -29,3 +29,8 @@ the target user, selected role UUID and slug, and dashboard session.
 Role assignment is a separate action from saving a profile name. After a
 matching owner receipt, the table re-fetches its current query and the
 profile updates the displayed role.
+
+The Users table filters by full role slug, including custom roles. The route's
+`role` search parameter goes to `UsersFilter.roleSlug`. The owner matches
+any persisted membership in the routed tenant; the displayed primary role
+may differ.

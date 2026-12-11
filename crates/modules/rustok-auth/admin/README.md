@@ -90,6 +90,10 @@ PEM, deployment paths or host credentials.
   They distinguish denial, rate limit, and unconfirmed session establishment.
   Verification after sign-in or registration uses the confirmed provider
   projection, not the submitted email in the URL.
+- The user directory filters by exact role slug, including custom roles.
+  The GraphQL filter is `UsersFilter.roleSlug`; native and GraphQL both use
+  the RBAC-owned persisted membership query before paging. The column still
+  shows the primary role and does not discard users whose other membership matched.
 - The user creation dialog reads assignable role candidates from the same
   tenant catalog as user details. Its default leaves the owner to create a
   Customer. An explicit built-in or custom role is submitted by UUID and slug

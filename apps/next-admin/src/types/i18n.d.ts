@@ -3100,6 +3100,8 @@ export type AppMessageKey =
   | 'users.detail.workspace'
   | 'users-filters-role'
   | 'users.filters.role'
+  | 'users-filters-role-slug'
+  | 'users.filters.role.slug'
   | 'users-filters-rolePlaceholder'
   | 'users.filters.rolePlaceholder'
   | 'users-filters-search'
@@ -6282,6 +6284,8 @@ export interface AppMessageArgs {
   'users.detail.workspace'?: Record<string, never>;
   'users-filters-role'?: Record<string, never>;
   'users.filters.role'?: Record<string, never>;
+  'users-filters-role-slug'?: Record<string, never>;
+  'users.filters.role.slug'?: Record<string, never>;
   'users-filters-rolePlaceholder'?: Record<string, never>;
   'users.filters.rolePlaceholder'?: Record<string, never>;
   'users-filters-search'?: Record<string, never>;
@@ -9465,6 +9469,8 @@ export interface AppMessages {
   'users.detail.workspace': Record<string, never>;
   'users-filters-role': Record<string, never>;
   'users.filters.role': Record<string, never>;
+  'users-filters-role-slug': Record<string, never>;
+  'users.filters.role.slug': Record<string, never>;
   'users-filters-rolePlaceholder': Record<string, never>;
   'users.filters.rolePlaceholder': Record<string, never>;
   'users-filters-search': Record<string, never>;

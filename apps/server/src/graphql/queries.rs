@@ -1203,12 +1203,14 @@ impl RootQuery {
             .order_by_asc(UsersColumn::Id);
 
         if let Some(filter) = filter {
-            if let Some(role) = filter.role {
-                let role: rustok_core::UserRole = role.into();
-                let user_ids = RbacService::get_user_ids_for_role(db, &tenant.id, role)
-                    .await
-                    .map_err(|err| graphql_internal_error("GraphQL query failed", err))?;
-                query = query.filter(UsersColumn::Id.is_in(user_ids));
+            if let Some(role_slug) = rustok_auth::validation::normalize_user_role_filter(
+                filter.role_slug.as_deref().unwrap_or_default(),
+            )
+            .map_err(|error| <FieldError as GraphQLError>::bad_user_input(&error.to_string()))?
+            {
+                query = query.filter(UsersColumn::Id.in_subquery(
+                    rustok_rbac::tenant_role_user_ids_query(tenant.id, &role_slug),
+                ));
             }
 
             if let Some(status) = filter.status {

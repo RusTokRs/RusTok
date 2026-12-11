@@ -26,7 +26,7 @@ export default function UsersView() {
   const page = Math.max(1, Number(searchParams.get('page')) || 1);
   const perPage = Math.max(1, Number(searchParams.get('perPage')) || 12);
   const search = searchParams.get('email') || searchParams.get('search') || '';
-  const roleFilter = searchParams.get('role') || '';
+  const roleFilter = searchParams.get('role')?.trim() || '';
   const statusFilter = searchParams.get('status') || '';
 
   const fetchUsers = useCallback(async () => {
@@ -38,7 +38,7 @@ export default function UsersView() {
       {
         pagination: { first: perPage, after },
         filter: {
-          role: roleFilter ? roleFilter.toUpperCase() : undefined,
+          roleSlug: roleFilter || undefined,
           status: statusFilter ? statusFilter.toUpperCase() : undefined
         },
         search: search || undefined

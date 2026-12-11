@@ -87,8 +87,8 @@ pub fn Users() -> impl IntoView {
     let (limit, _set_limit) = signal(12i64);
 
     let (search_query, set_search_query) = signal(initial_search.clone());
-    let (role_filter, set_role_filter) = signal(initial_role);
-    let (status_filter, set_status_filter) = signal(initial_status);
+    let (role_filter, set_role_filter) = signal(initial_role.clone());
+    let (status_filter, set_status_filter) = signal(initial_status.clone());
 
     let (debounced_search, set_debounced_search) = signal(initial_search);
     let debounce_search = use_debounce_fn(
@@ -100,11 +100,19 @@ pub fn Users() -> impl IntoView {
         debounce_search();
     });
 
-    Effect::new(move |_| {
-        debounced_search.track();
-        role_filter.track();
-        status_filter.track();
-        set_page.set(1);
+    Effect::new(move |previous: Option<(String, String, String)>| {
+        let current = (
+            debounced_search.get(),
+            role_filter.get(),
+            status_filter.get(),
+        );
+        if previous
+            .as_ref()
+            .is_some_and(|previous| previous != &current)
+        {
+            set_page.set(1);
+        }
+        current
     });
 
     let navigate_effect = navigate.clone();
@@ -167,12 +175,19 @@ pub fn Users() -> impl IntoView {
 
     let is_ru = locale.with_value(|l| l.as_deref().map(|s| s.starts_with("ru")).unwrap_or(false));
     let columns = locale.with_value(|l| user_grid_columns(l.as_deref()));
-    let filters = RwSignal::new(ColumnFilters::new());
+    let mut initial_filters = ColumnFilters::new();
+    if !initial_role.trim().is_empty() {
+        initial_filters.set("role", FilterValue::Text(initial_role));
+    }
+    if !initial_status.trim().is_empty() {
+        initial_filters.set("status", FilterValue::Select(initial_status));
+    }
+    let filters = RwSignal::new(initial_filters);
     let selection = RwSignal::new(RowSelection::new());
     let pagination = RwSignal::new(GridPagination::new(initial_page as usize, 12, 0));
 
     let on_filters_change = Callback::new(move |new_filters: ColumnFilters| {
-        if let Some(FilterValue::Select(r)) = new_filters.get("role") {
+        if let Some(FilterValue::Text(r)) = new_filters.get("role") {
             set_role_filter.set(r.clone());
         } else {
             set_role_filter.set(String::new());

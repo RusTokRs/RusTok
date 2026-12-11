@@ -14759,6 +14759,7 @@ dependencies = [
  "rustok-graphql",
  "rustok-grid",
  "rustok-grid-leptos",
+ "rustok-rbac",
  "rustok-ui-core",
  "rustok-ui-forms",
  "rustok-ui-i18n",

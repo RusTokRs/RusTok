@@ -370,6 +370,7 @@ users-detail-status = Status
 users-detail-subtitle = User details from GraphQL.
 users-detail-title = User profile
 users-filters-role = Role filter
+users-filters-role-slug = Role slug
 users-filters-rolePlaceholder = admin, editor
 users-filters-search = Search
 users-filters-searchPlaceholder = Email or name

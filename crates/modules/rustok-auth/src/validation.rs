@@ -29,6 +29,24 @@ pub const MAX_EMAIL_LENGTH_CHARS: usize = 254;
 /// `varchar(255)`).
 pub const MAX_DISPLAY_NAME_CHARS: usize = 255;
 
+/// Normalize an optional exact role slug for user-directory filtering.
+pub fn normalize_user_role_filter(raw: &str) -> Result<Option<String>> {
+    let slug = raw.trim();
+    if slug.is_empty() {
+        return Ok(None);
+    }
+    if slug.len() > 64
+        || !slug
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    {
+        return Err(AuthError::Validation(
+            "Role filter must be a slug of up to 64 letters, digits, hyphens or underscores".into(),
+        ));
+    }
+    Ok(Some(slug.to_ascii_lowercase()))
+}
+
 /// Canonicalize and validate an account email address.
 ///
 /// Trims surrounding whitespace, lowercases the whole address (the storage
@@ -85,6 +103,19 @@ pub fn normalize_display_name(raw: Option<&str>) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn user_role_filter_preserves_a_custom_slug_and_rejects_invalid_values() {
+        assert_eq!(
+            super::normalize_user_role_filter(" Warehouse_EDITOR-2 ")
+                .unwrap()
+                .as_deref(),
+            Some("warehouse_editor-2"),
+        );
+        assert_eq!(super::normalize_user_role_filter(" ").unwrap(), None);
+        assert!(super::normalize_user_role_filter("warehouse editor").is_err());
+        assert!(super::normalize_user_role_filter(&"a".repeat(65)).is_err());
+    }
 
     #[test]
     fn normalize_email_trims_and_lowercases() {

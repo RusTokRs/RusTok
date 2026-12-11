@@ -365,8 +365,10 @@ OAuth issuance that finished before releasing the target user lock.
   `lock_actor_role_grants_on` uses the same ordered static-role fence as
   invitation grant binding, without requiring a destination role. The caller
   holds the actor user fence and owns the subsequent permission decision.
-- `load_role_user_ids_on` owns exact persisted role-membership reads and excludes
-  cross-tenant subjects even when malformed membership rows exist;
+- `tenant_role_user_ids_query` owns exact persisted role-membership filtering for
+  built-in and custom slugs. Native Leptos and GraphQL apply it before count and
+  pagination. The query excludes cross-tenant subjects even when malformed
+  membership rows exist; the displayed primary role is not a membership filter.
 - authenticated request snapshots are inputs to the owner `PermissionResolver`
   contract. Single, any, and all permission decisions use the same tenant policy
   engine; the server never decides permission membership independently. Snapshot

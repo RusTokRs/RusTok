@@ -145,7 +145,8 @@ pub async fn list_users_native(
         let limit = limit.clamp(1, 100);
         let offset = (page - 1) * limit;
         let search = search.trim().to_ascii_lowercase();
-        let role = role.trim().to_ascii_lowercase();
+        let role_slug = rustok_auth::validation::normalize_user_role_filter(&role)
+            .map_err(|error| server_error(error.to_string()))?;
         let status = status.trim().to_ascii_lowercase();
 
         let placeholder = |index: usize| match backend {
@@ -171,15 +172,22 @@ COALESCE((
 ), 'customer')
 "#;
 
-        let mut values = vec![tenant.id.into()];
-        let mut conditions = vec![format!("u.tenant_id = {}", placeholder(1))];
-        let mut next_index = 2usize;
-
-        if !role.is_empty() {
-            conditions.push(format!("{role_sql} = {}", placeholder(next_index)));
-            values.push(role.clone().into());
-            next_index += 1;
+        let mut values = Vec::new();
+        let mut conditions = Vec::new();
+        if let Some(role_slug) = role_slug {
+            // The shared, bound subquery comes first so its placeholder positions
+            // remain intact when the outer directory filters add their values.
+            let membership = backend.build(&rustok_rbac::tenant_role_user_ids_query(
+                tenant.id, &role_slug,
+            ));
+            conditions.push(format!("u.id IN ({})", membership.sql));
+            if let Some(bindings) = membership.values {
+                values.extend(bindings.0);
+            }
         }
+        conditions.push(format!("u.tenant_id = {}", placeholder(values.len() + 1)));
+        values.push(tenant.id.into());
+        let mut next_index = values.len() + 1;
 
         if !status.is_empty() {
             conditions.push(format!(
@@ -243,7 +251,7 @@ COALESCE((
                     u.created_at
                 FROM users u
                 WHERE {where_sql}
-                ORDER BY u.created_at DESC
+                ORDER BY u.created_at DESC, u.id DESC
                 LIMIT {limit_placeholder}
                 OFFSET {offset_placeholder}
                 "#

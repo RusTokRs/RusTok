@@ -143,7 +143,8 @@ impl From<GqlUserStatus> for UserStatus {
 
 #[derive(InputObject, Debug, Clone)]
 pub struct UsersFilter {
-    pub role: Option<GqlUserRole>,
+    /// Match a persisted role membership by exact tenant role slug.
+    pub role_slug: Option<String>,
     pub status: Option<GqlUserStatus>,
 }
 
@@ -275,6 +276,14 @@ mod update_user_input_tests {
             input.into_command(uuid::Uuid::new_v4()),
             Err("Role changes require roleTarget with a persisted role UUID and slug")
         );
+    }
+
+    #[test]
+    fn users_filter_accepts_a_custom_role_slug() {
+        let filter = UsersFilter::parse(Some(value!({ "roleSlug": "warehouse-editor" })))
+            .expect("custom slug directory filter parses");
+        assert_eq!(filter.role_slug.as_deref(), Some("warehouse-editor"));
+        assert!(filter.status.is_none());
     }
 
     #[test]

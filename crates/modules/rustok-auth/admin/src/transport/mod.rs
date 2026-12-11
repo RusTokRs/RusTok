@@ -285,7 +285,8 @@ struct PaginationInput {
 
 #[derive(serde::Serialize)]
 struct UsersFilterInput {
-    role: Option<String>,
+    #[serde(rename = "roleSlug")]
+    role_slug: Option<String>,
     status: Option<String>,
 }
 
@@ -333,11 +334,7 @@ async fn fetch_users_graphql(
                 after,
             },
             filter: Some(UsersFilterInput {
-                role: if role.is_empty() {
-                    None
-                } else {
-                    Some(role.to_uppercase())
-                },
+                role_slug: (!role.trim().is_empty()).then(|| role.trim().to_string()),
                 status: if status.is_empty() {
                     None
                 } else {

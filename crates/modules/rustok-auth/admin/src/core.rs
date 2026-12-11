@@ -194,46 +194,15 @@ pub fn user_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
         GridColumnDef::new("role", if is_ru { "Роль" } else { "Role" })
             .width(140)
             .align(ColumnAlign::Left)
-            .filter(GridFilterType::Select {
-                options: vec![
-                    FilterOption {
-                        value: "ADMIN".to_string(),
-                        label: if is_ru {
-                            "Администратор".to_string()
-                        } else {
-                            "Admin".to_string()
-                        },
-                    },
-                    FilterOption {
-                        value: "EDITOR".to_string(),
-                        label: if is_ru {
-                            "Редактор".to_string()
-                        } else {
-                            "Editor".to_string()
-                        },
-                    },
-                    FilterOption {
-                        value: "CUSTOMER".to_string(),
-                        label: if is_ru {
-                            "Клиент".to_string()
-                        } else {
-                            "Customer".to_string()
-                        },
-                    },
-                    FilterOption {
-                        value: "VIEWER".to_string(),
-                        label: if is_ru {
-                            "Наблюдатель".to_string()
-                        } else {
-                            "Viewer".to_string()
-                        },
-                    },
-                ],
-                placeholder: Some(if is_ru {
-                    "Все роли".to_string()
-                } else {
-                    "All roles".to_string()
-                }),
+            .filter(GridFilterType::Text {
+                placeholder: Some(
+                    if is_ru {
+                        "Слаг роли"
+                    } else {
+                        "Role slug"
+                    }
+                    .to_string(),
+                ),
             }),
         GridColumnDef::new("status", if is_ru { "Статус" } else { "Status" })
             .width(130)
@@ -294,11 +263,8 @@ pub fn matches_user_filter(user: &GraphqlUserViewModel, filters: &ColumnFilters)
                     return false;
                 }
             }
-            ("role", FilterValue::Select(r)) => {
-                if !user.role.eq_ignore_ascii_case(r) {
-                    return false;
-                }
-            }
+            // Role filtering is server-owned: any persisted membership may match
+            // even when the displayed primary role is different.
             ("status", FilterValue::Select(s)) if !user.status.eq_ignore_ascii_case(s) => {
                 return false;
             }
@@ -1335,7 +1301,7 @@ mod tests {
     }
 
     #[test]
-    fn filter_users_by_search_and_role_and_status() {
+    fn local_filtering_does_not_drop_server_matched_role_memberships() {
         let u1 = GraphqlUserViewModel {
             id: "1".into(),
             email: "alice@example.com".into(),
@@ -1375,12 +1341,11 @@ mod tests {
         assert_eq!(res.len(), 1);
         assert_eq!(res[0].id, "1");
 
-        // Filter by role
+        // The server may have matched a non-primary role for either row.
         let mut filters = ColumnFilters::new();
-        filters.set("role", FilterValue::Select("EDITOR".into()));
+        filters.set("role", FilterValue::Text("warehouse-editor".into()));
         let res = filter_users(&list, &filters, None);
-        assert_eq!(res.len(), 1);
-        assert_eq!(res[0].id, "2");
+        assert_eq!(res.len(), 2);
 
         // Filter by status
         let mut filters = ColumnFilters::new();

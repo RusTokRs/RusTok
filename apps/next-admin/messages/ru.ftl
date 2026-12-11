@@ -371,6 +371,7 @@ users-detail-status = Статус
 users-detail-subtitle = Детали пользователя из GraphQL.
 users-detail-title = Профиль пользователя
 users-filters-role = Фильтр ролей
+users-filters-role-slug = Слаг роли
 users-filters-rolePlaceholder = admin, editor
 users-filters-search = Поиск
 users-filters-searchPlaceholder = Email или имя
