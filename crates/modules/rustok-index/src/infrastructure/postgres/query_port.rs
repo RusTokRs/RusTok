@@ -15,7 +15,7 @@ use crate::{
         CompiledPostgresCell, CompiledPostgresCount, CompiledPostgresLocalizedPageQuery,
         CompiledPostgresPageQuery, CompiledPostgresQuery, CompiledPostgresRow, CompiledQueryColumn,
         IndexQueryExecutionError, IndexQueryPage, IndexQueryPort, PersistedSchemaReadinessFailure,
-        PostgresBindValue, SchemaRegistry,
+        PostgresBindValue, PostgresQueryDecodeError, SchemaRegistry,
     },
     domain::{IndexQuery, IndexSchema, LocalizedEntityQuery, SchemaRef},
 };
@@ -141,7 +141,8 @@ impl PostgresIndexQueryPort {
         Self::configure_snapshot_and_verify(transaction, query.scope.tenant_id, required_schemas)
             .await?;
 
-        let page_rows = execute_page_rows(transaction, compiled).await?;
+        let page_size = page_query.requested_page_size();
+        let page_rows = execute_page_rows(transaction, compiled, page_size).await?;
         let exact_count_row = match compiled.exact_count.as_ref() {
             Some(count) => Some(execute_exact_count(transaction, count).await?),
             None => None,
@@ -191,8 +192,13 @@ impl PostgresIndexQueryPort {
         }
 
         let compiled = page_query.compiled();
-        let page_rows =
-            wait_before(deadline, "page", execute_page_rows(transaction, compiled)).await??;
+        let page_size = page_query.requested_page_size();
+        let page_rows = wait_before(
+            deadline,
+            "page",
+            execute_page_rows(transaction, compiled, page_size),
+        )
+        .await??;
         let exact_count_row = match (compiled.exact_count.as_ref(), deadline) {
             (Some(count), Some(deadline)) => {
                 set_remaining_statement_timeout(
@@ -591,12 +597,14 @@ fn query_error(stage: &'static str, error: DbErr) -> IndexQueryExecutionError {
 async fn execute_page_rows(
     transaction: &DatabaseTransaction,
     compiled: &CompiledPostgresQuery,
+    page_size: u32,
 ) -> Result<Vec<CompiledPostgresRow>, IndexQueryExecutionError> {
     let stream = transaction
         .stream_raw(compiled_statement(compiled))
         .await
         .map_err(|error| query_error("page", error))?;
     futures_util::pin_mut!(stream);
+    let page_size = page_size as usize;
     let mut rows = Vec::new();
     let mut bytes = 0usize;
     while let Some(row) = stream
@@ -604,6 +612,19 @@ async fn execute_page_rows(
         .await
         .map_err(|error| query_error("page", error))?
     {
+        if rows.len() > page_size {
+            return Err(PostgresQueryDecodeError::TooManyRows {
+                maximum: page_size + 1,
+                actual: rows.len() + 1,
+            }
+            .into());
+        }
+        if rows.len() == page_size {
+            // The decoder uses only the presence of the extra row to signal
+            // continuation. Its projections belong to the next page.
+            rows.push(CompiledPostgresRow::new());
+            continue;
+        }
         let row = map_page_row(row, compiled)?;
         bytes = bytes.saturating_add(row.serialized_size().map_err(|error| {
             IndexQueryExecutionError::invalid_row_column("page", "a serializable row", error)

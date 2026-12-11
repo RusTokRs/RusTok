@@ -997,6 +997,78 @@ async fn exercise_localized_snapshot_during_delete(test: &PostgresTestDb) -> Tes
 
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
+async fn postgres_oversized_lookahead_does_not_reject_the_current_page() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let outcome = exercise_oversized_lookahead(&test).await;
+    let cleanup = test.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+async fn exercise_oversized_lookahead(test: &PostgresTestDb) -> TestResult<()> {
+    let fixture = Fixture::new();
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    for mut record in fixture.records {
+        if matches!(record.key.entity_id.as_u128(), 13 | 102) {
+            record.fields.insert(
+                field_name("title"),
+                IndexValue::String("x".repeat(132 * 1024)),
+            );
+        }
+        save(&test.db, &fixture.registry, record).await?;
+    }
+
+    let port = PostgresIndexQueryPort::new(test.db.clone(), fixture.registry);
+    for (path, stage) in [
+        (linked_path(&["variants"], "title"), "nested projection"),
+        (root_path("title"), "projected value"),
+    ] {
+        let localized = path.links().is_empty();
+        let run = |q| async {
+            if localized {
+                port.execute_localized_query(LocalizedEntityQuery::new(q, None, None))
+                    .await
+            } else {
+                port.execute_query(q).await
+            }
+        };
+        let mut request = query(vec![root_path("id"), path], None, vec![]);
+        request.pagination = Pagination::Cursor {
+            first: 1,
+            after: None,
+        };
+        let first = run(request.clone()).await?;
+        assert_eq!(first.exact_count, Some(4));
+        assert_eq!(first.items.len(), 1);
+        assert_eq!(first.items[0].entity_id, Uuid::from_u128(101));
+        let cursor = first.next_cursor.expect("a second row exists");
+        request.pagination = Pagination::Cursor {
+            first: 1,
+            after: Some(cursor),
+        };
+        assert!(matches!(
+            run(request.clone()).await,
+            Err(IndexQueryExecutionError::BudgetExceeded { stage: actual }) if actual == stage
+        ));
+
+        request.pagination = Pagination::Offset {
+            limit: 1,
+            offset: 0,
+        };
+        let offset = run(request).await?;
+        assert_eq!(offset.items, first.items);
+        assert_eq!(offset.exact_count, first.exact_count);
+        assert!(offset.has_more);
+        assert!(offset.next_cursor.is_none());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_nested_projection_over_budget_returns_no_partial_page() -> TestResult<()> {
     let test = PostgresTestDb::setup().await?;
     let fixture = Fixture::new();
