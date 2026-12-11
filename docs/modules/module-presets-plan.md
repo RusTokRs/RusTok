@@ -359,10 +359,15 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   Standard (794 steps) and Iggy (748 steps) plans were byte-identical before
   and after the split. In the diagnostic backend graph with the Order-dependent roots
   and both UI hosts omitted, neither runtime nor AI ↔ Order is linked.
-  The production selector still rejects those missing roots. Embedded Admin
-  pulls Order through Commerce Admin SSR; Storefront pulls Commerce through
-  its Cart, Commerce, Fulfillment, Order and Payment SSR packages. Physical
-  release slicing and live removal remain open.
+  The production server selector still rejects those missing roots. Native
+  Leptos Admin now selects the Order and Commerce UI packages from their
+  respective owners, with matching hydration and embedded SSR edges. Native
+  Admin SSR and Wasm hydration both type-check with and without the two owners;
+  their generated routes and navigation follow the same selection. The
+  diagnostic server graph retains Admin while the historical Order and Commerce
+  packages are migration-only and AI ↔ Order is absent. Storefront still pulls
+  Commerce through its Cart, Commerce, Fulfillment, Order and Payment SSR
+  packages. Full release slicing and live removal remain open.
 - AI ↔ Product follows the same automatic membership rule. It binds to the
   host-selected Product catalogue; matched read and write authority is
   required to save localized copy with a predecessor revision.

@@ -20,14 +20,18 @@
 
 ## Build composition
 
-Default builds select Blog, Forum, Forms and AI UI through explicit
-`ui-*` features. Without default features, `ssr`, `csr` and `hydrate`
+Default builds select Blog, Forum, Forms, AI, Order and Commerce UI through
+explicit `ui-*` features. Without default features, `ssr`, `csr` and `hydrate`
 do not select these packages on their own. AI uses `ui-ai`; Blog's optional
 draft integration uses a weak AI feature edge and cannot activate AI.
 Embedded server SSR selects AI UI only with `mod-ai`; manifest-driven
 standalone/hydration plans select it only with AI membership. Developer
-default Trunk and cargo-leptos profiles retain AI UI. This does not yet
-remove other optional backend/UI dependencies from a Core-only build.
+default Trunk and cargo-leptos profiles retain AI, Order and Commerce UI.
+`ui-order` and `ui-commerce` follow independent reviewed module membership
+in native Admin plans. Embedded SSR forwards them from `mod-order` and
+`mod-commerce` only when Admin is also selected; render-mode features do not
+force either package. This does not admit live membership changes or prove
+physical Core-only composition.
 Blog and Forum Install/Uninstall queue candidates from their target snapshots.
 Build progress does not change the Installed list or the serving menu. A successful
 build is not activation; the running platform keeps its previous selection.

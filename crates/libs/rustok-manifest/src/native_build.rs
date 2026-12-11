@@ -192,6 +192,14 @@ pub fn leptos_features(
         // native membership/lifecycle transition. Do not admit AI candidates
         // merely because the frontend edge is now optional.
         .chain((surface == LeptosSurface::Admin && installed("ai")).then(|| "ui-ai".to_owned()))
+        // Optional Admin packages follow reviewed membership without
+        // admitting native Order or Commerce install/uninstall.
+        .chain(
+            [("order", "ui-order"), ("commerce", "ui-commerce")]
+                .into_iter()
+                .filter(|(slug, _)| surface == LeptosSurface::Admin && installed(slug))
+                .map(|(_, feature)| feature.to_owned()),
+        )
         // Profiles has selectable Storefront UI, not live native membership
         // support. Its backend and other consumers still require Media.
         .chain(
@@ -394,6 +402,93 @@ loop = ["checkout"]
                 .iter()
                 .any(|edge| edge.contains("ui-ai"))
         );
+    }
+
+    #[test]
+    fn order_and_commerce_admin_follow_their_owners_without_admitting_live_membership() {
+        for mode in ["ssr", "hydrate", "csr"] {
+            assert_eq!(
+                leptos_features(LeptosSurface::Admin, mode, |slug| slug == "order"),
+                [mode, "ui-order"]
+            );
+            assert_eq!(
+                leptos_features(LeptosSurface::Admin, mode, |slug| matches!(
+                    slug,
+                    "order" | "commerce"
+                )),
+                [mode, "ui-order", "ui-commerce"]
+            );
+            assert_eq!(
+                leptos_features(LeptosSurface::Admin, mode, |slug| matches!(
+                    slug,
+                    "ai" | "payment"
+                )),
+                [mode, "ui-ai"]
+            );
+            assert_eq!(
+                leptos_features(LeptosSurface::Storefront, mode, |slug| matches!(
+                    slug,
+                    "order" | "commerce"
+                )),
+                [mode]
+            );
+        }
+        for slug in ["order", "commerce"] {
+            assert!(!supports_native_membership_candidate(slug));
+        }
+    }
+
+    #[test]
+    fn order_and_commerce_admin_cargo_preserve_defaults_without_implicit_activation() {
+        let admin: toml::Value =
+            toml::from_str(include_str!("../../../../apps/admin/Cargo.toml")).unwrap();
+        let trunk: toml::Value =
+            toml::from_str(include_str!("../../../../apps/admin/Trunk.toml")).unwrap();
+        let server =
+            ServerFeatureGraph::from_cargo_toml(include_str!("../../../../apps/server/Cargo.toml"))
+                .unwrap();
+        let contains = |list: &toml::Value, item: &str| {
+            list.as_array()
+                .unwrap()
+                .iter()
+                .any(|edge| edge.as_str() == Some(item))
+        };
+        for slug in ["order", "commerce"] {
+            let dep = format!("rustok-{slug}-admin");
+            let ui = format!("ui-{slug}");
+            let dep_edge = format!("dep:{dep}");
+            let embed = format!("rustok-admin?/{ui}");
+
+            assert_eq!(
+                admin["dependencies"][&dep]["optional"].as_bool(),
+                Some(true)
+            );
+            assert!(contains(&admin["features"][&ui], &dep_edge));
+            for mode in ["ssr", "hydrate", "csr"] {
+                assert!(!contains(&admin["features"][mode], &ui));
+                assert!(!contains(&admin["features"][mode], &dep_edge));
+                assert!(!contains(
+                    &admin["features"][mode],
+                    &format!("{dep}/{mode}")
+                ));
+            }
+            for mode in ["ssr", "hydrate"] {
+                assert!(contains(
+                    &admin["features"][mode],
+                    &format!("{dep}?/{mode}")
+                ));
+            }
+            for list in [
+                &admin["features"]["default"],
+                &admin["package"]["metadata"]["leptos"]["bin-features"],
+                &admin["package"]["metadata"]["leptos"]["lib-features"],
+                &trunk["build"]["features"],
+            ] {
+                assert!(contains(list, &ui));
+            }
+            assert!(server.features[&format!("mod-{slug}")].contains(&embed));
+            assert!(!server.features["embed-admin"].contains(&embed));
+        }
     }
 
     #[test]
