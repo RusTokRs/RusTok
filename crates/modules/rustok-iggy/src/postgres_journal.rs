@@ -1054,20 +1054,54 @@ impl PostgresJournalTransport {
     ) -> Result<i64> {
         let generation = Self::consumer_generation(db, route).await?;
         if generation == 2 {
-            let row = db.query_one_raw(Statement::from_sql_and_values(
-                DbBackend::Postgres,
-                "SELECT o.evidence->'target_groups' AS groups
-                 FROM iggy_journal_closed_rebind r JOIN iggy_journal_successor_releases u USING (observation_id)
-                 JOIN iggy_journal_rebind_observations o USING (observation_id)
-                 WHERE r.singleton AND r.target_route = $1",
-                [route.into()],
-            )).await?.ok_or_else(|| Error::Validation("Iggy successor inventory unavailable".into()))?;
-            let boundaries: Vec<IggyCutoverBoundary> = serde_json::from_value(row.try_get::<serde_json::Value>("", "groups")?)?;
-            if boundaries.iter().filter(|b| b.route_fingerprint() == route
-                && b.topic() == topic && b.group_name() == group).count() != 1
-            {
-                return Err(Error::Validation("Iggy consumer is outside the released group inventory".into()));
-            }
+            Self::released_consumer_boundary(db, route, group, topic).await?;
+        }
+        Ok(generation)
+    }
+
+    async fn released_consumer_boundary(
+        db: &impl ConnectionTrait, route: &str, group: &str, topic: &str,
+    ) -> Result<IggyCutoverBoundary> {
+        let row = db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT o.evidence->'target_groups' AS groups
+             FROM iggy_journal_closed_rebind r JOIN iggy_journal_successor_releases u USING (observation_id)
+             JOIN iggy_journal_rebind_observations o USING (observation_id)
+             WHERE r.singleton AND r.target_route = $1
+               AND NOT pg_catalog.row_security_active('iggy_journal_rebind_observations'::regclass)",
+            [route.into()],
+        )).await?.ok_or_else(|| Error::Validation("Iggy successor inventory unavailable".into()))?;
+        let boundaries: Vec<IggyCutoverBoundary> =
+            serde_json::from_value(row.try_get::<serde_json::Value>("", "groups")?)?;
+        let mut matching = boundaries.into_iter().filter(|b|
+            b.route_fingerprint() == route && b.topic() == topic && b.group_name() == group);
+        let boundary = matching.next().ok_or_else(|| Error::Validation(
+            "Iggy consumer is outside the released group inventory".into(),
+        ))?;
+        if matching.next().is_some() || boundary.offsets().is_empty()
+            || boundary.offsets().values().any(Option::is_some)
+        {
+            return Err(Error::Validation("Iggy released consumer boundary is ambiguous or not pristine".into()));
+        }
+        Ok(boundary)
+    }
+
+    /// Runtime startup must verify the actual broker incarnation, not only
+    /// the SQL group name. Use both before and after joining a group. The
+    /// existing broker verification accepts running replicas and does not
+    /// seed/reset offsets. It is an observation, not an administrative lease.
+    pub async fn verify_consumer_group_route(
+        db: &impl ConnectionTrait, broker: &IggyTransport, group: &str, topic: &str,
+    ) -> Result<i64> {
+        broker.verify_admitted_route().await?;
+        let route = broker.admitted_route_fingerprint();
+        let generation = Self::consumer_generation(db, route).await?;
+        if generation == 2 {
+            let boundary = Self::released_consumer_boundary(db, route, group, topic).await?;
+            broker.verify_initialized_cutover(&boundary).await?;
+        }
+        if Self::consumer_generation(db, route).await? != generation {
+            return Err(Error::Validation("Iggy consumer generation changed during broker observation".into()));
         }
         Ok(generation)
     }

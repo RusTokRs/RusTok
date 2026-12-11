@@ -376,3 +376,10 @@ monotonic and cannot change route or slot identity. Publisher and consumers
 require the release, and the consumer group inventory is checked at startup.
 Further route transitions and generation 2 retirement/resume require their
 own settlement protocol. External deployment quiescence is still required.
+
+Generation 2 consumer startup reuses the existing initialized-boundary
+verification against its immutable pristine target boundary, before and
+after joining. Matching names alone do not establish group identity.
+No offset seeding or cursor rewind is performed; already advanced running
+groups may restart on the same admitted incarnation. Later destructive
+broker administration is outside this startup observation.

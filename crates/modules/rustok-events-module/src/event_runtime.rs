@@ -678,21 +678,37 @@ impl IggyConsumerRuntime {
         topic: &str,
         stop: &tokio::sync::watch::Receiver<bool>,
     ) -> std::result::Result<Option<ContractConsumer>, ConsumerOpenError<rustok_core::Error>> {
-        if let Some(db) = &self.journal_db {
-            self.transport.verify_admitted_route().await.map_err(ConsumerOpenError::Open)?;
-            rustok_iggy::postgres_journal::PostgresJournalTransport::consumer_group_generation(
-                db, self.transport.admitted_route_fingerprint(), group, topic,
-            ).await.map_err(ConsumerOpenError::Open)?;
-        }
-        open_iggy_consumer(
+        use rustok_iggy::postgres_journal::PostgresJournalTransport;
+        let generation = match &self.journal_db {
+            Some(db) => Some(PostgresJournalTransport::verify_consumer_group_route(
+                db, &self.transport, group, topic,
+            ).await.map_err(ConsumerOpenError::Open)?),
+            None => None,
+        };
+        let opened = open_iggy_consumer(
             stop,
             || self.transport.open_persistent_contract_consumer_group(group, topic),
             |consumer| async move { consumer.shutdown().await },
-        )
-        .await
-        .map(|opened| {
-            opened.map(|cursor| ContractConsumer::new(cursor, Arc::clone(&self.transport), group.to_owned()))
-        })
+        ).await?;
+        let Some(cursor) = opened else { return Ok(None); };
+        if let (Some(db), Some(expected)) = (&self.journal_db, generation) {
+            let checked = PostgresJournalTransport::verify_consumer_group_route(
+                db, &self.transport, group, topic,
+            ).await.and_then(|actual| {
+                if actual == expected { Ok(()) } else {
+                    Err(rustok_core::Error::Validation("Iggy consumer generation changed while joining".into()))
+                }
+            });
+            if let Err(error) = checked {
+                if let Err(cleanup) = cursor.shutdown().await {
+                    return Err(ConsumerOpenError::Open(rustok_core::Error::External(
+                        format!("{error}; failed to close refused Iggy cursor: {cleanup}"),
+                    )));
+                }
+                return Err(ConsumerOpenError::Open(error));
+            }
+        }
+        Ok(Some(ContractConsumer::new(cursor, Arc::clone(&self.transport), group.to_owned())))
     }
 
     async fn shutdown(&self) -> rustok_core::Result<()> {

@@ -59,9 +59,10 @@ impl IggyModuleConsumer {
         // Verify the migration before joining a group with delivery authority.
         db.execute_unprepared("SELECT 1 FROM iggy_module_completions LIMIT 0")
             .await?;
-        broker.verify_admitted_route().await?;
         let route = broker.admitted_route_fingerprint().to_owned();
-        let generation = PostgresJournalTransport::consumer_group_generation(&db, &route, group_name, topic).await?;
+        let generation = PostgresJournalTransport::verify_consumer_group_route(
+            &db, broker, group_name, topic,
+        ).await?;
         // Refuse missing publication-scope migration before joining.
         db.execute_unprepared(
             "SELECT publication_hash, journal_generation, journal_route, journal_topic FROM iggy_event_publications LIMIT 0",
@@ -69,6 +70,19 @@ impl IggyModuleConsumer {
         let group = broker
             .open_persistent_contract_consumer_group(group_name, topic)
             .await?;
+        let checked = PostgresJournalTransport::verify_consumer_group_route(
+            &db, broker, group_name, topic,
+        ).await.and_then(|actual| {
+            if actual == generation { Ok(()) } else {
+                Err(Error::Validation("Iggy host consumer generation changed while joining".into()))
+            }
+        });
+        if let Err(error) = checked {
+            if let Err(cleanup) = group.shutdown().await {
+                return Err(Error::External(format!("{error}; failed to close refused Iggy host cursor: {cleanup}")));
+            }
+            return Err(error);
+        }
         Ok(Self {
             group,
             db,

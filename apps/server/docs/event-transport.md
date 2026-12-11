@@ -674,3 +674,11 @@ This is a maintenance cutover, not a live switch. Generation 2 reverse cutover,
 further route changes, ordinary cancel-drain and completion compaction are not
 supported yet. Do not perform production release until the migration and
 multi-owner runtime integration tests have passed.
+
+Successor cursor admission verifies the saved physical broker group ID,
+topic/partition incarnations and partition inventory, not just group name.
+Host delivery, standalone contract consumers and the independent build
+dispatcher check before joining and again before exposing the opened cursor;
+failed checks close the cursor without polling or committing offsets. The
+running-group observation does not reset positions and permits replicas.
+It is not a broker-issued lease against later administrative mutations.

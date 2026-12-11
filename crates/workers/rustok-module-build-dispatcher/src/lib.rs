@@ -101,10 +101,10 @@ impl IggyModuleBuildDeliverySource {
         let journal = if PostgresEventJournal::from_bound_checkpoint(&db)
             .await.map_err(|error| error.to_string())?.is_some()
         {
-            transport.verify_admitted_route().await.map_err(|error| error.to_string())?;
             let route = transport.admitted_route_fingerprint().to_owned();
-            let generation = PostgresJournalTransport::consumer_group_generation(&db, &route, MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC)
-                .await.map_err(|error| error.to_string())?;
+            let generation = PostgresJournalTransport::verify_consumer_group_route(
+                &db, &transport, MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC,
+            ).await.map_err(|error| error.to_string())?;
             Some(JournalDeliveryScope { db, route, generation })
         } else {
             None
@@ -120,6 +120,21 @@ impl IggyModuleBuildDeliverySource {
             .open_persistent_consumer_group(MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC)
             .await
             .map_err(|error| error.to_string())?;
+        if let Some(scope) = &journal {
+            let checked = PostgresJournalTransport::verify_consumer_group_route(
+                &scope.db, &transport, MODULE_BUILD_CONSUMER_GROUP, MODULE_BUILD_TOPIC,
+            ).await.map_err(|error| error.to_string()).and_then(|actual| {
+                if actual == scope.generation { Ok(()) } else {
+                    Err("Iggy dispatcher generation changed while joining".to_owned())
+                }
+            });
+            if let Err(error) = checked {
+                if let Err(cleanup) = consumer.shutdown().await {
+                    return Err(format!("{error}; failed to close refused dispatcher cursor: {cleanup}"));
+                }
+                return Err(error);
+            }
+        }
         Ok(Self {
             _transport: transport,
             consumer,
