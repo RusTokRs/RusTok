@@ -111,12 +111,23 @@ pub async fn record_manifest(
     if observation_id.is_nil() || operator_id.is_nil() {
         return Err(eyre::eyre!("Observation and operator IDs must be non-nil UUIDs"));
     }
-    observe_manifest(path, Some((observation_id, operator_id))).await
+    observe_manifest(path, Some((observation_id, operator_id, false))).await
+}
+
+pub async fn commit_closed_manifest(
+    path: &Path,
+    observation_id: uuid::Uuid,
+    operator_id: uuid::Uuid,
+) -> eyre::Result<serde_json::Value> {
+    if observation_id.is_nil() || operator_id.is_nil() {
+        return Err(eyre::eyre!("Observation and operator IDs must be non-nil UUIDs"));
+    }
+    observe_manifest(path, Some((observation_id, operator_id, true))).await
 }
 
 async fn observe_manifest(
     path: &Path,
-    record: Option<(uuid::Uuid, uuid::Uuid)>,
+    record: Option<(uuid::Uuid, uuid::Uuid, bool)>,
 ) -> eyre::Result<serde_json::Value> {
     let file = File::open(path).map_err(|_| eyre::eyre!("Cannot open preflight manifest"))?;
     let metadata = file.metadata().map_err(|_| eyre::eyre!("Cannot inspect preflight manifest"))?;
@@ -167,7 +178,11 @@ async fn observe_manifest(
         }
     };
     let result = match record {
-        Some((observation_id, operator_id)) => old.record_journal_source_rebind_observation(
+        Some((observation_id, operator_id, true)) => old.commit_closed_journal_rebind(
+            &db, &target, &manifest.old_required_groups, &manifest.target_required_groups,
+            &owners, observation_id, operator_id,
+        ).await,
+        Some((observation_id, operator_id, false)) => old.record_journal_source_rebind_observation(
             &db, &target, &manifest.old_required_groups, &manifest.target_required_groups,
             &owners, observation_id, operator_id,
         ).await,

@@ -589,3 +589,20 @@ only be consumed in generation 1 with an exact semantic digest. The consumer
 requires the publication-scope migration and admission row lock privileges.
 The SQL fence does not encompass the subsequent broker ACK; external worker
 quiescence is still mandatory before a route transition.
+
+### Atomic closed first journal handover
+
+**Maintenance only; do not run on a deployment that must resume service.**
+After all migrations and full binary upgrades, the explicit command
+`rustok-server commit-closed-journal-rebind manifest.json <observation-uuid> <operator-uuid> --attest-offline`
+repeats the complete preflight and commits the first generation change
+(1 to 2), immutable observation and closed transition in one SQL transaction.
+The admitted LSN is unchanged. The retained transition references the closed
+admission marker, preventing its removal, and records the exact replay floor.
+Publisher startup participates in the checkpoint relation fence.
+Generation 2 refuses publisher and host consumer startup; normal cancel-drain
+cannot reopen it. Owner namespace activation is not performed. All external
+workers and administrators must remain stopped. There is no activation or
+reverse command in this release. If output/observer shutdown fails after
+commit, inspect the checkpoint and immutable transition before taking further
+action; do not retry as if it were an uncommitted observation.

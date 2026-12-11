@@ -422,3 +422,104 @@ impl MigrationTrait for JournalPublicationGenerationMigration {
         Ok(())
     }
 }
+
+
+/// Atomic first route handover; the successor stays closed until a separate
+/// activation protocol is implemented.
+pub struct JournalClosedRebindMigration;
+
+impl MigrationName for JournalClosedRebindMigration {
+    fn name(&self) -> &str {
+        "m20261211_000302_create_iggy_closed_journal_rebind"
+    }
+}
+
+#[async_trait::async_trait]
+impl MigrationTrait for JournalClosedRebindMigration {
+    fn use_transaction(&self) -> Option<bool> { Some(true) }
+
+    async fn up(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint IN ACCESS EXCLUSIVE MODE NOWAIT;
+            CREATE TABLE iggy_journal_closed_rebind (
+                singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+                observation_id uuid NOT NULL UNIQUE REFERENCES iggy_journal_rebind_observations(observation_id),
+                old_route varchar(64) NOT NULL CHECK (old_route ~ '^[0-9a-f]{64}$'),
+                target_route varchar(64) NOT NULL CHECK (target_route ~ '^[0-9a-f]{64}$' AND target_route <> old_route),
+                drain_lsn pg_lsn NOT NULL CHECK (drain_lsn > '0/0'),
+                replay_floor pg_lsn NOT NULL CHECK (replay_floor >= drain_lsn),
+                committed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+                FOREIGN KEY (singleton, drain_lsn) REFERENCES iggy_journal_admission(singleton, drain_lsn)
+            );
+            CREATE TRIGGER iggy_closed_rebind_row_guard
+                BEFORE UPDATE OR DELETE ON iggy_journal_closed_rebind
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_event_evidence();
+            CREATE TRIGGER iggy_closed_rebind_truncate_guard
+                BEFORE TRUNCATE ON iggy_journal_closed_rebind
+                FOR EACH STATEMENT EXECUTE FUNCTION iggy_guard_event_evidence();
+            CREATE FUNCTION iggy_guard_checkpoint_generation() RETURNS trigger
+            LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
+            DECLARE authorized boolean;
+            BEGIN
+                IF OLD.generation <> 1 THEN
+                    RAISE EXCEPTION 'Iggy successor journal is closed pending activation';
+                END IF;
+                IF NEW.generation = OLD.generation AND
+                   (NEW.broker_route IS NOT DISTINCT FROM OLD.broker_route OR
+                    (OLD.broker_route IS NULL AND NEW.broker_route IS NOT NULL)) THEN
+                    RETURN NEW;
+                END IF;
+                EXECUTE format(
+                    'SELECT EXISTS (SELECT 1 FROM %I.iggy_journal_closed_rebind r
+                      WHERE r.singleton AND r.old_route = $1 AND r.target_route = $2
+                        AND r.replay_floor = $3)',
+                    TG_TABLE_SCHEMA
+                ) INTO authorized USING OLD.broker_route, NEW.broker_route, OLD.admitted_lsn;
+                IF NEW.generation <> 2 OR authorized IS DISTINCT FROM true
+                   OR NEW.admitted_lsn IS DISTINCT FROM OLD.admitted_lsn
+                   OR NEW.initial_lsn IS DISTINCT FROM OLD.initial_lsn
+                   OR NEW.slot_name IS DISTINCT FROM OLD.slot_name
+                   OR NEW.system_id IS DISTINCT FROM OLD.system_id
+                   OR NEW.database_oid IS DISTINCT FROM OLD.database_oid
+                   OR NEW.publication_oid IS DISTINCT FROM OLD.publication_oid THEN
+                    RAISE EXCEPTION 'Iggy journal route change requires exact closed transition';
+                END IF;
+                RETURN NEW;
+            END;
+            $$;
+            REVOKE ALL ON FUNCTION iggy_guard_checkpoint_generation() FROM PUBLIC;
+            CREATE TRIGGER iggy_checkpoint_generation_guard
+                BEFORE UPDATE ON iggy_journal_checkpoint
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_checkpoint_generation();
+            CREATE TRIGGER iggy_checkpoint_delete_guard
+                BEFORE DELETE ON iggy_journal_checkpoint
+                FOR EACH ROW EXECUTE FUNCTION iggy_guard_event_evidence();
+            CREATE TRIGGER iggy_checkpoint_truncate_guard
+                BEFORE TRUNCATE ON iggy_journal_checkpoint
+                FOR EACH STATEMENT EXECUTE FUNCTION iggy_guard_event_evidence();",
+        ).await?;
+        Ok(())
+    }
+
+    async fn down(&self, manager: &SchemaManager) -> Result<(), DbErr> {
+        if manager.get_database_backend() != DbBackend::Postgres { return Ok(()); }
+        manager.get_connection().execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_closed_rebind IN ACCESS EXCLUSIVE MODE NOWAIT;
+            DO $$
+            BEGIN
+                IF EXISTS (SELECT 1 FROM iggy_journal_closed_rebind)
+                   OR EXISTS (SELECT 1 FROM iggy_journal_checkpoint WHERE generation <> 1) THEN
+                    RAISE EXCEPTION 'Retain the committed Iggy journal transition';
+                END IF;
+            END;
+            $$;
+            DROP TRIGGER iggy_checkpoint_generation_guard ON iggy_journal_checkpoint;
+            DROP TRIGGER iggy_checkpoint_delete_guard ON iggy_journal_checkpoint;
+            DROP TRIGGER iggy_checkpoint_truncate_guard ON iggy_journal_checkpoint;
+            DROP FUNCTION iggy_guard_checkpoint_generation();
+            DROP TABLE iggy_journal_closed_rebind;",
+        ).await?;
+        Ok(())
+    }
+}

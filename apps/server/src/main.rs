@@ -50,7 +50,8 @@ fn main() -> eyre::Result<()> {
     }
     #[cfg(all(feature = "mod-forum", feature = "mod-social_graph"))]
     if let [command, manifest, observation, operator, attestation] = args.as_slice() {
-        if command == OsStr::new("record-journal-rebind")
+        if (command == OsStr::new("record-journal-rebind")
+            || command == OsStr::new("commit-closed-journal-rebind"))
             && attestation == OsStr::new("--attest-offline")
         {
             let parse_id = |value: &OsStr| -> eyre::Result<uuid::Uuid> {
@@ -63,11 +64,18 @@ fn main() -> eyre::Result<()> {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
-            let evidence = runtime.block_on(
-                rustok_server::services::journal_rebind_preflight::record_manifest(
-                    std::path::Path::new(manifest), observation_id, operator_id,
-                ),
-            )?;
+            let evidence = runtime.block_on(async {
+                use rustok_server::services::journal_rebind_preflight;
+                if command == OsStr::new("commit-closed-journal-rebind") {
+                    journal_rebind_preflight::commit_closed_manifest(
+                        std::path::Path::new(manifest), observation_id, operator_id,
+                    ).await
+                } else {
+                    journal_rebind_preflight::record_manifest(
+                        std::path::Path::new(manifest), observation_id, operator_id,
+                    ).await
+                }
+            })?;
             #[allow(clippy::print_stdout)]
             {
                 println!("{}", serde_json::to_string_pretty(&evidence)?);

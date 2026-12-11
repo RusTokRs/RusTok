@@ -340,3 +340,15 @@ rows are allowed only in generation 1. Raw broker payload digest remains a
 separate completion replay check. The completion transaction fences offline
 preflight before effects, and holds a shared admission row lock until commit.
 Generation advancement and checkpoint rebinding are not implemented here.
+
+### Closed first journal rebind
+
+The first closed transition atomically records the fresh global observation
+and exact drain/replay boundary, then changes the checkpoint route and
+generation from 1 to 2 without advancing LSNs. The admission foreign key
+keeps the old drain marker closed. Checkpoint updates in generation 2 and
+normal publisher/host consumer startup are refused pending a separate
+activation protocol. Publisher startup takes a transaction-bound checkpoint
+relation lock until replication has started. This is not a live migration:
+external broker and owner workers must remain stopped and no runtime is
+activated. A committed transition cannot be rolled back by migration.

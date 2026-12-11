@@ -193,14 +193,21 @@ impl PostgresEventJournal {
                 "the event journal requires persisted Iggy acknowledgements".to_owned(),
             ));
         }
-        let before = self.read_slot(db, &publication).await?;
+        // Startup is part of the maintenance fence. Use this connection
+        // for all SQL reads and the initial bind until the slot is active.
+        let startup = db.begin().await?;
+        startup.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+        startup.execute_unprepared(
+            "LOCK TABLE iggy_journal_checkpoint IN ROW EXCLUSIVE MODE NOWAIT",
+        ).await?;
+        let before = self.read_slot(&startup, &publication).await?;
         if before.active_pid.is_some() {
             return Err(Error::External(
                 "PostgreSQL event journal slot already has a reader".into(),
             ));
         }
         let route = broker.admitted_route_fingerprint();
-        self.verify_checkpoint(db, &before, route).await?;
+        self.verify_checkpoint(&startup, &before, route).await?;
         broker.verify_admitted_route().await?;
         config.start_lsn = Lsn::ZERO;
         config.ack_lsn = Some(Lsn::ZERO);
@@ -227,15 +234,16 @@ impl PostgresEventJournal {
         })?;
         client.start().await.map_err(replication_error)?;
         client.wait_started().await.map_err(replication_error)?;
-        let mut after = self.read_slot(db, &publication).await?;
+        let mut after = self.read_slot(&startup, &publication).await?;
         if after.active_pid.take() != Some(pid) || before != after {
             return Err(Error::External(
                 "PostgreSQL event journal slot changed while opening the reader".into(),
             ));
         }
-        if !self.verify_checkpoint(db, &after, route).await? {
-            self.bind_broker_route(db, pid, route).await?;
+        if !self.verify_checkpoint(&startup, &after, route).await? {
+            self.bind_broker_route(&startup, pid, route).await?;
         }
+        startup.commit().await?;
         Ok(PostgresJournalPublisher {
             client,
             broker,
@@ -333,10 +341,17 @@ impl PostgresEventJournal {
 
     async fn verify_checkpoint(
         &self,
-        db: &DatabaseConnection,
+        db: &impl ConnectionTrait,
         slot: &JournalSlot,
         route: &str,
     ) -> Result<bool> {
+        let active = db.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT 1 FROM iggy_journal_checkpoint WHERE singleton AND generation = 1",
+        )).await?;
+        if active.is_none() {
+            return Err(Error::Validation("Iggy successor publisher activation is not admitted".into()));
+        }
         match self.checkpoint_broker_route(db, slot).await?.as_deref() {
             None => Ok(false),
             Some(saved) if saved == route => Ok(true),
@@ -377,7 +392,7 @@ impl PostgresEventJournal {
 
     async fn bind_broker_route(
         &self,
-        db: &DatabaseConnection,
+        db: &impl ConnectionTrait,
         pid: i32,
         route: &str,
     ) -> Result<()> {
@@ -964,7 +979,7 @@ impl PostgresJournalTransport {
         let row = db.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "SELECT generation FROM iggy_journal_checkpoint
-             WHERE singleton AND broker_route = $1
+             WHERE singleton AND broker_route = $1 AND generation = 1
                AND NOT EXISTS (SELECT 1 FROM iggy_journal_retirement)
                AND NOT pg_catalog.row_security_active('iggy_journal_checkpoint'::regclass)
                AND NOT pg_catalog.row_security_active('iggy_journal_retirement'::regclass)",
@@ -1225,6 +1240,72 @@ impl PostgresJournalTransport {
         Ok(())
     }
 
+    /// Commit the first route change while leaving successor admission closed.
+    /// Trusted offline Events composition only: all owner, neutral and broker
+    /// checks must have just run on this transaction. A saved observation
+    /// alone is not authorization. No runtime can activate generation 2 yet.
+    pub async fn commit_closed_first_rebind_on(
+        txn: &DatabaseTransaction,
+        observation_id: Uuid,
+        operator_id: Uuid,
+        old_route: &str,
+        target_route: &str,
+        evidence: &serde_json::Value,
+    ) -> Result<()> {
+        if txn.get_database_backend() != DbBackend::Postgres || old_route == target_route {
+            return Err(Error::Validation("Invalid closed journal transition".into()));
+        }
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN EXCLUSIVE MODE NOWAIT",
+        ).await?;
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_event_publications, iggy_module_completions IN SHARE MODE NOWAIT",
+        ).await?;
+        let wal = Self::verify_offline_wal_drain_on(txn, old_route).await?;
+        if evidence.get("source").and_then(|source| source.get("wal")) != Some(&wal)
+            || evidence.get("old_route").and_then(serde_json::Value::as_str) != Some(old_route)
+            || evidence.get("target_route").and_then(serde_json::Value::as_str) != Some(target_route)
+        {
+            return Err(Error::Validation("Iggy closed transition evidence changed".into()));
+        }
+        Self::verify_first_rebind_host_history_on(txn, old_route).await?;
+        Self::verify_first_rebind_publication_scope_on(txn, old_route).await?;
+        let confirmed = wal.get("confirmed_lsn").and_then(serde_json::Value::as_str)
+            .ok_or_else(|| Error::Validation("Iggy replay floor unavailable".into()))?;
+        Self::record_offline_rebind_observation_on(txn, observation_id, operator_id, evidence).await?;
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_closed_rebind IN EXCLUSIVE MODE NOWAIT",
+        ).await?;
+        let inserted = txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO iggy_journal_closed_rebind
+                (observation_id, old_route, target_route, drain_lsn, replay_floor)
+             SELECT $1, $2, $3, a.drain_lsn, c.admitted_lsn
+             FROM iggy_journal_admission a CROSS JOIN iggy_journal_checkpoint c
+             WHERE a.singleton AND c.singleton AND c.generation = 1
+               AND c.broker_route = $2 AND c.admitted_lsn = $4::text::pg_lsn
+               AND a.drain_lsn BETWEEN c.initial_lsn AND c.admitted_lsn
+               AND NOT EXISTS (SELECT 1 FROM iggy_journal_retirement)
+               AND NOT pg_catalog.row_security_active('iggy_journal_closed_rebind'::regclass)
+               AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
+            [observation_id.into(), old_route.into(), target_route.into(), confirmed.into()],
+        )).await?;
+        if inserted.rows_affected() != 1 {
+            return Err(Error::Validation("Iggy closed transition could not reserve exact replay floor".into()));
+        }
+        let updated = txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "UPDATE iggy_journal_checkpoint SET broker_route = $2, generation = 2
+             WHERE singleton AND generation = 1 AND broker_route = $1
+               AND admitted_lsn = $3::text::pg_lsn",
+            [old_route.into(), target_route.into(), confirmed.into()],
+        )).await?;
+        if updated.rows_affected() != 1 {
+            return Err(Error::Validation("Iggy closed transition lost checkpoint authority".into()));
+        }
+        Ok(())
+    }
+
     /// Records irreversible journal retirement in the same transaction as the host profile.
     pub async fn retire_in_transaction(
         &self,
@@ -1299,6 +1380,7 @@ impl PostgresJournalTransport {
                 DbBackend::Postgres,
                 "UPDATE iggy_journal_admission SET drain_lsn = NULL
              WHERE singleton AND drain_lsn = $1::text::pg_lsn
+               AND EXISTS (SELECT 1 FROM iggy_journal_checkpoint WHERE singleton AND generation = 1)
                AND pg_catalog.current_setting('synchronous_commit') <> 'off'",
                 [through.to_string().into()],
             ))

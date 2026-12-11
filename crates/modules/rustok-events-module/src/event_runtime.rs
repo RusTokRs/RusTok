@@ -244,7 +244,27 @@ impl OfflineContractDrainObserver {
         }
         self.observe_journal_source_rebind(
             db, target, old_required_groups, target_required_groups, owners,
-            Some((observation_id, operator_id)),
+            Some((observation_id, operator_id, false)),
+        ).await
+    }
+
+    /// First closed handover only. No successor runtime is activated.
+    pub async fn commit_closed_journal_rebind(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+        observation_id: uuid::Uuid,
+        operator_id: uuid::Uuid,
+    ) -> rustok_core::Result<serde_json::Value> {
+        if observation_id.is_nil() || operator_id.is_nil() {
+            return Err(rustok_core::Error::Validation("Invalid journal transition identity".into()));
+        }
+        self.observe_journal_source_rebind(
+            db, target, old_required_groups, target_required_groups, owners,
+            Some((observation_id, operator_id, true)),
         ).await
     }
 
@@ -255,7 +275,7 @@ impl OfflineContractDrainObserver {
         old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
         target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
         owners: &[&dyn OfflineOwnerRouteSettlement],
-        record: Option<(uuid::Uuid, uuid::Uuid)>,
+        record: Option<(uuid::Uuid, uuid::Uuid, bool)>,
     ) -> rustok_core::Result<serde_json::Value> {
         use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
         use rustok_iggy::postgres_journal::PostgresJournalTransport;
@@ -368,15 +388,24 @@ impl OfflineContractDrainObserver {
                 "target_groups": new,
                 "owner_pairs": owner_pairs,
             });
-            if let Some((observation_id, operator_id)) = record {
-                PostgresJournalTransport::record_offline_rebind_observation_on(
-                    &txn, observation_id, operator_id, &evidence,
-                ).await?;
+            if let Some((observation_id, operator_id, commit_closed)) = record {
+                if commit_closed {
+                    PostgresJournalTransport::commit_closed_first_rebind_on(
+                        &txn, observation_id, operator_id,
+                        self.broker.route_fingerprint(), target.broker.route_fingerprint(), &evidence,
+                    ).await?;
+                } else {
+                    PostgresJournalTransport::record_offline_rebind_observation_on(
+                        &txn, observation_id, operator_id, &evidence,
+                    ).await?;
+                }
                 Ok(serde_json::json!({
                     "observation_id": observation_id,
                     "operator_id": operator_id,
                     "evidence": evidence,
                     "authorizes_rebind": false,
+                    "closed_rebind_committed": commit_closed,
+                    "successor_activation_admitted": false,
                 }))
             } else {
                 Ok(evidence)
