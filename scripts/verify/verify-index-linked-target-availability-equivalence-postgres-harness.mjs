@@ -33,7 +33,7 @@ const harness = requireMarkers(harnessPath, [
   'pricing_pending_refresh_cannot_acknowledge_a_newer_revision',
   'pricing_snapshot_applies_and_deletes_only_the_selected_price_scope',
   'pricing_discovers_pending_work_through_the_tenant_product_scan',
-  'pricing_processes_only_discovered_live_variants_on_each_page',
+  'pricing_processes_exact_discovered_live_and_deleted_revisions',
   'refresh_pending_base_price_index_batch(',
   'injected EUR Index failure',
   'replace_price_configuration',

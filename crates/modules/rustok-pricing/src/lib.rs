@@ -41,7 +41,7 @@ pub use ports::{
 pub use services::{
     ActivePriceListOption, AdminPricingPrice, AdminPricingProductDetail, AdminPricingProductList,
     AdminPricingProductListItem, AdminPricingProductTranslation, AdminPricingVariant,
-    BootstrapService, CreatePriceListOwnerInput, PendingBasePriceRefresh,
+    BootstrapService, CreatePriceListOwnerInput, DeletedBasePriceProof, PendingBasePriceRefresh,
     PendingBasePriceRefreshPage, PriceAdjustmentKind, PriceAdjustmentPreview,
     PriceListOwnerService, PriceListOwnerSnapshot, PriceListOwnerTranslationInput, PriceListRule,
     PriceListRuleKind, PriceListTranslationExactLocaleApply,

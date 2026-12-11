@@ -70,8 +70,7 @@ drained queue: a newer revision may have superseded the snapshot.
 
 No scheduler, subscription, public endpoint or grant is installed. These rows
 confer no tenant or Product authority. Before enabling a global worker, bind
-the Index destination, resolve retained Variant deletion through the Product
-owner and reconcile the baseline. There is no live configuration replacement
+the Index destination and reconcile the baseline. There is no live configuration replacement
 API: fence running passes, use a fresh configuration ID and rebuild when
 scopes change. The row lock fences completion, not historical Index writes
 from an in-flight pass. Do not silently reuse a prior configuration ID. Do not use this single checkpoint to acknowledge fan-out consumers
@@ -89,7 +88,11 @@ Distribution can process an explicit, bounded page directly: it rereads the
 selected Products in every configured scope, then applies only the live SKU,
 parent and Pricing revision tuples actually discovered on that page. A
 pending sibling outside the page or a newer revision waits for a later scan.
-Retained deletions are returned to the caller and are not acknowledged.
+For retained deletion hints the runner performs a fresh keyed Product-owner
+read and checks in PostgreSQL that no base-price row remains, at that exact
+pending Pricing revision. Missing identities, live Variants, or delayed
+Pricing deletes remain pending. Proven deletions write only the scoped Price
+tombstones and use the same all-scopes and configuration fence before completion.
 
 ## Purpose
 

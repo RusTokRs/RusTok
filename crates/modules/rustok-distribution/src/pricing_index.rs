@@ -12,7 +12,10 @@ use rustok_index::{
     PostgresMutationStore, PostgresSchemaRegistrationStore, SchemaRef, SchemaRegistry,
     SchemaVersion, derive_index_schema_source_event_id,
 };
-use rustok_pricing::{PendingBasePriceRefresh, PricingService, StorefrontVariantBasePriceSnapshot};
+use rustok_pricing::{
+    DeletedBasePriceProof, PendingBasePriceRefresh, PricingService,
+    StorefrontVariantBasePriceSnapshot,
+};
 use rustok_product::{ProductVariantReplayPort, ProductVariantReplayScan};
 use sea_orm::{DatabaseConnection, DbBackend, DbErr, TransactionTrait};
 use thiserror::Error;
@@ -82,14 +85,15 @@ pub struct BasePriceIndexDiscoveryRequest {
 #[derive(Debug, PartialEq, Eq)]
 pub struct BasePriceIndexDiscoveryReport {
     pub refresh: BasePriceIndexRefreshReport,
-    pub deferred_live: usize,
+    pub deferred: usize,
+    /// Retained deletion hints observed on the page, including completed work.
     pub retained_deletions: Vec<PendingBasePriceRefresh>,
     pub next_after_variant_id: Option<Uuid>,
 }
 
-/// Discover and process only the exact live SKU revisions on this Product
-/// page. A newer revision or a sibling outside the page is left pending.
-/// Retained deletions are reported separately and are never acknowledged here.
+/// Process exact live or retained-deleted SKU revisions on this Product page.
+/// A newer revision, a sibling outside the page or an unproven deletion
+/// is left pending. All configured scopes must commit before acknowledgement.
 pub async fn refresh_discovered_base_price_index_page(
     db: &DatabaseConnection,
     pricing: &PricingService,
@@ -110,7 +114,7 @@ pub async fn refresh_discovered_base_price_index_page(
     }
     tokio::time::timeout(Duration::from_millis(budget), async move {
         let page = pricing
-            .discover_pending_base_price_refreshes(product, request.context, request.scan)
+            .discover_pending_base_price_refreshes(product, request.context.clone(), request.scan)
             .await?;
         let mut selected = BTreeMap::new();
         let mut products = BTreeSet::new();
@@ -123,7 +127,20 @@ pub async fn refresh_discovered_base_price_index_page(
                 retained_deletions.push(row);
             }
         }
-        let refresh = if products.is_empty() {
+        let deletions = if retained_deletions.is_empty() {
+            None
+        } else {
+            let expected = retained_deletions
+                .iter()
+                .map(|row| (row.variant_id, row.base_price_revision))
+                .collect();
+            Some(
+                pricing
+                    .prove_deleted_base_price_refreshes(product, request.context, &expected)
+                    .await?,
+            )
+        };
+        let refresh = if products.is_empty() && deletions.is_none() {
             BasePriceIndexRefreshReport {
                 candidates: 0,
                 completed: 0,
@@ -135,11 +152,12 @@ pub async fn refresh_discovered_base_price_index_page(
                 products.into_iter().collect(),
                 request.scopes,
                 Some(&selected),
+                deletions.as_ref(),
             )
             .await?
         };
         Ok(BasePriceIndexDiscoveryReport {
-            deferred_live: selected.len() - refresh.completed,
+            deferred: selected.len() + retained_deletions.len() - refresh.completed,
             refresh,
             retained_deletions,
             next_after_variant_id: page.next_after_variant_id,
@@ -186,7 +204,7 @@ pub async fn refresh_pending_base_price_index_batch(
     let budget = refresh_budget(db, &scopes)?;
     tokio::time::timeout(
         Duration::from_millis(budget),
-        refresh_base_price_index_rows(db, pricing, product_ids, scopes, None),
+        refresh_base_price_index_rows(db, pricing, product_ids, scopes, None, None),
     )
     .await
     .map_err(|_| BasePriceIndexRefreshError::Deadline)?
@@ -198,13 +216,25 @@ async fn refresh_base_price_index_rows(
     product_ids: Vec<Uuid>,
     scopes: Vec<(PortContext, String)>,
     selected: Option<&BTreeMap<Uuid, (Uuid, i64)>>,
+    deletions: Option<&DeletedBasePriceProof>,
 ) -> Result<BasePriceIndexRefreshReport, BasePriceIndexRefreshError> {
     let mut snapshots = Vec::<StorefrontVariantBasePriceSnapshot>::with_capacity(scopes.len());
     let mut scope_keys = BTreeSet::new();
     for (context, currency) in scopes {
-        let snapshot = pricing
-            .read_storefront_variant_base_price_snapshot(context, product_ids.clone(), currency)
-            .await?;
+        let snapshot = if let Some(deletions) = deletions {
+            pricing
+                .read_storefront_variant_base_price_refresh_snapshot(
+                    context,
+                    product_ids.clone(),
+                    currency,
+                    deletions,
+                )
+                .await?
+        } else {
+            pricing
+                .read_storefront_variant_base_price_snapshot(context, product_ids.clone(), currency)
+                .await?
+        };
         if !scope_keys.insert((
             snapshot.channel_id(),
             snapshot.channel_slug().to_owned(),
@@ -214,6 +244,7 @@ async fn refresh_base_price_index_rows(
         }
         if let Some(first) = snapshots.first()
             && (first.tenant_id() != snapshot.tenant_id()
+                || first.deleted_revisions() != snapshot.deleted_revisions()
                 || !first
                     .items()
                     .iter()
@@ -243,6 +274,13 @@ async fn refresh_base_price_index_rows(
                     && selected.get(&variant_id) == Some(&(product_id, revision)))
                 .then_some(variant_id)
             })
+            .chain(
+                first
+                    .deleted_revisions()
+                    .keys()
+                    .copied()
+                    .filter(|id| pending.contains(id)),
+            )
             .collect();
     }
     if !pending.is_empty() {
@@ -349,14 +387,30 @@ async fn apply_base_price_index_rows(
     let mut registry = SchemaRegistry::new();
     registry.register_batch([schema.clone()])?;
 
-    let mut deliveries = Vec::with_capacity(snapshot.items().len());
-    for row in snapshot.items() {
-        if pending.is_some_and(|ids| !ids.contains(&row.item.variant_id)) {
+    let mut deliveries =
+        Vec::with_capacity(snapshot.items().len() + snapshot.deleted_revisions().len());
+    let rows = snapshot
+        .items()
+        .iter()
+        .map(|row| {
+            (
+                row.item.variant_id,
+                row.base_price_revision,
+                row.item.price.as_ref(),
+            )
+        })
+        .chain(
+            snapshot
+                .deleted_revisions()
+                .iter()
+                .map(|(&id, &revision)| (id, revision, None)),
+        );
+    for (variant_id, revision, price) in rows {
+        if pending.is_some_and(|ids| !ids.contains(&variant_id)) {
             continue;
         }
-        let source_version = u64::try_from(row.base_price_revision)
-            .map_err(|_| BasePriceIndexApplyError::InvalidRevision)?;
-        let variant_id = row.item.variant_id;
+        let source_version =
+            u64::try_from(revision).map_err(|_| BasePriceIndexApplyError::InvalidRevision)?;
         let entity_id = base_price_index_entity_id(
             variant_id,
             snapshot.channel_id(),
@@ -377,7 +431,7 @@ async fn apply_base_price_index_rows(
             None,
             source_version,
         )?;
-        let mutation = if let Some(price) = &row.item.price {
+        let mutation = if let Some(price) = price {
             IndexMutation::Upsert {
                 event_id,
                 record: IndexRecord {

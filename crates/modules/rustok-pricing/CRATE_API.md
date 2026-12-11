@@ -56,7 +56,10 @@
   a new claim or an event contract. The embedded discoverer pages the
   selected Product Variant replay owner, verifies the tenant and cursor,
   then intersects only those identities with pending Pricing revisions.
-  Its results are work hints, not mutation authority.
+  Its results are work hints, not mutation authority. The deletion path
+  reloads exact Product tombstones and proves the absence of all Pricing
+  base rows at the pending revision. That proof can be attached to an owner-
+  admitted snapshot for the same tenant and explicit Channel/currency scope.
 - `PricingWritePort` operations: `upsert_variant_price`, `set_price_list_scope`,
   `apply_variant_discount`, `set_price_list_percentage_rule`.
 

@@ -559,10 +559,11 @@ needed for Direct.
       The embedded discovery page intersects pending prices with the selected
       Product owner's tenant-scoped Variant scan, retaining deletion hints
       without claiming mutation authority. An explicit one-page runner fences
-      refresh to the exact discovered live SKU, parent and price revision,
+      live refresh to the discovered SKU, parent and price revision. It applies
+      deletions only after a fresh Product tombstone and Pricing absence check,
       and preserves continuation across empty work pages. Scheduling,
-      destination binding, deleted-Variant application, current query admission
-      and live delivery are still pending. Contextual
+      destination binding, current query admission and live delivery are still
+      pending. Contextual
       price-list, regional, quantity and time-window rules are not admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.

@@ -1160,7 +1160,7 @@ mod m8_base_price {
 
     #[tokio::test]
     #[ignore = "requires an isolated PostgreSQL database"]
-    async fn pricing_processes_only_discovered_live_variants_on_each_page() -> TestResult<()> {
+    async fn pricing_processes_exact_discovered_live_and_deleted_revisions() -> TestResult<()> {
         let Some(database) = TestDatabase::setup().await? else {
             return Ok(());
         };
@@ -1173,7 +1173,8 @@ mod m8_base_price {
     async fn exercise_discovered_price_refresh(database: &TestDatabase) -> TestResult<()> {
         use rustok_distribution::pricing_index::{
             BasePriceIndexDiscoveryRequest, BasePriceIndexRefreshError,
-            BasePriceIndexRefreshReport, base_price_index_entity_id, base_price_index_schema,
+            BasePriceIndexRefreshReport, apply_base_price_index_snapshot,
+            base_price_index_entity_id, base_price_index_schema,
             refresh_discovered_base_price_index_page,
         };
         use rustok_pricing::PendingBasePriceRefresh;
@@ -1294,7 +1295,7 @@ mod m8_base_price {
                 completed: 0
             }
         );
-        assert_eq!(raced.deferred_live, 1);
+        assert_eq!(raced.deferred, 1);
         assert_eq!(
             pending_revision(&database.source, VARIANT_A_ID).await?,
             Some(3)
@@ -1308,7 +1309,7 @@ mod m8_base_price {
                 completed: 1
             }
         );
-        assert_eq!(first.deferred_live, 0);
+        assert_eq!(first.deferred, 0);
         assert!(first.retained_deletions.is_empty());
         assert_eq!(first.next_after_variant_id, Some(VARIANT_A_ID));
         assert_eq!(
@@ -1370,6 +1371,81 @@ mod m8_base_price {
             2,
         );
 
+        writer.execute_unprepared(&format!(
+            "UPDATE prices SET amount = 2600, amount_decimal = 26.00 WHERE variant_id = '{EXTRA_VARIANT_ID}'"
+        )).await?;
+        let stale = pricing
+            .read_storefront_variant_base_price_snapshot(
+                context.clone(),
+                vec![PRODUCT_A_ID],
+                "USD".to_owned(),
+            )
+            .await?;
+        let expected_live = BTreeMap::from([(EXTRA_VARIANT_ID, 3)]);
+        let not_deleted = pricing
+            .prove_deleted_base_price_refreshes(&product, context.clone(), &expected_live)
+            .await?;
+        assert!(
+            pricing
+                .read_storefront_variant_base_price_refresh_snapshot(
+                    context.clone(),
+                    vec![],
+                    "USD".to_owned(),
+                    &not_deleted,
+                )
+                .await?
+                .deleted_revisions()
+                .is_empty()
+        );
+        assert_eq!(
+            pending_revision(&database.source, EXTRA_VARIANT_ID).await?,
+            Some(3)
+        );
+
+        // Model a selected remote Product owner whose tombstone is already
+        // visible while the independently stored Pricing base row still exists.
+        use rustok_product::{
+            ProductVariantReplayEntry, ProductVariantReplayPage, ProductVariantReplayPort,
+            ProductVariantReplayState,
+        };
+        struct RemoteDeletion;
+        #[async_trait::async_trait]
+        impl ProductVariantReplayPort for RemoteDeletion {
+            async fn scan_variant_replay(
+                &self,
+                _: PortContext,
+                _: ProductVariantReplayScan,
+            ) -> Result<ProductVariantReplayPage, rustok_api::PortError> {
+                unreachable!("the exact deletion check must use a keyed read")
+            }
+
+            async fn load_variant_replay(
+                &self,
+                _: PortContext,
+                ids: Vec<Uuid>,
+            ) -> Result<Vec<ProductVariantReplayEntry>, rustok_api::PortError> {
+                assert_eq!(ids, [EXTRA_VARIANT_ID]);
+                Ok(vec![ProductVariantReplayEntry {
+                    tenant_id: TENANT_ID,
+                    variant_id: EXTRA_VARIANT_ID,
+                    source_version: 100,
+                    state: ProductVariantReplayState::Deleted,
+                }])
+            }
+        }
+        let delayed_price = pricing
+            .prove_deleted_base_price_refreshes(&RemoteDeletion, context.clone(), &expected_live)
+            .await?;
+        let delayed_price_scope = pricing
+            .read_storefront_variant_base_price_refresh_snapshot(
+                context.clone(),
+                vec![],
+                "USD".to_owned(),
+                &delayed_price,
+            )
+            .await?;
+        assert!(delayed_price_scope.deleted_revisions().is_empty());
+
         writer
             .execute_unprepared(&format!(
                 "DELETE FROM product_variants WHERE id = '{EXTRA_VARIANT_ID}'"
@@ -1379,28 +1455,37 @@ mod m8_base_price {
         assert_eq!(
             deleted.refresh,
             BasePriceIndexRefreshReport {
-                candidates: 0,
-                completed: 0
+                candidates: 1,
+                completed: 1
             }
         );
+        assert_eq!(deleted.deferred, 0);
         assert_eq!(
             deleted.retained_deletions,
             [PendingBasePriceRefresh {
                 variant_id: EXTRA_VARIANT_ID,
                 product_id: None,
-                base_price_revision: 3,
+                base_price_revision: 4,
             }]
         );
         assert_eq!(
             pending_revision(&database.source, EXTRA_VARIANT_ID).await?,
-            Some(3)
+            None
         );
-        // Reporting the retained deletion is not application or acknowledgement.
-        assert_ids_unordered(
-            port.execute_query(query).await?,
-            &[key(VARIANT_A_ID), key(EXTRA_VARIANT_ID)],
-            2,
+        let retry = refresh(Some(VARIANT_B_ID)).await?;
+        assert_eq!(
+            retry.refresh,
+            BasePriceIndexRefreshReport {
+                candidates: 0,
+                completed: 0
+            }
         );
+        let old_delivery = apply_base_price_index_snapshot(&database.mutation, &stale).await?;
+        assert!(old_delivery.contains(&MutationApplyOutcome::StaleIgnored {
+            incoming_source_version: 3,
+            current_source_version: 4,
+        }));
+        assert_ids_unordered(port.execute_query(query).await?, &[key(VARIANT_A_ID)], 1);
         Ok(())
     }
 

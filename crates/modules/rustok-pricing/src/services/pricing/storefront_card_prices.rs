@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::time::Instant;
 
 use async_trait::async_trait;
@@ -19,6 +19,7 @@ use sea_orm::{
 use uuid::Uuid;
 
 use super::PricingService;
+use super::base_price_refresh::DeletedBasePriceProof;
 use super::projections::pricing_identity_port_error;
 use super::types::{MAX_PUBLIC_PRICE_CATALOG_ROWS, validate_price_precision};
 use crate::entities::price;
@@ -57,6 +58,7 @@ pub struct StorefrontVariantBasePriceSnapshot {
     channel_slug: String,
     currency_code: String,
     items: Vec<VersionedStorefrontVariantBasePriceItem>,
+    deleted_revisions: BTreeMap<Uuid, i64>,
 }
 
 impl StorefrontVariantBasePriceSnapshot {
@@ -78,6 +80,21 @@ impl StorefrontVariantBasePriceSnapshot {
 
     pub fn items(&self) -> &[VersionedStorefrontVariantBasePriceItem] {
         &self.items
+    }
+
+    pub fn deleted_revisions(&self) -> &BTreeMap<Uuid, i64> {
+        &self.deleted_revisions
+    }
+
+    pub(super) fn revisions(&self) -> impl Iterator<Item = (Uuid, i64)> + '_ {
+        self.items
+            .iter()
+            .map(|row| (row.item.variant_id, row.base_price_revision))
+            .chain(
+                self.deleted_revisions
+                    .iter()
+                    .map(|(&id, &revision)| (id, revision)),
+            )
     }
 }
 
@@ -195,6 +212,7 @@ impl PricingService {
             channel_id: batch.channel_id,
             channel_slug: batch.channel_slug,
             currency_code: batch.currency_code,
+            deleted_revisions: BTreeMap::new(),
             items: batch
                 .items
                 .into_iter()
@@ -209,6 +227,80 @@ impl PricingService {
                 })
                 .collect(),
         })
+    }
+
+    /// Bind retained deletions to the same canonical price scope as live rows.
+    /// Only Pricing can issue the evidence; it cannot be used for another tenant.
+    pub async fn read_storefront_variant_base_price_refresh_snapshot(
+        &self,
+        context: PortContext,
+        product_ids: Vec<Uuid>,
+        currency_code: String,
+        deletions: &DeletedBasePriceProof,
+    ) -> Result<StorefrontVariantBasePriceSnapshot, PortError> {
+        let (tenant_id, channel_slug) = authorize_storefront_scope(&context)?;
+        if tenant_id != deletions.tenant_id {
+            return Err(PortError::forbidden(
+                "pricing.base_price_deletion_tenant_mismatch",
+                "the Pricing scope and deleted Variant proof must belong to the same tenant",
+            ));
+        }
+        let mut snapshot = if product_ids.is_empty() {
+            let currency_code = normalize_storefront_currency(&currency_code)?;
+            let started = Instant::now();
+            let (channel_id, channel_slug) = read_with_deadline(
+                &context,
+                self.resolve_storefront_channel(&context, started, channel_slug),
+            )
+            .await?;
+            StorefrontVariantBasePriceSnapshot {
+                tenant_id,
+                channel_id,
+                channel_slug,
+                currency_code,
+                items: Vec::new(),
+                deleted_revisions: BTreeMap::new(),
+            }
+        } else {
+            self.read_storefront_variant_base_price_snapshot(context, product_ids, currency_code)
+                .await?
+        };
+        if snapshot
+            .items
+            .iter()
+            .any(|row| deletions.revisions.contains_key(&row.item.variant_id))
+        {
+            return Err(PortError::conflict(
+                "pricing.base_price_deletion_identity_changed",
+                "the Product owner returned a live Variant after its deletion was verified",
+            ));
+        }
+        snapshot.deleted_revisions.clone_from(&deletions.revisions);
+        Ok(snapshot)
+    }
+
+    async fn resolve_storefront_channel(
+        &self,
+        context: &PortContext,
+        started: Instant,
+        channel_slug: &str,
+    ) -> Result<(Uuid, String), PortError> {
+        let (channel_id, channel) = canonical_channel_scope(
+            self,
+            &remaining_context(context, started)?,
+            None,
+            Some(channel_slug.to_owned()),
+        )
+        .await?;
+        channel_id
+            .filter(|id| !id.is_nil())
+            .zip(channel)
+            .ok_or_else(|| {
+                PortError::invariant_violation(
+                    "pricing.storefront_card_channel_missing",
+                    "the selected Channel owner omitted the storefront channel",
+                )
+            })
     }
 
     async fn read_variant_base_prices(
@@ -282,41 +374,11 @@ impl PricingService {
         started: Instant,
         versioned: bool,
     ) -> Result<StorefrontBasePriceInput, PortError> {
-        context.require_policy(PortCallPolicy::read())?;
-        let tenant_id = parse_port_tenant_id(context, OPERATION)?;
-        if context.actor.kind != PortActorKind::Service
-            || !context
-                .claims
-                .iter()
-                .any(|claim| claim == STOREFRONT_CARD_PRICE_READ_CLAIM)
-        {
-            return Err(PortError::forbidden(
-                "pricing.storefront_card_delegation_required",
-                "storefront card prices require the trusted catalog caller",
-            ));
-        }
-        let channel = context
-            .channel
-            .as_deref()
-            .filter(|slug| !slug.trim().is_empty() && slug.len() <= 255 && !slug.contains('\0'))
-            .ok_or_else(|| {
-                PortError::validation(
-                    "pricing.storefront_card_channel_required",
-                    "storefront card prices require a selected channel",
-                )
-            })?;
+        let (tenant_id, channel) = authorize_storefront_scope(context)?;
         let currency = request
             .currency_code
-            .map(|code| {
-                let code = code.trim().to_ascii_uppercase();
-                if code.len() != 3 || !code.bytes().all(|byte| byte.is_ascii_uppercase()) {
-                    return Err(PortError::validation(
-                        "pricing.storefront_card_currency_invalid",
-                        "storefront card prices require a three-letter currency code",
-                    ));
-                }
-                Ok(code)
-            })
+            .as_deref()
+            .map(normalize_storefront_currency)
             .transpose()?;
         if request.product_ids.is_empty()
             || request.product_ids.len() > MAX_STOREFRONT_CARD_PRICE_PRODUCTS
@@ -333,22 +395,9 @@ impl PricingService {
         }
 
         let identity_port = self.variant_identity_read_port()?;
-        let (channel_id, channel) = canonical_channel_scope(
-            self,
-            &remaining_context(context, started)?,
-            None,
-            Some(channel.to_owned()),
-        )
-        .await?;
-        let (channel_id, channel) = channel_id
-            .filter(|id| !id.is_nil())
-            .zip(channel)
-            .ok_or_else(|| {
-                PortError::invariant_violation(
-                    "pricing.storefront_card_channel_missing",
-                    "the selected Channel owner omitted the storefront channel",
-                )
-            })?;
+        let (channel_id, channel) = self
+            .resolve_storefront_channel(context, started, channel)
+            .await?;
         let query = ProductVariantIdentityListRequest {
             product_ids: request.product_ids,
         };
@@ -489,6 +538,44 @@ impl PricingService {
             }
         }
     }
+}
+
+fn authorize_storefront_scope(context: &PortContext) -> Result<(Uuid, &str), PortError> {
+    context.require_policy(PortCallPolicy::read())?;
+    let tenant_id = parse_port_tenant_id(context, OPERATION)?;
+    if context.actor.kind != PortActorKind::Service
+        || !context
+            .claims
+            .iter()
+            .any(|claim| claim == STOREFRONT_CARD_PRICE_READ_CLAIM)
+    {
+        return Err(PortError::forbidden(
+            "pricing.storefront_card_delegation_required",
+            "storefront card prices require the trusted catalog caller",
+        ));
+    }
+    let channel = context
+        .channel
+        .as_deref()
+        .filter(|slug| !slug.trim().is_empty() && slug.len() <= 255 && !slug.contains('\0'))
+        .ok_or_else(|| {
+            PortError::validation(
+                "pricing.storefront_card_channel_required",
+                "storefront card prices require a selected channel",
+            )
+        })?;
+    Ok((tenant_id, channel))
+}
+
+fn normalize_storefront_currency(code: &str) -> Result<String, PortError> {
+    let code = code.trim().to_ascii_uppercase();
+    if code.len() != 3 || !code.bytes().all(|byte| byte.is_ascii_uppercase()) {
+        return Err(PortError::validation(
+            "pricing.storefront_card_currency_invalid",
+            "storefront card prices require a three-letter currency code",
+        ));
+    }
+    Ok(code)
 }
 
 async fn set_card_sql_budget(

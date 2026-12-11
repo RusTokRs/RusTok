@@ -333,9 +333,13 @@ Product's later deletion appears as a retained hint with no live parent, and
 the Pricing checkpoint stays pending. No scheduler or delete application is
 implied by the discovery hint.
 
-A one-page runner passes only the discovered live SKU/parent/revision tuples
-to the existing configured-scope refresh. The PostgreSQL regression proves
-that a racing newer price stays pending, another SKU under the same Product
-is not written or acknowledged until its own page, an empty work page preserves progression, a foreign scope
-is refused, and a retained deletion is reported without being applied. This
-runner is explicit; no scheduled actor or serving read path selects it.
+A one-page runner limits refresh to the discovered live SKU/parent/revision
+tuples and owner-proven deleted SKU revisions. The PostgreSQL regression
+proves that a racing newer price stays pending and another SKU under the same
+Product is not written ahead of its own page. An empty work page still advances
+the scan. A foreign scope or removal of a live Variant is refused.
+The runner reloads a retained Product deletion before checking the exact
+Pricing revision and the absence of any base row in any channel or currency.
+A delayed Pricing delete leaves work pending. In the actual cascade case the
+Price tombstone commits and the checkpoint advances; an old unseen upsert
+cannot restore the price. No scheduled actor or serving route selects it.

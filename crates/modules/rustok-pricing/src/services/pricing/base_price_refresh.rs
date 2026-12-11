@@ -35,6 +35,32 @@ pub struct PendingBasePriceRefreshPage {
     pub next_after_variant_id: Option<Uuid>,
 }
 
+/// Tenant-bound proof for exact retired Price revisions; only Pricing can
+/// construct it after reloading Product and checking its own base rows.
+pub struct DeletedBasePriceProof {
+    pub(super) tenant_id: Uuid,
+    pub(super) revisions: BTreeMap<Uuid, i64>,
+}
+
+fn authorize_discovery(context: &PortContext, operation: &'static str) -> Result<Uuid, PortError> {
+    context.require_policy(PortCallPolicy::read())?;
+    let tenant_id = parse_port_tenant_id(context, operation)?;
+    if context.actor.kind != PortActorKind::Service
+        || ![
+            STOREFRONT_CARD_PRICE_READ_CLAIM,
+            PRODUCT_VARIANT_REPLAY_READ_CLAIM,
+        ]
+        .into_iter()
+        .all(|required| context.claims.iter().any(|claim| claim == required))
+    {
+        return Err(PortError::forbidden(
+            "pricing.base_price_discovery_forbidden",
+            "base-price refresh requires delegated Pricing and Product reads",
+        ));
+    }
+    Ok(tenant_id)
+}
+
 fn configuration_scope(
     snapshots: &[StorefrontVariantBasePriceSnapshot],
 ) -> Result<(Uuid, serde_json::Value), DbErr> {
@@ -67,21 +93,7 @@ impl PricingService {
         context: PortContext,
         request: ProductVariantReplayScan,
     ) -> Result<PendingBasePriceRefreshPage, PortError> {
-        context.require_policy(PortCallPolicy::read())?;
-        let tenant_id = parse_port_tenant_id(&context, DISCOVER)?;
-        if context.actor.kind != PortActorKind::Service
-            || ![
-                STOREFRONT_CARD_PRICE_READ_CLAIM,
-                PRODUCT_VARIANT_REPLAY_READ_CLAIM,
-            ]
-            .into_iter()
-            .all(|required| context.claims.iter().any(|claim| claim == required))
-        {
-            return Err(PortError::forbidden(
-                "pricing.base_price_discovery_forbidden",
-                "base-price discovery requires delegated Pricing and Product reads",
-            ));
-        }
+        let tenant_id = authorize_discovery(&context, DISCOVER)?;
         if !(1..=MAX_STOREFRONT_CARD_PRICE_PRODUCTS).contains(&request.limit)
             || request.after_variant_id.is_some_and(|id| id.is_nil())
         {
@@ -176,6 +188,78 @@ impl PricingService {
         .await
     }
 
+    /// Recheck a discovery hint before allowing Index to delete a Price key.
+    /// Missing or live Product identities and still-present base rows stay
+    /// pending. A changed Pricing revision must be rediscovered.
+    pub async fn prove_deleted_base_price_refreshes(
+        &self,
+        product: &dyn ProductVariantReplayPort,
+        context: PortContext,
+        expected: &BTreeMap<Uuid, i64>,
+    ) -> Result<DeletedBasePriceProof, PortError> {
+        const OPERATION: &str = "prove_deleted_base_price_refreshes";
+        let tenant_id = authorize_discovery(&context, OPERATION)?;
+        if !(1..=MAX_STOREFRONT_CARD_PRICE_PRODUCTS).contains(&expected.len())
+            || expected
+                .iter()
+                .any(|(id, revision)| id.is_nil() || *revision <= 0)
+        {
+            return Err(PortError::validation(
+                "pricing.base_price_deletion_batch_invalid",
+                "provide a bounded batch of Variant IDs and positive Pricing revisions",
+            ));
+        }
+        if self.db.get_database_backend() != DatabaseBackend::Postgres {
+            return Err(PortError::unavailable(
+                "pricing.base_price_deletion_backend_unsupported",
+                "versioned base-price deletion requires PostgreSQL",
+            ));
+        }
+        read_with_deadline(&context, async {
+            let rows = product.load_variant_replay(context.clone(), expected.keys().copied().collect()).await?;
+            let mut seen = BTreeSet::new();
+            let mut deleted = Vec::new();
+            for row in rows {
+                if row.tenant_id != tenant_id || row.source_version == 0
+                    || !expected.contains_key(&row.variant_id) || !seen.insert(row.variant_id)
+                {
+                    return Err(PortError::invariant_violation(
+                        "pricing.base_price_deletion_owner_result_invalid",
+                        "the selected Product owner returned inconsistent Variant deletion identities",
+                    ));
+                }
+                if matches!(row.state, ProductVariantReplayState::Deleted) {
+                    deleted.push(row.variant_id);
+                }
+            }
+            let mut revisions = BTreeMap::new();
+            if !deleted.is_empty() {
+                let map_db_error = |error| {
+                    pricing_error_to_port_error(&context, OPERATION, CommerceError::Database(error))
+                };
+                let rows = self.db.query_all_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "SELECT r.variant_id, r.revision FROM pricing_base_price_revisions r
+                     WHERE r.variant_id = ANY($1::uuid[]) AND r.refreshed_revision < r.revision
+                       AND NOT EXISTS (
+                           SELECT 1 FROM prices p WHERE p.variant_id = r.variant_id
+                             AND p.price_list_id IS NULL AND p.region_id IS NULL
+                             AND p.min_quantity IS NULL AND p.max_quantity IS NULL
+                       )",
+                    [deleted.into()],
+                )).await.map_err(map_db_error)?;
+                for row in rows {
+                    let id = row.try_get("", "variant_id").map_err(map_db_error)?;
+                    let revision = row.try_get("", "revision").map_err(map_db_error)?;
+                    if expected.get(&id) == Some(&revision) {
+                        revisions.insert(id, revision);
+                    }
+                }
+            }
+            Ok(DeletedBasePriceProof { tenant_id, revisions })
+        }).await
+    }
+
     /// Require the complete, preprovisioned scope set. A refresh never installs
     /// or changes the configuration implicitly.
     pub async fn require_base_price_refresh_configuration(
@@ -206,11 +290,7 @@ impl PricingService {
         &self,
         snapshot: &StorefrontVariantBasePriceSnapshot,
     ) -> Result<BTreeSet<Uuid>, DbErr> {
-        let expected: BTreeMap<_, _> = snapshot
-            .items()
-            .iter()
-            .map(|row| (row.item.variant_id, row.base_price_revision))
-            .collect();
+        let expected: BTreeMap<_, _> = snapshot.revisions().collect();
         let pending = self
             .pending_base_price_revisions(expected.keys().copied().collect())
             .await?;
@@ -251,10 +331,8 @@ impl PricingService {
     ) -> Result<usize, DbErr> {
         let (tenant_id, scopes) = configuration_scope(snapshots)?;
         let (ids, revisions): (Vec<_>, Vec<_>) = snapshots[0]
-            .items()
-            .iter()
-            .filter(|row| pending.contains(&row.item.variant_id))
-            .map(|row| (row.item.variant_id, row.base_price_revision))
+            .revisions()
+            .filter(|(id, _)| pending.contains(id))
             .unzip();
         if ids.is_empty() {
             return Ok(0);
