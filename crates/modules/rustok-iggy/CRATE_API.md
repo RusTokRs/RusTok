@@ -46,6 +46,10 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
 - `IggyTransport::committed_group_offsets()` reads stored offsets on the transport's admitted broker connection. Keys are one-based partition numbers. An unstored offset is omitted.
 - `IggyTransport::verify_initialized_cutover(&boundary)` checks the running group's identity and the minimum offsets recorded at initialization. It leaves the group's current progress intact.
 - `IggyTransport::capture_cutover_boundary(group, topic)` reads a paused group's tail offsets and returns a serializable `IggyCutoverBoundary` bound to the admitted route and actual broker history.
+- `IggyDrainObserver::connect` attaches to an existing broker (including
+  the configured bundled loopback endpoint) without spawning a process or
+  changing topology. It uses the same route fingerprint and strict drain
+  check as the transport; its API cannot publish, join or seed offsets.
 - `IggyTransport::verify_paused_group_drain(group, topic)` requires persisted
   messages/offsets and an unchanged admitted route around the strict,
   zero-membership broker observation. It cannot establish publisher

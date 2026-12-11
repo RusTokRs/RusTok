@@ -18,7 +18,7 @@ use rustok_core::Result;
 use rustok_core::events::{EventTransport, ReliabilityLevel};
 use rustok_events::{ContractEventEnvelope, EventEnvelope};
 use rustok_iggy_connector::{
-    ConnectorConfig, ConsumerGroupBoundary, IggyConnector, connect_broker,
+    ConnectorConfig, ConsumerGroupBoundary, ExternalConnector, IggyConnector, connect_broker,
 };
 #[cfg(feature = "iggy")]
 use tokio::sync::Mutex;
@@ -63,6 +63,90 @@ impl IggyCutoverBoundary {
     pub fn offsets(&self) -> &BTreeMap<u32, Option<u64>> {
         self.group.offsets()
     }
+}
+
+/// Offline observer of an already-running broker. It owns only a client,
+/// never a bundled process, and exposes no publish, join or offset mutation.
+pub struct IggyDrainObserver {
+    config: IggyConfig,
+    connector: ExternalConnector,
+    route: String,
+}
+
+impl IggyDrainObserver {
+    pub async fn connect(config: IggyConfig, expected_route: &str) -> Result<Self> {
+        config.validate().map_err(rustok_core::Error::External)?;
+        let connector = ExternalConnector::new();
+        // Preserve the original config for the route fingerprint; bundled
+        // settings map to its existing loopback endpoint, not a new process.
+        connector.connect(&ConnectorConfig::from(&config)).await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))?;
+        let result = async {
+            connector.admit_existing_topology(
+                &config.topology.stream_name, &["domain", "system", crate::MODULE_BUILD_TOPIC, "dlq"],
+            ).await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
+            let observed = connector.verify_topology_identity().await
+                .map_err(|error| rustok_core::Error::External(error.to_string()))?;
+            let route = IggyTransport::route_from_identity(&config, &observed);
+            if route != expected_route {
+                return Err(rustok_core::Error::Validation("Iggy offline observer route mismatch".into()));
+            }
+            Ok(route)
+        }.await;
+        match result {
+            Ok(route) => Ok(Self { config, connector, route }),
+            Err(error) => {
+                if let Err(close_error) = connector.shutdown().await {
+                    tracing::error!(%close_error, "Failed to close rejected Iggy drain observer");
+                }
+                Err(error)
+            }
+        }
+    }
+
+    pub fn route_fingerprint(&self) -> &str {
+        &self.route
+    }
+
+    pub async fn verify_paused_group_drain(&self, group: &str, topic: &str) -> Result<IggyCutoverBoundary> {
+        verify_paused_drain(&self.config, &self.connector, &self.route, group, topic).await
+    }
+
+    pub async fn shutdown(&self) -> Result<()> {
+        self.connector.shutdown().await
+            .map_err(|error| rustok_core::Error::External(error.to_string()))
+    }
+}
+
+async fn verify_paused_drain(
+    config: &IggyConfig,
+    connector: &dyn IggyConnector,
+    route: &str,
+    group: &str,
+    topic: &str,
+) -> Result<IggyCutoverBoundary> {
+    use rustok_iggy_connector::TopicDurability;
+    if config.topology.consumer_offset_durability != TopicDurability::Persisted
+        || config.topology.durability != TopicDurability::Persisted
+    {
+        return Err(rustok_core::Error::Validation(
+            "Iggy paused drain requires persisted messages and consumer offsets".into(),
+        ));
+    }
+    verify_route_identity(config, connector, route).await?;
+    let group = connector.verify_paused_group_drain(&config.topology.stream_name, topic, group)
+        .await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
+    verify_route_identity(config, connector, route).await?;
+    Ok(IggyCutoverBoundary { route: route.to_owned(), group })
+}
+
+async fn verify_route_identity(config: &IggyConfig, connector: &dyn IggyConnector, route: &str) -> Result<()> {
+    let observed = connector.verify_topology_identity().await
+        .map_err(|error| rustok_core::Error::External(error.to_string()))?;
+    if IggyTransport::route_from_identity(config, &observed) != route {
+        return Err(rustok_core::Error::External("Iggy admitted route changed".into()));
+    }
+    Ok(())
 }
 
 impl IggyTransport {
@@ -132,17 +216,7 @@ impl IggyTransport {
 
     /// Also required when an existing checkpoint skips primary publication.
     pub async fn verify_admitted_route(&self) -> Result<()> {
-        let observed = self
-            .connector
-            .verify_topology_identity()
-            .await
-            .map_err(|error| rustok_core::Error::External(error.to_string()))?;
-        if Self::route_from_identity(&self.config, &observed) != self.admitted_route {
-            return Err(rustok_core::Error::External(
-                "Iggy admitted route changed".into(),
-            ));
-        }
-        Ok(())
+        verify_route_identity(&self.config, self.connector.as_ref(), &self.admitted_route).await
     }
 
     pub async fn shutdown(&self) -> Result<()> {
@@ -265,22 +339,7 @@ impl IggyTransport {
         group: &str,
         topic: &str,
     ) -> Result<IggyCutoverBoundary> {
-        if !self.has_persisted_consumer_offsets()
-            || self.config.topology.durability != rustok_iggy_connector::TopicDurability::Persisted
-        {
-            return Err(rustok_core::Error::Validation(
-                "Iggy paused drain requires persisted messages and consumer offsets".into(),
-            ));
-        }
-        self.verify_admitted_route().await?;
-        let group = self.connector.verify_paused_group_drain(
-            &self.config.topology.stream_name, topic, group,
-        ).await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
-        self.verify_admitted_route().await?;
-        Ok(IggyCutoverBoundary {
-            route: self.admitted_route.clone(),
-            group,
-        })
+        verify_paused_drain(&self.config, self.connector.as_ref(), &self.admitted_route, group, topic).await
     }
 
     /// Initializes a paused group after the caller proves the old delivery

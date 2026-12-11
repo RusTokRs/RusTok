@@ -1291,6 +1291,57 @@ impl ExternalConnector {
         Ok(())
     }
 
+    /// Admit only already-existing topology. Unlike ensure_topology, this
+    /// never creates streams/topics or updates retention. The caller must
+    /// keep topology administration quiescent for an offline observation.
+    pub async fn admit_existing_topology(
+        &self,
+        stream: &str,
+        topics: &[&str],
+    ) -> Result<(), ConnectorError> {
+        #[cfg(feature = "iggy")]
+        {
+            if topics.is_empty() {
+                return Err(ConnectorError::Config("existing topology requires topics".into()));
+            }
+            let client = self.client.read().await;
+            let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
+            let partitions = *self.partitions.read().await;
+            let replication = *self.replication_factor.read().await;
+            let policies = self.topic_options.read().await.clone();
+            let mut admitted = self.admitted_topics.write().await;
+            let mut observed = BTreeMap::new();
+            for topic in topics {
+                let policy = policies.get(*topic).cloned().unwrap_or_default();
+                let (identity, details) = Self::observe_topic_details(client, stream, topic, partitions).await?;
+                let parsed = TopicCreateOptions::from_resource_options(&details.options);
+                let resolved = details.resolved_options();
+                if parsed.replication_factor != Some(u32::from(replication))
+                    || resolved.message_expiry != policy.message_expiry_micros.map(IggyExpiry::from).unwrap_or(IggyExpiry::NeverExpire)
+                    || resolved.max_topic_size != policy.max_topic_size_bytes.map(MaxTopicSize::from).unwrap_or(MaxTopicSize::Unlimited)
+                    || resolved.runtime.durability != Durability::from(policy.durability)
+                    || resolved.runtime.consumer_offset_durability != Durability::from(policy.consumer_offset_durability)
+                {
+                    return Err(ConnectorError::Topology(
+                        format!("Existing Iggy topic {stream}/{topic} differs from configured policy"),
+                    ));
+                }
+                let key = (stream.to_owned(), (*topic).to_owned());
+                if admitted.get(&key).is_some_and(|previous| previous != &identity) {
+                    return Err(ConnectorError::Topology("Existing Iggy topic incarnation changed".into()));
+                }
+                observed.insert(key, identity);
+            }
+            admitted.extend(observed);
+            Ok(())
+        }
+        #[cfg(not(feature = "iggy"))]
+        {
+            let _ = (stream, topics);
+            Err(ConnectorError::Config("existing topology observation requires the iggy feature".into()))
+        }
+    }
+
     #[cfg(feature = "iggy")]
     async fn verify_topic(
         &self,

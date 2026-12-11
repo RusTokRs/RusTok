@@ -150,7 +150,7 @@ pub use position::{
 };
 pub use serialization::{EventSerializer, JsonSerializer, MessagePackSerializer};
 pub use topology::TopologyManager;
-pub use transport::{IggyCutoverBoundary, IggyTransport};
+pub use transport::{IggyCutoverBoundary, IggyDrainObserver, IggyTransport};
 
 /// Dedicated Iggy topic for immutable `module.build.queued` deliveries.
 pub const MODULE_BUILD_TOPIC: &str = "module-build";
