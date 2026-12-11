@@ -910,9 +910,21 @@ Use the [first parity regression](#preparation-under-the-current-decision) and
 - [x] Add Product-to-ProductVariant v2 links and bounded graph projection fields.
 - [x] Add ProductVariant and SalesChannel hard-delete tombstones.
 - [ ] Add source-versioned Product, ProductVariant, and SalesChannel incremental event acknowledgement.
-- [ ] Add durable Product/ProductVariant-to-SalesChannel relations with owner revision semantics.
-- [ ] Support tenant, locale, status, projection, link filters, sorting, and cursor
-      pagination across the complete Product/Variant/Channel slice.
+- [x] Prove durable Product-to-SalesChannel membership and revision convergence on
+      the isolated PostgreSQL profile, including a [channel visibility change while
+      querying a Variant SKU](m7-product-materialized-query-freshness.md#filterordercountruntime-equivalence-packet).
+      Product owns the visibility relation; ProductVariant and SalesChannel are
+      sibling links of the Product root. Do not synthesize a Variant-to-Channel
+      link from Product visibility, price, or inventory. Any future variant-level
+      eligibility needs a named owner contract and operation.
+- [x] Qualify bounded non-serving reads on the isolated PostgreSQL profile: scoped
+      Product identity, status and localized projection; one-hop Variant and
+      SalesChannel filters/projections; exact totals; cursor pagination with
+      root scalar order and offset pagination with linked aggregate order.
+      See the [linked query packet](m7-product-materialized-query-freshness.md#filterordercountruntime-equivalence-packet)
+      and [Storefront operation parity](m7-product-storefront-parity-gate.md).
+      Do not infer support for same-child predicates, governed multi-hop
+      traversal, aggregate cursors, or all Storefront request shapes.
 - [x] Qualify the single Direct Query Graph binding on a disposable instance of
       the selected PostgreSQL 16 / C.UTF-8 / standalone gRPC profile. The [bounded
       Direct run](m7-product-storefront-parity-gate.md#selected-direct-profile--isolated-run-passed)
@@ -933,9 +945,15 @@ deletes, and live/tombstone coexistence fails closed.
 Product and Channel crates own normalized storage, revisions, and tombstones without
 depending on Index. `rustok-distribution` owns the selected generic bridges. Index owns
 schema/source/runtime contracts, reconciliation, and mutation persistence. Runtime
-capability presence does not establish persisted schema readiness. Incremental event
-delivery and relation convergence still need end-to-end evidence before consumer
-cutover. Local PostgreSQL 16.13 coverage now includes the retained relation
+capability presence does not establish persisted schema readiness. The remaining
+M7 development gate is fresh incremental Events evidence on the selected live
+Iggy profile: retain outcomes for Product, ProductVariant, and SalesChannel
+on the candidate revision, including retry after durable write and before
+acknowledgement. Earlier live runs and fresh PostgreSQL/Outbox or
+transport-neutral runs do not substitute for that run. Storefront remains
+Direct; deploying a materialized candidate still needs separate release
+admission and is not required to start M8. Historical local PostgreSQL 16.13
+coverage includes the retained relation
 convergence, delete/recreate, linked target availability and checkpoint retry,
 locale absence and key4 promotion packets. The
 [isolated PostgreSQL 16.14 rerun](m7-product-sales-channel-convergence.md#isolated-postgresql-1614-execution)

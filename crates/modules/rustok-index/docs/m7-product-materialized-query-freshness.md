@@ -175,8 +175,17 @@ page. With both targets current, this order reverses the root title and ID
 order. The exact total stays the same on every page, including the empty
 page past the end. Aggregate ordering still uses bounded offsets, not cursors.
 
-The expanded fixture passed on disposable PostgreSQL 16.16 (`C.UTF-8`, UTF8):
-one test, no database skip, on base `2a283acb` plus these assertions and an
+The same query-only runtime also filters one SKU by each of two current
+channels while Product changes its owner visibility allowlist. The old
+channel stops matching immediately. Neither channel returns the Product
+between the owner write and a current Product projection, even after the
+durable convergence worker has run. Applying just the new Product projection
+restores the same SKU under the new channel with exact total one. The Variant
+revision stays unchanged. This exercises Product-owned channel membership
+together with a Variant filter, not an independent Variant-to-Channel relation.
+
+The earlier cursor fixture passed on disposable PostgreSQL 16.16 (`C.UTF-8`, UTF8):
+one test, no database skip, on base `2a283acb` plus the cursor assertions and an
 offline refresh of the existing workspace lockfile. This did not exercise
 mounted Storefront traffic or admit production serving.
 

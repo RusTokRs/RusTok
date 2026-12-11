@@ -433,6 +433,86 @@ async fn run_scenarios(database: &TestDatabase) -> TestResult<()> {
             "missing refreshed linked value: {path:?}"
         );
     }
+    assert_product_channel_change(database, &runtime, &restarted_query, variant_a_current).await
+}
+
+async fn assert_product_channel_change(
+    database: &TestDatabase,
+    runtime: &Runtime,
+    query_runtime: &SharedIndexQueryRuntime,
+    variant_revision: u64,
+) -> TestResult<()> {
+    // Channel membership belongs to Product, not ProductVariant. The same SKU
+    // should move between channel-scoped results without replaying the Variant.
+    let query_for_channel = |name: &str| -> TestResult<IndexQuery> {
+        let mut query = base_product_query()?;
+        query.filter = Some(FilterExpr::And(vec![
+            FilterExpr::Eq(
+                variants_sku_path()?,
+                IndexValue::String(VARIANT_A_CURRENT_SKU.to_owned()),
+            ),
+            FilterExpr::Eq(
+                sales_channels_name_path()?,
+                IndexValue::String(name.to_owned()),
+            ),
+        ]));
+        Ok(query)
+    };
+    let old_channel = query_for_channel(CHANNEL_A_CURRENT_NAME)?;
+    let new_channel = query_for_channel(CHANNEL_B_NAME)?;
+    assert_ids_ordered(
+        query_runtime.execute_query(old_channel.clone()).await?,
+        &[PRODUCT_A_ID],
+        1,
+    );
+    assert_ids_ordered(
+        query_runtime.execute_query(new_channel.clone()).await?,
+        &[],
+        0,
+    );
+
+    let change = database.writer.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Postgres,
+        r#"UPDATE products
+           SET metadata = jsonb_set(metadata, '{channel_visibility,allowed_channel_slugs}', '["beta"]'::jsonb)
+           WHERE tenant_id = $1 AND id = $2"#,
+        vec![TENANT_ID.into(), PRODUCT_A_ID.into()],
+    )).await?;
+    assert_eq!(change.rows_affected(), 1);
+    assert_ids_ordered(
+        query_runtime.execute_query(old_channel.clone()).await?,
+        &[],
+        0,
+    );
+    assert_ids_ordered(
+        query_runtime.execute_query(new_channel.clone()).await?,
+        &[],
+        0,
+    );
+
+    assert!(run_scheduler_until_idle(&runtime.scheduler, 12).await? > 0);
+    assert_ids_ordered(
+        query_runtime.execute_query(old_channel.clone()).await?,
+        &[],
+        0,
+    );
+    assert_ids_ordered(
+        query_runtime.execute_query(new_channel.clone()).await?,
+        &[],
+        0,
+    );
+
+    materialize_current(runtime, PRODUCT_SOURCE, product_key(PRODUCT_A_ID)?).await?;
+    assert_ids_ordered(query_runtime.execute_query(old_channel).await?, &[], 0);
+    assert_ids_ordered(
+        query_runtime.execute_query(new_channel).await?,
+        &[PRODUCT_A_ID],
+        1,
+    );
+    assert_eq!(
+        live_variant_revision(&database.writer, VARIANT_A_ID).await?,
+        variant_revision
+    );
     Ok(())
 }
 

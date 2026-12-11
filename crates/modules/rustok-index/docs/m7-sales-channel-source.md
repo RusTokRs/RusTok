@@ -143,7 +143,9 @@ mutation: the latest tombstone. The earlier rename cannot restore a live row.
 - tombstone retention and purge admission after every relevant consumer checkpoint is newer;
 - persisted per-tenant schema application;
 - owner snapshot/high-watermark semantics beyond bounded multi-pass reconciliation;
-- durable Product/ProductVariant to SalesChannel relations and revision semantics;
+- any future variant-level channel eligibility, only if an owner exposes that
+  specific operation; [M7 channel visibility is Product-owned](m7-product-sales-channel-convergence.md)
+  and does not synthesize a ProductVariant-to-SalesChannel link;
 - Channel target, binding, and resolution-policy schemas;
 - authoritative Storefront/Admin/Search consumer cutover;
 - retry/backoff/dead-letter scheduling and graceful host task ownership;
