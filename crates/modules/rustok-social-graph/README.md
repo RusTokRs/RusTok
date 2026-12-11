@@ -108,20 +108,23 @@ UI remain deferred until matching owner contracts are implemented.
   and the startup acknowledgement backfill below apply to `outbox_iggy`.
 - Raw contract deserialization failures have no trusted candidate envelope identity or
   canonical payload. The neutral poison receipt can preserve exact broker bytes and the
-  worker can commit the exact Iggy cursor after its terminal poison result, but it cannot
+  worker can commit the exact Events cursor after its terminal poison result, but it cannot
   safely write a generic Outbox retention ACK. A matching Social Graph source event
   therefore remains retained for operator reconciliation; the connector delivery UUID
   must never be treated as the source event UUID. Schema-validation failures are
   different: when an envelope decoded, its candidate tenant/UUID/type/payload is retained
   and accepted only after exact comparison with the canonical Outbox row.
-- Consumer startup backfills applied Index inbox and published/acknowledged DLQ
-  receipts in bounded keyset pages after registering the exact event type and before
-  opening the Iggy group. Post-commit cursor retries may also backfill only after
-  verifying the exact durable Index or DLQ owner receipt.
+- The host invokes owner preparation to register the exact event type and backfill
+  applied Index inbox plus published/acknowledged DLQ receipts in bounded keyset
+  pages before opening the Events contract cursor. Post-commit cursor retries may
+  also backfill only after verifying the exact durable Index or DLQ owner receipt.
 - A pre-registration Iggy backlog whose source was pruned without any terminal owner
   receipt still fails closed: the owner transaction rolls back and the broker cursor
   remains uncommitted. Operator reconciliation is required; absence alone is never
   treated as successful consumption.
+- The Social Graph owner no longer depends on Iggy transport/cursor types. The host
+  still resolves the shared `Arc<IggyTransport>` to compose Iggy workers; replacing
+  that raw host handle with an opaque Events runtime capability remains pending.
 
 ## Verification
 

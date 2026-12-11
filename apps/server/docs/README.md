@@ -3328,3 +3328,19 @@ success/refusal, including a real revoked direct session. The provider reuses
 existing Auth/OAuth fence code; live PostgreSQL contention and delegated/service
 end-to-end execution remain unverified. No external effect or arbitrary
 privileged SQL trigger is covered by this application authority guarantee.
+
+
+## Iggy consumer cursor boundary
+
+The Social Graph Index worker prepares owner-specific retention registration and
+backfills before the host opens an Events `ContractConsumer`. Events retains
+opaque broker ACK authority and exact-byte poison descriptors; Social Graph
+retains projection and terminal receipts. This preserves the existing ACK,
+retry, and DLQ order.
+
+The host still resolves the shared `Arc<IggyTransport>` for Iggy worker
+composition. Removing raw Iggy transport types from the host and replacing
+that shared handle with an opaque runtime capability remains pending. This
+boundary work does not change public event envelopes, REST/API contracts,
+database schema, or migration history. Runtime verification is intentionally
+left to the repository owner.
