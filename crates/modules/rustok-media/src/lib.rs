@@ -3,8 +3,8 @@
 //! Media asset management for RusTok — uploads, image transformations, metadata,
 //! translations, and transport-neutral asset ports.
 //!
-//! Provides the media library service, pure-Rust image resizing and formatting,
-//! storage reconciliation, GraphQL/REST controllers, and consumer reference retention.
+//! The `migrations` feature exposes the owner schema contribution without
+//! compiling the Media runtime. The default `server` feature includes it.
 
 #[cfg(feature = "server")]
 pub use rustok_media_ports::*;
