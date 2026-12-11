@@ -75,6 +75,18 @@ The packet uses production `register`, `register_current`, schema readiness, que
 materialization and mutation storage. The only synthetic element is the lower-key storage/probe contract needed
 to exercise supersession without reviving a deleted compatibility source.
 
+## Linked schema readiness during promotion
+
+The generic PostgreSQL query regression in
+[`hardening.rs`](../src/infrastructure/postgres/postgres_reference_equivalence_tests/hardening.rs)
+exercises a Product-shaped query whose Variant target changes schema version. A
+target registration for another tenant does not satisfy readiness. Staging the
+new target version leaves the old projection, filter and aggregate sort usable,
+with the same exact count. After promotion, those requests through the old
+registry return typed `Inactive` for Variant; a scalar-only Product query still
+works. An unrelated Channel schema is not required. This is isolated Index
+evidence, not a tenant rollout.
+
 ## Storefront gate
 
 Mounted Storefront remains owner-native. Promotion source completeness does not establish Storefront parity,

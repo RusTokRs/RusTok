@@ -10,9 +10,10 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    IndexQueryExecutionError, LocalizedEntityQuery, PostgresIndexQueryAdmissionCatalog,
-    PostgresQueryEntityAdmission, PostgresSecondaryIndexManager, SecondaryIndexClaimOutcome,
-    SecondaryIndexError, SecondaryIndexOperation, SecondaryIndexPlan, SecondaryIndexRequest,
+    IndexQueryExecutionError, LocalizedEntityQuery, PersistedSchemaReadinessFailure,
+    PostgresIndexQueryAdmissionCatalog, PostgresQueryEntityAdmission,
+    PostgresSecondaryIndexManager, SecondaryIndexClaimOutcome, SecondaryIndexError,
+    SecondaryIndexOperation, SecondaryIndexPlan, SecondaryIndexRequest,
 };
 
 async fn save(
@@ -607,6 +608,112 @@ async fn postgres_nested_locale_identity_and_target_admission_agree_in_page_and_
         Some(1)
     );
     test.cleanup().await
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn postgres_linked_schema_readiness_is_tenant_scoped_across_promotion() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let outcome: TestResult<()> =
+        async {
+            let fixture = Fixture::new();
+            let product_ref = schema_ref("product");
+            let variant_ref = schema_ref("variant");
+            let product = &fixture.registry.get(&product_ref).unwrap().schema;
+            let variant = &fixture.registry.get(&variant_ref).unwrap().schema;
+            let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+            registration.register(TENANT, product).await?;
+            let other_tenant = Uuid::new_v4();
+            test.db
+                .execute_raw(Statement::from_sql_and_values(
+                    DbBackend::Postgres,
+                    "INSERT INTO tenants (id) VALUES ($1)",
+                    [other_tenant.into()],
+                ))
+                .await?;
+            registration.register(other_tenant, variant).await?;
+
+            let port = PostgresIndexQueryPort::new(test.db.clone(), fixture.registry.clone());
+            let scalar = query(vec![root_path("id")], None, vec![]);
+            let mut ordered = query(
+                vec![root_path("id")],
+                None,
+                vec![OrderExpr {
+                    field: linked_path(&["variants"], "score"),
+                    direction: OrderDirection::MinAsc,
+                }],
+            );
+            ordered.pagination = Pagination::Offset {
+                limit: 10,
+                offset: 0,
+            };
+            let linked = [
+                query(vec![linked_path(&["variants"], "title")], None, vec![]),
+                query(
+                    vec![root_path("id")],
+                    Some(FilterExpr::Eq(
+                        linked_path(&["variants"], "title"),
+                        IndexValue::String("blue".to_owned()),
+                    )),
+                    vec![],
+                ),
+                ordered,
+            ];
+            for request in &linked {
+                assert!(matches!(
+                    port.execute_query(request.clone()).await,
+                    Err(IndexQueryExecutionError::SchemaNotReady {
+                        reference,
+                        reason: PersistedSchemaReadinessFailure::Missing,
+                    }) if reference == variant_ref
+                ));
+            }
+            assert_eq!(
+                port.execute_query(scalar.clone()).await?.exact_count,
+                Some(0)
+            );
+
+            registration.register(TENANT, variant).await?;
+            let root_id = Uuid::from_u128(101);
+            for mut record in fixture.records.into_iter().filter(|record| {
+                record.key.schema == variant_ref || record.key.entity_id == root_id
+            }) {
+                // The channel schema belongs to a different query path; leave it unregistered.
+                record
+                    .links
+                    .retain(|relation| relation.name == link("variants"));
+                save(&test.db, &fixture.registry, record).await?;
+            }
+
+            let mut next_variant = variant.clone();
+            next_variant.reference.version = SchemaVersion::new(2);
+            registration.register(TENANT, &next_variant).await?;
+            for request in &linked {
+                let page = port.execute_query(request.clone()).await?;
+                assert_eq!(page.exact_count, Some(1));
+                assert_eq!(page.items.len(), 1);
+                assert_eq!(page.items[0].entity_id, root_id);
+            }
+
+            registration.register_current(TENANT, &next_variant).await?;
+            for request in linked {
+                assert!(matches!(
+                    port.execute_query(request).await,
+                    Err(IndexQueryExecutionError::SchemaNotReady {
+                        reference,
+                        reason: PersistedSchemaReadinessFailure::Inactive,
+                    }) if reference == variant_ref
+                ));
+            }
+            let page = port.execute_query(scalar).await?;
+            assert_eq!(page.exact_count, Some(1));
+            assert_eq!(page.items[0].entity_id, root_id);
+            Ok(())
+        }
+        .await;
+    let cleanup = test.cleanup().await;
+    outcome?;
+    cleanup
 }
 
 #[tokio::test]

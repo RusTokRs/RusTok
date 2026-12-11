@@ -68,6 +68,7 @@ for (const forbidden of [
 requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/postgres_reference_equivalence_tests/hardening.rs', [
   'postgres_timestamp_and_decimal_keys_match_reference_through_null_pages',
   'postgres_nested_locale_identity_and_target_admission_agree_in_page_and_count',
+  'postgres_linked_schema_readiness_is_tenant_scoped_across_promotion',
   'postgres_compiled_queries_use_owned_btree_and_gin_in_custom_and_generic_plans',
   'postgres_mutation_and_checkpoint_rollback_if_lease_expires_during_write',
 ]);
