@@ -99,6 +99,10 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             .find(|migration| migration.name() == "m20261211_000056_record_index_source_target_admissions")
             .ok_or("missing Social Graph target admission migration")?;
         target_migration.up(&manager).await?;
+        let transition_migration = SocialGraphModule::new().migrations().into_iter()
+            .find(|migration| migration.name() == "m20261211_000057_record_index_source_transitions")
+            .ok_or("missing Social Graph namespace transition migration")?;
+        transition_migration.up(&manager).await?;
         let tenant = Uuid::new_v4();
         owner_db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres, "INSERT INTO tenants (id) VALUES ($1)", vec![tenant.into()],
@@ -218,6 +222,43 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)));
         assert!(matches!(owner.verify_paused_receipt_drain(fresh_group, winner, 5, true).await,
             Err(SocialGraphIndexDlqReceiptError::OutboxDrainIncomplete))); // fixture has no Outbox schema
+
+        // A synthetic transition exercises storage constraints and the
+        // retirement guard, not the live broker/WAL observation.
+        owner_db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_drain_observations (consumer_group, generation, operator_id, evidence) VALUES ($1, 5, 'fixture', '{}'::jsonb)",
+            vec![fresh_group.to_owned().into()],
+        )).await?;
+        let next = "rustok-social-graph-index-g-abcdef0123456789abcdef0123456789";
+        let tx = owner_db.begin().await?;
+        tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_successors (predecessor_group, predecessor_generation, successor_group, target_route, operator_id) VALUES ($1, 5, $2, $3, 'fixture')",
+            vec![fresh_group.to_owned().into(), next.into(), target.to_owned().into()])).await?;
+        tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_target_admissions (successor_group, operator_id, boundary) VALUES ($1, 'fixture', '{}'::jsonb)",
+            vec![next.into()])).await?;
+        tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_routes (consumer_group, route_fingerprint) VALUES ($1, $2)",
+            vec![next.into(), target.to_owned().into()])).await?;
+        tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_admission_changes (consumer_group, generation, operator_id) VALUES ($1, 1, 'fixture')",
+            vec![next.into()])).await?;
+        tx.execute_raw(Statement::from_sql_and_values(DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_transitions (predecessor_group, predecessor_generation, successor_group, operator_id) VALUES ($1, 5, $2, 'fixture')",
+            vec![fresh_group.to_owned().into(), next.into()])).await?;
+        tx.commit().await?;
+        assert!(matches!(owner.change_physical_route_admission(fresh_group, winner, 5, true, "fixture").await,
+            Err(SocialGraphIndexDlqReceiptError::NamespaceRetired)));
+        assert!(matches!(owner.change_physical_route_admission(next, target, 1, true, "fixture").await,
+            Err(SocialGraphIndexDlqReceiptError::SuccessorReleaseRequired)));
+        assert!(matches!(owner.bind_physical_route(next, target).await,
+            Err(SocialGraphIndexDlqReceiptError::SuccessorNotActivated)));
+        assert!(!owner.physical_route_admission(next).await?.ok_or("missing closed successor")?.is_open());
+        assert!(owner.current_drain_observation(fresh_group).await?.is_none());
+        assert!(owner.current_successor_selection(fresh_group).await?.is_none());
+        assert!(owner.current_successor_target_admission(fresh_group).await?.is_none());
+        assert!(transition_migration.down(&manager).await.is_err());
 
         let (owner_id, neutral_id) = identities(tenant, 10)?;
         assert_eq!(owner.reserve_and_claim(&owner_id, "fixture.owner", 1, Uuid::new_v4(), LEASE).await?,

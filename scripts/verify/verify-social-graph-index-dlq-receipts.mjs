@@ -80,7 +80,7 @@ for (const marker of [
 for (const marker of [
   "mod index_dlq_message_id;",
   "pub mod index_dlq_receipt;",
-  "migrations().len(), 11",
+  "migrations().len(), 12",
 ]) {
   requireText("Social Graph module", files.module, marker);
 }

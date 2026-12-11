@@ -169,6 +169,10 @@ pub enum SocialGraphIndexDlqReceiptError {
     SuccessorNotActivated,
     #[error("Social Graph Index successor target is not pristine or conflicts with recorded admission")]
     TargetAdmissionConflict,
+    #[error("Social Graph Index physical namespace is permanently retired")]
+    NamespaceRetired,
+    #[error("Social Graph Index successor must remain closed until source release")]
+    SuccessorReleaseRequired,
     #[error("stored Social Graph Index DLQ receipt state is invalid: {0}")]
     InvalidStoredState(String),
     #[error("Social Graph Index DLQ publish claim was lost")]
@@ -196,6 +200,8 @@ impl SocialGraphIndexDlqReceiptError {
             Self::SuccessorSelectionConflict => "social_graph.index.successor_selection_conflict",
             Self::SuccessorNotActivated => "social_graph.index.successor_not_activated",
             Self::TargetAdmissionConflict => "social_graph.index.target_admission_conflict",
+            Self::NamespaceRetired => "social_graph.index.namespace_retired",
+            Self::SuccessorReleaseRequired => "social_graph.index.successor_release_required",
             Self::InvalidStoredState(_) => "social_graph.index.dlq_receipt_state_invalid",
             Self::ClaimLost => "social_graph.index.dlq_receipt_claim_lost",
             Self::Storage(_) => "social_graph.index.dlq_receipt_storage_failed",
@@ -239,6 +245,7 @@ enum DrainOperation<'a> {
     Revalidate,
     SelectSuccessor { target_route: &'a str, operator: &'a str },
     AdmitTarget { selection: PhysicalSuccessorSelection, boundary: serde_json::Value, operator: &'a str },
+    TransitionClosed { selection: PhysicalSuccessorSelection, boundary: serde_json::Value, operator: &'a str },
 }
 
 #[derive(Clone)]
@@ -293,6 +300,9 @@ impl SocialGraphIndexDlqReceiptStore {
             if !admission.is_open() {
                 return Err(SocialGraphIndexDlqReceiptError::RouteAdmissionClosed);
             }
+            if Self::namespace_retired_on(&transaction, group).await? {
+                return Err(SocialGraphIndexDlqReceiptError::NamespaceRetired);
+            }
             Ok(admission.generation)
         }.await;
         match result {
@@ -335,6 +345,35 @@ impl SocialGraphIndexDlqReceiptStore {
         Self::physical_route_admission_on(&self.db, group).await
     }
 
+    async fn namespace_retired_on<C: ConnectionTrait>(
+        connection: &C,
+        group: &str,
+    ) -> Result<bool, SocialGraphIndexDlqReceiptError> {
+        let backend = connection.get_database_backend();
+        let prefix = placeholder_prefix(backend);
+        Ok(connection.query_one_raw(Statement::from_sql_and_values(
+            backend,
+            format!("SELECT 1 FROM social_graph_index_source_transitions WHERE predecessor_group = {prefix}1"),
+            vec![group.to_owned().into()],
+        )).await.map_err(storage_error)?.is_some())
+    }
+
+    /// The selected namespace may still be closed. This query is an
+    /// inspection authority, not permission to open a broker cursor.
+    /// Current protocol supports the initial transition only.
+    pub async fn selected_physical_group(&self) -> Result<String, SocialGraphIndexDlqReceiptError> {
+        use crate::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
+        let backend = self.db.get_database_backend();
+        let prefix = placeholder_prefix(backend);
+        let row = self.db.query_one_raw(Statement::from_sql_and_values(
+            backend,
+            format!("SELECT successor_group FROM social_graph_index_source_transitions WHERE predecessor_group = {prefix}1"),
+            vec![SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.to_owned().into()],
+        )).await.map_err(storage_error)?;
+        row.map(|row| row.try_get("", "successor_group").map_err(storage_error))
+            .transpose().map(|group| group.unwrap_or_else(|| SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.to_owned()))
+    }
+
     /// Recheck immediately before admitting a delivery. A pause followed by
     /// resume does not reauthorize a worker from an earlier generation.
     pub async fn check_physical_route_admission(
@@ -350,6 +389,9 @@ impl SocialGraphIndexDlqReceiptStore {
         }
         if !admission.is_open() || admission.generation != generation {
             return Err(SocialGraphIndexDlqReceiptError::RouteAdmissionClosed);
+        }
+        if Self::namespace_retired_on(&self.db, group).await? {
+            return Err(SocialGraphIndexDlqReceiptError::NamespaceRetired);
         }
         Ok(())
     }
@@ -381,6 +423,19 @@ impl SocialGraphIndexDlqReceiptStore {
         let result = async {
             transaction.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
                 .await.map_err(storage_error)?;
+            // Acquire the write-compatible table lock before reading the
+            // retirement marker. Offline transition holds SHARE ROW
+            // EXCLUSIVE on this table until commit, so a concurrent resume
+            // cannot read stale retirement state then append an open epoch.
+            transaction.execute_unprepared(
+                "LOCK TABLE social_graph_index_source_routes IN ROW EXCLUSIVE MODE",
+            ).await.map_err(storage_error)?;
+            if Self::namespace_retired_on(&transaction, group).await? {
+                return Err(SocialGraphIndexDlqReceiptError::NamespaceRetired);
+            }
+            if group.starts_with(SUCCESSOR_GROUP_PREFIX) {
+                return Err(SocialGraphIndexDlqReceiptError::SuccessorReleaseRequired);
+            }
             // Serialize changes on the immutable binding row, then observe
             // the committed append-only generation in a new statement.
             transaction.query_one_raw(Statement::from_sql_and_values(
@@ -581,6 +636,33 @@ impl SocialGraphIndexDlqReceiptStore {
         generation: i64,
         operator: &str,
     ) -> Result<PhysicalSuccessorSelection, SocialGraphIndexDlqReceiptError> {
+        self.observe_successor_target(predecessor, target, route, generation, operator, false).await
+    }
+
+    /// Irreversible SQL-only handover to a closed successor. Do not invoke
+    /// until the deployment is prepared to remain offline: source release
+    /// and runtime successor admission are deliberately not implemented yet.
+    /// No broker writes or publisher route changes occur here.
+    pub async fn commit_closed_namespace_transition(
+        &self,
+        predecessor: &rustok_events_module::OfflineContractDrainObserver,
+        target: &rustok_events_module::OfflineContractDrainObserver,
+        route: &str,
+        generation: i64,
+        operator: &str,
+    ) -> Result<PhysicalSuccessorSelection, SocialGraphIndexDlqReceiptError> {
+        self.observe_successor_target(predecessor, target, route, generation, operator, true).await
+    }
+
+    async fn observe_successor_target(
+        &self,
+        predecessor: &rustok_events_module::OfflineContractDrainObserver,
+        target: &rustok_events_module::OfflineContractDrainObserver,
+        route: &str,
+        generation: i64,
+        operator: &str,
+        transition: bool,
+    ) -> Result<PhysicalSuccessorSelection, SocialGraphIndexDlqReceiptError> {
         use crate::index_consumer::{SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC};
         validate_identity_part("operator", operator)?;
         validate_fingerprint("route_fingerprint", route)?;
@@ -607,9 +689,13 @@ impl SocialGraphIndexDlqReceiptStore {
             return Err(SocialGraphIndexDlqReceiptError::TargetAdmissionConflict);
         }
         let boundary = serde_json::to_value(&boundary).map_err(storage_error)?;
-        self.observe_coordinated_drain(
-            predecessor, route, generation, DrainOperation::AdmitTarget { selection, boundary, operator },
-        ).await?.ok_or(SocialGraphIndexDlqReceiptError::TargetAdmissionConflict)
+        let operation = if transition {
+            DrainOperation::TransitionClosed { selection, boundary, operator }
+        } else {
+            DrainOperation::AdmitTarget { selection, boundary, operator }
+        };
+        self.observe_coordinated_drain(predecessor, route, generation, operation)
+            .await?.ok_or(SocialGraphIndexDlqReceiptError::TargetAdmissionConflict)
     }
 
     async fn observe_coordinated_drain(
@@ -655,6 +741,9 @@ impl SocialGraphIndexDlqReceiptStore {
                 return Err(SocialGraphIndexDlqReceiptError::CoordinatedDrainIncomplete);
             }
             Self::verify_paused_receipt_drain_on(&txn, group, route, generation).await?;
+            if Self::namespace_retired_on(&txn, group).await? {
+                return Err(SocialGraphIndexDlqReceiptError::NamespaceRetired);
+            }
             Self::verify_owner_receipts_within_boundary_on(
                 &txn, group, boundary.stream(), boundary.topic(), boundary.offsets(),
             ).await?;
@@ -686,6 +775,11 @@ impl SocialGraphIndexDlqReceiptStore {
                 DrainOperation::AdmitTarget { selection, boundary, operator } => {
                     Self::require_drain_observation_on(&txn, group, generation, evidence).await?;
                     Self::admit_successor_target_on(&txn, group, generation, &selection, boundary, operator).await?;
+                    Ok(Some(selection))
+                }
+                DrainOperation::TransitionClosed { selection, boundary, operator } => {
+                    Self::require_drain_observation_on(&txn, group, generation, evidence).await?;
+                    Self::commit_closed_transition_on(&txn, group, generation, &selection, boundary, operator).await?;
                     Ok(Some(selection))
                 }
             }
@@ -799,6 +893,54 @@ impl SocialGraphIndexDlqReceiptStore {
         Ok(())
     }
 
+    // All receipt and source checks, including live predecessor evidence,
+    // have been revalidated under the caller's maintenance locks. This
+    // operation requires a previously recorded exact target boundary; it
+    // cannot implicitly insert or repair admission evidence.
+    async fn commit_closed_transition_on(
+        txn: &DatabaseTransaction,
+        group: &str,
+        generation: i64,
+        selection: &PhysicalSuccessorSelection,
+        boundary: serde_json::Value,
+        operator: &str,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        txn.execute_unprepared(
+            "LOCK TABLE social_graph_index_source_successors, social_graph_index_source_target_admissions IN SHARE MODE NOWAIT",
+        ).await.map_err(storage_error)?;
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT s.predecessor_group, s.predecessor_generation, s.successor_group, s.target_route, s.operator_id FROM social_graph_index_source_successors s JOIN social_graph_index_source_target_admissions a ON a.successor_group = s.successor_group WHERE s.predecessor_group = $1 AND s.predecessor_generation = $2 AND a.boundary = $3::jsonb",
+            vec![group.to_owned().into(), generation.into(), boundary.into()],
+        )).await.map_err(storage_error)?
+            .ok_or(SocialGraphIndexDlqReceiptError::TargetAdmissionConflict)?;
+        if &Self::decode_successor(&row)? != selection
+            || Self::namespace_retired_on(txn, group).await?
+            || Self::physical_route_admission_on(txn, &selection.successor_group).await?.is_some()
+            || Self::has_physical_history_on(txn, &selection.successor_group).await?
+        {
+            return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
+        }
+        // A successor is never observable as generation zero: binding,
+        // initial closed epoch and retirement commit together.
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_routes (consumer_group, route_fingerprint) VALUES ($1, $2)",
+            vec![selection.successor_group.clone().into(), selection.target_route.clone().into()],
+        )).await.map_err(storage_error)?;
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_admission_changes (consumer_group, generation, operator_id) VALUES ($1, 1, $2)",
+            vec![selection.successor_group.clone().into(), operator.to_owned().into()],
+        )).await.map_err(storage_error)?;
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_transitions (predecessor_group, predecessor_generation, successor_group, operator_id) VALUES ($1, $2, $3, $4)",
+            vec![group.to_owned().into(), generation.into(), selection.successor_group.clone().into(), operator.to_owned().into()],
+        )).await.map_err(storage_error)?;
+        Ok(())
+    }
+
     /// Historical target evidence is eligible for inspection only while the
     /// predecessor generation remains current. It is not activation authority.
     pub async fn current_successor_target_admission(
@@ -811,7 +953,7 @@ impl SocialGraphIndexDlqReceiptStore {
         }
         let row = self.db.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT a.boundary FROM social_graph_index_source_target_admissions a JOIN social_graph_index_source_successors s ON s.successor_group = a.successor_group WHERE s.predecessor_group = $1 AND s.predecessor_generation = (SELECT MAX(c.generation) FROM social_graph_index_source_admission_changes c WHERE c.consumer_group = s.predecessor_group)",
+            "SELECT a.boundary FROM social_graph_index_source_target_admissions a JOIN social_graph_index_source_successors s ON s.successor_group = a.successor_group WHERE s.predecessor_group = $1 AND s.predecessor_generation = (SELECT MAX(c.generation) FROM social_graph_index_source_admission_changes c WHERE c.consumer_group = s.predecessor_group) AND NOT EXISTS (SELECT 1 FROM social_graph_index_source_transitions t WHERE t.predecessor_group = s.predecessor_group)",
             vec![group.to_owned().into()],
         )).await.map_err(storage_error)?;
         row.map(|row| row.try_get("", "boundary").map_err(storage_error)).transpose()
@@ -851,7 +993,7 @@ impl SocialGraphIndexDlqReceiptStore {
         }
         let row = self.db.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT s.predecessor_group, s.predecessor_generation, s.successor_group, s.target_route, s.operator_id FROM social_graph_index_source_successors s WHERE s.predecessor_group = $1 AND s.predecessor_generation = (SELECT MAX(c.generation) FROM social_graph_index_source_admission_changes c WHERE c.consumer_group = s.predecessor_group)",
+            "SELECT s.predecessor_group, s.predecessor_generation, s.successor_group, s.target_route, s.operator_id FROM social_graph_index_source_successors s WHERE s.predecessor_group = $1 AND s.predecessor_generation = (SELECT MAX(c.generation) FROM social_graph_index_source_admission_changes c WHERE c.consumer_group = s.predecessor_group) AND NOT EXISTS (SELECT 1 FROM social_graph_index_source_transitions t WHERE t.predecessor_group = s.predecessor_group)",
             vec![group.to_owned().into()],
         )).await.map_err(storage_error)?;
         row.as_ref().map(Self::decode_successor).transpose()
@@ -943,7 +1085,7 @@ impl SocialGraphIndexDlqReceiptStore {
         }
         let row = self.db.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "SELECT d.evidence FROM social_graph_index_source_drain_observations d WHERE d.consumer_group = $1 AND d.generation = (SELECT MAX(c.generation) FROM social_graph_index_source_admission_changes c WHERE c.consumer_group = d.consumer_group)",
+            "SELECT d.evidence FROM social_graph_index_source_drain_observations d WHERE d.consumer_group = $1 AND d.generation = (SELECT MAX(c.generation) FROM social_graph_index_source_admission_changes c WHERE c.consumer_group = d.consumer_group) AND NOT EXISTS (SELECT 1 FROM social_graph_index_source_transitions t WHERE t.predecessor_group = d.consumer_group)",
             vec![group.to_owned().into()],
         )).await.map_err(storage_error)?;
         row.map(|row| row.try_get("", "evidence").map_err(storage_error)).transpose()

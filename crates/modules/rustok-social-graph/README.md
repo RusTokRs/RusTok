@@ -394,3 +394,20 @@ not selected again by the CLI. Both observer connections are closed on exit.
 The printed boundary is historical evidence, not proof that either broker
 has remained unchanged. Do not start a successor worker or change the
 publisher route on the basis of this observation alone.
+
+### Atomic closed namespace handover (owner API, not yet operational)
+
+The owner API `commit_closed_namespace_transition` repeats both broker
+observations, requires exact existing target and old drain evidence, and
+commits successor binding, initial paused generation 1 and predecessor
+retirement in one synchronous PostgreSQL transaction. The predecessor cannot
+be resumed, and its previously current observations become historical.
+Ordinary bind/adopt cannot activate the successor; ordinary resume refuses
+reserved groups. The SQL selection can be inspected but no cursor may open.
+
+Do not invoke this irreversible operation on a serving deployment yet.
+The standalone WAL checkpoint and publisher route authority still need a
+coordinated source-release protocol, as does runtime successor startup.
+The CLI intentionally does not expose the commit operation until those
+steps are available. The SQL handover neither rebinds a publisher nor
+modifies broker offsets. External quiescence remains mandatory throughout.

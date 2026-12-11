@@ -83,8 +83,8 @@ mod tests {
         assert_eq!(module.dependencies(), &["index", "events"]);
         #[cfg(not(feature = "index"))]
         assert_eq!(module.dependencies(), &["events"]);
-        assert_eq!(module.migrations().len(), 11);
-        assert_eq!(module.migration_dependencies().len(), 11);
+        assert_eq!(module.migrations().len(), 12);
+        assert_eq!(module.migration_dependencies().len(), 12);
     }
 
     #[cfg(feature = "index")]
