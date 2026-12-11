@@ -606,20 +606,29 @@ async fn publish_dead_lettered_result(
     projection_attempt_count: u32,
 ) -> std::result::Result<DlqPublishCompletion, String> {
     let mut attempt = 1;
+    let mut publication_confirmed = false;
     loop {
-        let publish_group = Arc::clone(group);
-        match consumer
-            .publish_consumed_to_dlq(
-                consumed,
-                stable_error_code,
-                projection_attempt_count,
-                move |poison| {
-                    let group = Arc::clone(&publish_group);
-                    async move { group.publish_poison(&poison).await }
-                },
-            )
-            .await
-        {
+        let result = if publication_confirmed {
+            consumer
+                .mark_consumed_dlq_published(consumed)
+                .await
+                .map(|()| SocialGraphIndexDlqPublishOutcome::Published)
+        } else {
+            let publish_group = Arc::clone(group);
+            consumer
+                .publish_consumed_to_dlq(
+                    consumed,
+                    stable_error_code,
+                    projection_attempt_count,
+                    move |poison| {
+                        let group = Arc::clone(&publish_group);
+                        async move { group.publish_poison(&poison).await }
+                    },
+                )
+                .await
+        };
+
+        match result {
             Ok(outcome) => {
                 let result = match outcome {
                     SocialGraphIndexDlqPublishOutcome::Published => "published",
@@ -628,38 +637,54 @@ async fn publish_dead_lettered_result(
                 runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, result);
                 return Ok(DlqPublishCompletion::Published(outcome));
             }
-            Err(error) if error.is_retryable() && config.retry.can_retry(attempt) => {
-                let delay_ms = config.retry.retry_delay_ms(attempt);
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_DLQ_PUBLISH,
-                    error.stable_code(),
-                );
-                runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_DLQ_PUBLISH);
-                tracing::warn!(
-                    worker = METRICS_CONSUMER,
-                    event_id = %consumed.envelope().id(),
-                    error_code = error.stable_code(),
-                    attempt,
-                    retry_delay_ms = delay_ms,
-                    "Durable DLQ receipt publication is retryable; retaining the source delivery"
-                );
-                if wait_for_worker_retry_or_stop(Duration::from_millis(delay_ms), stop_rx).await {
-                    return Ok(DlqPublishCompletion::Stopped);
-                }
-                attempt += 1;
-            }
             Err(error) => {
-                runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER,
-                    STAGE_DLQ_PUBLISH,
-                    error.stable_code(),
-                );
-                runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, "failure");
-                return Err(format!(
-                    "durable DLQ receipt publication failed after {attempt} attempt(s) [{}]",
-                    error.stable_code()
-                ));
+                if matches!(
+                    &error,
+                    SocialGraphIndexConsumerError::DlqPublicationConfirmed(_)
+                ) {
+                    // The broker send succeeded. Every subsequent attempt must
+                    // settle the owner receipt/Outbox ACK only; never send again.
+                    publication_confirmed = true;
+                }
+
+                if error.is_retryable() && config.retry.can_retry(attempt) {
+                    let delay_ms = config.retry.retry_delay_ms(attempt);
+                    runtime_consumer_metrics::record_failure(
+                        METRICS_CONSUMER,
+                        STAGE_DLQ_PUBLISH,
+                        error.stable_code(),
+                    );
+                    runtime_consumer_metrics::record_retry(METRICS_CONSUMER, STAGE_DLQ_PUBLISH);
+                    tracing::warn!(
+                        worker = METRICS_CONSUMER,
+                        event_id = %consumed.envelope().id(),
+                        error_code = error.stable_code(),
+                        attempt,
+                        retry_delay_ms = delay_ms,
+                        settlement_only = publication_confirmed,
+                        "Social Graph DLQ settlement is retryable; retaining the source delivery"
+                    );
+                    if wait_for_worker_retry_or_stop(
+                        Duration::from_millis(delay_ms),
+                        stop_rx,
+                    )
+                    .await
+                    {
+                        return Ok(DlqPublishCompletion::Stopped);
+                    }
+                    attempt += 1;
+                } else {
+                    runtime_consumer_metrics::record_failure(
+                        METRICS_CONSUMER,
+                        STAGE_DLQ_PUBLISH,
+                        error.stable_code(),
+                    );
+                    runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, "failure");
+                    return Err(format!(
+                        "durable DLQ receipt publication failed after {attempt} attempt(s) [{}]",
+                        error.stable_code()
+                    ));
+                }
             }
         }
     }
