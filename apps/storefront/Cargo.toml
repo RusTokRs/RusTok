@@ -21,10 +21,22 @@ path = "src/main.rs"
 required-features = ["csr"]
 
 [features]
-default = ["ssr", "ui-blog", "ui-forum", "forms-intake", "ui-profiles"]
+default = ["ssr", "ui-blog", "ui-forum", "forms-intake", "ui-profiles", "ui-commerce"]
 ui-blog = ["dep:rustok-blog-storefront"]
 ui-forum = ["dep:rustok-forum-storefront"]
 ui-profiles = ["dep:rustok-profiles-storefront"]
+# These native surfaces all call Commerce checkout or Commerce-gated Cart ports.
+ui-commerce = [
+  "dep:rustok-commerce-storefront",
+  "ui-cart",
+  "ui-fulfillment",
+  "ui-order",
+  "ui-payment",
+]
+ui-cart = ["dep:rustok-cart-storefront"]
+ui-fulfillment = ["dep:rustok-fulfillment-storefront"]
+ui-order = ["dep:rustok-order-storefront"]
+ui-payment = ["dep:rustok-payment-storefront"]
 forms-intake = ["rustok-page-builder-storefront?/forms-intake"]
 csr = ["leptos/csr", "rustok-auth-ui/csr"]
 hydrate = ["leptos/hydrate", "rustok-auth-ui/hydrate"]
@@ -49,7 +61,7 @@ product-buyer-island = [
   "hydrate", "dep:wasm-bindgen", "dep:rustok-cart-storefront", "rustok-cart-storefront/hydrate",
   "dep:rustok-product-storefront", "rustok-product-storefront/hydrate",
 ]
-product-buyer-assets = ["ssr"]
+product-buyer-assets = ["ssr", "ui-commerce"]
 ssr = [
   "dep:axum",
   "dep:any_spawner",
@@ -69,12 +81,9 @@ ssr = [
   "dep:tokio",
   "dep:tracing",
   "rustok-blog-storefront?/ssr",
-  "dep:rustok-cart-storefront",
-  "rustok-cart-storefront/ssr",
-  "dep:rustok-commerce-storefront",
-  "rustok-commerce-storefront/ssr",
-  "dep:rustok-fulfillment-storefront",
-  "rustok-fulfillment-storefront/ssr",
+  "rustok-cart-storefront?/ssr",
+  "rustok-commerce-storefront?/ssr",
+  "rustok-fulfillment-storefront?/ssr",
   "rustok-forum-storefront?/ssr",
   "dep:rustok-reactions-storefront",
   "rustok-reactions-storefront/ssr",
@@ -82,16 +91,14 @@ ssr = [
   "rustok-groups-storefront/ssr",
   "dep:rustok-notifications-storefront",
   "rustok-notifications-storefront/ssr",
-  "dep:rustok-order-storefront",
-  "rustok-order-storefront/ssr",
+  "rustok-order-storefront?/ssr",
   "dep:rustok-pages-storefront",
   "rustok-pages-storefront/ssr",
   "dep:rustok-page-builder-storefront",
   "rustok-page-builder-storefront/ssr",
   "dep:rustok-navigation-storefront",
   "rustok-navigation-storefront/ssr",
-  "dep:rustok-payment-storefront",
-  "rustok-payment-storefront/ssr",
+  "rustok-payment-storefront?/ssr",
   "dep:rustok-pricing-storefront",
   "rustok-pricing-storefront/ssr",
   "dep:rustok-product-storefront",

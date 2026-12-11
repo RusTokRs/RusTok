@@ -206,6 +206,12 @@ pub fn leptos_features(
             (surface == LeptosSurface::Storefront && installed("profiles"))
                 .then(|| "ui-profiles".to_owned()),
         )
+        // The native buyer surfaces use Commerce checkout, not the mere
+        // presence of the Cart, Payment, Order or Fulfillment backend owners.
+        .chain(
+            (surface == LeptosSurface::Storefront && installed("commerce"))
+                .then(|| "ui-commerce".to_owned()),
+        )
         .chain(
             (surface == LeptosSurface::Admin && installed("digital_key"))
                 .then(|| "ui-digital-key".to_owned()),
@@ -426,10 +432,7 @@ loop = ["checkout"]
                 [mode, "ui-ai"]
             );
             assert_eq!(
-                leptos_features(LeptosSurface::Storefront, mode, |slug| matches!(
-                    slug,
-                    "order" | "commerce"
-                )),
+                leptos_features(LeptosSurface::Storefront, mode, |slug| slug == "order"),
                 [mode]
             );
         }
@@ -506,6 +509,74 @@ loop = ["checkout"]
         assert_eq!(
             leptos_features(LeptosSurface::Storefront, "ssr", |_| false),
             ["ssr"],
+        );
+    }
+
+    #[test]
+    fn checkout_storefront_requires_commerce_without_admitting_live_membership() {
+        let retained_owners = |slug: &str| {
+            matches!(
+                slug,
+                "cart" | "order" | "fulfillment" | "payment" | "product"
+            )
+        };
+        let complete_checkout = |slug: &str| slug == "commerce" || retained_owners(slug);
+        assert_eq!(
+            leptos_features(LeptosSurface::Storefront, "ssr", retained_owners),
+            ["ssr"]
+        );
+        assert_eq!(
+            leptos_features(LeptosSurface::Storefront, "ssr", complete_checkout),
+            ["ssr", "ui-commerce"]
+        );
+        assert!(!supports_native_membership_candidate("commerce"));
+        assert!(!supports_native_membership_candidate("order"));
+    }
+
+    #[test]
+    fn storefront_render_mode_and_product_catalog_do_not_activate_checkout() {
+        let storefront: toml::Value =
+            toml::from_str(include_str!("../../../../apps/storefront/Cargo.toml")).unwrap();
+        let product: toml::Value = toml::from_str(include_str!(
+            "../../../../crates/modules/rustok-product/storefront/Cargo.toml"
+        ))
+        .unwrap();
+        let server =
+            ServerFeatureGraph::from_cargo_toml(include_str!("../../../../apps/server/Cargo.toml"))
+                .unwrap();
+        let feature = |cargo: &toml::Value, name: &str, edge: &str| {
+            cargo["features"][name]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|value| value.as_str() == Some(edge))
+        };
+        for slug in ["cart", "commerce", "fulfillment", "order", "payment"] {
+            let dep = format!("rustok-{slug}-storefront");
+            let ui = format!("ui-{slug}");
+            assert_eq!(
+                storefront["dependencies"][&dep]["optional"].as_bool(),
+                Some(true)
+            );
+            assert!(feature(&storefront, &ui, &format!("dep:{dep}")));
+            if slug != "commerce" {
+                assert!(feature(&storefront, "ui-commerce", &ui));
+            }
+            assert!(feature(&storefront, "ssr", &format!("{dep}?/ssr")));
+            assert!(!feature(&storefront, "ssr", &format!("{dep}/ssr")));
+            assert!(!feature(&storefront, "ssr", &format!("dep:{dep}")));
+            assert!(!feature(&storefront, "ssr", &ui));
+        }
+        assert!(feature(&storefront, "default", "ui-commerce"));
+        assert!(feature(&storefront, "product-buyer-assets", "ui-commerce"));
+        assert!(!feature(&storefront, "product-buyer-island", "ui-commerce"));
+        assert!(!feature(&product, "ssr", "rustok-cart-storefront/ssr"));
+        assert!(
+            server.features["mod-commerce"].contains(&"rustok-storefront?/ui-commerce".to_owned())
+        );
+        assert!(
+            !server.features["embed-storefront"]
+                .contains(&"rustok-storefront?/ui-commerce".to_owned())
         );
     }
 

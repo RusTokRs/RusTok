@@ -365,9 +365,16 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   Admin SSR and Wasm hydration both type-check with and without the two owners;
   their generated routes and navigation follow the same selection. The
   diagnostic server graph retains Admin while the historical Order and Commerce
-  packages are migration-only and AI ↔ Order is absent. Storefront still pulls
-  Commerce through its Cart, Commerce, Fulfillment, Order and Payment SSR
-  packages. Full release slicing and live removal remain open.
+  packages are migration-only and AI ↔ Order is absent. Native Storefront now
+  selects Commerce checkout and its Cart, Fulfillment, Order and Payment
+  surfaces from Commerce membership. Product keeps its independent catalog
+  and shared client-side Cart types without enabling the Cart SSR adapter.
+  A diagnostic graph retaining both UI hosts keeps Product and AI ↔ Media
+  while selecting only the migration features for Order and Commerce.
+  The server selector still rejects the Order-removal fixture's old Order,
+  Commerce and dependent Marketplace roots. The global migrator still selects
+  the full Allocation, Commission, Balance and Payout crates. Exact release
+  slicing and live removal remain open.
 - AI ↔ Product follows the same automatic membership rule. It binds to the
   host-selected Product catalogue; matched read and write authority is
   required to save localized copy with a predecessor revision.

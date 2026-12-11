@@ -514,19 +514,49 @@ fn forum_install_selection_preserves_shared_taxonomy_and_blog() {
     assert!(restored.cargo_features.iter().any(|f| f == "mod-forum"));
     assert_eq!(
         removed.admin_build.unwrap().cargo_features,
-        ["hydrate", "ui-blog", "ui-forms", "ui-ai"]
+        [
+            "hydrate",
+            "ui-blog",
+            "ui-forms",
+            "ui-ai",
+            "ui-order",
+            "ui-commerce",
+            "ui-digital-key"
+        ]
     );
     assert_eq!(
         restored.admin_build.unwrap().cargo_features,
-        ["hydrate", "ui-blog", "ui-forum", "ui-forms", "ui-ai"]
+        [
+            "hydrate",
+            "ui-blog",
+            "ui-forum",
+            "ui-forms",
+            "ui-ai",
+            "ui-order",
+            "ui-commerce",
+            "ui-digital-key"
+        ]
     );
     assert_eq!(
         removed.storefront_build.unwrap().cargo_features,
-        ["ssr", "ui-blog", "forms-intake", "ui-profiles"]
+        [
+            "ssr",
+            "ui-blog",
+            "forms-intake",
+            "ui-profiles",
+            "ui-commerce"
+        ]
     );
     assert_eq!(
         restored.storefront_build.unwrap().cargo_features,
-        ["ssr", "ui-blog", "ui-forum", "forms-intake", "ui-profiles"]
+        [
+            "ssr",
+            "ui-blog",
+            "ui-forum",
+            "forms-intake",
+            "ui-profiles",
+            "ui-commerce"
+        ]
     );
 }
 
