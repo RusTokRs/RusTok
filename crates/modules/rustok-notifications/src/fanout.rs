@@ -15,7 +15,7 @@ use sea_orm::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::entities::{fanout_item, fanout_job, source_inbox};
+use crate::entities::{fanout_cursor, fanout_item, fanout_job, source_inbox};
 use crate::error::{NotificationError, NotificationResult};
 use crate::model::{FanoutItemStatus, NotificationJobStatus, NotificationSourceInboxStatus};
 
@@ -330,7 +330,7 @@ impl NotificationFanoutService {
                 .await;
         }
         // A provider may scan a bounded page whose source candidates are all filtered out.
-        // The advancing cursor is the progress proof; a repeated cursor remains rejected.
+        // A repeated cursor is rejected here or by the durable history in the page transaction.
         if next_cursor.is_some() && next_cursor == claimed.audience_cursor {
             return self
                 .fail_job(&claimed, worker_id, NotificationError::CursorDidNotAdvance)
@@ -702,6 +702,31 @@ impl NotificationFanoutService {
             .await?
             .ok_or(NotificationError::InvalidEvent)?;
         ensure_job_lease(&current, worker_id)?;
+
+        // Claim the next cursor in the same transaction as candidates and the
+        // fenced checkpoint. A repeated opaque token is a cycle, even after restart.
+        if let Some(cursor) = next_cursor.as_ref() {
+            let inserted = fanout_cursor::Entity::insert(fanout_cursor::ActiveModel {
+                tenant_id: Set(current.tenant_id),
+                fanout_job_id: Set(current.id),
+                cursor: Set(cursor.clone()),
+            })
+            .on_conflict(
+                OnConflict::columns([
+                    fanout_cursor::Column::TenantId,
+                    fanout_cursor::Column::FanoutJobId,
+                    fanout_cursor::Column::Cursor,
+                ])
+                .do_nothing()
+                .to_owned(),
+            )
+            .exec_without_returning(&txn)
+            .await?;
+            if inserted == 0 {
+                txn.rollback().await?;
+                return Err(NotificationError::CursorDidNotAdvance);
+            }
+        }
 
         let mut inserted_items = 0usize;
         for candidate in recipients {

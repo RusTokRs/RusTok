@@ -109,6 +109,26 @@ pub mod fanout_job {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
+pub(crate) mod fanout_cursor {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "notification_fanout_cursors")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub tenant_id: Uuid,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub fanout_job_id: Uuid,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub cursor: String,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
 pub mod source_inbox {
     use super::*;
 

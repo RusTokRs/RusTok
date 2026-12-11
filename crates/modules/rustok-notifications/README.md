@@ -89,7 +89,7 @@ bounded exact-group state commands. Channel delivery remains a later workflow.
 
 ## Persistence
 
-The owner exposes nine ordered PostgreSQL/SQLite migrations:
+The owner exposes ten ordered PostgreSQL/SQLite migrations:
 
 1. `m20260721_000010_create_notification_persistence`;
 2. `m20260722_000011_create_notification_source_inbox`;
@@ -99,7 +99,8 @@ The owner exposes nine ordered PostgreSQL/SQLite migrations:
 6. `m20260726_000015_populate_notification_group_keys`;
 7. `m20260726_000016_add_notification_group_summary_index`;
 8. `m20261204_000017_fix_notification_tenant_guard`;
-9. `m20261206_000018_create_mention_email_enrollment`.
+9. `m20261206_000018_create_mention_email_enrollment`;
+10. `m20261211_000019_create_fanout_cursor_history`.
 
 Accepted envelopes receive a durable receipt linked to the semantic source
 inbox row. Permanently invalid envelopes receive an owner-local quarantine row;
@@ -169,7 +170,10 @@ A producer may return a sparse page with zero recipients after scanning one
 bounded source page. Such a page must carry a cursor different from the claimed
 cursor. The owner persists that cursor under the same lease/CAS transition,
 creates no candidates, and keeps the job pending. Oversized pages and stalled
-cursors remain terminal provider failures.
+cursors remain terminal provider failures. A tenant/job-scoped cursor history
+records each advancing checkpoint in the same transaction as candidate writes;
+any previously committed cursor is rejected even across restarts. The migration
+seeds the current cursor of existing jobs; earlier checkpoints cannot be recovered.
 
 Fanout creates only idempotent pending candidates—never final notifications or
 delivery attempts.

@@ -34,6 +34,7 @@ struct SparseSourceProvider {
     recipient_id: Uuid,
     target_id: Uuid,
     stall_after_sparse_page: bool,
+    cycle: bool,
 }
 
 #[async_trait]
@@ -103,6 +104,14 @@ impl NotificationSourceProvider for SparseSourceProvider {
                     NotificationAudienceCursor::new(PAGE_TWO)
                         .expect("stalled sparse cursor must stay valid"),
                 ),
+            ),
+            Some(PAGE_TWO) if self.cycle => NotificationAudiencePage::try_new(
+                Vec::new(),
+                Some(NotificationAudienceCursor::new("page-3").unwrap()),
+            ),
+            Some("page-3") if self.cycle => NotificationAudiencePage::try_new(
+                vec![NotificationAudienceCandidate { recipient_id: self.recipient_id }],
+                Some(NotificationAudienceCursor::new(PAGE_TWO).unwrap()),
             ),
             Some(PAGE_TWO) => NotificationAudiencePage::try_new(
                 vec![NotificationAudienceCandidate {
@@ -190,10 +199,46 @@ async fn sparse_audience_page_still_rejects_a_stalled_cursor() {
     assert_eq!(candidate_count(&db, tenant_id, job_id).await, 0);
 }
 
+#[tokio::test]
+async fn cursor_cycle_is_rejected_across_worker_restarts_without_partial_candidates() {
+    let db = setup().await;
+    let tenant_id = Uuid::new_v4();
+    let recipient_id = Uuid::new_v4();
+    insert_tenant(&db, tenant_id).await;
+    insert_user(&db, tenant_id, recipient_id).await;
+    let first = service_with_cycle(db.clone(), recipient_id, false, true);
+    let job_id = materialize_job(&first, tenant_id).await;
+    assert_eq!(
+        first.process_fanout_page(job_id, "worker-a", 1).await.unwrap().next_cursor.as_deref(),
+        Some(PAGE_TWO)
+    );
+    assert_eq!(
+        first.process_fanout_page(job_id, "worker-b", 1).await.unwrap().next_cursor.as_deref(),
+        Some("page-3")
+    );
+    drop(first);
+    let restarted = service_with_cycle(db.clone(), recipient_id, false, true);
+    let error = restarted.process_fanout_page(job_id, "worker-c", 1).await.unwrap_err();
+    assert_eq!(error.stable_code(), "NOTIFICATION_FANOUT_CURSOR_STALLED");
+    let job = fanout_job::Entity::find_by_id(job_id).one(&db).await.unwrap().unwrap();
+    assert_eq!(job.status, NotificationJobStatus::DeadLetter);
+    assert_eq!(job.audience_cursor.as_deref(), Some("page-3"));
+    assert_eq!(candidate_count(&db, tenant_id, job_id).await, 0);
+}
+
 fn service(
     db: DatabaseConnection,
     recipient_id: Uuid,
     stall_after_sparse_page: bool,
+) -> NotificationFanoutService {
+    service_with_cycle(db, recipient_id, stall_after_sparse_page, false)
+}
+
+fn service_with_cycle(
+    db: DatabaseConnection,
+    recipient_id: Uuid,
+    stall_after_sparse_page: bool,
+    cycle: bool,
 ) -> NotificationFanoutService {
     let mut registry = NotificationSourceRegistry::default();
     registry
@@ -201,6 +246,7 @@ fn service(
             recipient_id,
             target_id: Uuid::new_v4(),
             stall_after_sparse_page,
+            cycle,
         })
         .expect("sparse source should register");
     NotificationFanoutService::new(db, Arc::new(registry))
