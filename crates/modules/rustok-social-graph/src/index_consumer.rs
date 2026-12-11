@@ -494,7 +494,23 @@ impl SocialGraphIndexConsumer {
         Self::prepare_with_source_retention(db, SourceRetention::Outbox, SOCIAL_GRAPH_INDEX_CONSUMER_GROUP).await
     }
 
-    /// Prepare the standalone Iggy route with owner receipts and broker offsets.
+    /// Resolve and admit the selected standalone physical namespace before
+    /// preparing the processor. Carry the exact group and admission epoch
+    /// together; do not resolve the group again during cursor startup.
+    pub async fn prepare_admitted_standalone(
+        db: DatabaseConnection,
+        route: &str,
+    ) -> Result<(SocialGraphIndexConsumerPreparation, i64), SocialGraphIndexConsumerError> {
+        let (group, generation) = SocialGraphIndexDlqReceiptStore::new(db.clone())
+            .bind_selected_physical_route(route).await?;
+        let preparation = Self::prepare_with_source_retention(
+            db, SourceRetention::Iggy, &group,
+        ).await?;
+        Ok((preparation, generation))
+    }
+
+    /// Prepare the original standalone group without route admission.
+    /// Production startup uses prepare_admitted_standalone instead.
     pub async fn prepare_standalone(
         db: DatabaseConnection,
     ) -> Result<SocialGraphIndexConsumerPreparation, SocialGraphIndexConsumerError> {

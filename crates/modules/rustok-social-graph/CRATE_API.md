@@ -415,8 +415,12 @@ authorize privacy from projection, receipt, broker, or lag state.
 The physical cursor group is carried by the prepared consumer and exposed via
 `physical_group()` for the host cursor. The stable logical Outbox obligation
 is `SOCIAL_GRAPH_INDEX_OUTBOX_CONSUMER_KEY`, distinct from physical identity.
-Current preparation still admits the original group only; successor selection
-requires the durable transition protocol.
+Standalone production startup uses `prepare_admitted_standalone` to resolve
+the committed namespace, bind that exact group and carry its admission
+generation into preparation and cursor startup. It never falls back to the
+original group after retirement. The selected successor still refuses intake
+until the global release protocol is installed. Historical Outbox startup
+retains the original logical group.
 
 - `select_physical_successor` repeats old-route drain revalidation and
   records a fresh group plus intended target fingerprint in the same SQL

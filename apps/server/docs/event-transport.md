@@ -650,3 +650,11 @@ Outbox-backed operation is unchanged. External quiescence is still required:
 the short SQL checks do not encompass the remote build or broker ACK.
 The journal publisher uses a write-compatible checkpoint relation fence
 during broker send so it actually conflicts with the offline SHARE fence.
+
+Standalone Social Graph startup now resolves the durable selected namespace
+once through its owner store, admits that exact group and carries its
+admission generation into consumer preparation. Existing pre/post cursor
+and delivery checks use the same prepared group. A closed successor is
+refused without falling back to the retired predecessor. The historical
+Outbox-backed path remains pinned to the original logical obligation.
+This wiring does not itself authorize successor release.

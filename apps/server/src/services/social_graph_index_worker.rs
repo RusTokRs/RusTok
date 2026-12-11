@@ -184,26 +184,24 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
     if stop.is_stopping() {
         return Err(Error::Message("Social Graph Index route admission interrupted by shutdown".into()));
     }
-    let admission_generation = match SocialGraphIndexConsumer::bind_physical_source_route(ctx.db_clone(), &route).await {
-        Ok(generation) => generation,
-        Err(error) => {
-            runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_STARTUP, error.stable_code());
-            return Err(Error::Message(format!(
-                "Social Graph Index physical route admission failed [{}]; inspect route state and receipt history",
-                error.stable_code(),
-            )));
+    let preparation = if profile == EventDeliveryProfile::Iggy {
+        SocialGraphIndexConsumer::prepare_admitted_standalone(ctx.db_clone(), &route).await
+    } else {
+        // Historical Outbox retention owns the original logical group.
+        // Never redirect this profile to a standalone successor.
+        match SocialGraphIndexConsumer::bind_physical_source_route(ctx.db_clone(), &route).await {
+            Ok(generation) => {
+                if stop.is_stopping() {
+                    return Err(Error::Message("Social Graph Index startup interrupted by shutdown".into()));
+                }
+                SocialGraphIndexConsumer::prepare(ctx.db_clone()).await
+                    .map(|preparation| (preparation, generation))
+            }
+            Err(error) => Err(error),
         }
     };
-    if stop.is_stopping() {
-        return Err(Error::Message("Social Graph Index startup interrupted by shutdown".into()));
-    }
-    let preparation = if profile == EventDeliveryProfile::Iggy {
-        SocialGraphIndexConsumer::prepare_standalone(ctx.db_clone()).await
-    } else {
-        SocialGraphIndexConsumer::prepare(ctx.db_clone()).await
-    };
-    let preparation = match preparation {
-        Ok(preparation) => preparation,
+    let (preparation, admission_generation) = match preparation {
+        Ok(admitted) => admitted,
         Err(error) => {
             runtime_consumer_metrics::record_failure(
                 METRICS_CONSUMER,
@@ -211,11 +209,14 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
                 error.stable_code(),
             );
             return Err(Error::Message(format!(
-                "Social Graph Index consumer preparation failed [{}]",
+                "Social Graph Index route admission or preparation failed [{}]",
                 error.stable_code()
             )));
         }
     };
+    if stop.is_stopping() {
+        return Err(Error::Message("Social Graph Index startup interrupted by shutdown".into()));
+    }
     let consumer = preparation.into_consumer();
     if let Err(error) = consumer.check_physical_source_admission(&route, admission_generation).await {
         runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_STARTUP, error.stable_code());

@@ -563,6 +563,19 @@ impl SocialGraphIndexDlqReceiptStore {
             .transpose().map(|group| group.unwrap_or_else(|| SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.to_owned()))
     }
 
+    /// Resolve the committed physical namespace once and admit that exact
+    /// group. Do not fall back to the predecessor on any admission failure.
+    /// The successor remains deliberately refused until global release.
+    pub async fn bind_selected_physical_route(
+        &self,
+        route: &str,
+    ) -> Result<(String, i64), SocialGraphIndexDlqReceiptError> {
+        let group = self.selected_physical_group().await?;
+        let generation = self.bind_physical_route(&group, route).await?;
+        self.check_physical_route_admission(&group, route, generation).await?;
+        Ok((group, generation))
+    }
+
     /// Recheck immediately before admitting a delivery. A pause followed by
     /// resume does not reauthorize a worker from an earlier generation.
     pub async fn check_physical_route_admission(
@@ -2392,6 +2405,47 @@ mod tests {
         .await
         .unwrap();
         (db.clone(), SocialGraphIndexDlqReceiptStore::new(db))
+    }
+
+    #[tokio::test]
+    async fn selected_namespace_admission_never_falls_back_to_predecessor() {
+        use crate::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
+        let (db, store) = standalone_sqlite_store().await;
+        // Minimal read-side fixture, not a substitute for the PostgreSQL
+        // transition protocol. Model an already bound original namespace.
+        db.execute_unprepared(
+            "CREATE TABLE social_graph_index_source_routes (
+                consumer_group TEXT PRIMARY KEY, route_fingerprint TEXT NOT NULL
+             );
+             CREATE TABLE social_graph_index_source_admission_changes (
+                consumer_group TEXT NOT NULL, generation INTEGER NOT NULL
+             );
+             CREATE TABLE social_graph_index_source_transitions (
+                predecessor_group TEXT PRIMARY KEY, successor_group TEXT NOT NULL
+             );",
+        ).await.unwrap();
+        let route = "a".repeat(64);
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO social_graph_index_source_routes VALUES ($1, $2)",
+            vec![SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.to_owned().into(), route.clone().into()],
+        )).await.unwrap();
+        let (group, generation) = store.bind_selected_physical_route(&route).await.unwrap();
+        assert_eq!(group, SOCIAL_GRAPH_INDEX_CONSUMER_GROUP);
+        assert_eq!(generation, 0);
+
+        let successor = format!("{SUCCESSOR_GROUP_PREFIX}{}", Uuid::new_v4().simple());
+        db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "INSERT INTO social_graph_index_source_transitions VALUES ($1, $2)",
+            vec![group.clone().into(), successor.clone().into()],
+        )).await.unwrap();
+        assert_eq!(store.selected_physical_group().await.unwrap(), successor);
+        assert!(matches!(
+            store.bind_selected_physical_route(&route).await,
+            Err(SocialGraphIndexDlqReceiptError::SuccessorNotActivated)
+        ));
+        assert!(store.check_physical_route_admission(&group, &route, generation).await.is_err());
     }
 
     fn relation_envelope() -> ContractEventEnvelope {
