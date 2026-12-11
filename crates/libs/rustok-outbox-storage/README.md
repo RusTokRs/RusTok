@@ -1200,3 +1200,13 @@ Queue diagnostics use `outbox_queue_snapshot` for one read of the pending and
 failed counts, retry sum and oldest pending timestamp. Readiness can call
 `oldest_pending_event_at` for a narrow ordered timestamp lookup without
 loading an event envelope or running the aggregate.
+
+### Read-only receipt observation
+
+`idempotency::observe_receipt` checks the exact tenant/platform scope, owner,
+key, operation and request fingerprint without admitting or reclaiming work.
+It distinguishes missing, processing, released, completed and failed receipts.
+Only completed/failed are terminal evidence; missing or released is a snapshot,
+not permission to bypass admission or domain checks. Owner callers must bind
+the authenticated principal into the request and enforce current authorization
+before returning receipt data. No schema changes; regression source unexecuted.
