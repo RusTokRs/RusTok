@@ -49,7 +49,9 @@ jobs may list only their controlled namespace prefix.
   choose `fsync=true` when the durability requirement outweighs throughput.
   The portable installer derives its Local base from
   `<instance-root>/storage`; this path may be anywhere supported by the host
-  operating system and never enters an object key.
+  operating system and never enters an object key. New Unix storage directories are created with owner-only permissions; existing roots must not be group/world-writable and are not silently chmod-ed. A filesystem root, file, symlink or Windows reparse-point root is rejected.
+- LocalFileSystem follows descendant symlinks (including out-of-root targets); its prefix is not a sandbox. Use a dedicated service account, a protected root and trusted ancestors, restrictive ACLs/permissions for existing trees, and no untrusted shell or archive extraction access. Before adopting a restored tree, inspect it offline for links, special files and unexpected ownership. Never extract an untrusted archive directly into storage. The startup check is not a recursive scan or a defense against concurrent host-level path replacement.
+- LocalFileSystem does not implement `PutMode::Update`; portable owner serialization belongs in the database. `fsync=true` improves successful write durability on supported filesystems, but standalone deletes are not fsynced by the adapter and directory fsync is Unix-only. Preserve deletion evidence and retry after recovery rather than assuming physical deletion is durable.
 - For S3-compatible storage, configure provider versioning/retention as required
   and a lifecycle rule that aborts incomplete multipart uploads. RusToK still
   calls multipart abort on controlled failure paths.

@@ -20,28 +20,21 @@ impl StorageRuntime {
         }
     }
 
-    /// Asynchronously creates a local file system storage runtime using non-blocking directory creation.
+    /// Initialize the local backend off the async executor's worker threads.
     pub async fn local_async(config: &LocalStorageConfig) -> object_store::Result<Self> {
         let (base_dir, public_base_url) = validate_local_config(config)?;
-        tokio::fs::create_dir_all(&base_dir)
+        let fsync = config.fsync;
+        tokio::task::spawn_blocking(move || Self::build_local(base_dir, fsync, public_base_url))
             .await
             .map_err(|source| object_store::Error::Generic {
                 store: "LocalFileSystem",
                 source: Box::new(source),
-            })?;
-        Self::build_local(base_dir, config.fsync, public_base_url)
+            })?
     }
 
     /// Synchronously creates a local file system storage runtime for bootstrap environments.
     pub fn local(config: &LocalStorageConfig) -> object_store::Result<Self> {
         let (base_dir, public_base_url) = validate_local_config(config)?;
-        std::fs::DirBuilder::new()
-            .recursive(true)
-            .create(&base_dir)
-            .map_err(|source| object_store::Error::Generic {
-                store: "LocalFileSystem",
-                source: Box::new(source),
-            })?;
         Self::build_local(base_dir, config.fsync, public_base_url)
     }
 
@@ -50,6 +43,7 @@ impl StorageRuntime {
         fsync: bool,
         public_base_url: Option<String>,
     ) -> object_store::Result<Self> {
+        let base_dir = prepare_local_root(&base_dir)?;
         let store = LocalFileSystem::new_with_prefix(&base_dir)?
             .with_automatic_cleanup(true)
             .with_fsync(fsync);
@@ -256,6 +250,62 @@ fn normalize_public_base_url(value: Option<&str>) -> object_store::Result<Option
         return Err(invalid());
     }
     Ok(Some(value.trim_end_matches('/').to_string()))
+}
+
+// The native LocalFileSystem follows descendant symlinks. This is a
+// bootstrap check of the configured root, NOT a per-operation confinement
+// mechanism. The host must protect its entire tree and ancestors.
+fn prepare_local_root(base_dir: &std::path::Path) -> object_store::Result<PathBuf> {
+    use std::fs;
+    // Strip trailing separators / dot components so lstat examines the
+    // configured final entry instead of following a directory symlink.
+    let base_dir: PathBuf = base_dir.components().collect();
+    let io_error = |source: std::io::Error| object_store::Error::Generic {
+        store: "LocalFileSystem",
+        source: Box::new(source),
+    };
+    match fs::symlink_metadata(&base_dir) {
+        Ok(metadata) => validate_local_root_metadata(&metadata)?,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(&base_dir).map_err(io_error)?;
+        }
+        Err(error) => return Err(io_error(error)),
+    }
+    validate_local_root_metadata(&fs::symlink_metadata(&base_dir).map_err(io_error)?)?;
+    let canonical = fs::canonicalize(&base_dir).map_err(io_error)?;
+    if canonical.parent().is_none() {
+        return Err(config_error("local storage must not use a filesystem root"));
+    }
+    Ok(canonical)
+}
+
+fn validate_local_root_metadata(metadata: &std::fs::Metadata) -> object_store::Result<()> {
+    if !metadata.is_dir() || metadata.file_type().is_symlink() {
+        return Err(config_error("local storage root must be a real directory, not a symlink"));
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(config_error("local storage root must not be a reparse point"));
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if metadata.permissions().mode() & 0o022 != 0 {
+            return Err(config_error("local storage root must not be group- or world-writable"));
+        }
+    }
+    Ok(())
 }
 
 fn validate_local_config(

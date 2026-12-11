@@ -418,3 +418,50 @@ async fn signed_url_admission_rejects_empty_keys_and_invalid_lifetimes() {
         assert!(runtime.signed_upload_url(&path, ttl).await.unwrap().is_none());
     }
 }
+
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_root_bootstrap_rejects_symlinks_and_writable_roots() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let directory = tempfile::tempdir().unwrap();
+    let target = directory.path().join("target");
+    std::fs::create_dir(&target).unwrap();
+    let alias = directory.path().join("alias");
+    symlink(&target, &alias).unwrap();
+    let config = |base_dir: String| crate::LocalStorageConfig {
+        base_dir,
+        ..Default::default()
+    };
+    for base in [alias.display().to_string(), format!("{}/", alias.display())] {
+        assert!(StorageRuntime::local(&config(base.clone())).is_err());
+        assert!(StorageRuntime::local_async(&config(base)).await.is_err());
+    }
+    let dangling = directory.path().join("dangling");
+    let missing = directory.path().join("must-not-exist");
+    symlink(&missing, &dangling).unwrap();
+    assert!(StorageRuntime::local(&config(dangling.display().to_string())).is_err());
+    assert!(!missing.exists());
+
+    std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(StorageRuntime::local(&config(target.display().to_string())).is_err());
+    assert!(StorageRuntime::local_async(&config(target.display().to_string())).await.is_err());
+
+    let fresh = directory.path().join("fresh").join("storage");
+    StorageRuntime::local_async(&config(fresh.display().to_string())).await.unwrap();
+    assert_eq!(std::fs::metadata(&fresh).unwrap().permissions().mode() & 0o077, 0);
+    assert!(StorageRuntime::local(&config("/".to_string())).is_err());
+}
+
+#[test]
+fn local_root_cannot_be_a_regular_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let file = directory.path().join("not-a-directory");
+    std::fs::write(&file, b"unchanged").unwrap();
+    let config = crate::LocalStorageConfig {
+        base_dir: file.display().to_string(),
+        ..Default::default()
+    };
+    assert!(StorageRuntime::local(&config).is_err());
+    assert_eq!(std::fs::read(file).unwrap(), b"unchanged");
+}

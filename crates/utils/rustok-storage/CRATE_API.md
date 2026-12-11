@@ -53,6 +53,7 @@ Readback is an observation, not an authenticated provider fence certificate.
   - `InvalidExtension(String)`: Extension exceeds 16 characters, is empty, or contains non-lowercase alphanumeric characters.
   - `InvalidSha256Digest`: Hex string is not exactly 64 lowercase hexadecimal characters.
 - **Path Sanitization & Injection Prevention:** Validated segments reject uppercase characters, slashes, backslashes, control characters, and path traversal sequences (`..`).
+- **Local trust boundary:** Initialization rejects a symlink/reparse-point root, non-directory, filesystem root, and Unix group/world-writable root. New Unix roots are created with owner-only permissions. Native LocalFileSystem follows descendant symlinks, including out-of-root targets, so the host must exclusively control the tree and its ancestors. This is not a filesystem sandbox. Existing roots are not chmod-ed automatically. Async initialization executes filesystem setup off worker threads.
 - **Local Attribute Degradation:** Local filesystem backends reject arbitrary metadata attributes; `put_options()` returns default options for `StorageKind::Local` while preserving `ContentType` on S3.
 - **Public delivery:** Local, in-memory and S3 runtimes are private by default (no direct public URL). Blank base disables URL generation. Nonblank bases require HTTP(S) or a single-root relative path without credentials, query, fragment or unsafe path segments. Invalid configuration fails before Local directory creation or S3 construction. Public URL generation requires the canonical `namespace/objects/...` zone and URL-safe segments; staging is never advertised. It does not authorize reads or configure a public origin. The owner must authorize each object and the origin must not expose private keys. Explicit S3 keys must be paired and a configured session token requires that pair.
 - **Signing admission:** GET/PUT require a non-empty object key and a lifetime from one second through seven days. The native provider can impose a shorter validity (e.g. temporary credential expiry). Authorization and lifetime selection remain owner responsibilities.
@@ -63,8 +64,8 @@ Readback is an observation, not an authenticated provider fence certificate.
 ## 4. Concurrency & Concurrency Models
 
 - **Thread-Safe Runtime Sharing:** `StorageRuntime` contains `Arc<dyn ObjectStore>` and optional `Arc<dyn Signer>`, enabling zero-overhead cloning across async tasks and server worker threads.
-- **Conditional CAS & Concurrency Safety:** Standard object store operations support `PutMode::Create` and `PutMode::Update(UpdateVersion)`, preventing TOCTOU races during concurrent uploads.
-- **Multipart Lifecycle Support:** Runtimes support initiated, chunked, and aborted multipart uploads (`put_multipart`), ensuring incomplete multi-megabyte uploads leave no orphaned storage artifacts upon failure.
+- **Conditional create & backend-specific CAS:** Owners can use `PutMode::Create` for immutable writes. `PutMode::Update(UpdateVersion)` is not implemented by LocalFileSystem; never assume provider-independent conditional update. Use the owner database for portable lifecycle serialization, and verify any provider-specific CAS contract against the target backend.
+- **Multipart Lifecycle Support:** Runtimes support initiated, chunked, and explicitly aborted multipart uploads (`put_multipart`). Controlled abort is not a guarantee against process termination, dropped futures, or ambiguous completion. Owners must track publication, compensate known failures, and use provider lifecycle rules or reviewed offline recovery for abandoned data.
 
 ---
 
