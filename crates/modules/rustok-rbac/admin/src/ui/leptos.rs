@@ -13,7 +13,7 @@ use crate::core::{
     rbac_role_grid_columns, role_permissions_for_edit,
 };
 use crate::i18n::t;
-use crate::model::{RbacAssignmentScope, RbacRoleDeletion, RbacRoleInfo};
+use crate::model::{RbacMutationScope, RbacRoleCreation, RbacRoleDeletion, RbacRoleInfo};
 use crate::transport;
 
 fn loaded_resource<S, Fut, T>(
@@ -91,13 +91,20 @@ pub fn RbacAdmin() -> impl IntoView {
                     let loc = locale.clone();
                     rbac_bootstrap.get().map(move |result| match result {
                         Ok(data) => {
-                            let can_manage_roles = data.write_capabilities.manage_role_definitions;
-                            let assignment_scope = if data.write_capabilities.assign_user_roles {
-                                transport::assignment_scope_for_selected_path(data.assignment_scope.clone())
-                            } else {
-                                None
-                            };
+                            let mutation_scope = transport::mutation_scope_for_selected_path(
+                                data.mutation_scope.clone(),
+                            );
+                            let can_manage_roles = mutation_scope.is_some()
+                                && data.write_capabilities.manage_role_definitions;
+                            let can_assign_role = mutation_scope.is_some()
+                                && data.write_capabilities.assign_user_roles;
+                            let show_read_only = mutation_scope.is_none()
+                                && (data.write_capabilities.manage_role_definitions
+                                    || data.write_capabilities.assign_user_roles);
                             let loc_str = loc.as_deref();
+                            let read_only_message = t(loc_str, "rbac.roles.readOnlyScope",
+                                "Role changes are unavailable in this view. Reload RBAC before editing.");
+                            let reload_label = t(loc_str, "rbac.roles.reload", "Reload RBAC");
                             let view_model = build_rbac_admin_overview_view_model(loc_str, data.clone());
                             let granted_permissions = view_model.granted_permissions;
                             let permission_rows = build_rbac_permission_rows(&data.module_permissions, &data.roles);
@@ -140,13 +147,23 @@ pub fn RbacAdmin() -> impl IntoView {
                                     </div>
                                 </section>
 
+                                {show_read_only.then(|| view! {
+                                    <div class="flex items-center gap-3 rounded-md border p-3 text-sm" role="status">
+                                        <p>{read_only_message}</p>
+                                        <Button
+                                            variant=ButtonVariant::Outline
+                                            on_click=Box::new(move || on_mutated.run(()))
+                                        >{reload_label}</Button>
+                                    </div>
+                                })}
                                 <RbacRolesGridSection
                                     roles=data.roles
                                     locale=loc.clone()
                                     token=role_token
                                     tenant=role_tenant
                                     can_manage_roles=can_manage_roles
-                                    assignment_scope=assignment_scope
+                                    can_assign_role=can_assign_role
+                                    mutation_scope=mutation_scope
                                     on_assign_started=Callback::new(move |_| set_assignment_confirmed.set(false))
                                     on_assigned=on_assigned
                                     on_mutated=on_mutated
@@ -186,7 +203,8 @@ fn RbacRolesGridSection(
     token: Option<String>,
     tenant: Option<String>,
     can_manage_roles: bool,
-    assignment_scope: Option<RbacAssignmentScope>,
+    can_assign_role: bool,
+    mutation_scope: Option<RbacMutationScope>,
     on_assign_started: Callback<()>,
     on_assigned: Callback<()>,
     on_mutated: Callback<()>,
@@ -195,7 +213,7 @@ fn RbacRolesGridSection(
     let is_ru = loc_str
         .map(|locale| locale.starts_with("ru"))
         .unwrap_or(false);
-    let can_assign_role = assignment_scope.is_some();
+    let mutation_scope = StoredValue::new(mutation_scope);
     let columns = rbac_role_grid_columns(loc_str, can_manage_roles || can_assign_role);
 
     let (search, set_search) = signal(String::new());
@@ -305,10 +323,10 @@ fn RbacRolesGridSection(
     let tenant_for_assignment = tenant.clone();
     let locale_for_assignment = locale.clone();
     let submit_assignment = Callback::new(move |_| {
-        if saving.get_untracked() || !assignment_open.get_untracked() {
+        if saving.get_untracked() || !can_assign_role || !assignment_open.get_untracked() {
             return;
         }
-        let Some(scope) = assignment_scope.clone() else {
+        let Some(scope) = mutation_scope.get_value() else {
             return;
         };
         let Some(intent) = build_role_assignment(
@@ -340,7 +358,7 @@ fn RbacRolesGridSection(
     });
 
     let open_create = Callback::new(move |_| {
-        if saving.get_untracked() {
+        if saving.get_untracked() || !can_manage_roles {
             return;
         }
         set_editing_role.set(None);
@@ -355,7 +373,7 @@ fn RbacRolesGridSection(
     });
 
     let open_edit = Callback::new(move |role: RbacRoleInfo| {
-        if saving.get_untracked() || role.id.is_none() {
+        if saving.get_untracked() || !can_manage_roles || role.id.is_none() {
             return;
         }
         set_assignment_open.set(false);
@@ -370,7 +388,7 @@ fn RbacRolesGridSection(
     });
 
     let request_delete = Callback::new(move |target: RbacRoleDeletion| {
-        if saving.get_untracked() {
+        if saving.get_untracked() || !can_manage_roles {
             return;
         }
         set_assignment_open.set(false);
@@ -384,9 +402,12 @@ fn RbacRolesGridSection(
     let locale_for_save = locale.clone();
     let on_mutated_after_save = on_mutated;
     let save_role = Callback::new(move |_| {
-        if saving.get_untracked() {
+        if saving.get_untracked() || !can_manage_roles {
             return;
         }
+        let Some(scope) = mutation_scope.get_value() else {
+            return;
+        };
         let editing = editing_role.get_untracked();
         let name_value = name.get_untracked().trim().to_string();
         let slug_value = slug.get_untracked().trim().to_lowercase();
@@ -440,22 +461,27 @@ fn RbacRolesGridSection(
 
         spawn_local(async move {
             let result = match update {
-                Some(update) => transport::update_role(token, tenant, locale, update).await,
+                Some(update) => transport::update_role(token, tenant, locale, scope, update).await,
                 None => {
                     transport::create_role(
                         token,
                         tenant,
                         locale,
-                        name_value,
-                        slug_value,
-                        description_value,
-                        permission_values,
+                        scope,
+                        RbacRoleCreation {
+                            name: name_value,
+                            slug: slug_value,
+                            description: description_value,
+                            permissions: permission_values,
+                        },
                     )
                     .await
                 }
             };
 
-            set_saving.set(false);
+            if set_saving.try_set(false).is_some() {
+                return;
+            }
             match result {
                 Ok(updated_role) => {
                     roles.update(|items| {
@@ -484,9 +510,12 @@ fn RbacRolesGridSection(
     let locale_for_delete = locale.clone();
     let on_mutated_after_delete = on_mutated;
     let confirm_delete = Callback::new(move |_| {
-        if saving.get_untracked() {
+        if saving.get_untracked() || !can_manage_roles {
             return;
         }
+        let Some(scope) = mutation_scope.get_value() else {
+            return;
+        };
         let Some(target) = pending_delete.get_untracked() else {
             return;
         };
@@ -498,8 +527,10 @@ fn RbacRolesGridSection(
         let on_mutated = on_mutated_after_delete;
 
         spawn_local(async move {
-            let result = transport::delete_role(token, tenant, locale, target.clone()).await;
-            set_saving.set(false);
+            let result = transport::delete_role(token, tenant, locale, scope, target.clone()).await;
+            if set_saving.try_set(false).is_some() {
+                return;
+            }
             match result {
                 Ok(()) => {
                     roles.update(|items| {

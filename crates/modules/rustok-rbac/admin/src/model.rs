@@ -10,7 +10,7 @@ pub struct RbacAdminBootstrap {
     pub module_permissions: Vec<RbacModulePermissionGroup>,
     pub roles: Vec<RbacRoleInfo>,
     pub write_capabilities: RbacWriteCapabilities,
-    pub assignment_scope: Option<RbacAssignmentScope>,
+    pub mutation_scope: Option<RbacMutationScope>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -22,7 +22,7 @@ pub struct RbacWriteCapabilities {
 
 /// Carries the observed tenant/session boundary, never a credential.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum RbacAssignmentScope {
+pub enum RbacMutationScope {
     Native {
         tenant_id: Uuid,
         session_id: Uuid,
@@ -31,6 +31,39 @@ pub enum RbacAssignmentScope {
         tenant_slug: Option<String>,
         session_id: Uuid,
     },
+}
+
+pub const MUTATION_SCOPE_CHANGED: &str = "Reload RBAC before changing roles in the current session";
+
+impl RbacMutationScope {
+    #[cfg(any(feature = "ssr", test))]
+    pub fn matches_native(&self, tenant_id: Uuid, session_id: Uuid) -> bool {
+        !tenant_id.is_nil()
+            && !session_id.is_nil()
+            && matches!(
+                self,
+                Self::Native { tenant_id: expected_tenant, session_id: expected_session }
+                    if *expected_tenant == tenant_id && *expected_session == session_id
+            )
+    }
+
+    pub fn matches_graphql(&self, tenant_slug: Option<&str>, session_id: Option<Uuid>) -> bool {
+        matches!(
+            self,
+            Self::Graphql { tenant_slug: expected_tenant, session_id: expected_session }
+                if !expected_session.is_nil()
+                    && expected_tenant.as_deref() == tenant_slug
+                    && Some(*expected_session) == session_id
+        )
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RbacRoleCreation {
+    pub name: String,
+    pub slug: String,
+    pub description: Option<String>,
+    pub permissions: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

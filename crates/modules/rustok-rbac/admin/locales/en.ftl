@@ -50,3 +50,6 @@ rbac-roles-assignRole = Role
 rbac-roles-assignSelect = Choose a role
 rbac-roles-assignInvalid = Enter a valid user UUID and select a persisted role.
 rbac-roles-assignSuccess = Role assigned.
+
+rbac-roles-readOnlyScope = Role changes are unavailable in this view. Reload RBAC before editing.
+rbac-roles-reload = Reload RBAC

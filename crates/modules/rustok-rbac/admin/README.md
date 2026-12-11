@@ -30,9 +30,12 @@ Leptos admin UI adapter package for the `rustok-rbac` module.
 - Role mutations are authorized, validated, persisted, and invalidated only by the RBAC owner. Native server functions call the same owner resolvers as GraphQL; mutation failures never trigger cross-transport retries. Both transports require a matching creation receipt with a persisted identity and edit snapshots before the UI adds the created role.
 - Read admission matches GraphQL (`settings:read` or `users:read`); an unavailable composed policy reader fails closed.
 
-- Assignment uses the selected tenant role UUID/slug and user UUID, stays on the
-  selected transport, binds the request to the opened session and tenant, and
-  shows confirmation only after a matching receipt from the owner.
+- All role mutations require the tenant and session scope from the overview
+  on the selected transport. If only the fallback read succeeds, the page
+  stays read-only until reloaded on its write transport. The owner still
+  rechecks permissions independently.
+- Assignment uses the selected tenant role UUID/slug and user UUID, and
+  shows confirmation only after a matching owner receipt.
 
 ## Documentation
 

@@ -142,6 +142,12 @@ manage definitions but cannot assign users. Both clients use the owner's
 permission predicates, and current transaction authority still governs
 every mutation.
 
+Leptos role create/edit/delete and assignment keep the overview session and
+tenant bound to the draft. Native checks the routed tenant UUID and authenticated
+session before dispatch; standalone GraphQL checks the routed tenant and bearer
+session before sending. The fallback overview remains read-only. These checks
+do not replace live owner authorization or the grant/metadata snapshots.
+
 ## Administrative read parity
 
 Module availability is evaluated on the complete authority implied by each

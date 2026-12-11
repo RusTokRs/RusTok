@@ -132,7 +132,19 @@ for (const [operation, handler, safety, fallback, document] of [
   assertContains(graphqlAdapter, `pub async fn ${handler}(`, `${graphqlAdapterPath}: expected ${handler} endpoint`);
   assertContains(graphqlAdapter, document, `${graphqlAdapterPath}: expected shared ${document}`);
   assertContains(documents, `const ${document}:`, `${documentsPath}: expected shared ${document}`);
+  if (safety === "AtMostOnce") {
+    const graphqlBody = graphqlAdapter.split(`pub async fn ${handler}(`)[1]?.split("pub async fn ")[0] ?? "";
+    const nativeBody = nativeAdapter.split(`pub async fn ${handler}_native(`)[1]?.split("#[server")[0] ?? "";
+    assertContains(graphqlBody, "scope: RbacMutationScope", `${graphqlAdapterPath}: ${handler} must require a draft scope`);
+    assertContains(graphqlBody, "execute_scoped_mutation(", `${graphqlAdapterPath}: ${handler} must check the draft scope before sending`);
+    assertContains(nativeBody, "scope: RbacMutationScope", `${nativeAdapterPath}: ${handler} must require a draft scope`);
+    assertContains(nativeBody, /execute_owner_mutation\([\s\S]*?\bscope[\s,)]/, `${nativeAdapterPath}: ${handler} must forward the draft scope to owner dispatch`);
+  }
 }
+
+assertContains(nativeAdapter, "scope.matches_native(tenant.id, auth.session_id)", `${nativeAdapterPath}: owner dispatch must check the routed tenant and authenticated session`);
+assertContains(graphqlAdapter, "scope.matches_graphql(", `${graphqlAdapterPath}: GraphQL dispatch must check the routed tenant and bearer session`);
+assertContains(ui, "mutation_scope_for_selected_path", `${uiPath}: fallback bootstrap must not enable writes on another transport`);
 
 assertContains(nativeAdapter, "#[server", `${nativeAdapterPath}: native adapter must contain server-function endpoint`);
 assertContains(nativeAdapter, "fetch_bootstrap_native", `${nativeAdapterPath}: native adapter must own bootstrap server-function endpoint`);

@@ -332,7 +332,7 @@ mod tests {
             Some("en"),
             RbacAdminBootstrap {
                 write_capabilities: Default::default(),
-                assignment_scope: None,
+                mutation_scope: None,
                 tenant_slug: "acme".to_string(),
                 current_user_id: "user-1".to_string(),
                 inferred_role: "Admin".to_string(),
@@ -372,7 +372,7 @@ mod tests {
     fn overview_view_model_pluralizes_russian_permission_counts() {
         let make_bootstrap = |count: usize| RbacAdminBootstrap {
             write_capabilities: Default::default(),
-            assignment_scope: None,
+            mutation_scope: None,
             tenant_slug: "acme".to_string(),
             current_user_id: "user-1".to_string(),
             inferred_role: "Admin".to_string(),

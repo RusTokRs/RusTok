@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::model::{
-    RbacAdminBootstrap, RbacAssignmentScope, RbacModulePermissionGroup, RbacRoleAssignment,
-    RbacRoleDeletion, RbacRoleInfo, RbacRoleUpdate, RbacWriteCapabilities,
+    MUTATION_SCOPE_CHANGED, RbacAdminBootstrap, RbacModulePermissionGroup, RbacMutationScope,
+    RbacRoleAssignment, RbacRoleCreation, RbacRoleDeletion, RbacRoleInfo, RbacRoleUpdate,
+    RbacWriteCapabilities,
 };
 
 use super::documents::{
@@ -114,8 +115,8 @@ pub async fn fetch_bootstrap(
     user: Option<AuthUser>,
 ) -> Result<RbacAdminBootstrap, String> {
     let user = user.ok_or_else(|| "Authenticated user context is unavailable".to_string())?;
-    let assignment_scope =
-        session_id(token.as_deref()).map(|session_id| RbacAssignmentScope::Graphql {
+    let mutation_scope =
+        session_id(token.as_deref()).map(|session_id| RbacMutationScope::Graphql {
             tenant_slug: tenant_slug.clone(),
             session_id,
         });
@@ -159,7 +160,7 @@ pub async fn fetch_bootstrap(
 
     Ok(RbacAdminBootstrap {
         write_capabilities: response.rbac_write_capabilities,
-        assignment_scope,
+        mutation_scope,
         tenant_slug: tenant_slug.unwrap_or_default(),
         current_user_id: user.id,
         inferred_role: user.role,
@@ -169,25 +170,35 @@ pub async fn fetch_bootstrap(
     })
 }
 
+async fn execute_scoped_mutation<V, T>(
+    scope: &RbacMutationScope,
+    query: &'static str,
+    variables: V,
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+) -> Result<T, String>
+where
+    V: Serialize,
+    T: for<'de> Deserialize<'de>,
+{
+    if !scope.matches_graphql(tenant_slug.as_deref(), session_id(token.as_deref())) {
+        return Err(MUTATION_SCOPE_CHANGED.to_string());
+    }
+    execute_graphql(query, Some(variables), token, tenant_slug, locale).await
+}
+
 pub async fn create_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    name: String,
-    slug: String,
-    description: Option<String>,
-    permissions: Vec<String>,
+    scope: RbacMutationScope,
+    draft: RbacRoleCreation,
 ) -> Result<RbacRoleInfo, String> {
-    let response: GraphqlCreateRoleData = execute_graphql(
+    let response: GraphqlCreateRoleData = execute_scoped_mutation(
+        &scope,
         CREATE_ROLE_MUTATION,
-        Some(json!({
-            "input": {
-                "name": name,
-                "slug": slug,
-                "description": description,
-                "permissions": permissions,
-            }
-        })),
+        json!({ "input": &draft }),
         token,
         tenant_slug,
         locale,
@@ -201,18 +212,20 @@ pub async fn create_role(
         .role
         .map(RbacRoleInfo::from)
         .ok_or_else(|| "RBAC owner returned no created role payload".to_string())?;
-    role.confirm_creation(&slug)
+    role.confirm_creation(&draft.slug)
 }
 
 pub async fn update_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
+    scope: RbacMutationScope,
     update: RbacRoleUpdate,
 ) -> Result<RbacRoleInfo, String> {
-    let response: GraphqlUpdateRoleData = execute_graphql(
+    let response: GraphqlUpdateRoleData = execute_scoped_mutation(
+        &scope,
         UPDATE_ROLE_MUTATION,
-        Some(super::documents::role_update_variables(&update)),
+        super::documents::role_update_variables(&update),
         token,
         tenant_slug,
         locale,
@@ -233,11 +246,13 @@ pub async fn delete_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
+    scope: RbacMutationScope,
     target: RbacRoleDeletion,
 ) -> Result<(), String> {
-    let response: DeleteRoleData = execute_graphql(
+    let response: DeleteRoleData = execute_scoped_mutation(
+        &scope,
         DELETE_ROLE_MUTATION,
-        Some(&target),
+        &target,
         token,
         tenant_slug,
         locale,
@@ -284,19 +299,13 @@ pub async fn assign_user_role(
     token: Option<String>,
     tenant_slug: Option<String>,
     locale: Option<String>,
-    scope: RbacAssignmentScope,
+    scope: RbacMutationScope,
     intent: RbacRoleAssignment,
 ) -> Result<(), String> {
-    if !matches!(
-        scope,
-        RbacAssignmentScope::Graphql { tenant_slug: ref expected_tenant, session_id: expected_session }
-            if *expected_tenant == tenant_slug && Some(expected_session) == session_id(token.as_deref())
-    ) {
-        return Err("Reload RBAC before assigning a role in the current session".to_string());
-    }
-    let response: AssignUserRoleData = execute_graphql(
+    let response: AssignUserRoleData = execute_scoped_mutation(
+        &scope,
         ASSIGN_USER_ROLE_MUTATION,
-        Some(json!({ "input": &intent })),
+        json!({ "input": &intent }),
         token,
         tenant_slug,
         locale,

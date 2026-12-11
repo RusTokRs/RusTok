@@ -15,11 +15,12 @@ Hints are effective request snapshots, not task-level permission or a grant.
 
 Leptos submits the selected role UUID and slug with the user UUID through
 the existing owner operation on both native and standalone GraphQL paths.
-Native assignment checks the bootstrap tenant UUID and session against the
-current authenticated request. The GraphQL adapter binds the observed
-session and routed tenant to the bearer sent at submission. Read fallback
-never enables a different write transport; assignments are submitted once
-and require an exact owner receipt. Both clients refresh permission hints
+Every native role change (create, edit, delete, assign) checks the overview
+tenant UUID and session against the current authenticated request before
+owner dispatch. Standalone GraphQL checks the original routed tenant and
+bearer session before sending. The fallback overview is read-only; operators
+can reload it to restore writes on the selected transport. Mutations are
+submitted once and require their matching owner receipts. Both clients refresh permission hints
 after changes that may affect the actor. Composed browser/host runtime
 verification remains pending.
 

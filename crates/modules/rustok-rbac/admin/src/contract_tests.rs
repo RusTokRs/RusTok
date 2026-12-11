@@ -1,6 +1,57 @@
 #[cfg(test)]
 mod tests {
-    use crate::model::RbacRoleInfo;
+    use crate::model::{RbacMutationScope, RbacRoleCreation, RbacRoleInfo};
+    use uuid::Uuid;
+
+    #[test]
+    fn native_role_drafts_require_the_original_tenant_and_session() {
+        let tenant = Uuid::from_u128(1);
+        let session = Uuid::from_u128(2);
+        let other = Uuid::from_u128(3);
+        let scope = RbacMutationScope::Native {
+            tenant_id: tenant,
+            session_id: session,
+        };
+        assert!(scope.matches_native(tenant, session));
+        assert!(!scope.matches_native(other, session));
+        assert!(!scope.matches_native(tenant, other));
+        assert!(!scope.matches_native(tenant, Uuid::nil()));
+        assert!(!scope.matches_graphql(None, Some(session)));
+    }
+
+    #[test]
+    fn graphql_role_drafts_require_the_original_session_and_routed_tenant() {
+        let session = Uuid::from_u128(2);
+        let scope = RbacMutationScope::Graphql {
+            tenant_slug: Some("store".to_string()),
+            session_id: session,
+        };
+        assert!(scope.matches_graphql(Some("store"), Some(session)));
+        assert!(!scope.matches_graphql(Some("other"), Some(session)));
+        assert!(!scope.matches_graphql(None, Some(session)));
+        assert!(!scope.matches_graphql(Some("store"), None));
+        assert!(!scope.matches_graphql(Some("store"), Some(Uuid::from_u128(3))));
+        assert!(!scope.matches_native(Uuid::from_u128(1), session));
+    }
+
+    #[test]
+    fn role_creation_uses_the_same_owner_input_in_both_transports() {
+        let draft = RbacRoleCreation {
+            name: "Support".to_string(),
+            slug: "support".to_string(),
+            description: None,
+            permissions: vec!["users:read".to_string()],
+        };
+        assert_eq!(
+            serde_json::to_value(draft).unwrap(),
+            serde_json::json!({
+                "name": "Support",
+                "slug": "support",
+                "description": null,
+                "permissions": ["users:read"],
+            })
+        );
+    }
 
     #[test]
     fn creation_requires_the_requested_role_identity_and_both_snapshots() {

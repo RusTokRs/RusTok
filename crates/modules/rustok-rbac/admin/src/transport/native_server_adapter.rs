@@ -1,10 +1,10 @@
 use leptos::prelude::*;
 
 #[cfg(feature = "ssr")]
-use crate::model::RbacModulePermissionGroup;
+use crate::model::{MUTATION_SCOPE_CHANGED, RbacModulePermissionGroup};
 use crate::model::{
-    RbacAdminBootstrap, RbacAssignmentScope, RbacRoleAssignment, RbacRoleDeletion, RbacRoleInfo,
-    RbacRoleUpdate,
+    RbacAdminBootstrap, RbacMutationScope, RbacRoleAssignment, RbacRoleCreation, RbacRoleDeletion,
+    RbacRoleInfo, RbacRoleUpdate,
 };
 
 #[cfg(feature = "ssr")]
@@ -187,7 +187,7 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
                 manage_role_definitions: write.manage_role_definitions,
                 assign_user_roles: write.assign_user_roles,
             },
-            assignment_scope: (!auth.session_id.is_nil()).then_some(RbacAssignmentScope::Native {
+            mutation_scope: (!auth.session_id.is_nil()).then_some(RbacMutationScope::Native {
                 tenant_id: tenant.id,
                 session_id: auth.session_id,
             }),
@@ -211,7 +211,7 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
 async fn execute_owner_mutation(
     query: &str,
     variables: serde_json::Value,
-    assignment_scope: Option<RbacAssignmentScope>,
+    scope: RbacMutationScope,
 ) -> Result<serde_json::Value, ServerFnError> {
     use async_graphql::{EmptySubscription, Request, Schema, Variables};
     use rustok_api::{
@@ -241,14 +241,8 @@ async fn execute_owner_mutation(
         .map_err(|error| {
             rbac_admin_context_error(error, "tenant", "RBAC tenant context is unavailable")
         })?;
-    if let Some(scope) = assignment_scope {
-        if !matches!(scope, RbacAssignmentScope::Native { tenant_id, session_id }
-            if !session_id.is_nil() && tenant_id == tenant.id && session_id == auth.session_id)
-        {
-            return Err(ServerFnError::new(
-                "Reload RBAC before assigning a role in the current session",
-            ));
-        }
+    if !scope.matches_native(tenant.id, auth.session_id) {
+        return Err(ServerFnError::new(MUTATION_SCOPE_CHANGED));
     }
     let request_context = leptos_axum::extract::<RequestContext>().await.ok();
 
@@ -357,10 +351,8 @@ fn decode_owner_role_mutation(
 
 #[server(prefix = "/api/fn", endpoint = "rbac/create-role")]
 pub async fn create_role_native(
-    name: String,
-    slug: String,
-    description: Option<String>,
-    permissions: Vec<String>,
+    scope: RbacMutationScope,
+    draft: RbacRoleCreation,
 ) -> Result<RbacRoleInfo, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -368,24 +360,17 @@ pub async fn create_role_native(
 
         let data = execute_owner_mutation(
             CREATE_ROLE_MUTATION,
-            serde_json::json!({
-                "input": {
-                    "name": name,
-                    "slug": slug,
-                    "description": description,
-                    "permissions": permissions,
-                }
-            }),
-            None,
+            serde_json::json!({ "input": &draft }),
+            scope,
         )
         .await?;
         decode_owner_role_mutation(data, "createRole")?
-            .confirm_creation(&slug)
+            .confirm_creation(&draft.slug)
             .map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (name, slug, description, permissions);
+        let _ = (scope, draft);
         Err(ServerFnError::new(
             "Native RBAC mutations require the SSR adapter",
         ))
@@ -393,13 +378,16 @@ pub async fn create_role_native(
 }
 
 #[server(prefix = "/api/fn", endpoint = "rbac/update-role")]
-pub async fn update_role_native(update: RbacRoleUpdate) -> Result<RbacRoleInfo, ServerFnError> {
+pub async fn update_role_native(
+    scope: RbacMutationScope,
+    update: RbacRoleUpdate,
+) -> Result<RbacRoleInfo, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use super::documents::{UPDATE_ROLE_MUTATION, role_update_variables};
 
         let data =
-            execute_owner_mutation(UPDATE_ROLE_MUTATION, role_update_variables(&update), None)
+            execute_owner_mutation(UPDATE_ROLE_MUTATION, role_update_variables(&update), scope)
                 .await?;
         let role = decode_owner_role_mutation(data, "updateRole")?;
         update
@@ -409,7 +397,7 @@ pub async fn update_role_native(update: RbacRoleUpdate) -> Result<RbacRoleInfo, 
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = update;
+        let _ = (scope, update);
         Err(ServerFnError::new(
             "Native RBAC mutations require the SSR adapter",
         ))
@@ -417,19 +405,22 @@ pub async fn update_role_native(update: RbacRoleUpdate) -> Result<RbacRoleInfo, 
 }
 
 #[server(prefix = "/api/fn", endpoint = "rbac/delete-role")]
-pub async fn delete_role_native(target: RbacRoleDeletion) -> Result<(), ServerFnError> {
+pub async fn delete_role_native(
+    scope: RbacMutationScope,
+    target: RbacRoleDeletion,
+) -> Result<(), ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use super::documents::{DELETE_ROLE_MUTATION, DeleteRoleData};
 
         let variables = serde_json::to_value(&target).map_err(ServerFnError::new)?;
-        let data = execute_owner_mutation(DELETE_ROLE_MUTATION, variables, None).await?;
+        let data = execute_owner_mutation(DELETE_ROLE_MUTATION, variables, scope).await?;
         let receipt: DeleteRoleData = serde_json::from_value(data).map_err(ServerFnError::new)?;
         receipt.confirm(&target.target).map_err(ServerFnError::new)
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = target;
+        let _ = (scope, target);
         Err(ServerFnError::new(
             "Native RBAC mutations require the SSR adapter",
         ))
@@ -438,7 +429,7 @@ pub async fn delete_role_native(target: RbacRoleDeletion) -> Result<(), ServerFn
 
 #[server(prefix = "/api/fn", endpoint = "rbac/assign-user-role")]
 pub async fn assign_user_role_native(
-    scope: RbacAssignmentScope,
+    scope: RbacMutationScope,
     intent: RbacRoleAssignment,
 ) -> Result<(), ServerFnError> {
     #[cfg(feature = "ssr")]
@@ -448,7 +439,7 @@ pub async fn assign_user_role_native(
         let data = execute_owner_mutation(
             ASSIGN_USER_ROLE_MUTATION,
             serde_json::json!({ "input": &intent }),
-            Some(scope),
+            scope,
         )
         .await?;
         let receipt: AssignUserRoleData =
