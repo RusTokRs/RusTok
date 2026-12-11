@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use crate::model::{CreateOAuthAppInput, UpdateOAuthAppInput};
+use crate::model::{USER_DETAILS_SCOPE_CHANGED, UserDetailsScope, UserDetailsSnapshot};
 
 #[cfg(feature = "ssr")]
 pub(crate) const SIGN_IN_FORM: &str = "/api/fn/auth/sign-in-form";
@@ -410,19 +411,60 @@ pub async fn fetch_users(
     }
 }
 
+fn details_bearer_session(token: Option<&str>) -> Option<uuid::Uuid> {
+    token
+        .and_then(rustok_auth_ui::core::session_id_from_access_token)
+        .and_then(|id| uuid::Uuid::parse_str(&id).ok())
+        .filter(|id| !id.is_nil())
+}
+
+fn require_graphql_details_scope(
+    scope: &UserDetailsScope,
+    token: Option<&str>,
+    tenant: Option<&str>,
+) -> Result<(), ApiError> {
+    if scope.matches_graphql(tenant, details_bearer_session(token)) {
+        Ok(())
+    } else {
+        Err(ApiError::Graphql(USER_DETAILS_SCOPE_CHANGED.to_string()))
+    }
+}
+
 pub async fn fetch_user(
     user_id: String,
     token: Option<String>,
     tenant_slug: Option<String>,
-) -> Result<GraphqlUserResponse, String> {
-    match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::user_details_native(user_id)
-            .await
-            .map_err(|err| err.to_string()),
-        UiTransportPath::Graphql => fetch_user_graphql(user_id, token, tenant_slug)
-            .await
-            .map_err(|err| err.to_string()),
+) -> Result<UserDetailsSnapshot, String> {
+    let response = match selected_transport_path() {
+        UiTransportPath::NativeServer => {
+            native_server_adapter::user_details_native(user_id.clone())
+                .await
+                .map_err(|err| err.to_string())?
+        }
+        UiTransportPath::Graphql => {
+            let scope = details_bearer_session(token.as_deref()).map(|session_id| {
+                UserDetailsScope::Graphql {
+                    tenant_slug: tenant_slug.clone(),
+                    session_id,
+                }
+            });
+            let response = fetch_user_graphql(user_id.clone(), token, tenant_slug)
+                .await
+                .map_err(|err| err.to_string())?;
+            UserDetailsSnapshot {
+                user: response.user,
+                scope,
+            }
+        }
+    };
+    if response
+        .user
+        .as_ref()
+        .is_some_and(|user| !crate::model::matches_user_identity(&user_id, &user.id))
+    {
+        return Err("User details did not match the requested identity".to_string());
     }
+    Ok(response)
 }
 
 pub async fn list_oauth_apps(
@@ -771,20 +813,24 @@ struct UserRoleChoicesResponse {
 pub async fn fetch_user_role_choices(
     token: Option<String>,
     tenant: Option<String>,
+    scope: UserDetailsScope,
 ) -> Result<Vec<crate::model::UserRoleChoice>, ApiError> {
     match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::user_role_choices_native()
+        UiTransportPath::NativeServer => native_server_adapter::user_role_choices_native(scope)
             .await
             .map_err(ApiError::from),
-        UiTransportPath::Graphql => request::<Value, UserRoleChoicesResponse>(
-            USER_ROLE_CHOICES_QUERY,
-            serde_json::json!({}),
-            token,
-            tenant,
-        )
-        .await
-        .map(|response| response.user_role_choices)
-        .map_err(|error| ApiError::Graphql(error.to_string())),
+        UiTransportPath::Graphql => {
+            require_graphql_details_scope(&scope, token.as_deref(), tenant.as_deref())?;
+            request::<Value, UserRoleChoicesResponse>(
+                USER_ROLE_CHOICES_QUERY,
+                serde_json::json!({}),
+                token,
+                tenant,
+            )
+            .await
+            .map(|response| response.user_role_choices)
+            .map_err(|error| ApiError::Graphql(error.to_string()))
+        }
     }
 }
 
@@ -870,27 +916,50 @@ async fn delete_user_graphql(
 pub async fn update_user_details(
     token: Option<String>,
     tenant: Option<String>,
+    scope: UserDetailsScope,
     id: String,
     input: crate::model::UpdateUserInput,
-) -> Result<Option<crate::model::GraphqlUser>, ApiError> {
-    match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::update_user_native(id, input)
-            .await
-            .map_err(ApiError::from),
-        UiTransportPath::Graphql => update_user_graphql(token, tenant, id, input).await,
-    }
+) -> Result<crate::model::GraphqlUser, ApiError> {
+    let expected_role = input.role_target.clone();
+    let response = match selected_transport_path() {
+        UiTransportPath::NativeServer => {
+            native_server_adapter::update_user_native(scope, id.clone(), input)
+                .await
+                .map_err(ApiError::from)?
+        }
+        UiTransportPath::Graphql => {
+            require_graphql_details_scope(&scope, token.as_deref(), tenant.as_deref())?;
+            update_user_graphql(token, tenant, id.clone(), input).await?
+        }
+    };
+    crate::model::confirm_user_update(&id, expected_role.as_ref(), response).ok_or_else(|| {
+        ApiError::Graphql(
+            "User update was not confirmed for the requested user and role".to_string(),
+        )
+    })
 }
 
 pub async fn delete_user_details(
     token: Option<String>,
     tenant: Option<String>,
+    scope: UserDetailsScope,
     id: String,
-) -> Result<bool, ApiError> {
-    match selected_transport_path() {
-        UiTransportPath::NativeServer => native_server_adapter::delete_user_native(id)
+) -> Result<(), ApiError> {
+    let confirmed = match selected_transport_path() {
+        UiTransportPath::NativeServer => native_server_adapter::delete_user_native(scope, id)
             .await
-            .map_err(ApiError::from),
-        UiTransportPath::Graphql => delete_user_graphql(token, tenant, id).await,
+            .map_err(ApiError::from)?,
+        UiTransportPath::Graphql => {
+            require_graphql_details_scope(&scope, token.as_deref(), tenant.as_deref())?;
+            delete_user_graphql(token, tenant, id).await?
+        }
+    };
+    if confirmed {
+        Ok(())
+    } else {
+        Err(ApiError::Graphql(
+            "User deletion was not confirmed".to_string(),
+        ))
     }
 }
 

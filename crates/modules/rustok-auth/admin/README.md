@@ -95,6 +95,12 @@ PEM, deployment paths or host credentials.
   lookup never prevents profile-only changes. Selecting “Keep current role”
   omits the role field. The server validates the chosen ID and slug together;
   stale selections cannot redirect the update to a replacement role.
+  Role choices, profile saves and deletion confirmations keep the tenant and
+  session from the user observation. Native dispatch compares the routed tenant
+  UUID and authenticated session; standalone GraphQL checks the original tenant
+  route and bearer session before sending. The page ignores late responses to
+  a draft that no longer belongs to the viewed user. An update without the
+  matching user and requested role, or an unconfirmed deletion, is not success.
 - The fast boundary contract is `npm run verify:auth:admin-boundary`.
 - The active-session list checks that the first row is the current lineage
   and that session IDs are unique. It requests up to 51 rows, displays at most

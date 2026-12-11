@@ -139,6 +139,73 @@ pub struct GraphqlUserResponse {
     pub user: Option<GraphqlUser>,
 }
 
+/// Non-secret intent details returned by the same transport as the user observation.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum UserDetailsScope {
+    Native {
+        tenant_id: uuid::Uuid,
+        session_id: uuid::Uuid,
+    },
+    Graphql {
+        tenant_slug: Option<String>,
+        session_id: uuid::Uuid,
+    },
+}
+
+pub const USER_DETAILS_SCOPE_CHANGED: &str =
+    "Reopen the user details before making changes in the current session";
+
+impl UserDetailsScope {
+    #[cfg(any(test, feature = "ssr"))]
+    pub fn matches_native(&self, tenant_id: uuid::Uuid, session_id: uuid::Uuid) -> bool {
+        !tenant_id.is_nil()
+            && !session_id.is_nil()
+            && matches!(
+                self,
+                Self::Native { tenant_id: expected_tenant, session_id: expected_session }
+                    if *expected_tenant == tenant_id && *expected_session == session_id
+            )
+    }
+
+    pub fn matches_graphql(
+        &self,
+        tenant_slug: Option<&str>,
+        session_id: Option<uuid::Uuid>,
+    ) -> bool {
+        matches!(
+            self,
+            Self::Graphql { tenant_slug: expected_tenant, session_id: expected_session }
+                if !expected_session.is_nil()
+                    && expected_tenant.as_deref() == tenant_slug
+                    && Some(*expected_session) == session_id
+        )
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UserDetailsSnapshot {
+    pub user: Option<GraphqlUser>,
+    pub scope: Option<UserDetailsScope>,
+}
+
+pub fn matches_user_identity(requested: &str, returned: &str) -> bool {
+    uuid::Uuid::parse_str(requested)
+        .ok()
+        .filter(|id| !id.is_nil())
+        .is_some_and(|id| uuid::Uuid::parse_str(returned).ok() == Some(id))
+}
+
+pub fn confirm_user_update(
+    requested_id: &str,
+    expected_role: Option<&UserRoleTarget>,
+    response: Option<GraphqlUser>,
+) -> Option<GraphqlUser> {
+    response.filter(|user| {
+        matches_user_identity(requested_id, &user.id)
+            && expected_role.is_none_or(|role| user.role.eq_ignore_ascii_case(&role.slug))
+    })
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GraphqlUsersResponse {
     pub users: GraphqlUsersConnection,
