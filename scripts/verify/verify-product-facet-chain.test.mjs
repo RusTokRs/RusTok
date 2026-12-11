@@ -195,14 +195,21 @@ impl CatalogReadPort for DatabaseConnection {
         let owner_operation = LOAD_STOREFRONT_CATALOG_FACETS_OPERATION;
         context.require_policy(PortCallPolicy::read())?;
         let locale = request.locale.as_deref().unwrap_or(context.locale.as_str());
-        crate::CatalogService::storefront_catalog_facets(
-            self,
+        self.storefront_catalog_facets_with_context(
+            tenant_id,
             locale,
             request.fallback_locale.as_deref(),
             request.public_channel_slug.as_deref(),
             &request.query,
             request.facet_codes.as_slice(),
+            ${options.omitFacetDeadline ? "None," : "Some(&context),"}
         )
+        .await
+        .map_err(|error| if is_catalog_read_sql_timeout(error) {
+            PortError::timeout("product.storefront_facets_sql_deadline", "facet deadline elapsed")
+        } else {
+            map_owner_error(error)
+        })
     }
     async fn load_admin_catalog_facets(&self, context: PortContext, request: AdminCatalogFacetsRequest) -> Result<Vec<StorefrontCatalogFacet>, PortError> {
         let owner_operation = LOAD_ADMIN_CATALOG_FACETS_OPERATION;
@@ -1147,6 +1154,10 @@ test("the gate accepts a fixture shaped like the real chain", () => {
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("the gate rejects missing context for the Product facet deadline", () => {
+  expectFailure({ omitFacetDeadline: true }, /owner storefront facet deadline forwarding/);
 });
 
 test("the gate rejects a selection that stops asking for the truncation flag", () => {

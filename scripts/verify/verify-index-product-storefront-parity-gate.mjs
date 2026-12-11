@@ -149,8 +149,8 @@ const shadow = requireMarkers(shadowPath, [
   '.execute_localized_query(index_query)',
   '.hydrate_storefront_product_tags(',
 ]);
-for (const forbidden of ['tokio::time::timeout', 'ProductStorefrontIndexServingBudgetDecision']) {
-  if (shadow.includes(forbidden)) fail(`${shadowPath} evidence executor must stay unbudgeted: ${forbidden}`);
+for (const forbidden of [/\btokio::time::timeout\b/, /ProductStorefrontIndexServingBudgetDecision/]) {
+  if (forbidden.test(shadow)) fail(`${shadowPath} evidence executor must stay unbudgeted: ${forbidden}`);
 }
 
 const policyPath = 'crates/modules/rustok-distribution/src/product_index/storefront_serving_budget.rs';

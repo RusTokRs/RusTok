@@ -103,8 +103,8 @@ const executor = requireMarkers(executorPath, [
   'pub(crate) async fn hydrate_projected_tags(',
   'pub(crate) async fn execute(',
 ]);
-for (const forbidden of ['tokio::time::timeout', 'ProductStorefrontIndexServingBudgetDecision']) {
-  if (executor.includes(forbidden)) {
+for (const forbidden of [/\btokio::time::timeout\b/, /ProductStorefrontIndexServingBudgetDecision/]) {
+  if (forbidden.test(executor)) {
     fail(`${executorPath} evidence executor must remain separate from serving-budget enforcement: ${forbidden}`);
   }
 }
