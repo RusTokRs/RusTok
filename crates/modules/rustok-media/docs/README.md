@@ -180,3 +180,26 @@ operation receipt, so the same idempotency key can resume the exact request.
 Expired sessions remain terminal conflicts.
 Drain older binaries before enabling this protocol, and before rollback; old
 writers do not enforce the new attempt fence. Apply the schema migration first.
+
+## Read-only historical object inventory
+
+Use the Media command provider's `media inventory --tenant-id <uuid> --limit 100`
+(with or without `--dry-run`). Tenant is mandatory. The command traverses
+both Media object and staging prefixes, including pre-module historical keys,
+using batches of 100 metadata rows. The limit (1–1000) bounds samples for each
+finding and unresolved PUT samples, not the total number of listed objects.
+Counts describe observed objects, not a cross-store snapshot; the sample order
+is provider-dependent. The command returns an error on list or database failure
+rather than reporting a partial scan as complete. Unknown PUT HEAD errors are
+reported per sample. No object or metadata is modified by inventory itself.
+Normal runtime initialization may provision the configured Local root.
+
+Untracked candidates, visible deleted blobs or cleaned staging keys, metadata
+conflicts, and size mismatches require operator review. The inventory does not
+verify body checksums, inspect hidden Local temporary files, list incomplete S3
+multipart uploads or scan other namespaces. A live publication or deletion may
+change observations during the scan. Do not use the output as a deletion manifest:
+quiesce/fence all writers and provider requests, verify ownership and backups,
+and recheck exact metadata and storage before manual disposition. HEAD NotFound
+for a writing intent never proves that a delayed PUT cannot complete. Inventory
+output contains private storage keys and is for trusted operators only.

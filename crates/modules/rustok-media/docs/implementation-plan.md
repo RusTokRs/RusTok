@@ -170,3 +170,12 @@ These commands are maintainer-run and were not executed while publishing this sl
 6. Never add image bytes to generic gRPC DTOs; extracted deployments route the returned descriptor to Media-owned HTTP delivery.
 7. Do not claim production public-image remote parity until the extracted deployment owns a reachable public URL/byte endpoint with retained cache, authority, readiness, and rollback evidence.
 8. Keep FFA/FBA status and central registry evidence synchronized with UI or transport-boundary changes.
+
+### Historical object inventory (source implemented, execution pending)
+
+Media's read-only tenant inventory traverses both object and staging prefixes,
+compares exact owner metadata and journal identities, and samples unresolved PUT
+HEAD observations. It does not authorize deletion or claim a consistent cross-store
+snapshot. Sample limits bound returned data, not full traversal; provider listing
+and DB failures fail the command. Local physical staging and multipart inventory
+remain separate provider-specific work.

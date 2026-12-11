@@ -2530,6 +2530,15 @@ impl MediaService {
             .collect())
     }
 
+    /// Operator-only, read-only inventory; never authorizes deletion.
+    pub async fn inventory_storage(
+        &self,
+        tenant_id: Uuid,
+        sample_limit: u64,
+    ) -> Result<crate::storage_inventory::MediaStorageInventory> {
+        crate::storage_inventory::inventory(&self.db, &self.storage, tenant_id, sample_limit).await
+    }
+
     #[tracing::instrument(skip(self), fields(tenant_id = %tenant_id, limit = limit))]
     pub async fn reconcile_storage(
         &self,

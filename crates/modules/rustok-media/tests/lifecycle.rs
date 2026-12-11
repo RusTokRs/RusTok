@@ -393,6 +393,57 @@ async fn reconciliation_marks_missing_blob_and_preserves_database_evidence() {
 }
 
 #[tokio::test]
+async fn storage_inventory_is_read_only_and_scoped_even_with_small_sample_limit() {
+    use rustok_media::{entities::object_write_intent, storage_inventory::{InventoryFinding, UnconfirmedPutObservation}};
+    use rustok_storage::{ObjectKey, ObjectScope, ObjectZone};
+    use sea_orm::{ActiveModelTrait, Set};
+
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    seed_tenant(&database, tenant).await;
+    seed_tenant(&database, other).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let published = service.upload(png_upload(tenant)).await.unwrap();
+    service.upload(png_upload(other)).await.unwrap();
+    let now = chrono::Utc::now();
+    let key = |tenant_id, zone, id| ObjectKey::chronological(
+        "media", zone, ObjectScope::Tenant(tenant_id), now, id, "png",
+    ).unwrap();
+    let mut orphans = Vec::new();
+    for zone in [ObjectZone::Objects, ObjectZone::Staging] {
+        let path = key(tenant, zone, Uuid::new_v4()).into_path();
+        storage.objects.put(&path, Bytes::from_static(b"legacy").into()).await.unwrap();
+        orphans.push(path);
+    }
+    let unknown_id = Uuid::new_v4();
+    let unknown_key = key(tenant, ObjectZone::Objects, unknown_id);
+    object_write_intent::ActiveModel {
+        id: Set(unknown_id), tenant_id: Set(tenant), object_key: Set(unknown_key.to_string()),
+        state: Set("writing".into()), created_at: Set(now.fixed_offset()), updated_at: Set(now.fixed_offset()),
+    }.insert(&database).await.unwrap();
+
+    let report = service.inventory_storage(tenant, 1).await.unwrap();
+    assert_eq!(report.inspected, 3);
+    assert_eq!(report.counts.get(&InventoryFinding::BlobTracked), Some(&1));
+    assert_eq!(report.counts.get(&InventoryFinding::UntrackedCandidate), Some(&2));
+    assert_eq!(report.samples[&InventoryFinding::UntrackedCandidate].len(), 1);
+    assert_eq!(report.unconfirmed_put_count, 1);
+    assert!(matches!(report.unconfirmed_put_samples[0].observation, UnconfirmedPutObservation::NotFound));
+    for path in orphans {
+        assert!(storage.objects.head(&path).await.is_ok());
+    }
+    assert!(object_write_intent::Entity::find_by_id(unknown_id).one(&database).await.unwrap().is_some());
+    assert_eq!(service.get(tenant, published.id).await.unwrap().id, published.id);
+
+    storage.objects.put(unknown_key.as_path(), Bytes::from_static(b"late PUT").into()).await.unwrap();
+    let report = service.inventory_storage(tenant, 1).await.unwrap();
+    assert_eq!(report.counts.get(&InventoryFinding::WriteIntentTracked), Some(&1));
+    assert!(matches!(report.unconfirmed_put_samples[0].observation, UnconfirmedPutObservation::Visible));
+    assert!(storage.objects.head(unknown_key.as_path()).await.is_ok());
+}
+
+#[tokio::test]
 async fn reconciliation_reclaims_confirmed_unpublished_writes_but_preserves_unknown_puts() {
     use rustok_media::entities::object_write_intent;
     use rustok_storage::{ObjectKey, ObjectScope, ObjectZone};

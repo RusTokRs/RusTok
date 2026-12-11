@@ -1,0 +1,260 @@
+//! Owner-local, read-only inventory of listed Media objects and unresolved PUTs.
+//! An observation is not a snapshot, quiescence certificate, or delete authority.
+
+use std::collections::BTreeMap;
+
+use chrono::{DateTime, NaiveDate, Utc};
+use object_store::{ObjectMeta, ObjectStoreExt, path::Path};
+use rustok_storage::{ObjectKey, ObjectScope, ObjectZone, StorageRuntime};
+use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
+use serde::Serialize;
+use tokio_stream::StreamExt;
+use uuid::Uuid;
+
+use crate::{
+    entities::{blob, object_write_intent as intent, upload_session as session},
+    error::{MediaError, Result},
+    lifecycle::BlobState,
+};
+
+const BATCH_SIZE: usize = 100;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InventoryFinding {
+    BlobTracked,
+    BlobSizeMismatch,
+    DeletedBlobVisible,
+    WriteIntentTracked,
+    StagingTracked,
+    CleanedStagingVisible,
+    UntrackedCandidate,
+    NoncanonicalKey,
+    MetadataConflict,
+    OutOfScope,
+}
+
+#[derive(Debug, Serialize)]
+pub struct InventoryObject {
+    pub key: String,
+    pub bytes: u64,
+    pub last_modified: DateTime<Utc>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnconfirmedPutObservation {
+    Visible,
+    NotFound,
+    ProbeError,
+    NoncanonicalKey,
+}
+
+#[derive(Debug, Serialize)]
+pub struct UnconfirmedPut {
+    pub id: Uuid,
+    pub key: String,
+    pub created_at: DateTime<chrono::FixedOffset>,
+    pub observation: UnconfirmedPutObservation,
+}
+
+#[derive(Debug, Serialize)]
+pub struct MediaStorageInventory {
+    pub tenant_id: Uuid,
+    pub inspected: u64,
+    pub counts: BTreeMap<InventoryFinding, u64>,
+    // Per-finding samples, capped independently; no reliance on list ordering.
+    pub samples: BTreeMap<InventoryFinding, Vec<InventoryObject>>,
+    pub sample_limit_per_finding: u64,
+    pub unconfirmed_put_count: u64,
+    pub unconfirmed_put_samples: Vec<UnconfirmedPut>,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: DateTime<Utc>,
+}
+
+impl MediaStorageInventory {
+    fn observe(&mut self, finding: InventoryFinding, meta: ObjectMeta) {
+        self.inspected += 1;
+        *self.counts.entry(finding).or_default() += 1;
+        // Never expose a key returned outside the requested tenant prefix.
+        if matches!(finding, InventoryFinding::BlobTracked | InventoryFinding::StagingTracked | InventoryFinding::OutOfScope) {
+            return;
+        }
+        let samples = self.samples.entry(finding).or_default();
+        if (samples.len() as u64) < self.sample_limit_per_finding {
+            samples.push(InventoryObject {
+                key: meta.location.to_string(),
+                bytes: meta.size,
+                last_modified: meta.last_modified,
+            });
+        }
+    }
+}
+
+// Historical pre-module keys remain recognizable. Rebuild the exact key
+// from its components rather than treating a prefix as ownership proof.
+fn canonical_id(tenant: Uuid, zone: ObjectZone, key: &str) -> Option<Uuid> {
+    let segments: Vec<_> = key.split('/').collect();
+    let (scope, year, month, day, file) = match segments.as_slice() {
+        ["media", _, "tenants", _, "modules", module, year, month, day, _, file] =>
+            (ObjectScope::TenantModule { tenant_id: tenant, module: (*module).to_string() }, *year, *month, *day, *file),
+        ["media", _, "tenants", _, year, month, day, _, file] =>
+            (ObjectScope::Tenant(tenant), *year, *month, *day, *file),
+        _ => return None,
+    };
+    let (id, extension) = file.split_once('.')?;
+    let id = Uuid::parse_str(id).ok()?;
+    let date = NaiveDate::from_ymd_opt(year.parse().ok()?, month.parse().ok()?, day.parse().ok()?)?
+        .and_hms_opt(0, 0, 0)?.and_utc();
+    let canonical = ObjectKey::chronological("media", zone, scope, date, id, extension).ok()?;
+    (canonical.as_path().as_ref() == key).then_some(id)
+}
+
+async fn inspect_batch(
+    db: &DatabaseConnection,
+    zone: ObjectZone,
+    prefix: &str,
+    batch: Vec<ObjectMeta>,
+    report: &mut MediaStorageInventory,
+) -> Result<()> {
+    let keys: Vec<String> = batch.iter()
+        .filter(|meta| meta.location.as_ref().starts_with(prefix))
+        .map(|meta| meta.location.to_string())
+        .collect();
+    if keys.is_empty() {
+        for meta in batch {
+            report.observe(InventoryFinding::OutOfScope, meta);
+        }
+        return Ok(());
+    }
+
+    // Observe intents before blobs: successful publication consumes the
+    // former and creates the latter in a single SQL transaction.
+    // No cross-store atomic snapshot is claimed even with this ordering.
+    let intents = intent::Entity::find()
+        .filter(intent::Column::ObjectKey.is_in(keys.iter().cloned()))
+        .all(db).await?;
+    let blobs = blob::Entity::find()
+        .filter(blob::Column::ObjectKey.is_in(keys.iter().cloned()))
+        .all(db).await?;
+    let sessions = session::Entity::find()
+        .filter(session::Column::StagingKey.is_in(keys.iter().cloned()))
+        .all(db).await?;
+
+    for meta in batch {
+        let raw = meta.location.as_ref();
+        let finding = if !raw.starts_with(prefix) {
+            InventoryFinding::OutOfScope
+        } else {
+            let id = canonical_id(report.tenant_id, zone, raw);
+            let write = intents.iter().find(|row| row.object_key == raw);
+            let published = blobs.iter().find(|row| row.object_key == raw);
+            let staging = sessions.iter().find(|row| row.staging_key == raw);
+            let foreign_or_wrong_id =
+                write.is_some_and(|row| row.tenant_id != report.tenant_id || id != Some(row.id))
+                || published.is_some_and(|row| row.tenant_id != report.tenant_id || id != Some(row.id))
+                || staging.is_some_and(|row| row.tenant_id != report.tenant_id || id != Some(row.id));
+            if foreign_or_wrong_id
+                || (zone == ObjectZone::Objects && staging.is_some())
+                || (zone == ObjectZone::Staging && (published.is_some() || write.is_some()))
+            {
+                InventoryFinding::MetadataConflict
+            } else if id.is_none() {
+                InventoryFinding::NoncanonicalKey
+            } else if let Some(row) = published {
+                if row.state == BlobState::Deleted.as_str() {
+                    InventoryFinding::DeletedBlobVisible
+                } else if u64::try_from(row.size).ok() != Some(meta.size) {
+                    InventoryFinding::BlobSizeMismatch
+                } else {
+                    InventoryFinding::BlobTracked
+                }
+            } else if write.is_some() {
+                InventoryFinding::WriteIntentTracked
+            } else if let Some(row) = staging {
+                if row.staging_deleted_at.is_some_and(|at| at >= row.expires_at) {
+                    InventoryFinding::CleanedStagingVisible
+                } else {
+                    InventoryFinding::StagingTracked
+                }
+            } else {
+                InventoryFinding::UntrackedCandidate
+            }
+        };
+        report.observe(finding, meta);
+    }
+    Ok(())
+}
+
+pub(crate) async fn inventory(
+    db: &DatabaseConnection,
+    storage: &StorageRuntime,
+    tenant_id: Uuid,
+    sample_limit: u64,
+) -> Result<MediaStorageInventory> {
+    if tenant_id.is_nil() {
+        return Err(MediaError::NilTenantId);
+    }
+    let started_at = Utc::now();
+    let sample_limit = sample_limit.clamp(1, 1000);
+    let mut report = MediaStorageInventory {
+        tenant_id,
+        inspected: 0,
+        counts: BTreeMap::new(),
+        samples: BTreeMap::new(),
+        sample_limit_per_finding: sample_limit,
+        unconfirmed_put_count: 0,
+        unconfirmed_put_samples: Vec::new(),
+        started_at,
+        finished_at: started_at,
+    };
+
+    // Limit memory, not the number of keys traversed. A sample cap must not
+    // silently become an incomplete inventory. Provider list errors fail it.
+    for zone in [ObjectZone::Objects, ObjectZone::Staging] {
+        let root = Path::from(format!("media/{}/tenants/{tenant_id}", zone.as_str()));
+        let prefix = format!("{root}/");
+        let mut stream = storage.objects.list(Some(&root));
+        let mut batch = Vec::with_capacity(BATCH_SIZE);
+        while let Some(meta) = stream.next().await {
+            batch.push(meta?);
+            if batch.len() == BATCH_SIZE {
+                inspect_batch(db, zone, &prefix, std::mem::take(&mut batch), &mut report).await?;
+            }
+        }
+        if !batch.is_empty() {
+            inspect_batch(db, zone, &prefix, batch, &mut report).await?;
+        }
+    }
+
+    // Include unresolved PUTs whose object is absent from LIST as well.
+    // HEAD NotFound does not prove an in-flight write cannot appear later.
+    let unknown = || intent::Entity::find()
+        .filter(intent::Column::TenantId.eq(tenant_id))
+        .filter(intent::Column::State.eq("writing"));
+    report.unconfirmed_put_count = unknown().count(db).await?;
+    let rows = unknown()
+        .order_by_asc(intent::Column::UpdatedAt)
+        .order_by_asc(intent::Column::Id)
+        .limit(sample_limit)
+        .all(db).await?;
+    for row in rows {
+        let observation = if canonical_id(tenant_id, ObjectZone::Objects, &row.object_key) != Some(row.id) {
+            UnconfirmedPutObservation::NoncanonicalKey
+        } else {
+            match storage.objects.head(&Path::from(row.object_key.as_str())).await {
+                Ok(_) => UnconfirmedPutObservation::Visible,
+                Err(object_store::Error::NotFound { .. }) => UnconfirmedPutObservation::NotFound,
+                Err(_) => UnconfirmedPutObservation::ProbeError,
+            }
+        };
+        report.unconfirmed_put_samples.push(UnconfirmedPut {
+            id: row.id,
+            key: row.object_key,
+            created_at: row.created_at,
+            observation,
+        });
+    }
+    report.finished_at = Utc::now();
+    Ok(report)
+}

@@ -173,3 +173,8 @@ fresh in-progress claim is not displaced; an unexpired upload can be reclaimed
 after 60 seconds and a rendition after five minutes. Retryable storage/DB
 failures release only the matching upload claim; validation failures remain
 terminal. A replaced attempt cannot publish or settle its successor.
+
+The owner CLI `media inventory --tenant-id <uuid> --limit <sample-count>` is
+read-only. It lists tenant object/staging prefixes, classifies exact metadata
+matches and untracked candidates, and reports unconfirmed PUT observations.
+The limit caps samples per finding (and unknown PUT samples), not traversal.

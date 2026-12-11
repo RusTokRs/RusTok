@@ -77,3 +77,6 @@
 
 - Upload finalization and rendition processing use owner-local attempt UUIDs;
   retries may reclaim stale claims without changing transport DTOs.
+
+- `MediaService::inventory_storage` and `storage_inventory::MediaStorageInventory`:
+  trusted operator-only tenant inventory, no transport port or deletion authority.

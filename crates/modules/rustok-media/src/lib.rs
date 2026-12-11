@@ -25,6 +25,8 @@ pub mod graphql;
 #[cfg(feature = "server")]
 pub mod image;
 #[cfg(feature = "server")]
+pub mod storage_inventory;
+#[cfg(feature = "server")]
 pub mod lifecycle;
 #[cfg(feature = "migrations")]
 pub mod migrations;
