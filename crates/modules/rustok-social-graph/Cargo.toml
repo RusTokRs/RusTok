@@ -40,6 +40,7 @@ index-consumer = ["index", "dep:rustok-events-module", "dep:rustok-outbox"]
 
 [dev-dependencies]
 iggy.workspace = true
+rustok-iggy.workspace = true
 rustok-iggy-connector = { workspace = true, features = ["migrations"] }
 rustok-outbox.workspace = true
 

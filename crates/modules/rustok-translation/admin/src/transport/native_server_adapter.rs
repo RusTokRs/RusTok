@@ -2455,10 +2455,6 @@ mod tests {
         }
     }
 
-    fn unavailable() -> PortError {
-        PortError::unavailable("translation.test_unavailable", "not used by this fixture")
-    }
-
     async fn native_fixture() -> (
         HostRuntimeContext,
         Uuid,

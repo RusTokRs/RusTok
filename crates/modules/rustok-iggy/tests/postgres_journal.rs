@@ -2,8 +2,7 @@
 
 use pgwire_replication::{config::ReplicationConfig, lsn::Lsn};
 use rustok_core::events::{
-    DomainEvent, EventBus, EventDispatcher, EventHandler, EventTransport, HandlerResult,
-    TransactionalEventBus, TransactionalEventWriter,
+    DomainEvent, EventTransport, TransactionalEventBus, TransactionalEventWriter,
 };
 use rustok_events::{
     ContractEventEnvelope, ContractEventPayload, EventEnvelope, InventorySourceEvent,
@@ -11,26 +10,14 @@ use rustok_events::{
 use rustok_iggy::{
     ExternalConfig, IggyConfig, IggyMode, IggyTransport, TopologyConfig,
     migrations::{EventEvidenceMigration, JournalCheckpointMigration, JournalDrainMigration},
-    module_consumer::IggyModuleConsumer,
     postgres_journal::{PostgresEventJournal, PostgresJournalTransport},
 };
 use sea_orm::{
     ConnectionTrait, Database, DatabaseConnection, DbBackend, Statement, TransactionTrait,
 };
 use sea_orm_migration::{MigrationTrait, SchemaManager};
-use std::{
-    error::Error,
-    num::NonZeroUsize,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
-    },
-    time::Duration,
-};
-use tokio::{
-    process::Command,
-    sync::{Notify, watch},
-};
+use std::{error::Error, num::NonZeroUsize, sync::Arc, time::Duration};
+use tokio::{process::Command, sync::watch};
 use uuid::Uuid;
 
 type TestResult<T> = Result<T, Box<dyn Error + Send + Sync>>;
@@ -410,8 +397,14 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         assert!(matches!(wrong_route, Err(rustok_core::Error::Validation(message))
             if message.contains("broker route differs from the saved journal checkpoint")));
         assert_eq!(position(&db, &slot).await?, idle_checkpoint);
-        check_module_consumer(&db, &broker, root.clone()).await?;
-        check_module_consumer_shutdown(&db, &broker).await?;
+        let rollback = db.begin().await?;
+        let refused = EventEvidenceMigration
+            .down(&SchemaManager::new(&rollback))
+            .await
+            .expect_err("migration must preserve populated evidence");
+        assert!(refused.to_string().contains("Retain Iggy event evidence"));
+        rollback.rollback().await?;
+        broker.publish(root.clone()).await?;
         let duplicate = tokio::time::timeout(Duration::from_secs(5), consumer.receive())
             .await??
             .ok_or("expected replay fixture message")?;
@@ -637,204 +630,6 @@ async fn checkpoint_position(db: &DatabaseConnection) -> TestResult<Lsn> {
         .await?
         .ok_or("journal checkpoint is missing")?;
     Ok(row.try_get::<String>("", "position")?.parse()?)
-}
-
-async fn check_module_consumer(
-    db: &DatabaseConnection,
-    broker: &IggyTransport,
-    root: EventEnvelope,
-) -> TestResult<()> {
-    const GROUP: &str = "journal-module-effects";
-    const TOPIC: &str = "domain";
-    let effects = Arc::new(RecordingEffects {
-        unavailable: AtomicBool::new(true),
-        completed: AtomicUsize::new(0),
-    });
-    let listeners = EventBus::new();
-    let mut dispatcher = EventDispatcher::new(listeners.clone());
-    dispatcher.register_boxed(effects.clone());
-    let dispatcher = dispatcher.start_with_contract_delivery()?;
-    let mut consumer = IggyModuleConsumer::open(
-        db.clone(),
-        broker,
-        GROUP,
-        TOPIC,
-        listeners.clone(),
-        |target| target,
-    )
-    .await?;
-    let first_attempt =
-        tokio::time::timeout(Duration::from_secs(5), consumer.process_next()).await?;
-    assert!(matches!(
-        first_attempt,
-        Err(rustok_core::Error::External(_))
-    ));
-    assert!(
-        broker
-            .committed_group_offsets(GROUP, TOPIC)
-            .await?
-            .is_empty()
-    );
-    consumer.shutdown().await?;
-
-    effects.unavailable.store(false, Ordering::SeqCst);
-    let mut consumer = IggyModuleConsumer::open(
-        db.clone(),
-        broker,
-        GROUP,
-        TOPIC,
-        listeners.clone(),
-        |target| target,
-    )
-    .await?;
-    for _ in 0..3 {
-        assert!(tokio::time::timeout(Duration::from_secs(5), consumer.process_next()).await??);
-    }
-    assert_eq!(effects.completed.load(Ordering::SeqCst), 3);
-    consumer.shutdown().await?;
-
-    // A separate publication at a later position with the same identity and
-    // wire frame must be acknowledged without repeating the module effects.
-    broker.publish(root).await?;
-    let mut reopened = IggyModuleConsumer::open(
-        db.clone(),
-        broker,
-        GROUP,
-        TOPIC,
-        listeners.clone(),
-        |target| target,
-    )
-    .await?;
-    assert!(tokio::time::timeout(Duration::from_secs(5), reopened.process_next()).await??);
-    assert_eq!(effects.completed.load(Ordering::SeqCst), 3);
-    reopened.shutdown().await?;
-    dispatcher.request_stop();
-    dispatcher.into_join_handle().await?;
-    let rollback = db.begin().await?;
-    let refused = EventEvidenceMigration
-        .down(&SchemaManager::new(&rollback))
-        .await
-        .expect_err("migration must preserve populated evidence");
-    assert!(refused.to_string().contains("Retain Iggy event evidence"));
-    rollback.rollback().await?;
-    assert_outbox_absent(db).await?;
-    Ok(())
-}
-
-async fn check_module_consumer_shutdown(
-    db: &DatabaseConnection,
-    broker: &IggyTransport,
-) -> TestResult<()> {
-    const GROUP: &str = "journal-graceful-shutdown";
-    const TOPIC: &str = "domain";
-    let effects = Arc::new(BlockingEffects::default());
-    let listeners = EventBus::new();
-    let mut dispatcher = EventDispatcher::new(listeners.clone());
-    dispatcher.register_boxed(effects.clone());
-    let dispatcher = dispatcher.start_with_contract_delivery()?;
-    let open = || {
-        IggyModuleConsumer::open(
-            db.clone(),
-            broker,
-            GROUP,
-            TOPIC,
-            listeners.clone(),
-            |target| target,
-        )
-    };
-
-    // A stopped worker must leave the already available first event untouched.
-    let (_stopping, stopped) = watch::channel(true);
-    tokio::time::timeout(Duration::from_secs(5), open().await?.run(stopped)).await??;
-    assert_eq!(effects.started.load(Ordering::SeqCst), 0);
-    assert!(
-        broker
-            .committed_group_offsets(GROUP, TOPIC)
-            .await?
-            .is_empty()
-    );
-
-    // It must also let an admitted effect finish, while leaving later messages
-    // for the next reader of the same broker cursor.
-    let (stop, stopped) = watch::channel(false);
-    let task = tokio::spawn(open().await?.run(stopped));
-    tokio::time::timeout(Duration::from_secs(5), effects.entered.notified()).await?;
-    stop.send_replace(true);
-    effects.release.notify_one();
-    tokio::time::timeout(Duration::from_secs(5), task).await???;
-    assert_eq!(effects.started.load(Ordering::SeqCst), 1);
-    assert_eq!(
-        broker.committed_group_offsets(GROUP, TOPIC).await?,
-        [(1, 0)].into()
-    );
-    dispatcher.request_stop();
-    dispatcher.into_join_handle().await?;
-    Ok(())
-}
-
-#[derive(Default)]
-struct BlockingEffects {
-    started: AtomicUsize,
-    entered: Notify,
-    release: Notify,
-}
-
-#[async_trait::async_trait]
-impl EventHandler for BlockingEffects {
-    fn name(&self) -> &'static str {
-        "journal-graceful-shutdown"
-    }
-
-    fn handles(&self, event: &DomainEvent) -> bool {
-        matches!(event, DomainEvent::ProductUpdated { .. })
-    }
-
-    async fn handle(&self, _event: &EventEnvelope) -> HandlerResult {
-        self.started.fetch_add(1, Ordering::SeqCst);
-        self.entered.notify_one();
-        self.release.notified().await;
-        Ok(())
-    }
-}
-
-struct RecordingEffects {
-    unavailable: AtomicBool,
-    completed: AtomicUsize,
-}
-
-#[async_trait::async_trait]
-impl EventHandler for RecordingEffects {
-    fn name(&self) -> &'static str {
-        "journal-test-handler"
-    }
-
-    fn handles(&self, event: &DomainEvent) -> bool {
-        matches!(event, DomainEvent::ProductUpdated { .. })
-    }
-
-    async fn handle(&self, _event: &EventEnvelope) -> HandlerResult {
-        self.record()
-    }
-
-    fn handles_contract(&self, event: &ContractEventPayload) -> bool {
-        matches!(event, ContractEventPayload::InventorySource(_))
-    }
-
-    async fn handle_contract(&self, _envelope: &ContractEventEnvelope) -> HandlerResult {
-        self.record()
-    }
-}
-
-impl RecordingEffects {
-    fn record(&self) -> HandlerResult {
-        if self.unavailable.load(Ordering::SeqCst) {
-            return Err(rustok_core::Error::External(
-                "test handler unavailable".into(),
-            ));
-        }
-        self.completed.fetch_add(1, Ordering::SeqCst);
-        Ok(())
-    }
 }
 
 fn product_updated(tenant: Uuid) -> EventEnvelope {

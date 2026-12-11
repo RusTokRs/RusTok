@@ -19117,6 +19117,7 @@ dependencies = [
  "rustok-core",
  "rustok-events",
  "rustok-events-module",
+ "rustok-iggy",
  "rustok-iggy-connector",
  "rustok-index",
  "rustok-outbox",

@@ -9,9 +9,10 @@ use std::time::Duration;
 use rustok_core::MigrationSource;
 use rustok_core::events::EventTransport;
 use rustok_events::{ContractEventEnvelope, SocialGraphRelationEvent};
+use rustok_events_module::{ContractDecodeFailure, ContractDelivery, open_contract_consumer};
 use rustok_iggy::{
-    ConsumedContractDecodeFailure, ExternalConfig, IggyConfig, IggyMode, IggyTransport,
-    PersistentContractDelivery, SerializationFormat, TopologyConfig, TopologyManager,
+    ExternalConfig, IggyConfig, IggyMode, IggyTransport, SerializationFormat, TopologyConfig,
+    TopologyManager,
 };
 use rustok_iggy_connector::migrations::{
     ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceiptState,
@@ -23,8 +24,8 @@ use rustok_iggy_connector::{
 };
 use rustok_social_graph::index_consumer::{
     SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
-    SocialGraphIndexConsumer, SocialGraphIndexConsumerError, SocialGraphIndexDlqPublishOutcome,
-    SocialGraphIndexProcessOutcome,
+    SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer, SocialGraphIndexConsumerError,
+    SocialGraphIndexDlqPublishOutcome, SocialGraphIndexProcessOutcome,
 };
 use rustok_social_graph::index_dlq_receipt::SocialGraphIndexDlqReceiptState;
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
@@ -176,13 +177,12 @@ async fn standalone_projection_resumes_an_unacknowledged_result_without_outbox()
         .await?;
     let envelope = follow_change(tenant)?;
     let broker = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
-    let consumer =
-        SocialGraphIndexConsumer::open_standalone(broker.clone(), evidence.db.clone()).await?;
+    let consumer = open_standalone_consumer(&broker, evidence.db.clone()).await?;
     broker.publish_contract(envelope.clone()).await?;
     let first = timeout(RECEIVE_TIMEOUT, consumer.receive_next())
         .await??
         .ok_or_else(|| invalid_data("expected the committed relation event"))?;
-    assert_eq!(first.envelope.id(), envelope.id());
+    assert_eq!(first.envelope().id(), envelope.id());
     assert!(matches!(
         consumer.acknowledge_consumed(&first).await,
         Err(SocialGraphIndexConsumerError::MissingTerminalReceipt)
@@ -195,12 +195,11 @@ async fn standalone_projection_resumes_an_unacknowledged_result_without_outbox()
     );
     consumer.shutdown().await?;
 
-    let reopened =
-        SocialGraphIndexConsumer::open_standalone(broker.clone(), evidence.db.clone()).await?;
+    let reopened = open_standalone_consumer(&broker, evidence.db.clone()).await?;
     let second = timeout(RECEIVE_TIMEOUT, reopened.receive_next())
         .await??
         .ok_or_else(|| invalid_data("expected redelivery from the same Iggy position"))?;
-    assert_eq!(second.envelope.id(), envelope.id());
+    assert_eq!(second.envelope().id(), envelope.id());
     assert_eq!(second.offset(), first.offset());
     assert_eq!(
         reopened.project_consumed(&second).await?,
@@ -211,9 +210,9 @@ async fn standalone_projection_resumes_an_unacknowledged_result_without_outbox()
     reopened.acknowledge_consumed(&second).await?;
     assert_eq!(
         broker
-            .committed_group_offsets(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &second.topic)
+            .committed_group_offsets(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, second.topic())
             .await?
-            .get(&second.partition)
+            .get(&second.partition())
             .copied(),
         second.offset()
     );
@@ -223,7 +222,7 @@ async fn standalone_projection_resumes_an_unacknowledged_result_without_outbox()
     let poison = timeout(RECEIVE_TIMEOUT, reopened.receive_next())
         .await??
         .ok_or_else(|| invalid_data("expected the relation selected for dead lettering"))?;
-    assert_eq!(poison.envelope.id(), poison_envelope.id());
+    assert_eq!(poison.envelope().id(), poison_envelope.id());
     let failure_code = "social_graph.index.projection_invalid";
     assert_eq!(
         reopened
@@ -233,12 +232,11 @@ async fn standalone_projection_resumes_an_unacknowledged_result_without_outbox()
     );
     reopened.shutdown().await?;
 
-    let recovered =
-        SocialGraphIndexConsumer::open_standalone(broker.clone(), evidence.db.clone()).await?;
+    let recovered = open_standalone_consumer(&broker, evidence.db.clone()).await?;
     let redelivered = timeout(RECEIVE_TIMEOUT, recovered.receive_next())
         .await??
         .ok_or_else(|| invalid_data("expected the unacknowledged dead-lettered relation"))?;
-    assert_eq!(redelivered.envelope.id(), poison_envelope.id());
+    assert_eq!(redelivered.envelope().id(), poison_envelope.id());
     assert_eq!(redelivered.offset(), poison.offset());
     assert_eq!(
         recovered
@@ -260,9 +258,9 @@ async fn standalone_projection_resumes_an_unacknowledged_result_without_outbox()
     assert_eq!(receipt.state, SocialGraphIndexDlqReceiptState::Acknowledged);
     assert_eq!(
         broker
-            .committed_group_offsets(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, &redelivered.topic)
+            .committed_group_offsets(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, redelivered.topic())
             .await?
-            .get(&redelivered.partition)
+            .get(&redelivered.partition())
             .copied(),
         redelivered.offset()
     );
@@ -296,9 +294,7 @@ async fn raw_poison_persists_published_before_source_acknowledgement() -> TestRe
     let stream = evidence.config.topology.stream_name.clone();
     let dlq_group = unique_name("ordering-dlq");
     let transport = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
-    let consumer =
-        SocialGraphIndexConsumer::open_standalone(Arc::clone(&transport), evidence.db.clone())
-            .await?;
+    let consumer = open_standalone_consumer(&transport, evidence.db.clone()).await?;
     let mut dlq_cursor = evidence
         .fixture
         .open_consumer_group(&stream, "dlq", &dlq_group)
@@ -330,7 +326,7 @@ async fn raw_poison_persists_published_before_source_acknowledgement() -> TestRe
     );
     assert_receipt_state(&store, &identity, ConsumerPoisonReceiptState::Publishing).await?;
 
-    transport.move_to_dlq(failure.to_dlq_entry(1)).await?;
+    consumer.publish_decode_failure_to_dlq(&failure).await?;
     let physical_dlq = receive_cursor_message(&mut dlq_cursor).await?;
     assert_eq!(physical_dlq.payload.as_slice(), first_payload.as_slice());
     acknowledge_cursor_message(&mut dlq_cursor, &physical_dlq).await?;
@@ -363,11 +359,7 @@ async fn published_redelivery_is_acknowledgement_only_without_republication() ->
     let stream = evidence.config.topology.stream_name.clone();
     let dlq_group = unique_name("recovery-dlq");
     let first_transport = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
-    let first_consumer = SocialGraphIndexConsumer::open_standalone(
-        Arc::clone(&first_transport),
-        evidence.db.clone(),
-    )
-    .await?;
+    let first_consumer = open_standalone_consumer(&first_transport, evidence.db.clone()).await?;
     let mut dlq_cursor = evidence
         .fixture
         .open_consumer_group(&stream, "dlq", &dlq_group)
@@ -397,8 +389,8 @@ async fn published_redelivery_is_acknowledgement_only_without_republication() ->
             .await?,
         ConsumerPoisonPublishClaim::Claimed
     );
-    first_transport
-        .move_to_dlq(first_failure.to_dlq_entry(1))
+    first_consumer
+        .publish_decode_failure_to_dlq(&first_failure)
         .await?;
     let physical_dlq = receive_cursor_message(&mut dlq_cursor).await?;
     assert_eq!(physical_dlq.payload.as_slice(), first_payload.as_slice());
@@ -410,11 +402,8 @@ async fn published_redelivery_is_acknowledgement_only_without_republication() ->
     first_transport.shutdown().await?;
 
     let reopened_transport = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
-    let reopened_consumer = SocialGraphIndexConsumer::open_standalone(
-        Arc::clone(&reopened_transport),
-        evidence.db.clone(),
-    )
-    .await?;
+    let reopened_consumer =
+        open_standalone_consumer(&reopened_transport, evidence.db.clone()).await?;
     let redelivered = receive_decode_failure(&reopened_consumer).await?;
     assert_eq!(redelivered.offset(), first_offset);
     assert_eq!(redelivered.delivery_id(), first_delivery_id);
@@ -466,16 +455,34 @@ async fn publish_fixture(
     Ok(())
 }
 
+async fn open_standalone_consumer(
+    transport: &Arc<IggyTransport>,
+    db: DatabaseConnection,
+) -> TestResult<SocialGraphIndexConsumer> {
+    let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let preparation = SocialGraphIndexConsumer::prepare_standalone(db).await?;
+    let cursor = open_contract_consumer(
+        transport,
+        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+        SOCIAL_GRAPH_INDEX_TOPIC,
+        &stop_rx,
+    )
+    .await
+    .map_err(|error| invalid_data(error.to_string()))?
+    .ok_or_else(|| invalid_data("expected open Social Graph cursor"))?;
+    Ok(preparation.attach_cursor(cursor))
+}
+
 async fn receive_decode_failure(
     consumer: &SocialGraphIndexConsumer,
-) -> TestResult<ConsumedContractDecodeFailure> {
+) -> TestResult<ContractDecodeFailure> {
     let delivery = timeout(RECEIVE_TIMEOUT, consumer.receive_delivery())
         .await
         .map_err(|_| invalid_data("timed out waiting for a Social Graph raw poison delivery"))??
         .ok_or_else(|| invalid_data("Social Graph source cursor ended before a delivery"))?;
     match delivery {
-        PersistentContractDelivery::DecodeFailure(failure) => Ok(*failure),
-        PersistentContractDelivery::Event(_) => Err(invalid_data(
+        ContractDelivery::DecodeFailure(failure) => Ok(*failure),
+        ContractDelivery::Event(_) => Err(invalid_data(
             "malformed ordering fixture unexpectedly decoded as a registered contract event",
         )
         .into()),
@@ -533,7 +540,7 @@ async fn assert_receipt_state(
 }
 
 fn poison_identity(
-    failure: &ConsumedContractDecodeFailure,
+    failure: &ContractDecodeFailure,
 ) -> Result<ConsumerPoisonIdentity, rustok_iggy_connector::migrations::ConsumerPoisonReceiptError> {
     ConsumerPoisonIdentity::new(
         failure.delivery_id(),

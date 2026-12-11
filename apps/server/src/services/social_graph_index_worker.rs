@@ -10,8 +10,8 @@ use rustok_iggy_connector::migrations::{
 use rustok_index::MutationApplyOutcome;
 use rustok_social_graph::index_consumer::{
     SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
-    SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer, SocialGraphIndexDlqPublishOutcome,
-    SocialGraphIndexProcessOutcome,
+    SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer, SocialGraphIndexConsumerError,
+    SocialGraphIndexDlqPublishOutcome, SocialGraphIndexProcessOutcome,
 };
 use rustok_telemetry::runtime_consumer_metrics;
 use rustok_events_module::{
@@ -227,6 +227,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
                     error
                 }
             };
+            let error = SocialGraphIndexConsumerError::Transport(error.to_string());
             runtime_consumer_metrics::record_failure(
                 METRICS_CONSUMER,
                 STAGE_STARTUP,

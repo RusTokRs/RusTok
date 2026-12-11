@@ -7,9 +7,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use iggy::prelude::{Client, Identifier, IggyClient, TopicClient};
+use rustok_events_module::{ContractDecodeFailure, ContractDelivery, open_contract_consumer};
 use rustok_iggy::{
-    ConsumedContractDecodeFailure, ExternalConfig, IggyConfig, IggyMode, IggyTransport,
-    PersistentContractDelivery, SerializationFormat, TopologyConfig, TopologyManager,
+    ExternalConfig, IggyConfig, IggyMode, IggyTransport, SerializationFormat, TopologyConfig,
+    TopologyManager,
 };
 use rustok_iggy_connector::migrations::{
     ConsumerPoisonIdentity, ConsumerPoisonPublishClaim, ConsumerPoisonReceiptError,
@@ -17,7 +18,7 @@ use rustok_iggy_connector::migrations::{
 };
 use rustok_iggy_connector::{ConnectorConfig, ExternalConnector, IggyConnector, PublishRequest};
 use rustok_social_graph::index_consumer::{
-    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SocialGraphIndexConsumer,
+    SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC, SocialGraphIndexConsumer,
 };
 use sea_orm::{ConnectOptions, ConnectionTrait, Database, DatabaseConnection};
 use sea_orm_migration::SchemaManager;
@@ -176,11 +177,7 @@ async fn exercise_publish_mark_ambiguity(
 
     let stream = evidence.config.topology.stream_name.clone();
     let first_transport = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
-    let first_consumer = SocialGraphIndexConsumer::open_standalone(
-        Arc::clone(&first_transport),
-        evidence.db.clone(),
-    )
-    .await?;
+    let first_consumer = open_standalone_consumer(&first_transport, evidence.db.clone()).await?;
     let observer = connect_observer(&evidence.config).await?;
 
     let first_payload = match expected_retry_count {
@@ -220,11 +217,9 @@ async fn exercise_publish_mark_ambiguity(
     assert_receipt_state(&store, &identity, ConsumerPoisonReceiptState::Publishing).await?;
     assert_message_count(&observer, &stream, 0).await?;
 
-    let first_entry = first_failure.to_dlq_entry(1);
-    let first_broker_message_id = first_entry.broker_message_id().ok_or_else(|| {
-        invalid_data("raw poison ambiguity entry has no deterministic message ID")
-    })?;
-    first_transport.move_to_dlq(first_entry).await?;
+    first_consumer
+        .publish_decode_failure_to_dlq(&first_failure)
+        .await?;
     assert_message_count(&observer, &stream, 1).await?;
     assert_receipt_state(&store, &identity, ConsumerPoisonReceiptState::Publishing).await?;
 
@@ -246,11 +241,8 @@ async fn exercise_publish_mark_ambiguity(
     tokio::time::sleep(LEASE_RECLAIM_WAIT).await;
 
     let recovery_transport = Arc::new(IggyTransport::new(evidence.config.clone()).await?);
-    let recovery_consumer = SocialGraphIndexConsumer::open_standalone(
-        Arc::clone(&recovery_transport),
-        evidence.db.clone(),
-    )
-    .await?;
+    let recovery_consumer =
+        open_standalone_consumer(&recovery_transport, evidence.db.clone()).await?;
     let redelivered = receive_decode_failure(&recovery_consumer).await?;
     assert_eq!(redelivered.offset(), first_offset);
     assert_eq!(redelivered.delivery_id(), first_delivery_id);
@@ -273,12 +265,10 @@ async fn exercise_publish_mark_ambiguity(
         Err(ConsumerPoisonReceiptError::ClaimLost)
     ));
 
-    let retry_entry = redelivered.to_dlq_entry(2);
-    assert_eq!(
-        retry_entry.broker_message_id(),
-        Some(first_broker_message_id)
-    );
-    recovery_transport.move_to_dlq(retry_entry).await?;
+    assert_eq!(redelivered.poison().delivery_id(), first_delivery_id);
+    recovery_consumer
+        .publish_decode_failure_to_dlq(&redelivered)
+        .await?;
     assert_message_count(&observer, &stream, expected_retry_count).await?;
     assert_receipt_state(&store, &identity, ConsumerPoisonReceiptState::Publishing).await?;
 
@@ -317,9 +307,27 @@ async fn publish_fixture(
     Ok(())
 }
 
+async fn open_standalone_consumer(
+    transport: &Arc<IggyTransport>,
+    db: DatabaseConnection,
+) -> TestResult<SocialGraphIndexConsumer> {
+    let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+    let preparation = SocialGraphIndexConsumer::prepare_standalone(db).await?;
+    let cursor = open_contract_consumer(
+        transport,
+        SOCIAL_GRAPH_INDEX_CONSUMER_GROUP,
+        SOCIAL_GRAPH_INDEX_TOPIC,
+        &stop_rx,
+    )
+    .await
+    .map_err(|error| invalid_data(error.to_string()))?
+    .ok_or_else(|| invalid_data("expected open Social Graph cursor"))?;
+    Ok(preparation.attach_cursor(cursor))
+}
+
 async fn receive_decode_failure(
     consumer: &SocialGraphIndexConsumer,
-) -> TestResult<ConsumedContractDecodeFailure> {
+) -> TestResult<ContractDecodeFailure> {
     let delivery = timeout(RECEIVE_TIMEOUT, consumer.receive_delivery())
         .await
         .map_err(|_| invalid_data("timed out waiting for publish/mark ambiguity delivery"))??
@@ -327,8 +335,8 @@ async fn receive_decode_failure(
             invalid_data("source cursor ended before publish/mark ambiguity delivery")
         })?;
     match delivery {
-        PersistentContractDelivery::DecodeFailure(failure) => Ok(*failure),
-        PersistentContractDelivery::Event(_) => Err(invalid_data(
+        ContractDelivery::DecodeFailure(failure) => Ok(*failure),
+        ContractDelivery::Event(_) => Err(invalid_data(
             "malformed publish/mark ambiguity fixture unexpectedly decoded as a contract event",
         )
         .into()),
@@ -381,7 +389,7 @@ async fn assert_receipt_state(
 }
 
 fn poison_identity(
-    failure: &ConsumedContractDecodeFailure,
+    failure: &ContractDecodeFailure,
 ) -> Result<ConsumerPoisonIdentity, ConsumerPoisonReceiptError> {
     ConsumerPoisonIdentity::new(
         failure.delivery_id(),

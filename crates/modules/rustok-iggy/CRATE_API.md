@@ -10,7 +10,7 @@
 
 ## Public Modules
 `config`, `consumer`, `contract_consumer`, `contract_decode_failure`, `dlq`, `health`, `partitioning`, `producer`, `serialization`, `topology`, `transport`.
-`module_consumer`, `position`, and `postgres_journal` require feature `iggy`.
+`position` and `postgres_journal` require feature `iggy`.
 `migrations` exposes `EventEvidenceMigration` and `JournalCheckpointMigration`
 for the PostgreSQL evidence and checkpoint tables.
 
@@ -37,14 +37,6 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
   `PostgresJournalPublisher::run` accepts a host stop signal, completes an
   admitted transaction and saves the final checkpoint before closing its
   connection and verifying release of the slot.
-- `IggyModuleConsumer` invokes the existing acknowledged module listeners and
-  commits the broker offset after persisting completion evidence. Replay at the
-  same or a later offset requires the same route, group, topic, partition,
-  event identity, and wire bytes. Effect owners remain responsible for
-  idempotency if a process exits after the effect and before its completion
-  record commits. `run` stops admitting new effects after shutdown, finishes
-  the current effect and acknowledgement, and closes the cursor. The caller
-  must reopen the cursor after a processing error.
 - `pub enum IggyMode { Bundled, External }`
 - `pub struct BundledConfig`, `ExternalConfig`, `IggyConfig`
 - Bundled transport connects over TCP to the configured bundled port on loopback. External addresses, protocol and TLS options apply to external mode.
