@@ -6,7 +6,9 @@ import { useAdminQuery } from '@/shared/hooks/use-admin-query';
 import { useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
 import type { UsersResponse } from '@/entities/user';
-import { UsersTable } from './users-table';
+import { parseAsPositiveSafeInteger } from '@/shared/lib/parsers';
+import { USERS_DEFAULT_PAGE_SIZE, UsersTable } from './users-table';
+import { parseUserDirectoryStatus } from './users-table/columns';
 
 const USERS_QUERY = `
 query Users($pagination: PaginationInput, $filter: UsersFilter, $search: String) {
@@ -23,23 +25,25 @@ export default function UsersView() {
   const { scope } = useDashboardSessionScope();
   const searchParams = useSearchParams();
 
-  const page = Math.max(1, Number(searchParams.get('page')) || 1);
-  const perPage = Math.max(1, Number(searchParams.get('perPage')) || 12);
+  const requestedPage = parseAsPositiveSafeInteger.parse(searchParams.get('page') ?? '') ?? 1;
+  const perPage = Math.min(
+    100,
+    parseAsPositiveSafeInteger.parse(searchParams.get('perPage') ?? '') ?? USERS_DEFAULT_PAGE_SIZE
+  );
+  const page = Number.isSafeInteger(requestedPage * perPage) ? requestedPage : 1;
   const search = searchParams.get('email') || searchParams.get('search') || '';
   const roleFilter = searchParams.get('role')?.trim() || '';
-  const statusFilter = searchParams.get('status') || '';
+  const statusFilter = parseUserDirectoryStatus(searchParams.get('status'));
 
   const fetchUsers = useCallback(async () => {
     if (!scope) throw new Error(t('toast.load.error'));
-    const after =
-      page > 1 ? btoa(String((page - 1) * perPage - 1)) : undefined;
     return graphqlRequest<object, UsersResponse>(
       USERS_QUERY,
       {
-        pagination: { first: perPage, after },
+        pagination: { first: perPage, offset: (page - 1) * perPage },
         filter: {
           roleSlug: roleFilter || undefined,
-          status: statusFilter ? statusFilter.toUpperCase() : undefined
+          status: statusFilter
         },
         search: search || undefined
       },
@@ -55,7 +59,12 @@ export default function UsersView() {
 
   return (
     <div className='flex flex-1 flex-col space-y-4'>
-      <UsersTable data={edges.map((edge) => edge.node)} totalItems={pageInfo.totalCount} onRoleAssigned={reload} />
+      <UsersTable
+        data={edges.map((edge) => edge.node)}
+        totalItems={pageInfo.totalCount}
+        pagination={{ pageIndex: page - 1, pageSize: perPage }}
+        onRoleAssigned={reload}
+      />
     </div>
   );
 }

@@ -33,4 +33,7 @@ profile updates the displayed role.
 The Users table filters by full role slug, including custom roles. The route's
 `role` search parameter goes to `UsersFilter.roleSlug`. The owner matches
 any persisted membership in the routed tenant; the displayed primary role
-may differ.
+may differ. Status filtering supports Active, Inactive and Banned; invitations
+are not a user status. The table uses the server page and total without local
+filtering or sorting. The page size passed to the server and the pager is
+bounded to 100.

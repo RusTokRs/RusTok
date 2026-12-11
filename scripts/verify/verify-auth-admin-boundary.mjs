@@ -305,7 +305,7 @@ for (const marker of [
   );
 }
 
-for (const marker of ["user_list_page", "user_list_query_params", "user_list_pagination", "user_list_previous_page", "UserListPagination", "prepare_create_user_input", "prepare_update_user_input", "CreateUserInputError", "graphql_user_view", "GraphqlUserViewModel", "UserEditFormValues", "oauth_app_type_defaults", "prepare_create_oauth_app_input", "prepare_update_oauth_app_input", "format_oauth_app_timestamp", "oauth_app_list_item_view", "OAuthAppListItemViewModel", "prepare_login_request", "prepare_register_request", "prepare_password_reset_request", "prepare_change_password_request", "ChangePasswordInputError", "prepare_profile_name", "classify_auth_transport_error", "AuthTransportErrorKind"]) {
+for (const marker of ["user_list_page", "user_list_query_params", "user_list_offset", "user_list_status", "user_list_page_size", "prepare_create_user_input", "prepare_update_user_input", "CreateUserInputError", "graphql_user_view", "GraphqlUserViewModel", "UserEditFormValues", "oauth_app_type_defaults", "prepare_create_oauth_app_input", "prepare_update_oauth_app_input", "format_oauth_app_timestamp", "oauth_app_list_item_view", "OAuthAppListItemViewModel", "prepare_login_request", "prepare_register_request", "prepare_password_reset_request", "prepare_change_password_request", "ChangePasswordInputError", "prepare_profile_name", "classify_auth_transport_error", "AuthTransportErrorKind"]) {
   assertContains(core, marker, `${corePath}: missing core-owned helper ${marker}`);
 }
 for (const marker of ["leptos::", "#[component]", "spawn_local", "GraphqlRequest"]) {
@@ -567,7 +567,10 @@ for (const marker of ["Identity & Access Control Panel", "User Accounts", "OAuth
     failures.push(`${authAdminUiPath}: auth admin landing copy must not be hardcoded (${marker})`);
   }
 }
-assertContains(ui, "user_list_pagination", `${uiPath}: users UI must consume core pagination policy`);
+assertContains(ui, "on_page_change=", `${uiPath}: owner pages must not be paginated again by the grid`);
+assertContains(ui, "p.set_total(total)", `${uiPath}: the grid must use the owner count`);
+assertNotContains(nativeTransport, "CAST(COUNT(*) AS INTEGER)", `${nativeTransportPath}: directory count must retain the PostgreSQL bigint type`);
+assertNotContains(ui, "filter_users(", `${uiPath}: owner pages must not be filtered again in the UI`);
 for (const marker of ["page.get() <= 1", "page.get() * limit.get()", "(*value - 1).max(1)"]) {
   assertNotContains(ui, marker, `${uiPath}: pagination policy must remain core-owned (${marker})`);
 }

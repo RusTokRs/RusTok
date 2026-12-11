@@ -94,6 +94,11 @@ PEM, deployment paths or host credentials.
   The GraphQL filter is `UsersFilter.roleSlug`; native and GraphQL both use
   the RBAC-owned persisted membership query before paging. The column still
   shows the primary role and does not discard users whose other membership matched.
+  The directory queries only Active, Inactive and Banned account statuses.
+  Name/email search is a literal substring, so SQL wildcard characters are
+  treated as text. The native and GraphQL paths order pages by creation time,
+  then user ID. The grid renders the returned page and count unchanged, and
+  requests a new server page when the operator changes filters or page size.
 - The user creation dialog reads assignable role candidates from the same
   tenant catalog as user details. Its default leaves the owner to create a
   Customer. An explicit built-in or custom role is submitted by UUID and slug

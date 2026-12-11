@@ -306,11 +306,6 @@ struct OAuthAppsResponse {
     oauth_apps: Vec<OAuthApp>,
 }
 
-fn cursor_for_page(page: i64, limit: i64) -> String {
-    let index = ((page - 1) * limit).saturating_sub(1).max(0);
-    STANDARD.encode(index.to_string())
-}
-
 async fn fetch_users_graphql(
     page: i64,
     limit: i64,
@@ -320,10 +315,14 @@ async fn fetch_users_graphql(
     token: Option<String>,
     tenant_slug: Option<String>,
 ) -> Result<GraphqlUsersResponse, ApiError> {
-    let after = if page > 1 {
-        Some(cursor_for_page(page, limit))
-    } else {
-        None
+    let limit = limit.clamp(1, crate::core::USER_LIST_MAX_PAGE_SIZE as i64);
+    let offset = crate::core::user_list_offset(page.max(1), limit)
+        .ok_or_else(|| ApiError::Graphql("User directory page is out of range".into()))?;
+    let after = (offset > 0).then(|| STANDARD.encode((offset - 1).to_string()));
+    let status = match crate::core::user_list_status(&status) {
+        Some(status) => Some(status.to_ascii_uppercase()),
+        None if status.trim().is_empty() => None,
+        None => return Err(ApiError::Graphql("Unsupported user status".into())),
     };
 
     request_with_persisted::<UsersVariables, GraphqlUsersResponse>(
@@ -335,11 +334,7 @@ async fn fetch_users_graphql(
             },
             filter: Some(UsersFilterInput {
                 role_slug: (!role.trim().is_empty()).then(|| role.trim().to_string()),
-                status: if status.is_empty() {
-                    None
-                } else {
-                    Some(status.to_uppercase())
-                },
+                status,
             }),
             search: if search.is_empty() {
                 None

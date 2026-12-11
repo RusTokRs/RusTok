@@ -21,6 +21,7 @@ pub fn GridPaginationBar(
     on_page_size_change: Callback<usize>,
     on_mode_change: Callback<PaginationMode>,
     on_load_more: Callback<()>,
+    #[prop(default = true)] allow_infinite_scroll: bool,
     /// Selectable page sizes. The current page size is always included so the
     /// `<select>` can never end up showing a blank value.
     #[prop(default = None)]
@@ -102,21 +103,23 @@ pub fn GridPaginationBar(
 
             // Mode switch & page navigation
             <nav class="flex items-center gap-2" aria-label=messages.get_value().text("grid.pagination")>
-                <button
-                    type="button"
-                    on:click=move |_| {
-                        let next_mode = if is_infinite() {
-                            PaginationMode::Paged
-                        } else {
-                            PaginationMode::Infinite
-                        };
-                        on_mode_change.run(next_mode);
-                    }
-                    class="text-[11px] px-2 py-1 rounded border border-border hover:bg-muted font-medium transition-colors text-foreground/80 flex items-center gap-1"
-                    title=messages.get_value().text("grid.modeHint")
-                >
-                    {move || if is_infinite() { messages.get_value().text("grid.modeInfinite") } else { messages.get_value().text("grid.modePaged") }}
-                </button>
+                <Show when=move || allow_infinite_scroll>
+                    <button
+                        type="button"
+                        on:click=move |_| {
+                            let next_mode = if is_infinite() {
+                                PaginationMode::Paged
+                            } else {
+                                PaginationMode::Infinite
+                            };
+                            on_mode_change.run(next_mode);
+                        }
+                        class="text-[11px] px-2 py-1 rounded border border-border hover:bg-muted font-medium transition-colors text-foreground/80 flex items-center gap-1"
+                        title=messages.get_value().text("grid.modeHint")
+                    >
+                        {move || if is_infinite() { messages.get_value().text("grid.modeInfinite") } else { messages.get_value().text("grid.modePaged") }}
+                    </button>
+                </Show>
 
                 <Show when=move || !is_infinite()>
                     <div class="flex items-center gap-1 ml-2">

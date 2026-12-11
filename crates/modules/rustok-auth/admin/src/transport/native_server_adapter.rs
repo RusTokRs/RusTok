@@ -142,12 +142,17 @@ pub async fn list_users_native(
         let app_ctx = AuthAdminRuntime::from_host(expect_context::<HostRuntimeContext>());
         let backend = app_ctx.db.get_database_backend();
         let page = page.max(1);
-        let limit = limit.clamp(1, 100);
-        let offset = (page - 1) * limit;
-        let search = search.trim().to_ascii_lowercase();
+        let limit = limit.clamp(1, crate::core::USER_LIST_MAX_PAGE_SIZE as i64);
+        let offset = crate::core::user_list_offset(page, limit)
+            .ok_or_else(|| server_error("User directory page is out of range"))?;
+        let search = search.trim();
         let role_slug = rustok_auth::validation::normalize_user_role_filter(&role)
             .map_err(|error| server_error(error.to_string()))?;
-        let status = status.trim().to_ascii_lowercase();
+        let status = match crate::core::user_list_status(&status) {
+            Some(status) => Some(status),
+            None if status.trim().is_empty() => None,
+            None => return Err(server_error("Unsupported user status")),
+        };
 
         let placeholder = |index: usize| match backend {
             DbBackend::Sqlite => format!("?{index}"),
@@ -189,21 +194,21 @@ COALESCE((
         values.push(tenant.id.into());
         let mut next_index = values.len() + 1;
 
-        if !status.is_empty() {
+        if let Some(status) = status {
             conditions.push(format!(
                 "LOWER(CAST(u.status AS TEXT)) = {}",
                 placeholder(next_index)
             ));
-            values.push(status.clone().into());
+            values.push(status.into());
             next_index += 1;
         }
 
         if !search.is_empty() {
             let search_placeholder = placeholder(next_index);
             conditions.push(format!(
-                "(LOWER(u.email) LIKE {search_placeholder} OR LOWER(COALESCE(u.name, '')) LIKE {search_placeholder})"
+                "(u.email LIKE {search_placeholder} ESCAPE '|' OR u.name LIKE {search_placeholder} ESCAPE '|')"
             ));
-            values.push(format!("%{search}%").into());
+            values.push(rustok_auth::validation::literal_user_search_pattern(search).into());
             next_index += 1;
         }
 
@@ -213,7 +218,7 @@ COALESCE((
             backend,
             format!(
                 r#"
-                SELECT CAST(COUNT(*) AS INTEGER) AS total_count
+                SELECT COUNT(*) AS total_count
                 FROM users u
                 WHERE {where_sql}
                 "#
@@ -226,10 +231,9 @@ COALESCE((
             .query_one_raw(count_statement)
             .await
             .map_err(|err| server_error(err.to_string()))?
-            .map(|row| row.try_get("", "total_count"))
-            .transpose()
-            .map_err(|err| server_error(err.to_string()))?
-            .unwrap_or(0i64);
+            .ok_or_else(|| server_error("User directory count is unavailable"))?
+            .try_get::<i64>("", "total_count")
+            .map_err(|err| server_error(err.to_string()))?;
 
         let mut page_values = values;
         let limit_placeholder = placeholder(next_index);
@@ -251,7 +255,7 @@ COALESCE((
                     u.created_at
                 FROM users u
                 WHERE {where_sql}
-                ORDER BY u.created_at DESC, u.id DESC
+                ORDER BY u.created_at ASC, u.id ASC
                 LIMIT {limit_placeholder}
                 OFFSET {offset_placeholder}
                 "#

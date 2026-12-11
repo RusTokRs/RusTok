@@ -3158,8 +3158,14 @@ export type AppMessageKey =
   | 'users.table.select.all'
   | 'users-table-select-row'
   | 'users.table.select.row'
+  | 'users-table-status-active'
+  | 'users.table.status.active'
+  | 'users-table-status-banned'
+  | 'users.table.status.banned'
   | 'users-table-status-header'
   | 'users.table.status.header'
+  | 'users-table-status-inactive'
+  | 'users.table.status.inactive'
   | 'users-title'
   | 'users.title'
   | 'users-toast-deactivate-error'
@@ -6342,8 +6348,14 @@ export interface AppMessageArgs {
   'users.table.select.all'?: Record<string, never>;
   'users-table-select-row'?: Record<string, never>;
   'users.table.select.row'?: Record<string, never>;
+  'users-table-status-active'?: Record<string, never>;
+  'users.table.status.active'?: Record<string, never>;
+  'users-table-status-banned'?: Record<string, never>;
+  'users.table.status.banned'?: Record<string, never>;
   'users-table-status-header'?: Record<string, never>;
   'users.table.status.header'?: Record<string, never>;
+  'users-table-status-inactive'?: Record<string, never>;
+  'users.table.status.inactive'?: Record<string, never>;
   'users-title'?: Record<string, never>;
   'users.title'?: Record<string, never>;
   'users-toast-deactivate-error'?: Record<string, never>;
@@ -9527,8 +9539,14 @@ export interface AppMessages {
   'users.table.select.all': Record<string, never>;
   'users-table-select-row': Record<string, never>;
   'users.table.select.row': Record<string, never>;
+  'users-table-status-active': Record<string, never>;
+  'users.table.status.active': Record<string, never>;
+  'users-table-status-banned': Record<string, never>;
+  'users.table.status.banned': Record<string, never>;
   'users-table-status-header': Record<string, never>;
   'users.table.status.header': Record<string, never>;
+  'users-table-status-inactive': Record<string, never>;
+  'users.table.status.inactive': Record<string, never>;
   'users-title': Record<string, never>;
   'users.title': Record<string, never>;
   'users-toast-deactivate-error': Record<string, never>;

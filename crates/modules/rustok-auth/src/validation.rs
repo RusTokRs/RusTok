@@ -47,6 +47,21 @@ pub fn normalize_user_role_filter(raw: &str) -> Result<Option<String>> {
     Ok(Some(slug.to_ascii_lowercase()))
 }
 
+/// User directory searches are literal substrings, not user-controlled LIKE
+/// patterns. The pipe escape is explicit so %, _ and | keep their meaning.
+pub fn literal_user_search_pattern(search: &str) -> String {
+    let mut pattern = String::with_capacity(search.len() + 2);
+    pattern.push('%');
+    for ch in search.chars() {
+        if matches!(ch, '|' | '%' | '_') {
+            pattern.push('|');
+        }
+        pattern.push(ch);
+    }
+    pattern.push('%');
+    pattern
+}
+
 /// Canonicalize and validate an account email address.
 ///
 /// Trims surrounding whitespace, lowercases the whole address (the storage

@@ -42,7 +42,7 @@ impl std::fmt::Display for UserRole {
 pub enum UserStatus {
     Active,
     Inactive,
-    Suspended,
+    Banned,
     #[serde(other)]
     Unknown,
 }
@@ -52,7 +52,7 @@ impl std::fmt::Display for UserStatus {
         match self {
             UserStatus::Active => write!(f, "Active"),
             UserStatus::Inactive => write!(f, "Inactive"),
-            UserStatus::Suspended => write!(f, "Suspended"),
+            UserStatus::Banned => write!(f, "Banned"),
             UserStatus::Unknown => write!(f, "Unknown"),
         }
     }

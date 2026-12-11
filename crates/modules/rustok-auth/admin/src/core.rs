@@ -123,40 +123,50 @@ pub struct GraphqlUserViewModel {
     pub edit_form: UserEditFormValues,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct UserListPagination {
-    pub page: i64,
-    pub previous_page: i64,
-    pub can_previous: bool,
-    pub can_next: bool,
+pub const USER_LIST_DEFAULT_PAGE_SIZE: usize = 12;
+pub const USER_LIST_MAX_PAGE_SIZE: usize = 100;
+
+const USER_DIRECTORY_STATUSES: [(&str, &str, &str); 3] = [
+    ("active", "Active", "Активен"),
+    ("inactive", "Inactive", "Неактивен"),
+    ("banned", "Banned", "Заблокирован"),
+];
+
+pub fn user_list_status(raw: &str) -> Option<&'static str> {
+    USER_DIRECTORY_STATUSES
+        .iter()
+        .map(|(value, _, _)| *value)
+        .find(|value| raw.trim().eq_ignore_ascii_case(value))
 }
 
-pub fn user_list_page(raw: Option<&str>) -> i64 {
-    raw.and_then(|value| value.parse::<i64>().ok())
+pub fn user_list_page(raw: Option<&str>) -> usize {
+    raw.and_then(|value| value.parse::<u32>().ok())
         .filter(|page| *page > 0)
-        .unwrap_or(1)
+        .map_or(1, |page| page as usize)
 }
 
-pub fn user_list_pagination(page: i64, limit: i64, total: i64) -> UserListPagination {
-    let page = page.max(1);
-    let limit = limit.max(1);
-    UserListPagination {
-        page,
-        previous_page: user_list_previous_page(page),
-        can_previous: page > 1,
-        can_next: page.saturating_mul(limit) < total.max(0),
+pub fn user_list_page_size(raw: Option<&str>) -> usize {
+    raw.and_then(|value| value.parse::<usize>().ok())
+        .filter(|size| *size > 0)
+        .map_or(USER_LIST_DEFAULT_PAGE_SIZE, |size| {
+            size.min(USER_LIST_MAX_PAGE_SIZE)
+        })
+}
+
+pub(crate) fn user_list_offset(page: i64, limit: i64) -> Option<i64> {
+    if page < 1 || limit < 1 {
+        return None;
     }
-}
-
-pub fn user_list_previous_page(page: i64) -> i64 {
-    (page.max(1) - 1).max(1)
+    let end = page.checked_mul(limit)?;
+    end.checked_sub(limit).filter(|offset| *offset >= 0)
 }
 
 pub fn user_list_query_params(
     search: String,
     role: String,
     status: String,
-    page: i64,
+    page: usize,
+    page_size: usize,
 ) -> Vec<(&'static str, String)> {
     let mut params = Vec::new();
     push_non_empty_query(&mut params, "search", search);
@@ -164,6 +174,9 @@ pub fn user_list_query_params(
     push_non_empty_query(&mut params, "status", status);
     if page > 1 {
         params.push(("page", page.to_string()));
+    }
+    if page_size != USER_LIST_DEFAULT_PAGE_SIZE {
+        params.push(("perPage", page_size.to_string()));
     }
     params
 }
@@ -173,24 +186,10 @@ pub fn user_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
     vec![
         GridColumnDef::new("email", if is_ru { "Эл. почта" } else { "Email" })
             .width(240)
-            .align(ColumnAlign::Left)
-            .filter(GridFilterType::Text {
-                placeholder: Some(if is_ru {
-                    "Фильтр почты...".to_string()
-                } else {
-                    "Filter email...".to_string()
-                }),
-            }),
+            .align(ColumnAlign::Left),
         GridColumnDef::new("name", if is_ru { "Имя" } else { "Name" })
             .width(200)
-            .align(ColumnAlign::Left)
-            .filter(GridFilterType::Text {
-                placeholder: Some(if is_ru {
-                    "Фильтр имени...".to_string()
-                } else {
-                    "Filter name...".to_string()
-                }),
-            }),
+            .align(ColumnAlign::Left),
         GridColumnDef::new("role", if is_ru { "Роль" } else { "Role" })
             .width(140)
             .align(ColumnAlign::Left)
@@ -208,32 +207,13 @@ pub fn user_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
             .width(130)
             .align(ColumnAlign::Center)
             .filter(GridFilterType::Select {
-                options: vec![
-                    FilterOption {
-                        value: "active".to_string(),
-                        label: if is_ru {
-                            "Активен".to_string()
-                        } else {
-                            "Active".to_string()
-                        },
-                    },
-                    FilterOption {
-                        value: "disabled".to_string(),
-                        label: if is_ru {
-                            "Отключен".to_string()
-                        } else {
-                            "Disabled".to_string()
-                        },
-                    },
-                    FilterOption {
-                        value: "pending".to_string(),
-                        label: if is_ru {
-                            "В ожидании".to_string()
-                        } else {
-                            "Pending".to_string()
-                        },
-                    },
-                ],
+                options: USER_DIRECTORY_STATUSES
+                    .into_iter()
+                    .map(|(value, en, ru)| FilterOption {
+                        value: value.to_string(),
+                        label: if is_ru { ru } else { en }.to_string(),
+                    })
+                    .collect(),
                 placeholder: Some(if is_ru {
                     "Все статусы".to_string()
                 } else {
@@ -248,57 +228,6 @@ pub fn user_grid_columns(locale: Option<&str>) -> Vec<GridColumnDef> {
             .align(ColumnAlign::Right)
             .not_sortable(),
     ]
-}
-
-pub fn matches_user_filter(user: &GraphqlUserViewModel, filters: &ColumnFilters) -> bool {
-    for (col_id, filter_val) in filters.iter() {
-        match (col_id.as_str(), filter_val) {
-            ("email", FilterValue::Text(q)) => {
-                if !user.email.to_lowercase().contains(&q.to_lowercase()) {
-                    return false;
-                }
-            }
-            ("name", FilterValue::Text(q)) => {
-                if !user.name.to_lowercase().contains(&q.to_lowercase()) {
-                    return false;
-                }
-            }
-            // Role filtering is server-owned: any persisted membership may match
-            // even when the displayed primary role is different.
-            ("status", FilterValue::Select(s)) if !user.status.eq_ignore_ascii_case(s) => {
-                return false;
-            }
-            _ => {}
-        }
-    }
-    true
-}
-
-pub fn filter_users(
-    users: &[GraphqlUserViewModel],
-    filters: &ColumnFilters,
-    search: Option<&str>,
-) -> Vec<GraphqlUserViewModel> {
-    let search_term = search
-        .map(|s| s.trim().to_lowercase())
-        .filter(|s| !s.is_empty());
-
-    users
-        .iter()
-        .filter(|user| {
-            if let Some(ref term) = search_term {
-                let matches_global = user.email.to_lowercase().contains(term)
-                    || user.name.to_lowercase().contains(term)
-                    || user.role.to_lowercase().contains(term);
-                if !matches_global {
-                    return false;
-                }
-            }
-
-            matches_user_filter(user, filters)
-        })
-        .cloned()
-        .collect()
 }
 
 /// Resolve the operator's selection only against the presented tenant catalog.
@@ -915,36 +844,27 @@ mod tests {
     #[test]
     fn list_query_omits_default_and_empty_values() {
         assert_eq!(
-            user_list_query_params("alice".into(), String::new(), "active".into(), 2),
+            user_list_query_params("alice".into(), String::new(), "active".into(), 2, 50),
             vec![
                 ("search", "alice".to_string()),
                 ("status", "active".to_string()),
                 ("page", "2".to_string()),
+                ("perPage", "50".to_string()),
             ]
         );
-        assert!(user_list_query_params(String::new(), String::new(), String::new(), 1).is_empty());
+        assert!(
+            user_list_query_params(String::new(), String::new(), String::new(), 1, 12).is_empty()
+        );
     }
 
     #[test]
-    fn list_pagination_bounds_previous_and_next_navigation() {
-        assert_eq!(
-            user_list_pagination(0, 0, 12),
-            UserListPagination {
-                page: 1,
-                previous_page: 1,
-                can_previous: false,
-                can_next: true,
-            }
-        );
-        assert_eq!(
-            user_list_pagination(2, 12, 24),
-            UserListPagination {
-                page: 2,
-                previous_page: 1,
-                can_previous: true,
-                can_next: false,
-            }
-        );
+    fn user_directory_page_size_and_offset_are_bounded() {
+        assert_eq!(user_list_page(Some("4294967296")), 1);
+        assert_eq!(user_list_page_size(None), 12);
+        assert_eq!(user_list_page_size(Some("0")), 12);
+        assert_eq!(user_list_page_size(Some("500")), 100);
+        assert_eq!(user_list_offset(2, 12), Some(12));
+        assert_eq!(user_list_offset(i64::MAX, 100), None);
     }
 
     #[test]
@@ -1301,58 +1221,15 @@ mod tests {
     }
 
     #[test]
-    fn local_filtering_does_not_drop_server_matched_role_memberships() {
-        let u1 = GraphqlUserViewModel {
-            id: "1".into(),
-            email: "alice@example.com".into(),
-            name: "Alice Smith".into(),
-            role: "ADMIN".into(),
-            status: "active".into(),
-            created_at: "2026-01-01".into(),
-            tenant_name: "Tenant 1".into(),
-            detail_href: "/users/1".into(),
-            is_active: true,
-            edit_form: UserEditFormValues {
-                name: "Alice Smith".into(),
-                role: "ADMIN".into(),
-                status: "active".into(),
-            },
-        };
-        let u2 = GraphqlUserViewModel {
-            id: "2".into(),
-            email: "bob@example.com".into(),
-            name: "Bob Jones".into(),
-            role: "EDITOR".into(),
-            status: "disabled".into(),
-            created_at: "2026-02-01".into(),
-            tenant_name: "Tenant 1".into(),
-            detail_href: "/users/2".into(),
-            is_active: false,
-            edit_form: UserEditFormValues {
-                name: "Bob Jones".into(),
-                role: "EDITOR".into(),
-                status: "disabled".into(),
-            },
-        };
-        let list = vec![u1.clone(), u2.clone()];
-
-        // Filter by search
-        let res = filter_users(&list, &ColumnFilters::new(), Some("alice"));
-        assert_eq!(res.len(), 1);
-        assert_eq!(res[0].id, "1");
-
-        // The server may have matched a non-primary role for either row.
-        let mut filters = ColumnFilters::new();
-        filters.set("role", FilterValue::Text("warehouse-editor".into()));
-        let res = filter_users(&list, &filters, None);
-        assert_eq!(res.len(), 2);
-
-        // Filter by status
-        let mut filters = ColumnFilters::new();
-        filters.set("status", FilterValue::Select("active".into()));
-        let res = filter_users(&list, &filters, None);
-        assert_eq!(res.len(), 1);
-        assert_eq!(res[0].id, "1");
+    fn user_directory_exposes_only_server_owned_filters() {
+        let columns = user_grid_columns(Some("en"));
+        assert!(columns[0].filter_type.is_none());
+        assert!(columns[1].filter_type.is_none());
+        assert_eq!(user_list_status(" BANNED "), Some("banned"));
+        assert_eq!(user_list_status("inactive"), Some("inactive"));
+        assert_eq!(user_list_status("active"), Some("active"));
+        assert_eq!(user_list_status("pending"), None);
+        assert_eq!(user_list_status("disabled"), None);
     }
 
     #[test]

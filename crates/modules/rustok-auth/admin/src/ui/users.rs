@@ -9,9 +9,9 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Badge, BadgeVariant, Select, SelectOption};
 
 use crate::core::{
-    CreateUserInputError, GraphqlUserViewModel, filter_users, graphql_user_view,
-    prepare_create_user_input, selected_user_role, user_grid_columns, user_list_page,
-    user_list_pagination, user_list_query_params,
+    CreateUserInputError, GraphqlUserViewModel, graphql_user_view, prepare_create_user_input,
+    selected_user_role, user_grid_columns, user_list_page, user_list_page_size,
+    user_list_query_params, user_list_status,
 };
 use crate::i18n::{auth_transport_error_message, t};
 use crate::model::{UserAdminScope, UserRoleChoice};
@@ -80,11 +80,20 @@ pub fn Users() -> impl IntoView {
     let initial_search = query.get_untracked().get("search").unwrap_or_default();
     let initial_role = query.get_untracked().get("role").unwrap_or_default();
     let initial_status = query.get_untracked().get("status").unwrap_or_default();
+    let initial_status = user_list_status(&initial_status)
+        .unwrap_or_default()
+        .to_string();
     let initial_page = user_list_page(query.get_untracked().get("page").as_deref());
+    let initial_size = user_list_page_size(query.get_untracked().get("perPage").as_deref());
 
     let (refresh_counter, set_refresh_counter) = signal(0u32);
-    let (page, set_page) = signal(initial_page);
-    let (limit, _set_limit) = signal(12i64);
+    // Keep the bookmarked page until the owner supplies its real total.
+    let pagination = RwSignal::new(GridPagination {
+        page: initial_page,
+        ..GridPagination::new(1, initial_size, 0)
+    });
+    let page_window = Memo::new(move |_| pagination.with(|p| (p.page, p.page_size)));
+    let selection = RwSignal::new(RowSelection::new());
 
     let (search_query, set_search_query) = signal(initial_search.clone());
     let (role_filter, set_role_filter) = signal(initial_role.clone());
@@ -92,7 +101,16 @@ pub fn Users() -> impl IntoView {
 
     let (debounced_search, set_debounced_search) = signal(initial_search);
     let debounce_search = use_debounce_fn(
-        move || set_debounced_search.set(search_query.get_untracked()),
+        move || {
+            let search = search_query.get_untracked();
+            if search != debounced_search.get_untracked() {
+                batch(move || {
+                    pagination.update(|p| p.set_page(1));
+                    selection.update(|s| s.clear());
+                    set_debounced_search.set(search);
+                });
+            }
+        },
         300.0,
     );
     Effect::new(move |_| {
@@ -100,29 +118,16 @@ pub fn Users() -> impl IntoView {
         debounce_search();
     });
 
-    Effect::new(move |previous: Option<(String, String, String)>| {
-        let current = (
+    let navigate_effect = navigate.clone();
+    Effect::new(move |_| {
+        let (page, size) = page_window.get();
+        let params = user_list_query_params(
             debounced_search.get(),
             role_filter.get(),
             status_filter.get(),
+            page,
+            size,
         );
-        if previous
-            .as_ref()
-            .is_some_and(|previous| previous != &current)
-        {
-            set_page.set(1);
-        }
-        current
-    });
-
-    let navigate_effect = navigate.clone();
-    Effect::new(move |_| {
-        let s = debounced_search.get();
-        let r = role_filter.get();
-        let st = status_filter.get();
-        let p = page.get();
-
-        let params = user_list_query_params(s, r, st, p);
 
         let search_string = serde_urlencoded::to_string(params)
             .ok()
@@ -135,10 +140,11 @@ pub fn Users() -> impl IntoView {
 
     let users_resource = loaded_resource(
         move || {
+            let (page, size) = page_window.get();
             (
                 refresh_counter.get(),
-                page.get(),
-                limit.get(),
+                page as i64,
+                size as i64,
                 debounced_search.get(),
                 role_filter.get(),
                 status_filter.get(),
@@ -183,48 +189,31 @@ pub fn Users() -> impl IntoView {
         initial_filters.set("status", FilterValue::Select(initial_status));
     }
     let filters = RwSignal::new(initial_filters);
-    let selection = RwSignal::new(RowSelection::new());
-    let pagination = RwSignal::new(GridPagination::new(initial_page as usize, 12, 0));
 
     let on_filters_change = Callback::new(move |new_filters: ColumnFilters| {
-        if let Some(FilterValue::Text(r)) = new_filters.get("role") {
-            set_role_filter.set(r.clone());
-        } else {
-            set_role_filter.set(String::new());
-        }
-        if let Some(FilterValue::Select(s)) = new_filters.get("status") {
-            set_status_filter.set(s.clone());
-        } else {
-            set_status_filter.set(String::new());
-        }
-        filters.set(new_filters);
-    });
-
-    Effect::new(move |_| {
-        let current_grid_page = pagination.get().page as i64;
-        if current_grid_page != page.get() {
-            set_page.set(current_grid_page);
+        let role = match new_filters.get("role") {
+            Some(FilterValue::Text(role)) => role.trim().to_string(),
+            _ => String::new(),
+        };
+        let status = match new_filters.get("status") {
+            Some(FilterValue::Select(status)) => {
+                user_list_status(status).unwrap_or_default().to_string()
+            }
+            _ => String::new(),
+        };
+        if role != role_filter.get_untracked() || status != status_filter.get_untracked() {
+            batch(move || {
+                pagination.update(|p| p.set_page(1));
+                selection.update(|s| s.clear());
+                set_role_filter.set(role);
+                set_status_filter.set(status);
+            });
         }
     });
 
     let navigate_click = navigate.clone();
     let on_row_click = Callback::new(move |item: GraphqlUserViewModel| {
         navigate_click(&item.detail_href, Default::default());
-    });
-
-    // Client-side ordering key. Without it the grid cannot compare two rows and
-    // (by design) stops advertising a sort it cannot perform, so the sort arrows
-    // the headers used to show did nothing at all.
-    let sort_cell = Callback::new(move |(item, col_id): (GraphqlUserViewModel, String)| {
-        match col_id.as_str() {
-            "email" => CellValue::text(item.email),
-            "name" => CellValue::text(item.name),
-            "role" => CellValue::text(item.role),
-            "status" => CellValue::text(item.status),
-            // ISO-8601 sorts lexicographically, which is chronological here.
-            "created_at" => CellValue::text(item.created_at),
-            _ => CellValue::Empty,
-        }
     });
 
     let cell_renderer = Callback::new(move |(item, col_id): (GraphqlUserViewModel, String)| {
@@ -517,8 +506,12 @@ pub fn Users() -> impl IntoView {
                         None => view! { <div>{users_table_skeleton()}</div> }.into_any(),
                         Some(Ok(response)) => {
                             let total_count = response.users.page_info.total_count;
-                            let _pagination_policy = user_list_pagination(page.get(), limit.get(), total_count);
-                            pagination.update(|p| p.total = total_count as u64);
+                            let total = u64::try_from(total_count).unwrap_or_default();
+                            if pagination.get_untracked().total != total
+                                || pagination.get_untracked().page > pagination.get_untracked().total_pages()
+                            {
+                                pagination.update(|p| p.set_total(total));
+                            }
                             let user_items = response
                                 .users
                                 .edges
@@ -530,18 +523,6 @@ pub fn Users() -> impl IntoView {
                                     )
                                 })
                                 .collect::<Vec<_>>();
-                            let search_term = search_query.get();
-                            let search_trimmed = search_term.trim();
-                            let filtered_users = filter_users(
-                                &user_items,
-                                &filters.get(),
-                                if search_trimmed.is_empty() {
-                                    None
-                                } else {
-                                    Some(search_trimmed)
-                                },
-                            );
-
                             view! {
                                 <div class="space-y-4">
                                     <Show when=move || !selection.get().is_empty()>
@@ -573,7 +554,7 @@ pub fn Users() -> impl IntoView {
                                     </div>
                                     <DataGrid
                                         columns=columns.clone()
-                                        data=Signal::derive(move || filtered_users.clone())
+                                        data=Signal::derive(move || user_items.clone())
                                         key_fn=|item: &GraphqlUserViewModel| item.id.clone()
                                         cell_renderer=cell_renderer
                                         is_loading=Signal::derive(move || users_resource.get().is_none())
@@ -582,7 +563,9 @@ pub fn Users() -> impl IntoView {
                                         pagination=pagination
                                         filters=filters
                                         on_filter_change=on_filters_change
-                                        sort_cell=sort_cell
+                                        allow_infinite_scroll=false
+                                        on_page_change=Callback::new(move |_: usize| selection.update(|s| s.clear()))
+                                        on_page_size_change=Callback::new(move |_: usize| selection.update(|s| s.clear()))
                                         on_row_click=on_row_click
                                     />
                                 </div>

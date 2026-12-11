@@ -72,6 +72,9 @@ pub fn DataGrid<T, K, KF>(
     /// contract the Dioxus grid exposes, so either host can configure its picker.
     #[prop(optional)]
     page_size_options: Option<Vec<usize>>,
+    /// Hide the cumulative mode for consumers that replace rows on each page.
+    #[prop(default = true)]
+    allow_infinite_scroll: bool,
     #[prop(optional)] on_load_more: Option<Callback<()>>,
     #[prop(optional)] filters: Option<RwSignal<ColumnFilters>>,
     #[prop(optional)] on_filter_change: Option<Callback<ColumnFilters>>,
@@ -464,6 +467,7 @@ where
                         on_mode_change=handle_mode_change
                         on_load_more=handle_load_more
                         page_size_options=page_size_options
+                        allow_infinite_scroll=allow_infinite_scroll
                     />
                 }.into_any()
             }}
