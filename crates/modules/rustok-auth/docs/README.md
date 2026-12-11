@@ -305,7 +305,10 @@ hierarchy, and requires both the authenticated request ceiling and current
 persisted authority to allow the same target role before signing. Acceptance
 shares the delegation validator and computes hierarchy from the same
 module-filtered grant view. The invitation feature flag gates both issuance
-and acceptance, but not revocation. When email verification is required, the
+and acceptance, but not ledger access or revocation. This is deployment
+configuration (`rustok.features.invites_enabled`), not a tenant override:
+the generic `features` settings API reports the active deployment value and
+rejects attempts to change it. When email verification is required, the
 locked issuer must be verified at issuance and acceptance. Administrative
 issuance and revocation re-read the exact ledger row after writing the
 transactional event, before reporting success. The issuance ledger binds the issuer's
