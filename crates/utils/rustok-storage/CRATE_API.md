@@ -83,3 +83,6 @@ Readback is an observation, not an authenticated provider fence certificate.
 
 The Linux [offline physical inventory operator tool](scripts/README.md#local-physical-inventory-linux-offline-read-only)
 is diagnostic only, not an ObjectStore API, sandbox or cleanup authorization.
+
+The [offline quarantine operator tool](scripts/README.md#local-physical-quarantine-linux-exclusive-offline-maintenance)
+is a separate maintenance procedure, not a runtime API or owner lifecycle authority.

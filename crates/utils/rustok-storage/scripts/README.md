@@ -146,3 +146,36 @@ Verification (maintainer-run, not executed for this change):
 python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_local_storage_inventory.py
 cargo test -p rustok-storage --test object_store_conformance local_process_restart_preserves_publication
 ```
+
+## Local physical quarantine (Linux, exclusive offline maintenance)
+
+After inventory, independently review exact staging siblings against the
+installed adapter, owner metadata and a verified backup. Stop every writer,
+reader that can mutate, background job and privileged path/mount operator;
+verify mount topology including same-device bind mounts. Use an empty,
+operator-owned private quarantine directory outside storage, on the same
+filesystem. Never use a shared or live tree. Example with reviewed exact paths:
+
+```sh
+umask 077
+python3 local-storage-quarantine.py plan --root "$STORAGE" --quarantine "$QUARANTINE" \
+  --path 'media/objects/example.bin#1' --exclusive-offline > "$PRIVATE_DIR/plan.json"
+# Review plan contents and exact digest emitted on stderr before apply.
+python3 local-storage-quarantine.py apply --plan "$PRIVATE_DIR/plan.json" \
+  --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST" --exclusive-offline --backup-verified
+```
+
+The plan is read-only, limited to 1000 explicitly named single-link regular
+files and binds root/parent/file identity. Apply checks the exact plan bytes,
+preflights all entries, rechecks each before moving, syncs its contents, creates
+a non-overwriting quarantine hard link, syncs quarantine, then removes only
+the source name and syncs its parent. It does not permanently delete bytes or
+free allocation until a separately reviewed retention/purge step. There is
+no automatic rollback: after any failure (including fsync failure), preserve
+both trees and the plan, inspect every path and inode, and resolve manually.
+A crash between link and unlink may leave both names; nonempty quarantine
+rejects replay. No conditional unlink by inode or mount fencing is supplied;
+operator flags acknowledge, but do not establish, external exclusivity and
+backup verification. Never infer abandonment from age or naming alone.
+
+Verification source (not run): `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_local_storage_quarantine.py`.

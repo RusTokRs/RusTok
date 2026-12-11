@@ -127,3 +127,8 @@ The configured host must permit directory open/sync on this chain; startup
 fails on an error rather than silently admitting weaker durability. Mount
 placement and durable mountpoint provisioning remain host responsibilities.
 This is not an object-tree sync, filesystem sandbox, or power-loss proof.
+
+The [offline quarantine tool](../scripts/README.md#local-physical-quarantine-linux-exclusive-offline-maintenance)
+adds explicitly reviewed, digest-bound plans and a durable link-before-unlink
+move into private same-filesystem quarantine. It does not permanently delete
+bytes or establish exclusive access; partial outcomes require manual inspection.

@@ -91,3 +91,8 @@ permission and device anomalies without following symlinks or deleting files.
 The subprocess regression pins the native staging suffix against actual
 abandoned multipart uploads. Tests remain maintainer-run; safe physical
 scavenging, mounted-path isolation and S3 multipart management remain open.
+
+Offline Local quarantine is implemented as an explicit operator plan/apply
+procedure, with identity preflight, non-overwriting links and directory sync.
+It requires external writer/mount fencing and verified backups. No scheduled
+scavenger or permanent deletion is provided. Execution evidence is pending.
