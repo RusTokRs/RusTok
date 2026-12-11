@@ -4,6 +4,12 @@
 
 `rustok-profiles` owns the universal public profile domain for RusToK.
 
+## Build features
+
+The default `server` feature includes the runtime and historical schema.
+The global migrator selects only `migrations` without default features.
+The same owner, DDL, journal entries and dependencies are used in both modes.
+
 ## Responsibilities
 
 - Provide a single profile boundary for any authenticated platform user.

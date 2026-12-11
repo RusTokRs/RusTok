@@ -316,17 +316,20 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   Profiles membership instead of being selected by every `ssr` build. The
   ordinary default storefront still includes Profiles. Server default roots
   for Media and Profiles still block an exact Media-free release. Even with
-  those server roots manually excluded, Cargo retains the Media implementation
-  through the composed migration package. Blog (including its Leptos
-  storefront) and Customer now link only the Profiles presentation contract.
+  those server roots manually excluded, the migration inventory still includes
+  the Media and Profiles owner packages, but only their `migrations` features.
+  Both keep their historical migrations even when neither runtime is selected.
+  Blog (including its Leptos storefront) and Customer now link only the
+  Profiles presentation contract.
   Customer continues to serve the record without profile enrichment when the
-  host has no Profiles reader; Profiles still owns all visibility decisions. The Leptos admin picker used by Brand and Pages now links
-  only the Media admin capability contract; the embedded host supplies the
+  host has no Profiles reader; Profiles still owns all visibility decisions.
+  The Leptos admin picker used by Brand and Pages now links only the Media
+  admin capability contract; the embedded host supplies the
   owner when selected. Native Media admin requests require effective tenant
   availability; the picker cannot access an unselected or disabled owner.
-  Separate the migration provider from runtime linkage without removing
-  historical migrations. Media remains outside live native membership
-  candidate admission.
+  The remaining server-root selection and independent hard dependencies must
+  be verified against a real candidate build. Media remains outside live
+  native membership candidate admission.
 - AI ↔ Order uses the same automatic membership rule. It replaces the host's
   direct AI-to-checkout wiring with a factory for a read-only status reader.
   Shipped profiles default to enabling the connector with Order; the reader still

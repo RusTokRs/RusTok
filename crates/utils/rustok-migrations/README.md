@@ -36,7 +36,10 @@ ordering.
   and safety metadata. Its shared generation DDL remains in the Flex module
   and its historical foundation schema is still required by donor migrations.
 - The wired persisted scaffold adds its owner to the same `composition` used
-  by the server and CLI. The migration plan remains independent of per-tenant
+  by the server and CLI. Media and Profiles also provide their historical
+  inventory via owner-local `migrations` features, without linking Media
+  processing, Profiles presentation or their domain runtime adapters.
+  The migration plan remains independent of per-tenant
   enablement. The scaffold matrix compares the exported executable inventories
   to verify that the new step follows the existing history.
 

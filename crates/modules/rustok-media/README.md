@@ -27,6 +27,12 @@ cargo run -p rustok-media --bin rustok-media-service --features service
 
 For production deployments, TLS certificates (`RUSTOK_MEDIA_SERVICE_TLS_CERT_PATH` and `RUSTOK_MEDIA_SERVICE_TLS_KEY_PATH`) must be supplied; non-loopback plaintext bindings are rejected.
 
+## Build features
+
+The default `server` feature includes the runtime and historical schema.
+The global migrator selects only `migrations` without default features.
+The same owner, DDL, journal entries and dependencies are used in both modes.
+
 ## Responsibilities
 
 - Provide the shared media domain service and SeaORM entities for uploads and localized metadata with normalized locale/text translation inputs.

@@ -17,23 +17,25 @@ rustdoc-args = ["--cfg", "docsrs"]
 default = ["server"]
 server = [
   "ports",
+  "migrations",
+  "dep:async-graphql",
+  "dep:serde",
+  "dep:thiserror",
   "dep:chrono",
   "dep:rustok-api",
-  "dep:rustok-core",
   "dep:rustok-events",
   "dep:rustok-media",
   "dep:rustok-social-graph",
   "dep:rustok-storage",
   "dep:rustok-taxonomy",
-  "dep:sea-orm",
-  "dep:sea-orm-migration",
   "dep:tracing",
 ]
-ports = []
+ports = ["dep:rustok-profiles-ports"]
+migrations = ["dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration", "dep:uuid"]
 
 [dependencies]
-rustok-profiles-ports.workspace = true
-async-graphql = { workspace = true, features = ["dataloader"] }
+rustok-profiles-ports = { workspace = true, optional = true }
+async-graphql = { workspace = true, features = ["dataloader"], optional = true }
 async-trait.workspace = true
 chrono = { workspace = true, optional = true }
 rustok-api = { workspace = true, features = ["server"], optional = true }
@@ -45,10 +47,10 @@ rustok-storage = { workspace = true, optional = true }
 rustok-taxonomy = { workspace = true, optional = true }
 sea-orm = { workspace = true, optional = true }
 sea-orm-migration = { workspace = true, optional = true }
-serde.workspace = true
-thiserror.workspace = true
+serde = { workspace = true, optional = true }
+thiserror = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
-uuid.workspace = true
+uuid = { workspace = true, optional = true }
 
 [dev-dependencies]
 rustok-outbox.workspace = true

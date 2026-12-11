@@ -142,8 +142,8 @@ rustok-index = { workspace = true, optional = true }
 rustok-search = { workspace = true, optional = true }
 rustok-taxonomy = { workspace = true, optional = true }
 rustok-workflow = { workspace = true, optional = true }
-rustok-media = { workspace = true, optional = true }
-rustok-profiles = { workspace = true, optional = true, features = ["server"] }
+rustok-media = { path = "../../modules/rustok-media", default-features = false, optional = true, features = ["migrations"] }
+rustok-profiles = { workspace = true, default-features = false, optional = true, features = ["migrations"] }
 rustok-social-graph = { workspace = true, optional = true }
 rustok-translation = { workspace = true, optional = true }
 rustok-ai = { workspace = true, optional = true, default-features = false, features = ["migrations"] }
