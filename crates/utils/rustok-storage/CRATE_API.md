@@ -80,3 +80,6 @@ Readback is an observation, not an authenticated provider fence certificate.
     - `cargo test -p rustok-storage --test object_store_conformance`
   - Clippy verification: 0 warnings with `-D warnings`.
 
+
+The Linux [offline physical inventory operator tool](scripts/README.md#local-physical-inventory-linux-offline-read-only)
+is diagnostic only, not an ObjectStore API, sandbox or cleanup authorization.

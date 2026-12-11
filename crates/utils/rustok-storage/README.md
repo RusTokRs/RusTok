@@ -38,3 +38,6 @@ AWS bucket; it is not part of the serving runtime or complete provider proof.
 
 See [module documentation](./docs/README.md) and the
 [implementation plan](./docs/implementation-plan.md).
+
+The [Linux offline physical inventory](./scripts/README.md#local-physical-inventory-linux-offline-read-only)
+reports native staging files and filesystem anomalies without deleting files.

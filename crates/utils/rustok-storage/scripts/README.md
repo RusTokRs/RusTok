@@ -112,3 +112,37 @@ Regression sources authored; no tests or provider commands were executed.
 ### Owner-side offline AWS STS issuance
 
 The module owner implements a separate [AWS STS adapter](../../../modules/rustok-modules/src/storage_cutover/aws_sts.rs) through the durable credential broker. This script remains a bucket-policy operator tool, not an issuer. RoleId and trust observations from plan v2 must be independently reviewed for the exact generation target; the adapter accepts a canonical request digest and explicit temporary issuer session. It does not authenticate manifest membership or close other role-assumption paths. No serving composition is wired.
+
+## Local physical inventory (Linux, offline, read-only)
+
+The [local-storage-inventory.py](./local-storage-inventory.py) operator tool
+walks the exact configured Local root using descriptor-relative metadata and
+no-follow directory opens. It reports staging-shaped sibling files (the
+native adapter uses a numeric suffix after a hash sign), hard links, links,
+special files, unexpected names, writable subtrees and other-device entries.
+It reports logical and allocated bytes per directory entry, not unique disk
+blocks or reclaimable bytes; hard links can double-count allocation.
+
+```sh
+umask 077
+python3 local-storage-inventory.py --root /absolute/instance/storage --offline --limit 100 > /private/location/inventory.json
+```
+
+Confirm all writers are stopped, including workers and maintenance jobs;
+inspect mounts and prevent concurrent path changes. Use a trusted root and
+write the report outside it. The tool does not stop writers, inspect file
+contents, follow links, create the root or delete anything. It skips writable
+and other-device subtrees (reported explicitly); Linux same-device bind
+mounts are not detected, so verify mounts independently. A staging-shaped
+name is not evidence of abandonment. Do not delete from this report alone.
+Missing/changed entries, permission errors and excessive depth fail the scan.
+Samples are bounded, traversal is not; paths and inode evidence are private.
+The naming assumption is covered by the native subprocess restart regression
+and must be reviewed on adapter upgrades.
+
+Verification (maintainer-run, not executed for this change):
+
+```sh
+python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_local_storage_inventory.py
+cargo test -p rustok-storage --test object_store_conformance local_process_restart_preserves_publication
+```

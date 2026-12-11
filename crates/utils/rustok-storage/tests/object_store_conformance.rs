@@ -251,7 +251,10 @@ const CRASH_PREFIX: &str = "storage-conformance/objects/platform/restart";
 #[tokio::test]
 #[ignore = "subprocess helper; invoked by local_process_restart_preserves_publication"]
 async fn local_process_restart_child() {
-    let root = std::env::var(CRASH_ROOT_ENV).expect("parent supplies isolated test root");
+    let Ok(root) = std::env::var(CRASH_ROOT_ENV) else {
+        // An ordinary --include-ignored run must not terminate its runner.
+        return;
+    };
     let fsync = std::env::var(CRASH_FSYNC_ENV).expect("parent supplies fsync policy") == "1";
     let runtime = StorageRuntime::local_async(&LocalStorageConfig {
         base_dir: root,
@@ -302,6 +305,20 @@ async fn local_process_restart_preserves_publication() {
         let listed = runtime.objects.list(Some(&prefix)).try_collect::<Vec<_>>().await.unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].location, committed);
+
+        // Adapter staging names are physical siblings, deliberately absent
+        // from ObjectStore LIST. Pin the inventory naming assumption against
+        // actual process-abandoned multipart uploads, not synthetic names.
+        let physical = root.join(CRASH_PREFIX);
+        let abandoned = std::fs::read_dir(&physical).unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .filter(|name| name.split_once('#').is_some_and(|(_, suffix)| {
+                !suffix.is_empty() && suffix.bytes().all(|byte| byte.is_ascii_digit())
+            }))
+            .collect::<Vec<_>>();
+        assert_eq!(abandoned.len(), 2);
+        assert!(abandoned.iter().any(|name| name.starts_with("committed.bin#")));
+        assert!(abandoned.iter().any(|name| name.starts_with("incomplete.bin#")));
 
         let replacement = Bytes::from_static(b"recovered upload");
         let mut retry = runtime.objects.put_multipart(&incomplete).await.unwrap();

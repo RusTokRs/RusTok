@@ -83,3 +83,11 @@ policy, conservative lifecycle/replication preconditions and exact readback.
 It remains opt-in; production IAM role isolation, admin fencing, complete
 target inventory, S3-compatible/local equivalents and live provider tests
 remain open. See [operator procedure](../scripts/README.md#aws-s3-cas-credential-fence-maintenance-only).
+
+## Physical recovery evidence (source only)
+
+The Linux offline inventory script reports staging-shaped files and link,
+permission and device anomalies without following symlinks or deleting files.
+The subprocess regression pins the native staging suffix against actual
+abandoned multipart uploads. Tests remain maintainer-run; safe physical
+scavenging, mounted-path isolation and S3 multipart management remain open.

@@ -108,3 +108,12 @@ not establish credential reissuance prevention or external quiescence.
 - [Implementation plan](./implementation-plan.md)
 - [Direct object-store ADR](../../../../DECISIONS/2026-07-22-direct-object-store-runtime-owner-local-lifecycle.md)
 - [`rustok-media` documentation](../../../modules/rustok-media/docs/README.md)
+
+### Local physical files
+
+Use the [offline physical inventory](../scripts/README.md#local-physical-inventory-linux-offline-read-only)
+to observe native staging siblings and filesystem anomalies omitted by logical
+ObjectStore listings. It is Linux-only, reports per-entry logical/allocated
+bytes, and never mutates files. It is not a sandbox, writer fence or deletion
+plan. Inspect mount topology separately, stop every writer, and review the
+adapter naming assumption before any manual recovery.
