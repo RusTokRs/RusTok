@@ -585,6 +585,8 @@ and binds the receipt and status event to that actor. Typed durable rejection
 is now emitted only when Comments confirms the exact failed moderation receipt;
 GraphQL uses the existing rejection extension and native has a typed outcome.
 Both clients release the retained command on this proof, not on arbitrary
-nonretryable errors. Predecessor revision admission and target preflight before
-receipt replay remain open owner/transport gaps. Receipts
-created under the former system actor are not transferable to a user.
+nonretryable errors. Failed target preflight permits only read-only recovery
+through the Comments owner, with the exact request and current authority.
+New delete receipts preserve target identity, and legacy null receipts need
+surviving tombstone evidence. Predecessor revision admission remains open.
+Receipts created under the former system actor are not transferable to a user.

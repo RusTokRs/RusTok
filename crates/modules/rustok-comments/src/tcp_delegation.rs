@@ -810,6 +810,39 @@ mod tests {
         assert!(resolver.authorize(peer, operation, Some(&retry), &request).await.is_ok());
     }
 
+    #[tokio::test]
+    async fn recovery_delegation_binds_original_operation_and_target() {
+        use crate::ports::CommentRecoveryCommand;
+        let CommentsThreadRequest::DeleteComment { context, comment_id } = write_request() else {
+            panic!("expected delete request");
+        };
+        let request = CommentsThreadRequest::RecoverCommentCommand {
+            context,
+            comment_id,
+            target_type: "blog_post".into(),
+            command: CommentRecoveryCommand::Delete,
+        };
+        let secret = secret("0123456789abcdef0123456789abcdef");
+        let bearer = CommentsTcpBearerToken::new("comments-read-secret").unwrap();
+        let signer = CommentsTcpDelegationSigner::new(secret.clone());
+        let resolver = CommentsTcpDelegatingAuthorityResolver::new(
+            bearer.clone(), PortActor::system(), secret,
+        );
+        let peer = "127.0.0.1:9000".parse().unwrap();
+        let operation = CommentsTcpOperation::for_request(&request);
+        assert_eq!(operation, CommentsTcpOperation::DeleteComment);
+        assert!(operation.is_write());
+        let credential = signer.credential_for(&request).unwrap();
+        let mut changed = request.clone();
+        if let CommentsThreadRequest::RecoverCommentCommand { target_type, .. } = &mut changed {
+            *target_type = "page".into();
+        }
+        assert!(resolver.authorize(peer, operation, Some(&bearer.credential()), &request).await.is_err());
+        assert!(resolver.authorize(peer, operation, Some(&credential), &changed).await.is_err());
+        let trusted = resolver.authorize(peer, operation, Some(&credential), &request).await.unwrap();
+        assert_eq!(trusted.actor, request.context().actor);
+    }
+
     #[test]
     fn canonical_uuid_rejects_nil() {
         assert!(!is_canonical_uuid(&Uuid::nil().to_string()));

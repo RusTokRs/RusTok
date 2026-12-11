@@ -140,5 +140,6 @@ authentication; GraphQL verifies the scope using the explicit bearer. Uncertain
 responses expose exact retry independently of queue membership. Storage errors
 block dispatch. Native returns a typed applied/rejected outcome; GraphQL
 uses the owner-confirmed rejection extension and strict true acknowledgement.
-Only those terminal outcomes clear the journal. Target preflight recovery,
-stale revision admission and browser verification remain pending.
+Only those terminal outcomes clear the journal. Read-only owner recovery now
+handles failed live-target preflight without authorizing a new mutation.
+Stale revision admission and browser verification remain pending.

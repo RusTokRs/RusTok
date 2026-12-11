@@ -540,8 +540,11 @@ policy is substituted.
 Both admin clients retain moderation commands across ambiguous responses and tab
 reloads. Confirmed failed receipts now release the retained decision through
 native typed outcomes or GraphQL rejection metadata. Attempt-local failures
-(including target preflight, permission loss and receipt identity conflict)
-remain uncertain and can require operator investigation. The owner port still
+(including permission loss, receipt identity conflict and unfinished recovery)
+remain uncertain and can require operator investigation. A failed live-target
+preflight now permits read-only observation of the exact historical command;
+new commands still require the live Blog target. Legacy deletion receipts
+without surviving target evidence cannot be recovered safely. The owner port still
 lacks a required comment revision for stale-decision admission. Blog now forwards
 the authenticated moderator and permission ceiling; signed TCP delegation covers
 user moderation, while the explicit system path retains the service bearer.

@@ -156,3 +156,11 @@ confirmed failed receipt (committed after rollback, or replayed under current
 moderation authority). Admission errors, permission loss, timeouts, failed
 receipt finalization and unconfirmed rollback are not this terminal proof.
 The original typed domain failure remains stored in the receipt.
+
+Comment command recovery is a read-only receipt observation authenticated with
+its original write authority. It compares the exact request fingerprint and
+expected target type, and checks current permissions. New deletion receipts
+persist target and author identity in the owner transaction; a legacy null
+receipt needs a surviving tombstone for scoped recovery. The signed remote
+request binds the recovery shape and original operation. Unfinished receipts
+never authorize a new mutation on this path.

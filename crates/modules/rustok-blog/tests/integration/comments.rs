@@ -508,6 +508,25 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
         BlogError::CommentNotFound(_) | BlogError::Rich(_)
     ));
 
+    let child_edit = Uuid::new_v4();
+    let edited_child = comment_service.update_comment(
+        tenant_id, child.id, admin.clone(),
+        UpdateCommentInput {
+            command_id: child_edit,
+            locale: "fr".into(),
+            content: Some(richtext("Recovered edit")),
+        },
+    ).await?;
+    let child_moderation = Uuid::new_v4();
+    let moderated_child = comment_service.moderate_comment(
+        tenant_id, child.id, admin.clone(),
+        ModerateCommentInput {
+            command_id: child_moderation,
+            status: ModerateCommentStatus::Approved,
+            locale: Some("fr".into()),
+        },
+        Some("en"),
+    ).await?;
     let delete_command = Uuid::new_v4();
     comment_service
         .delete_comment(tenant_id, child.id, admin.clone(), delete_command)
@@ -520,6 +539,55 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     assert!(comment_service
         .delete_comment(tenant_id, child.id, admin.clone(), Uuid::new_v4())
         .await.is_err());
+
+    let replayed_edit = comment_service.update_comment(
+        tenant_id, child.id, admin.clone(),
+        UpdateCommentInput {
+            command_id: child_edit,
+            locale: "fr".into(),
+            content: Some(richtext("Recovered edit")),
+        },
+    ).await?;
+    assert_eq!(replayed_edit.content_text, edited_child.content_text);
+    let replayed_moderation = comment_service.moderate_comment(
+        tenant_id, child.id, admin.clone(),
+        ModerateCommentInput {
+            command_id: child_moderation,
+            status: ModerateCommentStatus::Approved,
+            locale: Some("fr".into()),
+        },
+        Some("en"),
+    ).await?;
+    assert_eq!(replayed_moderation.status, moderated_child.status);
+    assert!(comment_service.moderate_comment(
+        tenant_id, child.id, admin.clone(),
+        ModerateCommentInput {
+            command_id: child_moderation,
+            status: ModerateCommentStatus::Spam,
+            locale: Some("fr".into()),
+        },
+        Some("en"),
+    ).await.is_err());
+    let other_admin = SecurityContext::new(UserRole::Admin, Some(Uuid::new_v4()));
+    assert!(comment_service.delete_comment(tenant_id, child.id, other_admin, delete_command).await.is_err());
+
+    // The exact receipt cannot acknowledge a different module target.
+    let provider = in_process_comments_thread_port(db.clone(), event_bus.clone());
+    let recovery_context = rustok_api::PortContext::new(
+        tenant_id.to_string(),
+        rustok_api::PortActor::user(admin.user_id.unwrap().to_string()),
+        "en",
+        format!("blog-comment:delete:{}", child.id),
+    )
+    .with_role("admin")
+    .with_claim("comments:delete")
+    .with_idempotency_key(format!("blog-comment:delete:{}:command:{delete_command}", child.id))
+    .with_deadline(std::time::Duration::from_secs(2));
+    let wrong_target = provider.recover_comment_command(
+        recovery_context, child.id, "page".into(),
+        rustok_comments::ports::CommentRecoveryCommand::Delete,
+    ).await.expect_err("recovery cannot acknowledge a foreign target");
+    assert_eq!(wrong_target.code, "comments.comment_not_found");
 
     let not_found_delete = comment_service
         .delete_comment(tenant_id, Uuid::new_v4(), admin, Uuid::new_v4())
@@ -569,7 +637,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     let event_types = drain_event_types(&mut receiver);
     assert!(event_types.iter().any(|et| et == "blog.post.created"));
     assert!(event_types.iter().any(|et| et == "comment.created"));
-    assert!(event_types.iter().any(|et| et == "comment.deleted"));
+    assert_eq!(event_types.iter().filter(|et| et.as_str() == "comment.deleted").count(), 1);
 
     Ok(())
 }
