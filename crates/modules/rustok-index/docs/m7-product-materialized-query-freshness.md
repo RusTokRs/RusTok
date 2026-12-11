@@ -88,6 +88,14 @@ during query preparation, before issuing either page or count SQL. A fresh first
 prove that its descendants are available. Schemas without this policy keep their existing nested
 query support.
 
+Ordinary cursor fingerprints bind the distinct root link names referenced by
+projection, filters, and ordering. Adding or removing a link can change which
+roots are admitted, so reusing such a cursor fails with a query fingerprint
+mismatch rather than silently skipping rows. Changing the projected fields
+without changing the link set remains allowed. The ordinary wire envelope stays
+at version 2, but cursors issued before this fingerprint change must restart at
+page one. Localized fold cursors are unchanged.
+
 ## Recreate monotonicity remains source complete
 
 ProductVariant and SalesChannel do not need another recreate clock.

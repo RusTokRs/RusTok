@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
@@ -7,7 +9,7 @@ use crate::domain::MAX_QUERY_CURSOR_BYTES;
 use uuid::Uuid;
 
 use crate::domain::{
-    FieldPath, FilterExpr, IndexQuery, IndexValue, IndexValueType, LocaleKey, OrderExpr,
+    FieldPath, FilterExpr, IndexQuery, IndexValue, IndexValueType, LinkName, LocaleKey, OrderExpr,
     SchemaFingerprint, SchemaRef,
 };
 
@@ -21,7 +23,7 @@ const CHECKSUM_LEN: usize = 16;
 ///
 /// Tenant, schema, locale, order values, and entity identity remain explicit.
 /// Production continuation tokens must be encoded with `encode_for_query`, which
-/// adds a separate filter/order query fingerprint around this payload.
+/// adds a query fingerprint covering filter, order, and referenced root links.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexCursor {
     pub tenant_id: Uuid,
@@ -45,6 +47,7 @@ struct CursorQueryIdentity<'a> {
     locale: &'a Option<LocaleKey>,
     filter: &'a Option<FilterExpr>,
     order_by: &'a [OrderExpr],
+    root_links: BTreeSet<&'a LinkName>,
 }
 
 #[derive(Debug, Error)]
@@ -80,7 +83,7 @@ pub enum CursorValidationError {
     SchemaFingerprintMismatch,
     #[error("cursor locale does not match query locale")]
     LocaleMismatch,
-    #[error("cursor query fingerprint does not match filter/order semantics")]
+    #[error("cursor query fingerprint does not match filters, order, or referenced root links")]
     QueryFingerprintMismatch,
     #[error("cursor contains {actual} order values but query defines {expected} order expressions")]
     OrderArityMismatch { expected: usize, actual: usize },
@@ -114,7 +117,7 @@ impl CursorCodec {
         decode_payload(encoded, CURSOR_VERSION)
     }
 
-    /// Encode a production continuation token bound to filter and order semantics.
+    /// Encode a production continuation token bound to filter, order, and referenced root links.
     pub fn encode_for_query(
         cursor: &IndexCursor,
         query: &IndexQuery,
@@ -149,6 +152,7 @@ impl CursorCodec {
         registry: &SchemaRegistry,
     ) -> Result<IndexCursor, CursorValidationError> {
         let envelope: ScopedCursorEnvelope = decode_payload(encoded, SCOPED_CURSOR_VERSION)?;
+        query.validate_shape().map_err(QueryValidationError::from)?;
         if envelope.query_fingerprint != query_fingerprint(query)? {
             return Err(CursorValidationError::QueryFingerprintMismatch);
         }
@@ -212,10 +216,17 @@ fn query_fingerprint(query: &IndexQuery) -> Result<[u8; 32], CursorCodecError> {
         locale: &query.scope.locale,
         filter: &query.filter,
         order_by: &query.order_by,
+        // A projection-only link can affect root membership under availability
+        // admission. Bind the link set, not the selected columns on each link.
+        root_links: query
+            .referenced_paths()
+            .into_iter()
+            .filter_map(|path| path.links().first())
+            .collect(),
     };
     let bytes = postcard::to_stdvec(&identity)?;
     let mut hasher = Sha256::new();
-    hasher.update(b"rustok-index-cursor-query-v1");
+    hasher.update(b"rustok-index-cursor-query-v2");
     hasher.update((bytes.len() as u64).to_be_bytes());
     hasher.update(bytes);
     Ok(hasher.finalize().into())

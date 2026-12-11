@@ -53,7 +53,7 @@ requireMarkers('crates/modules/rustok-index/src/application/localized_cursor.rs'
 
 const ordinaryCursor = requireMarkers('crates/modules/rustok-index/src/application/cursor.rs', [
   'const SCOPED_CURSOR_VERSION: u8 = 2;',
-  'b"rustok-index-cursor-query-v1"',
+  'b"rustok-index-cursor-query-v2"',
 ]);
 if (ordinaryCursor.includes('identity_order_direction')) {
   fail('ordinary cursor codec must not absorb localized identity ordering');

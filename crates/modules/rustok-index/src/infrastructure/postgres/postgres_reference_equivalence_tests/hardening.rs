@@ -575,6 +575,54 @@ async fn postgres_nested_locale_identity_and_target_admission_agree_in_page_and_
     let excluded = port.execute_query(linked_query.clone()).await?;
     assert_eq!(excluded.exact_count, Some(0));
     assert!(excluded.items.is_empty());
+    let mut scalar_walk = query(vec![root_path("id")], None, vec![]);
+    scalar_walk.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let mut variant_walk = scalar_walk.clone();
+    variant_walk
+        .fields
+        .push(linked_path(&["variants"], "title"));
+    let scalar_page = port.execute_query(scalar_walk.clone()).await?;
+    let variant_page = port.execute_query(variant_walk.clone()).await?;
+    assert_eq!(scalar_page.exact_count, Some(4));
+    assert_eq!(scalar_page.items[0].entity_id, root_id);
+    assert_eq!(variant_page.exact_count, Some(3));
+    assert_eq!(variant_page.items[0].entity_id, Uuid::from_u128(102));
+    for (mut changed, cursor) in [
+        (scalar_walk, variant_page.next_cursor.clone()),
+        (variant_walk.clone(), scalar_page.next_cursor),
+    ] {
+        assert!(cursor.is_some());
+        changed.pagination = Pagination::Cursor {
+            first: 1,
+            after: cursor,
+        };
+        let result = port.execute_query(changed).await;
+        assert!(
+            matches!(
+                result,
+                Err(IndexQueryExecutionError::Build(
+                    crate::PostgresQueryPageBuildError::Query(
+                        crate::PostgresQueryBuildError::Cursor(
+                            crate::CursorValidationError::QueryFingerprintMismatch
+                        ),
+                    )
+                ))
+            ),
+            "cursor crossed different link sets: {result:?}"
+        );
+    }
+    variant_walk.fields[1] = linked_path(&["variants"], "score");
+    variant_walk.pagination = Pagination::Cursor {
+        first: 1,
+        after: variant_page.next_cursor,
+    };
+    let continued = port.execute_query(variant_walk).await?;
+    assert_eq!(continued.exact_count, Some(3));
+    assert_eq!(continued.items[0].entity_id, Uuid::from_u128(103));
+
     const STALE_TARGET: &str = "UPDATE index_entities SET source_version=1, schema_fingerprint=repeat('0',64) WHERE entity_name='variant' AND locale_key='fr'";
     let rejected = test
         .db
