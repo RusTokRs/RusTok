@@ -31,6 +31,7 @@ const harness = requireMarkers(harnessPath, [
   'pricing_base_prices_sort_only_matching_variants_in_a_frozen_index',
   'pricing_base_revision_survives_concurrent_writes_rollback_and_price_deletion',
   'pricing_pending_refresh_cannot_acknowledge_a_newer_revision',
+  'pricing_snapshot_applies_and_deletes_only_the_selected_price_scope',
   'read_storefront_variant_base_prices(',
   'CursorCodec::decode_scoped_for_query(&token, &query, &registry)',
   'LocalizedEntityQuery::new(',

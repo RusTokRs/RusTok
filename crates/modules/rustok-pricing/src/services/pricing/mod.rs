@@ -15,7 +15,8 @@ pub mod types;
 
 pub(crate) use resolution::ResolutionError;
 pub use storefront_card_prices::{
-    StorefrontVariantBasePriceItem, VersionedStorefrontVariantBasePriceItem,
+    StorefrontVariantBasePriceItem, StorefrontVariantBasePriceSnapshot,
+    VersionedStorefrontVariantBasePriceItem,
 };
 pub use types::*;
 

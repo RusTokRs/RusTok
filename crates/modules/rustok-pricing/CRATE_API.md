@@ -44,6 +44,10 @@
   positive Pricing-owned SKU revision from one read-only PostgreSQL snapshot.
   Missing counters default to 1; missing storage fails the read. The ordinary
   card and unversioned Variant APIs do not require this migration.
+  `PricingService::read_storefront_variant_base_price_snapshot` also retains
+  the admitted tenant, canonical Channel ID and slug, and normalized currency,
+  even for an absent price. A reader cannot replace the scope or rows of that
+  snapshot before passing it to the non-serving Index adapter.
   The PostgreSQL-only pending refresh checkpoint is private Pricing storage,
   not a port or event; it does not expose SKU enumeration or authorize Index reads.
 - `PricingWritePort` operations: `upsert_variant_price`, `set_price_list_scope`,

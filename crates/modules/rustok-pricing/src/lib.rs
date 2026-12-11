@@ -50,8 +50,8 @@ pub use services::{
     PriceResolutionSource, PricingService, ResolvedPrice, StorefrontPricingPrice,
     StorefrontPricingProductDetail, StorefrontPricingProductList, StorefrontPricingProductListItem,
     StorefrontPricingProductTranslation, StorefrontPricingVariant, StorefrontVariantBasePriceItem,
-    UpdatePriceListOwnerInput, VersionedStorefrontVariantBasePriceItem, catalog_base_scope,
-    legacy_amount_units,
+    StorefrontVariantBasePriceSnapshot, UpdatePriceListOwnerInput,
+    VersionedStorefrontVariantBasePriceItem, catalog_base_scope, legacy_amount_units,
 };
 
 // Shared signal for embedded storefront base-price callers.

@@ -17,7 +17,7 @@ pub use pricing::{
     PriceResolutionContext, PriceResolutionSource, PricingService, ResolvedPrice,
     StorefrontPricingPrice, StorefrontPricingProductDetail, StorefrontPricingProductList,
     StorefrontPricingProductListItem, StorefrontPricingProductTranslation,
-    StorefrontPricingVariant, StorefrontVariantBasePriceItem,
+    StorefrontPricingVariant, StorefrontVariantBasePriceItem, StorefrontVariantBasePriceSnapshot,
     VersionedStorefrontVariantBasePriceItem,
 };
 pub use translation::{

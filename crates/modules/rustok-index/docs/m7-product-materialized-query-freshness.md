@@ -305,3 +305,13 @@ an existing revision, rolls back a completion, then blocks completion behind a
 price writer. The stale completion cannot clear the writer's next revision.
 Completing the latest revision drains the SKU, and a Variant cascade reopens it
 at the next revision. This proves the PostgreSQL handoff, not a live consumer.
+
+The explicit Pricing adapter takes an owner-admitted snapshot and writes one
+tenant-scoped Index batch with a stable key per Variant, Channel ID/slug and
+currency. An absent base price tombstones that price key only; it does not
+delete the Product/Variant, and an older previously unapplied snapshot cannot
+resurrect it. The PostgreSQL regression covers the normal Index query, a
+duplicate, a stale upsert after deletion, another currency remaining visible,
+and restoring a price at a higher revision. The adapter does not acknowledge
+the Pricing checkpoint, since one scope does not prove that every configured
+scope committed. It is not registered in the storefront or background runtime.

@@ -48,6 +48,48 @@ pub struct VersionedStorefrontVariantBasePriceItem {
     pub base_price_revision: i64,
 }
 
+/// A bounded, owner-admitted base-price batch for one exact tenant, Channel
+/// identity and currency. Callers cannot substitute a different scope or rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorefrontVariantBasePriceSnapshot {
+    tenant_id: Uuid,
+    channel_id: Uuid,
+    channel_slug: String,
+    currency_code: String,
+    items: Vec<VersionedStorefrontVariantBasePriceItem>,
+}
+
+impl StorefrontVariantBasePriceSnapshot {
+    pub fn tenant_id(&self) -> Uuid {
+        self.tenant_id
+    }
+
+    pub fn channel_id(&self) -> Uuid {
+        self.channel_id
+    }
+
+    pub fn channel_slug(&self) -> &str {
+        &self.channel_slug
+    }
+
+    pub fn currency_code(&self) -> &str {
+        &self.currency_code
+    }
+
+    pub fn items(&self) -> &[VersionedStorefrontVariantBasePriceItem] {
+        &self.items
+    }
+}
+
+struct StorefrontVariantBasePriceBatch {
+    tenant_id: Uuid,
+    channel_id: Uuid,
+    channel_slug: String,
+    currency_code: String,
+    items: Vec<StorefrontVariantBasePriceItem>,
+    revisions: HashMap<Uuid, i64>,
+}
+
 #[derive(Default)]
 struct StorefrontBasePriceRows {
     prices: Vec<price::Model>,
@@ -55,6 +97,8 @@ struct StorefrontBasePriceRows {
 }
 
 struct StorefrontBasePriceInput {
+    tenant_id: Uuid,
+    channel_id: Uuid,
     product_ids: Vec<Uuid>,
     product_by_variant: HashMap<Uuid, Uuid>,
     currency: Option<String>,
@@ -118,7 +162,7 @@ impl PricingService {
     ) -> Result<Vec<StorefrontVariantBasePriceItem>, PortError> {
         self.read_variant_base_prices(context, product_ids, currency_code, false)
             .await
-            .map(|(items, _)| items)
+            .map(|batch| batch.items)
     }
 
     /// Read the optional base price and its Pricing revision in one PostgreSQL
@@ -130,17 +174,41 @@ impl PricingService {
         product_ids: Vec<Uuid>,
         currency_code: String,
     ) -> Result<Vec<VersionedStorefrontVariantBasePriceItem>, PortError> {
-        let (items, revisions) = self
+        self.read_storefront_variant_base_price_snapshot(context, product_ids, currency_code)
+            .await
+            .map(|snapshot| snapshot.items)
+    }
+
+    /// Like the versioned item read, retaining the canonical owner scope even
+    /// when a SKU has no amount in that scope.
+    pub async fn read_storefront_variant_base_price_snapshot(
+        &self,
+        context: PortContext,
+        product_ids: Vec<Uuid>,
+        currency_code: String,
+    ) -> Result<StorefrontVariantBasePriceSnapshot, PortError> {
+        let batch = self
             .read_variant_base_prices(context, product_ids, currency_code, true)
             .await?;
-        Ok(items
-            .into_iter()
-            .map(|item| VersionedStorefrontVariantBasePriceItem {
-                // A SKU with no counter starts at 1, including no-price SKUs.
-                base_price_revision: revisions.get(&item.variant_id).copied().unwrap_or(1),
-                item,
-            })
-            .collect())
+        Ok(StorefrontVariantBasePriceSnapshot {
+            tenant_id: batch.tenant_id,
+            channel_id: batch.channel_id,
+            channel_slug: batch.channel_slug,
+            currency_code: batch.currency_code,
+            items: batch
+                .items
+                .into_iter()
+                .map(|item| VersionedStorefrontVariantBasePriceItem {
+                    // A SKU with no counter starts at 1, including no-price SKUs.
+                    base_price_revision: batch
+                        .revisions
+                        .get(&item.variant_id)
+                        .copied()
+                        .unwrap_or(1),
+                    item,
+                })
+                .collect(),
+        })
     }
 
     async fn read_variant_base_prices(
@@ -149,7 +217,7 @@ impl PricingService {
         product_ids: Vec<Uuid>,
         currency_code: String,
         versioned: bool,
-    ) -> Result<(Vec<StorefrontVariantBasePriceItem>, HashMap<Uuid, i64>), PortError> {
+    ) -> Result<StorefrontVariantBasePriceBatch, PortError> {
         let started = Instant::now();
         read_with_deadline(&context, async {
             let input = self
@@ -190,7 +258,19 @@ impl PricingService {
                 .collect::<Result<Vec<_>, PortError>>()?;
             result.sort_unstable_by_key(|item| (item.product_id, item.variant_id));
             remaining_context(&context, started)?;
-            Ok((result, input.rows.revisions))
+            Ok(StorefrontVariantBasePriceBatch {
+                tenant_id: input.tenant_id,
+                channel_id: input.channel_id,
+                channel_slug: input.channel,
+                currency_code: input.currency.ok_or_else(|| {
+                    PortError::invariant_violation(
+                        "pricing.storefront_card_currency_missing",
+                        "the Variant batch requires an explicit currency",
+                    )
+                })?,
+                items: result,
+                revisions: input.rows.revisions,
+            })
         })
         .await
     }
@@ -203,7 +283,7 @@ impl PricingService {
         versioned: bool,
     ) -> Result<StorefrontBasePriceInput, PortError> {
         context.require_policy(PortCallPolicy::read())?;
-        parse_port_tenant_id(context, OPERATION)?;
+        let tenant_id = parse_port_tenant_id(context, OPERATION)?;
         if context.actor.kind != PortActorKind::Service
             || !context
                 .claims
@@ -253,19 +333,22 @@ impl PricingService {
         }
 
         let identity_port = self.variant_identity_read_port()?;
-        let (_, channel) = canonical_channel_scope(
+        let (channel_id, channel) = canonical_channel_scope(
             self,
             &remaining_context(context, started)?,
             None,
             Some(channel.to_owned()),
         )
         .await?;
-        let channel = channel.ok_or_else(|| {
-            PortError::invariant_violation(
-                "pricing.storefront_card_channel_missing",
-                "the selected Channel owner omitted the storefront channel",
-            )
-        })?;
+        let (channel_id, channel) = channel_id
+            .filter(|id| !id.is_nil())
+            .zip(channel)
+            .ok_or_else(|| {
+                PortError::invariant_violation(
+                    "pricing.storefront_card_channel_missing",
+                    "the selected Channel owner omitted the storefront channel",
+                )
+            })?;
         let query = ProductVariantIdentityListRequest {
             product_ids: request.product_ids,
         };
@@ -303,6 +386,8 @@ impl PricingService {
             return Err(price_row_limit());
         }
         Ok(StorefrontBasePriceInput {
+            tenant_id,
+            channel_id,
             product_ids: query.product_ids,
             product_by_variant,
             currency,

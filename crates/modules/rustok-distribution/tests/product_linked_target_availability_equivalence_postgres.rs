@@ -691,6 +691,163 @@ mod m8_base_price {
         Ok(())
     }
 
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_snapshot_applies_and_deletes_only_the_selected_price_scope() -> TestResult<()>
+    {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_index_price_refresh(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn exercise_index_price_refresh(database: &TestDatabase) -> TestResult<()> {
+        use rustok_distribution::pricing_index::{
+            apply_base_price_index_snapshot, base_price_index_entity_id, base_price_index_schema,
+        };
+
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        let writer = &database.writer;
+        let db = &database.mutation;
+        let usd_id = Uuid::from_u128(715);
+        let eur_id = Uuid::from_u128(716);
+        writer
+            .execute_unprepared(&format!(
+                "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+             VALUES ('{usd_id}', '{VARIANT_A_ID}', 'USD', 2000, 20.00),
+                    ('{eur_id}', '{VARIANT_A_ID}', 'EUR', 1500, 15.00)"
+            ))
+            .await?;
+        let pricing = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-pricing-proof"),
+            "en",
+            "m8-pricing-proof",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_channel("alpha")
+        .with_deadline(Duration::from_secs(10));
+        let snapshot = |currency: &str| {
+            pricing.read_storefront_variant_base_price_snapshot(
+                context.clone(),
+                vec![PRODUCT_A_ID],
+                currency.to_owned(),
+            )
+        };
+        let usd = snapshot("usd").await?;
+        let eur = snapshot("EUR").await?;
+        assert_eq!(usd.tenant_id(), TENANT_ID);
+        assert_eq!(usd.channel_id(), CHANNEL_A_ID);
+        assert_eq!((usd.channel_slug(), usd.currency_code()), ("alpha", "USD"));
+        assert_eq!(
+            apply_base_price_index_snapshot(db, &usd).await?,
+            [MutationApplyOutcome::Applied { source_version: 3 }]
+        );
+        assert_eq!(
+            apply_base_price_index_snapshot(db, &eur).await?,
+            [MutationApplyOutcome::Applied { source_version: 3 }]
+        );
+        assert_eq!(
+            apply_base_price_index_snapshot(db, &usd).await?,
+            [MutationApplyOutcome::Duplicate { source_version: 3 }]
+        );
+
+        let schema = base_price_index_schema()?;
+        let mut registry = SchemaRegistry::new();
+        registry.register_batch([schema.clone()])?;
+        let port = PostgresIndexQueryPort::new(database.query.clone(), Arc::new(registry));
+        let amount = FieldPath::new(FieldName::new("amount")?);
+        let query = IndexQuery {
+            scope: IndexQueryScope {
+                tenant_id: TENANT_ID,
+                locale: None,
+            },
+            schema: schema.reference,
+            fields: vec![amount.clone()],
+            filter: None,
+            order_by: vec![],
+            pagination: Pagination::Offset {
+                limit: 10,
+                offset: 0,
+            },
+            include_exact_count: true,
+        };
+        let key =
+            |currency| base_price_index_entity_id(VARIANT_A_ID, CHANNEL_A_ID, "alpha", currency);
+        let page = port.execute_query(query.clone()).await?;
+        assert_ids_unordered(page.clone(), &[key("EUR"), key("USD")], 2);
+
+        writer
+            .execute_unprepared(&format!(
+                "UPDATE prices SET amount = 2300, amount_decimal = 23.00 WHERE id = '{usd_id}'"
+            ))
+            .await?;
+        let undelivered = snapshot("USD").await?;
+        writer
+            .execute_unprepared(&format!("DELETE FROM prices WHERE id = '{usd_id}'"))
+            .await?;
+        let absent = snapshot("USD").await?;
+        assert!(absent.items()[0].item.price.is_none());
+        assert_eq!(
+            apply_base_price_index_snapshot(db, &absent).await?,
+            [MutationApplyOutcome::Applied { source_version: 5 }]
+        );
+        assert_eq!(
+            apply_base_price_index_snapshot(db, &undelivered).await?,
+            [MutationApplyOutcome::StaleIgnored {
+                incoming_source_version: 4,
+                current_source_version: 5
+            }]
+        );
+        let page = port.execute_query(query.clone()).await?;
+        assert_ids_unordered(page.clone(), &[key("EUR")], 1);
+        assert_eq!(
+            page.items[0].fields[0].value,
+            IndexValue::Decimal(Decimal::new(1500, 2))
+        );
+        // The scope-limited apply cannot acknowledge work for every configured context.
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_A_ID).await?,
+            Some(5)
+        );
+
+        writer
+            .execute_unprepared(&format!(
+                "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+             VALUES ('{usd_id}', '{VARIANT_A_ID}', 'USD', 2400, 24.00)"
+            ))
+            .await?;
+        assert_eq!(
+            apply_base_price_index_snapshot(db, &snapshot("USD").await?).await?,
+            [MutationApplyOutcome::Applied { source_version: 6 }]
+        );
+        let page = port.execute_query(query).await?;
+        assert_ids_unordered(page.clone(), &[key("EUR"), key("USD")], 2);
+        let updated = page
+            .items
+            .iter()
+            .find(|item| item.entity_id == key("USD"))
+            .ok_or("missing republished USD price")?;
+        assert_eq!(
+            updated.fields[0].value,
+            IndexValue::Decimal(Decimal::new(2400, 2))
+        );
+        Ok(())
+    }
+
     async fn exercise(database: &TestDatabase) -> TestResult<()> {
         seed_m8_variant_and_translation(database).await?;
         let manager = SchemaManager::new(&database.migration);
