@@ -499,8 +499,9 @@ needed for Direct.
       matching chain when each hop on the order path has one mandatory positive
       scope. The PostgreSQL fixture covers split matches, nested negation,
       cursor/count, aggregate order that excludes unmatched values at both
-      levels, and a tombstoned grandchild. The complete current-target check
-      still rejects owner-governed multi-hop reads. Storefront stays Direct; this work
+      levels, and a tombstoned grandchild. For governed roots, a stale target
+      anywhere on a referenced chain excludes the root before page/count.
+      Unreferenced links do not affect the result. Storefront stays Direct; this work
       does not close the independent live M7 Events gate.
 - [ ] **Integrate locale and pagination.** Prove one identity per product across
       translations and links, requested/fallback display versus any-locale title match,
@@ -513,9 +514,10 @@ needed for Direct.
       independently of display locale and root-only any-locale match.
       PostgreSQL covers a French row that cannot supply links to the English
       anchor, requested versus fallback display, hidden second-hop targets,
-      and cursor/count parity. Linked ordering/projection, any-locale linked
-      predicates, and multi-hop requests that require current-link availability
-      still fail closed.
+      and cursor/count parity. A governed two-hop query excludes a product
+      with a stale second-hop sibling even when its filter still matches, and
+      restores it once the sibling becomes current. Linked ordering/projection
+      and any-locale linked predicates still fail closed.
 - [ ] **Publish commerce inputs selectively.** Start from Product, Variant and
       Channel. Add effective display prices, sellable availability, category membership,
       brand or selected Flex attributes only as the operation needs them. Owners

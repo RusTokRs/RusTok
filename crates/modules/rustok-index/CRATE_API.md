@@ -70,15 +70,18 @@ scoped, every link on the order path must be bound by one mandatory positive
 scope (a direct scope or a conjunct under `And`) within its parent's scope.
 A missing, repeated, negated, or alternative scope on that chain is rejected.
 With no scope on the first link, the ordinary unscoped aggregate is unchanged.
-Owner-admitted multi-hop queries remain unsupported. Changing any scoped
-predicate invalidates the query continuation fingerprint.
+For roots that require current link targets, page and count verify every
+referenced hop, using each source version and each target's owner rule. An
+unavailable target rejects the root, even when another linked record matches
+the filter. Unreferenced paths do not participate. Changing any scoped predicate
+invalidates the query continuation fingerprint.
 
 The ordinary filter of a `LocalizedEntityQuery` supports `AnyLinked`, including
 nested scopes, on the deterministic admitted identity anchor. Its linked children
 are independent of the requested/fallback display rows and the root-only
 `any_locale_filter`. Page and exact count resolve the same scope and apply the
-same owner rules at each hop. The separate current-link availability policy
-still rejects multi-hop queries that require complete target freshness.
+same owner rules at each hop. A root's current-link availability policy also
+checks all referenced descendants on its anchor, not on the translated rows.
 Unscoped linked predicates and linked projections or ordering are not accepted
 in the localized fold.
 

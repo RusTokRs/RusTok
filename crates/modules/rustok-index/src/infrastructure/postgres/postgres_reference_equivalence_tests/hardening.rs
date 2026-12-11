@@ -475,7 +475,6 @@ async fn postgres_nested_aggregate_counts_only_the_bound_chain() -> TestResult<(
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
 async fn postgres_localized_nested_scope_respects_anchor_and_target_admission() -> TestResult<()> {
-    use crate::infrastructure::postgres::query_admission::PostgresIndexQueryAdmissionApplyError;
     let test = PostgresTestDb::setup().await?;
     let fixture = Fixture::with_nested_channels();
     let channel = schema_ref("channel");
@@ -492,8 +491,22 @@ async fn postgres_localized_nested_scope_respects_anchor_and_target_admission() 
     for schema in &fixture.schemas {
         registration.register(TENANT, schema).await?;
     }
-    for record in &fixture.records {
-        save(&test.db, &fixture.registry, record.clone()).await?;
+    for mut record in fixture.records.iter().cloned() {
+        if record.key.entity_id == Uuid::from_u128(103) {
+            // This unrelated root link stays stale but is not traversed by the query.
+            let wholesale = Uuid::from_u128(2);
+            record
+                .fields
+                .insert(field_name("channel_id"), IndexValue::Uuid(wholesale));
+            record
+                .links
+                .iter_mut()
+                .find(|entry| entry.name == link("channel"))
+                .unwrap()
+                .targets[0]
+                .entity_id = wholesale;
+        }
+        save(&test.db, &fixture.registry, record).await?;
     }
     let translated = |id, locale: &str, title: &str| {
         let mut record = row(id);
@@ -600,20 +613,37 @@ async fn postgres_localized_nested_scope_respects_anchor_and_target_admission() 
     }
     assert!(after.is_none());
 
-    // Per-target admission is not proof that every target in a chain is current.
+    // Product 102 still has a current matching retail channel. The stale
+    // wholesale sibling is on the queried chain, so freshness excludes it.
     admissions.require_current_link_targets("catalog", schema_ref("product"))?;
     let governed = PostgresIndexQueryPort::with_admissions(
         test.db.clone(),
         Arc::clone(&fixture.registry),
         admissions,
     );
-    let expected_error =
-        PostgresIndexQueryAdmissionApplyError::NestedPathUnsupported { path: retail };
-    assert!(matches!(
-        governed.execute_localized_query(request).await,
-        Err(IndexQueryExecutionError::ContractPreparation { reference, details })
-            if reference == schema_ref("product") && details == expected_error.to_string()
-    ));
+    request.query.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let pending = governed.execute_localized_query(request.clone()).await?;
+    assert_eq!(pending.exact_count, Some(1));
+    assert_eq!(pending.items.len(), 1);
+    assert_eq!(pending.items[0].entity_id, Uuid::from_u128(103));
+    assert!(!pending.has_more);
+    let mut ordinary = request.query.clone();
+    ordinary.scope.locale = Some(locale());
+    let pending = governed.execute_query(ordinary).await?;
+    assert_eq!(pending.exact_count, Some(1));
+    assert_eq!(pending.items.len(), 1);
+    assert_eq!(pending.items[0].entity_id, Uuid::from_u128(103));
+
+    let mut wholesale = row(2);
+    wholesale.source_version = 2;
+    save(&test.db, &fixture.registry, wholesale).await?;
+    let restored = governed.execute_localized_query(request).await?;
+    assert_eq!(restored.exact_count, Some(2));
+    assert_eq!(restored.items[0].entity_id, Uuid::from_u128(102));
+    assert!(restored.next_cursor.is_some());
     test.cleanup().await
 }
 

@@ -67,7 +67,7 @@ const catalog = requireMarkers(catalogPath, [
   'admission.apply(compiled)?;',
   'fn insert_with_owner_composite(',
   'rejected_owner_registration_keeps_the_catalog_unchanged_and_can_retry',
-  'fn referenced_single_hop_links(',
+  'fn referenced_link_targets(',
   '.referenced_paths()',
   '{link}.source_version = {root}.source_version',
   '{target}.is_deleted = FALSE',
