@@ -1,4 +1,7 @@
-use std::{str::FromStr, time::Duration};
+use std::{
+    str::FromStr,
+    time::{Duration, Instant},
+};
 
 use chrono::{DateTime, Utc};
 use rust_decimal::Decimal;
@@ -7,9 +10,9 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::{
-    IndexQueryExecutionError, PostgresIndexQueryAdmissionCatalog, PostgresQueryEntityAdmission,
-    PostgresSecondaryIndexManager, SecondaryIndexClaimOutcome, SecondaryIndexError,
-    SecondaryIndexOperation, SecondaryIndexPlan, SecondaryIndexRequest,
+    IndexQueryExecutionError, LocalizedEntityQuery, PostgresIndexQueryAdmissionCatalog,
+    PostgresQueryEntityAdmission, PostgresSecondaryIndexManager, SecondaryIndexClaimOutcome,
+    SecondaryIndexError, SecondaryIndexOperation, SecondaryIndexPlan, SecondaryIndexRequest,
 };
 
 async fn save(
@@ -32,6 +35,87 @@ async fn save(
 
 fn timestamp(value: &str) -> IndexValue {
     IndexValue::Timestamp(DateTime::<Utc>::from_str(value).unwrap())
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
+async fn postgres_query_timeouts_preserve_a_stricter_session_limit() -> TestResult<()> {
+    let test_db = PostgresTestDb::setup().await?;
+    let outcome = async {
+        let fixture = Fixture::new();
+        let registration = PostgresSchemaRegistrationStore::new(test_db.db.clone());
+        for schema in &fixture.schemas {
+            registration.register(TENANT, schema).await?;
+        }
+
+        let mut options = ConnectOptions::new(postgres::database_url()?);
+        options
+            .max_connections(1)
+            .min_connections(1)
+            .sqlx_logging(false)
+            .set_schema_search_path(test_db.schema_name.clone());
+        let reader = Database::connect(options).await?;
+        reader
+            .execute_unprepared("SET statement_timeout = '100ms'")
+            .await?;
+        let port = PostgresIndexQueryPort::new(reader.clone(), fixture.registry);
+        let ordinary = query(vec![root_path("id")], None, Vec::new());
+        let localized = LocalizedEntityQuery::new(ordinary.clone(), None, None);
+
+        // The lock remains held even if a client returns early. Require a typed SQL
+        // cancellation before the much longer request deadline, not an outer timeout.
+        let lock = test_db.db.begin().await?;
+        lock.execute_unprepared("LOCK TABLE index_schemas IN ACCESS EXCLUSIVE MODE")
+            .await?;
+        let readiness = tokio::time::timeout(
+            Duration::from_secs(1),
+            port.execute_localized_query_before(
+                localized.clone(),
+                Instant::now() + Duration::from_secs(5),
+            ),
+        )
+        .await;
+        lock.rollback().await?;
+        assert!(matches!(
+            readiness?,
+            Err(IndexQueryExecutionError::BudgetExceeded {
+                stage: "load persisted schema readiness"
+            })
+        ));
+
+        let lock = test_db.db.begin().await?;
+        lock.execute_unprepared("LOCK TABLE index_entities IN ACCESS EXCLUSIVE MODE")
+            .await?;
+        let page =
+            tokio::time::timeout(Duration::from_secs(1), port.execute_query(ordinary.clone()))
+                .await;
+        lock.rollback().await?;
+        assert!(matches!(
+            page?,
+            Err(IndexQueryExecutionError::BudgetExceeded { stage: "page" })
+        ));
+
+        assert_eq!(port.execute_query(ordinary).await?.exact_count, Some(0));
+        let recovered = port
+            .execute_localized_query_before(localized, Instant::now() + Duration::from_secs(5))
+            .await?;
+        assert_eq!(recovered.exact_count, Some(0));
+        let setting: String = reader
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SHOW statement_timeout",
+            ))
+            .await?
+            .ok_or("missing statement_timeout")?
+            .try_get("", "statement_timeout")?;
+        assert_eq!(setting, "100ms");
+        reader.close().await?;
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    }
+    .await;
+    let cleanup = test_db.cleanup().await;
+    outcome?;
+    cleanup
 }
 
 #[tokio::test]

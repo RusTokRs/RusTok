@@ -98,6 +98,18 @@ The localized compiler/decoder/runtime remains source-complete:
 - `%`, `_` and backslash escape use PostgreSQL `LIKE` semantics;
 - the reference engine mirrors those wildcard semantics.
 
+### PostgreSQL statement limits
+
+The ordinary and localized query paths cap each page statement at 2,000 ms and
+exact count at 1,000 ms. Snapshot readiness and localized candidate scans share
+the page cap. An explicit localized request deadline can narrow the SQL budget
+further, but no phase raises a shorter `statement_timeout` already set on the
+connection. PostgreSQL's zero setting means unlimited; it does not disable the
+Index cap. Changes are transaction-local. The PostgreSQL regression holds real
+locks on schema readiness and page storage, expects typed cancellation under a
+stricter session setting, and verifies both query paths recover after release.
+This is not new Storefront serving admission.
+
 ## Storefront adapter blockers discovered during recheck
 
 Three explicit parity gates remain before an owner-facing adapter can claim completeness:
