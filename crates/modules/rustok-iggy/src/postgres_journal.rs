@@ -799,7 +799,11 @@ impl PostgresJournalTransport {
                 }
             }
         }
-        Self::verify_owner_completions(
+        // The existing publication ledger has no route/generation column.
+        // Until a durable generation floor exists, only a proven single
+        // generation can be admitted to global rebind preflight.
+        Self::verify_first_rebind_host_history_on(txn, route).await?;
+        Self::verify_completion_boundaries(
             txn, route, boundaries,
             required_groups.get(crate::MODULE_BUILD_TOPIC)
                 .is_some_and(|groups| groups.iter().any(|group| group != JOURNAL_MODULE_GROUP)),
@@ -939,6 +943,63 @@ impl PostgresJournalTransport {
         })
     }
 
+    /// The caller holds both evidence relations locked and has verified
+    /// complete visibility. Establish a bijection between global publication
+    /// IDs and the canonical host's completions on the first journal route.
+    /// Existing rows do not encode generation provenance, so other routes or
+    /// noncanonical groups must be reconciled, not silently ignored.
+    async fn verify_first_rebind_host_history_on(
+        txn: &DatabaseTransaction,
+        route: &str,
+    ) -> Result<()> {
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT
+                NOT EXISTS (
+                    SELECT 1 FROM iggy_module_completions c
+                    WHERE c.route <> $1 OR c.consumer_group <> $2
+                ) AS scoped,
+                NOT EXISTS (
+                    SELECT 1 FROM iggy_event_publications p
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM iggy_module_completions c
+                        WHERE c.route = $1 AND c.consumer_group = $2 AND c.event_id = p.event_id
+                    )
+                ) AS covered,
+                NOT EXISTS (
+                    SELECT 1 FROM iggy_module_completions c
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM iggy_event_publications p WHERE p.event_id = c.event_id
+                    )
+                ) AS owned,
+                NOT EXISTS (
+                    SELECT 1 FROM iggy_module_completions
+                    WHERE route = $1 AND consumer_group = $2
+                    GROUP BY event_id HAVING COUNT(*) > 1
+                ) AS unique_event,
+                NOT EXISTS (
+                    SELECT 1 FROM iggy_module_completions
+                    WHERE route = $1 AND consumer_group = $2
+                    GROUP BY topic, partition, first_offset HAVING COUNT(*) > 1
+                ) AS unique_position",
+            [route.into(), JOURNAL_MODULE_GROUP.into()],
+        )).await?.ok_or_else(|| Error::Validation(
+            "Iggy first-generation host history unavailable".into(),
+        ))?;
+        for (column, message) in [
+            ("scoped", "Iggy host history contains another route or consumer group"),
+            ("covered", "Iggy host group has incomplete publication receipts"),
+            ("owned", "Iggy host completion has no journal publication"),
+            ("unique_event", "Iggy host publication has ambiguous completion topics"),
+            ("unique_position", "Iggy host completion coordinate identifies multiple publications"),
+        ] {
+            if !row.try_get::<bool>("", column)? {
+                return Err(Error::Validation(message.into()));
+            }
+        }
+        Ok(())
+    }
+
     async fn verify_owner_completions(
         db: &impl ConnectionTrait,
         route: &str,
@@ -959,6 +1020,15 @@ impl PostgresJournalTransport {
                 "Iggy host group has incomplete publication receipts".into(),
             ));
         }
+        Self::verify_completion_boundaries(db, route, boundaries, build_group_declared).await
+    }
+
+    async fn verify_completion_boundaries(
+        db: &impl ConnectionTrait,
+        route: &str,
+        boundaries: &[IggyCutoverBoundary],
+        build_group_declared: bool,
+    ) -> Result<()> {
         let occupied = db.query_all_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
             "SELECT topic, partition, max(first_offset) AS last_seen FROM iggy_module_completions
@@ -1175,6 +1245,59 @@ fn require_exact_rebind_floor(initial: &str, drain: &str, confirmed: &str, admit
             "Iggy route rebind requires the exact confirmed and admitted WAL position".into(),
         ));
     }
+    Ok(())
+}
+
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+async fn first_rebind_requires_exact_single_generation_host_history() -> Result<()> {
+    use crate::migrations::EventEvidenceMigration;
+    use sea_orm::Database;
+    use sea_orm_migration::MigrationTrait;
+
+    let url = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")
+        .map_err(|error| Error::Internal(error.to_string()))?;
+    let db = Database::connect(url).await?;
+    let txn = db.begin().await?;
+    let schema = format!("iggy_rebind_host_{}", Uuid::new_v4().simple());
+    txn.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    EventEvidenceMigration.up(&SchemaManager::new(&txn)).await?;
+
+    let route = "a".repeat(64);
+    let other_route = "b".repeat(64);
+    let event = Uuid::new_v4();
+    let other = Uuid::new_v4();
+    let add_publication = |id: Uuid| format!(
+        "INSERT INTO iggy_event_publications VALUES ('{id}', decode(repeat('01', 32), 'hex'))"
+    );
+    let add_completion = |route: &str, group: &str, topic: &str, id: Uuid, offset: i64| format!(
+        "INSERT INTO iggy_module_completions VALUES ('{route}', '{group}', '{topic}', '{id}', 1, {offset}, decode(repeat('02', 32), 'hex'))"
+    );
+
+    PostgresJournalTransport::verify_first_rebind_host_history_on(&txn, &route).await?;
+    txn.execute_unprepared(&add_publication(event)).await?;
+    assert!(PostgresJournalTransport::verify_first_rebind_host_history_on(&txn, &route).await.is_err());
+    txn.execute_unprepared(&add_completion(&route, JOURNAL_MODULE_GROUP, "domain", event, 1)).await?;
+    PostgresJournalTransport::verify_first_rebind_host_history_on(&txn, &route).await?;
+
+    // Each case keeps the original valid history and injects one ambiguity.
+    for statements in [
+        vec![add_completion(&other_route, JOURNAL_MODULE_GROUP, "domain", event, 1)],
+        vec![add_completion(&route, "unknown-group", "domain", event, 1)],
+        vec![add_completion(&route, JOURNAL_MODULE_GROUP, "domain", other, 2)],
+        vec![add_completion(&route, JOURNAL_MODULE_GROUP, "system", event, 2)],
+        vec![add_publication(other), add_completion(&route, JOURNAL_MODULE_GROUP, "domain", other, 1)],
+    ] {
+        let probe = txn.begin().await?;
+        for sql in statements {
+            probe.execute_unprepared(&sql).await?;
+        }
+        assert!(PostgresJournalTransport::verify_first_rebind_host_history_on(&probe, &route).await.is_err());
+        probe.rollback().await?;
+        PostgresJournalTransport::verify_first_rebind_host_history_on(&txn, &route).await?;
+    }
+    txn.rollback().await?;
     Ok(())
 }
 

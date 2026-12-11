@@ -302,3 +302,18 @@ with different evidence. It deliberately has no foreign key to the mutable
 current checkpoint or drain: observations are historical, not an admission
 fence, and must not prevent cancelling an abandoned drain. No runtime path
 consumes these records as authority. They are not a durable replay floor.
+
+### First-generation publication settlement
+
+Global rebind preflight now requires exact single-generation host history:
+all global publication IDs have exactly one canonical host completion on the
+current route, every completion belongs to a publication, and no physical
+completion coordinate identifies multiple events. Other route/group history
+blocks the operation rather than being filtered away. The existing retained
+tail checks still apply. This is deliberately conservative because the current
+publication ledger contains no route or generation provenance. It neither
+infers the event topic from its opaque publication hash nor equates that hash
+with the completion's raw broker payload hash. A durable generation-aware
+replay/settlement floor and successor admission are prerequisites to actually
+changing the route. The standalone retirement path retains its existing
+contract. Source PostgreSQL regression authored, unrun.

@@ -565,3 +565,11 @@ can become stale immediately after commit and is never runtime authority.
 If observer shutdown or output delivery fails after commit, retry with the
 same ID and freshly verify the evidence; do not infer that no record exists.
 No broker offsets, checkpoint, or admission state are changed.
+
+Global rebind preflight also requires an exact first-generation host publication
+inventory: no missing or orphan host completion, duplicate event across topics,
+shared physical completion coordinate, or other route/group completion history.
+This intentionally refuses mixed-generation histories until the publication
+owner has a durable generation-aware settlement floor. The current opaque
+publication hash is not a broker payload hash and cannot establish topic
+provenance. Observations still do not authorize changing the checkpoint.
