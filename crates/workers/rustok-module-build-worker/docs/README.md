@@ -104,15 +104,16 @@ dispatcher to use the mTLS remote worker after readiness verification. The
 transport readiness response must use the worker-owned hardened OCI-job probe,
 not an unconditional success. The same verifier requires the fixed Cosign
 command to clear its environment and receive only the temporary private Docker
-configuration.
+configuration and private Sigstore cache home.
 
 Cosign receives the verified, digest-pinned artifact reference only after OCI
 publication. Its KMS-provider identity is deployment-owned and must be scoped
 to the configured publication repository; neither a private key nor a signing
 credential enters a build request, runner environment, descriptor, or log.
-The worker clears the Cosign process environment and supplies only the private
-Docker configuration, so process-wide proxy credentials or `COSIGN_REPOSITORY`
-cannot redirect a signature to another repository. It then resolves Cosign's
+The worker clears the Cosign process environment and supplies only a private
+Sigstore cache home and the per-command Docker configuration. This prevents
+process-wide proxy credentials or `COSIGN_REPOSITORY` from redirecting a
+signature to another repository. It then resolves Cosign's
 standard `sha256-<subject>.sig` OCI manifest tag to a digest-pinned receipt. The
 tag is only a registry lookup mechanism, never an identity exposed to the
 control plane. The same in-memory lease is written only to a private temporary

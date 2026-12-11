@@ -357,9 +357,10 @@ try {
     !signing.includes('CosignArtifactSigner') ||
     !signing.includes('.env_clear()') ||
     !signing.includes('write_cosign_docker_config(&artifact.registry, &artifact.repository)') ||
-    !signing.includes('.env("DOCKER_CONFIG", docker_config.path())')
+    !signing.includes('.env("DOCKER_CONFIG", docker_config)') ||
+    !signing.includes('.env(COSIGN_HOME_ENV, self.trust_home.path())')
   ) {
-    fail('Cosign signing must clear its environment and use only the private Docker configuration');
+    fail('Cosign signing must clear its environment and use only the private Docker configuration and trust home');
   }
 
   console.log('[verify-module-build-worker-isolation] worker isolation boundaries verified');

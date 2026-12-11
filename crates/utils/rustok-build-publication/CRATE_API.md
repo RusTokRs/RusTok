@@ -24,6 +24,7 @@ To eliminate ambient credentials and secret sprawl in worker processes:
 
 ## 3. Cosign Signing & In-Toto Attestation Normalization
 
+- **Process environment**: Only a private Docker configuration and the signer's private home are supplied. The home provides writable Sigstore TUF cache storage across the signer's calls; the calls serialize access within their existing execution deadline. Host home, credentials and trust-policy overrides are not inherited.
 - **KMS-Only Key Policy**: Rejects local raw private keys or file paths; requires explicit URI schemes (`awskms://`, `azurekms://`, `gcpkms://`, `hashivault://`).
 - **Registry evidence layout**: Signing and attestation select the OCI tag-based evidence format explicitly. The signature command selects the tag-based referrers mode so the owner can resolve `sha256-<subject>.sig`. Cosign may require a bundle output with its signing configuration; it writes to the same private working directory and is removed instead of becoming a receipt or trust input. Deployment must pin a Cosign binary supporting these flags. Moving to bundle-only evidence requires migrating receipt discovery and verification together.
 - **Standardized Attestation Predicates**:

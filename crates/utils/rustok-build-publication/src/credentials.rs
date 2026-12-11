@@ -283,7 +283,14 @@ pub(crate) struct CosignWorkDirectory(PathBuf);
 
 impl CosignWorkDirectory {
     pub(crate) fn create() -> std::io::Result<Self> {
-        let path = std::env::temp_dir().join(format!("rustok-cosign-auth-{}", Uuid::new_v4()));
+        let parent = std::env::temp_dir();
+        if !parent.is_absolute() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "Cosign temporary root must be absolute",
+            ));
+        }
+        let path = parent.join(format!("rustok-cosign-{}", Uuid::new_v4()));
         #[cfg(unix)]
         let mut builder = DirBuilder::new();
         #[cfg(unix)]
