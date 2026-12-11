@@ -4893,3 +4893,10 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
 - **Observed defect:** Media Finalizing uploads could not be reclaimed while unexpired. Failure settlement lacked attempt identity, and a temporary in-progress conflict could be persisted as a terminal owner receipt. Renditions previously fenced settlement by timestamp rather than a distinct attempt identity.
 - **Remediation:** Grant a new UUID per claim, allow stale takeover within the owner lifecycle, require the exact tenant and attempt in success/failure updates, and mark processing conflicts retryable so the same command receipt can resume. Retain terminal expiry and validation. Takeover does not revoke already dispatched I/O; use distinct object keys and owner-local write intents. Source regressions unrun.
 - **Detect:** `rg -n 'AttemptId|UPLOAD_FINALIZATION_LEASE_SECONDS|RenditionInProgress' crates/modules/rustok-media/src`.
+
+### P-STORAGE-INVENTORY-OBSERVATION — inventory is not deletion authority
+
+- **Category:** recovery and storage ownership.
+- **Observed defect:** Media previously reconciled only known metadata; historical orphan objects and unresolved PUTs without visible objects had no bounded operator inventory. A missing metadata match or a single HEAD NotFound can be a concurrent or delayed-write observation, not proof that cleanup is safe.
+- **Remediation:** Keep the inventory owner-local and read-only, require a tenant prefix, reconstruct canonical keys, check exact keys and identities across owner tables, and report both visible objects and unresolved journal samples. Bound sample memory independently of traversal; fail on list/DB errors. Require external quiescence and exact revalidation for deletion. Source regressions unrun.
+- **Detect:** `rg -n 'inventory_storage|canonical_id|UnconfirmedPutObservation' crates/modules/rustok-media/src`.

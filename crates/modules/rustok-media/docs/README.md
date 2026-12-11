@@ -188,7 +188,10 @@ Use the Media command provider's `media inventory --tenant-id <uuid> --limit 100
 both Media object and staging prefixes, including pre-module historical keys,
 using batches of 100 metadata rows. The limit (1–1000) bounds samples for each
 finding and unresolved PUT samples, not the total number of listed objects.
-Counts describe observed objects, not a cross-store snapshot; the sample order
+Counts and listed byte totals describe observed objects, not a cross-store
+snapshot or total physical disk use. Identity matches at a different key are
+reported as metadata conflicts. Noncanonical unknown PUT keys are redacted
+from samples. The sample order
 is provider-dependent. The command returns an error on list or database failure
 rather than reporting a partial scan as complete. Unknown PUT HEAD errors are
 reported per sample. No object or metadata is modified by inventory itself.

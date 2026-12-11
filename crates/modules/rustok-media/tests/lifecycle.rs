@@ -427,6 +427,7 @@ async fn storage_inventory_is_read_only_and_scoped_even_with_small_sample_limit(
     assert_eq!(report.inspected, 3);
     assert_eq!(report.counts.get(&InventoryFinding::BlobTracked), Some(&1));
     assert_eq!(report.counts.get(&InventoryFinding::UntrackedCandidate), Some(&2));
+    assert_eq!(report.bytes_by_finding.get(&InventoryFinding::UntrackedCandidate), Some(&12));
     assert_eq!(report.samples[&InventoryFinding::UntrackedCandidate].len(), 1);
     assert_eq!(report.unconfirmed_put_count, 1);
     assert!(matches!(report.unconfirmed_put_samples[0].observation, UnconfirmedPutObservation::NotFound));
@@ -441,6 +442,16 @@ async fn storage_inventory_is_read_only_and_scoped_even_with_small_sample_limit(
     assert_eq!(report.counts.get(&InventoryFinding::WriteIntentTracked), Some(&1));
     assert!(matches!(report.unconfirmed_put_samples[0].observation, UnconfirmedPutObservation::Visible));
     assert!(storage.objects.head(unknown_key.as_path()).await.is_ok());
+
+    // A second key using a published blob identity is a conflict, not an
+    // orphan candidate, even when the exact key has no metadata.
+    let published_blob = blob::Entity::find()
+        .filter(blob::Column::AssetId.eq(published.id)).one(&database).await.unwrap().unwrap();
+    let duplicate = key(tenant, ObjectZone::Objects, published_blob.id);
+    storage.objects.put(duplicate.as_path(), Bytes::from_static(b"duplicate identity").into()).await.unwrap();
+    let report = service.inventory_storage(tenant, 1).await.unwrap();
+    assert_eq!(report.counts.get(&InventoryFinding::MetadataConflict), Some(&1));
+    assert!(storage.objects.head(duplicate.as_path()).await.is_ok());
 }
 
 #[tokio::test]

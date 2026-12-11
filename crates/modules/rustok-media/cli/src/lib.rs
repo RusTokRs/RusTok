@@ -104,6 +104,9 @@ impl MediaCommandProvider {
                 "healthy": report.healthy,
                 "missing_marked": report.missing_marked,
                 "deletions_completed": report.deletions_completed,
+                "upload_sessions_inspected": report.upload_sessions_inspected,
+                "upload_sessions_expired": report.upload_sessions_expired,
+                "staging_objects_deleted": report.staging_objects_deleted,
                 "retry_later": report.retry_later,
             })),
         )

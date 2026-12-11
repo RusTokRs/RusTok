@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use chrono::{DateTime, NaiveDate, Utc};
 use object_store::{ObjectMeta, ObjectStoreExt, path::Path};
 use rustok_storage::{ObjectKey, ObjectScope, ObjectZone, StorageRuntime};
-use sea_orm::{ColumnTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
+use sea_orm::{ColumnTrait, Condition, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder, QuerySelect};
 use serde::Serialize;
 use tokio_stream::StreamExt;
 use uuid::Uuid;
@@ -53,7 +53,7 @@ pub enum UnconfirmedPutObservation {
 #[derive(Debug, Serialize)]
 pub struct UnconfirmedPut {
     pub id: Uuid,
-    pub key: String,
+    pub key: Option<String>,
     pub created_at: DateTime<chrono::FixedOffset>,
     pub observation: UnconfirmedPutObservation,
 }
@@ -63,6 +63,7 @@ pub struct MediaStorageInventory {
     pub tenant_id: Uuid,
     pub inspected: u64,
     pub counts: BTreeMap<InventoryFinding, u64>,
+    pub bytes_by_finding: BTreeMap<InventoryFinding, u64>,
     // Per-finding samples, capped independently; no reliance on list ordering.
     pub samples: BTreeMap<InventoryFinding, Vec<InventoryObject>>,
     pub sample_limit_per_finding: u64,
@@ -76,6 +77,10 @@ impl MediaStorageInventory {
     fn observe(&mut self, finding: InventoryFinding, meta: ObjectMeta) {
         self.inspected += 1;
         *self.counts.entry(finding).or_default() += 1;
+        if finding != InventoryFinding::OutOfScope {
+            let bytes = self.bytes_by_finding.entry(finding).or_default();
+            *bytes = bytes.saturating_add(meta.size);
+        }
         // Never expose a key returned outside the requested tenant prefix.
         if matches!(finding, InventoryFinding::BlobTracked | InventoryFinding::StagingTracked | InventoryFinding::OutOfScope) {
             return;
@@ -128,17 +133,27 @@ async fn inspect_batch(
         return Ok(());
     }
 
+    let ids: Vec<Uuid> = keys.iter()
+        .filter_map(|key| canonical_id(report.tenant_id, zone, key))
+        .collect();
+
     // Observe intents before blobs: successful publication consumes the
     // former and creates the latter in a single SQL transaction.
     // No cross-store atomic snapshot is claimed even with this ordering.
     let intents = intent::Entity::find()
-        .filter(intent::Column::ObjectKey.is_in(keys.iter().cloned()))
+        .filter(Condition::any()
+            .add(intent::Column::ObjectKey.is_in(keys.iter().cloned()))
+            .add(intent::Column::Id.is_in(ids.iter().copied())))
         .all(db).await?;
     let blobs = blob::Entity::find()
-        .filter(blob::Column::ObjectKey.is_in(keys.iter().cloned()))
+        .filter(Condition::any()
+            .add(blob::Column::ObjectKey.is_in(keys.iter().cloned()))
+            .add(blob::Column::Id.is_in(ids.iter().copied())))
         .all(db).await?;
     let sessions = session::Entity::find()
-        .filter(session::Column::StagingKey.is_in(keys.iter().cloned()))
+        .filter(Condition::any()
+            .add(session::Column::StagingKey.is_in(keys.iter().cloned()))
+            .add(session::Column::Id.is_in(ids.iter().copied())))
         .all(db).await?;
 
     for meta in batch {
@@ -154,7 +169,13 @@ async fn inspect_batch(
                 write.is_some_and(|row| row.tenant_id != report.tenant_id || id != Some(row.id))
                 || published.is_some_and(|row| row.tenant_id != report.tenant_id || id != Some(row.id))
                 || staging.is_some_and(|row| row.tenant_id != report.tenant_id || id != Some(row.id));
+            let identity_at_another_key = id.is_some_and(|id| {
+                intents.iter().any(|row| row.id == id && row.object_key != raw)
+                    || blobs.iter().any(|row| row.id == id && row.object_key != raw)
+                    || sessions.iter().any(|row| row.id == id && row.staging_key != raw)
+            });
             if foreign_or_wrong_id
+                || identity_at_another_key
                 || (zone == ObjectZone::Objects && staging.is_some())
                 || (zone == ObjectZone::Staging && (published.is_some() || write.is_some()))
             {
@@ -201,6 +222,7 @@ pub(crate) async fn inventory(
         tenant_id,
         inspected: 0,
         counts: BTreeMap::new(),
+        bytes_by_finding: BTreeMap::new(),
         samples: BTreeMap::new(),
         sample_limit_per_finding: sample_limit,
         unconfirmed_put_count: 0,
@@ -212,7 +234,11 @@ pub(crate) async fn inventory(
     // Limit memory, not the number of keys traversed. A sample cap must not
     // silently become an incomplete inventory. Provider list errors fail it.
     for zone in [ObjectZone::Objects, ObjectZone::Staging] {
-        let root = Path::from(format!("media/{}/tenants/{tenant_id}", zone.as_str()));
+        let zone_name = match zone {
+            ObjectZone::Objects => "objects",
+            ObjectZone::Staging => "staging",
+        };
+        let root = Path::from(format!("media/{zone_name}/tenants/{tenant_id}"));
         let prefix = format!("{root}/");
         let mut stream = storage.objects.list(Some(&root));
         let mut batch = Vec::with_capacity(BATCH_SIZE);
@@ -239,7 +265,8 @@ pub(crate) async fn inventory(
         .limit(sample_limit)
         .all(db).await?;
     for row in rows {
-        let observation = if canonical_id(tenant_id, ObjectZone::Objects, &row.object_key) != Some(row.id) {
+        let canonical = canonical_id(tenant_id, ObjectZone::Objects, &row.object_key) == Some(row.id);
+        let observation = if !canonical {
             UnconfirmedPutObservation::NoncanonicalKey
         } else {
             match storage.objects.head(&Path::from(row.object_key.as_str())).await {
@@ -250,7 +277,7 @@ pub(crate) async fn inventory(
         };
         report.unconfirmed_put_samples.push(UnconfirmedPut {
             id: row.id,
-            key: row.object_key,
+            key: canonical.then_some(row.object_key),
             created_at: row.created_at,
             observation,
         });
