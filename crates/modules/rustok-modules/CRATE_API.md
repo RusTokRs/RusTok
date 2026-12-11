@@ -200,6 +200,10 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
 - `ModuleBuildResultReader`, `ModuleAuthoringBuildCommand`, and
   `ModuleAuthoringPublishCommand` bind authoring and publication to immutable
   build evidence.
+- `SeaOrmModuleBuildService::inspect_global_obligations` is a trusted, bounded
+  all-tenant diagnostic. It rejects incomplete visibility or row-budget
+  overflow, classifies each immutable record and claim at statement time, and
+  returns no execution token. It grants no settlement or checkpoint authority.
 - `SeaOrmModuleStaticDistributionRolloutService`,
   `SeaOrmModuleArtifactSecurityService`, `SeaOrmArtifactSecretUseService`,
   `SeaOrmArtifactDataSnapshotService`, `SeaOrmModulePromotionService`, and

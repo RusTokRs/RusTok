@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use rustok_events::DomainEvent;
 
-use crate::backend::SupportedBackend;
+use crate::backend::{SupportedBackend, begin_snapshot_transaction};
 use crate::trust::valid_digest;
 use crate::{ArtifactReleaseRef, OciArtifactReference};
 
@@ -37,6 +37,7 @@ const MAX_DISK_BYTES: u64 = 100 * 1024 * 1024 * 1024;
 const MAX_PROCESSES: u16 = 1_024;
 const MAX_OUTPUT_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_BUILD_DIAGNOSTICS: usize = 32;
+const MAX_BUILD_INVENTORY_ROWS: u32 = 4_096;
 const MAX_WALL_CLOCK_MS: u64 = 2 * 60 * 60 * 1_000;
 /// The durable owner claim exceeds the largest admitted worker deadline so a
 /// healthy worker cannot be replaced before it has a bounded chance to return
@@ -458,6 +459,27 @@ pub struct ModuleBuildClaimedRequest {
     pub claim: ModuleBuildExecutionClaim,
 }
 
+/// Classification of one durable request at an inventory observation.
+/// Neither a live claim nor an expired claim represents terminal settlement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModuleBuildObligationState {
+    Queued,
+    LiveClaim,
+    ExpiredClaim,
+    Completed,
+    InvalidEvidence,
+}
+
+/// Owner inventory entry. Execution claim tokens and request/result payloads
+/// are deliberately not exposed to the operator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModuleBuildObligation {
+    pub tenant_id: Uuid,
+    pub request_id: Uuid,
+    pub revision: u64,
+    pub state: ModuleBuildObligationState,
+}
+
 /// Owner-side durable queue for isolated module builds. It performs no source
 /// materialization and never invokes the worker directly; an outbox consumer
 /// owns remote delivery to the worker deployment.
@@ -478,6 +500,84 @@ impl SeaOrmModuleBuildService {
         infrastructure: ControlPlaneInfrastructure,
     ) -> Self {
         Self { db, infrastructure }
+    }
+
+    /// Inspect all tenants in one consistent, bounded observation. The caller
+    /// must be a trusted maintenance composition using a database role that
+    /// can see the whole relation. PostgreSQL rejects this query rather than
+    /// silently applying RLS when that role lacks complete visibility.
+    ///
+    /// The returned entries are diagnostic evidence, not a write fence,
+    /// a broker acknowledgement or permission to rebind a journal checkpoint.
+    /// Exceeding the requested budget fails closed; no partial inventory is
+    /// returned. The snapshot does not reserve subsequent queue transitions.
+    pub async fn inspect_global_obligations(
+        &self,
+        max_rows: u32,
+    ) -> Result<Vec<ModuleBuildObligation>, ModuleBuildProtocolError> {
+        if max_rows == 0 || max_rows > MAX_BUILD_INVENTORY_ROWS {
+            return Err(ModuleBuildProtocolError::Persistence(
+                "module build inventory row budget must be in 1..=4096".to_string(),
+            ));
+        }
+        let transaction = begin_snapshot_transaction(&self.db)
+            .await
+            .map_err(persistence_error)?;
+        let backend =
+            SupportedBackend::new(transaction.get_database_backend()).map_err(persistence_error)?;
+        if backend == SupportedBackend::Postgres {
+            transaction
+                .execute_unprepared("SET LOCAL row_security = off")
+                .await
+                .map_err(persistence_error)?;
+        }
+        // Statement time is shared by every row; do not classify successive
+        // claims against different process clocks or per-row wall times.
+        let clock = match backend {
+            SupportedBackend::Postgres => "statement_timestamp()",
+            SupportedBackend::Sqlite => backend.now_sql(),
+        };
+        let rows = transaction
+            .query_all_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT request_id, tenant_id, request, request_hash, project_id, idempotency_key, \\
+                     attempt, status, revision, result, result_hash, execution_claim_id, \\
+                     lease_expires_at, claimed_at, completed_at, {clock} AS observed_at \\
+                     FROM module_build_requests ORDER BY request_id LIMIT {}",
+                    backend.placeholder(1),
+                ),
+                [sea_orm::Value::BigInt(Some(i64::from(max_rows) + 1))],
+            ))
+            .await
+            .map_err(persistence_error)?;
+        if rows.len() > max_rows as usize {
+            return Err(ModuleBuildProtocolError::Persistence(
+                "module build inventory exceeds its row budget".to_string(),
+            ));
+        }
+        let mut entries = Vec::with_capacity(rows.len());
+        let mut request_ids = std::collections::HashSet::with_capacity(rows.len());
+        for row in rows {
+            let request_id = backend.uuid_from_row(&row, "request_id").map_err(persistence_error)?;
+            let tenant_id = backend.uuid_from_row(&row, "tenant_id").map_err(persistence_error)?;
+            if request_id.is_nil() || tenant_id.is_nil() || !request_ids.insert(request_id) {
+                return Err(ModuleBuildProtocolError::Persistence(
+                    "module build inventory has invalid or duplicate request identity".to_string(),
+                ));
+            }
+            let revision = build_revision_from_row(&row)?;
+            let state = classify_build_obligation(&row, backend, tenant_id, request_id)
+                .unwrap_or(ModuleBuildObligationState::InvalidEvidence);
+            entries.push(ModuleBuildObligation {
+                tenant_id,
+                request_id,
+                revision,
+                state,
+            });
+        }
+        transaction.commit().await.map_err(persistence_error)?;
+        Ok(entries)
     }
 
     pub async fn submit(
@@ -1342,6 +1442,52 @@ async fn existing_submission<C: ConnectionTrait>(
     .transpose()
 }
 
+/// Validate both the immutable owner evidence and the persisted lifecycle shape.
+fn classify_build_obligation(
+    row: &sea_orm::QueryResult,
+    backend: SupportedBackend,
+    tenant_id: Uuid,
+    request_id: Uuid,
+) -> Result<ModuleBuildObligationState, ModuleBuildProtocolError> {
+    let request = read_build_request(row, tenant_id, request_id)?;
+    let status: String = row.try_get("", "status").map_err(persistence_error)?;
+    let claim_id = backend.optional_uuid_from_row(row, "execution_claim_id").map_err(persistence_error)?;
+    let lease = backend.optional_datetime_from_row(row, "lease_expires_at").map_err(persistence_error)?;
+    let claimed = backend.optional_datetime_from_row(row, "claimed_at").map_err(persistence_error)?;
+    let completed = backend.optional_datetime_from_row(row, "completed_at").map_err(persistence_error)?;
+    let observed = backend.datetime_from_row(row, "observed_at").map_err(persistence_error)?;
+    let result: Option<serde_json::Value> = row.try_get("", "result").map_err(persistence_error)?;
+    let hash: Option<String> = row.try_get("", "result_hash").map_err(persistence_error)?;
+    match status.as_str() {
+        "queued" if claim_id.is_none() && lease.is_none() && claimed.is_none()
+            && completed.is_none() && result.is_none() && hash.is_none() =>
+        {
+            Ok(ModuleBuildObligationState::Queued)
+        }
+        "running" if claim_id.is_some_and(|id| !id.is_nil()) && completed.is_none()
+            && result.is_none() && hash.is_none() =>
+        {
+            match (claimed, lease) {
+                (Some(claimed), Some(lease)) if lease > claimed => {
+                    if lease > observed {
+                        Ok(ModuleBuildObligationState::LiveClaim)
+                    } else {
+                        Ok(ModuleBuildObligationState::ExpiredClaim)
+                    }
+                }
+                _ => Ok(ModuleBuildObligationState::InvalidEvidence),
+            }
+        }
+        "completed" if claim_id.is_none() && lease.is_none()
+            && claimed.is_some() && completed.is_some() =>
+        {
+            read_build_result(row, &request)?;
+            Ok(ModuleBuildObligationState::Completed)
+        }
+        _ => Ok(ModuleBuildObligationState::InvalidEvidence),
+    }
+}
+
 /// Verify immutable request identity against the independently stored owner row.
 fn read_build_request(
     row: &sea_orm::QueryResult,
@@ -1718,6 +1864,57 @@ mod tests {
                 .revision,
             3
         );
+    }
+
+    #[tokio::test]
+    async fn global_inventory_distinguishes_obligations_and_rejects_truncation() {
+        let service = build_service().await;
+        let queued = request();
+        let live = request();
+        let expired = request();
+        let completed = request();
+        let corrupt = request();
+        for request in [&queued, &live, &expired, &completed, &corrupt] {
+            service.submit(request.clone()).await.expect("submit");
+        }
+        for request in [&live, &expired, &completed, &corrupt] {
+            let claim = service
+                .claim_queued(request.context.tenant_id.expect("tenant"), request.request_id)
+                .await
+                .expect("claim");
+            if request.request_id == completed.request_id || request.request_id == corrupt.request_id {
+                service.record_result(&claim.claim, cancelled_result(request)).await.expect("complete");
+            }
+        }
+        service.db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_build_requests SET claimed_at = datetime('now', '-2 seconds'), lease_expires_at = datetime('now', '-1 second') WHERE request_id = ?1",
+            [SupportedBackend::Sqlite.uuid_value(expired.request_id)],
+        )).await.expect("expire claim");
+        service.db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_build_requests SET result = ?1 WHERE request_id = ?2",
+            [
+                sea_orm::Value::Json(Some(Box::new(serde_json::json!({})))),
+                SupportedBackend::Sqlite.uuid_value(corrupt.request_id),
+            ],
+        )).await.expect("corrupt terminal evidence");
+        let inventory = service.inspect_global_obligations(5).await.expect("complete inventory");
+        assert_eq!(inventory.len(), 5);
+        for (request, state) in [
+            (&queued, ModuleBuildObligationState::Queued),
+            (&live, ModuleBuildObligationState::LiveClaim),
+            (&expired, ModuleBuildObligationState::ExpiredClaim),
+            (&completed, ModuleBuildObligationState::Completed),
+            (&corrupt, ModuleBuildObligationState::InvalidEvidence),
+        ] {
+            assert!(inventory.iter().any(|entry| entry.request_id == request.request_id
+                && Some(entry.tenant_id) == request.context.tenant_id
+                && entry.state == state));
+        }
+        assert!(service.inspect_global_obligations(4).await.is_err());
+        assert!(service.inspect_global_obligations(0).await.is_err());
+        assert!(service.inspect_global_obligations(MAX_BUILD_INVENTORY_ROWS + 1).await.is_err());
     }
 
     #[tokio::test]

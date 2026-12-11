@@ -490,4 +490,10 @@ Queue replay, claim and result reads verify the semantic request digest,
 project, attempt, idempotency and tenant identity against the stored row.
 Terminal replay validates the persisted result, not only its hash column.
 Tenant predicates are explicit independently of PostgreSQL RLS.
-This does not introduce an operator-wide journal or checkpoint rebind path.
+The owner exposes a trusted read-only global obligation inventory with explicit
+queued, live-claim, expired-claim, completed and invalid-evidence classifications.
+It refuses partial visibility under PostgreSQL RLS and refuses a truncated
+result (caller budget 1..=4096 rows). No claim token or payload is exposed.
+This is a point-in-time diagnostic; it neither fences future writes nor
+authorizes broker acknowledgement or a checkpoint rebind. Operator-wide
+composition and a durable settlement fence remain pending.
