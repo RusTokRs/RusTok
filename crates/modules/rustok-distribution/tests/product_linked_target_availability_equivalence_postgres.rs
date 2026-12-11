@@ -1649,6 +1649,30 @@ mod m8_base_price {
                 "DELETE FROM product_variants WHERE id = '{EXTRA_VARIANT_ID}'"
             ))
             .await?;
+        let deletion_proof = pricing
+            .prove_deleted_base_price_refreshes(
+                &product,
+                context.clone(),
+                &BTreeMap::from([(EXTRA_VARIANT_ID, 4)]),
+            )
+            .await?;
+        let mixed_snapshot = pricing
+            .read_storefront_variant_base_price_refresh_snapshot(
+                context.clone(),
+                vec![PRODUCT_A_ID],
+                "USD".to_owned(),
+                &deletion_proof,
+            )
+            .await?;
+        assert_eq!(
+            mixed_snapshot.deleted_revisions(),
+            &BTreeMap::from([(EXTRA_VARIANT_ID, 4)])
+        );
+        let links = rustok_distribution::pricing_index::plan_base_price_index_links(&mixed_snapshot)?;
+        assert_eq!(links.variants.len(), 1);
+        assert_eq!(links.variants[0].variant_id, VARIANT_A_ID);
+        assert!(links.variants[0].target.is_some());
+
         let deleted = refresh(Some(VARIANT_B_ID)).await?;
         assert_eq!(
             deleted.refresh,

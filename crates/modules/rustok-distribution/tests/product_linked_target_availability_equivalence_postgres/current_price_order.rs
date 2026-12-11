@@ -4,7 +4,7 @@ use rust_decimal::Decimal;
 use rustok_api::{PortActor, PortContext};
 use rustok_core::events::{MemoryTransport, TransactionalEventBus};
 use rustok_distribution::pricing_index::{
-    apply_base_price_index_snapshot, base_price_index_entity_id, base_price_index_schema,
+    apply_base_price_index_snapshot, base_price_index_schema, plan_base_price_index_links,
     register_base_price_query_admission,
 };
 use rustok_index::{
@@ -138,56 +138,71 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     apply_base_price_index_snapshot(&database.mutation, &frozen).await?;
 
     let mutation_store = PostgresMutationStore::new(database.mutation.clone());
-    let record =
-        |schema: &SchemaRef, entity_id, name: LinkName, target: &SchemaRef, targets: Vec<Uuid>| {
-            IndexRecord {
-                key: EntityKey {
-                    tenant_id: TENANT_ID,
-                    schema: schema.clone(),
-                    entity_id,
-                    locale: None,
-                },
-                source_version: 1,
-                fields: BTreeMap::from([(id.clone(), IndexValue::Uuid(entity_id))]),
-                links: vec![IndexLinkValue {
-                    name,
-                    targets: targets
-                        .into_iter()
-                        .map(|id| LinkedEntityKey {
-                            schema: target.clone(),
-                            entity_id: id,
-                            locale: None,
-                        })
-                        .collect(),
-                }],
-            }
-        };
-    let mut children = BTreeMap::<Uuid, Vec<Uuid>>::new();
+    let record = |schema: &SchemaRef, entity_id, name: LinkName, targets| IndexRecord {
+        key: EntityKey {
+            tenant_id: TENANT_ID,
+            schema: schema.clone(),
+            entity_id,
+            locale: None,
+        },
+        source_version: 1,
+        fields: BTreeMap::from([(id.clone(), IndexValue::Uuid(entity_id))]),
+        links: vec![IndexLinkValue { name, targets }],
+    };
+    let plan = plan_base_price_index_links(&frozen)?;
+    assert_eq!(
+        (
+            plan.tenant_id,
+            plan.channel_id,
+            plan.channel_slug.as_str(),
+            plan.currency_code.as_str()
+        ),
+        (TENANT_ID, CHANNEL_A_ID, CHANNEL, CURRENCY)
+    );
+    let other_currency = owner
+        .read_storefront_variant_base_price_snapshot(
+            context.clone(),
+            vec![PRODUCT_A_ID, PRODUCT_B_ID],
+            "EUR".to_owned(),
+        )
+        .await?;
+    let other_plan = plan_base_price_index_links(&other_currency)?;
+    assert_eq!(other_plan.currency_code, "EUR");
+    let usd_a = plan
+        .variants
+        .iter()
+        .find(|row| row.variant_id == VARIANT_A_ID)
+        .ok_or("missing USD SKU")?;
+    let eur_a = other_plan
+        .variants
+        .iter()
+        .find(|row| row.variant_id == VARIANT_A_ID)
+        .ok_or("missing EUR SKU")?;
+    assert!(usd_a.target.is_some() && eur_a.target.is_some());
+    assert_ne!(usd_a.target, eur_a.target);
+    assert_eq!(usd_a.price_revision, eur_a.price_revision);
+
+    let mut children = BTreeMap::<Uuid, Vec<LinkedEntityKey>>::new();
     let mut records = Vec::new();
-    for row in frozen.items() {
-        assert!(row.item.price.is_some());
-        let variant_id = row.item.variant_id;
-        let price_id = base_price_index_entity_id(variant_id, CHANNEL_A_ID, CHANNEL, CURRENCY);
+    for row in plan.variants {
+        assert!(row.target.is_some());
         children
-            .entry(row.item.product_id)
+            .entry(row.product_id)
             .or_default()
-            .push(variant_id);
+            .push(LinkedEntityKey {
+                schema: variant_schema.clone(),
+                entity_id: row.variant_id,
+                locale: None,
+            });
         records.push(record(
             &variant_schema,
-            variant_id,
+            row.variant_id,
             prices.clone(),
-            &price_schema.reference,
-            vec![price_id],
+            row.target.into_iter().collect(),
         ));
     }
     records.extend(children.into_iter().map(|(product_id, targets)| {
-        record(
-            &product_schema,
-            product_id,
-            variants.clone(),
-            &variant_schema,
-            targets,
-        )
+        record(&product_schema, product_id, variants.clone(), targets)
     }));
     for record in records {
         mutation_store
@@ -325,18 +340,17 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         &[PRODUCT_B_ID],
         1,
     );
-    for row in absent
-        .items()
-        .iter()
-        .filter(|row| row.item.product_id == PRODUCT_A_ID)
+    for row in plan_base_price_index_links(&absent)?
+        .variants
+        .into_iter()
+        .filter(|row| row.product_id == PRODUCT_A_ID)
     {
-        assert!(row.item.price.is_none());
+        assert!(row.target.is_none());
         let mut variant = record(
             &variant_schema,
-            row.item.variant_id,
+            row.variant_id,
             prices.clone(),
-            &price_schema.reference,
-            vec![],
+            row.target.into_iter().collect(),
         );
         variant.source_version = 2;
         mutation_store
@@ -378,6 +392,13 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         &[PRODUCT_A_ID],
         1,
     );
+    let free_plan = plan_base_price_index_links(&free)?;
+    let free_sku = free_plan
+        .variants
+        .iter()
+        .find(|row| row.variant_id == VARIANT_B_ID)
+        .ok_or("missing zero-price SKU")?;
+    assert!(free_sku.target.is_some());
     apply_base_price_index_snapshot(&database.mutation, &free).await?;
     assert_ids_ordered(port.execute_query(query).await?, &[PRODUCT_B_ID], 1);
     assert_page_pair(

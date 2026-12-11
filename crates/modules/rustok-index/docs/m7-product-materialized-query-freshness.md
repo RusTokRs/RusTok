@@ -392,7 +392,14 @@ allows unpriced Products keeps them after priced ones; a price-scoped query
 still excludes them. A real zero remains a matching Decimal cursor value,
 not missing data.
 
-This is evidence for query mechanics and freshness in the common PostgreSQL
-schema. The fixture supplies Product membership and graph edges; no live
-Product-to-Price relation, catalog completeness, storefront pricing or
-production query routing is implied.
+Distribution derives the Variant-to-Price observations from the same typed
+Pricing snapshot as the Price mutations, with one scope, Product and Variant
+identities, and the exact observed Pricing revision even for an absent amount.
+Another currency gets a different key; a retained Product deletion supplies
+no live link observation. The planner never infers absence from missing Index
+rows and does not mutate any store.
+
+The fixture uses those observations to construct disposable graph edges.
+A live publisher would still need to fence them against owner state and
+delivery; a captured plan is not current graph evidence. No live graph,
+catalog completeness, storefront pricing or production routing is implied.

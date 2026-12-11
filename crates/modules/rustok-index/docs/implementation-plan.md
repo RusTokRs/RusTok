@@ -573,8 +573,11 @@ needed for Direct.
       graph compares scoped minimum-price ordering and cursor values with
       Pricing before and after price writes. Stale links are not confirmed
       absence; zero remains a price and proven absence sorts last when
-      included. The comparison does not publish those links through the
-      live owners or prove catalog completeness.
+      included. Distribution now derives scoped link observations from the
+      same owner snapshot as the Price mutations, retaining Pricing revisions
+      for both present and absent amounts. The plan neither proves current
+      graph state nor publishes live links. Completeness and live deployment
+      evidence remain pending.
       Contextual price-list, regional, quantity and time-window rules are not
       admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel

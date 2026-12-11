@@ -1,5 +1,5 @@
 //! Explicit, non-serving Pricing snapshot application and bounded queue refresh.
-//! This does not register a worker or grant authority.
+//! Nothing is installed by default, and these adapters grant no authority.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
@@ -25,6 +25,11 @@ use uuid::Uuid;
 mod background;
 pub use background::{
     BASE_PRICE_SWEEP_WORKER, BasePriceSweepContexts, register_base_price_sweep_worker,
+};
+
+mod link_plan;
+pub use link_plan::{
+    BasePriceIndexLinkObservation, BasePriceIndexLinkPlan, plan_base_price_index_links,
 };
 
 mod query_admission;
@@ -407,6 +412,31 @@ pub fn base_price_index_entity_id(
     Uuid::new_v5(&ENTITY_NAMESPACE, &input)
 }
 
+fn snapshot_price_key(
+    snapshot: &StorefrontVariantBasePriceSnapshot,
+    schema: &SchemaRef,
+    variant_id: Uuid,
+) -> EntityKey {
+    EntityKey {
+        tenant_id: snapshot.tenant_id(),
+        schema: schema.clone(),
+        entity_id: base_price_index_entity_id(
+            variant_id,
+            snapshot.channel_id(),
+            snapshot.channel_slug(),
+            snapshot.currency_code(),
+        ),
+        locale: None,
+    }
+}
+
+fn price_source_version(revision: i64) -> Result<u64, BasePriceIndexApplyError> {
+    u64::try_from(revision)
+        .ok()
+        .filter(|version| *version > 0)
+        .ok_or(BasePriceIndexApplyError::InvalidRevision)
+}
+
 /// Apply a bounded Pricing snapshot in one Index transaction. A missing price
 /// creates a tombstone only for an owner-verified SKU and the exact price scope.
 /// Older or duplicate deliveries cannot overwrite a newer mutation. The caller
@@ -454,20 +484,8 @@ async fn apply_base_price_index_rows(
         if pending.is_some_and(|ids| !ids.contains(&variant_id)) {
             continue;
         }
-        let source_version =
-            u64::try_from(revision).map_err(|_| BasePriceIndexApplyError::InvalidRevision)?;
-        let entity_id = base_price_index_entity_id(
-            variant_id,
-            snapshot.channel_id(),
-            snapshot.channel_slug(),
-            snapshot.currency_code(),
-        );
-        let key = EntityKey {
-            tenant_id: snapshot.tenant_id(),
-            schema: schema.reference.clone(),
-            entity_id,
-            locale: None,
-        };
+        let source_version = price_source_version(revision)?;
+        let key = snapshot_price_key(snapshot, &schema.reference, variant_id);
         let event_id = derive_index_schema_source_event_id(
             EVENT_DOMAIN,
             key.tenant_id,
