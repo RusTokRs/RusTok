@@ -1927,6 +1927,85 @@ async fn first_rebind_requires_exact_single_generation_host_history() -> Result<
     Ok(())
 }
 
+#[cfg(test)]
+#[tokio::test]
+#[ignore = "requires RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+async fn two_generation_host_history_rejects_cross_route_and_missing_evidence() -> Result<()> {
+    use crate::migrations::{
+        EventEvidenceMigration, JournalCheckpointMigration, JournalPublicationGenerationMigration,
+    };
+    use sea_orm::Database;
+    use sea_orm_migration::MigrationTrait;
+
+    let url = std::env::var("RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL")
+        .map_err(|error| Error::Internal(error.to_string()))?;
+    let db = Database::connect(url).await?;
+    let txn = db.begin().await?;
+    let schema = format!("iggy_two_generation_{}", Uuid::new_v4().simple());
+    txn.execute_unprepared(&format!("CREATE SCHEMA {schema}; SET LOCAL search_path TO {schema}")).await?;
+    let manager = SchemaManager::new(&txn);
+    EventEvidenceMigration.up(&manager).await?;
+    JournalCheckpointMigration.up(&manager).await?;
+    let legacy = Uuid::new_v4();
+    txn.execute_unprepared(&format!(
+        "INSERT INTO iggy_event_publications VALUES ('{legacy}', decode(repeat('01', 32), 'hex'))"
+    )).await?;
+    JournalPublicationGenerationMigration.up(&manager).await?;
+    let old_route = "a".repeat(64);
+    let route = "b".repeat(64);
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    let extra = Uuid::new_v4();
+    let publication = |id: Uuid, generation: i64, route: &str, topic: &str| format!(
+        "INSERT INTO iggy_event_publications (event_id, publication_hash, journal_generation, journal_route, journal_topic)
+         VALUES ('{id}', decode(repeat('01', 32), 'hex'), {generation}, '{route}', '{topic}')"
+    );
+    let completion = |id: Uuid, route: &str, group: &str, topic: &str, offset: i64| format!(
+        "INSERT INTO iggy_module_completions VALUES ('{route}', '{group}', '{topic}', '{id}', 1, {offset}, decode(repeat('02', 32), 'hex'))"
+    );
+    txn.execute_unprepared(&format!(
+        "INSERT INTO iggy_journal_checkpoint (slot_name, system_id, database_oid, publication_oid, broker_route, initial_lsn, admitted_lsn)
+         VALUES ('fixture', 'system', 1, 1, '{old_route}', '0/10', '0/30')"
+    )).await?;
+    txn.execute_unprepared(&publication(first, 1, &old_route, "domain")).await?;
+    txn.execute_unprepared(&completion(legacy, &old_route, JOURNAL_MODULE_GROUP, "domain", 0)).await?;
+    txn.execute_unprepared(&completion(first, &old_route, JOURNAL_MODULE_GROUP, "domain", 1)).await?;
+
+    // Ledger fixture: the actual route change is tested by the closed
+    // handover/release suite. Here only the generation scope trigger is
+    // installed, so we can model historical and successor publications.
+    txn.execute_unprepared(&format!(
+        "UPDATE iggy_journal_checkpoint SET generation = 2, broker_route = '{route}' WHERE singleton"
+    )).await?;
+    txn.execute_unprepared(&publication(second, 2, &route, "domain")).await?;
+    assert!(PostgresJournalTransport::verify_two_generation_host_history_on(&txn, &old_route, &route).await.is_err());
+    // Same coordinate on a different physical route is legal.
+    txn.execute_unprepared(&completion(second, &route, JOURNAL_MODULE_GROUP, "domain", 1)).await?;
+    PostgresJournalTransport::verify_two_generation_host_history_on(&txn, &old_route, &route).await?;
+
+    for statements in [
+        vec![completion(legacy, &route, JOURNAL_MODULE_GROUP, "domain", 0)],
+        vec![completion(first, &route, JOURNAL_MODULE_GROUP, "domain", 2)],
+        vec![completion(second, &route, JOURNAL_MODULE_GROUP, "system", 1)],
+        vec![completion(second, &route, "other-group", "domain", 1)],
+        vec![completion(extra, &route, JOURNAL_MODULE_GROUP, "domain", 2)],
+        vec![publication(extra, 2, &route, "domain")],
+        vec![publication(extra, 2, &route, "domain"), completion(extra, &old_route, JOURNAL_MODULE_GROUP, "domain", 2)],
+        vec![publication(extra, 2, &route, "domain"), completion(extra, &route, JOURNAL_MODULE_GROUP, "system", 2)],
+        vec![publication(extra, 2, &route, "domain"), completion(extra, &route, JOURNAL_MODULE_GROUP, "domain", 1)],
+    ] {
+        let probe = txn.begin().await?;
+        for sql in statements {
+            probe.execute_unprepared(&sql).await?;
+        }
+        assert!(PostgresJournalTransport::verify_two_generation_host_history_on(&probe, &old_route, &route).await.is_err());
+        probe.rollback().await?;
+        PostgresJournalTransport::verify_two_generation_host_history_on(&txn, &old_route, &route).await?;
+    }
+    txn.rollback().await?;
+    Ok(())
+}
+
 fn select_released_consumer_boundary(
     boundaries: Vec<IggyCutoverBoundary>,
     route: &str,
