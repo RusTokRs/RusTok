@@ -50,6 +50,8 @@ requireMarkers(compilerPath, [
   'b"rustok-index-localized-plan-v1"',
   'compile_pagination_with_lookahead',
   'compile_filter(plan, filter, &mut bindings)?',
+  'compile_order_keys(plan, &mut bindings)?',
+  'let mut terms = order_terms(plan, order_keys);',
   'COUNT(*)::bigint AS',
   '__exact_count',
   'compiled_mut(&mut self) -> &mut CompiledPostgresQuery',

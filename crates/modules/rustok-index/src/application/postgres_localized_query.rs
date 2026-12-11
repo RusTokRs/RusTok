@@ -13,7 +13,10 @@ use super::{
     LocalizedCursorCodec, LocalizedCursorValidationError, LocalizedEntityQueryValidationError,
     LocalizedIndexCursor, PlannedField, PostgresBindValue, PostgresQueryCompileError,
     QueryPlanError, QueryPlanFingerprint, QueryValidationError, SchemaRegistry,
-    postgres_compiler::quote_identifier, postgres_query_sql::compile_filter,
+    postgres_compiler::quote_identifier,
+    postgres_query_sql::{
+        compile_filter, compile_order_keys, conjunction, cursor_field_predicates, order_terms,
+    },
 };
 
 use super::postgres_value_sql::{
@@ -114,6 +117,7 @@ impl SchemaRegistry {
             Some(filter) => {
                 let mut probe = query.query.clone();
                 probe.filter = Some(filter.clone());
+                probe.order_by.clear();
                 Some(self.plan_query(&probe)?)
             }
             None => None,
@@ -180,12 +184,12 @@ fn compile_localized_page(
         });
     }
 
-    for (index, order) in plan.order_by.iter().enumerate() {
-        let sql = field_sql_for_alias(&order.field, ROOT_ALIAS);
+    let order_keys = compile_order_keys(plan, &mut bindings)?;
+    for (index, (order, key)) in plan.order_by.iter().zip(&order_keys).enumerate() {
         let output_alias = format!("__order_{index}");
         select.push(format!(
             "{} AS {}",
-            bound_projected_value(&sql.raw),
+            bound_projected_value(&key.raw),
             quote_identifier(&output_alias)
         ));
         columns.push(CompiledQueryColumn::OrderValue {
@@ -207,10 +211,16 @@ fn compile_localized_page(
         )?);
     }
     if let Some(cursor) = cursor {
-        predicates.push(compile_keyset(query, plan, cursor, &mut bindings)?);
+        predicates.push(compile_keyset(
+            query,
+            plan,
+            &order_keys,
+            cursor,
+            &mut bindings,
+        )?);
     }
 
-    let order = compile_order(query, plan)?;
+    let order = compile_order(query, plan, &order_keys);
     let pagination = compile_pagination_with_lookahead(&plan.pagination, &mut bindings)?;
     let sql = format!(
         "SELECT {} {} WHERE {} {order} {pagination}",
@@ -464,16 +474,21 @@ fn field_sql_for_path(
 fn compile_keyset(
     query: &LocalizedEntityQuery,
     plan: &ExecutableQueryPlan,
+    order_keys: &[FieldSql],
     cursor: &LocalizedIndexCursor,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     let mut equalities = Vec::new();
     let mut disjuncts = Vec::new();
-    for (order, cursor_value) in plan.order_by.iter().zip(&cursor.order_values) {
-        let sql = field_sql_for_alias(&order.field, ROOT_ALIAS);
+    for ((order, key), cursor_value) in plan
+        .order_by
+        .iter()
+        .zip(order_keys)
+        .zip(&cursor.order_values)
+    {
         let (equal, after) = cursor_field_predicates(
             &order.field.path,
-            &sql,
+            key,
             order.direction.base_direction(),
             cursor_value,
             bindings,
@@ -493,66 +508,12 @@ fn compile_keyset(
     Ok(format!("({})", disjuncts.join(" OR ")))
 }
 
-fn cursor_field_predicates(
-    path: &FieldPath,
-    sql: &FieldSql,
-    direction: OrderDirection,
-    cursor_value: &IndexValue,
-    bindings: &mut Bindings,
-) -> Result<(String, String), PostgresQueryCompileError> {
-    let non_null = format!("NOT ({})", sql.null_predicate);
-    if matches!(cursor_value, IndexValue::Null) {
-        // INVARIANT: cursor predicates receive a normalized direction
-        let after = match direction {
-            OrderDirection::Asc => "FALSE".to_owned(),
-            OrderDirection::Desc => non_null.clone(),
-            _ => "FALSE".to_owned(),
-        };
-        return Ok((format!("({})", sql.null_predicate), after));
-    }
-
-    let value = bindings.push(scalar_bind(path, cursor_value)?);
-    let equal = format!("({non_null} AND {} = {value})", sql.scalar);
-    // INVARIANT: cursor predicates receive a normalized direction
-    let after = match direction {
-        OrderDirection::Asc => format!(
-            "(({}) OR ({non_null} AND {} > {value}))",
-            sql.null_predicate, sql.scalar
-        ),
-        OrderDirection::Desc => {
-            format!("({non_null} AND {} < {value})", sql.scalar)
-        }
-        _ => format!(
-            "(({}) OR ({non_null} AND {} > {value}))",
-            sql.null_predicate, sql.scalar
-        ),
-    };
-    Ok((equal, after))
-}
-
-fn conjunction(prefix: &[String], final_predicate: &str) -> String {
-    let mut predicates = prefix.to_vec();
-    predicates.push(final_predicate.to_owned());
-    format!("({})", predicates.join(" AND "))
-}
-
 fn compile_order(
     query: &LocalizedEntityQuery,
     plan: &ExecutableQueryPlan,
-) -> Result<String, PostgresQueryCompileError> {
-    let mut terms = plan
-        .order_by
-        .iter()
-        .map(|order| {
-            let sql = field_sql_for_alias(&order.field, ROOT_ALIAS);
-            // INVARIANT: validated root-only localized ordering has no aggregate mode
-            Ok(match order.direction.base_direction() {
-                OrderDirection::Asc => format!("{} ASC NULLS LAST", sql.scalar),
-                OrderDirection::Desc => format!("{} DESC NULLS FIRST", sql.scalar),
-                _ => format!("{} ASC NULLS LAST", sql.scalar),
-            })
-        })
-        .collect::<Result<Vec<_>, PostgresQueryCompileError>>()?;
+    order_keys: &[FieldSql],
+) -> String {
+    let mut terms = order_terms(plan, order_keys);
     // INVARIANT: validated localized identity order is asc or desc
     let identity_direction = match query.identity_order_direction {
         OrderDirection::Asc => "ASC",
@@ -563,7 +524,7 @@ fn compile_order(
         "{}.entity_id {identity_direction}",
         quote_identifier(ROOT_ALIAS)
     ));
-    Ok(format!("ORDER BY {}", terms.join(", ")))
+    format!("ORDER BY {}", terms.join(", "))
 }
 
 fn compile_pagination_with_lookahead(

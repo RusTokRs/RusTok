@@ -7,19 +7,25 @@ use crate::domain::{
     SchemaRef,
 };
 
-use super::{QueryValidationError, SchemaRegistry, SchemaRegistryError};
+use super::{
+    AggregateOrderValidationError, QueryValidationError, SchemaRegistry, SchemaRegistryError,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum LocalizedEntityQueryValidationError {
     #[error(transparent)]
     Query(#[from] QueryValidationError),
     #[error(transparent)]
+    Aggregate(#[from] AggregateOrderValidationError),
+    #[error(transparent)]
     Registry(#[from] SchemaRegistryError),
     #[error("localized entity fold requires a locale-required root schema: {0}")]
     LocaleRequiredSchema(SchemaRef),
     #[error("localized entity identity tie-break supports only asc or desc")]
     InvalidIdentityOrderDirection,
-    #[error("localized entity fold only supports linked paths inside anchor filter scopes: {0:?}")]
+    #[error(
+        "localized entity fold only supports linked paths in anchor scopes or explicit aggregate order: {0:?}"
+    )]
     LinkedPathPending(FieldPath),
     #[error("any-locale identity predicate must reference root fields only: {0:?}")]
     AnyLocaleLinkedPath(FieldPath),
@@ -64,13 +70,27 @@ impl SchemaRegistry {
             ));
         }
 
-        self.validate_query(&query.query)?;
+        self.validate_query_with_aggregate_ordering(&query.query)
+            .map_err(|error| -> LocalizedEntityQueryValidationError {
+                match error {
+                    AggregateOrderValidationError::Query(error) => error.into(),
+                    AggregateOrderValidationError::Registry(error) => error.into(),
+                    error => error.into(),
+                }
+            })?;
 
         if let Some(path) = query
             .query
             .fields
             .iter()
-            .chain(query.query.order_by.iter().map(|order| &order.field))
+            .chain(
+                query
+                    .query
+                    .order_by
+                    .iter()
+                    .filter(|order| order.direction.aggregate().is_none())
+                    .map(|order| &order.field),
+            )
             .find(|path| !path.links().is_empty())
             .or_else(|| {
                 query
@@ -98,6 +118,7 @@ impl SchemaRegistry {
         if let Some(filter) = &query.any_locale_filter {
             let mut probe = query.query.clone();
             probe.filter = Some(filter.clone());
+            probe.order_by.clear();
             self.validate_query(&probe)?;
         }
 

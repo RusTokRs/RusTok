@@ -82,8 +82,10 @@ are independent of the requested/fallback display rows and the root-only
 `any_locale_filter`. Page and exact count resolve the same scope and apply the
 same owner rules at each hop. A root's current-link availability policy also
 checks all referenced descendants on its anchor, not on the translated rows.
-Unscoped linked predicates and linked projections or ordering are not accepted
-in the localized fold.
+Explicit linked `MIN` / `MAX` uses the same typed order key for sorting and
+cursor continuation on the fold, with the configured root identity tie-break.
+Unscoped linked predicates, plain linked ordering, and linked projections
+are not accepted in the localized fold.
 
 ### Application
 

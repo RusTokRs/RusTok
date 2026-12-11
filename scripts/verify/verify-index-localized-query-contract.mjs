@@ -40,7 +40,8 @@ requireMarkers('crates/modules/rustok-index/src/application/localized_validation
   'AnyLocaleLinkedPath(FieldPath)',
   'LocalizedProjectionInOrdinaryFilter(FieldPath)',
   'LocalizedProjectionInOrder(FieldPath)',
-  'self.validate_query(&query.query)?;',
+  'self.validate_query_with_aggregate_ordering(&query.query)',
+  'probe.order_by.clear();',
 ]);
 requireMarkers('crates/modules/rustok-index/src/application/localized_cursor.rs', [
   'const LOCALIZED_SCOPED_CURSOR_VERSION: u8 = 3;',

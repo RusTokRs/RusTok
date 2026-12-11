@@ -78,11 +78,7 @@ pub(super) fn compile_postgres_plan(
         });
     }
 
-    let order_keys = plan
-        .order_by
-        .iter()
-        .map(|order| order_sql(plan, order, &mut bindings))
-        .collect::<Result<Vec<_>, _>>()?;
+    let order_keys = compile_order_keys(plan, &mut bindings)?;
     for (index, (order, key)) in plan.order_by.iter().zip(&order_keys).enumerate() {
         let output_alias = format!("__order_{index}");
         select.push(format!(
@@ -594,6 +590,16 @@ fn compile_path_exists(
     Ok(expression)
 }
 
+pub(super) fn compile_order_keys(
+    plan: &ExecutableQueryPlan,
+    bindings: &mut Bindings,
+) -> Result<Vec<FieldSql>, PostgresQueryCompileError> {
+    plan.order_by
+        .iter()
+        .map(|order| order_sql(plan, order, bindings))
+        .collect()
+}
+
 fn order_sql(
     plan: &ExecutableQueryPlan,
     order: &PlannedOrder,
@@ -736,7 +742,7 @@ fn compile_keyset(
     Ok(format!("({})", disjuncts.join(" OR ")))
 }
 
-fn cursor_field_predicates(
+pub(super) fn cursor_field_predicates(
     path: &FieldPath,
     sql: &FieldSql,
     direction: OrderDirection,
@@ -773,15 +779,14 @@ fn cursor_field_predicates(
     Ok((equal, after))
 }
 
-fn conjunction(prefix: &[String], final_predicate: &str) -> String {
+pub(super) fn conjunction(prefix: &[String], final_predicate: &str) -> String {
     let mut predicates = prefix.to_vec();
     predicates.push(final_predicate.to_owned());
     format!("({})", predicates.join(" AND "))
 }
 
-fn compile_order(plan: &ExecutableQueryPlan, order_keys: &[FieldSql]) -> String {
-    let mut terms = plan
-        .order_by
+pub(super) fn order_terms(plan: &ExecutableQueryPlan, order_keys: &[FieldSql]) -> Vec<String> {
+    plan.order_by
         .iter()
         .zip(order_keys)
         .map(|(order, key)| {
@@ -792,7 +797,11 @@ fn compile_order(plan: &ExecutableQueryPlan, order_keys: &[FieldSql]) -> String 
                 _ => format!("{} ASC NULLS LAST", key.scalar),
             }
         })
-        .collect::<Vec<_>>();
+        .collect()
+}
+
+fn compile_order(plan: &ExecutableQueryPlan, order_keys: &[FieldSql]) -> String {
+    let mut terms = order_terms(plan, order_keys);
     terms.push(format!(
         "{}.entity_id ASC",
         quote_identifier(&plan.root_alias)

@@ -306,7 +306,7 @@ cost and deployment readiness require separate evidence.
 | Dependencies | Direct Cargo dependents in this checkout are Server, Distribution, Social Graph, migrations, Index admin and benchmarks, including optional edges. Keep Product, Pricing, Inventory and other owner implementations out of Index core. Inspect generated bindings as well as manifest edges. |
 | Product entry | [Leptos native](../../rustok-product/storefront/src/transport/catalog_list_native.rs) and [Commerce GraphQL](../../rustok-commerce/src/graphql/product_catalog.rs) reach [ProductCatalogReadPort](../../rustok-product/ports/src/ports.rs). [Leptos headless](../../rustok-product/storefront/src/transport/graphql_adapter.rs) and [Next storefront](../../../../apps/next-frontend/packages/rustok-product/src/api/products.ts) use GraphQL. Facets have a separate operation. |
 | Parity gap | [Product](../../rustok-product/src/services/catalog/queries.rs) expands the live Taxonomy subtree and treats missing categories as empty. The [shadow adapter](../../rustok-distribution/src/product_index/storefront_shadow.rs) now consumes the owner-resolved whole subtree. Its [executor](../../rustok-distribution/src/product_index/storefront_shadow_executor.rs) compares identities, count and next-page presence, with separate PostgreSQL assertions for supported card fields and tag hydration. These helpers are [test-only](../../rustok-distribution/src/product_index/mod.rs). |
-| Query limits | [Many-link SQL](../src/application/postgres_query_sql.rs) evaluates atomic predicates independently. [Localized validation](../src/application/localized_validation.rs) rejects linked paths. [Aggregate ordering](../src/application/aggregate_ordering.rs) rejects cursor continuation. A localized, price-sorted variant query needs all three issues resolved or a narrower admitted shape. |
+| Query limits | [Many-link SQL](../src/application/postgres_query_sql.rs) evaluates atomic predicates independently. [Localized validation](../src/application/localized_validation.rs) admits explicit anchor scopes and linked aggregates, including [aggregate cursor continuation](../src/application/aggregate_ordering.rs). A localized, price-sorted variant query still needs owner-published effective prices and comparison evidence. |
 | Other consumers | [Social Graph](../../rustok-social-graph/src/index_privacy_shadow.rs) compares privacy reads while returning the owner decision. The [localized bridge](../../rustok-distribution/src/localized_record_index/mod.rs) activates on registration, including [scaffolded owners](../../../../xtask/src/scaffold/backend.rs). Its [remote reader](../../rustok-distribution/src/localized_record_index/public_reader.rs) rechecks candidates and tracks inspected positions. Preserve its continuation semantics. |
 
 ### Preparation under the current decision
@@ -516,8 +516,12 @@ needed for Direct.
       anchor, requested versus fallback display, hidden second-hop targets,
       and cursor/count parity. A governed two-hop query excludes a product
       with a stale second-hop sibling even when its filter still matches, and
-      restores it once the sibling becomes current. Linked ordering/projection
-      and any-locale linked predicates still fail closed.
+      restores it once the sibling becomes current. Localized `MIN`/`MAX`
+      uses the same matching chain and typed key for ordering and pagination,
+      independent of display and search locale. PostgreSQL covers exact Decimal,
+      nulls, equal keys, and the configured descending identity tie-break.
+      Plain linked ordering, linked projection and any-locale linked predicates
+      still fail closed.
 - [ ] **Publish commerce inputs selectively.** Start from Product, Variant and
       Channel. Add effective display prices, sellable availability, category membership,
       brand or selected Flex attributes only as the operation needs them. Owners

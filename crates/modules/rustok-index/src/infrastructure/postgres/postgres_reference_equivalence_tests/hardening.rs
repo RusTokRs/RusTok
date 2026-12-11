@@ -640,10 +640,52 @@ async fn postgres_localized_nested_scope_respects_anchor_and_target_admission() 
     let mut wholesale = row(2);
     wholesale.source_version = 2;
     save(&test.db, &fixture.registry, wholesale).await?;
-    let restored = governed.execute_localized_query(request).await?;
+    let restored = governed.execute_localized_query(request.clone()).await?;
     assert_eq!(restored.exact_count, Some(2));
     assert_eq!(restored.items[0].entity_id, Uuid::from_u128(102));
     assert!(restored.next_cursor.is_some());
+    // Both qualifying products have the same retail key. The wholesale
+    // channel on Product 102 cannot sort above it: it failed the nested scope.
+    request.query.order_by.push(OrderExpr {
+        field: retail,
+        direction: OrderDirection::MaxDesc,
+    });
+    request.identity_order_direction = OrderDirection::Desc;
+    let mut after = None;
+    for (id, display) in [(103, "Spanish fallback"), (102, "French display")] {
+        request.query.pagination = Pagination::Cursor { first: 1, after };
+        let page = governed.execute_localized_query(request.clone()).await?;
+        assert_eq!(page.exact_count, Some(2));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+        assert_eq!(
+            page.items[0].fields[0].value,
+            IndexValue::String(display.to_owned())
+        );
+        after = page.next_cursor;
+        if let Some(token) = &after {
+            let cursor = crate::LocalizedCursorCodec::decode_scoped_for_query(
+                token,
+                &request,
+                &fixture.registry,
+            )?;
+            assert_eq!(
+                cursor.order_values,
+                [IndexValue::String("retail".to_owned())]
+            );
+            let mut changed = request.clone();
+            changed.query.order_by[0].direction = OrderDirection::MinDesc;
+            assert!(matches!(
+                crate::LocalizedCursorCodec::decode_scoped_for_query(
+                    token,
+                    &changed,
+                    &fixture.registry
+                ),
+                Err(crate::LocalizedCursorValidationError::QueryFingerprintMismatch)
+            ));
+        }
+    }
+    assert!(after.is_none());
     test.cleanup().await
 }
 
@@ -917,6 +959,41 @@ async fn postgres_decimal_aggregate_cursors_keep_exact_keys_nulls_and_ties() -> 
             }
         }
     }
+    // The localized cursor uses the same exact SQL key, with its own root
+    // identity direction. A null aggregate can continue into a Decimal one.
+    let mut ordered = LocalizedEntityQuery::new(
+        query(
+            vec![root_path("id")],
+            None,
+            vec![OrderExpr {
+                field: linked_score,
+                direction: OrderDirection::MaxDesc,
+            }],
+        ),
+        None,
+        None,
+    )
+    .with_identity_order_direction(OrderDirection::Desc);
+    let mut after = None;
+    for (id, key) in [
+        (104, IndexValue::Null),
+        (101, IndexValue::Decimal(Decimal::from_str(values[0])?)),
+        (103, IndexValue::Decimal(Decimal::from_str(values[2])?)),
+        (102, IndexValue::Decimal(Decimal::from_str(values[2])?)),
+    ] {
+        ordered.query.pagination = Pagination::Cursor { first: 1, after };
+        let page = port.execute_localized_query(ordered.clone()).await?;
+        assert_eq!(page.exact_count, Some(4));
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+        after = page.next_cursor;
+        if let Some(token) = &after {
+            let cursor =
+                crate::LocalizedCursorCodec::decode_scoped_for_query(token, &ordered, &registry)?;
+            assert_eq!(cursor.order_values, [key]);
+        }
+    }
+    assert!(after.is_none());
     test.cleanup().await
 }
 
