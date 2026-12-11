@@ -594,7 +594,10 @@ Owner-transfer requests reject nil target identities before dry-run or mutation.
 ## Default SuperAdmin bootstrap identity and conflict recovery (2026-11-25)
 
 The configured email is normalized by the Auth owner before tenant provisioning
-and account lookup. A typed duplicate-email creation result is reconciled
+and account lookup. The configured tenant slug is validated and canonicalized
+before the first lookup and reused on the same Tenant owner read path on
+retry; changes in whitespace or case do not change the selected identity.
+A typed duplicate-email creation result is reconciled
 only by reading the exact tenant/email identity outside the failed creation
 transaction. Existing users retain their role, status, password and profile;
 other creation errors and conflicts without a matching identity remain errors.

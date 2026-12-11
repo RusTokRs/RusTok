@@ -11,7 +11,9 @@ use rustok_server::{
     common::settings::{RustokSettings, TenantResolutionMode},
     extractors::tenant::CurrentTenant,
     middleware::tenant,
-    services::server_runtime_context::ServerRuntimeContext,
+    services::{
+        app_lifecycle::shutdown_runtime_workers, server_runtime_context::ServerRuntimeContext,
+    },
 };
 use sea_orm::{ActiveModelTrait, DatabaseConnection, Set};
 use serial_test::serial;
@@ -470,17 +472,11 @@ async fn tenant_resolver_bypasses_both_cache_polarities_when_listener_stops() {
         "new host was read from the negative cache"
     );
 
-    // Simulate a stopped listener without rotating the shared generation.
-    // The old positive hit and new negative hit are still within their TTLs.
-    let listener = runtime_ctx
-        .shared_get::<rustok_server::services::tenant_cache_generation::TenantCacheGenerationListenerHandle>()
-        .expect("initialized tenant invalidation listener");
-    let tasks = listener.take_tasks();
-    assert!(!tasks.is_empty());
-    for task in tasks {
-        task.abort();
-        let _ = task.await;
-    }
+    // Drain the actual invalidation worker without rotating the namespace.
+    // This fixture mounts only the tenant middleware, not the HTTP shutdown guard.
+    shutdown_runtime_workers(&runtime_ctx)
+        .await
+        .expect("stop tenant invalidation through the runtime lifecycle");
 
     let mut change: rustok_tenant::entities::tenant::ActiveModel = tenant.into();
     change.domain = Set(Some(new_host.to_string()));

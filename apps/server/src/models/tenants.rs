@@ -7,10 +7,6 @@ pub async fn find_by_id(db: &DatabaseConnection, id: Uuid) -> Result<Option<Mode
     <Entity as EntityTrait>::find_by_id(id).one(db).await
 }
 
-pub async fn find_by_slug(db: &DatabaseConnection, slug: &str) -> Result<Option<Model>, DbErr> {
-    Entity::find().filter(Column::Slug.eq(slug)).one(db).await
-}
-
 pub async fn find_active(db: &DatabaseConnection) -> Result<Vec<Model>, DbErr> {
     Entity::find()
         .filter(Column::IsActive.eq(true))
