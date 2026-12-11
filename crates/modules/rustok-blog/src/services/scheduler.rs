@@ -246,12 +246,20 @@ impl ModuleWorkHandler for BlogScheduledPublishWorkAdapter {
                 "Blog scheduled publishing published due drafts"
             );
         }
-        if report.unconfirmed_attempts > 0 {
+        if report.needs_retry() {
+            if let Some(error) = &report.interruption {
+                tracing::error!(
+                    tenant_id = %tenant_id,
+                    error = %error,
+                    "Scheduled Blog publication pass interrupted"
+                );
+            }
             return Ok(ModuleWorkOutcome::Retryable {
                 message: format!(
-                    "Scheduled Blog publication: {} committed, {} unconfirmed attempts",
+                    "Scheduled Blog publication: {} committed, {} unconfirmed attempts, interrupted={}",
                     report.published_ids.len(),
                     report.unconfirmed_attempts,
+                    report.interruption.is_some(),
                 ),
             });
         }

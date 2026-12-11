@@ -12,10 +12,19 @@ use super::*;
 /// Confirmed outcomes of a tenant's scheduled publication pass.
 /// An unconfirmed attempt can be a concurrent change or a storage failure;
 /// it is not counted as a committed publication.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct ScheduledPublishReport {
     pub published_ids: Vec<Uuid>,
     pub unconfirmed_attempts: u64,
+    /// A scan or transaction-admission failure stopped this pass. Previously
+    /// committed IDs remain authoritative; no caller should lose them.
+    pub interruption: Option<BlogError>,
+}
+
+impl ScheduledPublishReport {
+    pub fn needs_retry(&self) -> bool {
+        self.unconfirmed_attempts > 0 || self.interruption.is_some()
+    }
 }
 
 impl PostService {
@@ -62,24 +71,39 @@ impl PostService {
                 );
             }
 
-            let due = select
+            let due = match select
                 .order_by_asc(blog_post::Column::ScheduledAt)
                 .order_by_asc(blog_post::Column::Id)
                 .limit(u64::from(limit))
                 .all(&self.db)
                 .await
-                .map_err(BlogError::from)?;
+            {
+                Ok(due) => due,
+                Err(error) => {
+                    report.interruption = Some(BlogError::from(error));
+                    break;
+                }
+            };
             if due.is_empty() {
                 break;
             }
             let full_page = due.len() == limit as usize;
 
             for post in due {
-                let scheduled_at = post.scheduled_at.ok_or_else(|| {
-                    BlogError::invariant("Due Blog post has no scheduled_at timestamp")
-                })?;
+                let Some(scheduled_at) = post.scheduled_at else {
+                    report.interruption = Some(BlogError::invariant(
+                        "Due Blog post has no scheduled_at timestamp",
+                    ));
+                    return Ok(report);
+                };
                 after = Some((scheduled_at, post.id));
-                let txn = self.db.begin().await.map_err(BlogError::from)?;
+                let txn = match self.db.begin().await {
+                    Ok(txn) => txn,
+                    Err(error) => {
+                        report.interruption = Some(BlogError::from(error));
+                        return Ok(report);
+                    }
+                };
 
                 // Same transition and version CAS as a manual publish.
                 if let Err(error) = apply_status_transition_in_tx(

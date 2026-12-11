@@ -156,6 +156,8 @@ async fn failed_due_draft_does_not_starve_a_later_healthy_draft() {
         .expect("a failed row must not abort the batch");
     assert_eq!(published.published_ids, vec![healthy]);
     assert_eq!(published.unconfirmed_attempts, 1);
+    assert!(published.interruption.is_none());
+    assert!(published.needs_retry());
     assert_eq!(
         post_status(&db, healthy).await,
         status_to_storage(BlogPostStatus::Published)

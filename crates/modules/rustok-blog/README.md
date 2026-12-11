@@ -365,7 +365,11 @@ See [`DECISIONS/2026-10-08-blog-post-url-and-publication-contract.md`](../../../
   any attempt is unconfirmed; the CLI preserves committed IDs, reports the
   actual number of tenants processed, and returns a nonzero exit code for
   unconfirmed attempts. An unconfirmed attempt does not prove the post is
-  still due: another transaction may already have resolved it.
+  still due: another transaction may already have resolved it. A fatal scan or
+  transaction-admission error interrupts the pass and is retained as a typed
+  error in the same report, without dropping IDs already committed. The CLI
+  stops its cross-tenant pass on that interruption and includes it in its
+  structured nonzero outcome.
 - `scheduled_at` is a draft-only intent on both write paths. On create, setting it together
   with `publish: true` is rejected; on update, a `Set` patch is refused unless the row is a
   draft, and a past timestamp is refused on both. Publishing clears the schedule it consumed,

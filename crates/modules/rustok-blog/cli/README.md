@@ -16,6 +16,16 @@ journal initialization. Count reconciliation requires the host-composed Comments
 owner port; it never reads Comments-owned tables. Dry runs do not mutate Blog or
 Comments state.
 
+## Publish scheduled posts
+
+`blog publish-scheduled` reports confirmed committed IDs in
+`published_post_ids`, `published_count`, the actual number of attempted tenant
+passes in `processed_tenants`, and `unconfirmed_attempts`. A scan or
+transaction-admission failure stops the pass and sets `interruption` without
+discarding previously committed IDs. Either kind of incomplete result has
+exit code 1; a fully confirmed pass has exit code 0. The same command can be
+run again: already-published drafts are not republished.
+
 ## Reconcile persisted comment counts
 
 Run a dry-run page for each tenant first:

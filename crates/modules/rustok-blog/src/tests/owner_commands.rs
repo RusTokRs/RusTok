@@ -233,6 +233,52 @@ async fn assert_status(
 }
 
 #[tokio::test]
+async fn scheduled_publish_reports_scan_failure_without_claiming_completion() {
+    let (_, events) = setup_hardening_schema().await;
+    let service = post_service(&DatabaseConnection::default(), &events);
+    let report = service
+        .publish_scheduled_posts(Uuid::new_v4(), 10)
+        .await
+        .unwrap();
+    assert!(report.published_ids.is_empty());
+    assert_eq!(report.unconfirmed_attempts, 0);
+    assert!(matches!(&report.interruption, Some(BlogError::Database(_))));
+    assert!(report.needs_retry());
+}
+
+#[tokio::test]
+async fn scheduled_publish_outbox_failure_preserves_draft_and_retries() {
+    let (db, events) = setup_hardening_schema().await;
+    let tenant_id = Uuid::new_v4();
+    let service = post_service(&db, &events);
+    let post_id = create_draft_post(&db, &events, tenant_id, "due-outbox-failure").await;
+    make_post_due(&db, post_id, 1).await;
+    db.execute_unprepared(
+        "CREATE TRIGGER reject_scheduled_event BEFORE INSERT ON sys_events \
+         BEGIN SELECT RAISE(ABORT, 'injected outbox failure'); END",
+    )
+    .await
+    .unwrap();
+
+    let report = service.publish_scheduled_posts(tenant_id, 10).await.unwrap();
+    assert!(report.published_ids.is_empty());
+    assert_eq!(report.unconfirmed_attempts, 1);
+    assert!(report.interruption.is_none());
+    assert!(report.needs_retry());
+    assert_eq!(post_row(&db, post_id).await.status, status_to_storage(BlogPostStatus::Draft));
+    assert!(post_row(&db, post_id).await.scheduled_at.is_some());
+    assert_eq!(outbox_event_count(&db, "blog.post.published").await, 0);
+
+    db.execute_unprepared("DROP TRIGGER reject_scheduled_event")
+        .await
+        .unwrap();
+    let report = service.publish_scheduled_posts(tenant_id, 10).await.unwrap();
+    assert!(!report.needs_retry());
+    assert_eq!(report.published_ids, vec![post_id]);
+    assert_eq!(outbox_event_count(&db, "blog.post.published").await, 1);
+}
+
+#[tokio::test]
 async fn scheduled_publish_claims_only_due_drafts_of_the_tenant() {
     let (db, events) = setup_hardening_schema().await;
     let tenant_id = Uuid::new_v4();

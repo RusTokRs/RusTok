@@ -36,5 +36,5 @@
 - Comment count reconciliation reads only through CommentsThreadPort, updates Blog-owned counts without changing post business version or `updated_at`, and emits a targeted Search reindex only when the count changes.
 
 ### Errors / Failure Codes
-- Validation, database, and transaction errors map to typed `CliCoreError` outcomes.
+- Option validation, runtime admission and initial tenant discovery errors map to typed `CliCoreError` outcomes. Scheduled publication execution returns a structured nonzero `CommandOutcome` for unconfirmed attempts or an interrupted scan, retaining committed post IDs and the actual processed-tenant count.
 
