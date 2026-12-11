@@ -124,7 +124,12 @@ impl UserAdminMutationPort for GuardedUserAdminMutationProvider {
         // custom role slug: the provider validates its shape, existence
         // and the actor's authority ceiling; the guard only requires
         // the manage permission up front.
-        let role = match Self::parse_role(command.role.as_deref().unwrap_or("customer")) {
+        let role = match Self::parse_role(
+            command
+                .role_target
+                .as_ref()
+                .map_or("customer", |target| target.slug.as_str()),
+        ) {
             Ok(role) => role,
             Err(_) => {
                 if !has_effective_permission(&authority, &Permission::USERS_MANAGE) {
@@ -309,7 +314,7 @@ mod tests {
         let actor_id = Uuid::new_v4();
         let context = context(actor_id);
         let mut command = command(actor_id);
-        command.role_target = Some(rustok_auth::UpdateUserRoleTarget {
+        command.role_target = Some(rustok_auth::UserRoleTarget {
             id: Uuid::new_v4(),
             slug: "customer".to_string(),
         });
@@ -336,7 +341,7 @@ mod tests {
         let actor_id = Uuid::new_v4();
         let context = context(actor_id);
         let mut command = command(Uuid::new_v4());
-        command.role_target = Some(rustok_auth::UpdateUserRoleTarget {
+        command.role_target = Some(rustok_auth::UserRoleTarget {
             id: Uuid::new_v4(),
             slug: "manager".to_string(),
         });

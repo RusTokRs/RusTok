@@ -3,13 +3,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::model::{
-    CreateOAuthAppInput, GraphqlUser, GraphqlUsersResponse, OAuthApp, UpdateOAuthAppInput,
-    UserDetailsScope, UserDetailsSnapshot,
+    CreateOAuthAppInput, GraphqlUser, OAuthApp, UpdateOAuthAppInput, UserAdminScope,
+    UserDetailsSnapshot, UserListSnapshot,
 };
 
 #[cfg(feature = "ssr")]
 use crate::model::{
-    AppType, GraphqlPageInfo, GraphqlUserEdge, GraphqlUsersConnection, USER_DETAILS_SCOPE_CHANGED,
+    AppType, GraphqlPageInfo, GraphqlUserEdge, GraphqlUsersConnection, USER_ADMIN_SCOPE_CHANGED,
 };
 #[cfg(feature = "ssr")]
 use rustok_api::HostRuntimeContext;
@@ -119,7 +119,7 @@ pub async fn list_users_native(
     search: String,
     role: String,
     status: String,
-) -> Result<GraphqlUsersResponse, ServerFnError> {
+) -> Result<UserListSnapshot, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         use base64::{Engine, engine::general_purpose::STANDARD};
@@ -289,7 +289,11 @@ COALESCE((
             })
             .collect::<Result<Vec<_>, ServerFnError>>()?;
 
-        Ok(GraphqlUsersResponse {
+        Ok(UserListSnapshot {
+            scope: (!auth.session_id.is_nil()).then_some(UserAdminScope::Native {
+                tenant_id: tenant.id,
+                session_id: auth.session_id,
+            }),
             users: GraphqlUsersConnection {
                 edges,
                 page_info: GraphqlPageInfo { total_count },
@@ -464,7 +468,7 @@ pub async fn user_details_native(id: String) -> Result<UserDetailsSnapshot, Serv
 
         Ok(UserDetailsSnapshot {
             user,
-            scope: (!auth.session_id.is_nil()).then_some(UserDetailsScope::Native {
+            scope: (!auth.session_id.is_nil()).then_some(UserAdminScope::Native {
                 tenant_id: tenant.id,
                 session_id: auth.session_id,
             }),
@@ -549,7 +553,7 @@ async fn extract_auth_admin_tenant()
 
 #[cfg(feature = "ssr")]
 async fn user_mutation_context(
-    expected_scope: Option<&UserDetailsScope>,
+    expected_scope: Option<&UserAdminScope>,
 ) -> Result<
     (
         rustok_auth::AuthAdminMutationContext,
@@ -562,7 +566,7 @@ async fn user_mutation_context(
     let (auth, tenant_context) = extract_auth_admin_tenant().await?;
     if expected_scope.is_some_and(|scope| !scope.matches_native(tenant_context.id, auth.session_id))
     {
-        return Err(server_error(USER_DETAILS_SCOPE_CHANGED));
+        return Err(server_error(USER_ADMIN_SCOPE_CHANGED));
     }
     let locale = leptos_axum::extract::<rustok_api::RequestContext>()
         .await
@@ -587,11 +591,12 @@ async fn user_mutation_context(
 
 #[server(prefix = "/api/fn", endpoint = "admin/create-user")]
 pub async fn create_user_native(
+    scope: UserAdminScope,
     input: crate::model::CreateUserInput,
 ) -> Result<Option<GraphqlUser>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
-        let (context, runtime) = user_mutation_context(None).await?;
+        let (context, runtime) = user_mutation_context(Some(&scope)).await?;
         runtime
             .port()
             .create_user(
@@ -600,7 +605,10 @@ pub async fn create_user_native(
                     email: input.email,
                     password: input.password,
                     name: input.name,
-                    role: input.role,
+                    role_target: input.role_target.map(|target| rustok_auth::UserRoleTarget {
+                        id: target.id,
+                        slug: target.slug,
+                    }),
                     status: input.status,
                     custom_fields: None,
                 },
@@ -612,7 +620,7 @@ pub async fn create_user_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = input;
+        let _ = (scope, input);
         Err(ServerFnError::new(
             "admin/create-user requires the `ssr` feature",
         ))
@@ -621,7 +629,7 @@ pub async fn create_user_native(
 
 #[server(prefix = "/api/fn", endpoint = "admin/user-role-choices")]
 pub async fn user_role_choices_native(
-    scope: UserDetailsScope,
+    scope: UserAdminScope,
 ) -> Result<Vec<crate::model::UserRoleChoice>, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
@@ -660,7 +668,7 @@ pub async fn user_role_choices_native(
 
 #[server(prefix = "/api/fn", endpoint = "admin/update-user")]
 pub async fn update_user_native(
-    scope: UserDetailsScope,
+    scope: UserAdminScope,
     id: String,
     input: crate::model::UpdateUserInput,
 ) -> Result<Option<GraphqlUser>, ServerFnError> {
@@ -680,12 +688,10 @@ pub async fn update_user_native(
                     email: None,
                     password: None,
                     name: input.name,
-                    role_target: input
-                        .role_target
-                        .map(|role| rustok_auth::UpdateUserRoleTarget {
-                            id: role.id,
-                            slug: role.slug,
-                        }),
+                    role_target: input.role_target.map(|role| rustok_auth::UserRoleTarget {
+                        id: role.id,
+                        slug: role.slug,
+                    }),
                     status: input.status,
                     custom_fields: None,
                 },
@@ -705,10 +711,7 @@ pub async fn update_user_native(
 }
 
 #[server(prefix = "/api/fn", endpoint = "admin/delete-user")]
-pub async fn delete_user_native(
-    scope: UserDetailsScope,
-    id: String,
-) -> Result<bool, ServerFnError> {
+pub async fn delete_user_native(scope: UserAdminScope, id: String) -> Result<bool, ServerFnError> {
     #[cfg(feature = "ssr")]
     {
         let id = Uuid::parse_str(&id).map_err(|error| server_error(error.to_string()))?;

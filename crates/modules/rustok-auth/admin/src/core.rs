@@ -335,11 +335,26 @@ pub fn filter_users(
         .collect()
 }
 
+/// Resolve the operator's selection only against the presented tenant catalog.
+pub fn selected_user_role(
+    choices: &[crate::model::UserRoleChoice],
+    selected: &str,
+) -> Option<crate::model::UserRoleTarget> {
+    let id = uuid::Uuid::parse_str(selected)
+        .ok()
+        .filter(|id| !id.is_nil())?;
+    let choice = choices.iter().find(|choice| choice.id == id)?;
+    Some(crate::model::UserRoleTarget {
+        id,
+        slug: choice.slug.clone(),
+    })
+}
+
 pub fn prepare_create_user_input(
     email: String,
     password: String,
     name: String,
-    role: String,
+    role_target: Option<crate::model::UserRoleTarget>,
     status: String,
 ) -> Result<CreateUserInput, CreateUserInputError> {
     if email.is_empty() || password.is_empty() {
@@ -350,7 +365,7 @@ pub fn prepare_create_user_input(
         email,
         password,
         name: optional_value(name),
-        role: optional_value(role).map(|value| value.to_uppercase()),
+        role_target,
         status: optional_value(status).map(|value| value.to_uppercase()),
     })
 }
@@ -967,13 +982,13 @@ mod tests {
     }
 
     #[test]
-    fn create_user_input_requires_credentials_and_normalizes_enums() {
+    fn create_user_input_preserves_the_persisted_role_destination() {
         assert_eq!(
             prepare_create_user_input(
                 String::new(),
                 "secret".into(),
                 String::new(),
-                String::new(),
+                None,
                 String::new(),
             ),
             Err(CreateUserInputError::MissingCredentials)
@@ -983,12 +998,25 @@ mod tests {
             "user@example.com".into(),
             "secret".into(),
             "Alice".into(),
-            "manager".into(),
+            Some(crate::model::UserRoleTarget {
+                id: uuid::Uuid::from_u128(1),
+                slug: "warehouse-supervisor".into(),
+            }),
             "active".into(),
         )
         .expect("valid input");
         assert_eq!(input.name.as_deref(), Some("Alice"));
-        assert_eq!(input.role.as_deref(), Some("MANAGER"));
+        assert_eq!(
+            input.role_target.as_ref().map(|target| target.id),
+            Some(uuid::Uuid::from_u128(1))
+        );
+        assert_eq!(
+            input
+                .role_target
+                .as_ref()
+                .map(|target| target.slug.as_str()),
+            Some("warehouse-supervisor")
+        );
         assert_eq!(input.status.as_deref(), Some("ACTIVE"));
     }
 

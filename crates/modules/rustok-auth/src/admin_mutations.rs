@@ -118,7 +118,8 @@ pub struct CreateUserCommand {
     pub email: String,
     pub password: String,
     pub name: Option<String>,
-    pub role: Option<String>,
+    /// If omitted, use the owner-managed default Customer role.
+    pub role_target: Option<UserRoleTarget>,
     pub status: Option<String>,
     pub custom_fields: Option<serde_json::Value>,
 }
@@ -130,16 +131,16 @@ impl std::fmt::Debug for CreateUserCommand {
             .field("email", &self.email)
             .field("password", &"<redacted>")
             .field("name", &self.name)
-            .field("role", &self.role)
+            .field("role_target", &self.role_target)
             .field("status", &self.status)
             .field("custom_fields", &self.custom_fields)
             .finish()
     }
 }
 
-/// Exact persisted destination for an existing user's role change.
+/// Exact persisted role destination for user creation or assignment.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UpdateUserRoleTarget {
+pub struct UserRoleTarget {
     pub id: Uuid,
     pub slug: String,
 }
@@ -151,7 +152,7 @@ pub struct UpdateUserCommand {
     pub password: Option<String>,
     pub name: Option<String>,
     /// The owner verifies the UUID and slug together under the write lock.
-    pub role_target: Option<UpdateUserRoleTarget>,
+    pub role_target: Option<UserRoleTarget>,
     pub status: Option<String>,
     pub custom_fields: Option<serde_json::Value>,
 }
@@ -576,7 +577,10 @@ mod tests {
             email: "user@example.com".to_string(),
             password: "super-secret-password-123".to_string(),
             name: Some("User".to_string()),
-            role: Some("Admin".to_string()),
+            role_target: Some(UserRoleTarget {
+                id: Uuid::new_v4(),
+                slug: "admin".to_string(),
+            }),
             status: Some("Active".to_string()),
             custom_fields: None,
         };

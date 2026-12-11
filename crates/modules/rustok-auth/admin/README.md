@@ -90,6 +90,13 @@ PEM, deployment paths or host credentials.
   They distinguish denial, rate limit, and unconfirmed session establishment.
   Verification after sign-in or registration uses the confirmed provider
   projection, not the submitted email in the URL.
+- The user creation dialog reads assignable role candidates from the same
+  tenant catalog as user details. Its default leaves the owner to create a
+  Customer. An explicit built-in or custom role is submitted by UUID and slug
+  on both transports. The creation form holds its original tenant/session,
+  clears the password on submission, and only closes as successful for a
+  matching account receipt. To use the new GraphQL input, deploy the server
+  and standalone Leptos admin together.
 - User details offer persisted tenant roles by UUID, including custom roles.
   Loading role choices requires `users:manage`; a denied or unavailable
   lookup never prevents profile-only changes. Selecting “Keep current role”

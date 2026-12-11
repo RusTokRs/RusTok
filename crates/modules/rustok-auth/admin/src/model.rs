@@ -141,7 +141,7 @@ pub struct GraphqlUserResponse {
 
 /// Non-secret intent details returned by the same transport as the user observation.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum UserDetailsScope {
+pub enum UserAdminScope {
     Native {
         tenant_id: uuid::Uuid,
         session_id: uuid::Uuid,
@@ -152,10 +152,10 @@ pub enum UserDetailsScope {
     },
 }
 
-pub const USER_DETAILS_SCOPE_CHANGED: &str =
-    "Reopen the user details before making changes in the current session";
+pub const USER_ADMIN_SCOPE_CHANGED: &str =
+    "Reopen the user administration form before making changes in the current session";
 
-impl UserDetailsScope {
+impl UserAdminScope {
     #[cfg(any(test, feature = "ssr"))]
     pub fn matches_native(&self, tenant_id: uuid::Uuid, session_id: uuid::Uuid) -> bool {
         !tenant_id.is_nil()
@@ -185,7 +185,7 @@ impl UserDetailsScope {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct UserDetailsSnapshot {
     pub user: Option<GraphqlUser>,
-    pub scope: Option<UserDetailsScope>,
+    pub scope: Option<UserAdminScope>,
 }
 
 pub fn matches_user_identity(requested: &str, returned: &str) -> bool {
@@ -193,6 +193,25 @@ pub fn matches_user_identity(requested: &str, returned: &str) -> bool {
         .ok()
         .filter(|id| !id.is_nil())
         .is_some_and(|id| uuid::Uuid::parse_str(returned).ok() == Some(id))
+}
+
+pub fn confirm_user_creation(
+    expected_email: &str,
+    expected_role: Option<&UserRoleTarget>,
+    expected_status: Option<&str>,
+    response: Option<GraphqlUser>,
+) -> Option<GraphqlUser> {
+    let email = expected_email.trim().to_lowercase();
+    let role = expected_role.map_or("customer", |target| target.slug.as_str());
+    let status = expected_status.unwrap_or("active");
+    response.filter(|user| {
+        uuid::Uuid::parse_str(&user.id)
+            .ok()
+            .is_some_and(|id| !id.is_nil())
+            && user.email == email
+            && user.role.eq_ignore_ascii_case(role)
+            && user.status.eq_ignore_ascii_case(status)
+    })
 }
 
 pub fn confirm_user_update(
@@ -209,6 +228,12 @@ pub fn confirm_user_update(
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct GraphqlUsersResponse {
     pub users: GraphqlUsersConnection,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct UserListSnapshot {
+    pub users: GraphqlUsersConnection,
+    pub scope: Option<UserAdminScope>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -231,11 +256,12 @@ pub struct GraphqlPageInfo {
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct CreateUserInput {
     pub email: String,
     pub password: String,
     pub name: Option<String>,
-    pub role: Option<String>,
+    pub role_target: Option<UserRoleTarget>,
     pub status: Option<String>,
 }
 
@@ -246,7 +272,7 @@ impl std::fmt::Debug for CreateUserInput {
             .field("email", &self.email)
             .field("password", &"<redacted>")
             .field("name", &self.name)
-            .field("role", &self.role)
+            .field("role_target", &self.role_target)
             .field("status", &self.status)
             .finish()
     }

@@ -6,15 +6,16 @@ use leptos_use::use_debounce_fn;
 use rustok_auth_ui::ui::leptos::hooks::{use_tenant, use_token};
 use rustok_grid_leptos::prelude::*;
 use rustok_ui_core::UiRouteContext;
-use rustok_ui_leptos::{Badge, BadgeVariant};
+use rustok_ui_leptos::{Badge, BadgeVariant, Select, SelectOption};
 
 use crate::core::{
     CreateUserInputError, GraphqlUserViewModel, filter_users, graphql_user_view,
-    prepare_create_user_input, user_grid_columns, user_list_page, user_list_pagination,
-    user_list_query_params,
+    prepare_create_user_input, selected_user_role, user_grid_columns, user_list_page,
+    user_list_pagination, user_list_query_params,
 };
 use crate::i18n::{auth_transport_error_message, t};
-use crate::transport::{create_user, fetch_users};
+use crate::model::{UserAdminScope, UserRoleChoice};
+use crate::transport::{create_user, fetch_user_role_choices, fetch_users};
 use crate::ui::components::{Button, Input, PageHeader};
 
 /// Builds a resource the response resolves.
@@ -54,6 +55,14 @@ fn users_table_skeleton() -> impl IntoView {
             </div>
         </div>
     }
+}
+
+#[derive(Clone)]
+struct CreateUserIntent {
+    scope: UserAdminScope,
+    tenant: Option<String>,
+    token: Option<String>,
+    revision: u64,
 }
 
 #[component]
@@ -125,11 +134,20 @@ pub fn Users() -> impl IntoView {
                 debounced_search.get(),
                 role_filter.get(),
                 status_filter.get(),
+                token.get(),
+                tenant.get(),
             )
         },
-        move |(_, page_val, limit_val, search_val, role_val, status_val)| {
-            let token_value = token.get();
-            let tenant_value = tenant.get();
+        move |(
+            _,
+            page_val,
+            limit_val,
+            search_val,
+            role_val,
+            status_val,
+            token_value,
+            tenant_value,
+        )| {
             async move {
                 fetch_users(
                     page_val,
@@ -261,7 +279,8 @@ pub fn Users() -> impl IntoView {
         }
     });
 
-    let (show_create_modal, set_show_create_modal) = signal(false);
+    let (create_intent, set_create_intent) = signal(None::<CreateUserIntent>);
+    let (create_revision, set_create_revision) = signal(0_u64);
     let (new_email, set_new_email) = signal(String::new());
     let (new_password, set_new_password) = signal(String::new());
     let (new_name, set_new_name) = signal(String::new());
@@ -269,41 +288,145 @@ pub fn Users() -> impl IntoView {
     let (new_status, set_new_status) = signal(String::new());
     let (create_error, set_create_error) = signal(Option::<String>::None);
     let (is_creating, set_is_creating) = signal(false);
+    let (role_choices, set_role_choices) = signal(None::<Vec<UserRoleChoice>>);
+    let (loading_choices, set_loading_choices) = signal(false);
+
+    let is_current = move |intent: &CreateUserIntent| {
+        create_intent.try_with_untracked(|draft| {
+            draft
+                .as_ref()
+                .is_some_and(|draft| draft.revision == intent.revision)
+        }) == Some(true)
+            && token.try_get_untracked().as_ref() == Some(&intent.token)
+            && tenant.try_get_untracked().as_ref() == Some(&intent.tenant)
+    };
+    let clear_draft = move || {
+        set_new_password.set(String::new());
+        set_create_intent.set(None);
+        set_is_creating.set(false);
+        set_loading_choices.set(false);
+        set_role_choices.set(None);
+    };
+    let close_create_modal = Callback::new(move |_| {
+        if !is_creating.get_untracked() {
+            clear_draft();
+        }
+    });
+
+    Effect::new(move |_| {
+        token.track();
+        tenant.track();
+        if create_intent
+            .get_untracked()
+            .as_ref()
+            .is_some_and(|intent| !is_current(intent))
+        {
+            clear_draft();
+        }
+    });
 
     let open_create_modal = Callback::new(move |_| {
+        if create_intent.get_untracked().is_some() || is_creating.get_untracked() {
+            return;
+        }
+        let Some(scope) = users_resource
+            .get_untracked()
+            .and_then(Result::ok)
+            .and_then(|snapshot| snapshot.scope)
+        else {
+            return;
+        };
+        let revision = create_revision.get_untracked().wrapping_add(1);
+        set_create_revision.set(revision);
+        let intent = CreateUserIntent {
+            scope,
+            revision,
+            token: token.get_untracked(),
+            tenant: tenant.get_untracked(),
+        };
         set_new_email.set(String::new());
         set_new_password.set(String::new());
         set_new_name.set(String::new());
         set_new_role.set(String::new());
         set_new_status.set(String::new());
         set_create_error.set(None);
-        set_show_create_modal.set(true);
+        set_role_choices.set(None);
+        set_loading_choices.set(true);
+        set_create_intent.set(Some(intent.clone()));
+
+        spawn_local(async move {
+            let choices = fetch_user_role_choices(
+                intent.token.clone(),
+                intent.tenant.clone(),
+                intent.scope.clone(),
+            )
+            .await;
+            if is_current(&intent) {
+                set_role_choices.set(choices.ok());
+                set_loading_choices.set(false);
+            }
+        });
     });
 
-    let close_create_modal = Callback::new(move |_| {
-        set_show_create_modal.set(false);
+    let role_options = Signal::derive(move || {
+        let mut options = vec![SelectOption::new(
+            "",
+            t_local("users.create.defaultRole", "Default (Customer)"),
+        )];
+        role_choices.with(|choices| {
+            if let Some(choices) = choices {
+                options.extend(choices.iter().map(|role| {
+                    SelectOption::new(
+                        role.id.to_string(),
+                        format!("{} ({})", role.display_name, role.slug),
+                    )
+                }));
+            }
+        });
+        options
     });
 
     let create_user_msg = StoredValue::new(t_local(
         "users.create.errorRequired",
         "Email and password are required.",
     ));
+    let role_expired_message = StoredValue::new(t_local(
+        "users.detail.roleSelectionExpired",
+        "Role selection is unavailable. Reopen the editor and select again.",
+    ));
 
     let create_user_action = Callback::new(move |_| {
-        let email_val = new_email.get();
-        let password_val = new_password.get();
-        let name_val = new_name.get();
-        let role_val = new_role.get();
-        let status_val = new_status.get();
-        let token_val = token.get();
-        let tenant_val = tenant.get();
-
+        if is_creating.get_untracked() {
+            return;
+        }
+        let Some(intent) = create_intent.get_untracked() else {
+            return;
+        };
+        if !is_current(&intent) {
+            clear_draft();
+            return;
+        }
+        let role_value = new_role.get_untracked();
+        let role_target = if role_value.is_empty() {
+            None
+        } else {
+            let selected = role_choices.with_untracked(|choices| {
+                choices
+                    .as_ref()
+                    .and_then(|choices| selected_user_role(choices, &role_value))
+            });
+            let Some(selected) = selected else {
+                set_create_error.set(Some(role_expired_message.get_value()));
+                return;
+            };
+            Some(selected)
+        };
         let input = match prepare_create_user_input(
-            email_val,
-            password_val,
-            name_val,
-            role_val,
-            status_val,
+            new_email.get_untracked(),
+            new_password.get_untracked(),
+            new_name.get_untracked(),
+            role_target,
+            new_status.get_untracked(),
         ) {
             Ok(input) => input,
             Err(CreateUserInputError::MissingCredentials) => {
@@ -313,19 +436,29 @@ pub fn Users() -> impl IntoView {
         };
 
         set_is_creating.set(true);
+        set_new_password.set(String::new());
         set_create_error.set(None);
 
         spawn_local(async move {
-            match create_user(token_val, tenant_val, input).await {
+            let result = create_user(
+                intent.token.clone(),
+                intent.tenant.clone(),
+                intent.scope.clone(),
+                input,
+            )
+            .await;
+            if !is_current(&intent) {
+                return;
+            }
+            set_is_creating.set(false);
+            match result {
                 Ok(_) => {
-                    set_is_creating.set(false);
-                    set_show_create_modal.set(false);
-                    set_refresh_counter.update(|value| *value += 1);
+                    clear_draft();
+                    set_refresh_counter.update(|value| *value = value.wrapping_add(1));
                 }
-                Err(e) => {
-                    set_is_creating.set(false);
+                Err(error) => {
                     set_create_error.set(Some(locale.with_value(|locale| {
-                        auth_transport_error_message(locale.as_deref(), &e.to_string())
+                        auth_transport_error_message(locale.as_deref(), &error.to_string())
                     })));
                 }
             }
@@ -345,9 +478,15 @@ pub fn Users() -> impl IntoView {
                     >
                         {t_local("users.refresh", "Refresh")}
                     </Button>
-                    <Button on_click=open_create_modal>
-                        {t_local("users.create.button", "Create user")}
-                    </Button>
+                    <Suspense fallback=|| ()>
+                    <Show when=move || users_resource.with(|result| result.as_ref().is_some_and(
+                        |result| result.as_ref().is_ok_and(|snapshot| snapshot.scope.is_some())
+                    ))>
+                        <Button disabled=Signal::derive(move || create_intent.with(Option::is_some)) on_click=open_create_modal>
+                            {t_local("users.create.button", "Create user")}
+                        </Button>
+                    </Show>
+                    </Suspense>
                 }
                 .into_any()
             />
@@ -447,7 +586,7 @@ pub fn Users() -> impl IntoView {
 
             <crate::ui::invites::UserInvites />
 
-            <Show when=move || show_create_modal.get()>
+            <Show when=move || create_intent.with(Option::is_some)>
                 <div class="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
                     <div class="w-full max-w-md rounded-xl border border-border bg-card p-6 shadow-xl">
                         <h3 class="mb-4 text-lg font-semibold text-card-foreground">
@@ -460,7 +599,7 @@ pub fn Users() -> impl IntoView {
                             </div>
                         </Show>
 
-                        <div class="space-y-4">
+                        <fieldset disabled=is_creating class="space-y-4">
                             <Input
                                 value=new_email
                                 set_value=set_new_email
@@ -480,19 +619,28 @@ pub fn Users() -> impl IntoView {
                                 type_="password"
                                 label=t_local("users.create.passwordLabel", "Password")
                             />
-                            <Input
-                                value=new_role
-                                set_value=set_new_role
-                                placeholder="ADMIN, MANAGER, CUSTOMER"
-                                label=t_local("users.create.roleLabel", "Role (optional)")
-                            />
-                            <Input
-                                value=new_status
-                                set_value=set_new_status
-                                placeholder="ACTIVE, INACTIVE"
-                                label=t_local("users.create.statusLabel", "Status (optional)")
-                            />
-                        </div>
+                            <div class="space-y-2">
+                                <label for="create-user-role" class="text-sm font-medium">
+                                    {t_local("users.create.roleLabel", "Role (optional)")}
+                                </label>
+                                <Select id="create-user-role" options=role_options
+                                    value=new_role set_value=set_new_role
+                                    disabled=Signal::derive(move || is_creating.get() || loading_choices.get()) />
+                                <Show when=move || !loading_choices.get() && role_choices.with(Option::is_none)>
+                                    <p class="text-xs text-muted-foreground">
+                                        {t_local("users.create.roleChoicesUnavailable", "Role choices are unavailable. You can still request creation with the default role.")}
+                                    </p>
+                                </Show>
+                            </div>
+                            <Show when=move || role_choices.with(Option::is_some)>
+                                <Input
+                                    value=new_status
+                                    set_value=set_new_status
+                                    placeholder="ACTIVE, INACTIVE"
+                                    label=t_local("users.create.statusLabel", "Status (optional)")
+                                />
+                            </Show>
+                        </fieldset>
 
                         <div class="mt-6 flex gap-3">
                             <Button
@@ -508,6 +656,7 @@ pub fn Users() -> impl IntoView {
                             </Button>
                             <Button
                                 on_click=close_create_modal
+                                disabled=is_creating.into()
                                 class="border border-input bg-transparent text-foreground hover:bg-accent hover:text-accent-foreground"
                             >
                                 {t_local("users.create.cancel", "Cancel")}

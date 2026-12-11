@@ -7,9 +7,11 @@ use rustok_ui_core::UiRouteContext;
 use rustok_ui_forms::FormState;
 use rustok_ui_leptos::{Select, SelectOption};
 
-use crate::core::{UserEditFormValues, graphql_user_view, prepare_update_user_input};
+use crate::core::{
+    UserEditFormValues, graphql_user_view, prepare_update_user_input, selected_user_role,
+};
 use crate::i18n::{auth_transport_error_message, t};
-use crate::model::{UserDetailsScope, UserRoleChoice, UserRoleTarget, matches_user_identity};
+use crate::model::{UserAdminScope, UserRoleChoice, matches_user_identity};
 use crate::transport::{
     delete_user_details, fetch_user, fetch_user_role_choices, update_user_details,
 };
@@ -69,7 +71,7 @@ struct UserDetailsIntent {
     id: String,
     tenant: Option<String>,
     token: Option<String>,
-    scope: UserDetailsScope,
+    scope: UserAdminScope,
 }
 
 #[derive(Clone)]
@@ -197,16 +199,7 @@ pub fn UserDetails() -> impl IntoView {
             None
         } else {
             let target = role_choices.with_untracked(|state| match state {
-                RoleChoicesState::Ready(choices) => {
-                    let id = uuid::Uuid::parse_str(&selected).ok()?;
-                    choices
-                        .iter()
-                        .find(|choice| choice.id == id)
-                        .map(|choice| UserRoleTarget {
-                            id: choice.id,
-                            slug: choice.slug.clone(),
-                        })
-                }
+                RoleChoicesState::Ready(choices) => selected_user_role(choices, &selected),
                 RoleChoicesState::Loading | RoleChoicesState::Unavailable => None,
             });
             let Some(target) = target else {

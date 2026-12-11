@@ -19,17 +19,17 @@ fn crate_api_defines_minimal_contract_sections() {
 
 #[test]
 fn user_detail_scope_is_bound_to_the_observed_transport_tenant_and_session() {
-    use crate::model::UserDetailsScope;
+    use crate::model::UserAdminScope;
     use uuid::Uuid;
 
     let tenant = Uuid::from_u128(1);
     let session = Uuid::from_u128(2);
     let other = Uuid::from_u128(3);
-    let native = UserDetailsScope::Native {
+    let native = UserAdminScope::Native {
         tenant_id: tenant,
         session_id: session,
     };
-    let graphql = UserDetailsScope::Graphql {
+    let graphql = UserAdminScope::Graphql {
         tenant_slug: Some("store".into()),
         session_id: session,
     };
@@ -78,4 +78,55 @@ fn user_update_requires_a_receipt_for_the_target_user_and_selected_role() {
         ..role
     };
     assert!(confirm_user_update(&user_id, Some(&other_role), Some(receipt)).is_none());
+}
+
+#[test]
+fn creation_receipt_requires_a_real_user_and_the_expected_defaults_or_selection() {
+    use crate::model::{GraphqlUser, UserRoleTarget, confirm_user_creation};
+
+    let receipt = GraphqlUser {
+        id: uuid::Uuid::from_u128(1).to_string(),
+        email: "member@example.test".into(),
+        name: None,
+        role: "customer".into(),
+        status: "active".into(),
+        created_at: String::new(),
+        tenant_name: None,
+    };
+    assert!(
+        confirm_user_creation(" Member@EXAMPLE.test ", None, None, Some(receipt.clone())).is_some()
+    );
+    assert!(
+        confirm_user_creation("other@example.test", None, None, Some(receipt.clone())).is_none()
+    );
+    assert!(
+        confirm_user_creation(
+            "member@example.test",
+            None,
+            Some("INACTIVE"),
+            Some(receipt.clone())
+        )
+        .is_none()
+    );
+    assert!(confirm_user_creation("member@example.test", None, None, None).is_none());
+    let selected = UserRoleTarget {
+        id: uuid::Uuid::from_u128(2),
+        slug: "warehouse-editor".into(),
+    };
+    assert!(
+        confirm_user_creation(
+            "member@example.test",
+            Some(&selected),
+            None,
+            Some(receipt.clone())
+        )
+        .is_none()
+    );
+    let custom = GraphqlUser {
+        role: selected.slug.clone(),
+        ..receipt
+    };
+    assert!(
+        confirm_user_creation("member@example.test", Some(&selected), None, Some(custom)).is_some()
+    );
 }
