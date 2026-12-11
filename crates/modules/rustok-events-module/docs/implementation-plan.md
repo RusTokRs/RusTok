@@ -44,7 +44,9 @@ evolves in its owning crates.
   idle and receive failure results and never cancels admitted owner work.
   Social Graph raw-poison publication delegates to its existing consumer
   connection; the host retains the durable claim, publication receipt and
-  acknowledgement sequencing. The remaining broker-specific cursor types
+  acknowledgement sequencing. Events also settles the three specialized
+  consumer cursor close results without losing an earlier terminal failure;
+  their ACK, retry and DLQ policy remains unchanged. The remaining broker-specific cursor types
   and host transport dependencies still require boundary review.
   Notifications now receives its SQL event source through a shared port;
   Events owns the source entity, page selection, row locking and consumer

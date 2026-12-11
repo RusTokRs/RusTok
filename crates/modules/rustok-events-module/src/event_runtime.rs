@@ -99,6 +99,39 @@ pub async fn receive_delivery_until_stop<T>(
     rustok_runtime::may_admit_next_worker_operation(stop).then_some(result)
 }
 
+/// Terminal consumer outcome, independent of the cursor close result.
+/// A stop during retry is not a processing failure; a failure must not
+/// disappear merely because shutdown was requested afterwards.
+#[cfg(feature = "iggy-worker")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsumerLoopExit {
+    Stopped,
+    Failed(&'static str),
+}
+
+/// Settle the cursor once and preserve the primary delivery failure, even
+/// when closing the cursor succeeds or fails. The host joins this result.
+#[cfg(feature = "iggy-worker")]
+pub async fn finish_iggy_consumer<E>(
+    worker: &'static str,
+    exit: ConsumerLoopExit,
+    close: impl std::future::Future<Output = std::result::Result<(), E>>,
+) -> rustok_core::Result<()> {
+    let close_failed = close.await.is_err();
+    match exit {
+        ConsumerLoopExit::Failed(code) => {
+            if close_failed {
+                tracing::error!(worker, error_code = code, "Consumer cursor close also failed");
+            }
+            Err(rustok_core::Error::External(format!("{worker}: {code}").into()))
+        }
+        ConsumerLoopExit::Stopped if close_failed => Err(rustok_core::Error::External(
+            format!("{worker}: consumer group shutdown failed").into(),
+        )),
+        ConsumerLoopExit::Stopped => Ok(()),
+    }
+}
+
 /// Open one admitted connector for the delivery graph. A stop before
 /// admission prevents connecting; once started, connector setup must settle
 /// instead of being cancelled midway through broker or topology creation.
@@ -225,6 +258,46 @@ mod tests {
         let received: Option<()> =
             receive_delivery_until_stop(&mut stop, async { panic!("receive after close") }).await;
         assert_eq!(received, None);
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn consumer_exit_preserves_processing_failure_and_always_closes() {
+        for close_failed in [false, true] {
+            let closed = std::cell::Cell::new(false);
+            let result = finish_iggy_consumer(
+                "fixture",
+                ConsumerLoopExit::Failed("delivery_failed"),
+                async {
+                    closed.set(true);
+                    if close_failed { Err(()) } else { Ok(()) }
+                },
+            )
+            .await;
+            assert!(closed.get());
+            assert!(result.unwrap_err().to_string().contains("delivery_failed"));
+        }
+    }
+
+    #[cfg(feature = "iggy-worker")]
+    #[tokio::test]
+    async fn consumer_stop_requires_successful_cursor_close() {
+        assert!(
+            finish_iggy_consumer("fixture", ConsumerLoopExit::Stopped, async {
+                Ok::<(), ()>(())
+            })
+            .await
+            .is_ok()
+        );
+        assert!(
+            finish_iggy_consumer("fixture", ConsumerLoopExit::Stopped, async {
+                Err::<(), ()>(())
+            })
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("shutdown failed")
+        );
     }
 
     #[cfg(feature = "iggy-worker")]

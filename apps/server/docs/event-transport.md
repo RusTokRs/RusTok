@@ -252,7 +252,12 @@ topic requires a controlled worker restart; no offset is skipped.
 Forum Search, Product Index refresh and Social Graph Index use the Events-owned
 receive admission gate. The host waits for each admitted operation before
 closing its cursor; a cursor close error is a failed runtime drain, not a
-successful task join. This does not change their ACK, retry or poison policies.
+successful task join. Events also owns cursor finalization for these consumers. Explicit stop and
+terminal processing failure remain distinct through cursor close; a failed
+receive, exhausted retry, or unresolved poison remains a failed worker even
+when closing the cursor succeeds. A secondary close failure cannot hide the
+primary failure. This does not change their ACK, retry or poison policies.
+Source regression tests for cursor finalization are authored, not run.
 
 Settings and runtime locations:
 

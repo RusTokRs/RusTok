@@ -60,7 +60,8 @@ pub use event_runtime::EventRuntime;
 pub use event_runtime::legacy_iggy_relay;
 #[cfg(feature = "iggy-worker")]
 pub use event_runtime::{
-    open_iggy_transport, receive_delivery_until_stop, shutdown_unpublished_iggy,
+    ConsumerLoopExit, finish_iggy_consumer, open_iggy_transport, receive_delivery_until_stop,
+    shutdown_unpublished_iggy,
 };
 #[cfg(feature = "receipt-retention")]
 mod outbox_settings;

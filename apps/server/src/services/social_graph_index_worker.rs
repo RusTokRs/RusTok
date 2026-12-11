@@ -15,6 +15,7 @@ use rustok_social_graph::index_consumer::{
     SocialGraphIndexConsumer, SocialGraphIndexDlqPublishOutcome, SocialGraphIndexProcessOutcome,
 };
 use rustok_telemetry::runtime_consumer_metrics;
+use rustok_events_module::{ConsumerLoopExit, finish_iggy_consumer};
 use tokio::task::JoinHandle;
 use uuid::Uuid;
 
@@ -284,11 +285,11 @@ async fn social_graph_index_worker_loop(
     config: SocialGraphIndexWorkerConfig,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
 ) -> rustok_core::Result<()> {
-    loop {
+    let exit = loop {
         if !may_admit_next_worker_operation(&stop_rx) {
             record_worker_termination("shutdown");
             tracing::info!(worker = METRICS_CONSUMER, "Worker received shutdown signal");
-            break;
+            break ConsumerLoopExit::Stopped;
         }
 
         let Some(received) = rustok_events_module::receive_delivery_until_stop(
@@ -302,18 +303,20 @@ async fn social_graph_index_worker_loop(
                 worker = METRICS_CONSUMER,
                 "Worker stopped before admitting the next broker delivery"
             );
-            break;
+            break ConsumerLoopExit::Stopped;
         };
 
         match received {
             Ok(Some(PersistentContractDelivery::Event(consumed))) => {
                 let consumed = *consumed;
-                if !handle_event_delivery(&consumer, &config, &mut stop_rx, consumed).await {
-                    break;
+                if let Err(exit) =
+                    handle_event_delivery(&consumer, &config, &mut stop_rx, consumed).await
+                {
+                    break exit;
                 }
             }
             Ok(Some(PersistentContractDelivery::DecodeFailure(failure))) => {
-                if !handle_decode_failure(
+                if let Err(exit) = handle_decode_failure(
                     &consumer,
                     &poison_receipts,
                     poison_publisher_id,
@@ -323,13 +326,13 @@ async fn social_graph_index_worker_loop(
                 )
                 .await
                 {
-                    break;
+                    break exit;
                 }
             }
             Ok(None) => {
                 if wait_for_worker_retry_or_stop(config.idle_poll, &mut stop_rx).await {
                     record_worker_termination("shutdown");
-                    break;
+                    break ConsumerLoopExit::Stopped;
                 }
             }
             Err(error) => {
@@ -345,13 +348,11 @@ async fn social_graph_index_worker_loop(
                     retryable = error.is_retryable(),
                     "Social Graph Index broker receive failed; persistent cursor remains uncommitted"
                 );
-                break;
+                break ConsumerLoopExit::Failed("social_graph_index_receive_failed");
             }
         }
-    }
-    consumer.shutdown().await.map_err(|_| {
-        rustok_core::Error::External("Social Graph Index consumer group shutdown failed".into())
-    })
+    };
+    finish_iggy_consumer("Social Graph Index", exit, consumer.shutdown()).await
 }
 
 async fn handle_event_delivery(
@@ -359,7 +360,7 @@ async fn handle_event_delivery(
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: ConsumedContractEvent,
-) -> bool {
+) -> std::result::Result<(), ConsumerLoopExit> {
     let delivery_started = Instant::now();
     runtime_consumer_metrics::begin_delivery(METRICS_CONSUMER, consumed.offset());
     match process_delivery(consumer, config, stop_rx, &consumed).await {
@@ -377,7 +378,7 @@ async fn handle_event_delivery(
                 outcome = ?outcome,
                 "Social Graph Index delivery completed"
             );
-            true
+            Ok(())
         }
         Ok(DeliveryCompletion::Stopped) => {
             record_worker_termination("shutdown_in_flight");
@@ -386,7 +387,7 @@ async fn handle_event_delivery(
                 event_id = %consumed.envelope.id(),
                 "Worker stopped with broker offset uncommitted"
             );
-            false
+            Err(ConsumerLoopExit::Stopped)
         }
         Err(_error) => {
             record_worker_termination("delivery_failure");
@@ -396,7 +397,7 @@ async fn handle_event_delivery(
                 error_code = "social_graph_index_delivery_failed",
                 "Social Graph Index worker terminated with broker offset uncommitted"
             );
-            false
+            Err(ConsumerLoopExit::Failed("social_graph_index_delivery_failed"))
         }
     }
 }
@@ -408,7 +409,7 @@ async fn handle_decode_failure(
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     failure: ConsumedContractDecodeFailure,
-) -> bool {
+) -> std::result::Result<(), ConsumerLoopExit> {
     let delivery_started = Instant::now();
     runtime_consumer_metrics::begin_delivery(METRICS_CONSUMER, Some(failure.offset()));
     match process_decode_failure(
@@ -438,7 +439,7 @@ async fn handle_decode_failure(
                 recovered,
                 "Undecodable Social Graph Index delivery reached a durable neutral result and was acknowledged"
             );
-            true
+            Ok(())
         }
         Ok(RawPoisonCompletion::Stopped) => {
             record_worker_termination("shutdown_in_flight");
@@ -447,7 +448,7 @@ async fn handle_decode_failure(
                 error_code = failure.stable_error_code(),
                 "Worker stopped with undecodable broker offset uncommitted"
             );
-            false
+            Err(ConsumerLoopExit::Stopped)
         }
         Err(_error) => {
             record_worker_termination("decode_failure_terminalization_failed");
@@ -457,7 +458,7 @@ async fn handle_decode_failure(
                 failure_code = "social_graph_index_decode_terminalization_failed",
                 "Social Graph Index worker terminated with undecodable broker offset uncommitted"
             );
-            false
+            Err(ConsumerLoopExit::Failed("social_graph_index_decode_terminalization_failed"))
         }
     }
 }

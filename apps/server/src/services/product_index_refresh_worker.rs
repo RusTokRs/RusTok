@@ -21,6 +21,7 @@ use rustok_index::{
     SharedIndexSchemaRegistry, SharedIndexSourceRegistry,
 };
 use rustok_telemetry::runtime_consumer_metrics;
+use rustok_events_module::{ConsumerLoopExit, finish_iggy_consumer};
 use tokio::task::JoinHandle;
 
 use crate::error::{Error, Result};
@@ -347,10 +348,10 @@ async fn product_index_refresh_worker_loop(
     config: ProductIndexRefreshWorkerConfig,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
 ) -> rustok_core::Result<()> {
-    loop {
+    let exit = loop {
         if !may_admit_next_worker_operation(&stop_rx) {
             record_worker_termination("shutdown");
-            break;
+            break ConsumerLoopExit::Stopped;
         }
         let Some(received) = rustok_events_module::receive_delivery_until_stop(
             &mut stop_rx,
@@ -359,13 +360,15 @@ async fn product_index_refresh_worker_loop(
         .await
         else {
             record_worker_termination("shutdown");
-            break;
+            break ConsumerLoopExit::Stopped;
         };
         match received {
             Ok(Some(PersistentContractDelivery::Event(consumed))) => {
                 let consumed = *consumed;
-                if !process_consumed_delivery(&runtime, &config, &mut stop_rx, consumed).await {
-                    break;
+                if let Err(exit) =
+                    process_consumed_delivery(&runtime, &config, &mut stop_rx, consumed).await
+                {
+                    break exit;
                 }
             }
             Ok(Some(PersistentContractDelivery::DecodeFailure(failure))) => {
@@ -380,12 +383,12 @@ async fn product_index_refresh_worker_loop(
                     error_code = failure.stable_error_code(),
                     "Product Index refresh consumer received undecodable contract bytes; source offset remains uncommitted"
                 );
-                break;
+                break ConsumerLoopExit::Failed(DECODE_FAILURE_CODE);
             }
             Ok(None) => {
                 if wait_for_worker_retry_or_stop(config.idle_poll, &mut stop_rx).await {
                     record_worker_termination("shutdown");
-                    break;
+                    break ConsumerLoopExit::Stopped;
                 }
             }
             Err(_error) => {
@@ -400,13 +403,11 @@ async fn product_index_refresh_worker_loop(
                     error_code = "product_index.refresh.receive_failed",
                     "Product Index refresh broker receive failed; source offset remains uncommitted"
                 );
-                break;
+                break ConsumerLoopExit::Failed("product_index.refresh.receive_failed");
             }
         }
-    }
-    runtime.group.shutdown().await.map_err(|_| {
-        rustok_core::Error::External("Product Index refresh consumer group shutdown failed".into())
-    })
+    };
+    finish_iggy_consumer("Product Index refresh", exit, runtime.group.shutdown()).await
 }
 
 async fn process_consumed_delivery(
@@ -414,7 +415,7 @@ async fn process_consumed_delivery(
     config: &ProductIndexRefreshWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: ConsumedContractEvent,
-) -> bool {
+) -> std::result::Result<(), ConsumerLoopExit> {
     let delivery = match product_index_refresh_delivery_from_envelope(
         &consumed.envelope,
         consumed.clone(),
@@ -439,7 +440,7 @@ async fn process_consumed_delivery(
                 error_code = DECODE_FAILURE_CODE,
                 "Product Index refresh envelope projection failed; source offset remains uncommitted"
             );
-            return false;
+            return Err(ConsumerLoopExit::Failed(DECODE_FAILURE_CODE));
         }
     };
 
@@ -469,7 +470,7 @@ async fn process_consumed_delivery(
                     attempt,
                     "Product Index refresh delivery durably applied and acknowledged"
                 );
-                return true;
+                return Ok(());
             }
             Err(_error) if attempt < config.max_attempts => {
                 let delay = retry_delay(config, attempt);
@@ -489,7 +490,7 @@ async fn process_consumed_delivery(
                 );
                 if wait_for_worker_retry_or_stop(delay, stop_rx).await {
                     record_worker_termination("shutdown_in_flight");
-                    return false;
+                    return Err(ConsumerLoopExit::Stopped);
                 }
                 attempt += 1;
             }
@@ -507,7 +508,7 @@ async fn process_consumed_delivery(
                     attempt,
                     "Product Index refresh processing exhausted bounded retries; source offset remains uncommitted for broker redelivery"
                 );
-                return false;
+                return Err(ConsumerLoopExit::Failed(PROCESS_FAILURE_CODE));
             }
         }
     }
@@ -577,11 +578,11 @@ async fn acknowledge_unrelated(
     config: &ProductIndexRefreshWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: &ConsumedContractEvent,
-) -> bool {
+) -> std::result::Result<(), ConsumerLoopExit> {
     let mut attempt = 1;
     loop {
         match runtime.group.acknowledge(consumed).await {
-            Ok(()) => return true,
+            Ok(()) => return Ok(()),
             Err(_error) if attempt < config.max_attempts => {
                 let delay = retry_delay(config, attempt);
                 runtime_consumer_metrics::record_failure(
@@ -600,7 +601,7 @@ async fn acknowledge_unrelated(
                 );
                 if wait_for_worker_retry_or_stop(delay, stop_rx).await {
                     record_worker_termination("shutdown_in_flight");
-                    return false;
+                    return Err(ConsumerLoopExit::Stopped);
                 }
                 attempt += 1;
             }
@@ -618,7 +619,7 @@ async fn acknowledge_unrelated(
                     attempt,
                     "Unrelated sealed domain event acknowledgement exhausted bounded retries; source offset remains uncommitted"
                 );
-                return false;
+                return Err(ConsumerLoopExit::Failed(ACK_FAILURE_CODE));
             }
         }
     }
