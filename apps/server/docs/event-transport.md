@@ -473,3 +473,9 @@ inspection after old-route drain revalidation. See the owner
 This records an intended target fingerprint and reserves a unique SQL
 namespace, not a broker group or an active cursor. Existing runtime selection
 remains unchanged until target readiness and atomic activation are implemented.
+
+The owner CLI supports [pristine target admission](../../../crates/modules/rustok-social-graph/README.md#pristine-target-admission)
+using separate historical and target Iggy configurations. The target must
+already have the reserved idle group and an empty domain topic, with no
+stored offsets. The operation never initializes or resets offsets. The saved
+evidence is not authorization to switch publishers or activate the cursor.

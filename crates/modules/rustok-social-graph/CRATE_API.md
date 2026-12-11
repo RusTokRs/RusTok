@@ -425,3 +425,10 @@ requires the durable transition protocol.
   Matching retries are idempotent; resume invalidates eligibility without
   deleting history. Ordinary bind/adopt refuse reserved names. No broker
   group creation, target admission, or active route switching occurs yet.
+
+- `admit_successor_target` independently observes the reserved target's
+  pristine topic and idle group, then revalidates predecessor drain and
+  stores its exact boundary under the same SQL locks. All partition offsets
+  must be absent; a nonempty target is refused. `current_successor_target_admission`
+  exposes evidence for the still-current pause. Operator CLI: admit-target
+  and show-target. No broker mutation or runtime activation occurs.

@@ -337,3 +337,9 @@ evidence are retained.
   revalidated old pause and immutable drain evidence. Operator CLI supports
   select/show-successor. The reservation has no runtime activation authority;
   target broker admission, offset initialization and atomic switch remain pending.
+
+- Social Graph target admission now observes a pristine reserved group on the
+  independently admitted target route and records its boundary while
+  revalidating the predecessor drain. Operator CLI supports admit/show-target.
+  Nonempty targets and stored offsets are rejected, not seeded or reset.
+  Atomic activation, source-route rebinding and live verification remain pending.

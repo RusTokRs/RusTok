@@ -203,3 +203,8 @@ See the [cutover prerequisites](./docs/README.md#initialize-the-first-checkpoint
   before calling `acknowledge_decode_failure`.
 - A valid sealed contract is never classified as root poison; use the explicit
   contract cursor for bounded families and mixed topics.
+
+- `IggyDrainObserver::verify_pristine_group` applies strict paused group
+  drain plus the empty-topic/absent-offset policy for a fresh successor.
+  It refuses even offset zero on a nonempty partition, never joins a group
+  or initializes offsets, and returns the observed identities and boundary.

@@ -379,3 +379,18 @@ provisioned, its provenance established, and both brokers and publishers kept
 quiescent throughout maintenance. Observational emptiness is not proof against
 metadata-preserving restore. Target admission does not activate the successor,
 change the Events source profile or establish a replay floor.
+
+Use the operator CLI after selecting the successor and independently
+provisioning the exact reserved group on the intended existing target:
+
+```sh
+cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- admit-target <bound-route> <paused-generation> <old-iggy-config.json> <target-iggy-config.json> <operator-id> --attest-offline
+cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- show-target
+```
+
+Both configuration files contain the exact resolved IggyConfig object and
+must be protected. The target fingerprint is read from the reservation,
+not selected again by the CLI. Both observer connections are closed on exit.
+The printed boundary is historical evidence, not proof that either broker
+has remained unchanged. Do not start a successor worker or change the
+publisher route on the basis of this observation alone.

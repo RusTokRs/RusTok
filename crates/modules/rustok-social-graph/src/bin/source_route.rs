@@ -18,6 +18,8 @@ const USAGE: &str = "Usage: rustok-social-graph-source-route adopt <historical-r
     Or: rustok-social-graph-source-route show-drain\n\
     Or: rustok-social-graph-source-route select-successor <bound-route> <paused-generation> <old-iggy-config.json> <target-route> <operator-id> --attest-offline\n\
     Or: rustok-social-graph-source-route show-successor\n\
+    Or: rustok-social-graph-source-route admit-target <bound-route> <paused-generation> <old-iggy-config.json> <target-iggy-config.json> <operator-id> --attest-offline\n\
+    Or: rustok-social-graph-source-route show-target\n\
     Adoption requires independent history evidence and stopped writers. Pause is not drain proof.\n\
     Set RUSTOK_SOCIAL_GRAPH_ROUTE_DATABASE_URL to the writer PostgreSQL URL.";
 
@@ -48,12 +50,14 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
         Record(&'a str),
         Revalidate,
         SelectSuccessor { target_route: &'a str, operator: &'a str },
+        AdmitTarget { target_config: &'a str, operator: &'a str },
     }
     enum Command<'a> {
         Adopt { route: &'a str, operator: &'a str, digest: String },
         Status,
         ShowDrain,
         ShowSuccessor,
+        ShowTarget,
         ObserveDrain { route: &'a str, generation: i64, config: &'a str, action: DrainAction<'a> },
         CheckReceipts { route: &'a str, generation: i64, include_outbox: bool },
         Change { route: &'a str, operator: &'a str, generation: i64, open: bool },
@@ -64,6 +68,9 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
         ["status"] => Command::Status,
         ["show-drain"] => Command::ShowDrain,
         ["show-successor"] => Command::ShowSuccessor,
+        ["show-target"] => Command::ShowTarget,
+        ["admit-target", route, generation, config, target_config, operator, "--attest-offline"] =>
+            Command::ObserveDrain { route, generation: paused_generation(generation)?, config, action: DrainAction::AdmitTarget { target_config, operator } },
         ["record-drain", route, generation, config, operator, "--attest-offline"] =>
             Command::ObserveDrain { route, generation: paused_generation(generation)?, config, action: DrainAction::Record(operator) },
         ["revalidate-drain", route, generation, config, "--attest-offline"] =>
@@ -123,6 +130,12 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
                     s.successor_group, s.target_route, s.predecessor_group, s.predecessor_generation, s.operator_id),
             )
         }),
+        Command::ShowTarget => store.current_successor_target_admission(group).await.map(|boundary| {
+            boundary.map_or_else(
+                || "No target admission for the current paused generation.".into(),
+                |value| format!("Historical pristine target observation (not activation authority): {value}"),
+            )
+        }),
         Command::ObserveDrain { route, generation, config, action } => {
             // Refuse stale generation before connecting to any broker.
             let status = store.physical_route_admission(group).await
@@ -131,9 +144,33 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
             if status.route_fingerprint != route || status.generation != generation || status.is_open() {
                 return Err("Current paused route/generation does not match.".into());
             }
+            // Resolve target intent from the durable reservation, never
+            // from an independently supplied command-line fingerprint.
+            let target_spec = if let DrainAction::AdmitTarget { target_config, .. } = &action {
+                let selection = store.current_successor_selection(group).await
+                    .map_err(|error| format!("Successor selection lookup refused [{}].", error.stable_code()))?
+                    .ok_or("No reservation for the current paused generation.")?;
+                if selection.predecessor_generation != generation || selection.target_route == route {
+                    return Err("Current successor reservation does not match.".into());
+                }
+                Some((read_iggy_config(target_config)?, selection.target_route))
+            } else {
+                None
+            };
             let config = read_iggy_config(config)?;
             let observer = OfflineContractDrainObserver::connect(&db, config, route).await
                 .map_err(|_| "Could not admit the existing broker and persisted Events profile.".to_owned())?;
+            // Close the predecessor observer even if target admission fails.
+            let target_observer = match target_spec {
+                Some((config, target_route)) => match OfflineContractDrainObserver::connect(&db, config, &target_route).await {
+                    Ok(target) => Some(target),
+                    Err(_) => {
+                        observer.shutdown().await.map_err(|_| "Could not close predecessor observer.")?;
+                        return Err("Could not observe the existing reserved target broker.".into());
+                    }
+                },
+                None => None,
+            };
             let result = match action {
                 DrainAction::Record(operator) => store.record_coordinated_drain_observation(&observer, route, generation, operator).await
                     .map(|()| "Drain observation recorded for the paused generation. No transition authorized.".into()),
@@ -143,9 +180,19 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
                     &observer, route, generation, target_route, operator,
                 ).await.map(|s| format!("Reserved successor {} for target route {} at predecessor generation {}. Not activated; target readiness is not established.",
                     s.successor_group, s.target_route, s.predecessor_generation)),
+                DrainAction::AdmitTarget { operator, .. } => match target_observer.as_ref() {
+                    Some(target) => store.admit_successor_target(&observer, target, route, generation, operator).await
+                        .map(|s| format!("Recorded pristine target boundary for {} on route {}. Successor is not activated.",
+                            s.successor_group, s.target_route)),
+                    None => Err(rustok_social_graph::index_dlq_receipt::SocialGraphIndexDlqReceiptError::TargetAdmissionConflict),
+                },
+            };
+            let target_close = match target_observer {
+                Some(target) => target.shutdown().await,
+                None => Ok(()),
             };
             let close = observer.shutdown().await;
-            if close.is_err() {
+            if close.is_err() || target_close.is_err() {
                 return Err("Could not close offline observer; verify stored observation before retrying.".into());
             }
             result
@@ -243,6 +290,16 @@ mod tests {
         assert_eq!(run(&missing).await.unwrap_err(), USAGE);
         let even = ["revalidate-drain", "unused", "2", "unused", "--attest-offline"].map(std::ffi::OsString::from);
         assert_eq!(run(&even).await.unwrap_err(), "Paused generation must be a positive odd integer.");
+    }
+
+    #[tokio::test]
+    async fn target_admission_requires_attestation_and_paused_generation_before_io() {
+        let missing = ["admit-target", "unused", "1", "old", "new", "operator"].map(std::ffi::OsString::from);
+        assert_eq!(run(&missing).await.unwrap_err(), USAGE);
+        for invalid in ["0", "2", "-1", "invalid"] {
+            let args = ["admit-target", "unused", invalid, "old", "new", "operator", "--attest-offline"].map(std::ffi::OsString::from);
+            assert_eq!(run(&args).await.unwrap_err(), "Paused generation must be a positive odd integer.");
+        }
     }
 
     #[tokio::test]

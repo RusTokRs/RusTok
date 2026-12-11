@@ -488,3 +488,11 @@ invalidates the reservation; normal binding/adoption cannot activate a
 reserved name. A subsequent transition must prove target readiness and
 revalidate the old source at the commit boundary before changing selection
 authority. Reservation does not create a broker group or seed offsets.
+
+Target admission now records a separate pristine boundary for the reserved
+successor: an independently admitted route, existing idle group, complete
+empty domain history and absent offsets in all partitions. The owner checks
+the old drain and reservation under SQL write exclusion before persisting the
+boundary. It refuses nonempty targets instead of skipping data. This is an
+offline observation only; source rebinding, commit-time revalidation and
+atomic activation are still required.
