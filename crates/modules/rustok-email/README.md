@@ -31,7 +31,9 @@
 
 ## Known Limitations / Pending Implementation
 
-SMTP is the current provider. Durable delivery and restart recovery for the
+SMTP is the current provider. The delivery port derives a stable tenant-scoped
+`Message-ID` from the idempotency key for correlation; SMTP does not guarantee
+deduplication from this header. Durable delivery and restart recovery for the
 first Notifications consumer are tracked in the
 [implementation plan](docs/implementation-plan.md#provider-expansion).
 

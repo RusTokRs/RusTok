@@ -89,12 +89,14 @@ impl EmailDeliveryPort for crate::EmailService {
         let provider_mode = match self {
             Self::Disabled => EmailProviderMode::DisabledNoop,
             Self::Smtp(sender) => {
+                let message_id = delivery_message_id(&context)?;
                 let message = sender
                     .prepare_transactional(
                         &request.template_id,
                         &request.locale,
                         &request.to,
                         &request.vars,
+                        Some(message_id),
                     )
                     .map_err(map_email_error)?;
                 let budget = Duration::from_millis(context.deadline_ms.unwrap_or_default());
@@ -108,6 +110,17 @@ impl EmailDeliveryPort for crate::EmailService {
             provider_mode,
         })
     }
+}
+
+/// Stable, tenant-scoped correlation identity, not a relay deduplication guarantee.
+fn delivery_message_id(context: &PortContext) -> Result<String, PortError> {
+    let key = context.idempotency_key.as_deref().ok_or_else(|| {
+        PortError::validation("email.idempotency_required", "email delivery requires an idempotency key")
+    })?;
+    let namespace = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, b"rustok.email.delivery.v1");
+    let tenant = uuid::Uuid::new_v5(&namespace, context.tenant_id.as_bytes());
+    let identity = uuid::Uuid::new_v5(&tenant, key.as_bytes());
+    Ok(format!("<{identity}@delivery.rustok.invalid>"))
 }
 
 async fn send_with_budget(
@@ -247,6 +260,22 @@ mod tests {
     #[test]
     fn delivery_policy_accepts_shared_write_context() {
         assert!(require_email_delivery_policy(&write_context()).is_ok());
+    }
+
+    #[test]
+    fn message_id_is_stable_and_scoped_to_tenant_and_key() {
+        let original = write_context();
+        let id = delivery_message_id(&original).unwrap();
+        let mut replay = original.clone();
+        replay.correlation_id = "another-trace".into();
+        assert_eq!(id, delivery_message_id(&replay).unwrap());
+        replay.tenant_id = "tenant-b".into();
+        assert_ne!(id, delivery_message_id(&replay).unwrap());
+        replay = original.with_idempotency_key("different\r\nkey");
+        let different = delivery_message_id(&replay).unwrap();
+        assert_ne!(id, different);
+        assert!(!different.contains('\r'));
+        assert!(!different.contains('\n'));
     }
 
     #[test]

@@ -228,11 +228,16 @@ impl SmtpEmailSender {
 
     /// Send a pre-rendered email to the given recipient.
     pub async fn send_rendered(&self, to: &str, rendered: &RenderedEmail) -> Result<()> {
-        let message = self.build_message(to, rendered)?;
+        let message = self.build_message(to, rendered, None)?;
         self.send_message(message).await
     }
 
-    fn build_message(&self, to: &str, rendered: &RenderedEmail) -> Result<Message> {
+    fn build_message(
+        &self,
+        to: &str,
+        rendered: &RenderedEmail,
+        message_id: Option<String>,
+    ) -> Result<Message> {
         if to.contains('\r') || to.contains('\n') {
             return Err(EmailError::InvalidAddress(
                 "Recipient address contains invalid control characters".to_string(),
@@ -255,11 +260,14 @@ impl SmtpEmailSender {
                     .body(rendered.html.clone()),
             );
 
-        Message::builder()
+        let mut builder = Message::builder()
             .from(self.from.clone())
             .to(recipient)
-            .subject(rendered.subject.clone())
-            .multipart(body)
+            .subject(rendered.subject.clone());
+        if let Some(message_id) = message_id {
+            builder = builder.message_id(Some(message_id));
+        }
+        builder.multipart(body)
             .map_err(|e| EmailError::Build(e.to_string()))
     }
 
@@ -278,11 +286,12 @@ impl SmtpEmailSender {
         locale: &str,
         to: &str,
         vars: &serde_json::Value,
+        message_id: Option<String>,
     ) -> Result<Message> {
         for provider in &self.providers {
             if let Some(result) = provider.render(template_id, locale, vars) {
                 let rendered = result?;
-                return self.build_message(to, &rendered);
+                return self.build_message(to, &rendered, message_id);
             }
         }
         Err(EmailError::Template(format!(
@@ -356,7 +365,7 @@ impl TransactionalEmailSender for SmtpEmailSender {
         to: &str,
         vars: &serde_json::Value,
     ) -> Result<()> {
-        let message = self.prepare_transactional(template_id, locale, to, vars)?;
+        let message = self.prepare_transactional(template_id, locale, to, vars, None)?;
         self.send_message(message).await
     }
 }
@@ -453,6 +462,10 @@ mod tests {
         .await
         .expect("the delivery port must enforce its deadline");
         assert!(message.contains("Subject: Test"));
+        let namespace = uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, b"rustok.email.delivery.v1");
+        let tenant = uuid::Uuid::new_v5(&namespace, b"tenant");
+        let id = uuid::Uuid::new_v5(&tenant, b"delivery-test");
+        assert!(message.contains(&format!("Message-ID: <{id}@delivery.rustok.invalid>")));
         let error = result.expect_err("the peer did not acknowledge the message");
         assert_eq!(error.code, "email.smtp_outcome_unknown");
         assert!(!error.retryable);

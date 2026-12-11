@@ -17,6 +17,9 @@ typed email rendering and delivery helpers for auth and operational notification
   It requires an HTTPS inbox link from the host and uses English for unsupported
   locales. The rendered email includes no Forum title, body or actor identity;
 - delivery abstractions and email-related error model on the shared `rustok_api::PortContext`/`PortError` + `PortCallPolicy::write()` baseline;
+- The delivery port derives an opaque, stable SMTP `Message-ID` from the tenant
+  and write idempotency key; it is independent of correlation IDs and does not
+  guarantee relay deduplication or authorize replay after an ambiguous outcome.
 - SMTP delivery applies the remaining request deadline after message preparation.
   An unknown SMTP outcome is nonretryable and requires caller reconciliation;
 - targeted contract tests for policy mapping, typed validation and disabled-provider noop fallback are located in `src/ports.rs`.

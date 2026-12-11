@@ -101,6 +101,9 @@ on one SHA, so they do not count as a completed release fix.
 
 ## Provider expansion
 
+The SMTP delivery port derives a stable tenant-scoped `Message-ID` from the
+write idempotency key for correlation. This header is not a provider-side
+idempotency receipt; ambiguous outcomes still require reconciliation.
 The SMTP delivery port consumes the request deadline before dispatch and during
 the exchange. If the deadline expires before dispatch, the call is safe to
 retry. After dispatch starts, a timeout or transport failure returns
