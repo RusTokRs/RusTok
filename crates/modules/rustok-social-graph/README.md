@@ -234,3 +234,28 @@ existing non-adopted binding is rejected. No receipt or broker offset is
 changed. Resume only after startup verifies the same observed route. Never
 use adoption to switch to another source; route transition and durable replay
 floor remain separate work.
+
+## Physical route intake admission
+
+The bound route has an append-only admission generation, initially zero (open).
+Each pause advances to an odd generation, each same-route resume to an even
+one. The existing owner CLI exposes status and CAS-guarded pause/resume:
+
+```sh
+cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- status
+cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- pause <bound-route-fingerprint> <expected-generation> <operator-id>
+cargo run -p rustok-social-graph --features index-consumer --bin rustok-social-graph-source-route -- resume <bound-route-fingerprint> <expected-generation> <operator-id>
+```
+
+The same database URL environment variable and operator authority apply.
+Use the generation printed by status, never a guessed generation. Each change
+records the operator label and timestamp, and concurrent/stale requests fail.
+Canonical server workers capture the open generation during startup and check
+it before broker receive and again after polling before admitting the result.
+A failed check closes that cursor without processing/ACK of a newly rejected
+delivery. Resume does not reauthorize old worker generations. The check is an
+admission observation, not a fence on a delivery already admitted: that work
+may settle, and a blocked poll may need explicit host shutdown. Stop all old
+binaries before deploying; stop/wait for all active hosts and verify broker
+membership separately before any maintenance. Pause neither proves a drained
+route nor permits switching fingerprints, resetting offsets or compaction.

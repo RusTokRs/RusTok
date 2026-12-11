@@ -83,6 +83,10 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             .find(|migration| migration.name() == "m20261211_000052_record_index_source_route_adoptions")
             .ok_or("missing Social Graph legacy route adoption migration")?;
         migration.up(&manager).await?;
+        let admission_migration = SocialGraphModule::new().migrations().into_iter()
+            .find(|migration| migration.name() == "m20261211_000053_record_index_source_admission_changes")
+            .ok_or("missing Social Graph source admission migration")?;
+        admission_migration.up(&manager).await?;
         let tenant = Uuid::new_v4();
         owner_db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres, "INSERT INTO tenants (id) VALUES ($1)", vec![tenant.into()],
@@ -100,11 +104,35 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             second_owner.bind_physical_route(fresh_group, &other_route),
         );
         assert!(matches!((&first, &second),
-            (Ok(()), Err(SocialGraphIndexDlqReceiptError::RouteConflict))
-            | (Err(SocialGraphIndexDlqReceiptError::RouteConflict), Ok(()))
+            (Ok(0), Err(SocialGraphIndexDlqReceiptError::RouteConflict))
+            | (Err(SocialGraphIndexDlqReceiptError::RouteConflict), Ok(0))
         ));
         let winner = if first.is_ok() { &route } else { &other_route };
-        owner.bind_physical_route(fresh_group, winner).await?;
+        assert_eq!(owner.bind_physical_route(fresh_group, winner).await?, 0);
+        owner.check_physical_route_admission(fresh_group, winner, 0).await?;
+        let (pause_a, pause_b) = tokio::join!(
+            owner.change_physical_route_admission(fresh_group, winner, 0, false, "fixture-a"),
+            second_owner.change_physical_route_admission(fresh_group, winner, 0, false, "fixture-b"),
+        );
+        assert!(matches!((&pause_a, &pause_b),
+            (Ok(1), Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict))
+            | (Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict), Ok(1))
+        ));
+        assert!(matches!(owner.bind_physical_route(fresh_group, winner).await,
+            Err(SocialGraphIndexDlqReceiptError::RouteAdmissionClosed)));
+        assert!(matches!(owner.check_physical_route_admission(fresh_group, winner, 0).await,
+            Err(SocialGraphIndexDlqReceiptError::RouteAdmissionClosed)));
+        assert!(matches!(owner.change_physical_route_admission(fresh_group, winner, 0, true, "fixture").await,
+            Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)));
+        assert_eq!(owner.change_physical_route_admission(fresh_group, winner, 1, true, "fixture").await?, 2);
+        assert_eq!(owner.bind_physical_route(fresh_group, winner).await?, 2);
+        assert!(matches!(owner.check_physical_route_admission(fresh_group, winner, 0).await,
+            Err(SocialGraphIndexDlqReceiptError::RouteAdmissionClosed)));
+        owner.check_physical_route_admission(fresh_group, winner, 2).await?;
+        let status = owner.physical_route_admission(fresh_group).await?.ok_or("missing admission")?;
+        assert_eq!(status.generation, 2);
+        assert!(status.is_open());
+        assert!(admission_migration.down(&manager).await.is_err());
 
         let (owner_id, neutral_id) = identities(tenant, 10)?;
         assert_eq!(owner.reserve_and_claim(&owner_id, "fixture.owner", 1, Uuid::new_v4(), LEASE).await?,

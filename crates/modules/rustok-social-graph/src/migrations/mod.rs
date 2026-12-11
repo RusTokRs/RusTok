@@ -5,6 +5,7 @@ mod m20260727_000004_create_index_dlq_receipts;
 mod m20261211_000050_record_index_source_completions;
 mod m20261211_000051_bind_index_source_routes;
 mod m20261211_000052_record_index_source_route_adoptions;
+mod m20261211_000053_record_index_source_admission_changes;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -18,6 +19,7 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261211_000050_record_index_source_completions::Migration),
         Box::new(m20261211_000051_bind_index_source_routes::Migration),
         Box::new(m20261211_000052_record_index_source_route_adoptions::Migration),
+        Box::new(m20261211_000053_record_index_source_admission_changes::Migration),
     ]
 }
 
@@ -50,6 +52,10 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         MigrationDependencyDescriptor::new(
             "m20261211_000052_record_index_source_route_adoptions",
             vec!["m20261211_000051_bind_index_source_routes"],
+        ),
+        MigrationDependencyDescriptor::new(
+            "m20261211_000053_record_index_source_admission_changes",
+            vec!["m20261211_000052_record_index_source_route_adoptions"],
         ),
     ]
 }

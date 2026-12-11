@@ -9,7 +9,9 @@ use sha2::{Digest, Sha256};
 
 const DATABASE_URL_ENV: &str = "RUSTOK_SOCIAL_GRAPH_ROUTE_DATABASE_URL";
 const USAGE: &str = "Usage: rustok-social-graph-source-route adopt <historical-route-fingerprint> <evidence-file> <operator-id> --attest-offline-history\n\
-    Stop every receipt writer and review independent evidence of historical route provenance first.\n\
+    Or: rustok-social-graph-source-route status\n\
+    Or: rustok-social-graph-source-route <pause|resume> <bound-route-fingerprint> <expected-generation> <operator-id>\n\
+    Adoption requires independent history evidence and stopped writers. Pause is not drain proof.\n\
     Set RUSTOK_SOCIAL_GRAPH_ROUTE_DATABASE_URL to the writer PostgreSQL URL.";
 
 #[tokio::main(flavor = "current_thread")]
@@ -20,8 +22,8 @@ async fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
     match run(&args).await {
-        Ok(()) => {
-            println!("Legacy route adoption recorded (or identical adoption already present).");
+        Ok(message) => {
+            println!("{message}");
             ExitCode::SUCCESS
         }
         Err(error) => {
@@ -31,14 +33,26 @@ async fn main() -> ExitCode {
     }
 }
 
-async fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
+async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
     let args: Vec<&str> = args.iter()
         .map(|arg| arg.to_str().ok_or("Arguments must be valid UTF-8."))
         .collect::<Result<_, _>>()?;
-    let ["adopt", route, evidence_file, operator, "--attest-offline-history"] = args.as_slice() else {
-        return Err(USAGE.into());
+    enum Command<'a> {
+        Adopt { route: &'a str, operator: &'a str, digest: String },
+        Status,
+        Change { route: &'a str, operator: &'a str, generation: i64, open: bool },
+    }
+    let command = match args.as_slice() {
+        ["adopt", route, evidence_file, operator, "--attest-offline-history"] =>
+            Command::Adopt { route, operator, digest: evidence_digest(evidence_file)? },
+        ["status"] => Command::Status,
+        [action @ ("pause" | "resume"), route, generation, operator] => {
+            let generation = generation.parse::<i64>().ok().filter(|n| *n >= 0)
+                .ok_or("Expected generation must be a nonnegative integer.")?;
+            Command::Change { route, operator, generation, open: *action == "resume" }
+        }
+        _ => return Err(USAGE.into()),
     };
-    let evidence_sha256 = evidence_digest(evidence_file)?;
     let url = env::var(DATABASE_URL_ENV)
         .map_err(|_| format!("Set {DATABASE_URL_ENV} to the writer PostgreSQL URL."))?;
     if !url.starts_with("postgres://") && !url.starts_with("postgresql://") {
@@ -51,9 +65,23 @@ async fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
         .sqlx_logging(false);
     let db = Database::connect(options).await
         .map_err(|_| format!("Could not connect to PostgreSQL using {DATABASE_URL_ENV}."))?;
-    SocialGraphIndexDlqReceiptStore::new(db)
-        .adopt_legacy_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, route, operator, &evidence_sha256)
-        .await.map_err(|error| format!("Legacy route adoption refused [{}].", error.stable_code()))
+    let store = SocialGraphIndexDlqReceiptStore::new(db);
+    let group = SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
+    let result = match command {
+        Command::Adopt { route, operator, digest } => store
+            .adopt_legacy_physical_route(group, route, operator, &digest).await
+            .map(|()| "Legacy route adoption recorded (or identical adoption already present).".into()),
+        Command::Status => store.physical_route_admission(group).await.map(|status| match status {
+            None => "Physical route is not bound.".into(),
+            Some(status) => format!("Route {}, generation {}, admission {}.",
+                status.route_fingerprint, status.generation, if status.is_open() { "open" } else { "paused" }),
+        }),
+        Command::Change { route, operator, generation, open } => store
+            .change_physical_route_admission(group, route, generation, open, operator).await
+            .map(|next| format!("Admission {} at generation {next}. This does not prove drain.",
+                if open { "open" } else { "paused" })),
+    };
+    result.map_err(|error| format!("Physical route operation refused [{}].", error.stable_code()))
 }
 
 fn evidence_digest(path: &str) -> Result<String, String> {

@@ -147,6 +147,10 @@ pub enum SocialGraphIndexDlqReceiptError {
     RouteConflict,
     #[error("Social Graph Index legacy route adoption is not applicable or conflicts with recorded evidence")]
     RouteAdoptionConflict,
+    #[error("Social Graph Index physical route admission is closed or belongs to an older generation")]
+    RouteAdmissionClosed,
+    #[error("Social Graph Index physical route admission change conflicts with the current generation or state")]
+    RouteAdmissionConflict,
     #[error("stored Social Graph Index DLQ receipt state is invalid: {0}")]
     InvalidStoredState(String),
     #[error("Social Graph Index DLQ publish claim was lost")]
@@ -163,6 +167,8 @@ impl SocialGraphIndexDlqReceiptError {
             Self::UnboundPhysicalHistory => "social_graph.index.unbound_physical_history",
             Self::RouteConflict => "social_graph.index.physical_route_conflict",
             Self::RouteAdoptionConflict => "social_graph.index.physical_route_adoption_conflict",
+            Self::RouteAdmissionClosed => "social_graph.index.physical_route_admission_closed",
+            Self::RouteAdmissionConflict => "social_graph.index.physical_route_admission_conflict",
             Self::InvalidStoredState(_) => "social_graph.index.dlq_receipt_state_invalid",
             Self::ClaimLost => "social_graph.index.dlq_receipt_claim_lost",
             Self::Storage(_) => "social_graph.index.dlq_receipt_storage_failed",
@@ -171,6 +177,20 @@ impl SocialGraphIndexDlqReceiptError {
 
     pub const fn is_retryable(&self) -> bool {
         matches!(self, Self::ClaimLost | Self::Storage(_))
+    }
+}
+
+/// Current durable intake admission for the bound physical namespace.
+/// Zero (no history) and even generations are open; odd generations are paused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PhysicalRouteAdmission {
+    pub route_fingerprint: String,
+    pub generation: i64,
+}
+
+impl PhysicalRouteAdmission {
+    pub fn is_open(&self) -> bool {
+        self.generation % 2 == 0
     }
 }
 
@@ -191,7 +211,7 @@ impl SocialGraphIndexDlqReceiptStore {
         &self,
         group: &str,
         route: &str,
-    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+    ) -> Result<i64, SocialGraphIndexDlqReceiptError> {
         validate_identity_part("consumer_group", group)?;
         validate_fingerprint("route_fingerprint", route)?;
         let backend = self.db.get_database_backend();
@@ -215,21 +235,130 @@ impl SocialGraphIndexDlqReceiptStore {
                     return Err(SocialGraphIndexDlqReceiptError::UnboundPhysicalHistory);
                 }
             }
-            let row = transaction.query_one_raw(Statement::from_sql_and_values(
-                backend,
-                format!("SELECT route_fingerprint FROM social_graph_index_source_routes WHERE consumer_group = {prefix}1"),
-                vec![group.to_owned().into()],
-            )).await.map_err(storage_error)?.ok_or_else(|| {
-                SocialGraphIndexDlqReceiptError::Storage("physical route binding missing".into())
-            })?;
-            let stored: String = row.try_get("", "route_fingerprint").map_err(storage_error)?;
-            if stored != route {
+            let admission = Self::physical_route_admission_on(&transaction, group).await?
+                .ok_or_else(|| SocialGraphIndexDlqReceiptError::Storage("physical route binding missing".into()))?;
+            if admission.route_fingerprint != route {
                 return Err(SocialGraphIndexDlqReceiptError::RouteConflict);
             }
+            if !admission.is_open() {
+                return Err(SocialGraphIndexDlqReceiptError::RouteAdmissionClosed);
+            }
+            Ok(admission.generation)
+        }.await;
+        match result {
+            Ok(generation) => {
+                transaction.commit().await.map_err(storage_error)?;
+                Ok(generation)
+            },
+            Err(error) => {
+                transaction.rollback().await.map_err(storage_error)?;
+                Err(error)
+            }
+        }
+    }
+
+    async fn physical_route_admission_on<C: ConnectionTrait>(
+        connection: &C,
+        group: &str,
+    ) -> Result<Option<PhysicalRouteAdmission>, SocialGraphIndexDlqReceiptError> {
+        let backend = connection.get_database_backend();
+        ensure_supported_backend(backend)?;
+        let prefix = placeholder_prefix(backend);
+        let row = connection.query_one_raw(Statement::from_sql_and_values(
+            backend,
+            format!("SELECT r.route_fingerprint, COALESCE((SELECT MAX(c.generation) FROM social_graph_index_source_admission_changes c WHERE c.consumer_group = r.consumer_group), 0) AS generation FROM social_graph_index_source_routes r WHERE r.consumer_group = {prefix}1"),
+            vec![group.to_owned().into()],
+        )).await.map_err(storage_error)?;
+        row.map(|row| {
+            Ok(PhysicalRouteAdmission {
+                route_fingerprint: row.try_get("", "route_fingerprint").map_err(storage_error)?,
+                generation: row.try_get("", "generation").map_err(storage_error)?,
+            })
+        }).transpose()
+    }
+
+    pub async fn physical_route_admission(
+        &self,
+        group: &str,
+    ) -> Result<Option<PhysicalRouteAdmission>, SocialGraphIndexDlqReceiptError> {
+        validate_identity_part("consumer_group", group)?;
+        Self::physical_route_admission_on(&self.db, group).await
+    }
+
+    /// Recheck immediately before admitting a delivery. A pause followed by
+    /// resume does not reauthorize a worker from an earlier generation.
+    pub async fn check_physical_route_admission(
+        &self,
+        group: &str,
+        route: &str,
+        generation: i64,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        let admission = self.physical_route_admission(group).await?
+            .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionClosed)?;
+        if admission.route_fingerprint != route {
+            return Err(SocialGraphIndexDlqReceiptError::RouteConflict);
+        }
+        if !admission.is_open() || admission.generation != generation {
+            return Err(SocialGraphIndexDlqReceiptError::RouteAdmissionClosed);
+        }
+        Ok(())
+    }
+
+    /// Append a CAS-guarded pause or same-route resume. This closes new
+    /// admissions, not in-flight delivery settlement or broker membership.
+    /// The operator must arrange actual quiescence before any route cutover.
+    pub async fn change_physical_route_admission(
+        &self,
+        group: &str,
+        route: &str,
+        expected_generation: i64,
+        open: bool,
+        operator: &str,
+    ) -> Result<i64, SocialGraphIndexDlqReceiptError> {
+        validate_identity_part("consumer_group", group)?;
+        validate_identity_part("operator", operator)?;
+        validate_fingerprint("route_fingerprint", route)?;
+        let generation = expected_generation.checked_add(1)
+            .filter(|next| expected_generation >= 0 && (*next % 2 == 0) == open)
+            .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
+        let backend = self.db.get_database_backend();
+        if backend != DbBackend::Postgres {
+            return Err(SocialGraphIndexDlqReceiptError::Storage(
+                "physical route admission changes require PostgreSQL".into(),
+            ));
+        }
+        let transaction = self.db.begin().await.map_err(storage_error)?;
+        let result = async {
+            transaction.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                .await.map_err(storage_error)?;
+            // Serialize changes on the immutable binding row, then observe
+            // the committed append-only generation in a new statement.
+            transaction.query_one_raw(Statement::from_sql_and_values(
+                backend,
+                "SELECT consumer_group FROM social_graph_index_source_routes WHERE consumer_group = $1 FOR UPDATE",
+                vec![group.to_owned().into()],
+            )).await.map_err(storage_error)?
+                .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
+            let admission = Self::physical_route_admission_on(&transaction, group).await?
+                .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
+            if admission.route_fingerprint != route {
+                return Err(SocialGraphIndexDlqReceiptError::RouteConflict);
+            }
+            if admission.generation != expected_generation {
+                return Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict);
+            }
+            transaction.execute_raw(Statement::from_sql_and_values(
+                backend,
+                "INSERT INTO social_graph_index_source_admission_changes (consumer_group, generation, operator_id) VALUES ($1, $2, $3)",
+                vec![group.to_owned().into(), generation.into(), operator.to_owned().into()],
+            )).await.map_err(storage_error)?;
             Ok(())
         }.await;
         match result {
-            Ok(()) => transaction.commit().await.map_err(storage_error),
+            Ok(()) => {
+                transaction.commit().await.map_err(storage_error)?;
+                Ok(generation)
+            }
             Err(error) => {
                 transaction.rollback().await.map_err(storage_error)?;
                 Err(error)

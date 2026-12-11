@@ -464,10 +464,20 @@ impl SocialGraphIndexConsumer {
     pub async fn bind_physical_source_route(
         db: DatabaseConnection,
         route: &str,
-    ) -> Result<(), SocialGraphIndexConsumerError> {
-        SocialGraphIndexDlqReceiptStore::new(db)
+    ) -> Result<i64, SocialGraphIndexConsumerError> {
+        Ok(SocialGraphIndexDlqReceiptStore::new(db)
             .bind_physical_route(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, route)
-            .await?;
+            .await?)
+    }
+
+    pub async fn check_physical_source_admission(
+        &self,
+        route: &str,
+        generation: i64,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        self.dlq_receipts.check_physical_route_admission(
+            SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, route, generation,
+        ).await?;
         Ok(())
     }
 

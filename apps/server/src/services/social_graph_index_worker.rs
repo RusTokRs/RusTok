@@ -184,13 +184,16 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
     if stop.is_stopping() {
         return Err(Error::Message("Social Graph Index route admission interrupted by shutdown".into()));
     }
-    if let Err(error) = SocialGraphIndexConsumer::bind_physical_source_route(ctx.db_clone(), &route).await {
-        runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_STARTUP, error.stable_code());
-        return Err(Error::Message(format!(
-            "Social Graph Index physical route admission failed [{}]; reconcile receipt history before starting",
-            error.stable_code(),
-        )));
-    }
+    let admission_generation = match SocialGraphIndexConsumer::bind_physical_source_route(ctx.db_clone(), &route).await {
+        Ok(generation) => generation,
+        Err(error) => {
+            runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_STARTUP, error.stable_code());
+            return Err(Error::Message(format!(
+                "Social Graph Index physical route admission failed [{}]; inspect route state and receipt history",
+                error.stable_code(),
+            )));
+        }
+    };
     if stop.is_stopping() {
         return Err(Error::Message("Social Graph Index startup interrupted by shutdown".into()));
     }
@@ -287,6 +290,8 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
                     poison_publisher_id,
                     config,
                     stop_rx,
+                    route,
+                    admission_generation,
                 )),
             });
             reservation.commit();
@@ -311,6 +316,7 @@ pub async fn start_social_graph_index_worker_if_enabled(ctx: &ServerRuntimeConte
     ))
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn social_graph_index_worker_loop(
     consumer: SocialGraphIndexConsumer,
     group: Arc<ContractConsumer>,
@@ -318,6 +324,8 @@ async fn social_graph_index_worker_loop(
     poison_publisher_id: Uuid,
     config: SocialGraphIndexWorkerConfig,
     mut stop_rx: tokio::sync::watch::Receiver<bool>,
+    route: String,
+    admission_generation: i64,
 ) -> rustok_core::Result<()> {
     let exit = loop {
         if !may_admit_next_worker_operation(&stop_rx) {
@@ -326,6 +334,10 @@ async fn social_graph_index_worker_loop(
             break ConsumerLoopExit::Stopped;
         }
 
+        if let Err(error) = consumer.check_physical_source_admission(&route, admission_generation).await {
+            record_route_admission_failure(&error);
+            break ConsumerLoopExit::Failed("social_graph_index_route_admission_closed");
+        }
         let Some(received) = rustok_events_module::receive_delivery_until_stop(
             &mut stop_rx,
             group.receive_delivery(),
@@ -340,6 +352,15 @@ async fn social_graph_index_worker_loop(
             break ConsumerLoopExit::Stopped;
         };
 
+        // A pause may have committed while the broker poll was outstanding.
+        // A delivery admitted by this check may settle to completion; pause
+        // is not an assertion that all in-flight work has drained.
+        if matches!(&received, Ok(Some(_))) {
+            if let Err(error) = consumer.check_physical_source_admission(&route, admission_generation).await {
+                record_route_admission_failure(&error);
+                break ConsumerLoopExit::Failed("social_graph_index_route_admission_closed");
+            }
+        }
         match received {
             Ok(Some(ContractDelivery::Event(consumed))) => {
                 if let Err(exit) = handle_event_delivery(
@@ -388,6 +409,13 @@ async fn social_graph_index_worker_loop(
         }
     };
     finish_iggy_consumer("Social Graph Index", exit, group.shutdown()).await
+}
+
+fn record_route_admission_failure(error: &SocialGraphIndexConsumerError) {
+    runtime_consumer_metrics::record_failure(METRICS_CONSUMER, STAGE_RECEIVE, error.stable_code());
+    record_worker_termination("route_admission_closed");
+    tracing::warn!(worker = METRICS_CONSUMER, error_code = error.stable_code(),
+        "Social Graph Index route admission lost; closing cursor without admitting another delivery");
 }
 
 #[allow(clippy::too_many_arguments)]
