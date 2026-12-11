@@ -9,8 +9,11 @@ use super::{
     CompiledQueryColumn, IndexProjectedValue, IndexQueryItem, IndexQueryPage, LocalizedCursorCodec,
     LocalizedCursorValidationError, LocalizedEntityQueryValidationError, LocalizedIndexCursor,
     PostgresQueryCompileError, PostgresQueryDecodeError, QueryPlanError, SchemaRegistry,
-    SchemaRegistryError, postgres_localized_query::localized_plan_fingerprint,
-    postgres_query_result::decode_root_identity,
+    SchemaRegistryError,
+    postgres_localized_query::localized_plan_fingerprint,
+    postgres_query_result::{
+        decode_nested_relations, decode_root_identity, expected_many_relations,
+    },
 };
 
 const EXACT_COUNT_ALIAS: &str = "__exact_count";
@@ -71,7 +74,7 @@ impl SchemaRegistry {
             .collect::<BTreeSet<_>>();
         if unique_aliases.len() != compiled.columns.len()
             || compiled.columns != expected_columns
-            || !compiled.many_relations.is_empty()
+            || compiled.many_relations != expected_many_relations(&plan)
         {
             return Err(PostgresQueryDecodeError::ColumnContractMismatch.into());
         }
@@ -149,12 +152,16 @@ fn expected_columns(plan: &super::ExecutableQueryPlan) -> Vec<CompiledQueryColum
         output_alias: "__t0_entity_id".to_owned(),
         relation_alias: "t0".to_owned(),
     }];
-    columns.extend(plan.projection.iter().enumerate().map(|(index, field)| {
-        CompiledQueryColumn::Field {
-            output_alias: format!("f{index}"),
-            field: field.clone(),
-        }
-    }));
+    columns.extend(
+        plan.projection
+            .iter()
+            .enumerate()
+            .filter(|(_, field)| !field.traverses_many)
+            .map(|(index, field)| CompiledQueryColumn::Field {
+                output_alias: format!("f{index}"),
+                field: field.clone(),
+            }),
+    );
     columns.extend(plan.order_by.iter().enumerate().map(|(index, order)| {
         CompiledQueryColumn::OrderValue {
             output_alias: format!("__order_{index}"),
@@ -222,7 +229,7 @@ fn decode_row(
             entity_id: root_entity_id,
             relations: Vec::new(),
             fields,
-            nested_relations: Vec::new(),
+            nested_relations: decode_nested_relations(compiled, row)?,
         },
         order_values,
     })

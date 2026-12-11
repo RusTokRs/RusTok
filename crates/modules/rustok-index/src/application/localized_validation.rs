@@ -24,7 +24,7 @@ pub enum LocalizedEntityQueryValidationError {
     #[error("localized entity identity tie-break supports only asc or desc")]
     InvalidIdentityOrderDirection,
     #[error(
-        "localized entity fold only supports linked paths in anchor scopes or explicit aggregate order: {0:?}"
+        "localized entity fold requires scoped filters, many-link projections or aggregate order for linked paths: {0:?}"
     )]
     LinkedPathPending(FieldPath),
     #[error("any-locale identity predicate must reference root fields only: {0:?}")]
@@ -79,18 +79,28 @@ impl SchemaRegistry {
                 }
             })?;
 
-        if let Some(path) = query
+        for path in query
             .query
             .fields
             .iter()
-            .chain(
-                query
-                    .query
-                    .order_by
-                    .iter()
-                    .filter(|order| order.direction.aggregate().is_none())
-                    .map(|order| &order.field),
-            )
+            .filter(|path| !path.links().is_empty())
+        {
+            if !self
+                .resolve_field(&query.query.schema, path)?
+                .traverses_many
+            {
+                return Err(LocalizedEntityQueryValidationError::LinkedPathPending(
+                    path.clone(),
+                ));
+            }
+        }
+
+        if let Some(path) = query
+            .query
+            .order_by
+            .iter()
+            .filter(|order| order.direction.aggregate().is_none())
+            .map(|order| &order.field)
             .find(|path| !path.links().is_empty())
             .or_else(|| {
                 query

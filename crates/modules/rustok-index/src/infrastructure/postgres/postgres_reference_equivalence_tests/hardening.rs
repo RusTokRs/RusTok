@@ -647,9 +647,25 @@ async fn postgres_localized_nested_scope_respects_anchor_and_target_admission() 
     // Both qualifying products have the same retail key. The wholesale
     // channel on Product 102 cannot sort above it: it failed the nested scope.
     request.query.order_by.push(OrderExpr {
-        field: retail,
+        field: retail.clone(),
         direction: OrderDirection::MaxDesc,
     });
+    request
+        .query
+        .fields
+        .extend([linked_path(&["variants"], "id"), retail.clone()]);
+    let mut forged = fixture
+        .registry
+        .compile_postgres_localized_page_query(&request)?;
+    forged.compiled_mut().many_relations.clear();
+    assert!(matches!(
+        fixture
+            .registry
+            .decode_postgres_localized_query_page(&request, &forged, vec![], None),
+        Err(crate::PostgresLocalizedQueryDecodeError::Row(
+            crate::PostgresQueryDecodeError::ColumnContractMismatch
+        ))
+    ));
     request.identity_order_direction = OrderDirection::Desc;
     let mut after = None;
     for (id, display) in [(103, "Spanish fallback"), (102, "French display")] {
@@ -661,6 +677,41 @@ async fn postgres_localized_nested_scope_respects_anchor_and_target_admission() 
         assert_eq!(
             page.items[0].fields[0].value,
             IndexValue::String(display.to_owned())
+        );
+        // Display reads French/Spanish copy but uses the English anchor's
+        // linked identities. Projection is not restricted to retail matches.
+        let variants = page.items[0]
+            .nested_relations
+            .iter()
+            .find(|group| group.path == [link("variants")])
+            .unwrap();
+        let expected_variant = Uuid::from_u128(if id == 103 { 14 } else { 13 });
+        assert_eq!(variants.items.len(), 1);
+        assert_eq!(
+            variants.items[0].fields[0].value,
+            IndexValue::Uuid(expected_variant)
+        );
+        assert_eq!(variants.items[0].relations[0].locale, Some(locale()));
+        let channels = page.items[0]
+            .nested_relations
+            .iter()
+            .find(|group| group.path == [link("variants"), link("channels")])
+            .unwrap();
+        let names = channels
+            .items
+            .iter()
+            .map(|item| &item.fields[0].value)
+            .collect::<Vec<_>>();
+        let mut expected_names = vec![IndexValue::String("retail".to_owned())];
+        if id == 102 {
+            expected_names.push(IndexValue::String("wholesale".to_owned()));
+        }
+        assert_eq!(names, expected_names.iter().collect::<Vec<_>>());
+        assert!(
+            channels
+                .items
+                .iter()
+                .all(|item| item.relations[0].entity_id == Some(expected_variant))
         );
         after = page.next_cursor;
         if let Some(token) = &after {
@@ -686,6 +737,50 @@ async fn postgres_localized_nested_scope_respects_anchor_and_target_admission() 
         }
     }
     assert!(after.is_none());
+
+    let mut shallow = query(
+        vec![root_path("id"), linked_path(&["variants"], "id")],
+        None,
+        vec![],
+    );
+    shallow.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let mut same_path = shallow.clone();
+    same_path.fields[1] = linked_path(&["variants"], "title");
+    let mut deeper = shallow.clone();
+    deeper.fields[1] = linked_path(&["variants", "channels"], "name");
+    let ordinal_token = governed
+        .execute_query(shallow.clone())
+        .await?
+        .next_cursor
+        .unwrap();
+    crate::CursorCodec::decode_scoped_for_query(&ordinal_token, &same_path, &fixture.registry)?;
+    assert!(matches!(
+        crate::CursorCodec::decode_scoped_for_query(&ordinal_token, &deeper, &fixture.registry),
+        Err(crate::CursorValidationError::QueryFingerprintMismatch)
+    ));
+
+    let folded = |base| LocalizedEntityQuery::new(base, None, None);
+    let folded_token = governed
+        .execute_localized_query(folded(shallow))
+        .await?
+        .next_cursor
+        .unwrap();
+    crate::LocalizedCursorCodec::decode_scoped_for_query(
+        &folded_token,
+        &folded(same_path),
+        &fixture.registry,
+    )?;
+    assert!(matches!(
+        crate::LocalizedCursorCodec::decode_scoped_for_query(
+            &folded_token,
+            &folded(deeper),
+            &fixture.registry
+        ),
+        Err(crate::LocalizedCursorValidationError::QueryFingerprintMismatch)
+    ));
     test.cleanup().await
 }
 
@@ -1828,19 +1923,23 @@ async fn postgres_nested_projection_over_budget_returns_no_partial_page() -> Tes
         .clone();
     save(&test.db, &fixture.registry, root).await?;
     let port = PostgresIndexQueryPort::new(test.db.clone(), fixture.registry);
-    let over_budget = port
-        .execute_query(query(
-            vec![root_path("id"), linked_path(&["variants"], "title")],
-            None,
-            vec![],
-        ))
+    let request = query(
+        vec![root_path("id"), linked_path(&["variants"], "title")],
+        None,
+        vec![],
+    );
+    let ordinary = port.execute_query(request.clone()).await;
+    let localized = port
+        .execute_localized_query(LocalizedEntityQuery::new(request, None, None))
         .await;
-    assert!(matches!(
-        over_budget,
-        Err(IndexQueryExecutionError::BudgetExceeded {
-            stage: "nested projection"
-        })
-    ));
+    for over_budget in [ordinary, localized] {
+        assert!(matches!(
+            over_budget,
+            Err(IndexQueryExecutionError::BudgetExceeded {
+                stage: "nested projection"
+            })
+        ));
+    }
     test.cleanup().await
 }
 

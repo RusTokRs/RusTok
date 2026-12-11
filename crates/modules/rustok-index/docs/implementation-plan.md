@@ -520,8 +520,12 @@ needed for Direct.
       uses the same matching chain and typed key for ordering and pagination,
       independent of display and search locale. PostgreSQL covers exact Decimal,
       nulls, equal keys, and the configured descending identity tie-break.
-      Plain linked ordering, linked projection and any-locale linked predicates
-      still fail closed.
+      Many-link projections return all admitted linked rows from the anchor,
+      enforce the same projection budget, and leave root totals unchanged.
+      Query cursors bind the full referenced relation paths so adding a deeper
+      projection cannot skip products under the current-link policy. Plain
+      linked ordering, single-link-only projection, and any-locale linked
+      predicates still fail closed.
 - [ ] **Publish commerce inputs selectively.** Start from Product, Variant and
       Channel. Add effective display prices, sellable availability, category membership,
       brand or selected Flex attributes only as the operation needs them. Owners

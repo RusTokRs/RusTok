@@ -25,7 +25,7 @@ const CHECKSUM_LEN: usize = 16;
 ///
 /// Tenant, schema, locale, order values, and entity identity remain explicit.
 /// Production continuation tokens must be encoded with `encode_for_query`, which
-/// adds a query fingerprint covering filter, order, and referenced root links.
+/// adds a query fingerprint covering filter, order, and referenced link paths.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IndexCursor {
     pub tenant_id: Uuid,
@@ -87,7 +87,7 @@ pub enum CursorValidationError {
     SchemaFingerprintMismatch,
     #[error("cursor locale does not match query locale")]
     LocaleMismatch,
-    #[error("cursor query fingerprint does not match filters, order, or referenced root links")]
+    #[error("cursor query fingerprint does not match filters, order, or referenced link paths")]
     QueryFingerprintMismatch,
     #[error("cursor contains {actual} order values but query defines {expected} order expressions")]
     OrderArityMismatch { expected: usize, actual: usize },
@@ -121,7 +121,7 @@ impl CursorCodec {
         decode_payload(encoded, CURSOR_VERSION)
     }
 
-    /// Encode a production continuation token bound to filter, order, and referenced root links.
+    /// Encode a production continuation token bound to filter, order, and referenced link paths.
     pub fn encode_for_query(
         cursor: &IndexCursor,
         query: &IndexQuery,
@@ -234,7 +234,31 @@ fn query_fingerprint(query: &IndexQuery) -> Result<[u8; 32], CursorCodecError> {
     hasher.update(b"rustok-index-cursor-query-v2");
     hasher.update((bytes.len() as u64).to_be_bytes());
     hasher.update(bytes);
+    // Preserve shallow tokens while extending the identity for governed deep links.
+    hash_referenced_link_paths(&mut hasher, query, 2)?;
     Ok(hasher.finalize().into())
+}
+
+// Projection-only paths affect membership under current-target admission,
+// even when neither the filter nor the order refers to that relation.
+pub(super) fn hash_referenced_link_paths(
+    hasher: &mut Sha256,
+    query: &IndexQuery,
+    minimum_depth: usize,
+) -> Result<(), postcard::Error> {
+    let paths = query
+        .referenced_paths()
+        .into_iter()
+        .map(FieldPath::links)
+        .filter(|path| path.len() >= minimum_depth)
+        .collect::<BTreeSet<_>>();
+    if !paths.is_empty() {
+        let bytes = postcard::to_stdvec(&paths)?;
+        hasher.update(b"rustok-index-cursor-link-paths-v1");
+        hasher.update((bytes.len() as u64).to_be_bytes());
+        hasher.update(bytes);
+    }
+    Ok(())
 }
 
 fn validate_scoped_cursor(

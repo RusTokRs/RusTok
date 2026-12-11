@@ -84,8 +84,11 @@ same owner rules at each hop. A root's current-link availability policy also
 checks all referenced descendants on its anchor, not on the translated rows.
 Explicit linked `MIN` / `MAX` uses the same typed order key for sorting and
 cursor continuation on the fold, with the configured root identity tie-break.
-Unscoped linked predicates, plain linked ordering, and linked projections
-are not accepted in the localized fold.
+Projected paths that cross a many-link return nested rows for all admitted
+children of the anchor, not just children matching the filter. Their fields
+retain physical locale and schema nullability; they never use root display
+fallback. Unscoped linked predicates, plain linked ordering, and projections
+over only single-cardinality links remain unsupported.
 
 ### Application
 
@@ -389,7 +392,11 @@ builders or DTOs.
   entity/order tuple. For `MIN` / `MAX`, that tuple contains the derived order value, not
   a child identity or first-row value. Ascending order places nulls last, descending
   places them first, and root identity breaks ties. The scoped wire format is unchanged:
-  a changed order or filter rejects the token, and raw v1 tokens cannot continue a page.
+  a changed order, filter, or referenced link path rejects the token, and raw v1
+  tokens cannot continue a page. Changing columns on an already referenced path
+  does not invalidate a token. Existing ordinary shallow tokens and localized
+  root-only tokens remain valid; older linked localized or multi-hop ordinary
+  queries restart if their cursor predates the link-path fingerprint.
 - Offset pages report `has_more` without a cursor.
 
 ## Errors / Failure Codes

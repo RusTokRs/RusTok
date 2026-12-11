@@ -627,6 +627,13 @@ fn scoped_filter_rejects_unsupported_paths_and_order() {
             .validate_localized_entity_query(&folded)
             .is_ok()
     );
+    let selected = folded.query.fields.clone();
+    folded.query.fields.push(linked_path(&["channel"], "name"));
+    assert!(matches!(
+        fixture.registry.validate_localized_entity_query(&folded),
+        Err(crate::LocalizedEntityQueryValidationError::LinkedPathPending(_))
+    ));
+    folded.query.fields = selected;
     folded.any_locale_filter = candidate.filter.clone();
     assert!(matches!(
         fixture.registry.validate_localized_entity_query(&folded),

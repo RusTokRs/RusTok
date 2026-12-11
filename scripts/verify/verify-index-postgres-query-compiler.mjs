@@ -41,11 +41,11 @@ if (validation < 0 || emission < 0 || validation >= emission) {
 const sqlPath = 'crates/modules/rustok-index/src/application/postgres_query_sql.rs';
 const sql = requireMarkers(sqlPath, [
   'pub(super) fn compile_postgres_plan(',
-  'let mut many_relations = Vec::new();',
+  'let mut many_relations = Vec::with_capacity(plan.many_projections.len());',
   'for join in plan.outer_joins()',
   'if field.traverses_many {',
   'for (index, projection) in plan.many_projections.iter().enumerate()',
-  'let aggregate = compile_many_projection(plan, projection, index, &mut bindings)?;',
+  'let aggregate = compile_many_projection(plan, projection, index, bindings)?;',
   'CompiledManyRelationColumn',
   'fn compile_many_projection(',
   'WITH bounded_many AS MATERIALIZED',
@@ -79,7 +79,7 @@ requireMarkers('crates/modules/rustok-index/src/application/postgres_value_sql.r
 ]);
 
 const basePosition = sql.indexOf('let base = compile_base(plan, &mut bindings, plan.outer_joins());');
-const projectionPosition = sql.indexOf('for (index, projection) in plan.many_projections.iter().enumerate()');
+const projectionPosition = sql.indexOf('compile_many_projections(plan, &mut select, &mut bindings)?');
 const filterPosition = sql.indexOf('predicates.push(compile_filter(plan, filter, &mut bindings)?);');
 const paginationPosition = sql.indexOf('let pagination = compile_pagination(&plan.pagination, &mut bindings)?;');
 if (

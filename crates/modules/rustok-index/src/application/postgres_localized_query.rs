@@ -15,7 +15,8 @@ use super::{
     QueryPlanError, QueryPlanFingerprint, QueryValidationError, SchemaRegistry,
     postgres_compiler::quote_identifier,
     postgres_query_sql::{
-        compile_filter, compile_order_keys, conjunction, cursor_field_predicates, order_terms,
+        compile_filter, compile_many_projections, compile_order_keys, conjunction,
+        cursor_field_predicates, order_terms,
     },
 };
 
@@ -167,6 +168,9 @@ fn compile_localized_page(
     }];
 
     for (index, field) in plan.projection.iter().enumerate() {
+        if field.traverses_many {
+            continue;
+        }
         let raw = if query.is_localized_projection_path(&field.path) {
             localized_projection_sql(query, field)
         } else {
@@ -184,6 +188,7 @@ fn compile_localized_page(
         });
     }
 
+    let many_relations = compile_many_projections(plan, &mut select, &mut bindings)?;
     let order_keys = compile_order_keys(plan, &mut bindings)?;
     for (index, (order, key)) in plan.order_by.iter().zip(&order_keys).enumerate() {
         let output_alias = format!("__order_{index}");
@@ -240,7 +245,7 @@ fn compile_localized_page(
             sql,
             binds: bindings.finish()?,
             columns,
-            many_relations: Vec::new(),
+            many_relations,
             exact_count,
             plan_fingerprint: ordinary_plan_fingerprint,
         },

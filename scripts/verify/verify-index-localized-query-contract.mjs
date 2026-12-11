@@ -50,11 +50,13 @@ requireMarkers('crates/modules/rustok-index/src/application/localized_cursor.rs'
   'LocalizedProjectionFallback::Null => "localized_entity_fold_v1"',
   '"localized_entity_fold_first_admitted_locale"',
   'localized_projection_fields.sort();',
+  'hash_referenced_link_paths(&mut hasher, &query.query, 1)?;',
 ]);
 
 const ordinaryCursor = requireMarkers('crates/modules/rustok-index/src/application/cursor.rs', [
   'const SCOPED_CURSOR_VERSION: u8 = 2;',
   'b"rustok-index-cursor-query-v2"',
+  'hash_referenced_link_paths(&mut hasher, query, 2)?;',
 ]);
 if (ordinaryCursor.includes('identity_order_direction')) {
   fail('ordinary cursor codec must not absorb localized identity ordering');

@@ -28,7 +28,6 @@ pub(super) fn compile_postgres_plan(
     let base = compile_base(plan, &mut bindings, plan.outer_joins());
     let mut select = Vec::new();
     let mut columns = Vec::new();
-    let mut many_relations = Vec::new();
     push_identity_column(
         &mut select,
         &mut columns,
@@ -65,18 +64,7 @@ pub(super) fn compile_postgres_plan(
         });
     }
 
-    for (index, projection) in plan.many_projections.iter().enumerate() {
-        let output_alias = format!("__many_{index}");
-        let aggregate = compile_many_projection(plan, projection, index, &mut bindings)?;
-        select.push(format!(
-            "{aggregate} AS {}",
-            quote_identifier(&output_alias),
-        ));
-        many_relations.push(CompiledManyRelationColumn {
-            output_alias,
-            projection: projection.clone(),
-        });
-    }
+    let many_relations = compile_many_projections(plan, &mut select, &mut bindings)?;
 
     let order_keys = compile_order_keys(plan, &mut bindings)?;
     for (index, (order, key)) in plan.order_by.iter().zip(&order_keys).enumerate() {
@@ -171,6 +159,27 @@ fn compile_base<'a>(
         from_sql,
         predicates: vec![format!("{scope} AND {root_alias}.locale_key = {locale}")],
     }
+}
+
+pub(super) fn compile_many_projections(
+    plan: &ExecutableQueryPlan,
+    select: &mut Vec<String>,
+    bindings: &mut Bindings,
+) -> Result<Vec<CompiledManyRelationColumn>, PostgresQueryCompileError> {
+    let mut many_relations = Vec::with_capacity(plan.many_projections.len());
+    for (index, projection) in plan.many_projections.iter().enumerate() {
+        let output_alias = format!("__many_{index}");
+        let aggregate = compile_many_projection(plan, projection, index, bindings)?;
+        select.push(format!(
+            "{aggregate} AS {}",
+            quote_identifier(&output_alias),
+        ));
+        many_relations.push(CompiledManyRelationColumn {
+            output_alias,
+            projection: projection.clone(),
+        });
+    }
+    Ok(many_relations)
 }
 
 fn compile_many_projection(
