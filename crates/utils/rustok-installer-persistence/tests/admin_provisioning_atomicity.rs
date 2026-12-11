@@ -206,6 +206,47 @@ async fn successful_provisioning_commits_identity_and_role_together() {
 }
 
 #[tokio::test]
+async fn installation_refuses_to_seed_or_verify_an_inactive_tenant() {
+    use rustok_installer::InstallVerificationPort;
+    use rustok_installer_persistence::SeaOrmInstallerApplyPorts;
+
+    let db = setup_test_db_with_migrations::<Migrator>().await;
+    let tenant_id = Uuid::new_v4();
+    insert_tenant(&db, tenant_id).await;
+    db.execute_raw(Statement::from_sql_and_values(
+        DbBackend::Sqlite,
+        "UPDATE tenants SET is_active = FALSE WHERE id = ?1",
+        [tenant_id.into()],
+    ))
+    .await
+    .unwrap();
+
+    let registry = ModuleRegistry::new().register(rustok_channel::ChannelModule);
+    let seed = SeaOrmInstallerBootstrapPorts::new(db.clone(), &registry, Vec::new());
+    let plan = test_plan("admin@example.test");
+    let error = seed
+        .apply_seed_profile(&plan, "installer")
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("is inactive"));
+    let channels = rustok_channel::ChannelService::new(db.clone());
+    assert!(
+        channels
+            .get_default_channel(tenant_id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let verifier = SeaOrmInstallerApplyPorts::new(&registry);
+    let error = verifier
+        .verify_installation(&db, &plan, tenant_id)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("is inactive"));
+}
+
+#[tokio::test]
 async fn installation_without_demo_provisions_one_initial_channel_and_preserves_existing_choices() {
     let db = setup_test_db_with_migrations::<Migrator>().await;
     let registry = ModuleRegistry::new().register(rustok_channel::ChannelModule);

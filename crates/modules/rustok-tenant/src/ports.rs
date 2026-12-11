@@ -289,6 +289,10 @@ fn map_tenant_error(error: crate::TenantError) -> PortError {
         // A claimed host is a caller-fixable conflict, not a transient outage:
         // reporting it as `Unavailable` would mark it retryable and invite a retry
         // that can never succeed.
+        crate::TenantError::ProvisioningDomainMismatch(slug) => PortError::conflict(
+            "tenant.provisioning_domain_mismatch",
+            format!("tenant slug `{slug}` already exists with a different domain"),
+        ),
         crate::TenantError::DomainAlreadyExists(domain) => PortError::conflict(
             "tenant.domain_already_exists",
             format!("tenant domain `{domain}` is already assigned to another tenant"),

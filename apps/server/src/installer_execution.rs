@@ -264,6 +264,10 @@ async fn verify_installation(
         );
     }
 
+    if !tenant.is_active {
+        bail!("installer tenant `{}` is inactive", tenant.slug);
+    }
+
     let admin = users::Entity::find_by_email(db, tenant.id, &plan.admin.email)
         .await
         .map_err(|error| eyre!("failed to verify installer admin user: {error}"))?

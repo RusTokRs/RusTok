@@ -22,6 +22,7 @@ struct TestPorts {
     pub fail_at_deployment: Mutex<bool>,
     pub tenant_id: Mutex<Option<Uuid>>,
     pub lock_owner: Mutex<Option<String>>,
+    pub verified_ids: Mutex<Option<(Uuid, Uuid)>>,
 }
 
 #[async_trait]
@@ -204,10 +205,15 @@ impl InstallVerificationPort<()> for TestPorts {
         _plan: &InstallPlan,
         tenant_id: Uuid,
     ) -> Result<InstallVerificationOutcome, InstallExecutionError> {
+        let (tenant_id, admin_user_id) = self
+            .verified_ids
+            .lock()
+            .unwrap()
+            .unwrap_or((tenant_id, Uuid::from_u128(300)));
         Ok(InstallVerificationOutcome {
             tenant_id,
             tenant_slug: "main".to_string(),
-            admin_user_id: Uuid::from_u128(300),
+            admin_user_id,
             enabled_modules: vec!["content".to_string(), "commerce".to_string()],
         })
     }
@@ -465,6 +471,33 @@ async fn test_recovery_required_on_post_schema_seed_failure() {
     );
 
     cleanup_temp_dir(&temp);
+}
+
+#[tokio::test]
+async fn verification_with_different_identities_never_finalizes_installation() {
+    for verified in [
+        (Uuid::from_u128(201), Uuid::from_u128(300)),
+        (Uuid::from_u128(200), Uuid::from_u128(301)),
+    ] {
+        let temp = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&temp).unwrap();
+        let ports = TestPorts::default();
+        *ports.verified_ids.lock().unwrap() = Some(verified);
+
+        let error =
+            execute_install_apply(&ports, sample_plan(&temp), InstallApplyOptions::default())
+                .await
+                .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("different tenant or administrator identity")
+        );
+        let states = ports.states.lock().unwrap();
+        assert_eq!(states.last(), Some(&InstallState::RecoveryRequired));
+        assert!(!states.contains(&InstallState::Verified));
+        cleanup_temp_dir(&temp);
+    }
 }
 
 #[tokio::test]

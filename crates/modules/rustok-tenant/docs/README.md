@@ -17,7 +17,9 @@ domain contract and must not dissolve into middleware or host-specific logic.
 - transactional publication of tenant lifecycle and locale-policy
   events from every owner mutation, including installer/bootstrap tenant creation;
 - concurrent-idempotent `ensure_tenant`: a losing unique-slug insert re-reads and
-  returns the committed tenant instead of leaking a DB error to installer/bootstrap;
+  returns the committed tenant rather than leaking a DB error. A supplied
+  nonblank canonical domain must agree with the existing row on either replay
+  path; reuse never renames a tenant or rewrites its domain;
 - incremental locale-policy migration that seeds one enabled default row for any
   legacy tenant created before `tenant_locales` existed, before new invariants are installed;
 - cross-backend locale-policy constraints: PostgreSQL and SQLite use filtered unique

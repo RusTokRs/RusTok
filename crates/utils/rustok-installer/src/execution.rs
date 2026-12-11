@@ -612,7 +612,16 @@ where
     let verify_outcome = match ports
         .verify_installation(&database.runtime, &plan, seed_outcome.tenant_id)
         .await
-    {
+        .and_then(|outcome| {
+            if outcome.tenant_id != seed_outcome.tenant_id
+                || outcome.admin_user_id != admin_outcome.user_id
+            {
+                return Err(InstallExecutionError::new(
+                    "installer verification returned a different tenant or administrator identity",
+                ));
+            }
+            Ok(outcome)
+        }) {
         Ok(outcome) => outcome,
         Err(error) => {
             return Err(persist_failure_state(

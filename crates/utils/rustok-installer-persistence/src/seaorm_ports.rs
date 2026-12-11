@@ -431,6 +431,12 @@ impl SeedTenantPort for SeaOrmInstallerBootstrapPorts<'_> {
             })
             .await
             .map_err(seed_error)?;
+        if !tenant.is_active {
+            return Err(SeedExecutionError::Dependency(format!(
+                "installer tenant `{}` is inactive; refusing to apply seed data",
+                tenant.slug
+            )));
+        }
         // A composed Channel owner is baseline setup, not optional demo content.
         // Run even when ensure_tenant reused a site after a partial installation.
         if self.registry.contains("channel") {
@@ -673,6 +679,13 @@ async fn verify_standalone_installation(
         return Err(InstallExecutionError::new(format!(
             "installer tenant slug `{}` resolved to unexpected tenant {}",
             plan.tenant.slug, tenant.id
+        )));
+    }
+
+    if !tenant.is_active {
+        return Err(InstallExecutionError::new(format!(
+            "installer tenant `{}` is inactive",
+            tenant.slug
         )));
     }
 

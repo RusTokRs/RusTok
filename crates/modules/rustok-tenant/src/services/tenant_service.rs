@@ -154,7 +154,9 @@ impl TenantService {
     /// Bootstrap and installer flows need idempotent tenant provisioning, while
     /// ordinary tenant creation must continue to reject duplicate slugs through
     /// [`Self::create_tenant`]. Keeping both operations in the tenant owner
-    /// avoids host-side copies of the tenant persistence policy.
+    /// avoids host-side copies of the tenant persistence policy. A supplied
+    /// nonblank domain asserts identity on reuse; the display name is not an
+    /// identity claim and neither field is changed on reuse.
     #[instrument(skip(self, input), fields(slug = %input.slug))]
     pub async fn ensure_tenant(
         &self,
@@ -163,6 +165,12 @@ impl TenantService {
         let slug = input.slug.trim().to_string();
         let slug = TenantIdentifierValidator::validate_slug(&slug)
             .map_err(|e| TenantError::Validation(e.to_string()))?;
+        let domain = input
+            .domain
+            .as_deref()
+            .map(optional_domain)
+            .transpose()?
+            .flatten();
         tracing::debug!(slug = %slug, "ensuring tenant");
 
         if let Some(existing) = tenant::Entity::find()
@@ -170,24 +178,23 @@ impl TenantService {
             .one(&self.db)
             .await?
         {
-            return Ok((to_tenant_response(existing), false));
+            return reuse_provisioned_tenant(to_tenant_response(existing), domain.as_deref());
         }
 
         let name = input.name.trim().to_string();
-        let domain = input.domain;
 
         match self
             .create_tenant(CreateTenantInput {
                 name,
                 slug: slug.clone(),
-                domain,
+                domain: domain.clone(),
             })
             .await
         {
             Ok(tenant) => Ok((tenant, true)),
             Err(error @ TenantError::SlugAlreadyExists(_)) => {
                 match self.get_tenant_by_slug(&slug).await {
-                    Ok(existing) => Ok((existing, false)),
+                    Ok(existing) => reuse_provisioned_tenant(existing, domain.as_deref()),
                     Err(TenantError::NotFound) => Err(error),
                     Err(read_error) => Err(read_error),
                 }
@@ -759,6 +766,19 @@ async fn lock_tenant_for_owner_write(
         }
     };
     tenant.ok_or(TenantError::NotFound)
+}
+
+/// Apply the same identity check to an existing row and a concurrent winner.
+fn reuse_provisioned_tenant(
+    existing: TenantResponse,
+    expected_domain: Option<&str>,
+) -> TenantResult<(TenantResponse, bool)> {
+    if let Some(domain) = expected_domain
+        && existing.domain.as_deref() != Some(domain)
+    {
+        return Err(TenantError::ProvisioningDomainMismatch(existing.slug));
+    }
+    Ok((existing, false))
 }
 
 /// Blank input means no domain; all nonblank identifiers share the routing grammar.

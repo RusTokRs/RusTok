@@ -84,3 +84,9 @@ cargo test --locked -p rustok-installer-persistence --test postgres_base_distrib
 - `apps/server` and `rustok-installer-cli` compose this adapter with their
   selected `rustok-distribution` registry and must not duplicate its database
   mappings or bootstrap writers.
+
+
+Installer seeding refuses an already inactive tenant before applying channel
+or seed changes. Final verification requires an active tenant; the shared
+executor also checks the verified tenant/admin IDs against the identities
+returned by seed and admin provisioning before writing a successful receipt.

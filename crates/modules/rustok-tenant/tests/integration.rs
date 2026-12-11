@@ -121,6 +121,60 @@ fn locale_entry(
 }
 
 #[tokio::test]
+async fn tenant_provisioning_reuse_checks_an_explicit_canonical_domain() {
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    let input = CreateTenantInput {
+        name: "Original site".into(),
+        slug: "provisioned-site".into(),
+        domain: Some("shop.example.test".into()),
+    };
+    let (created, true) = service.ensure_tenant(input.clone()).await.unwrap() else {
+        panic!("first provisioning must create the tenant");
+    };
+    let (existing, changed) = service
+        .ensure_tenant(CreateTenantInput {
+            name: "Different display label".into(),
+            domain: Some(" SHOP.EXAMPLE.TEST. ".into()),
+            ..input.clone()
+        })
+        .await
+        .unwrap();
+    assert!(!changed);
+    assert_eq!(existing.id, created.id);
+    assert_eq!(existing.name, created.name);
+    assert!(matches!(
+        service.ensure_tenant(CreateTenantInput {
+            domain: Some("another.example.test".into()),
+            ..input.clone()
+        }).await,
+        Err(TenantError::ProvisioningDomainMismatch(slug)) if slug == "provisioned-site"
+    ));
+    assert!(matches!(
+        service
+            .ensure_tenant(CreateTenantInput {
+                domain: Some("shop.example.test..".into()),
+                ..input.clone()
+            })
+            .await,
+        Err(TenantError::Validation(_))
+    ));
+    let (no_domain_assertion, changed) = service
+        .ensure_tenant(CreateTenantInput {
+            domain: None,
+            ..input
+        })
+        .await
+        .unwrap();
+    assert!(!changed);
+    assert_eq!(
+        no_domain_assertion.domain.as_deref(),
+        Some("shop.example.test")
+    );
+    assert_eq!(SysEvents::find().all(&db).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn tenant_crud_flow() {
     let db = setup_db().await;
     let service = outbox_service(db.clone());

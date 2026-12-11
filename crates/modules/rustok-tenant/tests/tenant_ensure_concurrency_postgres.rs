@@ -118,12 +118,15 @@ async fn postgres_concurrent_ensure_tenant_replays_unique_winner() -> TestResult
         let input = CreateTenantInput {
             name: "Concurrent Ensure Tenant".to_string(),
             slug: slug.clone(),
-            domain: None,
+            domain: Some("ensure-race.example.test".into()),
         };
         let service_a = outbox_service(test_db.db_a.clone());
         let service_b = outbox_service(test_db.db_b.clone());
         let input_a = input.clone();
-        let input_b = input;
+        let input_b = CreateTenantInput {
+            domain: Some(" ENSURE-RACE.EXAMPLE.TEST. ".into()),
+            ..input
+        };
 
         let task_a = tokio::spawn(async move { service_a.ensure_tenant(input_a).await });
         let task_b = tokio::spawn(async move { service_b.ensure_tenant(input_b).await });
@@ -154,6 +157,8 @@ async fn postgres_concurrent_ensure_tenant_replays_unique_winner() -> TestResult
         assert_eq!(first.0.id, second.0.id);
         assert_eq!(first.0.slug, slug);
         assert_eq!(second.0.slug, slug);
+        assert_eq!(first.0.domain.as_deref(), Some("ensure-race.example.test"));
+        assert_eq!(first.0.domain, second.0.domain);
         assert_ne!(first.1, second.1);
         assert_eq!(
             [first.1, second.1]
