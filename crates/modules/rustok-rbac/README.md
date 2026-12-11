@@ -197,8 +197,10 @@ deletes or hides roles or their grants — the module's grants become
 The server appends exact previous and new assignments for interactive
 replacements in `rbac_role_assignment_history`. Apply the owner migration in
 a maintenance window before deploying the updated writer. There is no backfill.
-Next Admin and Leptos still show current assignments only; the bounded,
-permission-checked history reader remains tracked in the
+Next Admin and Leptos display the read-only history for direct sessions with
+both `logs:list` and `users:manage`. The owner revalidates the same session and
+permissions before and after each tenant-bound page. No export is exposed.
+PostgreSQL runtime evidence remains tracked in the
 [implementation plan](docs/implementation-plan.md#p1--operator-parity-and-lifecycle).
 
 Role deletion cannot revoke artifact grants or erase their operation receipts.

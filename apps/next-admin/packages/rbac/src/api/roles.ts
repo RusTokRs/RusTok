@@ -107,6 +107,7 @@ query Roles {
 
 export const RBAC_OVERVIEW_QUERY = `
 query RbacOverview {
+  rbacRoleAssignmentHistoryAllowed
   rbacWriteCapabilities { manageRoleDefinitions assignUserRoles }
   roles { ${ROLE_FIELDS} }
   platformPermissions { ${PERMISSION_FIELDS} }
@@ -169,6 +170,7 @@ export interface RbacWriteCapabilities {
 }
 
 export interface RbacOverview {
+  rbacRoleAssignmentHistoryAllowed: boolean;
   rbacWriteCapabilities: RbacWriteCapabilities;
   roles: RoleInfo[];
   platformPermissions: PlatformPermissionItem[];
@@ -187,6 +189,7 @@ export async function loadRbacOverview(opts: GqlOpts = {}): Promise<RbacOverview
   }
   return {
     ...data,
+    rbacRoleAssignmentHistoryAllowed: data.rbacRoleAssignmentHistoryAllowed === true,
     rbacWriteCapabilities: {
       manageRoleDefinitions: data.rbacWriteCapabilities?.manageRoleDefinitions === true,
       assignUserRoles: data.rbacWriteCapabilities?.assignUserRoles === true

@@ -163,3 +163,24 @@ pub async fn fetch_assignable_roles(
     )
     .await
 }
+
+/// Keep journal requests in their verified tenant/session and transport.
+pub async fn fetch_role_assignment_history(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    scope: RbacMutationScope,
+    after: Option<String>,
+) -> UiTransportResult<crate::model::RoleAssignmentHistoryPage> {
+    let native_scope = scope.clone();
+    let native_after = after.clone();
+    execute_transport_policy(
+        "rbac.role_assignment_history",
+        selected_transport_path(),
+        UiTransportRetrySafety::SafeToRetry,
+        false,
+        || native_server_adapter::role_assignment_history_native(native_scope, native_after),
+        || graphql_adapter::fetch_role_assignment_history(token, tenant_slug, locale, scope, after),
+    )
+    .await
+}

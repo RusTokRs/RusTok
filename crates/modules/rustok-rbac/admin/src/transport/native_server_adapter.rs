@@ -183,6 +183,8 @@ pub async fn fetch_bootstrap_native() -> Result<RbacAdminBootstrap, ServerFnErro
 
         let write = RbacWriteCapabilities::from_admitted_permissions(&auth.permissions);
         Ok(RbacAdminBootstrap {
+            role_assignment_history_allowed: !auth.session_id.is_nil()
+                && rustok_rbac::has_role_assignment_history_permission(&auth.permissions),
             write_capabilities: crate::model::RbacWriteCapabilities {
                 manage_role_definitions: write.manage_role_definitions,
                 assign_user_roles: write.assign_user_roles,
@@ -479,6 +481,33 @@ pub async fn assignable_roles_native(
     #[cfg(not(feature = "ssr"))]
     {
         let _ = (scope, user_id);
+        Err(ServerFnError::new(
+            "Native RBAC reads require the SSR adapter",
+        ))
+    }
+}
+
+#[server(prefix = "/api/fn", endpoint = "rbac/role-assignment-history")]
+pub async fn role_assignment_history_native(
+    scope: RbacMutationScope,
+    after: Option<String>,
+) -> Result<crate::model::RoleAssignmentHistoryPage, ServerFnError> {
+    #[cfg(feature = "ssr")]
+    {
+        use super::documents::{ROLE_ASSIGNMENT_HISTORY_QUERY, RoleAssignmentHistoryData};
+        let data = execute_scoped_owner_request(
+            ROLE_ASSIGNMENT_HISTORY_QUERY,
+            serde_json::json!({ "after": after }),
+            scope,
+        )
+        .await?;
+        serde_json::from_value::<RoleAssignmentHistoryData>(data)
+            .map(|response| response.rbac_role_assignment_history)
+            .map_err(|_| ServerFnError::new("Invalid RBAC role history response"))
+    }
+    #[cfg(not(feature = "ssr"))]
+    {
+        let _ = (scope, after);
         Err(ServerFnError::new(
             "Native RBAC reads require the SSR adapter",
         ))

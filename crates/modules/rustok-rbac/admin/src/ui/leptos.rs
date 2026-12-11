@@ -1,8 +1,8 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use rustok_auth_ui::ui::leptos::hooks::{use_current_user, use_tenant, use_token};
-use rustok_grid::{ColumnFilters, GridPagination, RowSelection};
-use rustok_grid_leptos::DataGrid;
+use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_current_user, use_tenant, use_token};
+use rustok_grid::{ColumnFilters, GridColumnDef, GridPagination, RowSelection};
+use rustok_grid_leptos::{DataGrid, GridCursorPagination};
 use rustok_ui_core::UiRouteContext;
 use rustok_ui_leptos::{Button, ButtonVariant, Input, Label, Select, SelectOption, Size, Textarea};
 
@@ -33,6 +33,8 @@ pub fn RbacAdmin() -> impl IntoView {
     let token = use_token();
     let tenant = use_tenant();
     let current_user = use_current_user();
+    let auth = use_auth();
+    let client_scope = Signal::derive(move || auth.client_scope());
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let locale_source = locale.clone();
     let (refresh_epoch, set_refresh_epoch) = signal(0_u64);
@@ -46,9 +48,10 @@ pub fn RbacAdmin() -> impl IntoView {
                 current_user.get(),
                 locale_source.clone(),
                 refresh_epoch.get(),
+                client_scope.get(),
             )
         },
-        move |(token, tenant, user, locale, _)| async move {
+        move |(token, tenant, user, locale, _, _)| async move {
             transport::fetch_bootstrap(token, tenant, locale, user).await
         },
     );
@@ -110,6 +113,27 @@ pub fn RbacAdmin() -> impl IntoView {
                             let permission_rows = build_rbac_permission_rows(&data.module_permissions, &data.roles);
                             let role_token = token.get();
                             let role_tenant = tenant.get();
+                            let observed_client = client_scope.get();
+                            let history = mutation_scope.clone().filter(|scope| {
+                                observed_client.is_ready() && data.role_assignment_history_allowed
+                                    && !data.tenant_slug.is_empty()
+                                    && role_tenant.as_deref() == Some(data.tenant_slug.as_str())
+                                    && scope.matches_browser_session(
+                                        role_token.as_deref()
+                                            .and_then(rustok_auth_ui::core::session_id_from_access_token)
+                                            .and_then(|id| id.parse::<uuid::Uuid>().ok()),
+                                    )
+                            }).map(|scope| {
+                                let token_at_open = StoredValue::new(role_token.clone());
+                                let tenant_at_open = StoredValue::new(role_tenant.clone());
+                                let is_current = Signal::derive(move || {
+                                    client_scope.get() == observed_client
+                                        && token.with(|value| token_at_open.with_value(|expected| value == expected))
+                                        && tenant.with(|value| tenant_at_open.with_value(|expected| value == expected))
+                                });
+                                view! { <RoleAssignmentHistory scope=scope token=role_token.clone()
+                                    tenant=role_tenant.clone() locale=loc.clone() is_current=is_current /> }
+                            });
 
                             view! {
                                 <section class="grid gap-4 lg:grid-cols-3">
@@ -170,6 +194,7 @@ pub fn RbacAdmin() -> impl IntoView {
                                 />
 
                                 <RbacPermissionsGridSection rows=permission_rows locale=loc.clone() />
+                                {history}
                             }
                             .into_any()
                         }
@@ -1124,5 +1149,151 @@ fn RbacPermissionsGridSection(
                 filters=filters
             />
         </section>
+    }
+}
+
+#[component]
+fn RoleAssignmentHistory(
+    scope: RbacMutationScope,
+    token: Option<String>,
+    tenant: Option<String>,
+    locale: Option<String>,
+    is_current: Signal<bool>,
+) -> impl IntoView {
+    use crate::model::RoleAssignmentHistoryEntry;
+    let request = StoredValue::new((scope, token, tenant, locale.clone()));
+    let loc = StoredValue::new(locale);
+    let label =
+        move |key: &str, fallback: &str| loc.with_value(|loc| t(loc.as_deref(), key, fallback));
+    let navigation = RwSignal::new((0u64, Vec::<String>::new()));
+    let open = RwSignal::new(false);
+    let data = loaded_resource(
+        move || {
+            navigation.with(|(revision, cursors)| {
+                (
+                    *revision,
+                    cursors.last().cloned(),
+                    open.get() && is_current.get(),
+                )
+            })
+        },
+        move |(revision, after, admitted)| {
+            let request = admitted.then(|| request.get_value());
+            async move {
+                let expected_after = after.clone();
+                let page = match request {
+                    Some((scope, token, tenant, locale)) => {
+                        transport::fetch_role_assignment_history(
+                            token, tenant, locale, scope, after,
+                        )
+                        .await
+                        .map_err(|error| error.to_string())
+                        .and_then(|page| {
+                            if page.matches_request(expected_after.as_deref()) {
+                                Ok(Some(page))
+                            } else {
+                                Err("Invalid RBAC role history response".into())
+                            }
+                        })
+                    }
+                    None => Ok(None),
+                };
+                (revision, page)
+            }
+        },
+    );
+    let columns = StoredValue::new(vec![
+        GridColumnDef::new("time", label("rbac.history.time", "Time (UTC)")).width(235),
+        GridColumnDef::new("actor", label("rbac.history.actor", "Changed by")).width(290),
+        GridColumnDef::new("user", label("rbac.history.user", "User")).width(290),
+        GridColumnDef::new("before", label("rbac.history.before", "Previous roles")).width(245),
+        GridColumnDef::new("after", label("rbac.history.after", "Assigned role")).width(225),
+    ]);
+    let reset = move || {
+        navigation.update(|(generation, cursors)| {
+            *generation = generation.wrapping_add(1);
+            cursors.clear();
+        })
+    };
+    view! {
+        <Show when=move || is_current.get()>
+            <section class="space-y-4 rounded-2xl border border-border bg-card p-6">
+                <div class="flex flex-wrap items-center justify-between gap-3">
+                    <h2 class="text-lg font-semibold">{label("rbac.history.title", "Role assignment history")}</h2>
+                    <Button variant=ButtonVariant::Outline on_click=Box::new(move || {
+                        if is_current.get_untracked() {
+                            reset();
+                            open.set(true);
+                        }
+                    })>
+                        {move || if open.get() { label("rbac.history.refresh", "Refresh") }
+                        else { label("rbac.history.open", "View history") }}
+                    </Button>
+                </div>
+                <Show when=move || open.get()>
+                    <Suspense fallback=move || view! { <p role="status">{label("rbac.history.loading", "Loading history…")}</p> }>
+                        {move || {
+                            let generation = navigation.with(|nav| nav.0);
+                            match data.get().filter(|(revision, _)| *revision == generation && is_current.get()) {
+                                Some((_, Ok(Some(page)))) => {
+                                    let has_previous = navigation.with(|nav| !nav.1.is_empty());
+                                    let pager = GridCursorPagination {
+                                        on_previous: has_previous.then(|| Callback::new(move |_| {
+                                            if is_current.get_untracked() {
+                                                navigation.update(|(revision, cursors)| {
+                                                    if *revision == generation && cursors.pop().is_some() {
+                                                        *revision = revision.wrapping_add(1);
+                                                    }
+                                                });
+                                            }
+                                        })),
+                                        on_next: page.next_after.map(|after| Callback::new(move |_| {
+                                            if is_current.get_untracked() {
+                                                navigation.update(|(revision, cursors)| {
+                                                    if *revision == generation && !cursors.contains(&after) {
+                                                        cursors.push(after.clone());
+                                                        *revision = revision.wrapping_add(1);
+                                                    }
+                                                });
+                                            }
+                                        })),
+                                    };
+                                    let rows = StoredValue::new(page.items);
+                                    let cells = Callback::new(move |(row, column): (RoleAssignmentHistoryEntry, String)| {
+                                        match column.as_str() {
+                                            "time" => {
+                                                let datetime = row.occurred_at.clone();
+                                                view! { <time datetime=datetime>{row.occurred_at}</time> }.into_any()
+                                            },
+                                            "actor" => view! { <code>{row.actor_id.to_string()}</code> }.into_any(),
+                                            "user" => view! { <code>{row.user_id.to_string()}</code> }.into_any(),
+                                            "before" if row.previous_roles.is_empty() => "—".into_any(),
+                                            "before" => view! { <ul>{row.previous_roles.into_iter().map(|role| view! {
+                                                <li><code title=role.id.to_string()>{role.slug}</code></li>
+                                            }).collect_view()}</ul> }.into_any(),
+                                            "after" => view! { <code title=row.assigned_role.id.to_string()>{row.assigned_role.slug}</code> }.into_any(),
+                                            _ => ().into_any(),
+                                        }
+                                    });
+                                    view! {
+                                        <DataGrid columns=columns.get_value()
+                                            data=Signal::derive(move || rows.get_value())
+                                            key_fn=|row: &RoleAssignmentHistoryEntry| row.cursor.clone()
+                                            cell_renderer=cells cursor_pagination=pager allow_infinite_scroll=false
+                                            empty_message=label("rbac.history.empty", "No recorded role changes.")
+                                            aria_label=label("rbac.history.title", "Role assignment history")
+                                        />
+                                    }.into_any()
+                                }
+                                Some((_, Err(_))) => view! {
+                                    <p role="alert" class="text-destructive">{label("rbac.history.error", "Role history could not be loaded.")}</p>
+                                }.into_any(),
+                                _ => view! { <p role="status">{label("rbac.history.loading", "Loading history…")}</p> }.into_any(),
+                            }
+                        }}
+                    </Suspense>
+                </Show>
+            </section>
+        </Show>
     }
 }

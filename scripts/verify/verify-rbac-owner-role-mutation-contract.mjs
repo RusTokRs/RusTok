@@ -278,7 +278,7 @@ for (const marker of [
 for (const marker of [
   "### P1 \u2014 operator parity and lifecycle",
   "- [x] Keep custom-role and arbitrary permission mutation ownership in the RBAC GraphQL owner resolvers.",
-  "- [ ] Specify history-read admission and bounded pagination, then wire the",
+  "- [x] Wire the same direct-session history read to Next Admin and Leptos,",
   "- [ ] Identify idempotent, non-authoritative event consumers.",
 ]) requireText(sources.plan, marker, `${files.plan}: broader P1 remains open`);
 for (const marker of [

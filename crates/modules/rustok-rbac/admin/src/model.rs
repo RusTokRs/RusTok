@@ -11,6 +11,7 @@ pub struct RbacAdminBootstrap {
     pub roles: Vec<RbacRoleInfo>,
     pub write_capabilities: RbacWriteCapabilities,
     pub mutation_scope: Option<RbacMutationScope>,
+    pub role_assignment_history_allowed: bool,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -36,6 +37,13 @@ pub enum RbacMutationScope {
 pub const MUTATION_SCOPE_CHANGED: &str = "Reload RBAC before changing roles in the current session";
 
 impl RbacMutationScope {
+    pub(crate) fn matches_browser_session(&self, session: Option<Uuid>) -> bool {
+        let session_id = match self {
+            Self::Native { session_id, .. } | Self::Graphql { session_id, .. } => *session_id,
+        };
+        !session_id.is_nil() && session == Some(session_id)
+    }
+
     #[cfg(any(feature = "ssr", test))]
     pub fn matches_native(&self, tenant_id: Uuid, session_id: Uuid) -> bool {
         !tenant_id.is_nil()
@@ -206,4 +214,57 @@ impl RbacRoleUpdate {
             || !matches!(self.description, RbacRoleDescriptionPatch::Keep)
             || self.grants.is_some()
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleAssignmentHistoryPage {
+    pub items: Vec<RoleAssignmentHistoryEntry>,
+    pub next_after: Option<String>,
+}
+
+impl RoleAssignmentHistoryPage {
+    pub(crate) fn matches_request(&self, after: Option<&str>) -> bool {
+        let mut seen = std::collections::HashSet::new();
+        self.items.len() <= 20
+            && self.items.iter().all(|entry| {
+                !entry.cursor.is_empty()
+                    && entry.cursor.len() <= 65
+                    && Some(entry.cursor.as_str()) != after
+                    && seen.insert(entry.cursor.as_str())
+                    && !entry.actor_id.is_nil()
+                    && !entry.user_id.is_nil()
+                    && !entry.occurred_at.is_empty()
+                    && !entry.assigned_role.id.is_nil()
+                    && entry
+                        .previous_roles
+                        .iter()
+                        .all(|role| !role.id.is_nil() && !role.slug.is_empty())
+                    && !entry.assigned_role.slug.is_empty()
+            })
+            && self.next_after.as_ref().is_none_or(|cursor| {
+                self.items.len() == 20
+                    && self
+                        .items
+                        .last()
+                        .is_some_and(|entry| &entry.cursor == cursor)
+            })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoleAssignmentHistoryEntry {
+    pub cursor: String,
+    pub actor_id: Uuid,
+    pub user_id: Uuid,
+    pub occurred_at: String,
+    pub previous_roles: Vec<HistoricalRole>,
+    pub assigned_role: HistoricalRole,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoricalRole {
+    pub id: Uuid,
+    pub slug: String,
 }

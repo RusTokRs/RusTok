@@ -42,6 +42,7 @@ function OverviewLoader({ tenantSlug, tenantId, expectedSessionId, onAuthorityCh
   return <RbacView roles={result.data.roles}
     platformPermissions={result.data.platformPermissions}
     writeCapabilities={result.data.rbacWriteCapabilities}
+    historyAllowed={result.data.rbacRoleAssignmentHistoryAllowed}
     onAuthorityChanged={onAuthorityChanged}
     tenantSlug={tenantSlug} tenantId={tenantId} expectedSessionId={expectedSessionId} />;
 }

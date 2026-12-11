@@ -57,3 +57,15 @@ rbac-roles-assignSuccess = Role assigned.
 
 rbac-roles-readOnlyScope = Role changes are unavailable in this view. Reload RBAC before editing.
 rbac-roles-reload = Reload RBAC
+
+rbac-history-title = Role assignment history
+rbac-history-time = Time (UTC)
+rbac-history-actor = Changed by
+rbac-history-user = User
+rbac-history-before = Previous roles
+rbac-history-after = Assigned role
+rbac-history-refresh = Refresh
+rbac-history-loading = Loading history…
+rbac-history-error = Role history could not be loaded.
+rbac-history-empty = No recorded role changes.
+rbac-history-open = View history

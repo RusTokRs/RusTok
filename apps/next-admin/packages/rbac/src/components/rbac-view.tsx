@@ -17,6 +17,7 @@ import {
 } from '@tabler/icons-react';
 import type { PlatformPermissionItem, RbacWriteCapabilities, RoleInfo } from '../api/roles';
 import { RolesTable } from './roles-table';
+import { AssignmentHistory } from './assignment-history';
 import { PermissionsTable } from './permissions-table';
 import { AssignRoleDialog } from './assign-role-dialog';
 import { CreateRoleDialog } from './create-role-dialog';
@@ -27,6 +28,7 @@ interface RbacViewProps {
   roles: RoleInfo[];
   platformPermissions: PlatformPermissionItem[];
   writeCapabilities: RbacWriteCapabilities;
+  historyAllowed: boolean;
   onAuthorityChanged: () => void;
   token?: string | null;
   tenantSlug: string;
@@ -38,6 +40,7 @@ export function RbacView({
   roles: initialRoles,
   platformPermissions,
   writeCapabilities,
+  historyAllowed,
   onAuthorityChanged,
   token,
   tenantSlug,
@@ -104,6 +107,7 @@ export function RbacView({
               <IconKey className='h-4 w-4' />
               <span>{t('tab-permissions')}</span>
             </TabsTrigger>
+            {historyAllowed && <TabsTrigger value='assignment-history'>{t('history-title')}</TabsTrigger>}
           </TabsList>
 
           <div className='flex items-center gap-2'>
@@ -144,6 +148,11 @@ export function RbacView({
             platformPermissions={platformPermissions}
           />
         </TabsContent>
+        {historyAllowed && (
+          <TabsContent value='assignment-history' className='mt-4'>
+            <AssignmentHistory tenantId={tenantId} tenantSlug={tenantSlug} expectedSessionId={expectedSessionId} />
+          </TabsContent>
+        )}
       </Tabs>
 
       {/* Create Custom Role Dialog */}

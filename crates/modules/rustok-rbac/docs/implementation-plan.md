@@ -579,9 +579,10 @@ incident trace still requires owner execution evidence.
   verified transition time in the same transaction as an operator replacement.
   The [history ADR](../../../../DECISIONS/2026-12-11-rbac-role-assignment-history.md)
   defines capture and tenant lifecycle.
-- [ ] Specify history-read admission and bounded pagination, then wire the
-  same owner read to Next Admin and Leptos. Do not infer older assignments
-  from effective role labels or generic user updates.
+- [x] Wire the same direct-session history read to Next Admin and Leptos,
+  with both `logs:list` and `users:manage` and tenant-bound keyset pagination.
+  Do not infer older assignments from effective role labels or generic updates.
+- [ ] Verify live history transport and PostgreSQL rollout and contention.
 - [ ] Complete incident and live negative transport evidence.
 
 ### P2 — deferred hard delete and promotion

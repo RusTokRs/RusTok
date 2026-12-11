@@ -37,6 +37,19 @@ pub trait RbacGraphqlRoleWriter: Send + Sync {
         ))
     }
 
+    /// Read-only history in the same verified control-plane session.
+    async fn list_role_assignment_history(
+        &self,
+        _tenant_id: Uuid,
+        _actor_id: Uuid,
+        _session_id: Uuid,
+        _after: Option<String>,
+    ) -> Result<crate::RoleAssignmentHistoryPage, RbacGraphqlRoleWriteError> {
+        Err(RbacGraphqlRoleWriteError::Internal(
+            "RBAC role history is unavailable".into(),
+        ))
+    }
+
     /// Assign the exact tenant role selected by the caller. Implementations
     /// must check UUID and slug in the same transaction that writes membership.
     async fn assign_user_role(

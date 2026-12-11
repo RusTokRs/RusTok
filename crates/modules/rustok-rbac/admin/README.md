@@ -26,6 +26,14 @@ from that fresh list to send another command.
 - `src/transport/` - build-profile selected native/GraphQL facade, shared operation documents, and both adapters.
 - `src/ui/leptos.rs` - Leptos render/bind adapter with role create/update/delete and assignment.
 
+## Role assignment history
+
+The read-only shared grid appears only for a direct session with both
+`logs:list` and `users:manage`. Native and standalone clients execute the same
+owner query without fallback. The section fetches when opened, passes the
+original bound tenant and session, hides old rows on context changes, and
+uses the owner's cursor for each page.
+
 ## Interactions
 
 - Consumed by `apps/admin` via manifest-driven `build.rs` code generation.

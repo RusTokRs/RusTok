@@ -1,6 +1,7 @@
 pub(super) const RBAC_ADMIN_BOOTSTRAP_QUERY: &str = r#"
 query RbacAdminBootstrap {
   rbacWriteCapabilities { manageRoleDefinitions assignUserRoles }
+  rbacRoleAssignmentHistoryAllowed
   roles {
     id
     grantSnapshot
@@ -318,4 +319,19 @@ query AssignableUserRoles($userId: UUID!) {
 #[serde(rename_all = "camelCase")]
 pub struct AssignableRolesData {
     pub assignable_user_roles: Vec<crate::model::AssignableRole>,
+}
+
+pub(super) const ROLE_ASSIGNMENT_HISTORY_QUERY: &str = r#"
+query RbacRoleAssignmentHistory($after: String) {
+  rbacRoleAssignmentHistory(after: $after) {
+    items { cursor actorId userId occurredAt previousRoles { id slug } assignedRole { id slug } }
+    nextAfter
+  }
+}
+"#;
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RoleAssignmentHistoryData {
+    pub rbac_role_assignment_history: crate::model::RoleAssignmentHistoryPage,
 }

@@ -920,6 +920,16 @@ rbac-title = Roles & Permissions
 rbac-subtitle = Manage access control, system roles, custom roles, and fine-grained permissions across all platform modules.
 # plural-exempt: parenthesized count label needs no agreement
 rbac-tab-roles = Roles ({ $count })
+rbac-history-title = Role assignment history
+rbac-history-time = Time (UTC)
+rbac-history-actor = Changed by
+rbac-history-user = User
+rbac-history-before = Previous roles
+rbac-history-after = Assigned role
+rbac-history-refresh = Refresh
+rbac-history-loading = Loading history…
+rbac-history-error = Role history could not be loaded.
+rbac-history-empty = No recorded role changes.
 rbac-tab-permissions = Permissions Catalog
 rbac-btn-create-role = Create Role
 rbac-btn-assign-role = Assign Role to User

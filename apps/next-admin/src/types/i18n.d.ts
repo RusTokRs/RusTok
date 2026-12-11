@@ -2032,6 +2032,26 @@ export type AppMessageKey =
   | 'rbac.field.slug.help'
   | 'rbac-field-slug-placeholder'
   | 'rbac.field.slug.placeholder'
+  | 'rbac-history-actor'
+  | 'rbac.history.actor'
+  | 'rbac-history-after'
+  | 'rbac.history.after'
+  | 'rbac-history-before'
+  | 'rbac.history.before'
+  | 'rbac-history-empty'
+  | 'rbac.history.empty'
+  | 'rbac-history-error'
+  | 'rbac.history.error'
+  | 'rbac-history-loading'
+  | 'rbac.history.loading'
+  | 'rbac-history-refresh'
+  | 'rbac.history.refresh'
+  | 'rbac-history-time'
+  | 'rbac.history.time'
+  | 'rbac-history-title'
+  | 'rbac.history.title'
+  | 'rbac-history-user'
+  | 'rbac.history.user'
   | 'rbac-load-error-desc'
   | 'rbac.load.error.desc'
   | 'rbac-load-error-title'
@@ -5340,6 +5360,26 @@ export interface AppMessageArgs {
   'rbac.field.slug.help'?: Record<string, never>;
   'rbac-field-slug-placeholder'?: Record<string, never>;
   'rbac.field.slug.placeholder'?: Record<string, never>;
+  'rbac-history-actor'?: Record<string, never>;
+  'rbac.history.actor'?: Record<string, never>;
+  'rbac-history-after'?: Record<string, never>;
+  'rbac.history.after'?: Record<string, never>;
+  'rbac-history-before'?: Record<string, never>;
+  'rbac.history.before'?: Record<string, never>;
+  'rbac-history-empty'?: Record<string, never>;
+  'rbac.history.empty'?: Record<string, never>;
+  'rbac-history-error'?: Record<string, never>;
+  'rbac.history.error'?: Record<string, never>;
+  'rbac-history-loading'?: Record<string, never>;
+  'rbac.history.loading'?: Record<string, never>;
+  'rbac-history-refresh'?: Record<string, never>;
+  'rbac.history.refresh'?: Record<string, never>;
+  'rbac-history-time'?: Record<string, never>;
+  'rbac.history.time'?: Record<string, never>;
+  'rbac-history-title'?: Record<string, never>;
+  'rbac.history.title'?: Record<string, never>;
+  'rbac-history-user'?: Record<string, never>;
+  'rbac.history.user'?: Record<string, never>;
   'rbac-load-error-desc'?: Record<string, never>;
   'rbac.load.error.desc'?: Record<string, never>;
   'rbac-load-error-title'?: Record<string, never>;
@@ -8649,6 +8689,26 @@ export interface AppMessages {
   'rbac.field.slug.help': Record<string, never>;
   'rbac-field-slug-placeholder': Record<string, never>;
   'rbac.field.slug.placeholder': Record<string, never>;
+  'rbac-history-actor': Record<string, never>;
+  'rbac.history.actor': Record<string, never>;
+  'rbac-history-after': Record<string, never>;
+  'rbac.history.after': Record<string, never>;
+  'rbac-history-before': Record<string, never>;
+  'rbac.history.before': Record<string, never>;
+  'rbac-history-empty': Record<string, never>;
+  'rbac.history.empty': Record<string, never>;
+  'rbac-history-error': Record<string, never>;
+  'rbac.history.error': Record<string, never>;
+  'rbac-history-loading': Record<string, never>;
+  'rbac.history.loading': Record<string, never>;
+  'rbac-history-refresh': Record<string, never>;
+  'rbac.history.refresh': Record<string, never>;
+  'rbac-history-time': Record<string, never>;
+  'rbac.history.time': Record<string, never>;
+  'rbac-history-title': Record<string, never>;
+  'rbac.history.title': Record<string, never>;
+  'rbac-history-user': Record<string, never>;
+  'rbac.history.user': Record<string, never>;
   'rbac-load-error-desc': Record<string, never>;
   'rbac.load.error.desc': Record<string, never>;
   'rbac-load-error-title': Record<string, never>;

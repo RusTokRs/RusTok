@@ -49,6 +49,11 @@ pub mod presentation;
 mod repair;
 mod role_assignment_history;
 pub use role_assignment_history::RoleAssignmentHistoryCapture;
+#[cfg(feature = "graphql")]
+pub use role_assignment_history::{
+    HistoricalRole, RoleAssignmentHistoryEntry, RoleAssignmentHistoryPage,
+    RoleAssignmentHistoryReadError, read_role_assignment_history_on,
+};
 mod role_grant_revision;
 mod role_mutation;
 pub mod services;
@@ -71,6 +76,7 @@ pub use artifact_permission_catalog::RbacArtifactPermissionCatalog;
 pub use bootstrap::{RbacRoleAssignmentDbWriter, RbacRoleAssignmentError};
 pub use catalog::BuiltinTenantRbacCatalog;
 pub use consistency::{RbacConsistencyStats, load_consistency_stats};
+pub use control_plane::has_role_assignment_history_permission;
 pub use control_plane::{
     RbacControlPlaneAdmissionError, RbacControlPlanePrincipal, RbacWriteCapabilities,
     TenantPermissionCatalogRecord, TenantRoleOverviewRecord, has_control_plane_read_permission,

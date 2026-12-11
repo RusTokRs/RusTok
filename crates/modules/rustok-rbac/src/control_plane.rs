@@ -58,6 +58,32 @@ pub fn has_control_plane_read_permission(permissions: &[Permission]) -> bool {
     )
 }
 
+/// View exact historical assignments only with both audit and user-management grants.
+pub fn has_role_assignment_history_permission(permissions: &[Permission]) -> bool {
+    [Permission::LOGS_LIST, Permission::USERS_MANAGE]
+        .iter()
+        .all(|required| rustok_api::has_effective_permission(permissions, required))
+}
+
+#[cfg(test)]
+#[test]
+fn role_assignment_history_requires_both_grants() {
+    assert!(!has_role_assignment_history_permission(&[
+        Permission::LOGS_LIST
+    ]));
+    assert!(!has_role_assignment_history_permission(&[
+        Permission::USERS_MANAGE
+    ]));
+    assert!(!has_role_assignment_history_permission(&[
+        Permission::LOGS_LIST,
+        Permission::USERS_READ,
+    ]));
+    assert!(has_role_assignment_history_permission(&[
+        Permission::LOGS_LIST,
+        Permission::USERS_MANAGE,
+    ]));
+}
+
 pub(crate) const ROLE_DEFINITION_PERMISSIONS: &[Permission] =
     &[Permission::SETTINGS_MANAGE, Permission::USERS_MANAGE];
 

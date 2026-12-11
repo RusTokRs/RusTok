@@ -36,6 +36,14 @@ GraphQL, and server actions must perform their own access checks.
 
 The dashboard shell loads module availability through the same-origin browser BFF, not the removed Auth.js bearer projection. Explicit expected-session IDs constrain these requests; changing session or refreshing the dashboard invalidates the previous observation. A missing or failed policy never mounts the restricted shell.
 
+## Role assignment history
+
+The Roles workspace shows a read-only history tab only for a direct session
+with both `logs:list` and `users:manage`. The shared grid requests one page
+from `rbacRoleAssignmentHistory` in the original tenant/session. It shows
+the recorded actor and target IDs, UTC time and exact previous/new roles.
+Refresh starts from the newest page. No current name or role lookup is used.
+
 ## Filtering
 
 `useFilteredNavItems()` applies two synchronous UX filters:

@@ -62,6 +62,7 @@ struct GraphqlBootstrapData {
     roles: Vec<GraphqlRoleInfo>,
     platform_permissions: Vec<GraphqlPermissionItem>,
     rbac_write_capabilities: RbacWriteCapabilities,
+    rbac_role_assignment_history_allowed: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -160,6 +161,7 @@ pub async fn fetch_bootstrap(
 
     Ok(RbacAdminBootstrap {
         write_capabilities: response.rbac_write_capabilities,
+        role_assignment_history_allowed: response.rbac_role_assignment_history_allowed,
         mutation_scope,
         tenant_slug: tenant_slug.unwrap_or_default(),
         current_user_id: user.id,
@@ -332,4 +334,24 @@ pub async fn fetch_assignable_roles(
     )
     .await?;
     Ok(response.assignable_user_roles)
+}
+
+pub(super) async fn fetch_role_assignment_history(
+    token: Option<String>,
+    tenant_slug: Option<String>,
+    locale: Option<String>,
+    scope: RbacMutationScope,
+    after: Option<String>,
+) -> Result<crate::model::RoleAssignmentHistoryPage, String> {
+    use super::documents::{ROLE_ASSIGNMENT_HISTORY_QUERY, RoleAssignmentHistoryData};
+    let response: RoleAssignmentHistoryData = execute_scoped_graphql_request(
+        &scope,
+        ROLE_ASSIGNMENT_HISTORY_QUERY,
+        json!({ "after": after }),
+        token,
+        tenant_slug,
+        locale,
+    )
+    .await?;
+    Ok(response.rbac_role_assignment_history)
 }

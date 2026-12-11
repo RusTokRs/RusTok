@@ -74,11 +74,22 @@ entries. No names, email addresses, credential identifiers, tokens, or grant
 lists are stored. Entries are retained for the tenant's lifetime in this
 slice. Tenant hard deletion cascades only that tenant's entries, with
 PostgreSQL NOWAIT admission of the child relation and rows; SQLite serializes
-writers. There is no journal purge, export, or operator read surface yet.
-The read phase must define authorized access, query bounds, and any separately
-authorized retention/export policy before exposure. The credential context
-is checked by the host and is not copied into history. Channel and locale
-do not affect assignment scope; timestamps are UTC.
+writers. There is no journal purge or export operation.
+
+The tenant-wide read requires a matching direct session and both `logs:list`
+and `users:manage`. General RBAC catalog access, either grant by itself,
+delegated OAuth, and service credentials do not admit a read. The host
+verifies the exact original session and permission scope before and after
+each page. It neither refreshes nor widens the caller's authority. The
+credential context is not copied into history. Channel and locale do not
+affect the assignment scope; timestamps are UTC.
+
+Both admin hosts use `rbacRoleAssignmentHistory(after: String)` through
+their verified session transport. The owner returns at most 20 rows from the
+routed tenant ordered by irreversible generation descending. The cursor
+identifies a position and is tenant-bound, not an authorization proof.
+The query uses the existing primary key. No lookup in live user or role
+tables rewrites the historical snapshot.
 
 ## Events and projections
 
@@ -110,12 +121,13 @@ Verify schema registration, exact built-in and custom membership evidence,
 multi-membership repair, no-op, rollback on append/outbox failure, and tenant
 cascade behavior. The SQLite owner regression covers exact snapshots, rollback,
 suppressed writes, live role deletion, and tenant cascade. PostgreSQL rollout
-and contention verification and both admin readers remain pending.
+and contention verification remain pending. Focused read regressions cover
+tenant-bound continuations and the need for both permissions.
 
 
 ## Consequences
 
 A role update requiring a new history row fails closed if that row cannot
 be persisted. The feature adds two membership reads and one owner append
-with readback per actual interactive replacement. Read API and both admin
-views remain separate work.
+with readback per actual interactive replacement. Both admin views are
+read-only and show IDs and historical role slugs, not profile details.

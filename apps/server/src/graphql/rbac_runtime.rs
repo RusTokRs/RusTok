@@ -51,6 +51,63 @@ impl RbacGraphqlRoleWriter for ServerRbacGraphqlRoleWriter {
             .map_err(map_auth_admin_error)
     }
 
+    async fn list_role_assignment_history(
+        &self,
+        tenant_id: Uuid,
+        actor_id: Uuid,
+        session_id: Uuid,
+        after: Option<String>,
+    ) -> Result<rustok_rbac::RoleAssignmentHistoryPage, RbacGraphqlRoleWriteError> {
+        use crate::services::rbac_request_scope::{
+            bind_admin_context, checked_permissions_for, ensure_scope_authority,
+        };
+        use rustok_rbac::RoleAssignmentHistoryReadError;
+
+        let denied = || {
+            RbacGraphqlRoleWriteError::Forbidden(
+                "A direct session with logs:list and users:manage is required".into(),
+            )
+        };
+        let verify = || async {
+            let context = bind_admin_context(
+                tenant_id,
+                actor_id,
+                rustok_api::AuthPrincipalKind::DirectUser,
+                None,
+            )
+            .map_err(|_| denied())?;
+            if !matches!(context.credential_authority,
+                rustok_auth::CredentialAuthority::DirectSession { session_id: id, .. }
+                    if !id.is_nil() && id == session_id)
+            {
+                return Err(denied());
+            }
+            let permissions = checked_permissions_for(&tenant_id, &actor_id)
+                .map_err(|_| denied())?
+                .ok_or_else(denied)?;
+            if !rustok_rbac::has_role_assignment_history_permission(&permissions) {
+                return Err(denied());
+            }
+            ensure_scope_authority(Some(&self.db), &tenant_id, &actor_id)
+                .await
+                .map_err(|_| denied())
+        };
+        verify().await?;
+        let page =
+            rustok_rbac::read_role_assignment_history_on(&self.db, tenant_id, after.as_deref())
+                .await;
+        verify().await?;
+        page.map_err(|error| match error {
+            RoleAssignmentHistoryReadError::InvalidCursor => {
+                RbacGraphqlRoleWriteError::Conflict(error.to_string())
+            }
+            RoleAssignmentHistoryReadError::Storage(error) => {
+                tracing::error!(%error, "RBAC role assignment history read failed");
+                RbacGraphqlRoleWriteError::Internal("RBAC role history is unavailable".into())
+            }
+        })
+    }
+
     async fn assign_user_role(
         &self,
         tenant_id: &Uuid,

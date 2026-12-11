@@ -59,3 +59,15 @@ rbac-roles-assignSuccess = Роль назначена.
 
 rbac-roles-readOnlyScope = Изменения ролей в этом представлении недоступны. Обновите RBAC перед редактированием.
 rbac-roles-reload = Обновить RBAC
+
+rbac-history-title = История назначений ролей
+rbac-history-time = Время (UTC)
+rbac-history-actor = Кто изменил
+rbac-history-user = Пользователь
+rbac-history-before = Прежние роли
+rbac-history-after = Назначенная роль
+rbac-history-refresh = Обновить
+rbac-history-loading = Загружаем историю…
+rbac-history-error = Не удалось загрузить историю ролей.
+rbac-history-empty = Нет записей об изменениях ролей.
+rbac-history-open = Открыть историю

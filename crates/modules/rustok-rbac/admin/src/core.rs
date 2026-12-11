@@ -351,6 +351,7 @@ mod tests {
             RbacAdminBootstrap {
                 write_capabilities: Default::default(),
                 mutation_scope: None,
+                role_assignment_history_allowed: false,
                 tenant_slug: "acme".to_string(),
                 current_user_id: "user-1".to_string(),
                 inferred_role: "Admin".to_string(),
@@ -391,6 +392,7 @@ mod tests {
         let make_bootstrap = |count: usize| RbacAdminBootstrap {
             write_capabilities: Default::default(),
             mutation_scope: None,
+            role_assignment_history_allowed: false,
             tenant_slug: "acme".to_string(),
             current_user_id: "user-1".to_string(),
             inferred_role: "Admin".to_string(),
