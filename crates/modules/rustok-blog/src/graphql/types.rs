@@ -174,6 +174,8 @@ pub struct GqlPublicCommentList {
 #[derive(SimpleObject)]
 pub struct GqlModerationCommentListItem {
     pub id: Uuid,
+    /// Decimal string preserves the owner BIGINT exactly in browser clients.
+    pub revision: String,
     pub effective_locale: String,
     pub author_id: Option<Uuid>,
     pub content_preview: String,
@@ -608,6 +610,7 @@ impl From<DomainCommentListItem> for GqlModerationCommentListItem {
     fn from(comment: DomainCommentListItem) -> Self {
         Self {
             id: comment.id,
+            revision: comment.revision.to_string(),
             effective_locale: comment.effective_locale,
             author_id: comment.author_id,
             content_preview: comment.content_preview,

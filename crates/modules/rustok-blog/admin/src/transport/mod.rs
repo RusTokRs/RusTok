@@ -360,11 +360,13 @@ pub(crate) async fn moderate_comment(
     scope: CreationScope,
     comment_id: String,
     command_id: String,
+    expected_revision: String,
     status: BlogModerationStatus,
     locale: Option<String>,
 ) -> Result<BlogModerationOutcome, ApiError> {
     let native_comment_id = comment_id.clone();
     let native_command_id = command_id.clone();
+    let native_expected_revision = expected_revision.clone();
     let native_locale = locale.clone();
     execute_selected_transport(
         "blog/admin/moderate-comment",
@@ -374,6 +376,7 @@ pub(crate) async fn moderate_comment(
                 scope,
                 native_comment_id,
                 native_command_id,
+                native_expected_revision,
                 status,
                 native_locale,
             )
@@ -387,6 +390,7 @@ pub(crate) async fn moderate_comment(
                 tenant_slug,
                 comment_id,
                 command_id,
+                expected_revision,
                 status,
                 locale,
             ).await

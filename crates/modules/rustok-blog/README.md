@@ -544,8 +544,12 @@ native typed outcomes or GraphQL rejection metadata. Attempt-local failures
 remain uncertain and can require operator investigation. A failed live-target
 preflight now permits read-only observation of the exact historical command;
 new commands still require the live Blog target. Legacy deletion receipts
-without surviving target evidence cannot be recovered safely. The owner port still
-lacks a required comment revision for stale-decision admission. Blog now forwards
+without surviving target evidence cannot be recovered safely. Blog moderation now
+retains the observed Comments revision in both admin journals, passes it through
+GraphQL/native/REST and the Comments port (including TCP), and checks it under
+the owner row lock before status/no-op admission. Stale commands are rejected
+without a mutation; exact receipt replay does not re-run CAS. The standalone
+Comments admin direct service path uses the same required CAS. Blog now forwards
 the authenticated moderator and permission ceiling; signed TCP delegation covers
 user moderation, while the explicit system path retains the service bearer.
 Receipts recorded under the previous system actor cannot be safely adopted by a

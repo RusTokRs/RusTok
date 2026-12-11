@@ -518,6 +518,7 @@ impl CommentService {
     fn map_comment_list_item(item: ApiCommentListItem) -> CommentListItem {
         CommentListItem {
             id: item.id,
+            revision: item.revision,
             locale: item.requested_locale,
             effective_locale: item.effective_locale,
             post_id: item.target_id,

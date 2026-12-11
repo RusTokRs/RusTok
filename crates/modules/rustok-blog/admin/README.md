@@ -15,6 +15,9 @@ Leptos admin UI package for the `rustok-blog` module.
 - Exposes Blog-owned Category selection, per-post channel visibility, featured image, localized SEO defaults, and RFC 3339 schedule authoring for drafts through both selected transports.
 - Owns blog CRUD through a module transport facade: SSR/hydrate selects native `#[server]` functions, while standalone CSR selects the parallel GraphQL contract.
 - Owns a comment-moderation workspace in `admin/src/ui/moderation.rs`. Selecting a post loads its non-deleted moderation queue and enables approve, spam and trash actions through the selected native or GraphQL transport.
+- Retains the exact decimal Comments revision with every moderation decision and
+  command ID. Both transports forward it; the owner rejects a stale decision
+  even if the requested status now matches. A confirmed rejection refreshes the queue.
 - Paginates the moderation queue with bounded `page`/`per_page` inputs, resets page state when the selected post changes, and prevents navigation outside the server-reported total.
 - Keeps moderation separate from the post detail query so editors without `blog_posts:manage` retain normal CRUD behavior and reduced GraphQL builds can degrade only the moderation panel.
 - Embeds owner-side post SEO editing through `rustok-seo-panel` instead of relying on a central SEO entity editor.

@@ -14,16 +14,18 @@ pub struct ModerationRequest {
     id: Uuid,
     post_id: Option<String>,
     comment_id: String,
+    expected_revision: String,
     status: BlogModerationStatus,
     locale: Option<String>,
 }
 
 impl ModerationRequest {
-    pub(crate) fn new(post_id: Option<String>, comment_id: String, status: BlogModerationStatus, locale: Option<String>) -> Self {
+    pub(crate) fn new(post_id: Option<String>, comment_id: String, expected_revision: String, status: BlogModerationStatus, locale: Option<String>) -> Self {
         Self {
             id: Uuid::new_v4(),
             post_id,
             comment_id,
+            expected_revision,
             status,
             locale,
         }
@@ -38,6 +40,8 @@ impl ModerationRequest {
     }
 
     pub(crate) fn post_id(&self) -> Option<&str> { self.post_id.as_deref() }
+
+    pub(crate) fn expected_revision(&self) -> &str { &self.expected_revision }
 
     pub(crate) fn status(&self) -> BlogModerationStatus { self.status }
 
@@ -81,6 +85,7 @@ pub(crate) fn moderation_post_id(value: Option<String>) -> Option<String> {
 pub(crate) fn encode_moderation(scope: CreationScope, request: &ModerationRequest) -> Result<String, JournalError> {
     if scope.actor_id.is_nil() || scope.tenant_id.is_nil() || request.id.is_nil()
         || request.post_id.is_none()
+        || !request.expected_revision.parse::<i64>().is_ok_and(|value| value > 0 && value.to_string() == request.expected_revision)
         || moderation_post_id(request.post_id.clone()) != request.post_id
         || moderation_post_id(Some(request.comment_id.clone())).as_deref() != Some(request.comment_id())
     {

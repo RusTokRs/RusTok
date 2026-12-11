@@ -110,10 +110,11 @@ pub(super) async fn moderate_comment(
     scope: CreationScope,
     comment_id: String,
     command_id: String,
+    expected_revision: String,
     status: BlogModerationStatus,
     locale: Option<String>,
 ) -> Result<BlogModerationOutcome, ServerFnError> {
-    blog_admin_moderate_comment_native(scope, comment_id, command_id, status, locale).await
+    blog_admin_moderate_comment_native(scope, comment_id, command_id, expected_revision, status, locale).await
 }
 
 #[cfg(feature = "ssr")]
@@ -892,6 +893,7 @@ async fn blog_admin_moderate_comment_native(
     scope: CreationScope,
     comment_id: String,
     command_id: String,
+    expected_revision: String,
     status: BlogModerationStatus,
     locale: Option<String>,
 ) -> Result<BlogModerationOutcome, ServerFnError> {
@@ -918,6 +920,7 @@ async fn blog_admin_moderate_comment_native(
                 security_context(&context.auth),
                 ModerateCommentInput {
                     command_id,
+                    expected_revision: expected_revision.parse::<i64>().map_err(|_| ServerFnError::new("Invalid expected comment revision"))?,
                     status,
                     locale,
                 },
@@ -932,7 +935,7 @@ async fn blog_admin_moderate_comment_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (scope, comment_id, command_id, status, locale);
+        let _ = (scope, comment_id, command_id, expected_revision, status, locale);
         Err(ServerFnError::new(
             "blog/admin/moderate-comment requires the `ssr` feature",
         ))
@@ -1011,6 +1014,7 @@ fn map_post_detail(post: rustok_blog::PostResponse) -> BlogPostDetail {
 fn map_moderation_comment(comment: rustok_blog::CommentListItem) -> BlogModerationComment {
     BlogModerationComment {
         id: comment.id.to_string(),
+        revision: comment.revision.to_string(),
         effective_locale: comment.effective_locale,
         author_id: comment.author_id.map(|value| value.to_string()),
         content_preview: comment.content_preview,

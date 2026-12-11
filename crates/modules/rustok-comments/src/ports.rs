@@ -642,6 +642,7 @@ mod in_process {
                     security,
                     comment_id,
                     request.status,
+                    request.expected_revision,
                     &context.locale,
                     request.fallback_locale.as_deref(),
                 )
@@ -940,6 +941,10 @@ mod in_process {
                 "comments.thread_closed",
                 format!("comment thread is closed for target {target_type}:{target_id}"),
                 false,
+            ),
+            CommentsError::StaleRevision { .. } => PortError::conflict(
+                "comments.stale_revision",
+                "Comment changed since it was reviewed",
             ),
             CommentsError::Forbidden(message) => PortError::new(
                 PortErrorKind::Forbidden,

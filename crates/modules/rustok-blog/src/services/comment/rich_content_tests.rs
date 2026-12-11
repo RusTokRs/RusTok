@@ -14,6 +14,7 @@ fn map_comment_record_preserves_the_typed_projection() {
     .expect("test richtext");
     let record = CommentRecord {
         id: Uuid::new_v4(),
+        revision: Some(1),
         thread_id: Uuid::new_v4(),
         target_type: TARGET_TYPE_BLOG_POST.to_string(),
         target_id: Uuid::new_v4(),

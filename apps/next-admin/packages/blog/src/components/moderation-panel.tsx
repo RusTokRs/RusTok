@@ -120,7 +120,7 @@ export function BlogModerationPanel({
     const retained = journal.request;
     // A different decision must never replace an unresolved command.
     if ((retained && input) || (!retained && !input)) return;
-    if (input && (loading || loadError || !data || queueRef.current !== data || !data.items.some((comment) => comment.id === input.id))) return;
+    if (input && (loading || loadError || !data || queueRef.current !== data || !data.items.some((comment) => comment.id === input.id && comment.revision === input.expectedRevision))) return;
     let request: ModerationInput;
     try {
       const candidate = retained ?? input;
@@ -227,7 +227,7 @@ export function BlogModerationPanel({
                     variant='outline'
                     size='sm'
                     disabled={actionsDisabled}
-                    onClick={() => void moderate({ id: comment.id, status: action.value, locale })}
+                    onClick={() => void moderate({ id: comment.id, expectedRevision: comment.revision, status: action.value, locale })}
                   >
                     {pendingId === comment.id
                       ? t('moderation.saving')

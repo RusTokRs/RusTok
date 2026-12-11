@@ -221,10 +221,12 @@ pub fn CommentsAdmin() -> impl IntoView {
         });
     };
 
-    let update_comment_status = move |comment_id: String, status: CommentStatus| {
+    let update_comment_status = move |comment_id: String, expected_revision: Option<i64>, status: CommentStatus| {
+        let Some(expected_revision) = expected_revision else { return; };
+        set_mutation_error.set(None);
         let locale_value = locale.get_untracked();
         let command =
-            SetCommentStatusCommand::new(comment_id.clone(), status, locale_value.clone());
+            SetCommentStatusCommand::new(comment_id.clone(), expected_revision, status, locale_value.clone());
         if let Err(err) = command.validate() {
             set_mutation_error.set(Some(err.to_string()));
             return;
@@ -233,14 +235,17 @@ pub fn CommentsAdmin() -> impl IntoView {
         spawn_local(async move {
             match transport::set_comment_status(command).await {
                 Ok(_) => set_refresh_nonce.update(|value| *value += 1),
-                Err(err) => set_mutation_error.set(Some(format!(
-                    "{}: {err}",
-                    t(
-                        Some(locale_value.as_str()),
-                        "comments.error.updateComment",
-                        "Failed to update comment",
-                    )
-                ))),
+                Err(err) => {
+                    set_mutation_error.set(Some(format!(
+                        "{}: {err}",
+                        t(
+                            Some(locale_value.as_str()),
+                            "comments.error.updateComment",
+                            "Failed to update comment",
+                        )
+                    )));
+                    set_refresh_nonce.update(|value| *value += 1);
+                }
             }
             set_busy_key.set(None);
         });
@@ -468,9 +473,10 @@ pub fn CommentsAdmin() -> impl IntoView {
                                                 let comment_view_model = CommentRowViewModel::from_record(&comment);
                                                 let comment_id = comment_view_model.id.clone();
                                                 let comment_status = comment_view_model.status;
+                                                let expected_revision = comment_view_model.revision;
                                                 let is_comment_busy = {
                                                     let cid = comment_id.clone();
-                                                    Signal::derive(move || crate::core::is_busy(busy_key.get().as_deref(), "comment", &cid) || busy_key.get().is_some())
+                                                    Signal::derive(move || !expected_revision.is_some_and(|revision| revision > 0) || crate::core::is_busy(busy_key.get().as_deref(), "comment", &cid) || busy_key.get().is_some())
                                                 };
                                                 view! {
                                                     <div class="rounded-xl border border-border p-4">
@@ -495,7 +501,7 @@ pub fn CommentsAdmin() -> impl IntoView {
                                                                     disabled=is_comment_busy
                                                                     on_click=Callback::new({
                                                                         let comment_id = comment_id.clone();
-                                                                        move |_| update_comment_status(comment_id.clone(), CommentStatus::Pending)
+                                                                        move |_| update_comment_status(comment_id.clone(), expected_revision, CommentStatus::Pending)
                                                                     })
                                                                 />
                                                                 <StatusButton
@@ -504,7 +510,7 @@ pub fn CommentsAdmin() -> impl IntoView {
                                                                     disabled=is_comment_busy
                                                                     on_click=Callback::new({
                                                                         let comment_id = comment_id.clone();
-                                                                        move |_| update_comment_status(comment_id.clone(), CommentStatus::Approved)
+                                                                        move |_| update_comment_status(comment_id.clone(), expected_revision, CommentStatus::Approved)
                                                                     })
                                                                 />
                                                                 <StatusButton
@@ -513,14 +519,14 @@ pub fn CommentsAdmin() -> impl IntoView {
                                                                     disabled=is_comment_busy
                                                                     on_click=Callback::new({
                                                                         let comment_id = comment_id.clone();
-                                                                        move |_| update_comment_status(comment_id.clone(), CommentStatus::Spam)
+                                                                        move |_| update_comment_status(comment_id.clone(), expected_revision, CommentStatus::Spam)
                                                                     })
                                                                 />
                                                                 <StatusButton
                                                                     label=trash_label.clone()
                                                                     active=comment_status == CommentStatus::Trash
                                                                     disabled=is_comment_busy
-                                                                    on_click=Callback::new(move |_| update_comment_status(comment_id.clone(), CommentStatus::Trash))
+                                                                    on_click=Callback::new(move |_| update_comment_status(comment_id.clone(), expected_revision, CommentStatus::Trash))
                                                                 />
                                                             </div>
                                                         </div>

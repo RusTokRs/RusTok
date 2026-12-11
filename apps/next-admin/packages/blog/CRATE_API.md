@@ -89,5 +89,9 @@ outcome; a retired instance leaves the retained command for explicit replay.
 New decisions also require the current queue object, invalidated synchronously
 on acknowledgement or page navigation. Storage errors block dispatch. Attempt-local errors and false or absent
 acknowledgements remain uncertain; recovery may require operator investigation. Browser execution
-and stale moderation revision checks remain open. Leptos now also retains the
-same logical command across its native and GraphQL paths.
+remains open. The retained command includes the exact observed revision as a
+decimal string (not a JavaScript number); queue identity checks include that
+revision. The Comments owner performs CAS under its lock before a new mutation
+or status no-op. Leptos retains the same logical command across its native and
+GraphQL paths. Existing unresolved journals without a revision require operator
+reconciliation; do not manufacture a revision or replacement command.

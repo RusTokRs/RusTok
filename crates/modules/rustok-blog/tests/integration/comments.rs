@@ -109,6 +109,7 @@ async fn test_blog_comment_surface_policy_preserves_comment_data() -> TestResult
             comment.id,
             admin.clone(),
             ModerateCommentInput {
+                expected_revision: 1,
                 command_id: Uuid::new_v4(),
                 status: ModerateCommentStatus::Approved,
                 locale: Some("en".to_string()),
@@ -521,6 +522,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     let moderated_child = comment_service.moderate_comment(
         tenant_id, child.id, admin.clone(),
         ModerateCommentInput {
+            expected_revision: 2,
             command_id: child_moderation,
             status: ModerateCommentStatus::Approved,
             locale: Some("fr".into()),
@@ -552,6 +554,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     let replayed_moderation = comment_service.moderate_comment(
         tenant_id, child.id, admin.clone(),
         ModerateCommentInput {
+            expected_revision: 2,
             command_id: child_moderation,
             status: ModerateCommentStatus::Approved,
             locale: Some("fr".into()),
@@ -562,6 +565,7 @@ async fn test_comment_threaded_locale_fallback_update_delete_and_list() -> TestR
     assert!(comment_service.moderate_comment(
         tenant_id, child.id, admin.clone(),
         ModerateCommentInput {
+            expected_revision: 2,
             command_id: child_moderation,
             status: ModerateCommentStatus::Spam,
             locale: Some("fr".into()),
@@ -713,6 +717,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
             comment.id,
             blog_manager,
             ModerateCommentInput {
+                expected_revision: 1,
                 command_id: Uuid::new_v4(),
                 status: ModerateCommentStatus::Approved,
                 locale: Some("en".to_string()),
@@ -735,6 +740,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
             comment.id,
             comment_moderator.clone(),
             ModerateCommentInput {
+                expected_revision: 1,
                 command_id,
                 status: ModerateCommentStatus::Approved,
                 locale: Some("en".to_string()),
@@ -744,6 +750,31 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
         .await?;
     assert_eq!(moderated.status, "approved");
 
+    // A different moderator's stale decision must be rejected even for a no-op.
+    let competing_moderator = SecurityContext::from_permissions(
+        UserRole::Manager,
+        Some(Uuid::new_v4()),
+        [Permission::COMMENTS_MODERATE],
+    );
+    for status in [ModerateCommentStatus::Spam, ModerateCommentStatus::Approved] {
+        let stale_command_id = Uuid::new_v4();
+        for _ in 0..2 {
+            let result = comment_service.moderate_comment(
+                tenant_id,
+                comment.id,
+                competing_moderator.clone(),
+                ModerateCommentInput {
+                    expected_revision: 1,
+                    command_id: stale_command_id,
+                    status,
+                    locale: Some("en".into()),
+                },
+                Some("en"),
+            ).await;
+            assert!(matches!(result, Err(BlogError::ModerationRejected(_))));
+        }
+    }
+
     // Exact replay by the original authenticated moderator succeeds.
     let replay = comment_service
         .moderate_comment(
@@ -751,6 +782,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
             comment.id,
             comment_moderator,
             ModerateCommentInput {
+                expected_revision: 1,
                 command_id,
                 status: ModerateCommentStatus::Approved,
                 locale: Some("en".to_string()),
@@ -772,6 +804,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
             comment.id,
             other_moderator,
             ModerateCommentInput {
+                expected_revision: 1,
                 command_id,
                 status: ModerateCommentStatus::Approved,
                 locale: Some("en".to_string()),
@@ -792,6 +825,7 @@ async fn test_moderate_comment_requires_comments_moderate_permission() -> TestRe
             comment.id,
             without_grant,
             ModerateCommentInput {
+                expected_revision: 1,
                 command_id: Uuid::new_v4(),
                 status: ModerateCommentStatus::Spam,
                 locale: Some("en".to_string()),

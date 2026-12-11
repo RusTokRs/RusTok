@@ -30,8 +30,9 @@
 - `comments.revision` persists the positive owner mutation revision. Create,
   changed body/status and soft deletion update it transactionally; the
   [revision authority decision](../../../../DECISIONS/2026-12-04-comment-revision-authority.md)
-  keeps this revision owner-local; Blog consumes lifecycle events only as
-  invalidation hints and does not use this field as a causal frontier;
+  keeps this revision Comments-owned; Blog echoes it only as a moderation
+  precondition, and consumes lifecycle events only as invalidation hints,
+  never using this field as a causal frontier;
 - `rustok-blog` uses `CommentsThreadPort` for live public reads and writes. Its
   projection consumes lifecycle events as invalidation hints and re-reads
   the authoritative public count; persisted-count reconciliation and

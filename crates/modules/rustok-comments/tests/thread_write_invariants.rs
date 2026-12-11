@@ -425,19 +425,22 @@ async fn postgres_concurrent_moderation_and_delete_serialize_owner_revision() ->
     let id = created.id;
     let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::join!(
-            a.set_comment_status(tenant, actor.clone(), id, CommentStatus::Approved, "en", None),
-            b.set_comment_status(tenant, actor.clone(), id, CommentStatus::Approved, "en", None),
+            a.set_comment_status(tenant, actor.clone(), id, CommentStatus::Approved, 1, "en", None),
+            b.set_comment_status(tenant, actor.clone(), id, CommentStatus::Approved, 1, "en", None),
         )
     }).await?;
-    first?;
-    second?;
+    assert!(matches!(
+        (first, second),
+        (Ok(_), Err(CommentsError::StaleRevision { expected: 1, actual: 2 }))
+            | (Err(CommentsError::StaleRevision { expected: 1, actual: 2 }), Ok(_))
+    ));
     let approved = comment::Entity::find_by_id(id).one(&test_db.db_a).await?.unwrap();
     assert_eq!(approved.status, CommentStatus::Approved);
     assert_eq!(approved.revision, 2, "identical concurrent moderation advances once");
 
     let (moderated, deleted) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
         tokio::join!(
-            a.set_comment_status(tenant, actor.clone(), id, CommentStatus::Spam, "en", None),
+            a.set_comment_status(tenant, actor.clone(), id, CommentStatus::Spam, 2, "en", None),
             b.delete_comment(tenant, actor.clone(), id),
         )
     }).await?;

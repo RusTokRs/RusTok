@@ -280,6 +280,7 @@ impl CommentService {
             timeout,
         )?;
         let request = ApiSetCommentStatusRequest {
+            expected_revision: input.expected_revision,
             status: input.status.into(),
             fallback_locale: fallback_locale.map(str::to_owned),
         };

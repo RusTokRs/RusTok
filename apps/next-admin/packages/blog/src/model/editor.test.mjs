@@ -461,11 +461,11 @@ test('edit journal rejects malformed target, scope and revision', () => {
 test('moderation journal recovers exact target, decision, locale and command ID after a lost reply', () => {
   const storage = creationStorage();
   const initial = new ModerationJournal(storage, actor, tenant, other);
-  const decision = { id: command, status: 'SPAM', locale: 'en' };
+  const decision = { id: command, expectedRevision: '9007199254740993', status: 'SPAM', locale: 'en' };
   const sent = initial.prepare(decision, () => other);
   const restored = new ModerationJournal(storage, actor, tenant, other);
   assert.deepEqual(restored.request, sent);
-  assert.deepEqual(restored.prepare({ ...decision, status: 'APPROVED', locale: 'fr' }, () => {
+  assert.deepEqual(restored.prepare({ ...decision, expectedRevision: '9007199254740994', status: 'APPROVED', locale: 'fr' }, () => {
     throw new Error('Must not allocate another moderation ID');
   }), sent);
   assert.equal(new ModerationJournal(storage, other, tenant, other).request, undefined);
@@ -479,7 +479,7 @@ test('moderation journal recovers exact target, decision, locale and command ID 
 test('retired moderation completion cannot clear a reopened journal with the same command', () => {
   const storage = creationStorage();
   const initial = new ModerationJournal(storage, actor, tenant, other);
-  const decision = { id: command, status: 'SPAM', locale: 'en' };
+  const decision = { id: command, expectedRevision: '9007199254740993', status: 'SPAM', locale: 'en' };
   const sent = initial.prepare(decision, () => other);
   const reopened = new ModerationJournal(storage, actor, tenant, other);
   assert.deepEqual(reopened.request, sent);
@@ -493,7 +493,7 @@ test('retired moderation completion cannot clear a reopened journal with the sam
 test('moderation journal retains uncertainty but allows a new decision after a confirmed rejection', () => {
   const storage = creationStorage();
   const journal = new ModerationJournal(storage, actor, tenant, other);
-  const input = { id: command, status: 'APPROVED', locale: 'en' };
+  const input = { id: command, expectedRevision: '42', status: 'APPROVED', locale: 'en' };
   const sent = journal.prepare(input, () => command);
   for (const error of [
     new Error('timeout'),

@@ -44,7 +44,7 @@ pub(crate) async fn set_thread_status(
 pub(crate) async fn set_comment_status(
     command: SetCommentStatusCommand,
 ) -> Result<CommentRecord, ServerFnError> {
-    comments_set_comment_status_native(command.comment_id, command.status, command.locale).await
+    comments_set_comment_status_native(command.comment_id, command.expected_revision, command.status, command.locale).await
 }
 
 #[cfg(feature = "ssr")]
@@ -196,6 +196,7 @@ async fn comments_set_thread_status_native(
 #[server(prefix = "/api/fn", endpoint = "comments/set-comment-status")]
 async fn comments_set_comment_status_native(
     comment_id: String,
+    expected_revision: i64,
     status: CommentStatus,
     locale: String,
 ) -> Result<CommentRecord, ServerFnError> {
@@ -211,7 +212,7 @@ async fn comments_set_comment_status_native(
         let tenant = leptos_axum::extract::<rustok_api::TenantContext>()
             .await
             .map_err(ServerFnError::new)?;
-        let command = crate::core::SetCommentStatusCommand::new(comment_id, status, locale);
+        let command = crate::core::SetCommentStatusCommand::new(comment_id, expected_revision, status, locale);
         let parsed_comment_id = command.validate().map_err(ServerFnError::new)?;
         let effective_locale = if command.locale.is_empty() {
             tenant.default_locale.clone()
@@ -232,6 +233,7 @@ async fn comments_set_comment_status_native(
                 security_context(&auth),
                 parsed_comment_id,
                 command.status,
+                command.expected_revision,
                 &effective_locale,
                 Some(tenant.default_locale.as_str()),
             )
@@ -240,7 +242,7 @@ async fn comments_set_comment_status_native(
     }
     #[cfg(not(feature = "ssr"))]
     {
-        let _ = (comment_id, status, locale);
+        let _ = (comment_id, expected_revision, status, locale);
         Err(ServerFnError::new(
             "comments/set-comment-status requires the `ssr` feature",
         ))

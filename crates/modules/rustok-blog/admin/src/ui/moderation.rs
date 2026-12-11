@@ -104,7 +104,7 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
         }
     });
 
-    let submit = Callback::new(move |decision: Option<(String, BlogModerationStatus)>| {
+    let submit = Callback::new(move |decision: Option<(String, String, BlogModerationStatus)>| {
         if journal_failed.get_untracked() || !core::ModerationRequest::can_start(busy_request.get_untracked().as_ref()) { return; }
         let Some((owner, post_id, scope)) = journal_scope.get_untracked() else { return; };
         if principal.get_untracked() != owner
@@ -114,15 +114,15 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
         let retry = pending.is_some();
         let request = match (pending, decision) {
             (Some(request), None) => request,
-            (None, Some((comment_id, status))) => {
+            (None, Some((comment_id, expected_revision, status))) => {
                 // Never start a new command from a queue belonging to an old
                 // post/principal/page or to the pre-acknowledgement generation.
                 let Some(Ok(Some((key, comments)))) = untrack(|| comments_resource.get()) else { return; };
                 if key != queue_key.get_untracked()
                     || key.corrected_page(MODERATION_PAGE_SIZE, comments.total) != key.page
-                    || !comments.items.iter().any(|comment| comment.id == comment_id)
+                    || !comments.items.iter().any(|comment| comment.id == comment_id && comment.revision == expected_revision)
                 { return; }
-                core::ModerationRequest::new(Some(post_id), comment_id, status, action_locale.clone())
+                core::ModerationRequest::new(Some(post_id), comment_id, expected_revision, status, action_locale.clone())
             },
             _ => return,
         };
@@ -137,7 +137,7 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
         pending_request.set(Some(request.clone()));
         busy_request.set(Some(request.clone()));
         spawn_local(async move {
-            let result = transport::moderate_comment(token, tenant, scope, request.comment_id().to_string(), request.command_id(), request.status(), request.locale()).await;
+            let result = transport::moderate_comment(token, tenant, scope, request.comment_id().to_string(), request.command_id(), request.expected_revision().to_string(), request.status(), request.locale()).await;
             let acknowledged = result.is_ok();
             let rejected = matches!(result, Ok(BlogModerationOutcome::Rejected));
             // Check the live attempt before touching shared session storage.
@@ -156,7 +156,7 @@ pub(crate) fn BlogModerationPanel() -> impl IntoView {
             busy_request.set(None);
         });
     });
-    let moderate_comment = Callback::new(move |decision: (String, BlogModerationStatus)| submit.run(Some(decision)));
+    let moderate_comment = Callback::new(move |decision: (String, String, BlogModerationStatus)| submit.run(Some(decision)));
     let previous_page = Callback::new(move |_| {
         set_page.update(|value| *value = value.saturating_sub(1).max(1));
     });
@@ -291,7 +291,7 @@ fn ModerationQueue(
     per_page: u64,
     busy_request: Option<core::ModerationRequest>,
     actions_blocked: bool,
-    on_moderate: Callback<(String, BlogModerationStatus)>,
+    on_moderate: Callback<(String, String, BlogModerationStatus)>,
     on_previous: Callback<()>,
     on_next: Callback<()>,
 ) -> impl IntoView {
@@ -371,12 +371,15 @@ fn ModerationCommentCard(
     comment: BlogModerationComment,
     is_busy: bool,
     actions_disabled: bool,
-    on_moderate: Callback<(String, BlogModerationStatus)>,
+    on_moderate: Callback<(String, String, BlogModerationStatus)>,
 ) -> impl IntoView {
     let locale = use_context::<UiRouteContext>().unwrap_or_default().locale;
     let approve_id = comment.id.clone();
     let spam_id = comment.id.clone();
     let trash_id = comment.id.clone();
+    let approve_revision = comment.revision.clone();
+    let spam_revision = comment.revision.clone();
+    let trash_revision = comment.revision.clone();
     let approve_label = t(locale.as_deref(), "blog.moderation.approve", "Approve");
     let spam_label = t(locale.as_deref(), "blog.moderation.spam", "Mark spam");
     let trash_label = t(locale.as_deref(), "blog.moderation.trash", "Move to trash");
@@ -408,21 +411,21 @@ fn ModerationCommentCard(
                 <Button
                     size=Size::Sm variant=ButtonVariant::Outline
                     disabled=actions_disabled
-                    on_click=Box::new(move || on_moderate.run((approve_id.clone(), BlogModerationStatus::Approved)))
+                    on_click=Box::new(move || on_moderate.run((approve_id.clone(), approve_revision.clone(), BlogModerationStatus::Approved)))
                 >
                     {approve_label}
                 </Button>
                 <Button
                     size=Size::Sm variant=ButtonVariant::Outline
                     disabled=actions_disabled
-                    on_click=Box::new(move || on_moderate.run((spam_id.clone(), BlogModerationStatus::Spam)))
+                    on_click=Box::new(move || on_moderate.run((spam_id.clone(), spam_revision.clone(), BlogModerationStatus::Spam)))
                 >
                     {spam_label}
                 </Button>
                 <Button
                     size=Size::Sm variant=ButtonVariant::Outline
                     disabled=actions_disabled
-                    on_click=Box::new(move || on_moderate.run((trash_id.clone(), BlogModerationStatus::Trash)))
+                    on_click=Box::new(move || on_moderate.run((trash_id.clone(), trash_revision.clone(), BlogModerationStatus::Trash)))
                 >
                     {trash_label}
                 </Button>

@@ -329,6 +329,7 @@ impl BlogMutation {
         id: Uuid,
         command_id: Uuid,
         status: GqlModerateCommentStatus,
+        expected_revision: String,
         locale: Option<String>,
         tenant_id: Option<Uuid>,
     ) -> Result<bool> {
@@ -361,6 +362,7 @@ impl BlogMutation {
                 ),
                 ModerateCommentInput {
                     command_id,
+                    expected_revision: expected_revision.parse::<i64>().map_err(|_| crate::error::public::to_graphql_error(crate::BlogError::validation("Invalid expected comment revision")))?,
                     status: status.into(),
                     locale: Some(locale),
                 },

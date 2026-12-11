@@ -41,6 +41,8 @@ impl From<ModerateCommentStatus> for rustok_comments::CommentStatus {
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ModerateCommentInput {
+    /// Positive revision of the comment shown to the moderator.
+    pub expected_revision: i64,
     /// Stable identity of this logical moderation command. Reuse across retries.
     pub command_id: Uuid,
     pub status: ModerateCommentStatus,
@@ -116,6 +118,7 @@ pub struct CommentResponse {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct CommentListItem {
     pub id: Uuid,
+    pub revision: i64,
     pub locale: String,
     pub effective_locale: String,
     pub post_id: Uuid,
@@ -203,6 +206,7 @@ mod tests {
     #[test]
     fn moderate_comment_input_serde_snake_case_status() {
         let payload = ModerateCommentInput {
+            expected_revision: 42,
             command_id: Uuid::new_v4(),
             status: ModerateCommentStatus::Approved,
             locale: Some("en".to_string()),
@@ -210,6 +214,7 @@ mod tests {
 
         let value = serde_json::to_value(payload).expect("serialize moderation payload");
         assert_eq!(value["status"], "approved");
+        assert_eq!(value["expected_revision"], 42);
         assert_eq!(value["locale"], "en");
     }
 }

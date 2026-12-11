@@ -6,6 +6,7 @@ export type BlogModerationStatus = 'APPROVED' | 'SPAM' | 'TRASH';
 
 export interface BlogModerationComment {
   id: string;
+  revision: string;
   effectiveLocale: string;
   authorId: string | null;
   contentPreview: string;
@@ -24,15 +25,15 @@ query BlogModerationComments($postId: UUID!, $locale: String, $page: Int!, $perP
   post(id: $postId, locale: $locale) {
     moderationComments(locale: $locale, page: $page, perPage: $perPage) {
       total
-      items { id effectiveLocale authorId contentPreview status parentCommentId createdAt }
+      items { id revision effectiveLocale authorId contentPreview status parentCommentId createdAt }
     }
   }
 }
 `;
 
 const MODERATE_COMMENT_MUTATION = `
-mutation ModerateBlogComment($id: UUID!, $commandId: UUID!, $status: BlogCommentModerationStatus!, $locale: String) {
-  moderateComment(id: $id, commandId: $commandId, status: $status, locale: $locale)
+mutation ModerateBlogComment($id: UUID!, $commandId: UUID!, $expectedRevision: String!, $status: BlogCommentModerationStatus!, $locale: String) {
+  moderateComment(id: $id, commandId: $commandId, expectedRevision: $expectedRevision, status: $status, locale: $locale)
 }
 `;
 
@@ -66,6 +67,7 @@ export async function listBlogModerationComments(
 export interface ModerationInput {
   id: string;
   commandId: string;
+  expectedRevision: string;
   status: BlogModerationStatus;
   locale: string;
 }
@@ -81,6 +83,7 @@ export async function moderateBlogComment(
       {
         id: string;
         commandId: string;
+        expectedRevision: string;
         status: BlogModerationStatus;
         locale: string;
       },

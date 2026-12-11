@@ -70,8 +70,14 @@ receipt lifecycle cutover.
 
 ## Known Limitations / Pending Implementation
 
-The revision remains owner-local metadata; Blog does not consume it as a
-cross-module causal frontier. The four existing lifecycle events are
+The revision is Comments-owned; Blog consumes it only as a moderation command
+precondition, never as a cross-module causal frontier. The moderation queue
+reads comment status, revision and localized body from one read snapshot. The
+status port requires the exact expected revision and compares it under the
+owner lock before even a status no-op. Receipt replay bypasses fresh CAS;
+revision conflicts do not publish lifecycle events. The standalone Comments
+admin direct-service path checks the same required revision; legacy successful
+receipts may omit the revision, never fabricate one. The four existing lifecycle events are
 invalidation signals only. Blog re-reads the authoritative approved,
 non-deleted count through `CommentsThreadPort` and uses its own per-post
 projection revision to fence concurrent reads. No second state event or

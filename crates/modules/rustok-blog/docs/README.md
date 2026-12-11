@@ -37,7 +37,8 @@ executable wiring defines the currently implemented behavior.
 - `CategoryService::new(db, event_bus)` is the Category service constructor. Category settings are bounded owner extension state. Writes and persisted-state reads require a JSON object of at most 64 KiB encoded. The SQLite and PostgreSQL definitions in `m20261029_000001_create_blog_schema` enforce the shape and size at the database boundary;
 - category owner mutations and tenant Blog-scope Search reindex publication
   share one transaction;
-- moderation REST uses `blog_posts:manage`;
+- moderation REST uses `comments:moderate` and requires the observed
+  positive `expected_revision`; GraphQL transmits the revision as a decimal string;
 - channel visibility for publications and integration with `rustok-channel`;
 - Blog owns `blog_post_tags` and reads tag labels from the Taxonomy dictionary;
 - a module-scoped tag update, translation, or deletion records a Search refresh

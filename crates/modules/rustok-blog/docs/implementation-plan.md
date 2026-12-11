@@ -2352,4 +2352,23 @@ when target identity must be established. No new command can run through the
 recovery path. Missing, processing and released receipts do not prove success.
 Custom providers lacking recovery return unavailable; they must implement the
 new contract to recover after target loss. Old system-actor receipts remain
-untransferable, and revision CAS remains pending. No tests were executed.
+untransferable. No tests were executed.
+
+### Blog moderation expected-revision admission (2026-12-11)
+
+Both Blog admin clients retain the exact owner revision with the original command
+ID, target, decision and locale. GraphQL uses decimal strings to preserve BIGINT
+precision. Native and REST forward the same positive revision; the Comments
+status request carries it through embedded and TCP providers and includes it in
+the durable receipt fingerprint. New requests compare the expected and locked
+current revision before even an unchanged-status acknowledgement. A stale
+decision is a non-retryable conflict, with terminal rejection exposed only after
+the failed receipt is committed. Exact terminal replay does not re-run CAS.
+The queue reads membership, status and body at one owner snapshot.
+
+Source changes do not establish runtime acceptance. Run the owner and Blog
+integration tests, both admin tests, GraphQL schema parity and mounted TCP
+moderation concurrency scenarios. The standalone Comments admin direct-service
+moderation uses the same CAS; previously retained commands without a revision
+must be reconciled before switching clients/providers together. Do not fabricate
+an expected revision for an old journal or retry it as a new command.

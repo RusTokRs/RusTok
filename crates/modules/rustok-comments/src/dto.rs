@@ -88,6 +88,8 @@ pub struct ListCommentsFilter {
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SetCommentStatusRequest {
+    /// Exact revision observed before deciding; included in the receipt identity.
+    pub expected_revision: i64,
     pub status: CommentStatus,
     pub fallback_locale: Option<String>,
 }
@@ -113,6 +115,9 @@ pub struct GetThreadDetailFilter {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommentRecord {
     pub id: Uuid,
+    /// Absent only in legacy stored command receipts; live reads always supply it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<i64>,
     pub thread_id: Uuid,
     pub target_type: String,
     pub target_id: Uuid,
@@ -131,6 +136,7 @@ pub struct CommentRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CommentListItem {
     pub id: Uuid,
+    pub revision: i64,
     pub thread_id: Uuid,
     pub target_type: String,
     pub target_id: Uuid,

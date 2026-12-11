@@ -215,6 +215,7 @@ pub struct BlogModerationCommentList {
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct BlogModerationComment {
     pub id: String,
+    pub revision: String,
     #[serde(rename = "effectiveLocale")]
     pub effective_locale: String,
     #[serde(rename = "authorId")]

@@ -170,14 +170,14 @@ fn command_validation_boundary_cases() {
     );
 
     let cmd_comment_nil =
-        SetCommentStatusCommand::new(nil_uuid.clone(), CommentStatus::Spam, "en".to_string());
+        SetCommentStatusCommand::new(nil_uuid.clone(), 1, CommentStatus::Spam, "en".to_string());
     assert_eq!(
         cmd_comment_nil.validate().unwrap_err(),
         CommentsAdminValidationError::NilCommentId
     );
 
     let cmd_comment_empty =
-        SetCommentStatusCommand::new("   ".to_string(), CommentStatus::Spam, "en".to_string());
+        SetCommentStatusCommand::new("   ".to_string(), 1, CommentStatus::Spam, "en".to_string());
     assert_eq!(
         cmd_comment_empty.validate().unwrap_err(),
         CommentsAdminValidationError::EmptyCommentId

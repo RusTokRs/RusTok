@@ -727,12 +727,13 @@ impl CommentsService {
             let requested_limit = Some(filter.per_page);
             let effective_limit = filter.per_page.max(1);
 
+            let txn = crate::public_read::begin_comment_read_snapshot(&self.db).await?;
             let thread_lookup_started = Instant::now();
             let thread = comment_thread::Entity::find()
                 .filter(comment_thread::Column::TenantId.eq(tenant_id))
                 .filter(comment_thread::Column::TargetType.eq(target_type))
                 .filter(comment_thread::Column::TargetId.eq(target_id))
-                .one(&self.db)
+                .one(&txn)
                 .await?;
             metrics::record_read_path_query(
                 LIBRARY_PATH,
@@ -750,6 +751,7 @@ impl CommentsService {
                     effective_limit,
                     0,
                 );
+                txn.commit().await?;
                 return Ok((Vec::new(), 0));
             };
 
@@ -758,7 +760,7 @@ impl CommentsService {
                 .filter(comment::Column::ThreadId.eq(thread.id))
                 .filter(comment::Column::DeletedAt.is_null())
                 .order_by_asc(comment::Column::Position)
-                .paginate(&self.db, effective_limit);
+                .paginate(&txn, effective_limit);
 
             let page_query_started = Instant::now();
             let total = paginator.num_items().await?;
@@ -775,7 +777,7 @@ impl CommentsService {
             let body_query_started = Instant::now();
             let bodies = comment_body::Entity::find()
                 .filter(comment_body::Column::CommentId.is_in(comment_ids))
-                .all(&self.db)
+                .all(&txn)
                 .await?;
             metrics::record_read_path_query(
                 LIBRARY_PATH,
@@ -785,6 +787,7 @@ impl CommentsService {
                 bodies.len() as u64,
             );
 
+            txn.commit().await?;
             let mut bodies_map: HashMap<Uuid, Vec<comment_body::Model>> = HashMap::new();
             for body in bodies {
                 bodies_map.entry(body.comment_id).or_default().push(body);
@@ -803,6 +806,7 @@ impl CommentsService {
 
                     Ok(CommentListItem {
                         id: item.id,
+                        revision: item.revision,
                         thread_id: item.thread_id,
                         target_type: thread.target_type.clone(),
                         target_id: thread.target_id,
@@ -984,9 +988,10 @@ impl CommentsService {
                 .as_deref()
                 .map(normalize_locale)
                 .transpose()?;
+            let txn = crate::public_read::begin_comment_read_snapshot(&self.db).await?;
             let thread = comment_thread::Entity::find_by_id(filter.thread_id)
                 .filter(comment_thread::Column::TenantId.eq(tenant_id))
-                .one(&self.db)
+                .one(&txn)
                 .await?
                 .ok_or_else(|| CommentsError::CommentThreadNotFound {
                     target_type: "unknown".to_string(),
@@ -998,7 +1003,7 @@ impl CommentsService {
                 .filter(comment::Column::ThreadId.eq(thread.id))
                 .filter(comment::Column::DeletedAt.is_null())
                 .order_by_asc(comment::Column::Position)
-                .paginate(&self.db, filter.per_page.max(1));
+                .paginate(&txn, filter.per_page.max(1));
             let total_comments = paginator.num_items().await?;
             let comments = paginator.fetch_page(filter.page.saturating_sub(1)).await?;
 
@@ -1007,13 +1012,14 @@ impl CommentsService {
             if !comment_ids.is_empty() {
                 let bodies = comment_body::Entity::find()
                     .filter(comment_body::Column::CommentId.is_in(comment_ids))
-                    .all(&self.db)
+                    .all(&txn)
                     .await?;
                 for body in bodies {
                     bodies_map.entry(body.comment_id).or_default().push(body);
                 }
             }
 
+            txn.commit().await?;
             let comments = comments
                 .into_iter()
                 .map(|comment| {
@@ -1046,6 +1052,7 @@ impl CommentsService {
         security: SecurityContext,
         comment_id: Uuid,
         status: crate::dto::CommentStatus,
+        expected_revision: i64,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> CommentsResult<CommentRecord> {
@@ -1060,6 +1067,7 @@ impl CommentsService {
                     security,
                     comment_id,
                     status,
+                    expected_revision,
                     locale,
                     fallback_locale,
                 )
@@ -1080,6 +1088,7 @@ impl CommentsService {
         security: SecurityContext,
         comment_id: Uuid,
         status: crate::dto::CommentStatus,
+        expected_revision: i64,
         locale: &str,
         fallback_locale: Option<&str>,
     ) -> CommentsResult<CommentRecord> {
@@ -1094,6 +1103,9 @@ impl CommentsService {
             ));
         }
         self.enforce_moderation_scope(&security)?;
+        if expected_revision <= 0 {
+            return Err(CommentsError::Validation("Expected comment revision must be positive".into()));
+        }
         let locale = normalize_locale(locale)?;
         let fallback_locale = fallback_locale.map(normalize_locale).transpose()?;
 
@@ -1130,6 +1142,12 @@ impl CommentsService {
         // Even an identical status request must not acknowledge a corrupt revision.
         if existing.revision <= 0 {
             return Err(sea_orm::DbErr::Custom("Invalid stored comment revision".into()).into());
+        }
+        if existing.revision != expected_revision {
+            return Err(CommentsError::StaleRevision {
+                expected: expected_revision,
+                actual: existing.revision,
+            });
         }
         if existing.status != status {
             let old_status = comment_status_wire(existing.status);
@@ -1454,6 +1472,7 @@ impl CommentsService {
         let projection = project_comment_body(&resolved.body)?;
         Ok(CommentRecord {
             id: comment.id,
+            revision: Some(comment.revision),
             thread_id: comment.thread_id,
             target_type: thread.target_type,
             target_id: thread.target_id,
@@ -1708,6 +1727,7 @@ mod richtext_validation_tests {
                     author.clone(),
                     created.id,
                     CommentStatus::Approved,
+                    1,
                     "en",
                     None,
                 )
@@ -1730,6 +1750,7 @@ mod richtext_validation_tests {
                 author.clone(),
                 created.id,
                 CommentStatus::Approved,
+                1,
                 "en",
                 None,
             )
@@ -1855,6 +1876,7 @@ mod richtext_validation_tests {
                     author.clone(),
                     comment_id,
                     CommentStatus::Approved,
+                    1,
                     "en",
                     None,
                 )
@@ -1873,13 +1895,14 @@ mod richtext_validation_tests {
         db.execute_unprepared("DROP TRIGGER reject_comment_moderation")
             .await
             .expect("remove failure");
-        for _ in 0..2 {
+        for expected_revision in 1..=2 {
             service
                 .set_comment_status(
                     tenant_id,
                     author.clone(),
                     comment_id,
                     CommentStatus::Approved,
+                    expected_revision,
                     "en",
                     None,
                 )
@@ -1959,6 +1982,7 @@ mod richtext_validation_tests {
                 author.clone(),
                 created.id,
                 CommentStatus::Pending,
+                1,
                 "en",
                 None,
             )
@@ -1972,6 +1996,7 @@ mod richtext_validation_tests {
                 author.clone(),
                 created.id,
                 CommentStatus::Approved,
+                1,
                 "en",
                 None,
             )
@@ -2324,6 +2349,7 @@ mod richtext_validation_tests {
                 moderator,
                 created.id,
                 crate::dto::CommentStatus::Approved,
+                1,
                 "en",
                 None,
             )
@@ -2431,6 +2457,7 @@ mod richtext_validation_tests {
                 moderator.clone(),
                 approved_ids[0],
                 CommentStatus::Trash,
+                1,
                 "en",
                 None,
             )

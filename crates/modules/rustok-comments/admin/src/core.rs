@@ -27,6 +27,7 @@ pub(crate) enum CommentsAdminValidationError {
     EmptyCommentId,
     InvalidCommentId(String),
     NilCommentId,
+    InvalidRevision,
 }
 
 impl Display for CommentsAdminValidationError {
@@ -38,6 +39,7 @@ impl Display for CommentsAdminValidationError {
             Self::EmptyCommentId => write!(f, "comment_id must not be empty"),
             Self::InvalidCommentId(err) => write!(f, "invalid comment_id UUID: {err}"),
             Self::NilCommentId => write!(f, "comment_id must not be nil UUID"),
+            Self::InvalidRevision => write!(f, "expected revision must be positive"),
         }
     }
 }
@@ -148,14 +150,16 @@ impl SetThreadStatusCommand {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SetCommentStatusCommand {
     pub comment_id: String,
+    pub expected_revision: i64,
     pub status: CommentStatus,
     pub locale: String,
 }
 
 impl SetCommentStatusCommand {
-    pub(crate) fn new(comment_id: String, status: CommentStatus, locale: String) -> Self {
+    pub(crate) fn new(comment_id: String, expected_revision: i64, status: CommentStatus, locale: String) -> Self {
         Self {
             comment_id,
+            expected_revision,
             status,
             locale: locale.trim().to_string(),
         }
@@ -170,6 +174,9 @@ impl SetCommentStatusCommand {
             .map_err(|e| CommentsAdminValidationError::InvalidCommentId(e.to_string()))?;
         if parsed.is_nil() {
             return Err(CommentsAdminValidationError::NilCommentId);
+        }
+        if self.expected_revision <= 0 {
+            return Err(CommentsAdminValidationError::InvalidRevision);
         }
         Ok(parsed)
     }
@@ -219,6 +226,7 @@ impl CommentThreadDetailViewModel {
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CommentRowViewModel {
     pub id: String,
+    pub revision: Option<i64>,
     pub author_id: String,
     pub created_at: String,
     pub body: RichTextView,
@@ -232,6 +240,7 @@ impl CommentRowViewModel {
     pub(crate) fn from_record(comment: &CommentRecord) -> Self {
         Self {
             id: comment.id.to_string(),
+            revision: comment.revision,
             author_id: comment.author_id.to_string(),
             created_at: comment.created_at.clone(),
             body: comment.body.clone(),
@@ -411,6 +420,7 @@ mod tests {
     fn normalizes_comment_status_command_locale() {
         let command = SetCommentStatusCommand::new(
             "comment-1".to_string(),
+            1,
             CommentStatus::Spam,
             " en ".to_string(),
         );
@@ -522,6 +532,7 @@ mod tests {
         let valid_id = Uuid::new_v4();
         let cmd = SetCommentStatusCommand::new(
             valid_id.to_string(),
+            1,
             CommentStatus::Approved,
             "en".to_string(),
         );
@@ -529,6 +540,7 @@ mod tests {
 
         let empty = SetCommentStatusCommand::new(
             "  ".to_string(),
+            1,
             CommentStatus::Approved,
             "en".to_string(),
         );
@@ -539,6 +551,7 @@ mod tests {
 
         let nil = SetCommentStatusCommand::new(
             Uuid::nil().to_string(),
+            1,
             CommentStatus::Trash,
             "en".to_string(),
         );
@@ -615,6 +628,7 @@ mod tests {
         .expect("test richtext");
         CommentRecord {
             id: Uuid::parse_str("33333333-3333-3333-3333-333333333333").unwrap(),
+            revision: Some(1),
             thread_id: Uuid::parse_str("11111111-1111-1111-1111-111111111111").unwrap(),
             target_type: "blog_post".to_string(),
             target_id: Uuid::parse_str("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa").unwrap(),

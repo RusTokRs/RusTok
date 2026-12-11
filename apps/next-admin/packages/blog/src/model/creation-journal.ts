@@ -182,6 +182,7 @@ export class PostEditJournal extends RetainedPostJournal<UpdatePostInput> {
 const moderationInputSchema = z.strictObject({
   id,
   commandId: id,
+  expectedRevision: z.string().regex(/^[1-9][0-9]{0,18}$/).refine((value) => value.length < 19 || value <= '9223372036854775807'),
   status: z.enum(['APPROVED', 'SPAM', 'TRASH']),
   locale: z.string().min(1)
 });
