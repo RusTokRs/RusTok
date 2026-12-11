@@ -176,15 +176,12 @@ impl ModuleBuildDeliverySource for IggyModuleBuildDeliverySource {
 }
 
 /// Result of one delivery attempt. A terminal result may already have been
-/// persisted when a broker redelivers an older queue notification. A duplicate
-/// notification may also encounter the durable claim held by another
-/// dispatcher; acknowledging that duplicate is safe because only the claim
-/// owner may make the terminal transition.
+/// persisted when a broker redelivers an older queue notification. A live
+/// claim is not terminal settlement and must leave the delivery unacknowledged.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModuleBuildDeliveryResult {
     Persisted(ModuleBuildResultRecord),
     AlreadySettled,
-    ClaimedElsewhere,
 }
 
 /// Coordinates an external broker delivery with the owner-side queue/result
@@ -221,7 +218,13 @@ where
             .await
         {
             Ok(record) => Ok(ModuleBuildDeliveryResult::Persisted(record)),
-            Err(error) => map_delivery_error(error),
+            Err(error) => {
+                let outcome = map_delivery_error(error)?;
+                self.service
+                    .load_completed(delivery.tenant_id, delivery.request_id)
+                    .await?;
+                Ok(outcome)
+            }
         }
     }
 
@@ -244,16 +247,14 @@ where
     }
 }
 
-/// Maps terminal and live-claim replay errors to safe broker acknowledgements.
-/// All other owner errors must remain visible so the broker can redeliver.
+/// Only a terminal-state indication is eligible for replay verification.
+/// A live claim must remain an error so the broker can redeliver after
+/// completion or lease expiry.
 fn map_delivery_error(
     error: ModuleBuildProtocolError,
 ) -> Result<ModuleBuildDeliveryResult, ModuleBuildProtocolError> {
     match error {
         ModuleBuildProtocolError::NotQueued => Ok(ModuleBuildDeliveryResult::AlreadySettled),
-        ModuleBuildProtocolError::ExecutionInProgress => {
-            Ok(ModuleBuildDeliveryResult::ClaimedElsewhere)
-        }
         error => Err(error),
     }
 }
@@ -306,10 +307,10 @@ mod tests {
     }
 
     #[test]
-    fn live_execution_claim_is_acknowledged_without_a_second_build() {
+    fn live_execution_claim_remains_unacknowledged() {
         assert_eq!(
             map_delivery_error(ModuleBuildProtocolError::ExecutionInProgress),
-            Ok(ModuleBuildDeliveryResult::ClaimedElsewhere)
+            Err(ModuleBuildProtocolError::ExecutionInProgress)
         );
         assert_eq!(
             map_delivery_error(ModuleBuildProtocolError::NotQueued),

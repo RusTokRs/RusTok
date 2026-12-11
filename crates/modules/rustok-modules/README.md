@@ -477,3 +477,13 @@ and pre-cutover lost history are not covered. Source regressions unrun.
 ### Exact durable security epoch advancement
 
 Security epoch advancement now requires a transaction-capable connection: the owner reserves the exclusive singleton fence, observes the predecessor, and validates both UPDATE RETURNING and the persisted exact successor, reason and storage-normalized timestamp before committing its transaction/savepoint. A suppressed or rewritten effect rolls back the attempted advancement; enclosing quarantine/revocation transactions must still roll back on error. SQLite's shared and exclusive fence reserve the writer with a zero-row UPDATE, avoiding row-trigger effects during validation. PostgreSQL retains READ COMMITTED, complete visibility, NOWAIT relation admission and intentionally blocking canonical singleton row serialization. Source regressions cover SQLite and opt-in PostgreSQL; execution remains pending. This does not prove the registry/activation/RBAC/Outbox cross-owner lock hierarchy.
+
+### Module build delivery settlement
+
+The isolated build dispatcher acknowledges only a persisted terminal result or
+an exact completed owner record revalidated against its request and result
+digest. A live execution claim is not settlement evidence and leaves the
+broker delivery pending. Claim acquisition and completion use the database
+wall clock after row admission, preserving fractional lease precision on
+SQLite. An expired claim cannot complete even before a replacement claims it.
+This does not introduce an operator-wide journal or checkpoint rebind path.

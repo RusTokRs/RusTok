@@ -674,7 +674,7 @@ impl SeaOrmModuleBuildService {
                        AND execution_claim_id = {} AND {}",
                     backend.placeholder(1),
                     backend.placeholder(2),
-                    backend.now_sql(),
+                    backend.lease_now_sql(),
                     backend.placeholder(3),
                     backend.placeholder(4),
                     backend.placeholder(5),
@@ -778,7 +778,7 @@ impl SeaOrmModuleBuildService {
                        (status = 'queued' OR (status = 'running' AND {}))",
                     backend.placeholder(1),
                     build_claim_expiry_expression(backend),
-                    backend.now_sql(),
+                    backend.lease_now_sql(),
                     backend.placeholder(2),
                     backend.placeholder(3),
                     build_claim_is_expired_expression(backend),
@@ -828,7 +828,7 @@ impl SeaOrmModuleBuildService {
             .query_one_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT request, result, status, revision FROM module_build_requests WHERE request_id = {}",
+                    "SELECT request, result, result_hash, status, revision FROM module_build_requests WHERE request_id = {}",
                     backend.placeholder(1),
                 ),
                 vec![backend.uuid_value(request_id)],
@@ -850,8 +850,17 @@ impl SeaOrmModuleBuildService {
         let result: ModuleBuildResult =
             serde_json::from_value(result_json.ok_or(ModuleBuildProtocolError::InvalidResult)?)
                 .map_err(|error| ModuleBuildProtocolError::Persistence(error.to_string()))?;
+        request.validate()?;
         result.validate_against(&request)?;
-        if request.context.tenant_id != Some(tenant_id) || result.tenant_id != tenant_id {
+        let stored_result_hash: Option<String> =
+            row.try_get("", "result_hash").map_err(persistence_error)?;
+        if request.request_id != request_id
+            || request.context.tenant_id != Some(tenant_id)
+            || result.tenant_id != tenant_id
+            || stored_result_hash.as_deref() != Some(build_result_hash(&result)?.as_str())
+            || (matches!(&result.outcome, ModuleBuildOutcome::Succeeded)
+                && result.publication.is_none())
+        {
             return Err(ModuleBuildProtocolError::InvalidResult);
         }
         let revision = build_revision_from_row(&row)?;
@@ -1384,7 +1393,10 @@ fn result_lock_clause(backend: SupportedBackend) -> &'static str {
 fn build_claim_expiry_expression(backend: SupportedBackend) -> String {
     match backend {
         SupportedBackend::Postgres => {
-            format!("NOW() + INTERVAL '{BUILD_CLAIM_LEASE_SECONDS} seconds'")
+            format!(
+                "{} + INTERVAL '{BUILD_CLAIM_LEASE_SECONDS} seconds'",
+                backend.lease_now_sql()
+            )
         }
         SupportedBackend::Sqlite => {
             format!(
@@ -1396,15 +1408,15 @@ fn build_claim_expiry_expression(backend: SupportedBackend) -> String {
 
 fn build_claim_is_expired_expression(backend: SupportedBackend) -> &'static str {
     match backend {
-        SupportedBackend::Postgres => "lease_expires_at <= NOW()",
-        SupportedBackend::Sqlite => "datetime(lease_expires_at) <= datetime('now')",
+        SupportedBackend::Postgres => "lease_expires_at <= clock_timestamp()",
+        SupportedBackend::Sqlite => "julianday(lease_expires_at) <= julianday('now')",
     }
 }
 
 fn build_claim_is_live_expression(backend: SupportedBackend) -> &'static str {
     match backend {
-        SupportedBackend::Postgres => "lease_expires_at > NOW()",
-        SupportedBackend::Sqlite => "datetime(lease_expires_at) > datetime('now')",
+        SupportedBackend::Postgres => "lease_expires_at > clock_timestamp()",
+        SupportedBackend::Sqlite => "julianday(lease_expires_at) > julianday('now')",
     }
 }
 
@@ -1741,6 +1753,12 @@ mod tests {
             ))
             .await
             .expect("expire first claim");
+        assert!(matches!(
+            service
+                .record_result(&first.claim, cancelled_result(&first.request))
+                .await,
+            Err(ModuleBuildProtocolError::ExecutionClaimConflict)
+        ));
         let recovered = service
             .claim_queued(tenant_id, request.request_id)
             .await
