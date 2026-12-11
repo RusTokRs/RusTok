@@ -43,7 +43,7 @@ impl StorageRuntime {
         fsync: bool,
         public_base_url: Option<String>,
     ) -> object_store::Result<Self> {
-        let base_dir = prepare_local_root(&base_dir)?;
+        let base_dir = prepare_local_root(&base_dir, fsync)?;
         let store = LocalFileSystem::new_with_prefix(&base_dir)?
             .with_automatic_cleanup(true)
             .with_fsync(fsync);
@@ -255,7 +255,7 @@ fn normalize_public_base_url(value: Option<&str>) -> object_store::Result<Option
 // The native LocalFileSystem follows descendant symlinks. This is a
 // bootstrap check of the configured root, NOT a per-operation confinement
 // mechanism. The host must protect its entire tree and ancestors.
-fn prepare_local_root(base_dir: &std::path::Path) -> object_store::Result<PathBuf> {
+fn prepare_local_root(base_dir: &std::path::Path, fsync: bool) -> object_store::Result<PathBuf> {
     use std::fs;
     // Strip trailing separators / dot components so lstat examines the
     // configured final entry instead of following a directory symlink.
@@ -264,9 +264,28 @@ fn prepare_local_root(base_dir: &std::path::Path) -> object_store::Result<PathBu
         store: "LocalFileSystem",
         source: Box::new(source),
     };
+    #[cfg(not(unix))]
+    let _ = fsync;
+    #[cfg(unix)]
+    let mut sync_dirs = Vec::new();
     match fs::symlink_metadata(&base_dir) {
         Ok(metadata) => validate_local_root_metadata(&metadata)?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // The native adapter syncs directories it creates during a put,
+            // but not this separately provisioned storage root. Record the
+            // missing chain before mkdir, including its existing parent.
+            #[cfg(unix)]
+            if fsync {
+                let absolute = std::path::absolute(&base_dir).map_err(io_error)?;
+                for directory in absolute.ancestors() {
+                    sync_dirs.push(directory.to_path_buf());
+                    match fs::metadata(directory) {
+                        Ok(_) => break,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => return Err(io_error(error)),
+                    }
+                }
+            }
             let mut builder = fs::DirBuilder::new();
             builder.recursive(true);
             #[cfg(unix)]
@@ -282,6 +301,12 @@ fn prepare_local_root(base_dir: &std::path::Path) -> object_store::Result<PathBu
     let canonical = fs::canonicalize(&base_dir).map_err(io_error)?;
     if canonical.parent().is_none() {
         return Err(config_error("local storage must not use a filesystem root"));
+    }
+    #[cfg(unix)]
+    for directory in sync_dirs {
+        fs::File::open(directory)
+            .and_then(|file| file.sync_all())
+            .map_err(io_error)?;
     }
     Ok(canonical)
 }

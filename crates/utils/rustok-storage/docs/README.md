@@ -47,6 +47,10 @@ jobs may list only their controlled namespace prefix.
   assets before reopening writes.
 - For Local storage, coordinate filesystem snapshots with database snapshots and
   choose `fsync=true` when the durability requirement outweighs throughput.
+  On Unix, provisioning a new Local root with `fsync=true` also syncs newly
+  created root directories and their first existing ancestor before runtime
+  admission. Existing roots must already be durably provisioned; investigate
+  a bootstrap sync failure before retrying against a partially created tree.
   The portable installer derives its Local base from
   `<instance-root>/storage`; this path may be anywhere supported by the host
   operating system and never enters an object key. New Unix storage directories are created with owner-only permissions; existing roots must not be group/world-writable and are not silently chmod-ed. A filesystem root, file, symlink or Windows reparse-point root is rejected.
@@ -59,7 +63,15 @@ jobs may list only their controlled namespace prefix.
 - Rotate S3 credentials through host configuration. Presigned URLs are short
   lived and scoped to one exact object key; they are not credentials to persist. Storage rejects empty keys and validity outside one second through seven days. Actual validity may be shorter due to provider credentials. Use shorter owner-specific lifetimes.
 
-The Local/S3 conformance suite is the pre-deployment backend gate. The common suite exercises simultaneous conditional creates with different payloads, complete overwrite snapshots, component-boundary listing, multipart invisibility/abort/ordered completion, range reads and isolated deletion. Every synthetic key is cleaned up even on a failed assertion; provider lifecycle rules still cover abandoned uploads after process termination. Local runs the same source with fsync disabled and enabled; this is not a power-loss simulation. The S3 suite requires an explicit test bucket and credentials when enabled; signed PUT and GET are exercised with actual HTTP requests, byte equality, unique keys and cleanup on failure. These are authored regression sources, not current live-provider evidence. For the
+The Local/S3 conformance suite is the pre-deployment backend gate. The common suite exercises simultaneous conditional creates with different payloads, complete overwrite snapshots, component-boundary listing, multipart invisibility/abort/ordered completion, range reads and isolated deletion. Every synthetic key is cleaned up even on a failed assertion; provider lifecycle rules still cover abandoned uploads after process termination. Local runs the same source with fsync disabled and enabled; this is not a power-loss simulation. A subprocess regression exits without
+dropping two in-progress multipart handles, reopens the same Local root,
+checks preservation of a committed object, invisibility of incomplete objects
+in HEAD/list, and successful retry with both fsync settings. Native temporary
+files may remain after termination and may not appear in ObjectStore listings.
+Never clean by age alone while writers can operate; offline inspection requires
+stopping all writers, protecting a backup, and checking the exact adapter
+version's staging naming rules. A missing database reference is not deletion
+authority. No automatic physical scavenger is installed. The S3 suite requires an explicit test bucket and credentials when enabled; signed PUT and GET are exercised with actual HTTP requests, byte equality, unique keys and cleanup on failure. These are authored regression sources, not current live-provider evidence. For the
 Translation expiry fence, run the explicit live probe against the target
 provider and bucket:
 

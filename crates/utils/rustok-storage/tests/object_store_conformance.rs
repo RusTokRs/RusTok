@@ -241,6 +241,78 @@ async fn local_fsync_backend_conforms_to_required_object_operations() {
     exercise_runtime(&runtime).await.expect("Local fsync object operations must conform");
 }
 
+// This subprocess exits without dropping multipart handles. It exercises
+// process restart, not a power cut or filesystem-cache loss.
+const CRASH_ROOT_ENV: &str = "RUSTOK_STORAGE_CRASH_TEST_ROOT";
+const CRASH_FSYNC_ENV: &str = "RUSTOK_STORAGE_CRASH_TEST_FSYNC";
+const CRASH_EXIT_CODE: i32 = 73;
+const CRASH_PREFIX: &str = "storage-conformance/objects/platform/restart";
+
+#[tokio::test]
+#[ignore = "subprocess helper; invoked by local_process_restart_preserves_publication"]
+async fn local_process_restart_child() {
+    let root = std::env::var(CRASH_ROOT_ENV).expect("parent supplies isolated test root");
+    let fsync = std::env::var(CRASH_FSYNC_ENV).expect("parent supplies fsync policy") == "1";
+    let runtime = StorageRuntime::local_async(&LocalStorageConfig {
+        base_dir: root,
+        fsync,
+        ..Default::default()
+    }).await.unwrap();
+    let committed = Path::from(format!("{CRASH_PREFIX}/committed.bin"));
+    let incomplete = Path::from(format!("{CRASH_PREFIX}/incomplete.bin"));
+    runtime.objects.put(&committed, Bytes::from_static(b"committed").into()).await.unwrap();
+
+    // Neither an abandoned overwrite nor an abandoned first upload may
+    // expose partial bytes as a published object.
+    let mut overwrite = runtime.objects.put_multipart(&committed).await.unwrap();
+    overwrite.put_part(Bytes::from_static(b"partial overwrite").into()).await.unwrap();
+    let mut upload = runtime.objects.put_multipart(&incomplete).await.unwrap();
+    upload.put_part(Bytes::from_static(b"partial upload").into()).await.unwrap();
+    std::process::exit(CRASH_EXIT_CODE);
+}
+
+#[tokio::test]
+async fn local_process_restart_preserves_publication() {
+    for fsync in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("new").join("storage");
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child.args(["--ignored", "--exact", "local_process_restart_child"])
+            .env(CRASH_ROOT_ENV, &root)
+            .env(CRASH_FSYNC_ENV, if fsync { "1" } else { "0" })
+            .kill_on_drop(true);
+        let status = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            child.status(),
+        ).await.expect("crash helper must exit").unwrap();
+        assert_eq!(status.code(), Some(CRASH_EXIT_CODE));
+
+        let runtime = StorageRuntime::local_async(&LocalStorageConfig {
+            base_dir: root.display().to_string(),
+            fsync,
+            ..Default::default()
+        }).await.unwrap();
+        let committed = Path::from(format!("{CRASH_PREFIX}/committed.bin"));
+        let incomplete = Path::from(format!("{CRASH_PREFIX}/incomplete.bin"));
+        let prefix = Path::from(CRASH_PREFIX);
+        assert_eq!(runtime.objects.get(&committed).await.unwrap().bytes().await.unwrap(),
+            Bytes::from_static(b"committed"));
+        assert!(matches!(runtime.objects.head(&incomplete).await,
+            Err(object_store::Error::NotFound { .. })));
+        let listed = runtime.objects.list(Some(&prefix)).try_collect::<Vec<_>>().await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].location, committed);
+
+        let replacement = Bytes::from_static(b"recovered upload");
+        let mut retry = runtime.objects.put_multipart(&incomplete).await.unwrap();
+        retry.put_part(replacement.clone().into()).await.unwrap();
+        retry.complete().await.unwrap();
+        assert_eq!(runtime.objects.get(&incomplete).await.unwrap().bytes().await.unwrap(), replacement);
+        assert_eq!(runtime.objects.get(&committed).await.unwrap().bytes().await.unwrap(),
+            Bytes::from_static(b"committed"));
+    }
+}
+
 #[cfg(feature = "s3")]
 #[tokio::test]
 #[allow(clippy::print_stderr)]

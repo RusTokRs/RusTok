@@ -25,7 +25,7 @@ This crate has no UI or cross-module business port.
 - Local base directories are caller placement. The portable installer target
   supplies `<instance-root>/storage`; `rustok-storage` persists no host path in
   object keys or domain state.
-- Local mode cleans empty directories and exposes explicit `fsync` policy. Both constructors validate the real root, reject filesystem roots and Unix group/world-writable roots, and create new Unix roots with owner-only permissions. Async initialization is offloaded to the blocking pool. Descendant path confinement remains a host isolation requirement; the native adapter follows symlinks. No portable `PutMode::Update` support is claimed.
+- Local mode cleans empty directories and exposes explicit `fsync` policy. Both constructors validate the real root, reject filesystem roots and Unix group/world-writable roots, and create new Unix roots with owner-only permissions. When fsync is enabled on Unix, newly provisioned root directories and their first existing ancestor are synced before runtime admission. Async initialization is offloaded to the blocking pool. Descendant path confinement remains a host isolation requirement; the native adapter follows symlinks. No portable `PutMode::Update` support is claimed.
 - Runtime initialization rejects malformed public delivery bases before filesystem or S3 setup, and rejects incomplete explicit S3 credential configuration. Public URLs are emitted only for URL-safe key segments. Source regression tests are authored; current-revision runtime verification remains open.
 - `put_options` emits no attributes for Local and `Content-Type` for S3.
 - Credentials come from host configuration and never enter keys, rows, traces,
@@ -54,7 +54,7 @@ domain queries.
    owners to chronological or digest keys. Durable staging keys also use the
    chronological policy.
 4. Added Local and env-gated S3-compatible conformance for conditional create,
-   read, prefix listing, multipart abort, delete, and GET/PUT signing. Expanded source coverage for concurrent create winners, immutable read snapshots, neighboring prefix isolation, multipart completion, range reads and failure cleanup. Local also exercises fsync enabled; no current runtime/power-loss evidence is claimed.
+   read, prefix listing, multipart abort, delete, and GET/PUT signing. Expanded source coverage for concurrent create winners, immutable read snapshots, neighboring prefix isolation, multipart completion, range reads and failure cleanup. Local also exercises fsync enabled. A subprocess restart regression covers abandoned first writes and overwrites with both fsync settings. These sources are unrun; power-loss and live-provider evidence are separate gates.
 5. Added live Media Local/S3 lifecycle evidence and production health/recovery
    guidance.
 
