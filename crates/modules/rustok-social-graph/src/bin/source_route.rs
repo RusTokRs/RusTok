@@ -58,11 +58,18 @@ async fn run(args: &[std::ffi::OsString]) -> Result<(), String> {
 
 fn evidence_digest(path: &str) -> Result<String, String> {
     let mut file = File::open(path).map_err(|_| "Cannot open reviewed evidence file.".to_owned())?;
+    if !file.metadata().map_err(|_| "Cannot inspect reviewed evidence file.".to_owned())?.is_file() {
+        return Err("Reviewed evidence must be a regular file.".into());
+    }
+    digest_reader(&mut file)
+}
+
+fn digest_reader(reader: &mut impl Read) -> Result<String, String> {
     let mut hasher = Sha256::new();
     let mut buffer = [0_u8; 8192];
     let mut nonempty = false;
     loop {
-        let read = file.read(&mut buffer).map_err(|_| "Cannot read reviewed evidence file.".to_owned())?;
+        let read = reader.read(&mut buffer).map_err(|_| "Cannot read reviewed evidence file.".to_owned())?;
         if read == 0 { break; }
         nonempty = true;
         hasher.update(&buffer[..read]);
@@ -71,4 +78,28 @@ fn evidence_digest(path: &str) -> Result<String, String> {
         return Err("Reviewed evidence file must not be empty.".into());
     }
     Ok(format!("{:x}", hasher.finalize()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn evidence_digest_requires_nonempty_exact_bytes() {
+        assert!(digest_reader(&mut &b""[..]).is_err());
+        assert_eq!(
+            digest_reader(&mut &b"abc"[..]).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_ne!(
+            digest_reader(&mut &b"abc"[..]).unwrap(),
+            digest_reader(&mut &b"abc\n"[..]).unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn command_requires_explicit_attestation_before_reading_evidence() {
+        let args = ["adopt", "unused", "unused", "unused"].map(std::ffi::OsString::from);
+        assert_eq!(run(&args).await.unwrap_err(), USAGE);
+    }
 }

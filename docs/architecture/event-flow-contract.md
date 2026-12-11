@@ -341,9 +341,14 @@ invalidates that cursor. Social Graph canonical server startup also pins
 the group-wide physical receipt namespace to the verified Events route in
 SQL before retention preparation and cursor opening. Concurrent startups
 must agree. Unbound historical owner or neutral decisions cannot be assigned
-to the current route automatically; operator adoption is still pending.
-Neither guard is an atomic broker fence or proof that earlier offsets cannot
-replay; metadata-preserving restore remains outside the observed identity.
+to the current route automatically. The Social Graph owner's offline
+adoption command requires independent historical provenance and an explicit
+operator attestation of quiescence, then records the first binding and
+evidence digest atomically under non-waiting SQL receipt locks. This is
+manual reconciliation, not automatic provenance verification or a route
+transition. Unknown or mixed histories remain blocked. Neither guard is an
+atomic broker fence or proof that earlier offsets cannot replay;
+metadata-preserving restore remains outside the observed identity.
 Stop old workers before
 mixed-version rollout; unguarded maintenance/direct SQL writers are not admitted.
 The host/domain still selects poison and satisfies owner-specific ACK obligations.

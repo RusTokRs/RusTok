@@ -203,6 +203,12 @@ Feature `index-consumer` adds optional persistent Iggy consumption on top of `in
 - `bind_physical_source_route` pins the canonical consumer group's physical
   namespace to the verified Events route before preparation/cursor startup.
   A different route or existing unbound physical history is rejected.
+- `adopt_legacy_physical_route` is the offline owner maintenance operation,
+  exposed by the `rustok-social-graph-source-route` binary. It records the
+  independently attested historical route, operator label and evidence SHA-256
+  atomically. It rejects a different existing binding, non-identical retries,
+  fresh namespaces and concurrent SQL receipt writers. It cannot verify broker
+  provenance or global quiescence itself and never changes offsets or receipts.
 - `prepare_raw_projection_acknowledgement` verifies the exact positive physical
   result and prepares any Outbox retention obligation without decoding or
   applying a mutation. The host excludes neutral poison and invokes Events ACK.

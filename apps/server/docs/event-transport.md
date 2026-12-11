@@ -328,10 +328,13 @@ completions: broker restores, cursor resets and source recreation remain
 separate operator-controlled risks. Social Graph Index startup pins its
 physical receipt namespace to the observed Events route. Stop all older
 workers before deployment. If this group already contains unbound owner DLQ,
-neutral poison or physical completion rows, keep the worker stopped pending
-reviewed adoption/reconciliation; the new startup rejects that history rather
-than guessing its route. Do not delete receipts or reset offsets to bypass
-admission. A changed route is also rejected. Before
+neutral poison or physical completion rows, keep the worker stopped until
+independent historical provenance has been established. Use the owner
+[offline adoption procedure](../../../crates/modules/rustok-social-graph/README.md#offline-legacy-physical-route-adoption)
+only for a verified single historical route; its operator attestation and
+evidence digest do not prove global quiescence or broker provenance.
+Do not delete receipts or reset offsets to bypass admission. A changed
+route is also rejected; adoption cannot change a binding. Before
 switching, drain work on the route that originally accepted it, including
 delivery obligations and recoverable failures. The Outbox service's
 [`--check-drained` preflight](../../../crates/modules/rustok-outbox/docs/README.md#durable-consumer-retention-contract)

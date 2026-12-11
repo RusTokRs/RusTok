@@ -81,9 +81,12 @@ evolves in its owning crates.
   source-incarnation-bound replay floor/compaction remain open. Social Graph
   server startup pins the physical receipt namespace to the verified Events
   route before opening a cursor. Fresh groups bind once; different routes and
-  legacy unbound physical history fail closed. Adoption/reconciliation for
-  existing history and live PostgreSQL verification are pending. Retain
-  positive completions without TTL until a replay boundary is proven.
+  legacy unbound physical history fail closed. The owner now provides an
+  offline attested adoption command with durable evidence digest and
+  transaction-local receipt write exclusion. Automated historical provenance
+  verification, route transition and live PostgreSQL verification remain
+  pending. Retain positive completions without TTL until a replay boundary
+  is proven.
   Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.
   Events admits cursor opening against shutdown for all three consumers and

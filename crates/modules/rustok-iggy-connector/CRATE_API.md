@@ -75,6 +75,10 @@ method.
 - `ConsumerPoisonReceiptStore::has_receipts_for_group_on` is a transaction-local
   existence check for physical receipt history. It does not infer route identity,
   authorize adoption, or mutate receipts.
+- `lock_receipts_for_offline_reconciliation_on` acquires a PostgreSQL
+  transaction-scoped non-waiting table lock that excludes neutral receipt
+  writes during offline owner reconciliation. It is not runtime admission or
+  broker quiescence proof; callers must arrange the maintenance window.
 - `ConsumerPoisonIdentity` requires a non-nil deterministic delivery UUID, bounded consumer group/stream/topic, positive partition, representable offset, and exact payload bytes; an empty payload is valid. Its fields are private after construction and exposed read-only.
 - `reserve_and_claim` requires one stable bounded error code, positive observed delivery-attempt count, non-nil publisher identity, and a whole-second lease between 1 and 86400 seconds.
 - `ConsumerPoisonReceiptInspector::summarize` requires the same bounded, trimmed, control-character-free consumer-group identity used by durable receipts.
