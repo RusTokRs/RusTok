@@ -2,6 +2,10 @@
 
 Date: 2026-07-30
 
+M4 snapshot: the offset-only limit below describes this historical slice.
+[The M8 increment](implementation-plan.md#m8-after-acceptance--preserve-combinations-and-test-other-strategies)
+now also supports scoped aggregate cursors for ordinary queries.
+
 Status: `source_complete_execution_pending`
 
 This slice replaces the previous blanket rejection of all many-link ordering with one explicit,

@@ -59,7 +59,7 @@ const sql = requireMarkers(sqlPath, [
   '.ordinal ASC',
   'fn compile_many_exists(',
   'EXISTS ({wrapper}{expression})',
-  'compile_keyset(plan, cursor, &mut bindings)?',
+  'compile_keyset(plan, &order_keys, cursor, &mut bindings)?',
   'ASC NULLS LAST',
   'DESC NULLS FIRST',
   'SELECT COUNT(*)::bigint AS \\"__exact_count\\"',

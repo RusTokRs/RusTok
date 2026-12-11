@@ -13,7 +13,9 @@ use crate::domain::{
     SchemaFingerprint, SchemaRef,
 };
 
-use super::{QueryValidationError, SchemaRegistry, SchemaRegistryError};
+use super::{
+    AggregateOrderValidationError, QueryValidationError, SchemaRegistry, SchemaRegistryError,
+};
 
 const CURSOR_VERSION: u8 = 1;
 const SCOPED_CURSOR_VERSION: u8 = 2;
@@ -74,6 +76,8 @@ pub enum CursorValidationError {
     #[error(transparent)]
     Query(#[from] QueryValidationError),
     #[error(transparent)]
+    Aggregate(#[from] AggregateOrderValidationError),
+    #[error(transparent)]
     Registry(#[from] SchemaRegistryError),
     #[error("cursor tenant does not match query tenant")]
     TenantMismatch,
@@ -123,7 +127,7 @@ impl CursorCodec {
         query: &IndexQuery,
         registry: &SchemaRegistry,
     ) -> Result<String, CursorValidationError> {
-        validate_cursor(cursor, query, registry)?;
+        validate_scoped_cursor(cursor, query, registry)?;
         let envelope = ScopedCursorEnvelope {
             query_fingerprint: query_fingerprint(query)?,
             cursor: cursor.clone(),
@@ -141,6 +145,7 @@ impl CursorCodec {
         registry: &SchemaRegistry,
     ) -> Result<IndexCursor, CursorValidationError> {
         let cursor = Self::decode(encoded)?;
+        registry.validate_query(query)?;
         validate_cursor(&cursor, query, registry)?;
         Ok(cursor)
     }
@@ -156,7 +161,7 @@ impl CursorCodec {
         if envelope.query_fingerprint != query_fingerprint(query)? {
             return Err(CursorValidationError::QueryFingerprintMismatch);
         }
-        validate_cursor(&envelope.cursor, query, registry)?;
+        validate_scoped_cursor(&envelope.cursor, query, registry)?;
         Ok(envelope.cursor)
     }
 }
@@ -232,12 +237,28 @@ fn query_fingerprint(query: &IndexQuery) -> Result<[u8; 32], CursorCodecError> {
     Ok(hasher.finalize().into())
 }
 
+fn validate_scoped_cursor(
+    cursor: &IndexCursor,
+    query: &IndexQuery,
+    registry: &SchemaRegistry,
+) -> Result<(), CursorValidationError> {
+    if query
+        .order_by
+        .iter()
+        .any(|order| order.direction.aggregate().is_some())
+    {
+        registry.validate_query_with_aggregate_ordering(query)?;
+    } else {
+        registry.validate_query(query)?;
+    }
+    validate_cursor(cursor, query, registry)
+}
+
 fn validate_cursor(
     cursor: &IndexCursor,
     query: &IndexQuery,
     registry: &SchemaRegistry,
 ) -> Result<(), CursorValidationError> {
-    registry.validate_query(query)?;
     if cursor.tenant_id != query.scope.tenant_id {
         return Err(CursorValidationError::TenantMismatch);
     }

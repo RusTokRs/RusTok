@@ -495,7 +495,7 @@ needed for Direct.
       Ordinary queries support `FilterExpr::AnyLinked` on a declared many-link
       of the current entity, including nested scopes. They preserve independent
       `And`, match page and exact-count semantics, and keep projections
-      unfiltered by the match. For offset pages, explicit `MIN`/`MAX` on a root
+      unfiltered by the match. Explicit `MIN`/`MAX` on a root
       link uses the children from one mandatory positive scope, including any
       nested conditions; an ambiguous scope is rejected. The PostgreSQL
       fixture covers split matches at both levels, nested negation, cursor/count,
@@ -506,8 +506,11 @@ needed for Direct.
 - [ ] **Integrate locale and pagination.** Prove one identity per product across
       translations and links, requested/fallback display versus any-locale title match,
       wildcard and collation equivalence, exact decimal/null order and stable ties.
-      Add aggregate keyset continuation only with reference and PostgreSQL parity.
-      Until then reject that combination. Test old tokens and scope changes explicitly.
+      Ordinary aggregate queries now use scoped keyset continuation. PostgreSQL
+      and the independent reference agree through exact Decimal keys, nulls,
+      stable ties, and a scoped aggregate that excludes non-matching children.
+      Raw tokens, a changed aggregate, and a changed scope cannot continue a page.
+      Combining linked scopes with localized identity folding remains open.
 - [ ] **Publish commerce inputs selectively.** Start from Product, Variant and
       Channel. Add effective display prices, sellable availability, category membership,
       brand or selected Flex attributes only as the operation needs them. Owners
@@ -815,9 +818,9 @@ calling the strict decoder. Authentication and transport policy remain caller-ow
 Many-link ordering is admitted only through caller-explicit `min_asc`, `min_desc`,
 `max_asc`, and `max_desc`. Integer, string, timestamp, and Decimal terminals retain
 typed PostgreSQL aggregation and ordering; Decimal encodes only the hidden aggregate
-order value through the exact tagged string wire. UUID aggregate ordering, implicit
-first-row semantics, and aggregate cursor continuation remain fail closed. Aggregate
-ordering is bounded-offset-only and does not change root cardinality or exact count.
+order value through the exact tagged string wire. UUID aggregate ordering and implicit
+first-row semantics remain fail closed. The M8 increment adds scoped cursor continuation
+alongside bounded offset; neither changes root cardinality or exact count.
 
 Source-owned schema publication, shared query-runtime composition, retained plan/SQL
 snapshots, and the first default-off Social Graph privacy parity shadow are source

@@ -64,9 +64,9 @@ allows its independent linked comparisons to match different children.
 An empty link never satisfies `AnyLinked`; `Not(AnyLinked(...))` negates
 existence. Projection keeps returning all admitted children, not only matches.
 Ordinary queries support nested scopes, exact totals, and existing root-ordered
-pagination. An explicit `MIN` or `MAX` order on that
-link uses only children matching its single mandatory positive scope (a root
-scope or a conjunct under `And`). The order still requires offset pagination.
+pagination. An explicit `MIN` or `MAX` order on that link uses only children
+matching its single mandatory positive scope (a root scope or a conjunct under
+`And`), for both offset and cursor pages.
 If the scope for that link appears under `Or` or `Not`, appears more than
 once, or the order traverses deeper than that link, aggregate ordering fails
 closed instead of selecting a scope implicitly. The matching predicate may
@@ -374,7 +374,10 @@ builders or DTOs.
 - `decode_postgres_query_page` re-plans and verifies the plan fingerprint, scalar/many metadata,
   tagged values, nested identity/value arity, uniqueness, page bounds, and optional exact count.
 - Cursor pages remove lookahead and produce a next scoped cursor from the last retained
-  entity/order tuple for ordinary ordering; aggregate cursor pages remain rejected.
+  entity/order tuple. For `MIN` / `MAX`, that tuple contains the derived order value, not
+  a child identity or first-row value. Ascending order places nulls last, descending
+  places them first, and root identity breaks ties. The scoped wire format is unchanged:
+  a changed order or filter rejects the token, and raw v1 tokens cannot continue a page.
 - Offset pages report `has_more` without a cursor.
 
 ## Errors / Failure Codes

@@ -110,8 +110,6 @@ pub enum PostgresQueryCompileError {
     AggregateOrderingWithoutManyLink(FieldPath),
     #[error("aggregate ordering uses an unsupported PostgreSQL MIN/MAX type: {0:?}")]
     AggregateOrderingUnsupportedType(FieldPath),
-    #[error("aggregate ordering currently requires bounded offset pagination")]
-    AggregateOrderingRequiresOffsetPagination,
     #[error("scoped filter plan has invalid paths or an unsupported combination")]
     InvalidScopedFilter,
     #[error("query plan has no join contract for path {0:?}")]
@@ -246,7 +244,6 @@ impl ExecutableQueryPlan {
             }
         }
         validate_many_projection_contract(self)?;
-        let mut has_aggregate_order = false;
         for order in &self.order_by {
             let Some(referenced) = self.referenced_fields.get(&order.field.path) else {
                 return Err(PostgresQueryCompileError::MissingFieldPlan(
@@ -254,7 +251,6 @@ impl ExecutableQueryPlan {
                 ));
             };
             let aggregate = order.direction.aggregate();
-            has_aggregate_order |= aggregate.is_some();
             let mut expected = referenced.clone();
             if aggregate.is_some() {
                 expected.nullable = true;
@@ -282,9 +278,6 @@ impl ExecutableQueryPlan {
                 }
                 _ => {}
             }
-        }
-        if has_aggregate_order && !matches!(&self.pagination, Pagination::Offset { .. }) {
-            return Err(PostgresQueryCompileError::AggregateOrderingRequiresOffsetPagination);
         }
         if let Some(filter) = &self.filter {
             let mut paths = Vec::new();

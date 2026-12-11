@@ -369,6 +369,128 @@ async fn postgres_localized_cursor_excludes_stale_rows_before_fold_and_count() -
 
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
+async fn postgres_decimal_aggregate_cursors_keep_exact_keys_nulls_and_ties() -> TestResult<()> {
+    use crate::{CursorCodec, CursorCodecError, CursorValidationError};
+
+    let test = PostgresTestDb::setup().await?;
+    let mut fixture = Fixture::new();
+    let variant = schema_ref("variant");
+    let score = field_name("score");
+    fixture
+        .schemas
+        .iter_mut()
+        .find(|schema| schema.reference == variant)
+        .unwrap()
+        .fields
+        .iter_mut()
+        .find(|field| field.name == score)
+        .unwrap()
+        .value_type = IndexValueType::Decimal;
+    let mut registry = SchemaRegistry::new();
+    registry.register_batch(fixture.schemas.clone())?;
+    let registry = Arc::new(registry);
+    let values = [
+        "1000000000000000000.000000002",
+        "-1",
+        "1000000000000000000.000000001",
+        "1000000000000000000.000000001",
+    ];
+    for record in fixture
+        .records
+        .iter_mut()
+        .filter(|record| record.key.schema == variant)
+    {
+        let value = Decimal::from_str(values[(record.key.entity_id.as_u128() - 11) as usize])?;
+        record
+            .fields
+            .insert(score.clone(), IndexValue::Decimal(value));
+    }
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    for record in &fixture.records {
+        save(&test.db, &registry, record.clone()).await?;
+    }
+    let port = PostgresIndexQueryPort::new(test.db.clone(), Arc::clone(&registry));
+    let reference = ReferenceFixture::new(&registry, &fixture.records);
+    let linked_score = linked_path(&["variants"], "score");
+    let only_positive = FilterExpr::AnyLinked {
+        link: link("variants"),
+        predicate: Box::new(FilterExpr::Gt(
+            linked_score.clone(),
+            IndexValue::Decimal(Decimal::ZERO),
+        )),
+    };
+    for (direction, filter, expected) in [
+        (OrderDirection::MinAsc, None, &[101_u128, 102, 103, 104][..]),
+        (OrderDirection::MinDesc, None, &[104, 102, 103, 101][..]),
+        (OrderDirection::MaxAsc, None, &[102, 103, 101, 104][..]),
+        (OrderDirection::MaxDesc, None, &[104, 101, 102, 103][..]),
+        (
+            OrderDirection::MinAsc,
+            Some(only_positive),
+            &[102, 103, 101][..],
+        ),
+    ] {
+        let mut q = query(
+            vec![root_path("id")],
+            filter,
+            vec![OrderExpr {
+                field: linked_score.clone(),
+                direction,
+            }],
+        );
+        let mut after = None;
+        for (index, &id) in expected.iter().enumerate() {
+            q.pagination = Pagination::Cursor { first: 1, after };
+            let page = assert_equivalent(&port, &reference, q.clone()).await?;
+            assert_eq!(page.exact_count, Some(expected.len() as u64));
+            assert_eq!(page.items.len(), 1);
+            assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+            after = page.next_cursor;
+            assert_eq!(after.is_some(), index + 1 < expected.len());
+            if index == 0 {
+                let token = after.as_deref().expect("continuation after first page");
+                let cursor = CursorCodec::decode_scoped_for_query(token, &q, &registry)?;
+                if id == 104 {
+                    assert_eq!(cursor.order_values, [IndexValue::Null]);
+                }
+                let legacy_raw = CursorCodec::encode(&cursor)?;
+                assert!(matches!(
+                    CursorCodec::decode_scoped_for_query(&legacy_raw, &q, &registry),
+                    Err(CursorValidationError::Codec(
+                        CursorCodecError::UnsupportedVersion(_)
+                    ))
+                ));
+                let mut changed = q.clone();
+                changed.order_by[0].direction = match direction {
+                    OrderDirection::MinAsc => OrderDirection::MaxAsc,
+                    OrderDirection::MinDesc => OrderDirection::MaxDesc,
+                    OrderDirection::MaxAsc => OrderDirection::MinAsc,
+                    OrderDirection::MaxDesc => OrderDirection::MinDesc,
+                    _ => unreachable!("fixture only orders by an aggregate"),
+                };
+                assert!(matches!(
+                    CursorCodec::decode_scoped_for_query(token, &changed, &registry),
+                    Err(CursorValidationError::QueryFingerprintMismatch)
+                ));
+                if q.filter.is_some() {
+                    changed = q.clone();
+                    changed.filter = None;
+                    assert!(matches!(
+                        CursorCodec::decode_scoped_for_query(token, &changed, &registry),
+                        Err(CursorValidationError::QueryFingerprintMismatch)
+                    ));
+                }
+            }
+        }
+    }
+    test.cleanup().await
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_timestamp_and_decimal_keys_match_reference_through_null_pages() -> TestResult<()>
 {
     let test = PostgresTestDb::setup().await?;

@@ -392,14 +392,10 @@ impl<'a> ReferenceFixture<'a> {
         query: &IndexQuery,
     ) -> Ordering {
         for (order, cursor_value) in query.order_by.iter().zip(&cursor.order_values) {
-            let comparison = compare_optional_values(
-                self.values_for_path(record, &order.field)
-                    .into_iter()
-                    .next(),
-                Some(cursor_value),
-            );
+            let comparison =
+                compare_optional_values(self.order_value(record, order, query), Some(cursor_value));
             if comparison != Ordering::Equal {
-                return apply_direction(comparison, order.direction);
+                return apply_direction(comparison, order.direction.base_direction());
             }
         }
         record.key.entity_id.cmp(&cursor.entity_id)
@@ -420,9 +416,7 @@ impl<'a> ReferenceFixture<'a> {
                 .order_by
                 .iter()
                 .map(|order| {
-                    self.values_for_path(record, &order.field)
-                        .into_iter()
-                        .next()
+                    self.order_value(record, order, query)
                         .cloned()
                         .unwrap_or(IndexValue::Null)
                 })

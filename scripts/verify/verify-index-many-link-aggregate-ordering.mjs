@@ -43,10 +43,8 @@ const validation = requireMarkers(validationPath, [
   'pub enum AggregateOrderValidationError',
   'AggregateRequiresManyLink',
   'AggregateRequiresOrderedScalar',
-  'AggregateRequiresOffsetPagination',
   'pub fn validate_query_with_aggregate_ordering',
   'order.direction.aggregate().is_some()',
-  'matches!(&query.pagination, Pagination::Offset { .. })',
   'self.validate_query(&ordinary)?;',
   'resolved.traverses_many',
   'IndexValueType::Integer',
@@ -54,7 +52,7 @@ const validation = requireMarkers(validationPath, [
   '| IndexValueType::String',
   '| IndexValueType::Timestamp',
   'accepts_explicit_min_and_max_over_many_link',
-  'aggregate_cursor_pagination_remains_rejected',
+  'aggregate_cursor_keeps_ordinary_validation_unchanged',
 ]);
 forbidMarkers(validationPath, validation, [
   'unwrap_or(',
@@ -77,11 +75,9 @@ const compilerPath = 'crates/modules/rustok-index/src/application/postgres_compi
 requireMarkers(compilerPath, [
   'AggregateOrderingWithoutManyLink',
   'AggregateOrderingUnsupportedType',
-  'AggregateOrderingRequiresOffsetPagination',
   'ManyLinkOrderingPending',
   'expected.nullable = true;',
   'aggregate_type_supported(order.field.value_type)',
-  'has_aggregate_order && !matches!(&self.pagination, Pagination::Offset { .. })',
   'IndexValueType::Integer',
   '| IndexValueType::Decimal',
   '| IndexValueType::String',
@@ -101,6 +97,8 @@ const sql = requireMarkers(sqlPath, [
   'ASC NULLS LAST',
   'DESC NULLS FIRST',
   'entity_id ASC',
+  'compile_keyset(plan, &order_keys, cursor, &mut bindings)?',
+  'compile_order(plan, &order_keys)',
 ]);
 forbidMarkers(sqlPath, sql, [
   'array_agg(',
@@ -114,11 +112,10 @@ requireMarkers('crates/modules/rustok-index/src/application/aggregate_ordering_t
   'min_asc_compiles_correlated_tagged_order_value',
   'max_desc_compiles_explicit_null_policy',
   'decimal_aggregate_uses_numeric_order_and_exact_string_wire',
-  'aggregate_cursor_and_uuid_modes_fail_closed',
+  'aggregate_uuid_mode_fails_closed',
   'forged_plans_remain_fail_closed',
   'IndexValueType::Decimal',
   "jsonb_build_object('type', 'decimal', 'value', to_jsonb(((SELECT MAX(",
-  'AggregateOrderingRequiresOffsetPagination',
   'assert!(!compiled',
   '.contains(" LEFT JOIN index_links AS \\"l1\\""));',
 ]);
@@ -132,6 +129,17 @@ for (const referencePath of [
   ]);
 }
 
+requireMarkers('crates/modules/rustok-index/src/application/cursor.rs', [
+  'fn validate_scoped_cursor(',
+  'registry.validate_query_with_aggregate_ordering(query)?;',
+  'SCOPED_CURSOR_VERSION',
+]);
+requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/postgres_reference_equivalence_tests/hardening.rs', [
+  'postgres_decimal_aggregate_cursors_keep_exact_keys_nulls_and_ties',
+  'CursorValidationError::QueryFingerprintMismatch',
+]);
+
+// This retained evidence packet records the historical M4 offset-only slice.
 const contractPath = 'crates/modules/rustok-index/contracts/m4-many-link-aggregate-ordering.json';
 const contract = JSON.parse(read(contractPath));
 if (contract.schema_version !== 1 || contract.owner !== 'rustok-index') {

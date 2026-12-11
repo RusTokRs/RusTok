@@ -1,7 +1,7 @@
 use thiserror::Error;
 
 use crate::domain::{
-    FieldCardinality, FieldPath, FilterExpr, IndexQuery, IndexValueType, LinkName, Pagination,
+    FieldCardinality, FieldPath, FilterExpr, IndexQuery, IndexValueType, LinkName,
 };
 
 use super::{QueryValidationError, SchemaRegistry, SchemaRegistryError};
@@ -18,8 +18,6 @@ pub enum AggregateOrderValidationError {
     AggregateRequiresOrderedScalar(FieldPath),
     #[error("scoped aggregate ordering requires one positive scope and a one-hop field: {0:?}")]
     AmbiguousScopedAggregateOrdering(FieldPath),
-    #[error("many-link aggregate ordering currently requires bounded offset pagination")]
-    AggregateRequiresOffsetPagination,
 }
 
 impl SchemaRegistry {
@@ -31,9 +29,8 @@ impl SchemaRegistry {
     /// stronger boundary so aggregate ordering cannot silently inherit first-row
     /// or storage-order semantics.
     ///
-    /// This first bounded policy supports offset pages only. Aggregate cursor
-    /// encoding and continuation remain a separate contract because they must bind
-    /// the derived value without changing legacy cursor semantics.
+    /// Both bounded offset and query-scoped cursor pages use the derived value
+    /// as their order key, not the value of an arbitrary linked row.
     pub fn validate_query_with_aggregate_ordering(
         &self,
         query: &IndexQuery,
@@ -46,9 +43,6 @@ impl SchemaRegistry {
             return self.validate_query(query).map_err(Into::into);
         }
         query.validate_shape().map_err(QueryValidationError::from)?;
-        if !matches!(&query.pagination, Pagination::Offset { .. }) {
-            return Err(AggregateOrderValidationError::AggregateRequiresOffsetPagination);
-        }
 
         let mut ordinary = query.clone();
         ordinary
@@ -158,7 +152,7 @@ mod tests {
     use crate::domain::{
         EntityName, FieldName, IndexField, IndexLink, IndexQueryScope, IndexSchema,
         LinkCardinality, LinkName, LocaleKey, LocaleMode, ModuleName, OrderDirection, OrderExpr,
-        SchemaRef, SchemaVersion,
+        Pagination, SchemaRef, SchemaVersion,
     };
 
     fn reference(entity: &str) -> SchemaRef {
@@ -322,16 +316,21 @@ mod tests {
     }
 
     #[test]
-    fn aggregate_cursor_pagination_remains_rejected() {
+    fn aggregate_cursor_keeps_ordinary_validation_unchanged() {
         let registry = registry(IndexValueType::Integer, true);
         let mut query = query(OrderDirection::MinAsc, true);
         query.pagination = Pagination::Cursor {
             first: 20,
             after: None,
         };
-        assert_eq!(
-            registry.validate_query_with_aggregate_ordering(&query),
-            Err(AggregateOrderValidationError::AggregateRequiresOffsetPagination)
+        assert!(
+            registry
+                .validate_query_with_aggregate_ordering(&query)
+                .is_ok()
         );
+        assert!(matches!(
+            registry.validate_query(&query),
+            Err(QueryValidationError::AmbiguousManyLinkSort(_))
+        ));
     }
 }

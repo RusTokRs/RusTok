@@ -78,12 +78,16 @@ pub(super) fn compile_postgres_plan(
         });
     }
 
-    for (index, order) in plan.order_by.iter().enumerate() {
-        let field_sql = order_sql(plan, order, &mut bindings)?;
+    let order_keys = plan
+        .order_by
+        .iter()
+        .map(|order| order_sql(plan, order, &mut bindings))
+        .collect::<Result<Vec<_>, _>>()?;
+    for (index, (order, key)) in plan.order_by.iter().zip(&order_keys).enumerate() {
         let output_alias = format!("__order_{index}");
         select.push(format!(
             "{} AS {}",
-            bound_projected_value(&field_sql.raw),
+            bound_projected_value(&key.raw),
             quote_identifier(&output_alias),
         ));
         columns.push(CompiledQueryColumn::OrderValue {
@@ -97,10 +101,10 @@ pub(super) fn compile_postgres_plan(
         predicates.push(compile_filter(plan, filter, &mut bindings)?);
     }
     if let Some(cursor) = cursor {
-        predicates.push(compile_keyset(plan, cursor, &mut bindings)?);
+        predicates.push(compile_keyset(plan, &order_keys, cursor, &mut bindings)?);
     }
 
-    let order = compile_order(plan, &mut bindings)?;
+    let order = compile_order(plan, &order_keys);
     let pagination = compile_pagination(&plan.pagination, &mut bindings)?;
     let sql = format!(
         "SELECT {} {} WHERE {} {order} {pagination}",
@@ -698,16 +702,21 @@ fn aggregate_order_wire_value(value_type: IndexValueType, scalar: &str) -> Strin
 
 fn compile_keyset(
     plan: &ExecutableQueryPlan,
+    order_keys: &[FieldSql],
     cursor: &IndexCursor,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     let mut equalities = Vec::new();
     let mut disjuncts = Vec::new();
-    for (order, cursor_value) in plan.order_by.iter().zip(&cursor.order_values) {
-        let sql = order_sql(plan, order, bindings)?;
+    for ((order, key), cursor_value) in plan
+        .order_by
+        .iter()
+        .zip(order_keys)
+        .zip(&cursor.order_values)
+    {
         let (equal, after) = cursor_field_predicates(
             &order.field.path,
-            &sql,
+            key,
             order.direction.base_direction(),
             cursor_value,
             bindings,
@@ -768,28 +777,25 @@ fn conjunction(prefix: &[String], final_predicate: &str) -> String {
     format!("({})", predicates.join(" AND "))
 }
 
-fn compile_order(
-    plan: &ExecutableQueryPlan,
-    bindings: &mut Bindings,
-) -> Result<String, PostgresQueryCompileError> {
+fn compile_order(plan: &ExecutableQueryPlan, order_keys: &[FieldSql]) -> String {
     let mut terms = plan
         .order_by
         .iter()
-        .map(|order| {
-            let sql = order_sql(plan, order, bindings)?;
+        .zip(order_keys)
+        .map(|(order, key)| {
             // INVARIANT: order SQL receives a normalized direction
-            Ok(match order.direction.base_direction() {
-                OrderDirection::Asc => format!("{} ASC NULLS LAST", sql.scalar),
-                OrderDirection::Desc => format!("{} DESC NULLS FIRST", sql.scalar),
-                _ => format!("{} ASC NULLS LAST", sql.scalar),
-            })
+            match order.direction.base_direction() {
+                OrderDirection::Asc => format!("{} ASC NULLS LAST", key.scalar),
+                OrderDirection::Desc => format!("{} DESC NULLS FIRST", key.scalar),
+                _ => format!("{} ASC NULLS LAST", key.scalar),
+            }
         })
-        .collect::<Result<Vec<_>, PostgresQueryCompileError>>()?;
+        .collect::<Vec<_>>();
     terms.push(format!(
         "{}.entity_id ASC",
         quote_identifier(&plan.root_alias)
     ));
-    Ok(format!("ORDER BY {}", terms.join(", ")))
+    format!("ORDER BY {}", terms.join(", "))
 }
 
 fn compile_pagination(
