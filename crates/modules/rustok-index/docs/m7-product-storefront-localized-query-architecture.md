@@ -161,6 +161,15 @@ duplicate locale matches, exact count, repeated equal timestamps under both asce
 tie-breaks, cursor continuation, stale locale exclusion, readiness/admission failure, restart/replay,
 channel visibility, EAV predicates, search-bound/collation behavior and current Product routing key `4`.
 
+The Index PostgreSQL reference fixture now exercises a single-result cursor over
+equal timestamps in both identity directions. A stale requested row cannot mask
+a current fallback, a stale fallback cannot supply a title, and a stale match
+in a third locale cannot admit an otherwise current entity. Multiple current
+locale matches count once; every page retains the same exact count. Applying a
+fresh requested locale restores its precedence without changing identity or count.
+This tests the generic fold with a controlled admission predicate, not Product
+deployment parity or mounted serving.
+
 Linked folded paths remain separately blocked on explicit target-availability evidence.
 
 ## Source guards

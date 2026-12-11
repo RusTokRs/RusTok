@@ -174,6 +174,159 @@ async fn postgres_localized_query_deadline_includes_pool_acquisition() -> TestRe
 
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
+async fn postgres_localized_cursor_excludes_stale_rows_before_fold_and_count() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let outcome = async {
+        let schema = IndexSchema {
+            reference: schema_ref("product"),
+            locale_mode: LocaleMode::Required,
+            fields: vec![
+                field(
+                    "title",
+                    IndexValueType::String,
+                    FieldCardinality::One,
+                    true,
+                    true,
+                ),
+                field(
+                    "published_at",
+                    IndexValueType::Timestamp,
+                    FieldCardinality::One,
+                    false,
+                    true,
+                ),
+            ],
+            links: Vec::new(),
+        };
+        let mut registry = SchemaRegistry::new();
+        registry.register_batch(vec![schema.clone()])?;
+        PostgresSchemaRegistrationStore::new(test.db.clone())
+            .register(TENANT, &schema)
+            .await?;
+        let published_at = timestamp("2026-12-01T00:00:00Z");
+        let old_timestamp = timestamp("2026-11-01T00:00:00Z");
+        let row = |id, locale, revision, title: &str| -> TestResult<IndexRecord> {
+            Ok(IndexRecord {
+                key: EntityKey {
+                    tenant_id: TENANT,
+                    schema: schema.reference.clone(),
+                    entity_id: Uuid::from_u128(id),
+                    locale: Some(LocaleKey::new(locale)?),
+                },
+                source_version: revision,
+                fields: BTreeMap::from([
+                    (field_name("title"), IndexValue::String(title.to_owned())),
+                    (
+                        field_name("published_at"),
+                        if revision == 1 {
+                            old_timestamp.clone()
+                        } else {
+                            published_at.clone()
+                        },
+                    ),
+                ]),
+                links: Vec::new(),
+            })
+        };
+        for (id, locale, revision, title) in [
+            (101, "de", 1, "stale earlier anchor"),
+            (101, LOCALE, 1, "stale requested title"),
+            (101, "fr", 2, "needle in fallback"),
+            (102, LOCALE, 2, "needle in requested locale"),
+            (102, "it", 2, "duplicate needle match"),
+            (103, LOCALE, 2, "otherwise eligible"),
+            (103, "it", 1, "needle only in a stale locale"),
+            (104, "fr", 1, "stale fallback title"),
+            (104, "it", 2, "needle in a third locale"),
+        ] {
+            save(&test.db, &registry, row(id, locale, revision, title)?).await?;
+        }
+        let mut admissions = PostgresIndexQueryAdmissionCatalog::new();
+        admissions.register(
+            "catalog",
+            schema.reference.clone(),
+            PostgresQueryEntityAdmission::new("{{entity}}.source_version >= 2")?,
+        )?;
+        let port = PostgresIndexQueryPort::with_admissions(
+            test.db.clone(),
+            Arc::new(registry),
+            admissions,
+        );
+        let title = root_path("title");
+        let published = root_path("published_at");
+        let mut base = query(
+            vec![title.clone()],
+            Some(FilterExpr::Gte(published.clone(), published_at.clone())),
+            vec![OrderExpr {
+                field: published,
+                direction: OrderDirection::Asc,
+            }],
+        );
+        base.pagination = Pagination::Cursor {
+            first: 1,
+            after: None,
+        };
+        let localized = LocalizedEntityQuery::new(
+            base,
+            Some(LocaleKey::new("fr")?),
+            Some(FilterExpr::TextLike(title.clone(), "%needle%".to_owned())),
+        )
+        .with_localized_projection_fields([title]);
+        let expected = [
+            (101, IndexValue::String("needle in fallback".to_owned())),
+            (
+                102,
+                IndexValue::String("needle in requested locale".to_owned()),
+            ),
+            (104, IndexValue::Null),
+        ];
+
+        for direction in [OrderDirection::Asc, OrderDirection::Desc] {
+            let mut query = localized.clone().with_identity_order_direction(direction);
+            query.query.order_by[0].direction = direction;
+            let mut expected = expected.clone();
+            if direction == OrderDirection::Desc {
+                expected.reverse();
+            }
+            for (index, (id, title)) in expected.into_iter().enumerate() {
+                let page = port.execute_localized_query(query.clone()).await?;
+                assert_eq!(page.exact_count, Some(3));
+                assert_eq!(page.items.len(), 1);
+                assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+                assert_eq!(page.items[0].fields[0].value, title);
+                let has_more = index < 2;
+                assert_eq!(page.has_more, has_more);
+                assert_eq!(page.next_cursor.is_some(), has_more);
+                query.query.pagination = Pagination::Cursor {
+                    first: 1,
+                    after: page.next_cursor,
+                };
+            }
+        }
+
+        save(
+            &test.db,
+            port.registry(),
+            row(101, LOCALE, 2, "refreshed requested title")?,
+        )
+        .await?;
+        let refreshed = port.execute_localized_query(localized).await?;
+        assert_eq!(refreshed.exact_count, Some(3));
+        assert_eq!(refreshed.items[0].entity_id, Uuid::from_u128(101));
+        assert_eq!(
+            refreshed.items[0].fields[0].value,
+            IndexValue::String("refreshed requested title".to_owned())
+        );
+        Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
+    }
+    .await;
+    let cleanup = test.cleanup().await;
+    outcome?;
+    cleanup
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_timestamp_and_decimal_keys_match_reference_through_null_pages() -> TestResult<()>
 {
     let test = PostgresTestDb::setup().await?;
