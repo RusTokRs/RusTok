@@ -38,6 +38,19 @@ pub const SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE: &str =
 pub const SOCIAL_GRAPH_INDEX_DLQ_PUBLISH_LEASE: Duration = Duration::from_secs(30);
 const OUTBOX_BACKFILL_PAGE_SIZE: usize = 500;
 
+/// Proof that this process observed a successful physical DLQ send.
+///
+/// Only `publish_consumed_to_dlq` can construct the token. It is intentionally
+/// in-memory: after a process restart, an unresolved publishing receipt requires
+/// operator reconciliation instead of replay.
+#[must_use = "a confirmed DLQ publication must be durably settled before source acknowledgement"]
+#[derive(Debug, Clone)]
+pub struct SocialGraphIndexDlqPublicationConfirmation {
+    identity: SocialGraphIndexDlqIdentity,
+    consumed: ContractEventDelivery,
+    publisher_id: Uuid,
+}
+
 #[derive(Debug, Error)]
 pub enum SocialGraphIndexConsumerError {
     #[error("Social Graph Index transport operation failed: {0}")]
@@ -47,7 +60,11 @@ pub enum SocialGraphIndexConsumerError {
     #[error("Social Graph Index DLQ publication outcome is ambiguous and requires operator reconciliation")]
     DlqPublishReconciliationRequired,
     #[error("Social Graph Index DLQ publication was confirmed but durable receipt settlement failed")]
-    DlqPublicationConfirmed(#[source] SocialGraphIndexDlqReceiptError),
+    DlqPublicationConfirmed {
+        #[source]
+        error: SocialGraphIndexDlqReceiptError,
+        confirmation: SocialGraphIndexDlqPublicationConfirmation,
+    },
     #[error(transparent)]
     DlqReceipt(#[from] SocialGraphIndexDlqReceiptError),
     #[error(transparent)]
@@ -75,7 +92,9 @@ impl SocialGraphIndexConsumerError {
             Self::DlqPublishReconciliationRequired => {
                 "social_graph.index.dlq_reconciliation_required"
             }
-            Self::DlqPublicationConfirmed(error) | Self::DlqReceipt(error) => error.stable_code(),
+            Self::DlqPublicationConfirmed { error, .. } | Self::DlqReceipt(error) => {
+                error.stable_code()
+            }
             Self::Envelope(_) => "social_graph.index.envelope_invalid",
             Self::Projection(_) => "social_graph.index.projection_invalid",
             Self::Registry(_) => "social_graph.index.registry_invalid",
@@ -93,7 +112,7 @@ impl SocialGraphIndexConsumerError {
             | Self::DlqPublishInProgress
             | Self::MissingTerminalReceipt
             | Self::Outbox(_) => true,
-            Self::DlqPublicationConfirmed(error) | Self::DlqReceipt(error) => {
+            Self::DlqPublicationConfirmed { error, .. } | Self::DlqReceipt(error) => {
                 error.is_retryable()
             }
             Self::DlqPublishReconciliationRequired
@@ -681,9 +700,16 @@ impl SocialGraphIndexConsumer {
             .await
             .map_err(|error| SocialGraphIndexConsumerError::Transport(error.to_string()))?;
 
-        self.mark_dlq_published(&identity, consumed)
-            .await
-            .map_err(SocialGraphIndexConsumerError::DlqPublicationConfirmed)?;
+        if let Err(error) = self.mark_dlq_published(&identity, consumed).await {
+            return Err(SocialGraphIndexConsumerError::DlqPublicationConfirmed {
+                error,
+                confirmation: SocialGraphIndexDlqPublicationConfirmation {
+                    identity,
+                    consumed: consumed.clone(),
+                    publisher_id: self.dlq_publisher_id,
+                },
+            });
+        }
         Ok(SocialGraphIndexDlqPublishOutcome::Published)
     }
 
@@ -691,10 +717,13 @@ impl SocialGraphIndexConsumer {
     /// physical send. The publisher identity fences this to the original claim.
     pub async fn mark_consumed_dlq_published(
         &self,
-        consumed: &ContractEventDelivery,
+        confirmation: &SocialGraphIndexDlqPublicationConfirmation,
     ) -> Result<(), SocialGraphIndexConsumerError> {
-        let identity = self.dlq_identity(consumed)?;
-        self.mark_dlq_published(&identity, consumed).await?;
+        if confirmation.publisher_id != self.dlq_publisher_id {
+            return Err(SocialGraphIndexDlqReceiptError::ClaimLost.into());
+        }
+        self.mark_dlq_published(&confirmation.identity, &confirmation.consumed)
+            .await?;
         Ok(())
     }
 
