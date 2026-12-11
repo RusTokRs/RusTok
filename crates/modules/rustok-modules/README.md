@@ -494,6 +494,14 @@ The owner exposes a trusted read-only global obligation inventory with explicit
 queued, live-claim, expired-claim, completed and invalid-evidence classifications.
 It refuses partial visibility under PostgreSQL RLS and refuses a truncated
 result (caller budget 1..=4096 rows). No claim token or payload is exposed.
-This is a point-in-time diagnostic; it neither fences future writes nor
-authorizes broker acknowledgement or a checkpoint rebind. Operator-wide
-composition and a durable settlement fence remain pending.
+The diagnostic is point-in-time only. The separate trusted owner entry point
+`verify_global_settlement_in_tx` checks the same exact inventory under a
+transaction-bound write fence: PostgreSQL EXCLUSIVE NOWAIT relation admission
+excludes row-locking readers and writers, then checks READ COMMITTED and full
+RLS visibility; SQLite reserves its writer with a zero-row UPDATE. Any
+nonterminal or invalid record, lock conflict, or incomplete inventory blocks
+settlement. The coordinator must acquire this fence before queue row locks,
+retain it through its own commit, avoid subsequent queue mutations, and roll
+back on any error. Cross-owner ordering and global operator composition are
+not yet proven or wired. This grants no independent broker acknowledgement
+or WAL checkpoint authority. Source regressions authored, unrun.

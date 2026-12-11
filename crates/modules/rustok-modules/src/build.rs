@@ -7,7 +7,7 @@
 use async_trait::async_trait;
 use rustok_api::is_valid_module_slug;
 use rustok_sandbox::LocalSandboxScenarioComparison;
-use sea_orm::{ConnectionTrait, DatabaseConnection, Statement, TransactionTrait};
+use sea_orm::{ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait};
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -480,6 +480,21 @@ pub struct ModuleBuildObligation {
     pub state: ModuleBuildObligationState,
 }
 
+/// Failure of the transaction-bound Module Build settlement check.
+#[derive(Debug, Error)]
+pub enum ModuleBuildSettlementError {
+    #[error(transparent)]
+    Owner(#[from] ModuleBuildProtocolError),
+    #[error("module build settlement requires current and complete owner visibility")]
+    IncompleteVisibility,
+    #[error("module build request {request_id} in tenant {tenant_id} remains {state:?}")]
+    Unsettled {
+        tenant_id: Uuid,
+        request_id: Uuid,
+        state: ModuleBuildObligationState,
+    },
+}
+
 /// Owner-side durable queue for isolated module builds. It performs no source
 /// materialization and never invokes the worker directly; an outbox consumer
 /// owns remote delivery to the worker deployment.
@@ -515,11 +530,7 @@ impl SeaOrmModuleBuildService {
         &self,
         max_rows: u32,
     ) -> Result<Vec<ModuleBuildObligation>, ModuleBuildProtocolError> {
-        if max_rows == 0 || max_rows > MAX_BUILD_INVENTORY_ROWS {
-            return Err(ModuleBuildProtocolError::Persistence(
-                "module build inventory row budget must be in 1..=4096".to_string(),
-            ));
-        }
+        validate_build_inventory_budget(max_rows)?;
         let transaction = begin_snapshot_transaction(&self.db)
             .await
             .map_err(persistence_error)?;
@@ -531,57 +542,66 @@ impl SeaOrmModuleBuildService {
                 .await
                 .map_err(persistence_error)?;
         }
-        // Statement time is shared by every row; do not classify successive
-        // claims against different process clocks or per-row wall times.
-        let clock = match backend {
-            SupportedBackend::Postgres => "statement_timestamp()",
-            SupportedBackend::Sqlite => backend.now_sql(),
-        };
-        let rows = transaction
-            .query_all_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "SELECT request_id, tenant_id, request, request_hash, project_id, idempotency_key, \
-                     attempt, status, revision, result, result_hash, execution_claim_id, \
-                     lease_expires_at, claimed_at, completed_at, {clock} AS observed_at \
-                     FROM module_build_requests ORDER BY request_id LIMIT {}",
-                    backend.placeholder(1),
-                ),
-                [sea_orm::Value::BigInt(Some(i64::from(max_rows) + 1))],
-            ))
-            .await
-            .map_err(persistence_error)?;
-        if rows.len() > max_rows as usize {
-            return Err(ModuleBuildProtocolError::Persistence(
-                "module build inventory exceeds its row budget".to_string(),
-            ));
-        }
-        let mut entries = Vec::with_capacity(rows.len());
-        let mut request_ids = std::collections::HashSet::with_capacity(rows.len());
-        for row in rows {
-            let request_id = backend.uuid_from_row(&row, "request_id").map_err(persistence_error)?;
-            let tenant_id = backend.uuid_from_row(&row, "tenant_id").map_err(persistence_error)?;
-            if request_id.is_nil() || tenant_id.is_nil() || !request_ids.insert(request_id) {
-                return Err(ModuleBuildProtocolError::Persistence(
-                    "module build inventory has invalid or duplicate request identity".to_string(),
-                ));
-            }
-            let revision = build_revision_from_row(&row)?;
-            // Classification only decodes this already-loaded row; any failure
-            // is itself blocking evidence, never an absent obligation.
-            let state = match classify_build_obligation(&row, backend, tenant_id, request_id) {
-                Ok(state) => state,
-                Err(_) => ModuleBuildObligationState::InvalidEvidence,
-            };
-            entries.push(ModuleBuildObligation {
-                tenant_id,
-                request_id,
-                revision,
-                state,
-            });
-        }
+        let entries = read_global_build_obligations(&transaction, backend, max_rows).await?;
         transaction.commit().await.map_err(persistence_error)?;
         Ok(entries)
+    }
+
+    /// Prove all owner records are terminal while retaining the write fence
+    /// on the caller's transaction. This is a trusted maintenance operation,
+    /// not a tenant-facing API. Acquire it before any queue row lock or write;
+    /// the enclosing coordinator must order other owner fences consistently,
+    /// perform no subsequent queue mutation, and roll back on every error.
+    ///
+    /// PostgreSQL excludes both row-locking readers and writers (including
+    /// direct SQL and new inserts), without waiting on an in-flight owner.
+    /// SQLite reserves the database writer without updating an actual row.
+    /// The proof lasts only until transaction end; it cannot authorize a
+    /// separate transaction, external broker operation, or WAL rebind.
+    pub async fn verify_global_settlement_in_tx(
+        transaction: &DatabaseTransaction,
+        max_rows: u32,
+    ) -> Result<(), ModuleBuildSettlementError> {
+        validate_build_inventory_budget(max_rows)?;
+        let backend =
+            SupportedBackend::new(transaction.get_database_backend()).map_err(persistence_error)?;
+        match backend {
+            SupportedBackend::Postgres => {
+                transaction
+                    .execute_unprepared("LOCK TABLE module_build_requests IN EXCLUSIVE MODE NOWAIT")
+                    .await
+                    .map_err(persistence_error)?;
+                // READ COMMITTED sees any writer that committed before the
+                // relation lock; a historical MVCC snapshot cannot prove this.
+                let visibility = transaction
+                    .query_one_raw(Statement::from_string(
+                        backend.db_backend(),
+                        "SELECT current_setting('transaction_isolation') = 'read committed' AND NOT row_security_active('module_build_requests'::regclass) AS complete",
+                    ))
+                    .await
+                    .map_err(persistence_error)?
+                    .ok_or(ModuleBuildSettlementError::IncompleteVisibility)?;
+                if !visibility.try_get::<bool>("", "complete").map_err(persistence_error)? {
+                    return Err(ModuleBuildSettlementError::IncompleteVisibility);
+                }
+            }
+            SupportedBackend::Sqlite => {
+                transaction
+                    .execute_unprepared("UPDATE module_build_requests SET revision = revision WHERE 0")
+                    .await
+                    .map_err(persistence_error)?;
+            }
+        }
+        for entry in read_global_build_obligations(transaction, backend, max_rows).await? {
+            if entry.state != ModuleBuildObligationState::Completed {
+                return Err(ModuleBuildSettlementError::Unsettled {
+                    tenant_id: entry.tenant_id,
+                    request_id: entry.request_id,
+                    state: entry.state,
+                });
+            }
+        }
+        Ok(())
     }
 
     pub async fn submit(
@@ -1446,6 +1466,74 @@ async fn existing_submission<C: ConnectionTrait>(
     .transpose()
 }
 
+fn validate_build_inventory_budget(max_rows: u32) -> Result<(), ModuleBuildProtocolError> {
+    if max_rows == 0 || max_rows > MAX_BUILD_INVENTORY_ROWS {
+        return Err(ModuleBuildProtocolError::Persistence(
+            "module build inventory row budget must be in 1..=4096".to_string(),
+        ));
+    }
+    Ok(())
+}
+
+/// Shared exact inventory reader. The diagnostic caller owns a snapshot;
+/// settlement callers own the write fence and current, complete visibility.
+async fn read_global_build_obligations(
+    transaction: &DatabaseTransaction,
+    backend: SupportedBackend,
+    max_rows: u32,
+) -> Result<Vec<ModuleBuildObligation>, ModuleBuildProtocolError> {
+    // Statement time is shared by every row; do not classify successive
+    // claims against different process clocks or per-row wall times.
+    let clock = match backend {
+        SupportedBackend::Postgres => "statement_timestamp()",
+        SupportedBackend::Sqlite => backend.now_sql(),
+    };
+    let rows = transaction
+        .query_all_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT request_id, tenant_id, request, request_hash, project_id, idempotency_key, \
+                 attempt, status, revision, result, result_hash, execution_claim_id, \
+                 lease_expires_at, claimed_at, completed_at, {clock} AS observed_at \
+                 FROM module_build_requests ORDER BY request_id LIMIT {}",
+                backend.placeholder(1),
+            ),
+            [sea_orm::Value::BigInt(Some(i64::from(max_rows) + 1))],
+        ))
+        .await
+        .map_err(persistence_error)?;
+    if rows.len() > max_rows as usize {
+        return Err(ModuleBuildProtocolError::Persistence(
+            "module build inventory exceeds its row budget".to_string(),
+        ));
+    }
+    let mut entries = Vec::with_capacity(rows.len());
+    let mut request_ids = std::collections::HashSet::with_capacity(rows.len());
+    for row in rows {
+        let request_id = backend.uuid_from_row(&row, "request_id").map_err(persistence_error)?;
+        let tenant_id = backend.uuid_from_row(&row, "tenant_id").map_err(persistence_error)?;
+        if request_id.is_nil() || tenant_id.is_nil() || !request_ids.insert(request_id) {
+            return Err(ModuleBuildProtocolError::Persistence(
+                "module build inventory has invalid or duplicate request identity".to_string(),
+            ));
+        }
+        let revision = build_revision_from_row(&row)?;
+        // Classification only decodes this already-loaded row; any failure
+        // is itself blocking evidence, never an absent obligation.
+        let state = match classify_build_obligation(&row, backend, tenant_id, request_id) {
+            Ok(state) => state,
+            Err(_) => ModuleBuildObligationState::InvalidEvidence,
+        };
+        entries.push(ModuleBuildObligation {
+            tenant_id,
+            request_id,
+            revision,
+            state,
+        });
+    }
+    Ok(entries)
+}
+
 /// Validate both the immutable owner evidence and the persisted lifecycle shape.
 fn classify_build_obligation(
     row: &sea_orm::QueryResult,
@@ -1868,6 +1956,133 @@ mod tests {
                 .revision,
             3
         );
+    }
+
+    #[tokio::test]
+    async fn sqlite_settlement_fence_rejects_pending_and_corrupt_evidence() {
+        let service = build_service().await;
+        let tx = service.db.begin().await.expect("transaction");
+        SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, 1)
+            .await
+            .expect("empty queue");
+        tx.commit().await.expect("commit");
+
+        let request = request();
+        let tenant_id = request.context.tenant_id.expect("tenant");
+        service.submit(request.clone()).await.expect("submit");
+        let tx = service.db.begin().await.expect("transaction");
+        assert!(matches!(
+            SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, 1).await,
+            Err(ModuleBuildSettlementError::Unsettled {
+                state: ModuleBuildObligationState::Queued, request_id, ..
+            }) if request_id == request.request_id
+        ));
+        tx.rollback().await.expect("rollback");
+
+        let claim = service.claim_queued(tenant_id, request.request_id).await.expect("claim");
+        let tx = service.db.begin().await.expect("transaction");
+        assert!(matches!(
+            SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, 1).await,
+            Err(ModuleBuildSettlementError::Unsettled {
+                state: ModuleBuildObligationState::LiveClaim, ..
+            })
+        ));
+        tx.rollback().await.expect("rollback");
+        service.record_result(&claim.claim, cancelled_result(&request)).await.expect("complete");
+
+        let tx = service.db.begin().await.expect("transaction");
+        SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, 1)
+            .await
+            .expect("terminal record");
+        tx.rollback().await.expect("rollback");
+
+        service.db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_build_requests SET result = ?1 WHERE request_id = ?2",
+            [
+                sea_orm::Value::Json(Some(Box::new(serde_json::json!({})))),
+                SupportedBackend::Sqlite.uuid_value(request.request_id),
+            ],
+        )).await.expect("corrupt terminal evidence");
+        let tx = service.db.begin().await.expect("transaction");
+        assert!(matches!(
+            SeaOrmModuleBuildService::verify_global_settlement_in_tx(&tx, 1).await,
+            Err(ModuleBuildSettlementError::Unsettled {
+                state: ModuleBuildObligationState::InvalidEvidence, ..
+            })
+        ));
+        tx.rollback().await.expect("rollback");
+    }
+
+    #[tokio::test]
+    #[ignore = "requires RUSTOK_MODULES_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
+    async fn postgres_settlement_fence_excludes_queue_writers_and_stale_snapshots() {
+        use sea_orm::IsolationLevel;
+        use std::time::Duration;
+
+        async fn transaction(db: &DatabaseConnection, schema: &str) -> DatabaseTransaction {
+            let tx = crate::backend::begin_fenced_transaction(db).await.expect("transaction");
+            tx.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+                .await
+                .expect("search path");
+            tx
+        }
+
+        let db = Database::connect(std::env::var("RUSTOK_MODULES_TEST_DATABASE_URL").unwrap())
+            .await
+            .expect("database");
+        assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+        let schema = format!("module_build_fence_test_{}", Uuid::new_v4().simple());
+        db.execute_unprepared(&format!("CREATE SCHEMA {schema}")).await.expect("schema");
+        let setup = transaction(&db, &schema).await;
+        crate::migrations::m20260716_000012_module_build_requests::Migration
+            .up(&SchemaManager::new(&setup)).await.expect("queue");
+        crate::migrations::m20260822_000044_module_build_execution_claims::Migration
+            .up(&SchemaManager::new(&setup)).await.expect("claims");
+        setup.commit().await.expect("setup commit");
+
+        // A row-locking reader must conflict too, before it can upgrade
+        // its relation lock and attempt to claim or complete a request.
+        for mode in ["ROW SHARE", "ROW EXCLUSIVE"] {
+            let writer = transaction(&db, &schema).await;
+            writer.execute_unprepared(&format!("LOCK TABLE module_build_requests IN {mode} MODE"))
+                .await.expect("writer admission");
+            let settlement = transaction(&db, &schema).await;
+            assert!(tokio::time::timeout(
+                Duration::from_secs(2),
+                SeaOrmModuleBuildService::verify_global_settlement_in_tx(&settlement, 1),
+            ).await.expect("settlement must not wait").is_err());
+            settlement.rollback().await.expect("rollback");
+            writer.rollback().await.expect("rollback");
+        }
+
+        let stale = db.begin_with_config(Some(IsolationLevel::RepeatableRead), None)
+            .await.expect("stale transaction");
+        stale.execute_unprepared(&format!("SET LOCAL search_path TO {schema}"))
+            .await.expect("search path");
+        assert!(matches!(
+            SeaOrmModuleBuildService::verify_global_settlement_in_tx(&stale, 1).await,
+            Err(ModuleBuildSettlementError::IncompleteVisibility)
+        ));
+        stale.rollback().await.expect("rollback");
+
+        let settlement = transaction(&db, &schema).await;
+        SeaOrmModuleBuildService::verify_global_settlement_in_tx(&settlement, 1)
+            .await.expect("empty queue fenced");
+        for mode in ["ROW SHARE", "ROW EXCLUSIVE"] {
+            let writer = transaction(&db, &schema).await;
+            assert!(writer.execute_unprepared(&format!(
+                "LOCK TABLE module_build_requests IN {mode} MODE NOWAIT"
+            )).await.is_err());
+            writer.rollback().await.expect("rollback");
+        }
+        settlement.commit().await.expect("release fence");
+
+        let writer = transaction(&db, &schema).await;
+        writer.execute_unprepared("LOCK TABLE module_build_requests IN ROW EXCLUSIVE MODE NOWAIT")
+            .await.expect("released fence");
+        writer.rollback().await.expect("rollback");
+        db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE")).await.expect("cleanup");
     }
 
     #[tokio::test]

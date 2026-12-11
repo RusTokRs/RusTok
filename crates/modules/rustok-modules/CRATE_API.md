@@ -204,6 +204,12 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   all-tenant diagnostic. It rejects incomplete visibility or row-budget
   overflow, classifies each immutable record and claim at statement time, and
   returns no execution token. It grants no settlement or checkpoint authority.
+- `SeaOrmModuleBuildService::verify_global_settlement_in_tx` is the trusted
+  transaction-bound owner check. It excludes concurrent queue writers and
+  row-locking readers on PostgreSQL, refuses stale or filtered visibility,
+  and rejects every nonterminal or invalid obligation. SQLite reserves the
+  writer. The caller must retain the same transaction through commit and
+  roll back on any error; this grants no independent checkpoint authority.
 - `SeaOrmModuleStaticDistributionRolloutService`,
   `SeaOrmModuleArtifactSecurityService`, `SeaOrmArtifactSecretUseService`,
   `SeaOrmArtifactDataSnapshotService`, `SeaOrmModulePromotionService`, and
