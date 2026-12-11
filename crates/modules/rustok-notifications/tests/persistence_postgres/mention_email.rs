@@ -7,7 +7,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use rustok_api::{PortActor, PortContext};
+use rustok_api::{HostAuthorityContext, PortActor, PortContext, with_host_authority_scope};
 use rustok_auth::VerifiedMailboxReader;
 use rustok_email::{
     EmailConfig, EmailDeliveryPort, EmailDeliveryRequest, EmailProviderMode, EmailService,
@@ -16,7 +16,9 @@ use rustok_email::{
 use rustok_notifications::{
     AuthorizeNotificationTargetRequest, DescribeNotificationRequest, MentionEmailChannel,
     MentionEmailDelivery, MentionEmailDispatch, MentionEmailMessage, MentionEmailOutcome,
-    MentionEmailRecipient, NotificationAudiencePage, NotificationInboxStorefrontPort,
+    MentionEmailRecipient, MentionEmailReconciliationService, MentionEmailReconciliationRequest,
+    MentionEmailReconciliationResult, MentionEmailReconciliationError, MentionEmailTerminalDecision,
+    NotificationAudiencePage, NotificationInboxStorefrontPort,
     NotificationInboxStorefrontService, NotificationOpenAuthorization, NotificationProviderResult,
     NotificationRecipientPolicy, NotificationRecipientPolicyDecision,
     NotificationRecipientPolicyError, NotificationRecipientPolicyRequest, NotificationResult,
@@ -134,6 +136,64 @@ pub async fn check(
         delivery.dispatch(tenant, interrupted).await?,
         MentionEmailDispatch::ReconciliationRequired
     );
+    assert_eq!(channel.calls.load(Ordering::SeqCst), 2);
+
+    let reconciliation = MentionEmailReconciliationService::new(db.clone());
+    let operator = Uuid::new_v4();
+    let manage = HostAuthorityContext::manage(operator);
+    let read = HostAuthorityContext::read(operator);
+    assert!(matches!(
+        reconciliation.inspect(tenant, second).await,
+        Err(MentionEmailReconciliationError::Forbidden)
+    ));
+    let expected = with_host_authority_scope(read, reconciliation.inspect(tenant, second))
+        .await?.expect("uncertain delivery");
+    let request = MentionEmailReconciliationRequest {
+        tenant_id: tenant,
+        notification_id: second,
+        expected,
+        evidence_id: Uuid::new_v4(),
+        decision: MentionEmailTerminalDecision::ConfirmedAccepted,
+    };
+    assert!(matches!(
+        with_host_authority_scope(read, reconciliation.resolve_terminal(request)).await,
+        Err(MentionEmailReconciliationError::Forbidden)
+    ));
+    assert_eq!(
+        with_host_authority_scope(manage, reconciliation.resolve_terminal(MentionEmailReconciliationRequest {
+            tenant_id: Uuid::new_v4(), ..request
+        })).await?,
+        MentionEmailReconciliationResult::Conflict
+    );
+    assert_eq!(
+        with_host_authority_scope(manage, reconciliation.resolve_terminal(request)).await?,
+        MentionEmailReconciliationResult::Resolved
+    );
+    assert_eq!(
+        with_host_authority_scope(manage, reconciliation.resolve_terminal(request)).await?,
+        MentionEmailReconciliationResult::AlreadyResolved
+    );
+    assert_eq!(
+        with_host_authority_scope(manage, reconciliation.resolve_terminal(MentionEmailReconciliationRequest {
+            decision: MentionEmailTerminalDecision::ConfirmedNotAccepted, ..request
+        })).await?,
+        MentionEmailReconciliationResult::Conflict
+    );
+    assert_eq!(delivery.dispatch(tenant, second).await?, MentionEmailDispatch::Accepted);
+    assert_eq!(channel.calls.load(Ordering::SeqCst), 2);
+    let interrupted_expected = with_host_authority_scope(read, reconciliation.inspect(tenant, interrupted))
+        .await?.expect("expired attempt requires reconciliation");
+    assert_eq!(
+        with_host_authority_scope(manage, reconciliation.resolve_terminal(MentionEmailReconciliationRequest {
+            notification_id: interrupted,
+            expected: interrupted_expected,
+            evidence_id: Uuid::new_v4(),
+            decision: MentionEmailTerminalDecision::ConfirmedNotAccepted,
+            ..request
+        })).await?,
+        MentionEmailReconciliationResult::Resolved
+    );
+    assert_eq!(delivery.dispatch(tenant, interrupted).await?, MentionEmailDispatch::Refused);
     assert_eq!(channel.calls.load(Ordering::SeqCst), 2);
 
     let changed_address = insert_item(db, tenant, user, Uuid::new_v4()).await?;

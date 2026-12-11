@@ -77,6 +77,27 @@ pub mod delivery_attempt {
     impl ActiveModelBehavior for ActiveModel {}
 }
 
+pub(crate) mod mention_email_reconciliation {
+    use super::*;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "notification_mention_email_reconciliations")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub delivery_id: Uuid,
+        pub attempt_count: i32,
+        pub actor_id: Uuid,
+        pub evidence_id: Uuid,
+        pub decision: String,
+        pub resolved_at: DateTimeWithTimeZone,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
+
 pub mod fanout_job {
     use super::*;
 

@@ -101,7 +101,7 @@ revision, source visibility, current recipient policy and verified mailbox.
 An expired admitted attempt or unknown SMTP outcome enters reconciliation and
 never automatically replays. Calls before the retry deadline or after a terminal
 outcome only return the recorded state. The owner command does not itself
-schedule a host worker or expose operator reconciliation.
+schedule a host worker. `MentionEmailReconciliationService` inspects an exact uncertain delivery under host Read authority and resolves it only under host Manage authority. It requires an exact attempt identity and an opaque reference to independently retained SMTP evidence. It atomically records the actor, evidence, decision and timestamp with the terminal status; same-actor identical replay returns `AlreadyResolved`, conflicting decisions fail closed. No decision requeues a message. For externally confirmed acceptance, `sent_at` records the confirmation time rather than an inferred SMTP acceptance timestamp. Host operator transport and evidence acquisition remain release gates.
 
 ## Intake contract
 

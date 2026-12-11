@@ -55,7 +55,7 @@ resolution, or candidate processing.
 
 ## Persistence
 
-Eleven ordered module-local PostgreSQL/SQLite migrations own notification/read
+Twelve ordered module-local PostgreSQL/SQLite migrations own notification/read
 lifecycle, delivery attempts, fanout jobs/items and leases, durable source inbox
 state, outbox intake receipts/quarantine, preferences, digests, encrypted push
 subscriptions, group-key population, the group-summary access path and email enrollment:
@@ -70,7 +70,8 @@ subscriptions, group-key population, the group-summary access path and email enr
 8. `m20261204_000017_fix_notification_tenant_guard`;
 9. `m20261206_000018_create_mention_email_enrollment`;
 10. `m20261211_000019_create_fanout_cursor_history`;
-11. `m20261211_000020_bind_mention_email_enrollment`.
+11. `m20261211_000020_bind_mention_email_enrollment`;
+12. `m20261211_000021_record_mention_email_reconciliation`.
 
 Accepted and rejected intake outcomes are keyed by the delivered event ID and mutually
 exclusive. Source inbox and accepted receipt commit in one transaction. Permanent
@@ -385,7 +386,7 @@ a safe retry without contacting SMTP. Five attempts use 30/60/120/240-second
 backoff, one stable delivery ID and distinct per-attempt fences. A lost response
 or expired admitted lease remains reconciliation-required. Historical attempts
 lack a proven enrollment revision and cannot be automatically retried. Production
-worker composition, operator reconciliation and fresh PostgreSQL evidence are open.
+worker composition and fresh PostgreSQL evidence are open. The owner exposes host-authority-gated terminal reconciliation: inspect the exact uncertain attempt, then atomically record externally confirmed acceptance or nonacceptance with actor, evidence UUID, attempt count, decision and resolution timestamp. It cannot requeue or send, and does not accept a tenant role as host authority. The production operator transport and independent evidence acquisition remain open.
 
 - serialize active-manifest, artifact-security, maintenance, and node-readiness
   policy changes with final candidate commits;

@@ -699,7 +699,7 @@ authorization prerequisites. The composed PostgreSQL delivery gate is open.
   recipient policy and current verified mailbox; changed eligibility cancels.
   PostgreSQL regression sources cover due-time, concurrent retry, budget
   exhaustion and revoke/re-enroll; execution and production scheduling remain
-  open. Ambiguous outcomes still require authenticated operator reconciliation.
+  open. The owner terminal reconciliation service now requires host Manage authority, exact attempt identity, external evidence UUID and an atomic decision receipt. Production operator transport and evidence acquisition still require qualification; uncertain outcomes cannot be reissued.
 - [ ] Verify the whole path on PostgreSQL with the selected delivery worker and
   a controllable mail endpoint. Cover revoked visibility or preferences before
   send, locale, replay, restart, bounded retries, and an ambiguous provider

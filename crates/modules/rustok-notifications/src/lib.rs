@@ -62,6 +62,8 @@ mod mention_email;
 #[cfg(feature = "server")]
 mod mention_email_delivery;
 #[cfg(feature = "server")]
+mod mention_email_reconciliation;
+#[cfg(feature = "server")]
 pub mod migrations;
 #[cfg(feature = "server")]
 pub mod module;
@@ -87,6 +89,12 @@ pub use mention_email::{MentionEmailConsent, SetMentionEmailConsent};
 pub use mention_email_delivery::{
     MentionEmailChannel, MentionEmailDelivery, MentionEmailDispatch, MentionEmailMessage,
     MentionEmailOutcome, MentionEmailRecipient,
+};
+#[cfg(feature = "server")]
+pub use mention_email_reconciliation::{
+    MentionEmailReconciliationError, MentionEmailReconciliationRequest,
+    MentionEmailReconciliationResult, MentionEmailReconciliationService,
+    MentionEmailTerminalDecision, MentionEmailUncertainAttempt,
 };
 pub use model::{
     MAX_NOTIFICATION_AUDIENCE_PAGE_SIZE, MAX_NOTIFICATION_TEMPLATE_DATA_BYTES,

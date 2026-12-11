@@ -89,7 +89,7 @@ bounded exact-group state commands. Channel delivery remains a later workflow.
 
 ## Persistence
 
-The owner exposes eleven ordered PostgreSQL/SQLite migrations:
+The owner exposes twelve ordered PostgreSQL/SQLite migrations:
 
 1. `m20260721_000010_create_notification_persistence`;
 2. `m20260722_000011_create_notification_source_inbox`;
@@ -101,7 +101,8 @@ The owner exposes eleven ordered PostgreSQL/SQLite migrations:
 8. `m20261204_000017_fix_notification_tenant_guard`;
 9. `m20261206_000018_create_mention_email_enrollment`;
 10. `m20261211_000019_create_fanout_cursor_history`;
-11. `m20261211_000020_bind_mention_email_enrollment`.
+11. `m20261211_000020_bind_mention_email_enrollment`;
+12. `m20261211_000021_record_mention_email_reconciliation`.
 
 Accepted envelopes receive a durable receipt linked to the semantic source
 inbox row. Permanently invalid envelopes receive an owner-local quarantine row;
