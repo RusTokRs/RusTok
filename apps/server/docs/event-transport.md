@@ -621,3 +621,17 @@ filter). No owner or host runtime is opened by this operation. A journal
 transition committed by an earlier binary without the Social Graph binding
 requires explicit reconciliation; do not synthesize a missing owner
 transition or manually reopen admission.
+
+### Closed successor verification
+
+After a closed first handover, with all external participants still stopped,
+`rustok-server verify-closed-journal-successor manifest.json --attest-offline`
+checks the immutable transition, exact stopped slot and replay floor, both
+broker inventories, owner pairs, Social Graph retired/closed namespace
+binding and operator, Forum Search and Module Build ledgers, neutral receipt
+history and historical host completions. It compares the fresh observations
+against the saved transition and repeats broker observation under the SQL
+fences. Missing owner verification refuses the command. It does not reopen
+admission or change any owner state. Output explicitly reports
+`successor_activation_admitted: false`. External quiescence remains a
+mandatory operator prerequisite; these checks do not reserve broker state.

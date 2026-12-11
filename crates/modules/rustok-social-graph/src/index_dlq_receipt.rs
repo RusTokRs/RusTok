@@ -309,6 +309,80 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for PhysicalSuccessorSele
         result.map_err(|error| rustok_core::Error::Validation(error.stable_code().into()))
     }
 
+    async fn verify_closed_on(
+        &self,
+        txn: &DatabaseTransaction,
+        predecessor: &rustok_events_module::OfflineContractBoundary,
+        successor: &rustok_events_module::OfflineContractBoundary,
+        source: &serde_json::Value,
+        operator: Uuid,
+    ) -> rustok_core::Result<()> {
+        let result: Result<(), SocialGraphIndexDlqReceiptError> = async {
+            if self.predecessor_group != crate::index_consumer::SOCIAL_GRAPH_INDEX_CONSUMER_GROUP
+                || predecessor.group_name() != self.predecessor_group
+                || successor.group_name() != self.successor_group
+                || predecessor.topic() != crate::index_consumer::SOCIAL_GRAPH_INDEX_TOPIC
+                || successor.topic() != predecessor.topic()
+                || successor.route_fingerprint() != self.target_route
+                || successor.route_fingerprint() == predecessor.route_fingerprint()
+                || successor.offsets().is_empty() || successor.offsets().values().any(Option::is_some)
+            {
+                return Err(SocialGraphIndexDlqReceiptError::TargetAdmissionConflict);
+            }
+            txn.execute_unprepared(
+                "LOCK TABLE social_graph_index_source_routes, social_graph_index_dlq_receipts, social_graph_index_source_completions IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+            ).await.map_err(storage_error)?;
+            txn.execute_unprepared(
+                "LOCK TABLE social_graph_index_source_admission_changes, social_graph_index_source_transitions, social_graph_index_source_successors, social_graph_index_source_target_admissions, social_graph_index_source_drain_observations IN SHARE MODE NOWAIT",
+            ).await.map_err(storage_error)?;
+            ConsumerPoisonReceiptStore::lock_receipts_for_offline_reconciliation_on(txn).await.map_err(storage_error)?;
+            let old = SocialGraphIndexDlqReceiptStore::physical_route_admission_on(txn, &self.predecessor_group).await?
+                .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
+            let new = SocialGraphIndexDlqReceiptStore::physical_route_admission_on(txn, &self.successor_group).await?
+                .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
+            if old.generation != self.predecessor_generation || old.is_open()
+                || old.route_fingerprint != predecessor.route_fingerprint()
+                || new.generation != 1 || new.is_open() || new.route_fingerprint != self.target_route
+                || SocialGraphIndexDlqReceiptStore::has_physical_history_on(txn, &self.successor_group).await?
+                || SocialGraphIndexDlqReceiptStore::namespace_retired_on(txn, &self.successor_group).await?
+            {
+                return Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict);
+            }
+            let row = txn.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT s.predecessor_group, s.predecessor_generation, s.successor_group, s.target_route, s.operator_id
+                 FROM social_graph_index_source_successors s
+                 JOIN social_graph_index_source_transitions t ON t.predecessor_group = s.predecessor_group
+                   AND t.predecessor_generation = s.predecessor_generation AND t.successor_group = s.successor_group
+                 JOIN social_graph_index_source_target_admissions a ON a.successor_group = s.successor_group
+                 JOIN social_graph_index_source_admission_changes c ON c.consumer_group = s.successor_group AND c.generation = 1
+                 WHERE s.predecessor_group = $1 AND s.predecessor_generation = $2
+                   AND t.operator_id = $3 AND c.operator_id = $3 AND a.boundary = $4::jsonb",
+                vec![self.predecessor_group.clone().into(), self.predecessor_generation.into(),
+                    operator.to_string().into(), serde_json::to_value(successor).map_err(storage_error)?.into()],
+            )).await.map_err(storage_error)?.ok_or(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict)?;
+            if &SocialGraphIndexDlqReceiptStore::decode_successor(&row)? != self {
+                return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
+            }
+            SocialGraphIndexDlqReceiptStore::require_drain_observation_on(
+                txn, &self.predecessor_group, self.predecessor_generation,
+                serde_json::json!({"broker": predecessor, "source": source}),
+            ).await?;
+            SocialGraphIndexDlqReceiptStore::verify_owner_receipts_within_boundary_on(
+                txn, &self.predecessor_group, predecessor.stream(), predecessor.topic(), predecessor.offsets(),
+            ).await?;
+            if txn.query_one_raw(Statement::from_sql_and_values(
+                DbBackend::Postgres,
+                "SELECT 1 FROM social_graph_index_dlq_receipts WHERE consumer_group = $1 AND state <> 'acknowledged' LIMIT 1",
+                vec![self.predecessor_group.clone().into()],
+            )).await.map_err(storage_error)?.is_some() {
+                return Err(SocialGraphIndexDlqReceiptError::OwnerDrainIncomplete);
+            }
+            Ok(())
+        }.await;
+        result.map_err(|error| rustok_core::Error::Validation(error.stable_code().into()))
+    }
+
     async fn commit_closed_on(
         &self,
         txn: &DatabaseTransaction,
@@ -1097,6 +1171,27 @@ impl SocialGraphIndexDlqReceiptStore {
             return Err(SocialGraphIndexDlqReceiptError::SuccessorSelectionConflict);
         }
         Ok(selection)
+    }
+
+    /// Inspect the immutable committed selection; the returned fields
+    /// are not release authority and must be revalidated under owner fences.
+    pub async fn committed_successor_selection(
+        &self,
+        group: &str,
+    ) -> Result<Option<PhysicalSuccessorSelection>, SocialGraphIndexDlqReceiptError> {
+        validate_identity_part("consumer_group", group)?;
+        if self.db.get_database_backend() != DbBackend::Postgres {
+            return Err(SocialGraphIndexDlqReceiptError::Storage("committed successor selection requires PostgreSQL".into()));
+        }
+        let row = self.db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT s.predecessor_group, s.predecessor_generation, s.successor_group, s.target_route, s.operator_id
+             FROM social_graph_index_source_successors s JOIN social_graph_index_source_transitions t
+               ON t.predecessor_group = s.predecessor_group AND t.predecessor_generation = s.predecessor_generation
+                AND t.successor_group = s.successor_group WHERE s.predecessor_group = $1",
+            vec![group.to_owned().into()],
+        )).await.map_err(storage_error)?;
+        row.as_ref().map(Self::decode_successor).transpose()
     }
 
     /// Only the still-current paused generation can expose a selection.

@@ -1156,7 +1156,7 @@ impl PostgresJournalTransport {
         Self::verify_completion_boundaries(db, route, boundaries, build_group_declared).await
     }
 
-    async fn verify_completion_boundaries(
+    pub async fn verify_completion_boundaries(
         db: &impl ConnectionTrait,
         route: &str,
         boundaries: &[IggyCutoverBoundary],
@@ -1241,6 +1241,64 @@ impl PostgresJournalTransport {
             return Err(Error::Validation("Iggy rebind observation identity conflict".into()));
         }
         Ok(())
+    }
+
+    /// Read back the committed, still-closed first handover under SQL
+    /// maintenance fences. The observation is not runtime admission.
+    pub async fn verify_closed_successor_on(
+        txn: &DatabaseTransaction,
+        old_route: &str,
+        target_route: &str,
+    ) -> Result<serde_json::Value> {
+        let wal = Self::verify_offline_wal_drain_on(txn, target_route).await?;
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_event_publications, iggy_module_completions, iggy_journal_closed_rebind, iggy_journal_rebind_observations IN SHARE MODE NOWAIT",
+        ).await?;
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT o.evidence, o.operator_id, o.observation_id
+             FROM iggy_journal_closed_rebind r
+             JOIN iggy_journal_rebind_observations o ON o.observation_id = r.observation_id
+             JOIN iggy_journal_checkpoint c ON c.singleton = r.singleton
+             JOIN iggy_journal_admission a ON a.singleton = r.singleton
+             WHERE r.singleton AND r.old_route = $1 AND r.target_route = $2
+               AND c.generation = 2 AND c.broker_route = r.target_route
+               AND c.admitted_lsn = r.replay_floor AND a.drain_lsn = r.drain_lsn
+               AND r.replay_floor = $3::text::pg_lsn
+               AND pg_catalog.current_setting('transaction_isolation') = 'read committed'
+               AND pg_catalog.current_setting('row_security') = 'off'",
+            [old_route.into(), target_route.into(), wal.get("confirmed_lsn").and_then(serde_json::Value::as_str)
+                .ok_or_else(|| Error::Validation("Iggy closed successor floor unavailable".into()))?.into()],
+        )).await?.ok_or_else(|| Error::Validation("Iggy closed successor does not match committed transition".into()))?;
+        let evidence: serde_json::Value = row.try_get("", "evidence")?;
+        if evidence.get("kind").and_then(serde_json::Value::as_str) != Some("offline_journal_rebind_observation_v1")
+            || evidence.get("old_route").and_then(serde_json::Value::as_str) != Some(old_route)
+            || evidence.get("target_route").and_then(serde_json::Value::as_str) != Some(target_route)
+            || evidence.get("source").and_then(|source| source.get("wal")) != Some(&wal)
+        {
+            return Err(Error::Validation("Iggy closed successor evidence conflicts with live WAL".into()));
+        }
+        Self::verify_first_rebind_host_history_on(txn, old_route).await?;
+        let scope = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT NOT EXISTS (
+                SELECT 1 FROM iggy_event_publications p
+                WHERE p.journal_generation IS NOT NULL AND
+                  (p.journal_generation <> 1 OR p.journal_route <> $1 OR NOT EXISTS (
+                     SELECT 1 FROM iggy_module_completions c
+                     WHERE c.event_id = p.event_id AND c.route = p.journal_route
+                       AND c.consumer_group = $2 AND c.topic = p.journal_topic))
+             ) AS exact",
+            [old_route.into(), JOURNAL_MODULE_GROUP.into()],
+        )).await?.ok_or_else(|| Error::Validation("Iggy historical publication scope unavailable".into()))?;
+        if !scope.try_get::<bool>("", "exact")? {
+            return Err(Error::Validation("Iggy closed successor has inconsistent publication history".into()));
+        }
+        Ok(serde_json::json!({
+            "observation_id": row.try_get::<Uuid>("", "observation_id")?,
+            "operator_id": row.try_get::<Uuid>("", "operator_id")?,
+            "evidence": evidence,
+        }))
     }
 
     /// Commit the first route change while leaving successor admission closed.

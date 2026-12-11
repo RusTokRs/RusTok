@@ -68,6 +68,19 @@ pub trait OfflineOwnerRouteSettlement: Send + Sync {
         successor: &rustok_iggy::IggyCutoverBoundary,
     ) -> rustok_core::Result<()>;
 
+    /// Verify already committed owner namespace state before successor release.
+    /// No mutation or broker access; all locks remain with the caller.
+    async fn verify_closed_on(
+        &self,
+        _txn: &sea_orm::DatabaseTransaction,
+        _predecessor: &rustok_iggy::IggyCutoverBoundary,
+        _successor: &rustok_iggy::IggyCutoverBoundary,
+        _source: &serde_json::Value,
+        _operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        Err(rustok_core::Error::Validation("Journal owner does not verify closed successor state".into()))
+    }
+
     /// Run only after fresh global settlement and final broker observation,
     /// under the same maintenance transaction. Bind any owner-specific
     /// closed successor namespace; never activate it. Missing adapters
@@ -227,6 +240,124 @@ impl OfflineContractDrainObserver {
             return Err(rustok_core::Error::Validation("Events profile changed during offline drain".into()));
         }
         verify_offline_source_settlement_on(txn, route, profile).await
+    }
+
+    /// Revalidate a committed first handover while both runtimes remain
+    /// stopped. This is a diagnostic, not permission to reopen admission.
+    pub async fn verify_closed_journal_successor(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        target: &Self,
+        old_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        target_required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+    ) -> rustok_core::Result<serde_json::Value> {
+        use rustok_core::Error;
+        use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
+        use rustok_iggy::postgres_journal::{PostgresJournalTransport, JOURNAL_MODULE_GROUP};
+        use rustok_iggy_connector::migrations::ConsumerPoisonReceiptStore;
+        if db.get_database_backend() != DatabaseBackend::Postgres
+            || self.profile != EventDeliveryProfile::Iggy || target.profile != self.profile
+            || self.broker.route_fingerprint() == target.broker.route_fingerprint()
+        {
+            return Err(Error::Validation("Closed successor inspection requires distinct Iggy routes".into()));
+        }
+        let (old, new) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+            tokio::try_join!(
+                PostgresJournalTransport::observe_offline_journal_groups(&self.broker, old_required_groups, false),
+                PostgresJournalTransport::observe_offline_journal_groups(&target.broker, target_required_groups, true),
+            )
+        }).await.map_err(|_| Error::Validation("Closed successor broker observation timed out".into()))??;
+        let old_keys = old.iter().map(|b| (b.topic().to_owned(), b.group_name().to_owned())).collect();
+        let new_keys = new.iter().map(|b| (b.topic().to_owned(), b.group_name().to_owned())).collect();
+        require_owner_inventory(&old_keys, &new_keys, owners)?;
+        let mut owners = owners.to_vec();
+        owners.sort_by(|a, b| (a.topic(), a.predecessor_group()).cmp(&(b.topic(), b.predecessor_group())));
+        let txn = db.begin().await?;
+        let result = async {
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
+            txn.execute_unprepared("SET LOCAL row_security = off").await?;
+            // Read immutable transition identity without taking journal
+            // write-exclusion locks before the owner fences.
+            let row = txn.query_one_raw(sea_orm::Statement::from_sql_and_values(
+                DatabaseBackend::Postgres,
+                "SELECT o.evidence, o.operator_id FROM iggy_journal_closed_rebind r
+                 JOIN iggy_journal_rebind_observations o ON o.observation_id = r.observation_id
+                 WHERE r.singleton AND r.old_route = $1 AND r.target_route = $2",
+                [self.broker.route_fingerprint().into(), target.broker.route_fingerprint().into()],
+            )).await?.ok_or_else(|| Error::Validation("Closed journal transition missing".into()))?;
+            let saved: serde_json::Value = row.try_get("", "evidence")?;
+            let operator: uuid::Uuid = row.try_get("", "operator_id")?;
+            let source = saved.get("source").ok_or_else(|| Error::Validation("Closed transition source evidence missing".into()))?;
+            let mut owner_pairs = Vec::with_capacity(owners.len());
+            for owner in &owners {
+                let predecessor = old.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.predecessor_group())
+                    .ok_or_else(|| Error::Validation("Closed predecessor boundary missing".into()))?;
+                let successor = new.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.successor_group())
+                    .ok_or_else(|| Error::Validation("Closed successor boundary missing".into()))?;
+                owner.verify_closed_on(&txn, predecessor, successor, source, operator).await?;
+                owner_pairs.push(serde_json::json!({
+                    "topic": owner.topic(), "predecessor_group": owner.predecessor_group(),
+                    "successor_group": owner.successor_group(),
+                }));
+            }
+            ConsumerPoisonReceiptStore::lock_receipts_for_offline_reconciliation_on(&txn)
+                .await.map_err(|error| Error::Validation(error.to_string()))?;
+            let mut old_tails = std::collections::BTreeMap::new();
+            for boundary in &old {
+                for (&partition, &tail) in boundary.offsets() {
+                    if let Some(tail) = tail {
+                        let key = (boundary.group_name().to_owned(), boundary.stream().to_owned(), boundary.topic().to_owned(), partition);
+                        if old_tails.insert(key, tail).is_some() {
+                            return Err(Error::Validation("Duplicate closed journal drain coordinate".into()));
+                        }
+                    }
+                }
+            }
+            let target_groups = new.iter().map(|b| b.group_name().to_owned()).collect();
+            ConsumerPoisonReceiptStore::verify_global_rebind_receipts_on(&txn, &old_tails, &target_groups)
+                .await.map_err(|error| Error::Validation(error.to_string()))?;
+            let current_source = target.verify_offline_contract_source_drain_on(&txn, target.broker.route_fingerprint()).await?;
+            let transition = PostgresJournalTransport::verify_closed_successor_on(
+                &txn, self.broker.route_fingerprint(), target.broker.route_fingerprint(),
+            ).await?;
+            PostgresJournalTransport::verify_completion_boundaries(
+                &txn, self.broker.route_fingerprint(), &old,
+                old_required_groups.get(rustok_iggy::MODULE_BUILD_TOPIC)
+                    .is_some_and(|groups| groups.iter().any(|group| group != JOURNAL_MODULE_GROUP)),
+            ).await?;
+            if transition.get("evidence") != Some(&saved)
+                || transition.get("operator_id") != Some(&serde_json::json!(operator))
+                || source != &current_source
+                || saved.get("old_groups") != Some(&serde_json::to_value(&old)?)
+                || saved.get("target_groups") != Some(&serde_json::to_value(&new)?)
+                || saved.get("owner_pairs") != Some(&serde_json::json!(owner_pairs))
+            {
+                return Err(Error::Validation("Closed successor evidence changed".into()));
+            }
+            let (old_after, new_after) = tokio::time::timeout(std::time::Duration::from_secs(30), async {
+                tokio::try_join!(
+                    PostgresJournalTransport::observe_offline_journal_groups(&self.broker, old_required_groups, false),
+                    PostgresJournalTransport::observe_offline_journal_groups(&target.broker, target_required_groups, true),
+                )
+            }).await.map_err(|_| Error::Validation("Closed successor broker re-observation timed out".into()))??;
+            if old_after != old || new_after != new
+                || PostgresJournalTransport::verify_closed_successor_on(
+                    &txn, self.broker.route_fingerprint(), target.broker.route_fingerprint(),
+                ).await? != transition
+            {
+                return Err(Error::Validation("Closed successor changed under maintenance fences".into()));
+            }
+            Ok(serde_json::json!({
+                "transition": transition,
+                "closed_successor_verified": true,
+                "successor_activation_admitted": false,
+            }))
+        }.await;
+        match result {
+            Ok(evidence) => { txn.commit().await?; Ok(evidence) }
+            Err(error) => { txn.rollback().await?; Err(error) }
+        }
     }
 
     /// Global standalone journal preflight, not source release. A single

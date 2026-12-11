@@ -245,3 +245,8 @@ handover refuses the transaction. Owner mutation, global observation and
 checkpoint change commit or roll back together. Global maintenance runs
 with transaction-local `row_security = off` to reject incomplete visibility.
 This contract binds closed state only, not runtime activation.
+
+Closed successor verification uses a distinct owner port `verify_closed_on`
+and refuses missing implementations. It checks the committed transition
+rather than treating an already retired predecessor as a fresh source.
+The check remains diagnostic; successor activation is not implemented.

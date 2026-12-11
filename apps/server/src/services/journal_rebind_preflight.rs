@@ -1,5 +1,5 @@
 //! Offline, operator-only composition of existing journal and owner checks.
-//! No runtime activation or checkpoint mutation is available here.
+//! No successor runtime activation is available here.
 use std::{collections::BTreeMap, fs::File, io::Read, path::Path, time::Duration};
 
 use async_trait::async_trait;
@@ -70,6 +70,17 @@ impl OfflineOwnerRouteSettlement for ModuleBuildOfflineRouteSettlement {
             .map_err(|error| Error::Validation(error.to_string()))
     }
 
+    async fn verify_closed_on(
+        &self,
+        txn: &DatabaseTransaction,
+        predecessor: &OfflineContractBoundary,
+        successor: &OfflineContractBoundary,
+        _source: &serde_json::Value,
+        _operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        self.verify_on(txn, predecessor, successor).await
+    }
+
     async fn commit_closed_on(
         &self,
         txn: &DatabaseTransaction,
@@ -114,7 +125,7 @@ fn require_manifest_inventory(
 /// Trusted CLI entry point only. All participants must remain offline; the
 /// returned observation grants no authority to change a checkpoint.
 pub async fn verify_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
-    observe_manifest(path, None).await
+    observe_manifest(path, None, false).await
 }
 
 pub async fn record_manifest(
@@ -125,7 +136,7 @@ pub async fn record_manifest(
     if observation_id.is_nil() || operator_id.is_nil() {
         return Err(eyre::eyre!("Observation and operator IDs must be non-nil UUIDs"));
     }
-    observe_manifest(path, Some((observation_id, operator_id, false))).await
+    observe_manifest(path, Some((observation_id, operator_id, false)), false).await
 }
 
 pub async fn commit_closed_manifest(
@@ -136,12 +147,17 @@ pub async fn commit_closed_manifest(
     if observation_id.is_nil() || operator_id.is_nil() {
         return Err(eyre::eyre!("Observation and operator IDs must be non-nil UUIDs"));
     }
-    observe_manifest(path, Some((observation_id, operator_id, true))).await
+    observe_manifest(path, Some((observation_id, operator_id, true)), false).await
+}
+
+pub async fn verify_closed_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
+    observe_manifest(path, None, true).await
 }
 
 async fn observe_manifest(
     path: &Path,
     record: Option<(uuid::Uuid, uuid::Uuid, bool)>,
+    inspect_closed: bool,
 ) -> eyre::Result<serde_json::Value> {
     let file = File::open(path).map_err(|_| eyre::eyre!("Cannot open preflight manifest"))?;
     let metadata = file.metadata().map_err(|_| eyre::eyre!("Cannot inspect preflight manifest"))?;
@@ -169,9 +185,12 @@ async fn observe_manifest(
         .sqlx_logging(false);
     let db = Database::connect(options).await
         .map_err(|_| eyre::eyre!("Could not connect using {DATABASE_URL_ENV}"))?;
-    let social = SocialGraphIndexDlqReceiptStore::new(db.clone())
-        .current_successor_selection(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP)
-        .await
+    let social_store = SocialGraphIndexDlqReceiptStore::new(db.clone());
+    let social = if inspect_closed {
+        social_store.committed_successor_selection(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP).await
+    } else {
+        social_store.current_successor_selection(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP).await
+    }
         .map_err(|error| eyre::eyre!("Social Graph successor: {}", error.stable_code()))?
         .ok_or_else(|| eyre::eyre!("No current Social Graph successor reservation"))?;
     if social.target_route != manifest.target_route {
@@ -199,6 +218,9 @@ async fn observe_manifest(
         Some((observation_id, operator_id, false)) => old.record_journal_source_rebind_observation(
             &db, &target, &manifest.old_required_groups, &manifest.target_required_groups,
             &owners, observation_id, operator_id,
+        ).await,
+        None if inspect_closed => old.verify_closed_journal_successor(
+            &db, &target, &manifest.old_required_groups, &manifest.target_required_groups, &owners,
         ).await,
         None => old.verify_journal_source_rebind_readiness(
             &db, &target, &manifest.old_required_groups, &manifest.target_required_groups, &owners,
