@@ -2,10 +2,38 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError};
+use rustok_commerce_foundation::CommerceError;
+use rustok_pricing_ports::{MAX_STOREFRONT_CARD_PRICE_PRODUCTS, STOREFRONT_CARD_PRICE_READ_CLAIM};
+use rustok_product::{
+    PRODUCT_VARIANT_REPLAY_READ_CLAIM, ProductVariantReplayPort, ProductVariantReplayScan,
+    ProductVariantReplayState,
+};
 use sea_orm::{ConnectionTrait, DatabaseBackend, DbErr, Statement, TransactionTrait};
 use uuid::Uuid;
 
 use super::{PricingService, StorefrontVariantBasePriceSnapshot};
+
+use crate::ports::{parse_port_tenant_id, pricing_error_to_port_error, read_with_deadline};
+
+const DISCOVER: &str = "discover_pending_base_price_refreshes";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingBasePriceRefresh {
+    pub variant_id: Uuid,
+    /// A retained Product tombstone has no live parent. This is a discovery
+    /// hint, not authority to apply or acknowledge a Pricing delete.
+    pub product_id: Option<Uuid>,
+    pub base_price_revision: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingBasePriceRefreshPage {
+    pub items: Vec<PendingBasePriceRefresh>,
+    /// Continuation of the Product owner scan, including pages without
+    /// matching price work. This is not a change-stream checkpoint.
+    pub next_after_variant_id: Option<Uuid>,
+}
 
 fn configuration_scope(
     snapshots: &[StorefrontVariantBasePriceSnapshot],
@@ -30,6 +58,124 @@ fn configuration_scope(
 }
 
 impl PricingService {
+    /// Discover one page of price work for the selected Product owner and
+    /// delegated tenant. Start again at the beginning on a later sweep to
+    /// pick up newly pending SKUs behind the previous cursor.
+    pub async fn discover_pending_base_price_refreshes(
+        &self,
+        product: &dyn ProductVariantReplayPort,
+        context: PortContext,
+        request: ProductVariantReplayScan,
+    ) -> Result<PendingBasePriceRefreshPage, PortError> {
+        context.require_policy(PortCallPolicy::read())?;
+        let tenant_id = parse_port_tenant_id(&context, DISCOVER)?;
+        if context.actor.kind != PortActorKind::Service
+            || ![
+                STOREFRONT_CARD_PRICE_READ_CLAIM,
+                PRODUCT_VARIANT_REPLAY_READ_CLAIM,
+            ]
+            .into_iter()
+            .all(|required| context.claims.iter().any(|claim| claim == required))
+        {
+            return Err(PortError::forbidden(
+                "pricing.base_price_discovery_forbidden",
+                "base-price discovery requires delegated Pricing and Product reads",
+            ));
+        }
+        if !(1..=MAX_STOREFRONT_CARD_PRICE_PRODUCTS).contains(&request.limit)
+            || request.after_variant_id.is_some_and(|id| id.is_nil())
+        {
+            return Err(PortError::validation(
+                "pricing.base_price_discovery_page_invalid",
+                "provide a bounded Variant scan and a non-nil continuation",
+            ));
+        }
+        if self.db.get_database_backend() != DatabaseBackend::Postgres {
+            return Err(PortError::unavailable(
+                "pricing.base_price_discovery_backend_unsupported",
+                "base-price discovery requires PostgreSQL",
+            ));
+        }
+        let map_db_error =
+            |error| pricing_error_to_port_error(&context, DISCOVER, CommerceError::Database(error));
+        read_with_deadline(&context, async {
+            let configured = self
+                .db
+                .query_one_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "SELECT 1 FROM pricing_base_price_refresh_config WHERE tenant_id = $1",
+                    [tenant_id.into()],
+                ))
+                .await
+                .map_err(map_db_error)?;
+            if configured.is_none() {
+                return Err(PortError::unavailable(
+                    "pricing.base_price_discovery_unconfigured",
+                    "base-price refresh is not configured for the selected tenant",
+                ));
+            }
+            let page = product
+                .scan_variant_replay(context.clone(), request.clone())
+                .await?;
+            let invalid_page = || {
+                PortError::invariant_violation(
+                    "pricing.base_price_discovery_owner_page_invalid",
+                    "the selected Product owner returned an invalid Variant scan page",
+                )
+            };
+            if page.entries.len() > request.limit
+                || page.next_after_variant_id.is_some_and(|next| {
+                    page.entries.len() != request.limit
+                        || page.entries.last().map(|entry| entry.variant_id) != Some(next)
+                })
+            {
+                return Err(invalid_page());
+            }
+            let mut previous = request.after_variant_id;
+            let mut candidates = Vec::with_capacity(page.entries.len());
+            for row in page.entries {
+                if row.tenant_id != tenant_id
+                    || row.variant_id.is_nil()
+                    || row.source_version == 0
+                    || previous.is_some_and(|id| row.variant_id <= id)
+                {
+                    return Err(invalid_page());
+                }
+                previous = Some(row.variant_id);
+                let product_id = match row.state {
+                    ProductVariantReplayState::Live(fields) if !fields.product_id.is_nil() => {
+                        Some(fields.product_id)
+                    }
+                    ProductVariantReplayState::Deleted => None,
+                    _ => return Err(invalid_page()),
+                };
+                candidates.push((row.variant_id, product_id));
+            }
+
+            let ids = candidates.iter().map(|(id, _)| *id).collect();
+            let pending = self
+                .pending_base_price_revisions(ids)
+                .await
+                .map_err(map_db_error)?;
+            Ok(PendingBasePriceRefreshPage {
+                items: candidates
+                    .into_iter()
+                    .filter_map(|(variant_id, product_id)| {
+                        pending.get(&variant_id).map(|&base_price_revision| {
+                            PendingBasePriceRefresh {
+                                variant_id,
+                                product_id,
+                                base_price_revision,
+                            }
+                        })
+                    })
+                    .collect(),
+                next_after_variant_id: page.next_after_variant_id,
+            })
+        })
+        .await
+    }
+
     /// Require the complete, preprovisioned scope set. A refresh never installs
     /// or changes the configuration implicitly.
     pub async fn require_base_price_refresh_configuration(
@@ -65,25 +211,33 @@ impl PricingService {
             .iter()
             .map(|row| (row.item.variant_id, row.base_price_revision))
             .collect();
-        let ids = expected.keys().copied().collect::<Vec<_>>();
-        let rows = self
-            .db
+        let pending = self
+            .pending_base_price_revisions(expected.keys().copied().collect())
+            .await?;
+        Ok(pending
+            .into_iter()
+            .filter_map(|(id, revision)| (expected.get(&id) == Some(&revision)).then_some(id))
+            .collect())
+    }
+
+    async fn pending_base_price_revisions(
+        &self,
+        ids: Vec<Uuid>,
+    ) -> Result<BTreeMap<Uuid, i64>, DbErr> {
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        self.db
             .query_all_raw(Statement::from_sql_and_values(
                 DatabaseBackend::Postgres,
                 "SELECT variant_id, revision FROM pricing_base_price_revisions
                  WHERE refreshed_revision < revision AND variant_id = ANY($1::uuid[])",
                 [ids.into()],
             ))
-            .await?;
-        let mut pending = BTreeSet::new();
-        for row in rows {
-            let id: Uuid = row.try_get("", "variant_id")?;
-            let revision: i64 = row.try_get("", "revision")?;
-            if expected.get(&id) == Some(&revision) {
-                pending.insert(id);
-            }
-        }
-        Ok(pending)
+            .await?
+            .into_iter()
+            .map(|row| Ok((row.try_get("", "variant_id")?, row.try_get("", "revision")?)))
+            .collect()
     }
 
     /// Call only from the trusted embedded reconciler, after every configured

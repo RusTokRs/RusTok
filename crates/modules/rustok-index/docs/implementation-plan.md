@@ -556,8 +556,11 @@ needed for Direct.
       bounded reconciler completes the exact Pricing version only after every
       projection commits. Pricing requires the full set of preprovisioned
       scopes and fences completion against configuration replacement.
-      Automatic work discovery, destination binding, deleted-Variant authority,
-      current query admission and live delivery are still pending. Contextual
+      The embedded discovery page intersects pending prices with the selected
+      Product owner's tenant-scoped Variant scan, retaining deletion hints
+      without claiming mutation authority. Scheduling, destination binding,
+      deleted-Variant application, current query admission and live delivery
+      are still pending. Contextual
       price-list, regional, quantity and time-window rules are not admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.

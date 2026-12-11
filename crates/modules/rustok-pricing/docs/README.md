@@ -77,6 +77,15 @@ scopes change. The row lock fences completion, not historical Index writes
 from an in-flight pass. Do not silently reuse a prior configuration ID. Do not use this single checkpoint to acknowledge fan-out consumers
 independently.
 
+The embedded discoverer requires the existing Pricing catalog and Product
+Variant replay service grants and an installed tenant configuration. It
+intersects one bounded page of the selected Product owner's Variant scan with
+pending Pricing rows; it never enumerates the global Pricing table. The
+continuation belongs to the Product scan even on an empty work page. Repeat
+from the beginning on later sweeps to catch writes behind a previous cursor.
+A retained Product deletion is surfaced as a separate hint with no live
+Product ID; discovery never applies a delete or acknowledges any work.
+
 ## Purpose
 
 The Product catalog-card `priceFrom` projection is a bounded base-price

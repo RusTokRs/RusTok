@@ -1035,6 +1035,129 @@ mod m8_base_price {
         Ok(())
     }
 
+    #[tokio::test]
+    #[ignore = "requires an isolated PostgreSQL database"]
+    async fn pricing_discovers_pending_work_through_the_tenant_product_scan() -> TestResult<()> {
+        let Some(database) = TestDatabase::setup().await? else {
+            return Ok(());
+        };
+        let result = exercise_price_discovery(&database).await;
+        let cleanup = database.cleanup().await;
+        result?;
+        cleanup
+    }
+
+    async fn exercise_price_discovery(database: &TestDatabase) -> TestResult<()> {
+        use rustok_pricing::PendingBasePriceRefresh;
+        use rustok_product::{
+            PRODUCT_VARIANT_REPLAY_READ_CLAIM, PostgresProductVariantReplay,
+            ProductVariantReplayScan,
+        };
+
+        let manager = SchemaManager::new(&database.migration);
+        for step in rustok_region::migrations::migrations()
+            .into_iter()
+            .chain(rustok_pricing::migrations::migrations())
+        {
+            step.up(&manager).await?;
+        }
+        let pricing = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let product = PostgresProductVariantReplay::new(database.query.clone());
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-discovery-proof"),
+            "en",
+            "m8-discovery-proof",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_claim(PRODUCT_VARIANT_REPLAY_READ_CLAIM)
+        .with_deadline(Duration::from_secs(10));
+        let discover = |after_variant_id| {
+            pricing.discover_pending_base_price_refreshes(
+                &product,
+                context.clone(),
+                ProductVariantReplayScan {
+                    after_variant_id,
+                    limit: 1,
+                },
+            )
+        };
+        assert_eq!(
+            discover(None).await.unwrap_err().code,
+            "pricing.base_price_discovery_unconfigured"
+        );
+
+        let writer = &database.writer;
+        let foreign_tenant = Uuid::from_u128(800);
+        let foreign_product = Uuid::from_u128(801);
+        let foreign_variant = Uuid::from_u128(802);
+        writer
+            .execute_unprepared(&format!(
+                r#"
+            INSERT INTO tenants (id) VALUES ('{foreign_tenant}');
+            INSERT INTO products (id, tenant_id) VALUES ('{foreign_product}', '{foreign_tenant}');
+            INSERT INTO product_variants (id, product_id, tenant_id, sku)
+              VALUES ('{foreign_variant}', '{foreign_product}', '{foreign_tenant}', 'foreign');
+            INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal)
+              VALUES ('{}', '{VARIANT_B_ID}', 'USD', 1200, 12.00),
+                     ('{}', '{foreign_variant}', 'USD', 3300, 33.00);
+        "#,
+                Uuid::from_u128(803),
+                Uuid::from_u128(804)
+            ))
+            .await?;
+        let installed = serde_json::json!([[CHANNEL_B_ID.to_string(), "beta", "USD"]]);
+        writer.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO pricing_base_price_refresh_config (tenant_id, configuration_id, scopes)
+             VALUES ($1, $2, $3)",
+            [TENANT_ID.into(), Uuid::from_u128(805).into(), installed.into()],
+        )).await?;
+
+        let page = discover(None).await?;
+        assert!(page.items.is_empty(), "Variant A has no price work");
+        assert_eq!(page.next_after_variant_id, Some(VARIANT_A_ID));
+        let next = discover(page.next_after_variant_id).await?;
+        assert_eq!(
+            next.items,
+            [PendingBasePriceRefresh {
+                variant_id: VARIANT_B_ID,
+                product_id: Some(PRODUCT_B_ID),
+                base_price_revision: 2,
+            }]
+        );
+        assert_eq!(
+            next.next_after_variant_id, None,
+            "a foreign SKU must not be paged"
+        );
+        assert_eq!(
+            pending_revision(&database.source, foreign_variant).await?,
+            Some(2)
+        );
+
+        writer
+            .execute_unprepared(&format!("DELETE FROM products WHERE id = '{PRODUCT_B_ID}'"))
+            .await?;
+        let deleted = discover(Some(VARIANT_A_ID)).await?;
+        assert_eq!(
+            deleted.items,
+            [PendingBasePriceRefresh {
+                variant_id: VARIANT_B_ID,
+                product_id: None,
+                base_price_revision: 3,
+            }]
+        );
+        assert_eq!(deleted.next_after_variant_id, None);
+        assert_eq!(
+            pending_revision(&database.source, VARIANT_B_ID).await?,
+            Some(3)
+        );
+        Ok(())
+    }
+
     async fn exercise(database: &TestDatabase) -> TestResult<()> {
         seed_m8_variant_and_translation(database).await?;
         let manager = SchemaManager::new(&database.migration);

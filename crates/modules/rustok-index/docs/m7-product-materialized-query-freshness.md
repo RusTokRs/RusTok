@@ -325,3 +325,10 @@ currency. The reconciler also rejects a missing or incomplete configured scope
 set and withholds completion if the configuration identity changes while a
 projection is being written. These are not automatic work discovery,
 destination binding, or authority for removed Product Variants.
+
+A discovery regression pages the real Product owner through a Variant with
+no pending Price into the next pending SKU, with a foreign tenant's Price
+present in the same database. The foreign SKU cannot enter the page. The
+Product's later deletion appears as a retained hint with no live parent, and
+the Pricing checkpoint stays pending. No scheduler or delete application is
+implied by the discovery hint.
