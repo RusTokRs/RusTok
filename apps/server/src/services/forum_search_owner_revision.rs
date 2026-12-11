@@ -126,6 +126,23 @@ impl rustok_events_module::OfflineOwnerRouteSettlement for ForumSearchOfflineRou
         Ok(())
     }
 
+    async fn verify_released_on(
+        &self,
+        txn: &DatabaseTransaction,
+        predecessor: &rustok_events_module::OfflineContractBoundary,
+        released: &rustok_events_module::OfflineContractBoundary,
+        current: &rustok_events_module::OfflineContractBoundary,
+        _source: &serde_json::Value,
+        _transition_operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        if !released.same_incarnation(current) {
+            return Err(rustok_core::Error::Validation("Released owner incarnation changed".into()));
+        }
+        // The owner ledger spans both routes; check its current complete
+        // state using the original sealed pristine boundary for scope.
+        self.verify_on(txn, predecessor, released).await
+    }
+
     async fn verify_closed_on(
         &self,
         txn: &DatabaseTransaction,

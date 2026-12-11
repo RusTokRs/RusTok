@@ -257,3 +257,10 @@ opening journal write admission. Standalone contract cursor startup uses a
 database-bound runtime and checks the released route and exact topic/group
 inventory. Historical Outbox-backed cursors are unchanged. Runtime integration
 verification remains required before production use.
+
+The released-successor owner diagnostic uses `verify_released_on` with
+sealed predecessor and pristine target boundaries and the current drained
+target. Missing implementations fail closed. Owner fences precede the host
+settlement check and remain held through final broker/WAL re-observation.
+The result expressly does not attest global neutral receipt settlement or
+authorize retirement.

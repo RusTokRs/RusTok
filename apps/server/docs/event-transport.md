@@ -708,3 +708,18 @@ target group/partition incarnation and repeats broker/WAL observations
 under maintenance SQL fences. It does not mutate receipts, admit Outbox or
 authorize retirement; owner and neutral receipt settlement still need a
 separate generation-aware proof.
+
+### Two-generation owner settlement diagnostic
+
+With the same stopped successor and closed writer admission, run
+`rustok-server verify-successor-owner-settlement manifest.json --attest-offline`.
+It requires the exact committed owner pairs and verifies all three supported
+owners in deterministic order before host settlement, holding their fences
+through the final broker/WAL re-observation. Social Graph checks the retired
+predecessor, committed closed target evidence, matching released owner epoch,
+both namespaces' physical receipt coordinates, and absence of unsettled owner
+poison receipts. Forum Search and Module Build recheck their global ledgers
+under their existing owner fences. Module Build's manifest row budget still
+limits the exhaustive scan; exceeding it refuses settlement. This is a
+read-only diagnostic, not neutral receipt settlement or retirement authority.
+External worker quiescence remains mandatory.

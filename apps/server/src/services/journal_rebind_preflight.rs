@@ -70,6 +70,23 @@ impl OfflineOwnerRouteSettlement for ModuleBuildOfflineRouteSettlement {
             .map_err(|error| Error::Validation(error.to_string()))
     }
 
+    async fn verify_released_on(
+        &self,
+        txn: &DatabaseTransaction,
+        predecessor: &OfflineContractBoundary,
+        released: &OfflineContractBoundary,
+        current: &OfflineContractBoundary,
+        _source: &serde_json::Value,
+        _transition_operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        if !released.same_incarnation(current) {
+            return Err(rustok_core::Error::Validation("Released owner incarnation changed".into()));
+        }
+        // The owner ledger spans both routes; check its current complete
+        // state using the original sealed pristine boundary for scope.
+        self.verify_on(txn, predecessor, released).await
+    }
+
     async fn verify_closed_on(
         &self,
         txn: &DatabaseTransaction,
@@ -191,6 +208,29 @@ pub async fn verify_successor_host_manifest(path: &Path) -> eyre::Result<serde_j
     let (manifest, db) = load_manifest(path).await?;
     let target = OfflineContractDrainObserver::connect(&db, manifest.target_config, &manifest.target_route).await?;
     let result = target.verify_successor_host_settlement(&db, &manifest.target_required_groups).await;
+    let shutdown = target.shutdown().await;
+    let evidence = result?;
+    shutdown?;
+    Ok(evidence)
+}
+
+/// Verify all supported owners and host history in one offline transaction.
+pub async fn verify_successor_owner_manifest(path: &Path) -> eyre::Result<serde_json::Value> {
+    let (manifest, db) = load_manifest(path).await?;
+    let social = SocialGraphIndexDlqReceiptStore::new(db.clone())
+        .committed_successor_selection(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP).await
+        .map_err(|error| eyre::eyre!("Social Graph successor: {}", error.stable_code()))?
+        .ok_or_else(|| eyre::eyre!("No committed Social Graph successor"))?;
+    if social.target_route != manifest.target_route {
+        return Err(eyre::eyre!("Social Graph successor targets another route"));
+    }
+    let forum = ForumSearchOfflineRouteSettlement;
+    let build = ModuleBuildOfflineRouteSettlement { max_rows: manifest.module_build_max_rows };
+    let owners: [&dyn OfflineOwnerRouteSettlement; 3] = [&social, &forum, &build];
+    require_manifest_inventory(&manifest.old_required_groups, &owners, false)?;
+    require_manifest_inventory(&manifest.target_required_groups, &owners, true)?;
+    let target = OfflineContractDrainObserver::connect(&db, manifest.target_config, &manifest.target_route).await?;
+    let result = target.verify_successor_owner_settlement(&db, &manifest.target_required_groups, &owners).await;
     let shutdown = target.shutdown().await;
     let evidence = result?;
     shutdown?;

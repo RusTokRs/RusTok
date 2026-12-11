@@ -68,6 +68,21 @@ pub trait OfflineOwnerRouteSettlement: Send + Sync {
         successor: &rustok_iggy::IggyCutoverBoundary,
     ) -> rustok_core::Result<()>;
 
+    /// Verify both owner generations before retirement. The predecessor and
+    /// pristine successor are sealed evidence; current is the freshly
+    /// observed stopped successor. No mutation or broker access is allowed.
+    async fn verify_released_on(
+        &self,
+        _txn: &sea_orm::DatabaseTransaction,
+        _predecessor: &rustok_iggy::IggyCutoverBoundary,
+        _released: &rustok_iggy::IggyCutoverBoundary,
+        _current: &rustok_iggy::IggyCutoverBoundary,
+        _source: &serde_json::Value,
+        _transition_operator: uuid::Uuid,
+    ) -> rustok_core::Result<()> {
+        Err(rustok_core::Error::Validation("Journal owner does not verify released successor settlement".into()))
+    }
+
     /// Verify already committed owner namespace state before successor release.
     /// No mutation or broker access; all locks remain with the caller.
     async fn verify_closed_on(
@@ -264,11 +279,31 @@ impl OfflineContractDrainObserver {
         db: &sea_orm::DatabaseConnection,
         required_groups: &std::collections::BTreeMap<String, Vec<String>>,
     ) -> rustok_core::Result<serde_json::Value> {
+        self.inspect_successor_settlement(db, required_groups, None).await
+    }
+
+    /// Owner and host settlement under one maintenance transaction. Neutral
+    /// receipt history and retirement/profile mutation are separate gates.
+    pub async fn verify_successor_owner_settlement(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: &[&dyn OfflineOwnerRouteSettlement],
+    ) -> rustok_core::Result<serde_json::Value> {
+        self.inspect_successor_settlement(db, required_groups, Some(owners)).await
+    }
+
+    async fn inspect_successor_settlement(
+        &self,
+        db: &sea_orm::DatabaseConnection,
+        required_groups: &std::collections::BTreeMap<String, Vec<String>>,
+        owners: Option<&[&dyn OfflineOwnerRouteSettlement]>,
+    ) -> rustok_core::Result<serde_json::Value> {
         use rustok_core::Error;
-        use sea_orm::{ConnectionTrait, TransactionTrait};
+        use sea_orm::{ConnectionTrait, DatabaseBackend, TransactionTrait};
         use rustok_iggy::postgres_journal::PostgresJournalTransport;
-        if self.profile != EventDeliveryProfile::Iggy {
-            return Err(Error::Validation("Successor host settlement requires standalone Iggy".into()));
+        if self.profile != EventDeliveryProfile::Iggy || db.get_database_backend() != DatabaseBackend::Postgres {
+            return Err(Error::Validation("Successor settlement requires standalone Iggy on PostgreSQL".into()));
         }
         let observe = || async {
             tokio::time::timeout(std::time::Duration::from_secs(30),
@@ -281,6 +316,56 @@ impl OfflineContractDrainObserver {
         let result = async {
             txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await?;
             txn.execute_unprepared("SET LOCAL row_security = off").await?;
+            let mut owner_evidence = None;
+            if let Some(owners) = owners {
+                // Read immutable identity first, then acquire owner fences
+                // in canonical order before the profile/journal fences.
+                let row = txn.query_one_raw(sea_orm::Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "SELECT o.evidence, o.operator_id, o.observation_id
+                     FROM iggy_journal_closed_rebind r
+                     JOIN iggy_journal_successor_releases u USING (observation_id)
+                     JOIN iggy_journal_rebind_observations o USING (observation_id)
+                     WHERE r.singleton AND r.target_route = $1",
+                    [route.into()],
+                )).await?.ok_or_else(|| Error::Validation("Released owner transition missing".into()))?;
+                let saved: serde_json::Value = row.try_get("", "evidence")?;
+                let operator: uuid::Uuid = row.try_get("", "operator_id")?;
+                let observation_id: uuid::Uuid = row.try_get("", "observation_id")?;
+                let decode = |key: &str| -> rustok_core::Result<Vec<rustok_iggy::IggyCutoverBoundary>> {
+                    Ok(serde_json::from_value(saved.get(key).cloned()
+                        .ok_or_else(|| Error::Validation(format!("Missing settlement inventory {key}")))?)?)
+                };
+                let old = decode("old_groups")?;
+                let released = decode("target_groups")?;
+                let old_keys = old.iter().map(|b| (b.topic().to_owned(), b.group_name().to_owned())).collect();
+                let current_keys = current.iter().map(|b| (b.topic().to_owned(), b.group_name().to_owned())).collect();
+                require_owner_inventory(&old_keys, &current_keys, owners)?;
+                let mut owners = owners.to_vec();
+                owners.sort_by(|a, b| (a.topic(), a.predecessor_group()).cmp(&(b.topic(), b.predecessor_group())));
+                let source = saved.get("source").ok_or_else(|| Error::Validation("Missing historical source evidence".into()))?;
+                let mut pairs = Vec::with_capacity(owners.len());
+                for owner in owners {
+                    let predecessor = old.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.predecessor_group())
+                        .ok_or_else(|| Error::Validation("Missing historical owner boundary".into()))?;
+                    let pristine = released.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.successor_group())
+                        .ok_or_else(|| Error::Validation("Missing released owner boundary".into()))?;
+                    let drained = current.iter().find(|b| b.topic() == owner.topic() && b.group_name() == owner.successor_group())
+                        .ok_or_else(|| Error::Validation("Missing current owner boundary".into()))?;
+                    if !pristine.same_incarnation(drained) {
+                        return Err(Error::Validation("Owner successor incarnation changed".into()));
+                    }
+                    owner.verify_released_on(&txn, predecessor, pristine, drained, source, operator).await?;
+                    pairs.push(serde_json::json!({
+                        "topic": owner.topic(), "predecessor_group": owner.predecessor_group(),
+                        "successor_group": owner.successor_group(),
+                    }));
+                }
+                if saved.get("owner_pairs") != Some(&serde_json::json!(pairs)) {
+                    return Err(Error::Validation("Owner settlement differs from committed owner pairs".into()));
+                }
+                owner_evidence = Some((observation_id, pairs));
+            }
             let source = self.verify_offline_contract_source_drain_on(&txn, route).await?;
             let settlement = PostgresJournalTransport::verify_released_successor_host_settlement_on(
                 &txn, route, &current,
@@ -290,10 +375,17 @@ impl OfflineContractDrainObserver {
             {
                 return Err(Error::Validation("Successor host settlement changed during observation".into()));
             }
+            if let Some((id, _)) = &owner_evidence {
+                if settlement.get("observation_id") != Some(&serde_json::json!(id)) {
+                    return Err(Error::Validation("Host and owner transition identities differ".into()));
+                }
+            }
             Ok(serde_json::json!({
                 "host_settlement": settlement,
                 "current_groups": current,
-                "owner_settlement_verified": false,
+                "owner_settlement_verified": owner_evidence.is_some(),
+                "owner_pairs": owner_evidence.map(|(_, pairs)| pairs),
+                "neutral_receipt_settlement_verified": false,
                 "retirement_authorized": false,
             }))
         }.await;
