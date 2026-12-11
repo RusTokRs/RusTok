@@ -14,6 +14,8 @@ pub enum AggregateOrderValidationError {
     AggregateRequiresManyLink(FieldPath),
     #[error("many-link aggregate ordering requires a supported ordered scalar field: {0:?}")]
     AggregateRequiresOrderedScalar(FieldPath),
+    #[error("aggregate ordering over a scoped filter link is not yet supported: {0:?}")]
+    ScopedAggregateOrderingPending(FieldPath),
     #[error("many-link aggregate ordering currently requires bounded offset pagination")]
     AggregateRequiresOffsetPagination,
 }
@@ -57,6 +59,15 @@ impl SchemaRegistry {
             .iter()
             .filter(|order| order.direction.aggregate().is_some())
         {
+            if let ([link, ..], Some(filter)) = (order.field.links(), &query.filter)
+                && filter.scopes_link(link)
+            {
+                return Err(
+                    AggregateOrderValidationError::ScopedAggregateOrderingPending(
+                        order.field.clone(),
+                    ),
+                );
+            }
             let resolved = self
                 .resolve_field(&query.schema, &order.field)
                 .map_err(|error| match error {

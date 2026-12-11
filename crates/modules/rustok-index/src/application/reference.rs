@@ -209,78 +209,86 @@ impl<'a> ReferenceIndex<'a> {
     }
 
     fn matches_filter(&self, record: &IndexRecord, filter: &FilterExpr) -> bool {
+        self.matches_filter_on(record, filter, false)
+    }
+
+    fn matches_filter_on(&self, record: &IndexRecord, filter: &FilterExpr, scoped: bool) -> bool {
+        let values = |path: &FieldPath| {
+            if scoped {
+                record.fields.get(path.field()).into_iter().collect()
+            } else {
+                self.values_for_path(record, path)
+            }
+        };
         match filter {
+            FilterExpr::AnyLinked { link, predicate } => self
+                .linked_records(record, link)
+                .any(|target| self.matches_filter_on(target, predicate, true)),
             FilterExpr::And(filters) => filters
                 .iter()
-                .all(|filter| self.matches_filter(record, filter)),
+                .all(|filter| self.matches_filter_on(record, filter, scoped)),
             FilterExpr::Or(filters) => filters
                 .iter()
-                .any(|filter| self.matches_filter(record, filter)),
-            FilterExpr::Not(filter) => !self.matches_filter(record, filter),
-            FilterExpr::Eq(path, expected) => self
-                .values_for_path(record, path)
-                .into_iter()
-                .any(|value| value == expected),
+                .any(|filter| self.matches_filter_on(record, filter, scoped)),
+            FilterExpr::Not(filter) => !self.matches_filter_on(record, filter, scoped),
+            FilterExpr::Eq(path, expected) => {
+                values(path).into_iter().any(|value| value == expected)
+            }
             FilterExpr::Ne(path, expected) => {
-                let values = self.values_for_path(record, path);
+                let values = values(path);
                 !values.is_empty()
                     && values
                         .into_iter()
                         .all(|value| !matches!(value, IndexValue::Null) && value != expected)
             }
-            FilterExpr::In(path, expected) => self
-                .values_for_path(record, path)
+            FilterExpr::In(path, expected) => values(path)
                 .into_iter()
                 .any(|value| expected.contains(value)),
             FilterExpr::Gt(path, expected) => {
-                self.matches_ordered(record, path, expected, Ordering::is_gt)
+                Self::matches_ordered(values(path), expected, Ordering::is_gt)
             }
             FilterExpr::Gte(path, expected) => {
-                self.matches_ordered(record, path, expected, |ordering| {
+                Self::matches_ordered(values(path), expected, |ordering| {
                     ordering.is_gt() || ordering.is_eq()
                 })
             }
             FilterExpr::Lt(path, expected) => {
-                self.matches_ordered(record, path, expected, Ordering::is_lt)
+                Self::matches_ordered(values(path), expected, Ordering::is_lt)
             }
             FilterExpr::Lte(path, expected) => {
-                self.matches_ordered(record, path, expected, |ordering| {
+                Self::matches_ordered(values(path), expected, |ordering| {
                     ordering.is_lt() || ordering.is_eq()
                 })
             }
-            FilterExpr::Contains(path, expected) => self
-                .values_for_path(record, path)
-                .into_iter()
-                .any(|value| match value {
+            FilterExpr::Contains(path, expected) => {
+                values(path).into_iter().any(|value| match value {
                     IndexValue::List(values) => values.contains(expected),
                     _ => false,
-                }),
+                })
+            }
             FilterExpr::IsNull(path, expected_null) => {
-                let values = self.values_for_path(record, path);
+                let values = values(path);
                 let is_null = values.is_empty()
                     || values
                         .into_iter()
                         .all(|value| matches!(value, IndexValue::Null));
                 is_null == *expected_null
             }
-            FilterExpr::TextLike(path, pattern) => self
-                .values_for_path(record, path)
-                .into_iter()
-                .any(|value| match value {
+            FilterExpr::TextLike(path, pattern) => {
+                values(path).into_iter().any(|value| match value {
                     IndexValue::String(value) => text_like_matches(value, pattern),
                     _ => false,
-                }),
+                })
+            }
         }
     }
 
     fn matches_ordered(
-        &self,
-        record: &IndexRecord,
-        path: &FieldPath,
+        values: Vec<&IndexValue>,
         expected: &IndexValue,
         predicate: impl Fn(Ordering) -> bool,
     ) -> bool {
-        self.values_for_path(record, path)
+        values
             .into_iter()
             .filter_map(|value| compare_values(value, expected))
             .any(predicate)
@@ -294,34 +302,37 @@ impl<'a> ReferenceIndex<'a> {
         let mut current = vec![record];
 
         for link_name in path.links() {
-            let mut next = Vec::new();
-            for current_record in current {
-                let Some(link) = current_record
-                    .links
-                    .iter()
-                    .find(|link| link.name == *link_name)
-                else {
-                    continue;
-                };
-                for target in &link.targets {
-                    let key = EntityKey {
-                        tenant_id: current_record.key.tenant_id,
-                        schema: target.schema.clone(),
-                        entity_id: target.entity_id,
-                        locale: target.locale.clone(),
-                    };
-                    if let Some(target_record) = self.records.get(&key) {
-                        next.push(target_record);
-                    }
-                }
-            }
-            current = next;
+            current = current
+                .into_iter()
+                .flat_map(|record| self.linked_records(record, link_name))
+                .collect();
         }
 
         current
             .into_iter()
             .filter_map(|record| record.fields.get(path.field()))
             .collect()
+    }
+    fn linked_records<'b>(
+        &'b self,
+        record: &'b IndexRecord,
+        name: &crate::domain::LinkName,
+    ) -> impl Iterator<Item = &'b IndexRecord> + 'b {
+        record
+            .links
+            .iter()
+            .find(|link| link.name == *name)
+            .into_iter()
+            .flat_map(|link| &link.targets)
+            .filter_map(|target| {
+                let key = EntityKey {
+                    tenant_id: record.key.tenant_id,
+                    schema: target.schema.clone(),
+                    entity_id: target.entity_id,
+                    locale: target.locale.clone(),
+                };
+                self.records.get(&key)
+            })
     }
 }
 
@@ -488,6 +499,86 @@ mod tests {
             },
             include_exact_count: true,
         }
+    }
+
+    #[test]
+    fn scoped_filter_binds_conditions_to_one_live_child() {
+        use crate::domain::{
+            IndexLink, IndexLinkValue, LinkCardinality, LinkName, LinkedEntityKey,
+        };
+        let root_schema = schema_ref();
+        let base = registry();
+        let mut root = base.get(&root_schema).unwrap().schema.clone();
+        let mut target = root.clone();
+        target.reference.entity = EntityName::new("child").unwrap();
+        let name = LinkName::new("children").unwrap();
+        let field = FieldName::new("value").unwrap();
+        root.links.push(IndexLink {
+            name: name.clone(),
+            target_schema: target.reference.clone(),
+            source_fields: vec![field.clone()],
+            target_fields: vec![field.clone()],
+            cardinality: LinkCardinality::Many,
+        });
+        let mut registry = SchemaRegistry::new();
+        registry.register_batch(vec![root, target.clone()]).unwrap();
+        let tenant = Uuid::from_u128(1);
+        let mut index = ReferenceIndex::new(&registry);
+        let mut parent = record(tenant, Uuid::from_u128(10), 1, 0);
+        let mut targets = Vec::new();
+        for (id, value) in [(11, 1), (12, 3)] {
+            let mut child = record(tenant, Uuid::from_u128(id), 1, value);
+            child.key.schema = target.reference.clone();
+            targets.push(LinkedEntityKey {
+                schema: child.key.schema.clone(),
+                entity_id: child.key.entity_id,
+                locale: child.key.locale.clone(),
+            });
+            index
+                .apply(IndexMutation::Upsert {
+                    event_id: Uuid::new_v4(),
+                    record: child,
+                })
+                .unwrap();
+        }
+        parent.links.push(IndexLinkValue {
+            name: name.clone(),
+            targets,
+        });
+        index
+            .apply(IndexMutation::Upsert {
+                event_id: Uuid::new_v4(),
+                record: parent,
+            })
+            .unwrap();
+        let path = FieldPath::linked([name.clone()], field);
+        let split = FilterExpr::And(vec![
+            FilterExpr::Lt(path.clone(), IndexValue::Integer(2)),
+            FilterExpr::Gt(path.clone(), IndexValue::Integer(2)),
+        ]);
+        let mut query = query(tenant);
+        query.filter = Some(split.clone());
+        assert_eq!(index.query(&query).unwrap().len(), 1);
+        query.filter = Some(FilterExpr::AnyLinked {
+            link: name.clone(),
+            predicate: Box::new(split),
+        });
+        assert!(index.query(&query).unwrap().is_empty());
+        query.filter = Some(FilterExpr::AnyLinked {
+            link: name,
+            predicate: Box::new(FilterExpr::Gt(path, IndexValue::Integer(2))),
+        });
+        assert_eq!(index.query(&query).unwrap().len(), 1);
+        let mut key = record(tenant, Uuid::from_u128(12), 1, 3).key;
+        key.schema = target.reference;
+        index
+            .apply(IndexMutation::Delete {
+                event_id: Uuid::new_v4(),
+                key,
+                source_version: 2,
+            })
+            .unwrap();
+        assert!(index.query(&query).unwrap().is_empty());
     }
 
     proptest! {

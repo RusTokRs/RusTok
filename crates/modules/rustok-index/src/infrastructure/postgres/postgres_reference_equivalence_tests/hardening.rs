@@ -768,7 +768,10 @@ async fn exercise_projected_link_count(test: &PostgresTestDb) -> TestResult<()> 
         registration.register(TENANT, schema).await?;
     }
     for mut record in fixture.records {
-        if record.key.schema == schema_ref("channel") && record.key.entity_id == Uuid::from_u128(1)
+        if (record.key.schema == schema_ref("channel")
+            && record.key.entity_id == Uuid::from_u128(1))
+            || (record.key.schema == schema_ref("variant")
+                && record.key.entity_id != Uuid::from_u128(12))
         {
             record.source_version = 2;
         }
@@ -778,6 +781,11 @@ async fn exercise_projected_link_count(test: &PostgresTestDb) -> TestResult<()> 
     admissions.register(
         "catalog",
         schema_ref("channel"),
+        PostgresQueryEntityAdmission::new("{{entity}}.source_version >= 2")?,
+    )?;
+    admissions.register(
+        "catalog",
+        schema_ref("variant"),
         PostgresQueryEntityAdmission::new("{{entity}}.source_version >= 2")?,
     )?;
     admissions.require_current_link_targets("catalog", schema_ref("product"))?;
@@ -807,6 +815,21 @@ async fn exercise_projected_link_count(test: &PostgresTestDb) -> TestResult<()> 
         assert_eq!(page.items[0].entity_id, Uuid::from_u128(101));
         assert!(page.next_cursor.is_some());
     }
+    // A filter-only scope must activate link availability for page and count.
+    // Product 101 has a matching Variant but also a stale Variant on this link.
+    request.fields = vec![root_path("id")];
+    request.filter = Some(FilterExpr::AnyLinked {
+        link: link("variants"),
+        predicate: Box::new(FilterExpr::Gte(
+            linked_path(&["variants"], "score"),
+            IndexValue::Integer(7),
+        )),
+    });
+    let page = port.execute_query(request).await?;
+    assert_eq!(page.exact_count, Some(2));
+    assert_eq!(page.items.len(), 1);
+    assert_eq!(page.items[0].entity_id, Uuid::from_u128(102));
+    assert!(page.next_cursor.is_some());
     Ok(())
 }
 

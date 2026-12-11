@@ -481,6 +481,71 @@ async fn assert_equivalent(
     Ok(actual)
 }
 
+#[test]
+fn scoped_filter_rejects_unsupported_paths_and_order() {
+    use crate::{AggregateOrderValidationError, QueryValidationError};
+    let fixture = Fixture::new();
+    let scoped = |name, predicate| FilterExpr::AnyLinked {
+        link: link(name),
+        predicate: Box::new(predicate),
+    };
+    let score = FilterExpr::Gte(linked_path(&["variants"], "score"), IndexValue::Integer(7));
+    let mut candidate = query(vec![root_path("id")], None, Vec::new());
+    candidate.filter = Some(scoped(
+        "channel",
+        FilterExpr::Eq(
+            linked_path(&["channel"], "name"),
+            IndexValue::String("retail".to_owned()),
+        ),
+    ));
+    assert!(matches!(
+        fixture.registry.validate_query(&candidate),
+        Err(QueryValidationError::ScopedFilterRequiresManyLink(_))
+    ));
+
+    candidate.filter = Some(scoped(
+        "variants",
+        FilterExpr::And(vec![
+            score.clone(),
+            FilterExpr::Gt(root_path("score"), IndexValue::Integer(7)),
+        ]),
+    ));
+    assert!(matches!(
+        fixture.registry.validate_query(&candidate),
+        Err(QueryValidationError::ScopedFilterPath { .. })
+    ));
+
+    candidate.filter = Some(scoped(
+        "variants",
+        FilterExpr::Not(Box::new(scoped("variants", score.clone()))),
+    ));
+    assert_eq!(
+        fixture.registry.validate_query(&candidate),
+        Err(QueryValidationError::NestedScopedFilter)
+    );
+
+    candidate.filter = Some(scoped("variants", score));
+    let localized = crate::LocalizedEntityQuery::new(candidate.clone(), None, None);
+    assert!(matches!(
+        fixture.registry.validate_localized_entity_query(&localized),
+        Err(crate::LocalizedEntityQueryValidationError::LinkedPathPending(_))
+    ));
+    candidate.order_by.push(OrderExpr {
+        field: linked_path(&["variants"], "score"),
+        direction: OrderDirection::MinAsc,
+    });
+    candidate.pagination = Pagination::Offset {
+        limit: 1,
+        offset: 0,
+    };
+    assert!(matches!(
+        fixture
+            .registry
+            .validate_query_with_aggregate_ordering(&candidate),
+        Err(AggregateOrderValidationError::ScopedAggregateOrderingPending(_))
+    ));
+}
+
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
 async fn postgres_query_port_matches_reference_fixture() -> TestResult<()> {
@@ -588,6 +653,88 @@ async fn postgres_query_port_matches_reference_fixture() -> TestResult<()> {
         ),
     )
     .await?;
+
+    let same_variant = |predicate| FilterExpr::AnyLinked {
+        link: link("variants"),
+        predicate: Box::new(predicate),
+    };
+    let score_at_least_seven =
+        FilterExpr::Gte(linked_path(&["variants"], "score"), IndexValue::Integer(7));
+    let tagged = |tag: &str| {
+        FilterExpr::Contains(
+            linked_path(&["variants"], "tags"),
+            IndexValue::String(tag.to_owned()),
+        )
+    };
+    let split = FilterExpr::And(vec![score_at_least_seven.clone(), tagged("clearance")]);
+    let ids = |page: &IndexQueryPage| {
+        page.items
+            .iter()
+            .map(|item| item.entity_id)
+            .collect::<Vec<_>>()
+    };
+    let mut scoped_query = query(vec![root_path("id")], Some(split.clone()), Vec::new());
+    let independent = assert_equivalent(&port, &reference, scoped_query.clone()).await?;
+    assert_eq!(
+        ids(&independent),
+        [Uuid::from_u128(101), Uuid::from_u128(102)]
+    );
+    assert_eq!(independent.exact_count, Some(2));
+
+    scoped_query.filter = Some(same_variant(split));
+    let scoped = assert_equivalent(&port, &reference, scoped_query.clone()).await?;
+    assert_eq!(ids(&scoped), [Uuid::from_u128(102)]);
+    assert_eq!(scoped.exact_count, Some(1));
+
+    // A negated existence includes a Product with no children. A null on one
+    // child is not disqualified by a non-null title on a different child.
+    let has_null_title = same_variant(FilterExpr::IsNull(
+        linked_path(&["variants"], "title"),
+        true,
+    ));
+    scoped_query.filter = Some(has_null_title.clone());
+    let scoped_null = assert_equivalent(&port, &reference, scoped_query.clone()).await?;
+    assert_eq!(ids(&scoped_null), [Uuid::from_u128(101)]);
+    scoped_query.filter = Some(FilterExpr::Not(Box::new(has_null_title)));
+    let negated = assert_equivalent(&port, &reference, scoped_query.clone()).await?;
+    assert_eq!(
+        ids(&negated),
+        [
+            Uuid::from_u128(102),
+            Uuid::from_u128(103),
+            Uuid::from_u128(104)
+        ]
+    );
+    assert_eq!(negated.exact_count, Some(3));
+
+    let featured = FilterExpr::And(vec![score_at_least_seven, tagged("featured")]);
+    scoped_query.fields.push(linked_path(&["variants"], "id"));
+    scoped_query.filter = Some(same_variant(featured.clone()));
+    scoped_query.pagination = Pagination::Cursor {
+        first: 1,
+        after: None,
+    };
+    let scoped_first = assert_equivalent(&port, &reference, scoped_query.clone()).await?;
+    assert_eq!(ids(&scoped_first), [Uuid::from_u128(101)]);
+    assert_eq!(scoped_first.exact_count, Some(2));
+    // The filter selects Products, not which children to project.
+    assert_eq!(scoped_first.items[0].nested_relations[0].items.len(), 2);
+    let after = scoped_first
+        .next_cursor
+        .expect("expected the second scoped result");
+    scoped_query.pagination = Pagination::Cursor {
+        first: 1,
+        after: Some(after.clone()),
+    };
+    let scoped_second = assert_equivalent(&port, &reference, scoped_query.clone()).await?;
+    assert_eq!(ids(&scoped_second), [Uuid::from_u128(103)]);
+    assert_eq!(scoped_second.exact_count, Some(2));
+    assert!(!scoped_second.has_more);
+    scoped_query.filter = Some(featured);
+    assert!(matches!(
+        crate::CursorCodec::decode_scoped_for_query(&after, &scoped_query, &fixture.registry,),
+        Err(crate::CursorValidationError::QueryFingerprintMismatch)
+    ));
 
     let mut offset_query = query(
         vec![root_path("id"), root_path("score")],

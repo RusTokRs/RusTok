@@ -248,78 +248,88 @@ impl<'a> ReferenceFixture<'a> {
     }
 
     fn matches_filter(&self, record: &IndexRecord, filter: &FilterExpr) -> bool {
+        self.matches_filter_on(record, filter, false)
+    }
+
+    fn matches_filter_on(&self, record: &IndexRecord, filter: &FilterExpr, scoped: bool) -> bool {
+        let values = |path: &FieldPath| {
+            if scoped {
+                record.fields.get(path.field()).into_iter().collect()
+            } else {
+                self.values_for_path(record, path)
+            }
+        };
         match filter {
+            FilterExpr::AnyLinked { link, predicate } => self
+                .relation_chains(record, std::slice::from_ref(link))
+                .iter()
+                .filter_map(|chain| chain.last())
+                .any(|target| self.matches_filter_on(target, predicate, true)),
             FilterExpr::And(children) => children
                 .iter()
-                .all(|child| self.matches_filter(record, child)),
+                .all(|child| self.matches_filter_on(record, child, scoped)),
             FilterExpr::Or(children) => children
                 .iter()
-                .any(|child| self.matches_filter(record, child)),
-            FilterExpr::Not(child) => !self.matches_filter(record, child),
-            FilterExpr::Eq(path, expected) => self
-                .values_for_path(record, path)
-                .into_iter()
-                .any(|value| value == expected),
+                .any(|child| self.matches_filter_on(record, child, scoped)),
+            FilterExpr::Not(child) => !self.matches_filter_on(record, child, scoped),
+            FilterExpr::Eq(path, expected) => {
+                values(path).into_iter().any(|value| value == expected)
+            }
             FilterExpr::Ne(path, expected) => {
-                let values = self.values_for_path(record, path);
+                let values = values(path);
                 !values.is_empty()
                     && values
                         .into_iter()
                         .all(|value| !matches!(value, IndexValue::Null) && value != expected)
             }
-            FilterExpr::In(path, expected) => self
-                .values_for_path(record, path)
+            FilterExpr::In(path, expected) => values(path)
                 .into_iter()
                 .any(|value| expected.contains(value)),
             FilterExpr::Gt(path, expected) => {
-                self.matches_ordered(record, path, expected, Ordering::is_gt)
+                Self::matches_ordered(values(path), expected, Ordering::is_gt)
             }
             FilterExpr::Gte(path, expected) => {
-                self.matches_ordered(record, path, expected, |ordering| {
+                Self::matches_ordered(values(path), expected, |ordering| {
                     ordering.is_gt() || ordering.is_eq()
                 })
             }
             FilterExpr::Lt(path, expected) => {
-                self.matches_ordered(record, path, expected, Ordering::is_lt)
+                Self::matches_ordered(values(path), expected, Ordering::is_lt)
             }
             FilterExpr::Lte(path, expected) => {
-                self.matches_ordered(record, path, expected, |ordering| {
+                Self::matches_ordered(values(path), expected, |ordering| {
                     ordering.is_lt() || ordering.is_eq()
                 })
             }
-            FilterExpr::Contains(path, expected) => self
-                .values_for_path(record, path)
-                .into_iter()
-                .any(|value| match value {
+            FilterExpr::Contains(path, expected) => {
+                values(path).into_iter().any(|value| match value {
                     IndexValue::List(values) => values.contains(expected),
                     _ => false,
-                }),
+                })
+            }
             FilterExpr::IsNull(path, expected_null) => {
-                let values = self.values_for_path(record, path);
+                let values = values(path);
                 let is_null = values.is_empty()
                     || values
                         .into_iter()
                         .all(|value| matches!(value, IndexValue::Null));
                 is_null == *expected_null
             }
-            FilterExpr::TextLike(path, pattern) => self
-                .values_for_path(record, path)
-                .into_iter()
-                .any(|value| match value {
+            FilterExpr::TextLike(path, pattern) => {
+                values(path).into_iter().any(|value| match value {
                     IndexValue::String(value) => text_like_matches(value, pattern),
                     _ => false,
-                }),
+                })
+            }
         }
     }
 
     fn matches_ordered(
-        &self,
-        record: &IndexRecord,
-        path: &FieldPath,
+        values: Vec<&IndexValue>,
         expected: &IndexValue,
         predicate: impl Fn(Ordering) -> bool,
     ) -> bool {
-        self.values_for_path(record, path)
+        values
             .into_iter()
             .filter_map(|value| compare_values(value, expected))
             .any(predicate)

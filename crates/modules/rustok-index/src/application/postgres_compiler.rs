@@ -112,6 +112,8 @@ pub enum PostgresQueryCompileError {
     AggregateOrderingUnsupportedType(FieldPath),
     #[error("aggregate ordering currently requires bounded offset pagination")]
     AggregateOrderingRequiresOffsetPagination,
+    #[error("scoped filter plan has invalid paths or an unsupported combination")]
+    InvalidScopedFilter,
     #[error("query plan has no join contract for path {0:?}")]
     MissingJoinPlan(Vec<LinkName>),
     #[error("query plan many-link traversal metadata is inconsistent for path {0:?}")]
@@ -253,6 +255,12 @@ impl ExecutableQueryPlan {
             };
             let aggregate = order.direction.aggregate();
             has_aggregate_order |= aggregate.is_some();
+            if aggregate.is_some()
+                && let (Some(link), Some(filter)) = (order.field.path.links().first(), &self.filter)
+                && filter.scopes_link(link)
+            {
+                return Err(PostgresQueryCompileError::InvalidScopedFilter);
+            }
             let mut expected = referenced.clone();
             if aggregate.is_some() {
                 expected.nullable = true;

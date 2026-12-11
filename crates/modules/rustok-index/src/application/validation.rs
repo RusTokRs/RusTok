@@ -88,6 +88,12 @@ pub enum QueryValidationError {
         field: FieldName,
         operator: &'static str,
     },
+    #[error("scoped filter requires a root many-cardinality link: {0}")]
+    ScopedFilterRequiresManyLink(LinkName),
+    #[error("scoped filter cannot contain another scoped filter")]
+    NestedScopedFilter,
+    #[error("field path {path:?} is not exactly one hop through the scoped link {link}")]
+    ScopedFilterPath { link: LinkName, path: FieldPath },
     #[error("filter value does not match field {field} on schema {schema}")]
     InvalidFilterValue { schema: SchemaRef, field: FieldName },
     #[error("text-like filter pattern exceeds {maximum} UTF-8 bytes: {actual}")]
@@ -262,7 +268,7 @@ impl SchemaRegistry {
         }
 
         if let Some(filter) = &query.filter {
-            self.validate_filter(&query.schema, filter)?;
+            self.validate_filter(&query.schema, filter, false)?;
         }
 
         for order in &query.order_by {
@@ -287,6 +293,7 @@ impl SchemaRegistry {
         &self,
         root: &SchemaRef,
         filter: &FilterExpr,
+        in_scope: bool,
     ) -> Result<(), QueryValidationError> {
         match filter {
             FilterExpr::And(children) => {
@@ -294,7 +301,7 @@ impl SchemaRegistry {
                     return Err(QueryValidationError::EmptyLogicalFilter { operator: "and" });
                 }
                 for child in children {
-                    self.validate_filter(root, child)?;
+                    self.validate_filter(root, child, in_scope)?;
                 }
             }
             FilterExpr::Or(children) => {
@@ -302,10 +309,43 @@ impl SchemaRegistry {
                     return Err(QueryValidationError::EmptyLogicalFilter { operator: "or" });
                 }
                 for child in children {
-                    self.validate_filter(root, child)?;
+                    self.validate_filter(root, child, in_scope)?;
                 }
             }
-            FilterExpr::Not(child) => self.validate_filter(root, child)?,
+            FilterExpr::Not(child) => self.validate_filter(root, child, in_scope)?,
+            FilterExpr::AnyLinked { link, predicate } => {
+                if in_scope {
+                    return Err(QueryValidationError::NestedScopedFilter);
+                }
+                let registered = self
+                    .get(root)
+                    .ok_or_else(|| SchemaRegistryError::SchemaNotFound(root.clone()))?;
+                let definition = registered
+                    .schema
+                    .links
+                    .iter()
+                    .find(|definition| definition.name == *link)
+                    .ok_or_else(|| QueryValidationError::UnknownLink {
+                        schema: root.clone(),
+                        link: link.clone(),
+                    })?;
+                if definition.cardinality != LinkCardinality::Many {
+                    return Err(QueryValidationError::ScopedFilterRequiresManyLink(
+                        link.clone(),
+                    ));
+                }
+                self.validate_filter(root, predicate, true)?;
+                let mut paths = Vec::new();
+                predicate.field_paths(&mut paths);
+                for path in paths {
+                    if path.links() != std::slice::from_ref(link) {
+                        return Err(QueryValidationError::ScopedFilterPath {
+                            link: link.clone(),
+                            path: path.clone(),
+                        });
+                    }
+                }
+            }
             FilterExpr::Eq(path, value) | FilterExpr::Ne(path, value) => {
                 self.validate_scalar_filter(
                     root,

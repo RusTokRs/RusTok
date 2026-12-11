@@ -1,6 +1,6 @@
 use crate::domain::{
-    FieldPath, FilterExpr, IndexValue, IndexValueType, ManyOrderAggregate, OrderDirection,
-    Pagination,
+    FieldPath, FilterExpr, IndexValue, IndexValueType, LinkCardinality, LinkName,
+    ManyOrderAggregate, OrderDirection, Pagination,
 };
 
 use super::{
@@ -281,25 +281,64 @@ fn compile_filter(
     filter: &FilterExpr,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
+    compile_filter_in_scope(plan, filter, None, bindings)
+}
+
+fn compile_filter_in_scope(
+    plan: &ExecutableQueryPlan,
+    filter: &FilterExpr,
+    scoped_alias: Option<&str>,
+    bindings: &mut Bindings,
+) -> Result<String, PostgresQueryCompileError> {
     match filter {
-        FilterExpr::And(children) => compile_logical(plan, children, "AND", bindings),
-        FilterExpr::Or(children) => compile_logical(plan, children, "OR", bindings),
+        FilterExpr::AnyLinked { link, predicate } => {
+            let path = std::slice::from_ref(link);
+            if scoped_alias.is_some()
+                || !plan
+                    .join_for_path(path)
+                    .is_some_and(|join| join.cardinality == LinkCardinality::Many)
+            {
+                return Err(PostgresQueryCompileError::InvalidScopedFilter);
+            }
+            let mut fields = Vec::new();
+            predicate.field_paths(&mut fields);
+            if fields.is_empty() || fields.iter().any(|field| field.links() != path) {
+                return Err(PostgresQueryCompileError::InvalidScopedFilter);
+            }
+            compile_path_exists(plan, path, bindings, |alias, bindings| {
+                compile_filter_in_scope(plan, predicate, Some(alias), bindings)
+            })
+        }
+        FilterExpr::And(children) => compile_logical(plan, children, "AND", scoped_alias, bindings),
+        FilterExpr::Or(children) => compile_logical(plan, children, "OR", scoped_alias, bindings),
         FilterExpr::Not(child) => Ok(format!(
             "({}) IS NOT TRUE",
-            compile_filter(plan, child, bindings)?
+            compile_filter_in_scope(plan, child, scoped_alias, bindings)?
         )),
-        FilterExpr::Eq(path, value) => compile_eq(plan, path, value, bindings),
-        FilterExpr::Ne(path, value) => compile_ne(plan, path, value, bindings),
-        FilterExpr::In(path, values) => compile_in(plan, path, values, bindings),
-        FilterExpr::Gt(path, value) => compile_range(plan, path, value, ">", bindings),
-        FilterExpr::Gte(path, value) => compile_range(plan, path, value, ">=", bindings),
-        FilterExpr::Lt(path, value) => compile_range(plan, path, value, "<", bindings),
-        FilterExpr::Lte(path, value) => compile_range(plan, path, value, "<=", bindings),
-        FilterExpr::Contains(path, value) => compile_contains(plan, path, value, bindings),
-        FilterExpr::IsNull(path, expected_null) => {
-            compile_is_null(plan, path, *expected_null, bindings)
+        FilterExpr::Eq(path, value) => compile_eq(plan, path, value, scoped_alias, bindings),
+        FilterExpr::Ne(path, value) => compile_ne(plan, path, value, scoped_alias, bindings),
+        FilterExpr::In(path, values) => compile_in(plan, path, values, scoped_alias, bindings),
+        FilterExpr::Gt(path, value) => {
+            compile_range(plan, path, value, ">", scoped_alias, bindings)
         }
-        FilterExpr::TextLike(path, pattern) => compile_text_like(plan, path, pattern, bindings),
+        FilterExpr::Gte(path, value) => {
+            compile_range(plan, path, value, ">=", scoped_alias, bindings)
+        }
+        FilterExpr::Lt(path, value) => {
+            compile_range(plan, path, value, "<", scoped_alias, bindings)
+        }
+        FilterExpr::Lte(path, value) => {
+            compile_range(plan, path, value, "<=", scoped_alias, bindings)
+        }
+        FilterExpr::Contains(path, value) => {
+            compile_contains(plan, path, value, scoped_alias, bindings)
+        }
+        FilterExpr::IsNull(path, expected_null) => {
+            compile_is_null(plan, path, *expected_null, scoped_alias, bindings)
+        }
+        FilterExpr::TextLike(path, pattern) => {
+            compile_text_like(plan, path, pattern, scoped_alias, bindings)
+        }
     }
 }
 
@@ -307,16 +346,17 @@ fn compile_eq(
     plan: &ExecutableQueryPlan,
     path: &FieldPath,
     value: &IndexValue,
+    scoped_alias: Option<&str>,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     let field = planned_field(plan, path)?;
-    if field.traverses_many {
+    if field.traverses_many && scoped_alias.is_none() {
         compile_many_exists(plan, field, bindings, |sql, bindings| {
             let value = bindings.push(scalar_bind(path, value)?);
             Ok(format!("{} = {value}", sql.scalar))
         })
     } else {
-        let sql = field_sql(field);
+        let sql = field_sql_for_alias(field, scoped_alias.unwrap_or(&field.relation_alias));
         let value = bindings.push(scalar_bind(path, value)?);
         Ok(format!("{} = {value}", sql.scalar))
     }
@@ -326,10 +366,11 @@ fn compile_ne(
     plan: &ExecutableQueryPlan,
     path: &FieldPath,
     value: &IndexValue,
+    scoped_alias: Option<&str>,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     let field = planned_field(plan, path)?;
-    if field.traverses_many {
+    if field.traverses_many && scoped_alias.is_none() {
         let present = compile_many_exists(plan, field, bindings, |sql, _| {
             Ok(format!("{} IS NOT NULL", sql.raw))
         })?;
@@ -342,7 +383,7 @@ fn compile_ne(
         })?;
         Ok(format!("({present} AND NOT ({disqualifying}))"))
     } else {
-        let sql = field_sql(field);
+        let sql = field_sql_for_alias(field, scoped_alias.unwrap_or(&field.relation_alias));
         let value = bindings.push(scalar_bind(path, value)?);
         Ok(format!(
             "({} IS NOT NULL AND {} <> {value})",
@@ -355,10 +396,11 @@ fn compile_in(
     plan: &ExecutableQueryPlan,
     path: &FieldPath,
     values: &[IndexValue],
+    scoped_alias: Option<&str>,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     let field = planned_field(plan, path)?;
-    if field.traverses_many {
+    if field.traverses_many && scoped_alias.is_none() {
         compile_many_exists(plan, field, bindings, |sql, bindings| {
             let values = values
                 .iter()
@@ -367,7 +409,7 @@ fn compile_in(
             Ok(format!("{} IN ({})", sql.scalar, values.join(", ")))
         })
     } else {
-        let sql = field_sql(field);
+        let sql = field_sql_for_alias(field, scoped_alias.unwrap_or(&field.relation_alias));
         let values = values
             .iter()
             .map(|value| Ok(bindings.push(scalar_bind(path, value)?)))
@@ -381,16 +423,17 @@ fn compile_range(
     path: &FieldPath,
     value: &IndexValue,
     operator: &str,
+    scoped_alias: Option<&str>,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     let field = planned_field(plan, path)?;
-    if field.traverses_many {
+    if field.traverses_many && scoped_alias.is_none() {
         compile_many_exists(plan, field, bindings, |sql, bindings| {
             let value = bindings.push(scalar_bind(path, value)?);
             Ok(format!("{} {operator} {value}", sql.scalar))
         })
     } else {
-        let sql = field_sql(field);
+        let sql = field_sql_for_alias(field, scoped_alias.unwrap_or(&field.relation_alias));
         let value = bindings.push(scalar_bind(path, value)?);
         Ok(format!("{} {operator} {value}", sql.scalar))
     }
@@ -400,15 +443,20 @@ fn compile_contains(
     plan: &ExecutableQueryPlan,
     path: &FieldPath,
     value: &IndexValue,
+    scoped_alias: Option<&str>,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     let field = planned_field(plan, path)?;
-    if field.traverses_many {
+    if field.traverses_many && scoped_alias.is_none() {
         compile_many_exists(plan, field, bindings, |sql, bindings| {
             contains_predicate(sql, value, bindings)
         })
     } else {
-        contains_predicate(&field_sql(field), value, bindings)
+        contains_predicate(
+            &field_sql_for_alias(field, scoped_alias.unwrap_or(&field.relation_alias)),
+            value,
+            bindings,
+        )
     }
 }
 
@@ -416,10 +464,11 @@ fn compile_is_null(
     plan: &ExecutableQueryPlan,
     path: &FieldPath,
     expected_null: bool,
+    scoped_alias: Option<&str>,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     let field = planned_field(plan, path)?;
-    if field.traverses_many {
+    if field.traverses_many && scoped_alias.is_none() {
         let non_null =
             compile_many_exists(plan, field, bindings, |sql, _| Ok(sql.non_null_predicate()))?;
         if expected_null {
@@ -428,7 +477,7 @@ fn compile_is_null(
             Ok(non_null)
         }
     } else {
-        let sql = field_sql(field);
+        let sql = field_sql_for_alias(field, scoped_alias.unwrap_or(&field.relation_alias));
         if expected_null {
             Ok(format!("({})", sql.null_predicate))
         } else {
@@ -441,16 +490,17 @@ fn compile_text_like(
     plan: &ExecutableQueryPlan,
     path: &FieldPath,
     pattern: &str,
+    scoped_alias: Option<&str>,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     let field = planned_field(plan, path)?;
-    if field.traverses_many {
+    if field.traverses_many && scoped_alias.is_none() {
         compile_many_exists(plan, field, bindings, |sql, bindings| {
             let pattern = bindings.push(PostgresBindValue::Text(pattern.to_owned()));
             Ok(format!("{} LIKE {pattern} ESCAPE E'\\\\'", sql.scalar))
         })
     } else {
-        let sql = field_sql(field);
+        let sql = field_sql_for_alias(field, scoped_alias.unwrap_or(&field.relation_alias));
         let pattern = bindings.push(PostgresBindValue::Text(pattern.to_owned()));
         Ok(format!("{} LIKE {pattern} ESCAPE E'\\\\'", sql.scalar))
     }
@@ -460,11 +510,12 @@ fn compile_logical(
     plan: &ExecutableQueryPlan,
     children: &[FilterExpr],
     operator: &str,
+    scoped_alias: Option<&str>,
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     let children = children
         .iter()
-        .map(|child| compile_filter(plan, child, bindings))
+        .map(|child| compile_filter_in_scope(plan, child, scoped_alias, bindings))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(format!("({})", children.join(&format!(" {operator} "))))
 }
@@ -475,11 +526,22 @@ fn compile_many_exists(
     bindings: &mut Bindings,
     predicate: impl FnOnce(&FieldSql, &mut Bindings) -> Result<String, PostgresQueryCompileError>,
 ) -> Result<String, PostgresQueryCompileError> {
+    compile_path_exists(plan, field.path.links(), bindings, |alias, bindings| {
+        predicate(&field_sql_for_alias(field, alias), bindings)
+    })
+}
+
+fn compile_path_exists(
+    plan: &ExecutableQueryPlan,
+    links: &[LinkName],
+    bindings: &mut Bindings,
+    predicate: impl FnOnce(&str, &mut Bindings) -> Result<String, PostgresQueryCompileError>,
+) -> Result<String, PostgresQueryCompileError> {
     let mut path = Vec::new();
     let mut source_alias = plan.root_alias.clone();
-    let mut wrappers = Vec::with_capacity(field.path.links().len());
+    let mut wrappers = Vec::with_capacity(links.len());
 
-    for (index, link_name) in field.path.links().iter().enumerate() {
+    for (index, link_name) in links.iter().enumerate() {
         path.push(link_name.clone());
         let join = plan
             .join_for_path(&path)
@@ -504,12 +566,11 @@ fn compile_many_exists(
 
     if wrappers.is_empty() {
         return Err(PostgresQueryCompileError::ManyTraversalMismatch(
-            field.path.links().to_vec(),
+            links.to_vec(),
         ));
     }
 
-    let sql = field_sql_for_alias(field, &source_alias);
-    let mut expression = predicate(&sql, bindings)?;
+    let mut expression = predicate(&source_alias, bindings)?;
     for wrapper in wrappers.into_iter().rev() {
         expression = format!("EXISTS ({wrapper}{expression})");
     }

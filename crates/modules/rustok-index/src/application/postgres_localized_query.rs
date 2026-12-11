@@ -376,6 +376,7 @@ fn compile_filter_for_alias(
     bindings: &mut Bindings,
 ) -> Result<String, PostgresQueryCompileError> {
     match filter {
+        FilterExpr::AnyLinked { .. } => Err(PostgresQueryCompileError::InvalidScopedFilter),
         FilterExpr::And(children) => compile_logical(plan, children, alias, "AND", bindings),
         FilterExpr::Or(children) => compile_logical(plan, children, alias, "OR", bindings),
         FilterExpr::Not(child) => Ok(format!(

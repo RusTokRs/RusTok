@@ -54,6 +54,19 @@ implementations remain outside the engine core.
   `ManyOrderAggregate`, `Pagination`
 - `DomainError`
 
+`FilterExpr::AnyLinked { link, predicate }` matches a root only if one live,
+admitted child of the named root many-link satisfies the entire predicate.
+Use fully qualified paths through that same link in the predicate. For example,
+`AnyLinked(variants, And(variants.color == "red", variants.size == 42))` does
+not match a Product with red/41 and blue/42 variants. Ordinary `And` still
+allows its independent linked comparisons to match different children.
+An empty link never satisfies `AnyLinked`; `Not(AnyLinked(...))` negates
+existence. Projection keeps returning all admitted children, not only matches.
+The initial contract supports ordinary queries, one-hop scopes, exact totals,
+and existing root-ordered pagination. Nested scopes, localized fold queries,
+and aggregate order over the scoped link are rejected. Changing the scoped
+predicate invalidates the query continuation fingerprint.
+
 ### Application
 
 - `SchemaRegistry`, `RegisteredSchema`, `RegistrationOutcome`

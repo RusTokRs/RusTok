@@ -492,6 +492,12 @@ needed for Direct.
       negation, empty children, nulls, duplicate links and hidden targets. For red/41
       and blue/42 the scoped red/42 query returns zero. Add red/42 and expect one
       product. A cheaper unmatched variant cannot determine its matching minimum price.
+      The first ordinary-query increment is `FilterExpr::AnyLinked` over one
+      declared root many-link. It preserves independent `And`, checks page and
+      exact-count parity, and keeps nested projections unfiltered by the match.
+      Nested scopes, localized folding, and matching-child aggregate ordering
+      remain pending and must fail closed in this increment. Storefront stays
+      Direct; this work does not close the independent live M7 Events gate.
 - [ ] **Integrate locale and pagination.** Prove one identity per product across
       translations and links, requested/fallback display versus any-locale title match,
       wildcard and collation equivalence, exact decimal/null order and stable ties.

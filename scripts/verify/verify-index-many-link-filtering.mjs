@@ -35,7 +35,10 @@ const compiler = requireMarkers('crates/modules/rustok-index/src/application/pos
 const sql = requireMarkers('crates/modules/rustok-index/src/application/postgres_query_sql.rs', [
   'for join in plan.outer_joins()',
   'fn compile_many_exists(',
-  'let mut wrappers = Vec::with_capacity(field.path.links().len());',
+  'fn compile_path_exists(',
+  'let mut wrappers = Vec::with_capacity(links.len());',
+  'FilterExpr::AnyLinked { link, predicate }',
+  'compile_filter_in_scope(plan, predicate, Some(alias), bindings)',
   'EXISTS ({wrapper}{expression})',
   '.source_version = {source_alias_q}.source_version',
   'AND NOT ({disqualifying})',
