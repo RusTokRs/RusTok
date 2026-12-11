@@ -612,6 +612,19 @@ impl SocialGraphIndexConsumer {
         Ok(())
     }
 
+    /// Called only after Events verifies a durable neutral terminal receipt.
+    /// A previously undecodable delivery may now be a valid envelope; its
+    /// Outbox obligation must be backfilled without applying an Index mutation.
+    pub async fn prepare_neutral_event_acknowledgement(
+        &self,
+        consumed: &ContractEventDelivery,
+    ) -> Result<(), SocialGraphIndexConsumerError> {
+        if self.projector.source_retention == SourceRetention::Outbox {
+            self.projector.acknowledge_outbox_event(consumed.envelope()).await?;
+        }
+        Ok(())
+    }
+
     pub async fn consumed_dlq_receipt(
         &self,
         consumed: &ContractEventDelivery,

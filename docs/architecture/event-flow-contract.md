@@ -312,6 +312,10 @@ receipt before physical DLQ send and source ACK. Events owns the shared neutral
 receipt lookup/claim/send/settlement protocol; the connector owns receipt storage.
 Events derives the receipt identity from the admitted cursor group and exact
 source delivery, and requires published/acknowledged state before neutral ACK.
+Forum Search and Social Graph consult neutral receipts before decoded owner
+effects, including when formerly rejected bytes become valid after a schema
+change. Social Graph uses the now-validated envelope to discharge the matching
+Outbox retention obligation before acknowledging that neutral result.
 The host/domain still selects poison and satisfies owner-specific ACK obligations.
 Post-ACK receipt bookkeeping
 remains best-effort and cannot reverse a committed broker ACK.

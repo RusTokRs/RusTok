@@ -260,6 +260,36 @@ if (sqlExpiryRead < 0 || receiptDecode <= sqlExpiryRead) {
   );
 }
 
+const decodedStart = files.worker.indexOf("async fn process_delivery(");
+const decodedLookup = files.worker.indexOf("lookup_neutral_poison_receipt(", decodedStart);
+const decodedRecovery = files.worker.indexOf("acknowledge_neutral_event_with_preparation(", decodedLookup);
+const decodedProject = files.worker.indexOf("consumer.project_consumed(consumed)", decodedStart);
+if (decodedStart < 0 || decodedLookup <= decodedStart || decodedRecovery <= decodedLookup || decodedProject <= decodedRecovery) {
+  failures.push("Social Graph must recover neutral poison before any typed projection");
+}
+const decodedRecoveryFlow = files.worker.slice(decodedLookup, decodedProject);
+for (const marker of [
+  "ConsumerPoisonReceiptState::Reserved | ConsumerPoisonReceiptState::Publishing",
+  "establish_neutral_poison_result(",
+  "&receipt.stable_error_code, receipt.first_delivery_attempt_count",
+  "prepare_neutral_event_acknowledgement(consumed)",
+]) {
+  requireText("Social Graph decoded neutral recovery", decodedRecoveryFlow, marker);
+}
+for (const forbidden of ["publish_consumed_to_dlq(", "project_consumed(", "acknowledge_terminal_result("]) {
+  forbidText("decoded neutral recovery must not execute a new owner effect", decodedRecoveryFlow, forbidden);
+}
+const typedAckStart = files.events.indexOf("pub async fn acknowledge_neutral_event_with_preparation<");
+const typedAckEnd = files.events.indexOf("pub async fn acknowledge_neutral_decode_failure", typedAckStart);
+const typedAck = files.events.slice(typedAckStart, typedAckEnd);
+const typedPrep = typedAck.indexOf("preparation.await?");
+const typedPhysicalAck = typedAck.indexOf("self.acknowledge(delivery)");
+if (typedPrep < 0 || typedPhysicalAck <= typedPrep) {
+  failures.push("Events must prepare the decoded neutral owner before broker ACK");
+}
+requireText("Social Graph decoded neutral owner retention", files.consumer,
+  "self.projector.acknowledge_outbox_event(consumed.envelope()).await?");
+
 const rawStart = files.worker.indexOf("async fn process_decode_failure(");
 const ackStart = files.worker.indexOf("async fn acknowledge_raw_poison_result(", rawStart);
 const rawFlow = rawStart >= 0 && ackStart > rawStart
@@ -310,7 +340,7 @@ const rawAckBody =
 requireText("Social Graph owner preparation callback", rawAckBody, ".prepare_decode_failure_acknowledgement(failure)");
 requireText("Social Graph owner error classification", rawAckBody, "error.is_retryable()");
 requireText("Social Graph delegates ACK recovery", rawAckBody, ".acknowledge_neutral_decode_failure(");
-const ackProtocolStart = files.events.indexOf("async fn acknowledge_neutral_result(");
+const ackProtocolStart = files.events.indexOf("async fn acknowledge_neutral_result<");
 const retryStart = files.events.indexOf("async fn retry_neutral_acknowledgement", ackProtocolStart);
 const ackProtocol = ackProtocolStart >= 0 && retryStart > ackProtocolStart
   ? files.events.slice(ackProtocolStart, retryStart) : "";

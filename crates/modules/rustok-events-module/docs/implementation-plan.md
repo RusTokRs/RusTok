@@ -53,7 +53,11 @@ evolves in its owning crates.
   decisions. Forum Search checks the exact physical poison receipt before
   re-entering typed owner ingress. Published/acknowledged receipts recover by
   ACK only, while reserved/publishing receipts remain on their original
-  poison path even when owner validation later changes.
+  poison path even when owner validation later changes. Social Graph also
+  consults neutral physical receipts before typed projection, so decoder or
+  schema changes cannot switch a prior neutral choice to Index or owner DLQ
+  work. A newly validated envelope supplies the owner Outbox retention
+  preparation before Events ACK; unresolved sends still require reconciliation.
   Events settles the three specialized cursor close results without
   losing an earlier terminal failure; ACK, retry and DLQ policy remain intact.
   Events admits cursor opening against shutdown for all three consumers and

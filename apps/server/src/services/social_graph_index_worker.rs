@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use rustok_iggy_connector::migrations::{
-    ConsumerPoisonReceiptStore,
+    ConsumerPoisonReceiptState, ConsumerPoisonReceiptStore,
 };
 use rustok_index::MutationApplyOutcome;
 use rustok_social_graph::index_consumer::{
@@ -15,6 +15,7 @@ use rustok_social_graph::index_consumer::{
 use rustok_telemetry::runtime_consumer_metrics;
 use rustok_events_module::{
     NeutralPoisonError, NeutralPoisonPolicy, establish_neutral_poison_result,
+    lookup_neutral_poison_receipt,
     ContractConsumer, ContractDecodeFailure, ContractDelivery, ContractEventDelivery,
     ConsumerLoopExit, ConsumerOpenError, ConsumerRetryPolicy, DEFAULT_CONSUMER_IDLE_POLL_MS,
     consumer_idle_poll, finish_iggy_consumer,
@@ -322,9 +323,10 @@ async fn social_graph_index_worker_loop(
 
         match received {
             Ok(Some(ContractDelivery::Event(consumed))) => {
-                if let Err(exit) =
-                    handle_event_delivery(&consumer, &group, &config, &mut stop_rx, consumed).await
-                {
+                if let Err(exit) = handle_event_delivery(
+                    &consumer, &group, &poison_receipts, poison_publisher_id,
+                    &config, &mut stop_rx, consumed,
+                ).await {
                     break exit;
                 }
             }
@@ -369,16 +371,19 @@ async fn social_graph_index_worker_loop(
     finish_iggy_consumer("Social Graph Index", exit, group.shutdown()).await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_event_delivery(
     consumer: &SocialGraphIndexConsumer,
     group: &Arc<ContractConsumer>,
+    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: ContractEventDelivery,
 ) -> std::result::Result<(), ConsumerLoopExit> {
     let delivery_started = Instant::now();
     runtime_consumer_metrics::begin_delivery(METRICS_CONSUMER, consumed.offset());
-    match process_delivery(consumer, group, config, stop_rx, &consumed).await {
+    match process_delivery(consumer, group, poison_receipts, poison_publisher_id, config, stop_rx, &consumed).await {
         Ok(DeliveryCompletion::Completed(outcome)) => {
             let outcome_label = process_outcome_label(&outcome);
             runtime_consumer_metrics::complete_delivery(
@@ -502,13 +507,64 @@ enum RawPoisonCompletion {
     Stopped,
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn process_delivery(
     consumer: &SocialGraphIndexConsumer,
     group: &Arc<ContractConsumer>,
+    poison_receipts: &ConsumerPoisonReceiptStore,
+    poison_publisher_id: Uuid,
     config: &SocialGraphIndexWorkerConfig,
     stop_rx: &mut tokio::sync::watch::Receiver<bool>,
     consumed: &ContractEventDelivery,
 ) -> std::result::Result<DeliveryCompletion, String> {
+    // A schema/decoder upgrade must not turn an existing neutral poison
+    // decision into a new Index mutation or a second owner DLQ publication.
+    let policy = neutral_policy(config);
+    let identity = group.neutral_event_identity(consumed)
+        .map_err(|error| format!("neutral poison identity rejected [{error:?}]"))?;
+    let existing = match lookup_neutral_poison_receipt(
+        poison_receipts, &identity, policy, stop_rx,
+    ).await {
+        Ok(receipt) => receipt,
+        Err(NeutralPoisonError::Stopped) => return Ok(DeliveryCompletion::Stopped),
+        Err(error) => return Err(format!("neutral poison recovery lookup failed [{error:?}]")),
+    };
+    if let Some(receipt) = existing {
+        if matches!(receipt.state, ConsumerPoisonReceiptState::Reserved | ConsumerPoisonReceiptState::Publishing) {
+            let poison = consumed.semantic_poison(
+                &receipt.stable_error_code, receipt.first_delivery_attempt_count,
+            ).map_err(|_| "neutral poison recovery descriptor rejected".to_owned())?;
+            match establish_neutral_poison_result(
+                group, poison_receipts, poison_publisher_id, policy, stop_rx, &identity, &poison,
+            ).await {
+                Ok(_) => {}
+                Err(NeutralPoisonError::Stopped) => return Ok(DeliveryCompletion::Stopped),
+                Err(error) => return Err(neutral_poison_terminalization_failure(error)),
+            }
+        } else {
+            runtime_consumer_metrics::record_dlq(METRICS_CONSUMER, "already_published");
+        }
+
+        // The validated envelope now supplies the canonical Outbox payload;
+        // preserve the owner retention obligation without projecting it.
+        return match group.acknowledge_neutral_event_with_preparation(
+            poison_receipts, policy, stop_rx, consumed,
+            "social_graph.index.transport_unavailable",
+            || async {
+                consumer.prepare_neutral_event_acknowledgement(consumed).await
+                    .map_err(|error| (error.stable_code(), error.is_retryable()))
+            },
+        ).await {
+            Ok(()) => Ok(DeliveryCompletion::Completed(
+                SocialGraphIndexProcessOutcome::DeadLettered {
+                    error_code: SOCIAL_GRAPH_INDEX_DLQ_RECEIPT_RECOVERED_CODE,
+                },
+            )),
+            Err(NeutralPoisonError::Stopped) => Ok(DeliveryCompletion::Stopped),
+            Err(error) => Err(format!("neutral poison acknowledgement failed [{error:?}]")),
+        };
+    }
+
     let mut attempt = 1;
     loop {
         match consumer.project_consumed(consumed).await {
@@ -707,29 +763,13 @@ async fn process_decode_failure(
     let identity = group.neutral_poison_identity(&poison)
         .map_err(|error| format!("neutral poison identity rejected [{error:?}]"))?;
 
-    let policy = NeutralPoisonPolicy {
-        retry: config.retry,
-        dlq_enabled: config.dlq_enabled,
-        metrics_consumer: Some(METRICS_CONSUMER),
-    };
+    let policy = neutral_policy(config);
     let recovered = match establish_neutral_poison_result(
         group, poison_receipts, poison_publisher_id, policy, stop_rx, &identity, &poison,
     ).await {
         Ok(recovered) => recovered,
         Err(NeutralPoisonError::Stopped) => return Ok(RawPoisonCompletion::Stopped),
-        Err(error) => {
-            // Keep established Social Graph alert labels at the host boundary.
-            match error {
-                NeutralPoisonError::PublicationAmbiguous => runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER, STAGE_DLQ_PUBLISH, "social_graph.index.dlq_publish_ambiguous",
-                ),
-                NeutralPoisonError::ReconciliationRequired => runtime_consumer_metrics::record_failure(
-                    METRICS_CONSUMER, STAGE_POISON_RECEIPT, "social_graph.index.poison_reconciliation_required",
-                ),
-                _ => {}
-            }
-            return Err(format!("neutral poison terminalization failed [{error:?}]; source offset remains uncommitted"));
-        }
+        Err(error) => return Err(neutral_poison_terminalization_failure(error)),
     };
 
     acknowledge_raw_poison_result(
@@ -742,6 +782,28 @@ async fn process_decode_failure(
         recovered,
     )
     .await
+}
+
+fn neutral_policy(config: &SocialGraphIndexWorkerConfig) -> NeutralPoisonPolicy {
+    NeutralPoisonPolicy {
+        retry: config.retry,
+        dlq_enabled: config.dlq_enabled,
+        metrics_consumer: Some(METRICS_CONSUMER),
+    }
+}
+
+fn neutral_poison_terminalization_failure(error: NeutralPoisonError) -> String {
+    // Keep established Social Graph alert labels at the host boundary.
+    match error {
+        NeutralPoisonError::PublicationAmbiguous => runtime_consumer_metrics::record_failure(
+            METRICS_CONSUMER, STAGE_DLQ_PUBLISH, "social_graph.index.dlq_publish_ambiguous",
+        ),
+        NeutralPoisonError::ReconciliationRequired => runtime_consumer_metrics::record_failure(
+            METRICS_CONSUMER, STAGE_POISON_RECEIPT, "social_graph.index.poison_reconciliation_required",
+        ),
+        _ => {}
+    }
+    format!("neutral poison terminalization failed [{error:?}]; source offset remains uncommitted")
 }
 
 async fn acknowledge_raw_poison_result(

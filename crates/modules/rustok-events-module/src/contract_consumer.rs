@@ -276,10 +276,36 @@ impl ContractConsumer {
         stop: &mut watch::Receiver<bool>,
         delivery: &ContractEventDelivery,
     ) -> std::result::Result<(), NeutralPoisonError> {
+        self.acknowledge_neutral_event_with_preparation(
+            store, policy, stop, delivery, "iggy.connector.poison_ack_failed",
+            || std::future::ready(Ok(())),
+        ).await
+    }
+
+    /// Recover a formerly undecodable delivery using its current validated
+    /// envelope. The existing neutral result, not a new projection, authorizes
+    /// owner preparation and the physical ACK.
+    pub async fn acknowledge_neutral_event_with_preparation<Prepare, Fut>(
+        &self,
+        store: &ConsumerPoisonReceiptStore,
+        policy: NeutralPoisonPolicy,
+        stop: &mut watch::Receiver<bool>,
+        delivery: &ContractEventDelivery,
+        transport_error_code: &'static str,
+        mut prepare: Prepare,
+    ) -> std::result::Result<(), NeutralPoisonError>
+    where
+        Prepare: FnMut() -> Fut,
+        Fut: Future<Output = std::result::Result<(), (&'static str, bool)>>,
+    {
         let identity = self.neutral_event_identity(delivery)?;
-        acknowledge_neutral_result(store, &identity, policy, stop, || async {
-            self.acknowledge(delivery).await
-                .map_err(|_| ("iggy.connector.poison_ack_failed", true))
+        acknowledge_neutral_result(store, &identity, policy, stop, || {
+            let preparation = prepare();
+            async move {
+                preparation.await?;
+                self.acknowledge(delivery).await
+                    .map_err(|_| (transport_error_code, true))
+            }
         }).await
     }
 

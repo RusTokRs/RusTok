@@ -119,6 +119,9 @@ UI remain deferred until matching owner contracts are implemented.
   must never be treated as the source event UUID. Schema-validation failures are
   different: when an envelope decoded, its candidate tenant/UUID/type/payload is retained
   and accepted only after exact comparison with the canonical Outbox row.
+- Before typed projection the worker also checks the neutral receipt for the exact
+  physical delivery. A decoder upgrade does not replace an existing poison choice;
+  a now-validated envelope can satisfy matching Outbox retention before Events ACK.
 - The host invokes owner preparation to register the exact event type and backfill
   applied Index inbox plus published/acknowledged DLQ receipts in bounded keyset
   pages before opening the Events contract cursor. Post-commit cursor retries may
