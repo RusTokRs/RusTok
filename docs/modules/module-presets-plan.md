@@ -407,6 +407,35 @@ Use the existing installer seed ports, owner-local services, stable synthetic id
   `cargo test -p rustok-modules --test policy_commit_guard_sqlite postgres_native_ai_connectors_follow_committed_owner_toggles -- --ignored --exact`.
 
 
+## Blog + Forum additive installation stage
+
+On PostgreSQL 17.12 at source base
+`76624afe2a0adbde4106f4fa9281415894d7ff12`, the real server composition service
+reviewed Blog and Forum against a seeded serving composition with AI already
+present. Content, Events and Taxonomy retained their existing identities. The
+candidate added only Blog, Forum and the derived AI ↔ Blog connector. Preview
+wrote no build; confirmation enqueued one build; an exact idempotency retry
+returned its existing ID; candidate export did not change the serving manifest
+or tenant defaults. The Cargo removal matrix independently verified the Blog and
+Forum slices.
+
+A diagnostic rerun with a fresh command ID, the same selection and the same
+unchanged serving base queued a second build while the first was pending. Exact
+retry safety is not yet deduplication of pending work across independent
+commands. Address that distinction before expanding the operator workflow.
+
+This stage uses the real owner and build queue with fixture registry descriptors
+and an isolated database. It does not verify an authenticated additive-preset
+endpoint, build or sign the candidate, admit a release, or perform an observed
+rollout. In particular, a queued candidate is not an installation.
+
+```sh
+# Set RUSTOK_PRESET_TEST_DATABASE_URL to a disposable PostgreSQL database first.
+cargo test -p rustok-server --no-default-features --test platform_composition_build_service \
+  postgres_blog_and_forum_preset_reuses_shared_dependencies_and_replays_build -- --ignored --exact
+```
+
+
 ## 7. Existing blockers to carry forward
 
 At the reviewed baseline, module selection, seed profiles, shared installer, manifest validation and module lifecycle exist, but no complete functional preset workflow is verified. Current AI and Iggy are deployment-scoped extensions with Core runtime kind; no ordinary tenant toggle is safe for those globally active handles today. Current default enablement includes commerce and other modules independent of this proposed catalog. Native build candidate coverage is incomplete, and the installer owner plan reports unavailable desired/observed rollout adapters. Next.js is externally deployed. Core-only compilation, actual physical optional exclusion, full UI parity and durable lifecycle transitions have not been verified by this planning change.

@@ -612,3 +612,247 @@ async fn same_manifest_keeps_hash_and_snapshot_stable_across_revisions() {
         second.build.manifest_snapshot
     );
 }
+
+/// Models the shipped registry descriptors, not a running server or signed
+/// release. The real preview still validates this registry against the base.
+struct PresetFixtureModule {
+    slug: &'static str,
+    dependencies: Vec<&'static str>,
+    core: bool,
+}
+
+impl rustok_core::MigrationSource for PresetFixtureModule {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        Vec::new()
+    }
+}
+
+#[async_trait::async_trait]
+impl rustok_core::RusToKModule for PresetFixtureModule {
+    fn slug(&self) -> &'static str {
+        self.slug
+    }
+
+    fn name(&self) -> &'static str {
+        self.slug
+    }
+
+    fn description(&self) -> &'static str {
+        "Preset smoke-test registry descriptor"
+    }
+
+    fn version(&self) -> &'static str {
+        "0.1.0"
+    }
+
+    fn kind(&self) -> rustok_core::ModuleKind {
+        if self.core {
+            rustok_core::ModuleKind::Core
+        } else {
+            rustok_core::ModuleKind::Optional
+        }
+    }
+
+    fn dependencies(&self) -> &[&'static str] {
+        &self.dependencies
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable PostgreSQL via RUSTOK_PRESET_TEST_DATABASE_URL"]
+async fn postgres_blog_and_forum_preset_reuses_shared_dependencies_and_replays_build() {
+    use rustok_modules::{ModulePresetReason, ModulePresetSelection};
+    use rustok_server::modules::ManifestManager;
+    use rustok_server::services::platform_composition::PlatformPresetMutation;
+    use sea_orm::{ConnectOptions, TransactionTrait};
+    use sea_orm_migration::MigratorTrait;
+    use std::{collections::BTreeSet, path::Path};
+
+    const ADDED: [&str; 3] = ["ai_blog_connector", "blog", "forum"];
+    let mut base: ModulesManifest = toml::from_str(include_str!("../../../modules.toml")).unwrap();
+    for slug in ADDED {
+        assert!(base.modules.remove(slug).is_some());
+    }
+    base.settings
+        .default_enabled
+        .retain(|slug| !ADDED.contains(&slug.as_str()));
+
+    let repository = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let registry = base
+        .modules
+        .iter()
+        .fold(ModuleRegistry::new(), |registry, (slug, spec)| {
+            let package = ManifestManager::read_module_package_manifest(
+                repository
+                    .join(spec.path.as_ref().unwrap())
+                    .join("rustok-module.toml"),
+            )
+            .unwrap();
+            let core = spec.required
+                || package
+                    .module
+                    .runtime
+                    .as_deref()
+                    .or(spec.runtime.as_deref())
+                    == Some("extension");
+            let dependencies = spec
+                .depends_on
+                .iter()
+                .chain(package.dependencies.keys())
+                .map(|dependency| dependency.as_str())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(|dependency| &*dependency.to_owned().leak())
+                .collect();
+            registry.register(PresetFixtureModule {
+                slug: slug.clone().leak(),
+                dependencies,
+                core,
+            })
+        });
+
+    let url = std::env::var("RUSTOK_PRESET_TEST_DATABASE_URL").expect("disposable PostgreSQL URL");
+    let mut options = ConnectOptions::new(url);
+    options
+        .max_connections(1)
+        .min_connections(1)
+        .sqlx_logging(false);
+    let db = Database::connect(options).await.unwrap();
+    assert_eq!(db.get_database_backend(), DbBackend::Postgres);
+    let schema = format!("native_preset_probe_{}", Uuid::new_v4().simple());
+    db.execute_unprepared(&format!(
+        "CREATE SCHEMA {schema}; SET search_path TO {schema}"
+    ))
+    .await
+    .unwrap();
+    let tx = db.begin().await.unwrap();
+    let manager = SchemaManager::new(&tx);
+    let migrations = rustok_migrations::Migrator::migrations();
+    for name in [
+        "m20250212_000001_create_builds",
+        "m20260501_000001_create_platform_composition_state",
+    ] {
+        let migration = migrations
+            .iter()
+            .find(|migration| migration.name() == name)
+            .unwrap();
+        migration.up(&manager).await.unwrap();
+    }
+    SysEventsMigration.up(&manager).await.unwrap();
+    tx.commit().await.unwrap();
+
+    let payload = PlatformCompositionService::manifest_snapshot_json(&base).unwrap();
+    ModuleControlPlane::new(db.clone())
+        .composition()
+        .ensure_active_snapshot(&payload, "test-bootstrap")
+        .await
+        .unwrap();
+    let serving = PlatformCompositionService::active_snapshot(&db)
+        .await
+        .unwrap();
+    let selection = ModulePresetSelection {
+        presets: Default::default(),
+        include: BTreeSet::from(["blog".to_owned(), "forum".to_owned()]),
+        exclude: Default::default(),
+        version_pins: Default::default(),
+    };
+    let reviewed = PlatformCompositionService::preview_additive_presets(&db, &registry, &selection)
+        .await
+        .unwrap();
+    assert!(
+        reviewed.preview.build_blocker.is_none(),
+        "{:?}",
+        reviewed.preview.build_blocker
+    );
+    assert_eq!(
+        reviewed.preview.added_modules,
+        BTreeSet::from(ADDED.map(str::to_owned))
+    );
+    for slug in ["content", "events", "taxonomy"] {
+        assert!(reviewed.preview.retained_modules.contains(slug));
+        let reasons = &reviewed.preview.reasons[slug];
+        assert!(
+            reasons.contains(&ModulePresetReason::Dependency("blog".to_owned())),
+            "{slug}: {reasons:?}"
+        );
+        assert!(
+            reasons.contains(&ModulePresetReason::Dependency("forum".to_owned())),
+            "{slug}: {reasons:?}"
+        );
+        assert_eq!(
+            serde_json::to_value(&reviewed.preview.modules[slug]).unwrap(),
+            serde_json::to_value(&base.modules[slug]).unwrap()
+        );
+    }
+    assert_no_builds_enqueued(&db, "preview").await;
+
+    let request = PlatformPresetMutation {
+        context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
+        expected_revision: reviewed.revision,
+        expected_manifest_hash: reviewed.manifest_hash,
+        expected_review_hash: reviewed.preview.review_hash,
+        selection,
+    };
+    let enqueue = |request| {
+        PlatformCompositionBuildService::apply_preset_mutation_and_request_build(
+            &db,
+            Arc::new(NoopBuildEventPublisher),
+            &registry,
+            request,
+        )
+    };
+
+    let queued = enqueue(request.clone()).await.unwrap();
+    let replay = enqueue(request).await.unwrap();
+    assert!(replay.replayed);
+    assert_eq!(queued.build.id, replay.build.id);
+    assert_eq!(queued.build.status, rustok_build::BuildStatus::Queued);
+    assert_eq!(BuildEntity::find().all(&db).await.unwrap().len(), 1);
+    assert_snapshot_unchanged(&db, &serving, "candidate queue and exact retry").await;
+
+    let builds = rustok_build::BuildService::with_event_publisher(
+        db.clone(),
+        Arc::new(NoopBuildEventPublisher),
+    );
+    assert!(
+        builds
+            .read_candidate_handoff(queued.build.id)
+            .await
+            .is_err(),
+        "a queued build cannot claim a completed compilation"
+    );
+    let handoff = builds
+        .read_candidate_release_input(queued.build.id)
+        .await
+        .unwrap();
+    let target: ModulesManifest =
+        toml::from_str(std::str::from_utf8(handoff.manifest_bytes()).unwrap()).unwrap();
+    assert_eq!(target.modules.len(), base.modules.len() + ADDED.len());
+    for slug in ADDED {
+        assert!(target.modules.contains_key(slug), "{slug}");
+    }
+    for slug in ["content", "events", "taxonomy"] {
+        assert_eq!(
+            serde_json::to_value(&target.modules[slug]).unwrap(),
+            serde_json::to_value(&base.modules[slug]).unwrap()
+        );
+    }
+    assert_eq!(
+        target.settings.default_enabled,
+        base.settings.default_enabled
+    );
+    let features = &handoff.execution_plan().cargo_features;
+    for feature in ["mod-blog", "mod-forum", "mod-ai_blog_connector"] {
+        assert_eq!(
+            features
+                .iter()
+                .filter(|item| item.as_str() == feature)
+                .count(),
+            1
+        );
+    }
+    assert_snapshot_unchanged(&db, &serving, "candidate export").await;
+    db.execute_unprepared(&format!("DROP SCHEMA {schema} CASCADE"))
+        .await
+        .unwrap();
+}
