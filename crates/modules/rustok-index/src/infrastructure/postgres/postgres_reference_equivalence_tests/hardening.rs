@@ -674,7 +674,28 @@ async fn postgres_linked_schema_readiness_is_tenant_scoped_across_promotion() ->
             );
 
             registration.register(TENANT, variant).await?;
+            let mut next_variant = variant.clone();
+            next_variant.reference.version = SchemaVersion::new(2);
+            let mut next_product = product.clone();
+            next_product.reference.version = SchemaVersion::new(2);
+            for relation in &mut next_product.links {
+                if relation.target_schema == variant_ref {
+                    relation.target_schema = next_variant.reference.clone();
+                }
+            }
+            let mut next_registry = SchemaRegistry::new();
+            let channel = &fixture.registry.get(&schema_ref("channel")).unwrap().schema;
+            next_registry.register_batch([
+                channel.clone(),
+                next_variant.clone(),
+                next_product.clone(),
+            ])?;
+            let next_registry = Arc::new(next_registry);
+            registration.register(TENANT, &next_variant).await?;
+            registration.register(TENANT, &next_product).await?;
+
             let root_id = Uuid::from_u128(101);
+            let new_title = IndexValue::String("navy".to_owned());
             for mut record in fixture.records.into_iter().filter(|record| {
                 record.key.schema == variant_ref || record.key.entity_id == root_id
             }) {
@@ -682,12 +703,37 @@ async fn postgres_linked_schema_readiness_is_tenant_scoped_across_promotion() ->
                 record
                     .links
                     .retain(|relation| relation.name == link("variants"));
-                save(&test.db, &fixture.registry, record).await?;
+                save(&test.db, &fixture.registry, record.clone()).await?;
+                if record.key.schema == variant_ref {
+                    record.key.schema = next_variant.reference.clone();
+                    if record.key.entity_id == Uuid::from_u128(11) {
+                        record.fields.insert(field_name("title"), new_title.clone());
+                    }
+                } else {
+                    record.key.schema = next_product.reference.clone();
+                    for target in record.links.iter_mut().flat_map(|link| &mut link.targets) {
+                        target.schema = next_variant.reference.clone();
+                    }
+                }
+                save(&test.db, &next_registry, record).await?;
             }
 
-            let mut next_variant = variant.clone();
-            next_variant.reference.version = SchemaVersion::new(2);
-            registration.register(TENANT, &next_variant).await?;
+            let variant_title = linked_path(&["variants"], "title");
+            let mut migrated_query = query(
+                vec![root_path("id"), variant_title.clone()],
+                Some(FilterExpr::Eq(variant_title, new_title)),
+                vec![],
+            );
+            let old_graph_match = port.execute_query(migrated_query.clone()).await?;
+            assert_eq!(old_graph_match.exact_count, Some(0));
+            assert!(old_graph_match.items.is_empty());
+            migrated_query.schema = next_product.reference.clone();
+            let staged_port = PostgresIndexQueryPort::new(test.db.clone(), next_registry.clone());
+            let staged_page = staged_port.execute_query(migrated_query.clone()).await?;
+            assert_eq!(staged_page.exact_count, Some(1));
+            assert_eq!(staged_page.items.len(), 1);
+            assert_eq!(staged_page.items[0].entity_id, root_id);
+
             for request in &linked {
                 let page = port.execute_query(request.clone()).await?;
                 assert_eq!(page.exact_count, Some(1));
@@ -705,9 +751,23 @@ async fn postgres_linked_schema_readiness_is_tenant_scoped_across_promotion() ->
                     }) if reference == variant_ref
                 ));
             }
-            let page = port.execute_query(scalar).await?;
+            let page = port.execute_query(scalar.clone()).await?;
             assert_eq!(page.exact_count, Some(1));
             assert_eq!(page.items[0].entity_id, root_id);
+
+            registration.register_current(TENANT, &next_product).await?;
+            assert!(matches!(
+                port.execute_query(scalar).await,
+                Err(IndexQueryExecutionError::SchemaNotReady {
+                    reference,
+                    reason: PersistedSchemaReadinessFailure::Inactive,
+                }) if reference == product_ref
+            ));
+            let current_port = PostgresIndexQueryPort::new(test.db.clone(), next_registry);
+            assert_eq!(
+                current_port.execute_query(migrated_query).await?,
+                staged_page
+            );
             Ok(())
         }
         .await;

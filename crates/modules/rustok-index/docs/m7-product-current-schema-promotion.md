@@ -84,8 +84,12 @@ target registration for another tenant does not satisfy readiness. Staging the
 new target version leaves the old projection, filter and aggregate sort usable,
 with the same exact count. After promotion, those requests through the old
 registry return typed `Inactive` for Variant; a scalar-only Product query still
-works. An unrelated Channel schema is not required. This is isolated Index
-evidence, not a tenant rollout.
+works until Product itself is promoted. The newly built Product and Variant
+versions reuse entity IDs, locales and source versions, but a changed Variant
+title matches only in the new graph. A fresh query port on the promoted
+registry returns the same linked page and exact count as before promotion.
+An unrelated Channel schema is not required. This is isolated Index evidence,
+not a tenant rollout or a claim of atomic promotion across schema identities.
 
 ## Storefront gate
 
