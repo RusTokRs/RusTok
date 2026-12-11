@@ -653,6 +653,55 @@ impl PostgresJournalTransport {
         }))
     }
 
+    /// Observe the closed, fully replicated writer journal on the caller's
+    /// maintenance transaction. The broker and all publishers must remain
+    /// stopped; this does not acquire an external slot lease.
+    pub async fn verify_offline_wal_drain_on(
+        txn: &DatabaseTransaction,
+        route: &str,
+    ) -> Result<serde_json::Value> {
+        if txn.get_database_backend() != DbBackend::Postgres {
+            return Err(Error::Validation("Iggy offline WAL drain requires PostgreSQL".into()));
+        }
+        // Exclude journal admission/checkpoint/retirement changes until the
+        // caller commits. NOWAIT avoids inversion with active journal writers.
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_admission, iggy_journal_checkpoint, iggy_journal_retirement IN SHARE MODE NOWAIT",
+        ).await?;
+        let journal = PostgresEventJournal::from_bound_checkpoint(txn).await?
+            .ok_or_else(|| Error::Validation("Iggy offline WAL drain requires an active bound journal".into()))?;
+        let row = txn.query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT a.drain_lsn::text AS through, p.pubname::text AS publication
+             FROM iggy_journal_admission a CROSS JOIN iggy_journal_checkpoint c
+             JOIN pg_catalog.pg_publication p ON p.oid = c.publication_oid
+             WHERE a.singleton AND c.singleton AND a.drain_lsn IS NOT NULL
+               AND pg_catalog.current_setting('synchronous_commit') <> 'off'".to_owned(),
+        )).await?.ok_or_else(|| Error::Validation(
+            "Iggy offline WAL drain requires closed admission and synchronous commit".into(),
+        ))?;
+        let through: String = row.try_get("", "through")?;
+        let publication: String = row.try_get("", "publication")?;
+        let slot = journal.read_slot(txn, &publication).await?;
+        if slot.active_pid.is_some()
+            || parse_journal_position(&slot.confirmed_lsn)? < parse_journal_position(&through)?
+            || journal.checkpoint_broker_route(txn, &slot).await?.as_deref() != Some(route)
+        {
+            return Err(Error::Validation(
+                "Iggy offline WAL drain requires the stopped slot, confirmed boundary and exact broker route".into(),
+            ));
+        }
+        Ok(serde_json::json!({
+            "slot": journal.slot,
+            "publication": publication,
+            "system_id": slot.system_id,
+            "database_oid": slot.database_oid,
+            "publication_oid": slot.publication_oid,
+            "drain_lsn": through,
+            "confirmed_lsn": slot.confirmed_lsn,
+        }))
+    }
+
     /// Proves one group reached the unchanged retained tail of its topic.
     pub async fn verify_drained_group(
         &self,

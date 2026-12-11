@@ -120,6 +120,40 @@ impl EventRuntime {
         runtime.transport.verify_paused_group_drain(group, topic).await
     }
 
+    /// Verify the SQL source of this runtime under the caller's maintenance
+    /// transaction. This is not a profile change or permission to retire a
+    /// journal; historical Outbox-Iggy and standalone Iggy use their owners.
+    #[cfg(feature = "iggy-worker")]
+    pub async fn verify_offline_contract_source_drain_on(
+        &self,
+        txn: &sea_orm::DatabaseTransaction,
+        route: &str,
+    ) -> rustok_core::Result<serde_json::Value> {
+        let runtime = self.iggy_consumer_runtime.as_ref().ok_or_else(|| {
+            rustok_core::Error::External("Events Iggy consumer runtime is unavailable".into())
+        })?;
+        if self.relay_fallback_active || runtime.transport.admitted_route_fingerprint() != route {
+            return Err(rustok_core::Error::Validation("Events offline drain route mismatch".into()));
+        }
+        match self.delivery_profile {
+            EventDeliveryProfile::OutboxIggy => {
+                rustok_outbox_storage::drain::verify_standalone_drain_in_tx(txn).await?;
+                Ok(serde_json::json!({"profile": "outbox_iggy"}))
+            }
+            EventDeliveryProfile::Iggy => {
+                let wal = rustok_iggy::postgres_journal::PostgresJournalTransport::verify_offline_wal_drain_on(txn, route).await?;
+                // A previously deployed SQL queue must not be stranded.
+                if sea_orm_migration::SchemaManager::new(txn).has_table("sys_events").await? {
+                    rustok_outbox_storage::drain::verify_standalone_drain_in_tx(txn).await?;
+                }
+                Ok(serde_json::json!({"profile": "iggy", "wal": wal}))
+            }
+            EventDeliveryProfile::Outbox => Err(rustok_core::Error::Validation(
+                "Events offline broker drain requires a broker-backed source profile".into(),
+            )),
+        }
+    }
+
     #[cfg(feature = "iggy-worker")]
     pub async fn shutdown_iggy(&self) -> rustok_core::Result<()> {
         match self.iggy_consumer_runtime.as_ref() {

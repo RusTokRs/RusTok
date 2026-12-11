@@ -157,6 +157,10 @@ pub enum SocialGraphIndexDlqReceiptError {
     NeutralDrainIncomplete,
     #[error("Social Graph Index Outbox drain verification failed")]
     OutboxDrainIncomplete,
+    #[error("Social Graph Index coordinated drain observation failed")]
+    CoordinatedDrainIncomplete,
+    #[error("Social Graph Index drain evidence already exists with different contents")]
+    DrainEvidenceConflict,
     #[error("stored Social Graph Index DLQ receipt state is invalid: {0}")]
     InvalidStoredState(String),
     #[error("Social Graph Index DLQ publish claim was lost")]
@@ -178,6 +182,8 @@ impl SocialGraphIndexDlqReceiptError {
             Self::OwnerDrainIncomplete => "social_graph.index.owner_drain_incomplete",
             Self::NeutralDrainIncomplete => "social_graph.index.neutral_drain_incomplete",
             Self::OutboxDrainIncomplete => "social_graph.index.outbox_drain_incomplete",
+            Self::CoordinatedDrainIncomplete => "social_graph.index.coordinated_drain_incomplete",
+            Self::DrainEvidenceConflict => "social_graph.index.drain_evidence_conflict",
             Self::InvalidStoredState(_) => "social_graph.index.dlq_receipt_state_invalid",
             Self::ClaimLost => "social_graph.index.dlq_receipt_claim_lost",
             Self::Storage(_) => "social_graph.index.dlq_receipt_storage_failed",
@@ -478,6 +484,116 @@ impl SocialGraphIndexDlqReceiptStore {
                 Err(error)
             }
         }
+    }
+
+    /// Record a coordinated observation of the canonical Social Graph group.
+    /// The caller must maintain an offline window: all old workers, publishers,
+    /// offset resets, topology changes and restores excluded. Broker I/O
+    /// precedes SQL locks; this is historical evidence, not an atomic broker
+    /// lease, transition authority or replay floor.
+    pub async fn record_coordinated_drain_observation(
+        &self,
+        runtime: &rustok_events_module::EventRuntime,
+        route: &str,
+        generation: i64,
+        operator: &str,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        use crate::index_consumer::{SOCIAL_GRAPH_INDEX_CONSUMER_GROUP, SOCIAL_GRAPH_INDEX_TOPIC};
+        let group = SOCIAL_GRAPH_INDEX_CONSUMER_GROUP;
+        validate_identity_part("operator", operator)?;
+        validate_fingerprint("route_fingerprint", route)?;
+        let admission = self.physical_route_admission(group).await?
+            .ok_or(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)?;
+        if admission.route_fingerprint != route {
+            return Err(SocialGraphIndexDlqReceiptError::RouteConflict);
+        }
+        if generation <= 0 || admission.is_open() || admission.generation != generation {
+            return Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict);
+        }
+        let boundary = runtime.verify_paused_contract_group_drain(group, SOCIAL_GRAPH_INDEX_TOPIC)
+            .await.map_err(|error| {
+                tracing::warn!(%error, "Strict broker drain observation failed");
+                SocialGraphIndexDlqReceiptError::CoordinatedDrainIncomplete
+            })?;
+        if boundary.route_fingerprint() != route || boundary.group_name() != group
+            || boundary.topic() != SOCIAL_GRAPH_INDEX_TOPIC {
+            return Err(SocialGraphIndexDlqReceiptError::RouteConflict);
+        }
+        let broker = serde_json::to_value(&boundary).map_err(storage_error)?;
+        let txn = self.db.begin().await.map_err(storage_error)?;
+        let result = async {
+            if txn.get_database_backend() != DbBackend::Postgres {
+                return Err(SocialGraphIndexDlqReceiptError::Storage("coordinated drain evidence requires PostgreSQL".into()));
+            }
+            txn.execute_unprepared("SET TRANSACTION ISOLATION LEVEL READ COMMITTED").await.map_err(storage_error)?;
+            // Reject sessions that can acknowledge commit before WAL flush.
+            let durable = txn.query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                "SELECT 1 WHERE pg_catalog.current_setting('synchronous_commit') <> 'off'".to_owned(),
+            )).await.map_err(storage_error)?.is_some();
+            if !durable {
+                return Err(SocialGraphIndexDlqReceiptError::CoordinatedDrainIncomplete);
+            }
+            Self::verify_paused_receipt_drain_on(&txn, group, route, generation).await?;
+            let source = runtime.verify_offline_contract_source_drain_on(&txn, route)
+                .await.map_err(|error| {
+                    tracing::warn!(%error, "SQL source drain observation failed");
+                    SocialGraphIndexDlqReceiptError::CoordinatedDrainIncomplete
+                })?;
+            let evidence = serde_json::json!({"broker": broker, "source": source});
+            Self::insert_drain_observation_on(&txn, group, generation, operator, evidence).await
+        }.await;
+        match result {
+            Ok(()) => txn.commit().await.map_err(storage_error),
+            Err(error) => {
+                txn.rollback().await.map_err(storage_error)?;
+                Err(error)
+            }
+        }
+    }
+
+    // The only production caller has already verified broker and SQL source
+    // evidence. Keeping insertion private prevents accepting fabricated JSON
+    // from a CLI or from deserialized external input.
+    async fn insert_drain_observation_on(
+        txn: &DatabaseTransaction,
+        group: &str,
+        generation: i64,
+        operator: &str,
+        evidence: serde_json::Value,
+    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
+        txn.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_drain_observations (consumer_group, generation, operator_id, evidence) VALUES ($1, $2, $3, $4::jsonb) ON CONFLICT (consumer_group, generation) DO NOTHING",
+            vec![group.to_owned().into(), generation.into(), operator.to_owned().into(), evidence.clone().into()],
+        )).await.map_err(storage_error)?;
+        let row = txn.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT 1 FROM social_graph_index_source_drain_observations WHERE consumer_group = $1 AND generation = $2 AND operator_id = $3 AND evidence = $4::jsonb",
+            vec![group.to_owned().into(), generation.into(), operator.to_owned().into(), evidence.into()],
+        )).await.map_err(storage_error)?;
+        if row.is_none() {
+            return Err(SocialGraphIndexDlqReceiptError::DrainEvidenceConflict);
+        }
+        Ok(())
+    }
+
+    /// Read historical evidence only if the exact admission remains paused.
+    /// The record does not prove external conditions stayed unchanged.
+    pub async fn current_drain_observation(
+        &self,
+        group: &str,
+    ) -> Result<Option<serde_json::Value>, SocialGraphIndexDlqReceiptError> {
+        validate_identity_part("consumer_group", group)?;
+        if self.db.get_database_backend() != DbBackend::Postgres {
+            return Err(SocialGraphIndexDlqReceiptError::Storage("coordinated drain evidence requires PostgreSQL".into()));
+        }
+        let row = self.db.query_one_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "SELECT d.evidence FROM social_graph_index_source_drain_observations d WHERE d.consumer_group = $1 AND d.generation = (SELECT MAX(c.generation) FROM social_graph_index_source_admission_changes c WHERE c.consumer_group = d.consumer_group)",
+            vec![group.to_owned().into()],
+        )).await.map_err(storage_error)?;
+        row.map(|row| row.try_get("", "evidence").map_err(storage_error)).transpose()
     }
 
     async fn has_physical_history_on(

@@ -87,6 +87,10 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             .find(|migration| migration.name() == "m20261211_000053_record_index_source_admission_changes")
             .ok_or("missing Social Graph source admission migration")?;
         admission_migration.up(&manager).await?;
+        let drain_migration = SocialGraphModule::new().migrations().into_iter()
+            .find(|migration| migration.name() == "m20261211_000054_record_index_source_drain_observations")
+            .ok_or("missing Social Graph drain observation migration")?;
+        drain_migration.up(&manager).await?;
         let tenant = Uuid::new_v4();
         owner_db.execute_raw(Statement::from_sql_and_values(
             DbBackend::Postgres, "INSERT INTO tenants (id) VALUES ($1)", vec![tenant.into()],
@@ -137,6 +141,20 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
             Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)));
         assert_eq!(owner.change_physical_route_admission(fresh_group, winner, 2, false, "fixture").await?, 3);
         owner.verify_paused_receipt_drain(fresh_group, winner, 3, false).await?;
+        // Exercise evidence lifecycle independently of a live broker. This
+        // synthetic SQL fixture is not proof that the route is drained.
+        assert!(owner.current_drain_observation(fresh_group).await?.is_none());
+        owner_db.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Postgres,
+            "INSERT INTO social_graph_index_source_drain_observations (consumer_group, generation, operator_id, evidence) VALUES ($1, 3, 'fixture', '{}'::jsonb)",
+            vec![fresh_group.to_owned().into()],
+        )).await?;
+        assert!(owner.current_drain_observation(fresh_group).await?.is_some());
+        assert!(drain_migration.down(&manager).await.is_err());
+        assert_eq!(owner.change_physical_route_admission(fresh_group, winner, 3, true, "fixture").await?, 4);
+        assert!(owner.current_drain_observation(fresh_group).await?.is_none());
+        assert_eq!(owner.change_physical_route_admission(fresh_group, winner, 4, false, "fixture").await?, 5);
+        assert!(owner.current_drain_observation(fresh_group).await?.is_none());
         let stale_snapshot = projection_db.begin().await?;
         stale_snapshot.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ").await?;
         assert!(matches!(SocialGraphIndexDlqReceiptStore::verify_paused_receipt_drain_on(
@@ -145,7 +163,7 @@ async fn owner_and_neutral_poison_choices_are_mutually_exclusive() -> TestResult
         stale_snapshot.rollback().await?;
         assert!(matches!(owner.verify_paused_receipt_drain(fresh_group, winner, 1, false).await,
             Err(SocialGraphIndexDlqReceiptError::RouteAdmissionConflict)));
-        assert!(matches!(owner.verify_paused_receipt_drain(fresh_group, winner, 3, true).await,
+        assert!(matches!(owner.verify_paused_receipt_drain(fresh_group, winner, 5, true).await,
             Err(SocialGraphIndexDlqReceiptError::OutboxDrainIncomplete))); // fixture has no Outbox schema
 
         let (owner_id, neutral_id) = identities(tenant, 10)?;

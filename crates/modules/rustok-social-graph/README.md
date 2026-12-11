@@ -283,3 +283,23 @@ facade separately exposes strict paused broker drain (complete retained
 history, no group members, exact tail ACKs). Persisting coordinated evidence
 and performing a route transition remain separate work. Do not alter receipt
 states or offsets to pass this preflight.
+
+### Coordinated durable drain observation (owner API)
+
+The owner maintenance API `record_coordinated_drain_observation` accepts the
+host's existing Events runtime, exact route and paused generation, and an
+operator audit label. It first observes strict broker drain without joining
+or initializing a group, then checks the same paused generation and all
+poison receipts under PostgreSQL write-exclusion locks. Events checks the
+actual runtime source profile: canonical global Outbox settlement for legacy
+Outbox-Iggy, or the closed journal's bound idle replication slot, confirmed
+WAL and route (plus any existing Outbox queue) for standalone Iggy. Evidence
+is written once per paused generation with synchronous commit enabled.
+Identical retries are accepted; conflicting evidence cannot overwrite it.
+Resume and a subsequent pause make earlier evidence historical only.
+
+This API is not yet wired to an operator command. It does not authorize a
+route transition or establish a replay floor. External publication, membership,
+reset and restore changes must remain excluded before, during and after the
+observation; SQL cannot fence those changes, and no broker I/O is performed
+under the SQL locks. Revalidate live state before any subsequent transition.
