@@ -16,7 +16,7 @@ pub enum AggregateOrderValidationError {
     AggregateRequiresManyLink(FieldPath),
     #[error("many-link aggregate ordering requires a supported ordered scalar field: {0:?}")]
     AggregateRequiresOrderedScalar(FieldPath),
-    #[error("scoped aggregate ordering requires one positive scope and a one-hop field: {0:?}")]
+    #[error("scoped aggregate ordering requires one mandatory positive scope per hop: {0:?}")]
     AmbiguousScopedAggregateOrdering(FieldPath),
 }
 
@@ -55,7 +55,7 @@ impl SchemaRegistry {
             .iter()
             .filter(|order| order.direction.aggregate().is_some())
         {
-            matching_child_predicate(query.filter.as_ref(), &order.field)?;
+            matching_child_predicates(query.filter.as_ref(), &order.field)?;
             let resolved = self
                 .resolve_field(&query.schema, &order.field)
                 .map_err(|error| match error {
@@ -91,21 +91,30 @@ impl SchemaRegistry {
     }
 }
 
-/// An aggregate inherits only one mandatory, positive scope on its own link.
-pub(crate) fn matching_child_predicate<'a>(
+/// Resolve the mandatory scope on each hop of the order path. No scope on the
+/// first hop preserves unscoped ordering; a partially scoped chain is ambiguous.
+pub(crate) fn matching_child_predicates<'a>(
     filter: Option<&'a FilterExpr>,
     path: &FieldPath,
-) -> Result<Option<&'a FilterExpr>, AggregateOrderValidationError> {
-    let (Some(filter), [link, ..]) = (filter, path.links()) else {
-        return Ok(None);
+) -> Result<Vec<&'a FilterExpr>, AggregateOrderValidationError> {
+    let Some(mut predicate) = filter else {
+        return Ok(Vec::new());
     };
     let invalid = || AggregateOrderValidationError::AmbiguousScopedAggregateOrdering(path.clone());
-    let mut found = None;
-    collect_positive_scope(filter, link, &mut found).map_err(|()| invalid())?;
-    if found.is_some() && path.links().len() != 1 {
-        return Err(invalid());
+    let mut scopes = Vec::new();
+    for link in path.links() {
+        let mut found = None;
+        collect_positive_scope(predicate, link, &mut found).map_err(|()| invalid())?;
+        match found {
+            Some(child) => {
+                scopes.push(child);
+                predicate = child;
+            }
+            None if scopes.is_empty() => break,
+            None => return Err(invalid()),
+        }
     }
-    Ok(found)
+    Ok(scopes)
 }
 
 fn collect_positive_scope<'a>(

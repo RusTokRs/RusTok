@@ -4,7 +4,7 @@ use crate::domain::{
 };
 
 use super::{
-    aggregate_ordering::matching_child_predicate,
+    aggregate_ordering::matching_child_predicates,
     cursor::IndexCursor,
     planner::{
         ExecutableQueryPlan, PlannedField, PlannedJoin, PlannedManyProjection, PlannedOrder,
@@ -616,6 +616,8 @@ fn compile_many_order_aggregate(
     let mut from_sql = String::new();
     let mut predicates = Vec::new();
     let mut terminal_alias = None;
+    let child_predicates = matching_child_predicates(plan.filter.as_ref(), &field.path)
+        .map_err(|_| PostgresQueryCompileError::InvalidScopedFilter)?;
 
     for (index, link_name) in field.path.links().iter().enumerate() {
         path.push(link_name.clone());
@@ -651,6 +653,16 @@ fn compile_many_order_aggregate(
                 " JOIN index_links AS {link_alias} ON {source_predicate} JOIN index_entities AS {target_alias} ON {target_predicate}",
             ));
         }
+        // Check this exact joined child, not merely another match reachable
+        // from its ancestor. The parent's other conditions still apply there.
+        if let Some(predicate) = child_predicates.get(index) {
+            predicates.push(compile_filter_in_scope(
+                plan,
+                predicate,
+                Some((&path, &target_alias_name)),
+                bindings,
+            )?);
+        }
         source_alias = target_alias_name.clone();
         terminal_alias = Some(target_alias_name);
     }
@@ -659,16 +671,6 @@ fn compile_many_order_aggregate(
         PostgresQueryCompileError::ManyTraversalMismatch(field.path.links().to_vec())
     })?;
     let terminal = field_sql_for_alias(field, &terminal_alias);
-    if let Some(predicate) = matching_child_predicate(plan.filter.as_ref(), &field.path)
-        .map_err(|_| PostgresQueryCompileError::InvalidScopedFilter)?
-    {
-        predicates.push(compile_filter_in_scope(
-            plan,
-            predicate,
-            Some((field.path.links(), &terminal_alias)),
-            bindings,
-        )?);
-    }
     let function = match aggregate {
         ManyOrderAggregate::Min => "MIN",
         ManyOrderAggregate::Max => "MAX",

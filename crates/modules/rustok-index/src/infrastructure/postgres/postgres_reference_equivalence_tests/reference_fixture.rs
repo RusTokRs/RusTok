@@ -6,7 +6,7 @@ use crate::{
     CursorCodec, EntityKey, ExecutableQueryPlan, FieldPath, FilterExpr, IndexNestedRelationItem,
     IndexNestedRelationProjection, IndexProjectedValue, IndexQuery, IndexQueryItem, IndexQueryPage,
     IndexRecord, IndexRelationIdentity, IndexValue, LinkName, ManyOrderAggregate, OrderDirection,
-    OrderExpr, Pagination, PlannedField, SchemaRegistry, application::matching_child_predicate,
+    OrderExpr, Pagination, PlannedField, SchemaRegistry, application::matching_child_predicates,
 };
 
 pub(super) struct ReferenceFixture<'a> {
@@ -347,16 +347,18 @@ impl<'a> ReferenceFixture<'a> {
                 .into_iter()
                 .next();
         };
-        let predicate = matching_child_predicate(query.filter.as_ref(), &order.field)
+        let predicates = matching_child_predicates(query.filter.as_ref(), &order.field)
             .expect("the reference query's scoped aggregate should validate");
         let values = self
             .relation_chains(record, order.field.links())
             .into_iter()
-            .filter_map(|chain| chain.last().copied())
-            .filter(|target| {
-                predicate.is_none_or(|filter| self.matches_filter_on(target, filter, true))
+            .filter(|chain| {
+                chain
+                    .iter()
+                    .zip(&predicates)
+                    .all(|(target, filter)| self.matches_filter_on(target, filter, true))
             })
-            .filter_map(|target| target.fields.get(order.field.field()))
+            .filter_map(|chain| chain.last()?.fields.get(order.field.field()))
             .filter(|value| !matches!(value, IndexValue::Null));
         let compare = |left: &&IndexValue, right: &&IndexValue| {
             compare_values(left, right).unwrap_or(Ordering::Equal)

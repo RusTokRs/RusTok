@@ -369,6 +369,111 @@ async fn postgres_localized_cursor_excludes_stale_rows_before_fold_and_count() -
 
 #[tokio::test]
 #[ignore = "requires a PostgreSQL test database"]
+async fn postgres_nested_aggregate_counts_only_the_bound_chain() -> TestResult<()> {
+    let test = PostgresTestDb::setup().await?;
+    let mut fixture = Fixture::with_nested_channels();
+    let channel = schema_ref("channel");
+    fixture.records.retain(|row| row.key.schema != channel);
+    for (id, name) in [
+        (1, "retail-10"),
+        (2, "wholesale-90"),
+        (3, "retail-30"),
+        (4, "retail-80"),
+    ] {
+        fixture
+            .records
+            .push(channel_record(&channel, Uuid::from_u128(id), name));
+    }
+    let variant = schema_ref("variant");
+    for record in fixture
+        .records
+        .iter_mut()
+        .filter(|row| row.key.schema == variant)
+    {
+        let ids: &[u128] = match record.key.entity_id.as_u128() {
+            11 => &[1],
+            12 | 14 => &[4],
+            13 => &[1, 2, 3],
+            id => panic!("unexpected Variant {id}"),
+        };
+        record.links[0].targets = ids
+            .iter()
+            .map(|id| LinkedEntityKey {
+                schema: channel.clone(),
+                entity_id: Uuid::from_u128(*id),
+                locale: None,
+            })
+            .collect();
+    }
+    let registration = PostgresSchemaRegistrationStore::new(test.db.clone());
+    for schema in &fixture.schemas {
+        registration.register(TENANT, schema).await?;
+    }
+    for record in &fixture.records {
+        save(&test.db, &fixture.registry, record.clone()).await?;
+    }
+    let port = PostgresIndexQueryPort::new(test.db.clone(), Arc::clone(&fixture.registry));
+    let reference = ReferenceFixture::new(&fixture.registry, &fixture.records);
+    let scope = |name, predicate| FilterExpr::AnyLinked {
+        link: link(name),
+        predicate: Box::new(predicate),
+    };
+    let score = FilterExpr::Gte(linked_path(&["variants"], "score"), IndexValue::Integer(7));
+    let name = linked_path(&["variants", "channels"], "name");
+    let retail = scope(
+        "channels",
+        FilterExpr::TextLike(name.clone(), "retail-%".to_owned()),
+    );
+    let mut request = query(
+        vec![root_path("id")],
+        None,
+        vec![OrderExpr {
+            field: name,
+            direction: OrderDirection::MaxDesc,
+        }],
+    );
+    for missing_or_ambiguous in [
+        score.clone(),
+        FilterExpr::And(vec![
+            score.clone(),
+            FilterExpr::Not(Box::new(retail.clone())),
+        ]),
+        FilterExpr::Or(vec![score.clone(), retail.clone()]),
+        FilterExpr::And(vec![score.clone(), retail.clone(), retail.clone()]),
+    ] {
+        request.filter = Some(scope("variants", missing_or_ambiguous));
+        assert!(matches!(
+            fixture
+                .registry
+                .validate_query_with_aggregate_ordering(&request),
+            Err(crate::AggregateOrderValidationError::AmbiguousScopedAggregateOrdering(_))
+        ));
+    }
+
+    request.filter = Some(scope("variants", FilterExpr::And(vec![score, retail])));
+    // Product 101 has 'retail-80' on its low-scoring Variant. Product 102 has
+    // 'wholesale-90' on a qualifying Variant. Neither can supply MAX.
+    for (direction, expected) in [
+        (OrderDirection::MaxDesc, [103, 102, 101]),
+        (OrderDirection::MinAsc, [101, 102, 103]),
+    ] {
+        request.order_by[0].direction = direction;
+        let mut after = None;
+        for id in expected {
+            request.pagination = Pagination::Cursor { first: 1, after };
+            let page = assert_equivalent(&port, &reference, request.clone()).await?;
+            assert_eq!(page.exact_count, Some(3));
+            assert_eq!(page.items.len(), 1);
+            assert_eq!(page.items[0].entity_id, Uuid::from_u128(id));
+            after = page.next_cursor;
+        }
+        assert!(after.is_none());
+    }
+    test.cleanup().await
+}
+
+#[tokio::test]
+#[ignore = "requires a PostgreSQL test database"]
 async fn postgres_localized_scope_matches_only_on_the_admitted_anchor() -> TestResult<()> {
     let test = PostgresTestDb::setup().await?;
     let fixture = Fixture::new();

@@ -44,6 +44,8 @@ const validation = requireMarkers(validationPath, [
   'AggregateRequiresManyLink',
   'AggregateRequiresOrderedScalar',
   'pub fn validate_query_with_aggregate_ordering',
+  'fn matching_child_predicates',
+  'None if scopes.is_empty() => break,',
   'order.direction.aggregate().is_some()',
   'self.validate_query(&ordinary)?;',
   'resolved.traverses_many',
@@ -87,6 +89,7 @@ requireMarkers(compilerPath, [
 const sqlPath = 'crates/modules/rustok-index/src/application/postgres_query_sql.rs';
 const sql = requireMarkers(sqlPath, [
   'fn compile_many_order_aggregate(',
+  'child_predicates.get(index)',
   'ManyOrderAggregate::Min => "MIN"',
   'ManyOrderAggregate::Max => "MAX"',
   'FROM index_links AS {link_alias}',
@@ -136,6 +139,7 @@ requireMarkers('crates/modules/rustok-index/src/application/cursor.rs', [
 ]);
 requireMarkers('crates/modules/rustok-index/src/infrastructure/postgres/postgres_reference_equivalence_tests/hardening.rs', [
   'postgres_decimal_aggregate_cursors_keep_exact_keys_nulls_and_ties',
+  'postgres_nested_aggregate_counts_only_the_bound_chain',
   'CursorValidationError::QueryFingerprintMismatch',
 ]);
 

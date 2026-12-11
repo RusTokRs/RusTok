@@ -64,15 +64,14 @@ allows its independent linked comparisons to match different children.
 An empty link never satisfies `AnyLinked`; `Not(AnyLinked(...))` negates
 existence. Projection keeps returning all admitted children, not only matches.
 Ordinary queries support nested scopes, exact totals, and existing root-ordered
-pagination. An explicit `MIN` or `MAX` order on that link uses only children
-matching its single mandatory positive scope (a root scope or a conjunct under
-`And`), for both offset and cursor pages.
-If the scope for that link appears under `Or` or `Not`, appears more than
-once, or the order traverses deeper than that link, aggregate ordering fails
-closed instead of selecting a scope implicitly. The matching predicate may
-contain nested scopes, but the value being aggregated is still on the root
-link's child. Owner-admitted multi-hop queries remain unsupported. Changing any
-scoped predicate invalidates the query continuation fingerprint.
+pagination. An explicit `MIN` or `MAX` order uses the terminal values from
+matching linked chains, for both offset and cursor pages. If its first link is
+scoped, every link on the order path must be bound by one mandatory positive
+scope (a direct scope or a conjunct under `And`) within its parent's scope.
+A missing, repeated, negated, or alternative scope on that chain is rejected.
+With no scope on the first link, the ordinary unscoped aggregate is unchanged.
+Owner-admitted multi-hop queries remain unsupported. Changing any scoped
+predicate invalidates the query continuation fingerprint.
 
 The ordinary filter of a `LocalizedEntityQuery` supports one-hop `AnyLinked` on
 the deterministic admitted identity anchor. Its linked children are independent

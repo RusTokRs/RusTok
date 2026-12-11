@@ -495,13 +495,12 @@ needed for Direct.
       Ordinary queries support `FilterExpr::AnyLinked` on a declared many-link
       of the current entity, including nested scopes. They preserve independent
       `And`, match page and exact-count semantics, and keep projections
-      unfiltered by the match. Explicit `MIN`/`MAX` on a root
-      link uses the children from one mandatory positive scope, including any
-      nested conditions; an ambiguous scope is rejected. The PostgreSQL
-      fixture covers split matches at both levels, nested negation, cursor/count,
-      matching aggregate order, and a tombstoned grandchild. Nested localized
-      scopes, owner-admitted multi-hop reads, and aggregate ordering by a scoped
-      grandchild's value remain pending. Storefront stays Direct; this work
+      unfiltered by the match. Explicit `MIN`/`MAX` uses values from the
+      matching chain when each hop on the order path has one mandatory positive
+      scope. The PostgreSQL fixture covers split matches, nested negation,
+      cursor/count, aggregate order that excludes unmatched values at both
+      levels, and a tombstoned grandchild. Nested localized scopes and
+      owner-admitted multi-hop reads remain pending. Storefront stays Direct; this work
       does not close the independent live M7 Events gate.
 - [ ] **Integrate locale and pagination.** Prove one identity per product across
       translations and links, requested/fallback display versus any-locale title match,
