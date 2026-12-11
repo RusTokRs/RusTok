@@ -545,8 +545,10 @@ needed for Direct.
       verifies ordering and continuation with these actual Pricing amounts.
       Its isolated schema is not a production Price projection. PostgreSQL
       now keeps a separate Pricing-owned base-price revision, including after
-      deletion of the last row. Reading prices and revision in one snapshot
-      and wiring refresh/delete into Index are still pending. Contextual
+      deletion of the last row. The embedded Pricing read returns an optional
+      price and that revision from one PostgreSQL snapshot. The harness tests
+      a Pricing commit between the amount and revision reads. Wiring live
+      refresh and deletion into Index is still pending. Contextual
       price-list, regional, quantity and time-window rules are not admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.

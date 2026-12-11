@@ -13,8 +13,8 @@ use rustok_product::{
     validate_product_variant_identity_list_response,
 };
 use sea_orm::{
-    AccessMode, ColumnTrait, ConnectionTrait, DatabaseBackend, DbErr, EntityTrait, QueryFilter,
-    QuerySelect, RuntimeErr, Statement, TransactionTrait,
+    AccessMode, ColumnTrait, ConnectionTrait, DatabaseBackend, DatabaseTransaction, DbErr,
+    EntityTrait, IsolationLevel, QueryFilter, QuerySelect, RuntimeErr, Statement, TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -40,12 +40,26 @@ pub struct StorefrontVariantBasePriceItem {
     pub price: Option<StorefrontCardPrice>,
 }
 
+/// Pricing base-price snapshot for one verified Variant. The version is independent
+/// of Product, Channel, currency selection and the presence of a display price.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VersionedStorefrontVariantBasePriceItem {
+    pub item: StorefrontVariantBasePriceItem,
+    pub base_price_revision: i64,
+}
+
+#[derive(Default)]
+struct StorefrontBasePriceRows {
+    prices: Vec<price::Model>,
+    revisions: HashMap<Uuid, i64>,
+}
+
 struct StorefrontBasePriceInput {
     product_ids: Vec<Uuid>,
     product_by_variant: HashMap<Uuid, Uuid>,
     currency: Option<String>,
     channel: String,
-    prices: Vec<price::Model>,
+    rows: StorefrontBasePriceRows,
 }
 
 #[async_trait]
@@ -68,10 +82,10 @@ impl PricingService {
         started: Instant,
     ) -> Result<Vec<StorefrontCardPriceItem>, PortError> {
         let input = self
-            .load_storefront_base_price_input(context, request, started)
+            .load_storefront_base_price_input(context, request, started, false)
             .await?;
         let mut prices = project_storefront_list_prices(
-            &input.prices,
+            &input.rows.prices,
             &input.product_by_variant,
             input.currency.as_deref(),
             Some(input.channel.as_str()),
@@ -102,6 +116,40 @@ impl PricingService {
         product_ids: Vec<Uuid>,
         currency_code: String,
     ) -> Result<Vec<StorefrontVariantBasePriceItem>, PortError> {
+        self.read_variant_base_prices(context, product_ids, currency_code, false)
+            .await
+            .map(|(items, _)| items)
+    }
+
+    /// Read the optional base price and its Pricing revision in one PostgreSQL
+    /// snapshot. Requires the revision migration; keeps Product and Channel
+    /// authority checks separate. No event publication or storefront cutover.
+    pub async fn read_versioned_storefront_variant_base_prices(
+        &self,
+        context: PortContext,
+        product_ids: Vec<Uuid>,
+        currency_code: String,
+    ) -> Result<Vec<VersionedStorefrontVariantBasePriceItem>, PortError> {
+        let (items, revisions) = self
+            .read_variant_base_prices(context, product_ids, currency_code, true)
+            .await?;
+        Ok(items
+            .into_iter()
+            .map(|item| VersionedStorefrontVariantBasePriceItem {
+                // A SKU with no counter starts at 1, including no-price SKUs.
+                base_price_revision: revisions.get(&item.variant_id).copied().unwrap_or(1),
+                item,
+            })
+            .collect())
+    }
+
+    async fn read_variant_base_prices(
+        &self,
+        context: PortContext,
+        product_ids: Vec<Uuid>,
+        currency_code: String,
+        versioned: bool,
+    ) -> Result<(Vec<StorefrontVariantBasePriceItem>, HashMap<Uuid, i64>), PortError> {
         let started = Instant::now();
         read_with_deadline(&context, async {
             let input = self
@@ -112,10 +160,11 @@ impl PricingService {
                         currency_code: Some(currency_code),
                     },
                     started,
+                    versioned,
                 )
                 .await?;
             let mut prices = project_storefront_base_prices(
-                &input.prices,
+                &input.rows.prices,
                 input.currency.as_deref(),
                 Some(input.channel.as_str()),
                 |variant_id| {
@@ -141,7 +190,7 @@ impl PricingService {
                 .collect::<Result<Vec<_>, PortError>>()?;
             result.sort_unstable_by_key(|item| (item.product_id, item.variant_id));
             remaining_context(&context, started)?;
-            Ok(result)
+            Ok((result, input.rows.revisions))
         })
         .await
     }
@@ -151,6 +200,7 @@ impl PricingService {
         context: &PortContext,
         request: StorefrontCardPriceRequest,
         started: Instant,
+        versioned: bool,
     ) -> Result<StorefrontBasePriceInput, PortError> {
         context.require_policy(PortCallPolicy::read())?;
         parse_port_tenant_id(context, OPERATION)?;
@@ -246,23 +296,18 @@ impl PricingService {
             .map(|sku| (sku.variant_id, sku.product_id))
             .collect();
         // INVARIANT: the selected Product owner proved all SKU IDs tenant-scoped above.
-        let prices = self
-            .load_card_price_rows(context, started, &product_by_variant)
+        let rows = self
+            .load_card_price_rows(context, started, &product_by_variant, versioned)
             .await?;
-        if prices.len() > MAX_PUBLIC_PRICE_CATALOG_ROWS {
-            return Err(PortError::new(
-                PortErrorKind::Conflict,
-                "pricing.storefront_card_price_row_limit",
-                "storefront card prices exceed the bounded row budget",
-                false,
-            ));
+        if rows.prices.len() > MAX_PUBLIC_PRICE_CATALOG_ROWS {
+            return Err(price_row_limit());
         }
         Ok(StorefrontBasePriceInput {
             product_ids: query.product_ids,
             product_by_variant,
             currency,
             channel,
-            prices,
+            rows,
         })
     }
 
@@ -271,7 +316,8 @@ impl PricingService {
         context: &PortContext,
         started: Instant,
         product_by_variant: &HashMap<Uuid, Uuid>,
-    ) -> Result<Vec<price::Model>, PortError> {
+        versioned: bool,
+    ) -> Result<StorefrontBasePriceRows, PortError> {
         let map_error = |error| match &error {
             DbErr::Query(RuntimeErr::SqlxError(driver))
             | DbErr::Exec(RuntimeErr::SqlxError(driver))
@@ -297,30 +343,60 @@ impl PricingService {
             .limit((MAX_PUBLIC_PRICE_CATALOG_ROWS + 1) as u64);
         remaining_context(context, started)?;
         if self.db.get_database_backend() != DatabaseBackend::Postgres {
-            return query.all(&self.db).await.map_err(map_error);
+            if versioned {
+                return Err(PortError::new(
+                    PortErrorKind::Unavailable,
+                    "pricing.base_price_revision_backend_unsupported",
+                    "versioned storefront base prices require PostgreSQL",
+                    false,
+                ));
+            }
+            return Ok(StorefrontBasePriceRows {
+                prices: query.all(&self.db).await.map_err(map_error)?,
+                ..Default::default()
+            });
         }
         let tx = self
             .db
-            .begin_with_config(None, Some(AccessMode::ReadOnly))
+            .begin_with_config(
+                versioned.then_some(IsolationLevel::RepeatableRead),
+                Some(AccessMode::ReadOnly),
+            )
             .await
             .map_err(map_error)?;
         let result = async {
-            let remaining = remaining_context(context, started)?.deadline_ms.unwrap_or_default();
-            let sql_budget = remaining.saturating_sub((remaining / 4).clamp(1, 25));
-            if sql_budget == 0 {
-                return Err(PortError::timeout("pricing.storefront_card_sql_deadline", "Pricing card SQL deadline elapsed"));
+            set_card_sql_budget(&tx, context, started, map_error).await?;
+            let prices = query.all(&tx).await.map_err(map_error)?;
+            let mut revisions = HashMap::new();
+            if versioned {
+                if prices.len() > MAX_PUBLIC_PRICE_CATALOG_ROWS {
+                    return Err(price_row_limit());
+                }
+                set_card_sql_budget(&tx, context, started, map_error).await?;
+                let variant_ids: Vec<_> = product_by_variant.keys().copied().collect();
+                let rows = tx.query_all_raw(Statement::from_sql_and_values(
+                    DatabaseBackend::Postgres,
+                    "SELECT variant_id, revision FROM pricing_base_price_revisions WHERE variant_id = ANY($1::uuid[])",
+                    [variant_ids.into()],
+                )).await.map_err(map_error)?;
+                for row in rows {
+                    let variant_id = row.try_get("", "variant_id").map_err(map_error)?;
+                    let revision = row.try_get("", "revision").map_err(map_error)?;
+                    if revision <= 0 {
+                        return Err(PortError::invariant_violation(
+                            "pricing.base_price_revision_invalid",
+                            "stored base-price revision must be positive",
+                        ));
+                    }
+                    revisions.insert(variant_id, revision);
+                }
             }
-            tx.execute_raw(Statement::from_sql_and_values(
-                DatabaseBackend::Postgres,
-                "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::bigint, 0), $1::bigint), $1::bigint)::text, true) FROM pg_settings WHERE name = 'statement_timeout'",
-                [(sql_budget as i64).into()],
-            )).await.map_err(map_error)?;
-            query.all(&tx).await.map_err(map_error)
+            Ok(StorefrontBasePriceRows { prices, revisions })
         }.await;
         match result {
-            Ok(prices) => {
+            Ok(rows) => {
                 tx.commit().await.map_err(map_error)?;
-                Ok(prices)
+                Ok(rows)
             }
             Err(error) => {
                 tx.rollback().await.map_err(map_error)?;
@@ -328,6 +404,41 @@ impl PricingService {
             }
         }
     }
+}
+
+async fn set_card_sql_budget(
+    tx: &DatabaseTransaction,
+    context: &PortContext,
+    started: Instant,
+    map_error: impl Fn(DbErr) -> PortError,
+) -> Result<(), PortError> {
+    let remaining = remaining_context(context, started)?
+        .deadline_ms
+        .unwrap_or_default();
+    let sql_budget = remaining.saturating_sub((remaining / 4).clamp(1, 25));
+    if sql_budget == 0 {
+        return Err(PortError::timeout(
+            "pricing.storefront_card_sql_deadline",
+            "Pricing card SQL deadline elapsed",
+        ));
+    }
+    tx.execute_raw(Statement::from_sql_and_values(
+        DatabaseBackend::Postgres,
+        "SELECT set_config('statement_timeout', LEAST(COALESCE(NULLIF(setting::bigint, 0), $1::bigint), $1::bigint)::text, true) FROM pg_settings WHERE name = 'statement_timeout'",
+        [(sql_budget as i64).into()],
+    ))
+    .await
+    .map_err(map_error)?;
+    Ok(())
+}
+
+fn price_row_limit() -> PortError {
+    PortError::new(
+        PortErrorKind::Conflict,
+        "pricing.storefront_card_price_row_limit",
+        "storefront card prices exceed the bounded row budget",
+        false,
+    )
 }
 
 fn validate_card_price(

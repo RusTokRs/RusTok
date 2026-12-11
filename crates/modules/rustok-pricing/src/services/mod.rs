@@ -18,6 +18,7 @@ pub use pricing::{
     StorefrontPricingPrice, StorefrontPricingProductDetail, StorefrontPricingProductList,
     StorefrontPricingProductListItem, StorefrontPricingProductTranslation,
     StorefrontPricingVariant, StorefrontVariantBasePriceItem,
+    VersionedStorefrontVariantBasePriceItem,
 };
 pub use translation::{
     PriceListTranslationExactLocaleApply, PriceListTranslationExactLocaleApplyReceipt,

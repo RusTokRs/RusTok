@@ -489,12 +489,48 @@ mod m8_base_price {
         writer.execute_unprepared(&format!(
             "INSERT INTO prices (id, variant_id, currency_code, amount, amount_decimal, min_quantity) VALUES ('{BULK}', '{VARIANT_B_ID}', 'USD', 3000, 30.00, 2)"
         )).await?;
+        let service = PricingService::new(
+            database.source.clone(),
+            TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
+        );
+        let context = PortContext::new(
+            TENANT_ID.to_string(),
+            PortActor::service("m8-pricing-proof"),
+            "en",
+            "m8-pricing-proof",
+        )
+        .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
+        .with_channel("beta")
+        .with_deadline(Duration::from_secs(10));
+        let read_untouched = || {
+            service.read_versioned_storefront_variant_base_prices(
+                context.clone(),
+                vec![PRODUCT_B_ID],
+                "USD".to_owned(),
+            )
+        };
+        // Missing revision storage must not be mistaken for an untouched SKU.
+        assert_eq!(
+            read_untouched().await.unwrap_err().kind,
+            rustok_api::PortErrorKind::Unavailable
+        );
         revision_migration
             .ok_or("base revision migration missing")?
             .up(&manager)
             .await?;
         assert_eq!(base_revision(writer, VARIANT_A_ID).await?, Some(1));
         assert_eq!(base_revision(writer, VARIANT_B_ID).await?, None);
+
+        let untouched = read_untouched().await?;
+        assert_eq!(untouched.len(), 1);
+        assert_eq!(untouched[0].item.variant_id, VARIANT_B_ID);
+        assert_eq!(
+            (
+                untouched[0].item.price.as_ref(),
+                untouched[0].base_price_revision
+            ),
+            (None, 1)
+        );
 
         writer.execute_unprepared(&format!(
             "UPDATE prices SET updated_at = clock_timestamp() WHERE id = '{BASE}'; UPDATE prices SET amount = 2900, amount_decimal = 29.00 WHERE id = '{BULK}'"
@@ -567,19 +603,87 @@ mod m8_base_price {
         .with_claim(STOREFRONT_CARD_PRICE_READ_CLAIM)
         .with_channel("alpha")
         .with_deadline(Duration::from_secs(10));
-        let prices = service
+        let read_versioned = || {
+            service.read_versioned_storefront_variant_base_prices(
+                context.clone(),
+                vec![PRODUCT_A_ID, PRODUCT_B_ID],
+                "USD".to_owned(),
+            )
+        };
+        let prices = read_versioned().await?;
+        assert_eq!(prices.len(), 3);
+        assert!(prices.iter().all(|row| {
+            row.item
+                .price
+                .as_ref()
+                .is_some_and(|price| price.currency_code == "USD")
+        }));
+        let scoped_price_id = Uuid::from_u128(702);
+        let writer = database.writer.begin().await?;
+        writer
+            .execute_unprepared("LOCK TABLE pricing_base_price_revisions IN ACCESS EXCLUSIVE MODE")
+            .await?;
+        writer.execute_unprepared(&format!(
+            "UPDATE prices SET amount = 2450, amount_decimal = 24.50 WHERE id = '{scoped_price_id}'"
+        )).await?;
+
+        // The plain Pricing read must not acquire a lock on the version table.
+        let plain = service
             .read_storefront_variant_base_prices(
-                context,
+                context.clone(),
                 vec![PRODUCT_A_ID, PRODUCT_B_ID],
                 "USD".to_owned(),
             )
             .await?;
-        assert_eq!(prices.len(), 3);
-        assert!(prices.iter().all(|row| {
-            row.price
-                .as_ref()
-                .is_some_and(|price| price.currency_code == "USD")
-        }));
+        assert!(plain.iter().eq(prices.iter().map(|row| &row.item)));
+
+        // Wait for the reader to finish its amount query and reach the blocked revision
+        // query, then commit. READ COMMITTED would incorrectly pair 22.50 with revision 6.
+        let release = async {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                for _ in 0..500 {
+                    let waiting = writer.query_one_raw(Statement::from_string(
+                        DbBackend::Postgres,
+                        "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation = 'pricing_base_price_revisions'::regclass AND NOT granted) AS waiting",
+                    )).await?.ok_or("missing PostgreSQL lock probe")?;
+                    if waiting.try_get::<bool>("", "waiting")? {
+                        return Ok::<_, Box<dyn Error + Send + Sync>>(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err("Pricing revision read never reached the expected lock".into())
+            }).await??;
+            writer.commit().await?;
+            Ok::<_, Box<dyn Error + Send + Sync>>(())
+        };
+        let (during_commit, ()) = tokio::try_join!(
+            async { Ok::<_, Box<dyn Error + Send + Sync>>(read_versioned().await?) },
+            release,
+        )?;
+        assert_eq!(during_commit, prices);
+        let after_commit = read_versioned().await?;
+        let sku_a =
+            |rows: &[rustok_pricing::VersionedStorefrontVariantBasePriceItem]| -> TestResult<_> {
+                let row = rows
+                    .iter()
+                    .find(|row| row.item.variant_id == VARIANT_A_ID)
+                    .ok_or("missing verified SKU")?;
+                Ok((
+                    row.item.price.as_ref().map(|price| price.amount),
+                    row.base_price_revision,
+                ))
+            };
+        assert_eq!(sku_a(&prices)?, (Some(Decimal::new(2250, 2)), 5));
+        assert_eq!(sku_a(&after_commit)?, (Some(Decimal::new(2450, 2)), 6));
+
+        database
+            .writer
+            .execute_unprepared(&format!(
+                "DELETE FROM prices WHERE variant_id = '{VARIANT_A_ID}'"
+            ))
+            .await?;
+        let after_delete = read_versioned().await?;
+        assert_eq!(sku_a(&after_delete)?, (None, 10));
 
         // Disposable schema for one frozen channel/currency. Do not add these
         // fields to Product's records or publish an unversioned live source.
@@ -644,13 +748,15 @@ mod m8_base_price {
         let rows = prices
             .iter()
             .map(|row| IndexRecord {
-                key: key(&variant_schema, row.variant_id),
-                source_version: 1,
+                key: key(&variant_schema, row.item.variant_id),
+                source_version: u64::try_from(row.base_price_revision)
+                    .expect("positive Pricing revision"),
                 fields: BTreeMap::from([
-                    (id.clone(), IndexValue::Uuid(row.variant_id)),
+                    (id.clone(), IndexValue::Uuid(row.item.variant_id)),
                     (
                         amount.clone(),
-                        row.price
+                        row.item
+                            .price
                             .as_ref()
                             .map_or(IndexValue::Null, |price| IndexValue::Decimal(price.amount)),
                     ),
@@ -668,10 +774,10 @@ mod m8_base_price {
                             name: variants.clone(),
                             targets: prices
                                 .iter()
-                                .filter(|row| row.product_id == product_id)
+                                .filter(|row| row.item.product_id == product_id)
                                 .map(|row| LinkedEntityKey {
                                     schema: variant_schema.clone(),
-                                    entity_id: row.variant_id,
+                                    entity_id: row.item.variant_id,
                                     locale: None,
                                 })
                                 .collect(),

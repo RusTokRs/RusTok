@@ -27,10 +27,12 @@ quantity-specific rows do not contribute; moving a row into or out of base
 scope does. An update to timestamps alone does not advance the counter.
 
 The counter survives losing every price row, including Product Variant
-deletion. It is not an event or an Index record. A live adapter must read the
-amounts and counter in one snapshot, independently verify the selected Channel
-and Product identities, and reconcile versioned deletions before admitting a
-candidate. Do not roll back the counter migration after a consumer publishes
+deletion. It is not an event or an Index record. The embedded versioned read
+uses one repeatable PostgreSQL snapshot for both optional price and counter,
+after separately validating the selected Channel and Product identities. The
+counter covers all base rows for the SKU, not just the requested currency or
+channel. Live publication and reconciliation of deletions are still pending.
+Do not roll back the counter migration after a consumer publishes
 its versions without fencing and rebuilding that projection. SQLite is
 unchanged; no consumer uses this counter there.
 

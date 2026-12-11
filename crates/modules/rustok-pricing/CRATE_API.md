@@ -38,7 +38,12 @@
   It applies the existing storefront card channel policy for each SKU, without
   collapsing variants to a Product minimum. It does not include price lists,
   quantity/region rules, or act as a quote, a persisted Index projection, or
-  a new gRPC operation.
+  a new gRPC operation. The separate
+  `PricingService::read_versioned_storefront_variant_base_prices` returns
+  `VersionedStorefrontVariantBasePriceItem` with the same price/absence and a
+  positive Pricing-owned SKU revision from one read-only PostgreSQL snapshot.
+  Missing counters default to 1; missing storage fails the read. The ordinary
+  card and unversioned Variant APIs do not require this migration.
 - `PricingWritePort` operations: `upsert_variant_price`, `set_price_list_scope`,
   `apply_variant_discount`, `set_price_list_percentage_rule`.
 

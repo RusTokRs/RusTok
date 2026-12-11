@@ -291,6 +291,11 @@ cheap unmatched Variant: it ranks first without a Variant scope, but second
 with the scope, after Product B's exact USD 15.25 cursor. Both Variant prices
 remain visible in the result projection.
 
-The fixture copies one immutable view and uses the normal Index mutation and
-query ports. It does not assign Price freshness to Product revisions, publish
-a live Price source, or establish cutover, cross-snapshot or expiry semantics.
+The fixture copies one immutable Pricing snapshot and uses the normal Index
+mutation and query ports. It pauses the revision query under a real PostgreSQL
+lock, commits a new price and revision, and proves the in-flight read returns
+the old pair intact. A new read returns the new pair; deleting the last base
+price keeps an advanced revision with no amount. A separate fixture verifies
+revision 1 for an untouched SKU and failure when the revision migration is
+missing. These checks do not assign Price freshness to Product revisions,
+publish a live Price source, or establish cutover or expiry semantics.
