@@ -3,7 +3,7 @@ use std::time::Duration;
 use rustok_events::ContractEventEnvelope;
 use rustok_outbox::OutboxConsumer;
 use sea_orm::{
-    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, Statement,
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, QueryResult, Statement,
     TransactionTrait, Value as SqlValue,
 };
 use thiserror::Error;
@@ -114,6 +114,8 @@ pub struct SocialGraphIndexDlqReceipt {
 pub enum SocialGraphIndexDlqPublishClaim {
     Claimed,
     Busy,
+    /// The prior send may have reached the broker; lease expiry is not replay permission.
+    ReconciliationRequired,
     AlreadyPublished,
     AlreadyAcknowledged,
 }
@@ -356,8 +358,14 @@ impl SocialGraphIndexDlqReceiptStore {
             SocialGraphIndexDlqReceiptState::Acknowledged => {
                 return Ok(SocialGraphIndexDlqPublishClaim::AlreadyAcknowledged);
             }
-            SocialGraphIndexDlqReceiptState::Reserved
-            | SocialGraphIndexDlqReceiptState::Publishing => {}
+            SocialGraphIndexDlqReceiptState::Publishing => {
+                return if publishing_claim_expired(&row)? {
+                    Ok(SocialGraphIndexDlqPublishClaim::ReconciliationRequired)
+                } else {
+                    Ok(SocialGraphIndexDlqPublishClaim::Busy)
+                };
+            }
+            SocialGraphIndexDlqReceiptState::Reserved => {}
         }
 
         let mut claim_values = vec![
@@ -395,6 +403,7 @@ impl SocialGraphIndexDlqReceiptStore {
                     "DLQ receipt disappeared after failed claim".to_owned(),
                 )
             })?;
+        let claim_expired = publishing_claim_expired(&current)?;
         let current = decode_and_validate_receipt(&current, identity, backend)?;
         Ok(match current.state {
             SocialGraphIndexDlqReceiptState::Published => {
@@ -403,29 +412,12 @@ impl SocialGraphIndexDlqReceiptStore {
             SocialGraphIndexDlqReceiptState::Acknowledged => {
                 SocialGraphIndexDlqPublishClaim::AlreadyAcknowledged
             }
-            SocialGraphIndexDlqReceiptState::Reserved
-            | SocialGraphIndexDlqReceiptState::Publishing => SocialGraphIndexDlqPublishClaim::Busy,
+            SocialGraphIndexDlqReceiptState::Reserved => SocialGraphIndexDlqPublishClaim::Busy,
+            SocialGraphIndexDlqReceiptState::Publishing if claim_expired => {
+                SocialGraphIndexDlqPublishClaim::ReconciliationRequired
+            }
+            SocialGraphIndexDlqReceiptState::Publishing => SocialGraphIndexDlqPublishClaim::Busy,
         })
-    }
-
-    pub async fn release_claim(
-        &self,
-        identity: &SocialGraphIndexDlqIdentity,
-        publisher_id: Uuid,
-    ) -> Result<(), SocialGraphIndexDlqReceiptError> {
-        let backend = self.db.get_database_backend();
-        ensure_supported_backend(backend)?;
-        let mut values = vec![uuid_value(publisher_id, backend)];
-        values.extend(receipt_key_values(identity, backend));
-        self.db
-            .execute_raw(Statement::from_sql_and_values(
-                backend,
-                release_claim_sql(backend),
-                values,
-            ))
-            .await
-            .map_err(storage_error)?;
-        Ok(())
     }
 
     pub(crate) async fn mark_published_and_acknowledge_outbox(
@@ -601,6 +593,13 @@ fn decode_and_validate_receipt(
     })
 }
 
+fn publishing_claim_expired(
+    row: &QueryResult,
+) -> Result<bool, SocialGraphIndexDlqReceiptError> {
+    row.try_get("", "publishing_claim_expired")
+        .map_err(storage_error)
+}
+
 fn validate_identity_part(
     field: &'static str,
     value: &str,
@@ -735,7 +734,9 @@ fn select_receipt_sql(backend: DbBackend, lock: bool) -> String {
     format!(
         "SELECT tenant_id, consumer_group, event_id, source_stream, source_topic, \
          CAST(source_partition AS BIGINT) AS source_partition, source_offset, payload, stable_error_code, \
-         CAST(projection_attempt_count AS BIGINT) AS projection_attempt_count, state \
+         CAST(projection_attempt_count AS BIGINT) AS projection_attempt_count, state, \
+         COALESCE(state = 'publishing' AND lease_expires_at <= CURRENT_TIMESTAMP, FALSE) \
+         AS publishing_claim_expired \
          FROM social_graph_index_dlq_receipts \
          WHERE tenant_id = {prefix}1 AND consumer_group = {prefix}2 AND event_id = {prefix}3 LIMIT 1{lock}"
     )
@@ -745,14 +746,7 @@ fn claim_receipt_sql(backend: DbBackend) -> String {
     let prefix = placeholder_prefix(backend);
     let lease_expires = lease_expires_expression(backend, 2);
     format!(
-        "UPDATE social_graph_index_dlq_receipts SET state = 'publishing', publisher_id = {prefix}1, lease_expires_at = {lease_expires}, updated_at = CURRENT_TIMESTAMP WHERE tenant_id = {prefix}3 AND consumer_group = {prefix}4 AND event_id = {prefix}5 AND (state = 'reserved' OR (state = 'publishing' AND lease_expires_at <= CURRENT_TIMESTAMP))"
-    )
-}
-
-fn release_claim_sql(backend: DbBackend) -> String {
-    let prefix = placeholder_prefix(backend);
-    format!(
-        "UPDATE social_graph_index_dlq_receipts SET state = 'reserved', publisher_id = NULL, lease_expires_at = NULL, updated_at = CURRENT_TIMESTAMP WHERE publisher_id = {prefix}1 AND tenant_id = {prefix}2 AND consumer_group = {prefix}3 AND event_id = {prefix}4 AND state = 'publishing'"
+        "UPDATE social_graph_index_dlq_receipts SET state = 'publishing', publisher_id = {prefix}1, lease_expires_at = {lease_expires}, updated_at = CURRENT_TIMESTAMP WHERE tenant_id = {prefix}3 AND consumer_group = {prefix}4 AND event_id = {prefix}5 AND state = 'reserved'"
     )
 }
 
@@ -1070,6 +1064,68 @@ mod tests {
                 .unwrap(),
             SocialGraphIndexDlqPublishClaim::AlreadyAcknowledged
         );
+    }
+
+    #[tokio::test]
+    async fn expired_publishing_claim_requires_reconciliation_without_reclaim() {
+        let (db, store) = sqlite_store().await;
+        let envelope = relation_envelope();
+        let identity = identity(envelope.tenant_id(), envelope.id(), vec![7, 8, 9]);
+        let original_publisher = Uuid::new_v4();
+        let replacement_publisher = Uuid::new_v4();
+
+        assert_eq!(
+            store
+                .reserve_and_claim(
+                    &identity,
+                    "social_graph.index.envelope_invalid",
+                    1,
+                    original_publisher,
+                    Duration::from_secs(30),
+                )
+                .await
+                .unwrap(),
+            SocialGraphIndexDlqPublishClaim::Claimed
+        );
+
+        let backend = db.get_database_backend();
+        db.execute_raw(Statement::from_sql_and_values(
+            backend,
+            "UPDATE social_graph_index_dlq_receipts \
+             SET lease_expires_at = datetime('now', '-1 seconds') \
+             WHERE tenant_id = ?1 AND consumer_group = ?2 AND event_id = ?3",
+            receipt_key_values(&identity, backend),
+        ))
+        .await
+        .unwrap();
+
+        assert_eq!(
+            store
+                .reserve_and_claim(
+                    &identity,
+                    "social_graph.index.envelope_invalid",
+                    1,
+                    replacement_publisher,
+                    Duration::from_secs(30),
+                )
+                .await
+                .unwrap(),
+            SocialGraphIndexDlqPublishClaim::ReconciliationRequired,
+            "an expired ambiguous send must never authorize another publication"
+        );
+        assert_eq!(
+            store.find(&identity).await.unwrap().unwrap().state,
+            SocialGraphIndexDlqReceiptState::Publishing
+        );
+        assert!(matches!(
+            store.mark_published(&identity, replacement_publisher).await,
+            Err(SocialGraphIndexDlqReceiptError::ClaimLost)
+        ));
+
+        store
+            .mark_published(&identity, original_publisher)
+            .await
+            .expect("the original publisher may settle its still-fenced claim");
     }
 
     #[tokio::test]
