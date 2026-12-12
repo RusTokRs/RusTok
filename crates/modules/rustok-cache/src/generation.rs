@@ -95,6 +95,7 @@ struct CacheGenerationMetrics {
 /// store rejects new namespaces after a bounded capacity is reached.
 #[derive(Clone)]
 pub struct CacheNamespaceGenerationStore {
+    redis_required: bool,
     #[cfg(feature = "redis-cache")]
     redis_client: Option<redis::Client>,
     local: Arc<StdMutex<HashMap<String, u64>>>,
@@ -108,6 +109,7 @@ impl CacheNamespaceGenerationStore {
     #[cfg(feature = "redis-cache")]
     fn new(redis_client: Option<redis::Client>) -> Self {
         Self {
+            redis_required: redis_client.is_some(),
             redis_client,
             local: Arc::new(StdMutex::new(HashMap::new())),
             max_local_snapshots: DEFAULT_MAX_LOCAL_GENERATION_SNAPSHOTS,
@@ -120,6 +122,7 @@ impl CacheNamespaceGenerationStore {
     #[cfg(not(feature = "redis-cache"))]
     fn new() -> Self {
         Self {
+            redis_required: false,
             local: Arc::new(StdMutex::new(HashMap::new())),
             max_local_snapshots: DEFAULT_MAX_LOCAL_GENERATION_SNAPSHOTS,
             operation_timeout: DEFAULT_GENERATION_OPERATION_TIMEOUT,
@@ -290,6 +293,11 @@ impl CacheNamespaceGenerationStore {
             }
         }
 
+        if self.redis_required {
+            self.metrics.read_failures.fetch_add(1, Ordering::Relaxed);
+            return Err(CacheGenerationError::Redis("Redis generation client unavailable".to_string()));
+        }
+
         Ok(CacheNamespaceGeneration {
             value: self.local_snapshot(&namespace_key).unwrap_or(0),
             source: CacheGenerationSource::LocalOnly,
@@ -330,6 +338,11 @@ impl CacheNamespaceGenerationStore {
                     return Err(error);
                 }
             }
+        }
+
+        if self.redis_required {
+            self.metrics.bump_failures.fetch_add(1, Ordering::Relaxed);
+            return Err(CacheGenerationError::Redis("Redis generation client unavailable".to_string()));
         }
 
         let value = {
@@ -559,9 +572,10 @@ impl CacheService {
         registry.remove(&identity_key);
 
         #[cfg(feature = "redis-cache")]
-        let store = CacheNamespaceGenerationStore::new(self.redis_client().cloned());
+        let mut store = CacheNamespaceGenerationStore::new(self.redis_client().cloned());
         #[cfg(not(feature = "redis-cache"))]
-        let store = CacheNamespaceGenerationStore::new();
+        let mut store = CacheNamespaceGenerationStore::new();
+        store.redis_required = self.redis_configuration_present();
 
         if registry.len() >= DEFAULT_MAX_SHARED_GENERATION_STORES {
             tracing::error!(
@@ -736,7 +750,7 @@ mod tests {
 
     #[tokio::test]
     async fn service_handles_share_generation_snapshots_without_cross_service_aliasing() {
-        let first_service = CacheService::from_url(Some("://invalid-first-redis-url"));
+        let first_service = CacheService::from_mode(crate::CacheDeploymentMode::Memory, None);
         let first_handle = first_service.namespace_generations();
         first_handle.seed_local("shared-handle", 9).unwrap();
 
@@ -751,7 +765,7 @@ mod tests {
             9
         );
 
-        let second_service = CacheService::from_url(Some("://invalid-second-redis-url"));
+        let second_service = CacheService::from_mode(crate::CacheDeploymentMode::Memory, None);
         assert_eq!(
             second_service
                 .namespace_generations()
@@ -761,6 +775,18 @@ mod tests {
                 .value(),
             0
         );
+    }
+
+    #[tokio::test]
+    async fn unavailable_required_redis_never_creates_a_local_generation_authority() {
+        let service = CacheService::from_mode(
+            crate::CacheDeploymentMode::Redis,
+            Some("://invalid-target"),
+        );
+        let generations = service.namespace_generations();
+        assert!(matches!(generations.read("required").await, Err(CacheGenerationError::Redis(_))));
+        assert!(matches!(generations.bump("required").await, Err(CacheGenerationError::Redis(_))));
+        assert_eq!(generations.local_snapshot_count(), 0);
     }
 
     #[test]
