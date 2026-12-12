@@ -380,6 +380,18 @@ fn ensure_single_frame(
             }
             1
         }
+        ImageFormat::Tiff => {
+            // image's TIFF adapter exposes only the first raster. Consult
+            // the same underlying codec's IFD chain without decoding later
+            // pages, so a single-frame recipe cannot silently discard them.
+            let decoder = tiff::decoder::Decoder::new(Cursor::new(input))
+                .map_err(|_| ImageProcessingError::InvalidRecipe(
+                    "invalid TIFF rendition input".to_string(),
+                ))?;
+            let (width, height) = decoder.dimensions();
+            validate_dimensions(width, height, limits)?;
+            usize::from(decoder.more_images()) + 1
+        }
         _ => 1,
     };
     if frames > limits.max_frames {
@@ -910,6 +922,37 @@ mod tests {
             process_image(&input, &recipe(), ImageProcessingLimits::default()),
             Err(ImageProcessingError::FrameLimit { .. })
         ));
+    }
+
+    #[test]
+    fn multipage_tiff_is_rejected_without_flattening() {
+        let mut input = Cursor::new(Vec::new());
+        let limits = ImageProcessingLimits::default();
+        let mut output_recipe = recipe();
+        output_recipe.resize = None;
+        {
+            let mut encoder = tiff::encoder::TiffEncoder::new(&mut input).unwrap();
+            encoder.write_image::<tiff::encoder::colortype::RGB8>(
+                2, 1, &[255, 0, 0, 0, 255, 0],
+            ).unwrap();
+            encoder.write_image::<tiff::encoder::colortype::RGB8>(
+                1, 1, &[0, 0, 255],
+            ).unwrap();
+        }
+        // Upload admission still accepts the intact multipage original.
+        assert_eq!(validate_upload_image(input.get_ref(), limits).unwrap(), (2, 1));
+        assert!(matches!(
+            process_image(input.get_ref(), &output_recipe, limits),
+            Err(ImageProcessingError::FrameLimit { actual_at_least: 2, max: 1 })
+        ));
+
+        let mut single = Cursor::new(Vec::new());
+        tiff::encoder::TiffEncoder::new(&mut single).unwrap()
+            .write_image::<tiff::encoder::colortype::RGB8>(
+                2, 1, &[255, 0, 0, 0, 255, 0],
+            ).unwrap();
+        let output = process_image(single.get_ref(), &output_recipe, limits).unwrap();
+        assert_eq!((output.width, output.height), (2, 1));
     }
 
     #[test]
