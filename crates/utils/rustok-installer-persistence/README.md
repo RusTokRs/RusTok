@@ -18,7 +18,11 @@ the schema created by `rustok-migrations`.
 - Claim installer sessions once and fail closed while an unreconciled session
   (including `recovery_required`) remains; lease expiry alone does not release
   global admission.
-- Persist and read redacted, idempotent step receipts.
+- Persist and read redacted step receipts. Within an attempt, each step has one
+  immutable receipt. The current fenced owner can replay matching evidence,
+  including after the attempt is terminal, without changing timestamps or
+  appending another row. Conflicting evidence and ambiguous existing receipts
+  fail closed.
 - Prepare PostgreSQL/SQLite targets and apply the composed platform migrator.
 - Compose tenant, identity, RBAC, and module lifecycle writers for typed seed
   profiles and administrator provisioning without duplicating them in HTTP or

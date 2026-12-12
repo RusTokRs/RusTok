@@ -5,7 +5,8 @@ use rustok_installer::{
 };
 use sea_orm::{
     AccessMode, ActiveModelTrait, ActiveValue::Set, ColumnTrait, DatabaseConnection,
-    DatabaseTransaction, EntityTrait, IsolationLevel, QueryFilter, QueryOrder, TransactionTrait,
+    DatabaseTransaction, EntityTrait, IsolationLevel, QueryFilter, QueryOrder, QuerySelect,
+    TransactionTrait,
 };
 use uuid::Uuid;
 
@@ -338,6 +339,37 @@ impl InstallerPersistenceService {
                 session.id
             ))
         })?;
+        // The owner/generation fence has acquired the session row lock
+        // (or SQLite writer slot), so compare and insert are serialized.
+        let existing = install_step_receipt::Entity::find()
+            .filter(install_step_receipt::Column::SessionId.eq(session.id))
+            .filter(install_step_receipt::Column::AttemptGeneration.eq(session.attempt_generation))
+            .filter(install_step_receipt::Column::Step.eq(&step))
+            .limit(2)
+            .all(&txn)
+            .await?;
+        match existing.as_slice() {
+            [] => {}
+            [previous]
+                if previous.outcome == outcome
+                    && previous.input_checksum == receipt.input_checksum
+                    && previous.diagnostics == receipt.diagnostics
+                    && previous.installer_version == receipt.installer_version =>
+            {
+                let replay = previous.clone();
+                // A retry may construct a new timestamp. Retain the original
+                // recorded evidence without touching the session timestamp.
+                txn.rollback().await?;
+                return Ok(replay);
+            }
+            _ => {
+                return Err(sea_orm::DbErr::Custom(format!(
+                    "installer receipt conflict for session {} attempt {} step {step}",
+                    session.id, session.attempt_generation
+                )));
+            }
+        }
+
         if matches!(
             current_state,
             InstallState::Completed

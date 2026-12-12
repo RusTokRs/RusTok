@@ -444,6 +444,44 @@ async fn receipt_persistence_and_conversion_is_bound_to_the_current_attempt() {
     assert_eq!(model.outcome, "success");
     assert_eq!(model.input_checksum, "sha256:abc123def456");
 
+    let mut replay = receipt.clone();
+    replay.created_at += chrono::Duration::seconds(1);
+    let repeated = service
+        .record_receipt(&session_record(&locked), &replay)
+        .await
+        .expect("matching payload replays the original receipt");
+    assert_eq!(repeated, model);
+
+    let mut changed = replay.clone();
+    changed.diagnostics = serde_json::json!({ "checked_paths": 3 });
+    assert!(
+        service
+            .record_receipt(&session_record(&locked), &changed)
+            .await
+            .expect_err("different evidence cannot replace the receipt")
+            .to_string()
+            .contains("installer receipt conflict")
+    );
+
+    let terminal = service
+        .set_state(&session_record(&locked), InstallState::RecoveryRequired)
+        .await
+        .expect("quarantine the attempt");
+    let repeated = service
+        .record_receipt(&session_record(&terminal), &replay)
+        .await
+        .expect("terminal attempts may replay without appending");
+    assert_eq!(repeated, model);
+    replay.step = InstallStep::Config;
+    assert!(
+        service
+            .record_receipt(&session_record(&terminal), &replay)
+            .await
+            .expect_err("terminal attempts cannot append")
+            .to_string()
+            .contains("cannot accept receipts")
+    );
+
     let items = service
         .list_receipts(locked.id)
         .await
