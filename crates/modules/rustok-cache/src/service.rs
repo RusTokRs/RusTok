@@ -230,7 +230,14 @@ impl CacheService {
         url: Option<&str>,
         options: CacheBackendOptions,
     ) -> Self {
-        let redis_url = mode.resolve_url(url);
+        Self::from_resolved_mode(mode, mode.resolve_url(url), options)
+    }
+
+    fn from_resolved_mode(
+        mode: CacheDeploymentMode,
+        redis_url: Option<String>,
+        options: CacheBackendOptions,
+    ) -> Self {
         let redis_required = mode.requires_redis(redis_url.as_deref());
         #[cfg(feature = "redis-cache")]
         let redis_client = redis_url
@@ -1667,6 +1674,27 @@ mod tests {
         assert_eq!(message.key, "key-1");
         assert_eq!(outcome.local_subscribers, 1);
         assert!(!outcome.redis_published);
+    }
+
+    #[tokio::test]
+    async fn explicit_redis_without_target_stays_unavailable_instead_of_becoming_memory() {
+        // Inject the already resolved target to avoid modifying global environment.
+        let service = CacheService::from_resolved_mode(
+            CacheDeploymentMode::Redis, None, CacheBackendOptions::default(),
+        );
+        assert!(service.redis_url().is_none());
+        assert!(service.redis_configuration_present());
+        assert!(!service.redis_client_initialized());
+        let status = service.redis_status().await;
+        assert!(status.is_degraded());
+        assert!(status.last_error.unwrap().contains("requires a configured target"));
+        assert_eq!(service.settings_projection().mode, crate::DEFAULT_REDIS_MODE);
+        assert!(service.settings_projection().redis_host.is_empty());
+        assert!(service.namespace_generations().bump("required").await.is_err());
+        assert!(matches!(
+            service.publish_invalidation(CacheInvalidationMessage::new("cache.test", "key")).await,
+            Err(CacheInvalidationError::SharedTransport { .. })
+        ));
     }
 
     #[tokio::test]
