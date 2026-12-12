@@ -431,6 +431,14 @@ mod tests {
             }
         }
 
+        let preparation = rustok_iggy::IggyDrainObserver::connect(old_config.clone(), &old_route).await?;
+        let prepared = transport.prepare_initial_subscription_inventory(
+            &slot, &preparation, &groups, Uuid::new_v4(),
+        ).await;
+        let closed = preparation.shutdown().await;
+        prepared?;
+        closed?;
+
         let effects = Arc::new(RecordingEffects {
             unavailable: AtomicBool::new(false),
             completed: AtomicUsize::new(0),
