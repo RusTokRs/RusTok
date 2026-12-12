@@ -34,6 +34,8 @@ mod translation_progress;
 pub mod translation_target;
 
 #[cfg(feature = "server")]
+mod buyer_revision;
+#[cfg(feature = "server")]
 pub mod dto;
 #[cfg(feature = "server")]
 pub mod entities;
@@ -52,6 +54,8 @@ pub mod graphql_root;
 pub mod migrations;
 #[cfg(feature = "server")]
 pub mod module;
+#[cfg(feature = "server")]
+pub use buyer_revision::lock_buyer_seller_revision;
 #[cfg(feature = "server")]
 mod operational_read;
 #[cfg(feature = "server")]

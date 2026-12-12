@@ -666,7 +666,10 @@ needed for Direct.
       cursor and exact count; category admission stays with Product. An
       in-stock cheap rival offer cannot change the selected seller's order
       or keep a withdrawn listing in the result. This is a fixed comparison,
-      not admission of a live buyer route or a Marketplace offer projection.
+      not admission of a live buyer route. A separate publisher can stage
+      retained Listing identities in another Index database, including
+      withdrawal tombstones when the Seller is suspended without a terms change.
+      Staged data does not establish current buyer visibility on its own.
       Do not derive eligibility from the Product seller field.
 
       See the [combined load profile](#m8---commerce-scale-slice) for the
@@ -1158,13 +1161,20 @@ rows or tombstones, canonical Variant → Price links and their receipts in one
 transaction on a separately identified Index database. The combined runner
 exercises wrong-destination refusal, rollback after Price writes, idempotent
 retry, and stale owner revision rejection before page/count. This is not a
-distributed commit or a Pricing queue acknowledgement. Untracked absence,
-retained SKU deletion for Pricing, cross-store Marketplace publication and
-serving admission remain separate work. An explicit Inventory publisher now
+distributed commit or a Pricing queue acknowledgement. Untracked price absence,
+retained SKU deletion for Pricing and serving admission remain separate work.
+An explicit Inventory publisher
 pins one Channel and up to 128 native SKU revisions, including retained
 deletions, while another PostgreSQL database commits the complete stock page
 and its receipts. It preserves a live zero, refuses unmatched storage, and
-does not acknowledge an event or advance a backfill checkpoint. The mounted
+does not acknowledge an event or advance a backfill checkpoint. Listing and
+Seller now provide a native PostgreSQL revision fence for one bounded
+seller/market/channel batch. The non-serving Marketplace publisher holds both
+sets of owner locks while committing the entire batch and its receipts in the
+separate Index. Seller suspension, reactivation, changed terms and archival
+were compared with the buyer seller-match port in the same two-database fixture.
+Missing owner state never becomes a withdrawal. This adds no automatic
+delivery, standalone buyer admission or storefront cutover. The mounted
 storefront stays Direct.
 
 Run `bash scripts/verify/run-index-m8-evidence.sh --commerce-load` for the

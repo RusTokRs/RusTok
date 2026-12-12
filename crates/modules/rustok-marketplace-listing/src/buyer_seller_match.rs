@@ -198,15 +198,10 @@ impl MarketplaceBuyerSellerMatchPort for MarketplaceBuyerSellerMatcher {
                 let Some(row) = seen.remove(&candidate.variant_id) else {
                     continue;
                 };
-                if row
-                    .pricing_reference
-                    .as_deref()
-                    .is_some_and(|value| !value.trim().is_empty())
-                    && row
-                        .inventory_reference
-                        .as_deref()
-                        .is_some_and(|value| !value.trim().is_empty())
-                {
+                if has_buyer_terms(
+                    row.pricing_reference.as_deref(),
+                    row.inventory_reference.as_deref(),
+                ) {
                     output.push(BuyerSellerOfferMatch {
                         listing_id: row.id,
                         seller_id: request.seller_id,
@@ -253,7 +248,13 @@ impl MarketplaceBuyerSellerMatchPort for MarketplaceBuyerSellerMatcher {
     }
 }
 
-fn valid_slug(value: &str) -> bool {
+pub(super) fn has_buyer_terms(price: Option<&str>, inventory: Option<&str>) -> bool {
+    [price, inventory]
+        .into_iter()
+        .all(|reference| reference.is_some_and(|value| !value.trim().is_empty()))
+}
+
+pub(super) fn valid_slug(value: &str) -> bool {
     (1..=80).contains(&value.len())
         && !value.starts_with('-')
         && !value.ends_with('-')

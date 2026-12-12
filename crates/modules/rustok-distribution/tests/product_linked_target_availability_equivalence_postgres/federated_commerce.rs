@@ -2,6 +2,10 @@
 //! two databases. Exercise fenced publication of canonical Price rows and
 //! links, then check the bounded owner witness before Index page/count.
 //! This is a comparison, not serving admission or a distributed snapshot.
+#[cfg(feature = "mod-marketplace_listing")]
+#[path = "federated_marketplace.rs"]
+mod marketplace;
+
 use std::{collections::HashMap, future, time::Instant};
 
 use rustok_distribution::pricing_index::{
@@ -34,8 +38,9 @@ async fn standalone_index_compares_scoped_price_and_stock_before_pagination() ->
     let owner_name = unique_postgres_database_name("m8_commerce_owner");
     let result = async {
         create_postgres_database(&index.control, &owner_name).await?;
-        let owner = connect(&postgres_database_url(&admin_url, &owner_name)).await?;
-        let result = exercise(&owner, &index).await;
+        let owner_url = postgres_database_url(&admin_url, &owner_name);
+        let owner = connect(&owner_url).await?;
+        let result = exercise(&owner, &index, &owner_url).await;
         owner.close().await?;
         result
     }
@@ -47,7 +52,11 @@ async fn standalone_index_compares_scoped_price_and_stock_before_pagination() ->
     index_cleanup
 }
 
-async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResult<()> {
+async fn exercise(
+    owner: &DatabaseConnection,
+    index: &TestDatabase,
+    _owner_url: &str,
+) -> TestResult<()> {
     create_migration_prerequisites(owner).await?;
     let manager = SchemaManager::new(owner);
     for step in rustok_channel::migrations::migrations()
@@ -323,6 +332,9 @@ async fn exercise(owner: &DatabaseConnection, index: &TestDatabase) -> TestResul
     let empty = page(&port, stock_query(&query, &after)?, &current).await?;
     assert!(!empty.has_more && empty.next_cursor.is_none());
     assert_ids_ordered(empty, &[], 0);
+    #[cfg(feature = "mod-marketplace_listing")]
+    marketplace::exercise_offer_publication(owner, index, storage, _owner_url).await?;
+
     Ok(())
 }
 

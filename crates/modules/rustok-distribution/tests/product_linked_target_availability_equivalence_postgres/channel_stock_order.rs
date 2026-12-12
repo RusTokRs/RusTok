@@ -7,7 +7,7 @@ use super::*;
 
 #[cfg(feature = "mod-marketplace_listing")]
 #[path = "seller_stock_order.rs"]
-mod seller_stock_order;
+pub(super) mod seller_stock_order;
 
 const CHANNEL_B: &str = "beta";
 const ALPHA_LOCATION: Uuid = Uuid::from_u128(720);
