@@ -14,12 +14,14 @@ pub enum CacheCompareAndSetOutcome {
     Mismatch,
 }
 
-/// Namespace identity, including the transition from an isolated boot
-/// namespace to a trusted generation zero.
+/// Write fence: namespace identity and, for a managed target, its activation.
+/// The trust bit distinguishes an isolated boot namespace from trusted zero.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CacheWriteEpoch {
     pub generation: u64,
     pub trusted: bool,
+    /// Process-local target identity, not a durable namespace revision.
+    pub activation: Option<uuid::Uuid>,
 }
 
 #[async_trait]

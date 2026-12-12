@@ -2274,6 +2274,17 @@ async fn drain_runtime_workers(
     // invalidation and coordination capabilities retain their separate owners.
     if let Some(cache) = runtime_ctx.shared_get::<rustok_cache::CacheService>() {
         cache.retire_value_backends();
+        match tokio::time::timeout(timeout_duration, cache.wait_for_retired_value_backends()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                failures.record("Cache value backend drain");
+                tracing::warn!(%error, "Cache value backend drain failed");
+            }
+            Err(_) => {
+                failures.record("Cache value backend drain");
+                tracing::warn!("Cache value backend drain timed out");
+            }
+        }
     }
     attempt.finished = true;
     failures.result()

@@ -46,7 +46,9 @@
   new identities at capacity fail closed, and cleanup never detaches live handles.
   Entry-count and byte-weighted shared factories delegate to one canonical construction path.
   Retained managed handles share terminal value-backend admission; `retire_value_backends`
-  releases targets and rejects late publication. It does not switch modes or close coordination.
+  releases targets and rejects late publication. `wait_for_retired_value_backends`
+  drains locally admitted I/O and construction futures after retirement; the host owns the timeout.
+  Managed write epochs also fence target activation. Neither method switches modes or closes coordination.
 - **Generation convergence**:
   - `CacheNamespaceGenerationStore::read` heals a lost shared counter from a trusted local
     observation (`GENERATION_CATCH_UP_SCRIPT`, advance-only) and reports

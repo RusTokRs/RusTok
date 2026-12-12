@@ -88,8 +88,14 @@ concrete targets. All handles share the runtime-owned terminal admission fence.
 `retire_value_backends` closes admission and releases registered targets without
 invalidating the local bus identity or changing distributed coordination.
 Late construction cannot publish, and already admitted I/O may settle against
-its old target but cannot acknowledge success after observing retirement. This
-is a terminal shutdown boundary, not a live mode switch or an I/O drain.
+its old target but cannot acknowledge success after observing retirement.
+`wait_for_retired_value_backends` waits for admitted backend I/O and construction
+futures to settle; the host bounds this wait and records failure on timeout.
+Source loaders outside backend I/O are fenced rather than drained. Managed
+write epochs include a process-local target activation identity, in addition
+to the namespace generation and trust bit. Equal namespace generations on
+different targets cannot authorize a write or CAS. This is not a live mode
+switch or a guarantee about remote commands after local cancellation.
 
 ## Deployment mode
 

@@ -548,6 +548,16 @@ coordination authority. This is terminal retirement only: replacement-target
 activation, an in-flight I/O drain barrier for live cutover, and coordinated
 subscription changes remain open. Regression sources are unrun.
 
+Source step: managed value-backend I/O and construction share cancellation-safe
+read leases, with terminal retirement followed by a bounded exclusive drain in
+server shutdown. Managed write epochs now include a unique process-local target
+activation identity; stale tokens cannot cross target recreation even when the
+namespace generation is equal. Regression sources exercise blocked reads,
+cancelled operations, late construction and cross-activation CAS. Source loaders
+are fenced, not awaited by the I/O drain. The live cutover protocol, candidate
+validation and coordinated subscription activation remain unimplemented.
+Compilation and regression execution are pending.
+
 Required cutover evidence includes memory-to-Redis and Redis-to-memory with
 retained clones, in-flight load/CAS, subscriber gap recovery, candidate
 failure, concurrent activation, cancellation/shutdown, and multi-replica

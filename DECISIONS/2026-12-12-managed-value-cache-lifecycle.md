@@ -37,8 +37,20 @@ I/O, checking terminal admission before and after target selection.
 Admitted I/O may still settle against the retired target; an operation
 that observes retirement before acknowledging its result returns an error.
 A source load spanning retirement cannot publish through a retained handle.
-Retirement is not an in-flight drain or compensation guarantee. It does
-not supersede the host's worker shutdown failure accounting.
+Retirement itself does not wait. The runtime follows it with
+`wait_for_retired_value_backends`, which takes exclusive access to the
+shared admission barrier after terminal closure. Backend I/O and actual
+construction hold cancellation-safe read leases. A bounded host timeout
+records an incomplete drain rather than claiming success. Source loaders
+outside backend I/O are fenced, not awaited; cancellation of a local I/O
+future does not prove a remote command was not executed.
+
+Managed write tokens include an independent process-local target activation
+identity, stripped only after verifying it against the admitted target.
+Equal namespace generations across target recreation do not authorize stale
+writes. This extends the namespace fence without changing Redis key formats
+or durable generations. The drain does not supersede host worker failure
+accounting or provide a compensation guarantee.
 
 Explicit local caches, Redis coordination, namespace generation authority
 and invalidation transport remain separate. Terminal value-cache retirement
@@ -56,6 +68,8 @@ Compilation and scoped test execution remain pending.
 
 An activation protocol must prepare and validate replacement targets and
 establish a generation-wide admission/drain barrier before publication.
-It must extend write tokens to distinguish backend activations, coordinate
-namespace recovery and subscribers, and reject activation after shutdown.
+It must use a distinct write-token activation identity for every replacement,
+coordinate namespace recovery and subscribers, and reject activation after
+shutdown. The terminal drain is implemented; reversible live admission and
+atomic replacement publication are not.
 This decision does not expose administrative hot switching.

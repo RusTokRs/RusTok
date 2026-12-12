@@ -736,4 +736,8 @@ fn shared_value_backend_retirement_is_runtime_owned() {
     let drain = lifecycle.find("event_forwarder_drain.await;").unwrap();
     let retire = lifecycle.find("cache.retire_value_backends();").unwrap();
     assert!(drain < retire, "value backend retirement must follow event drain");
+    let wait = lifecycle.find("cache.wait_for_retired_value_backends()").unwrap();
+    assert!(retire < wait, "value backend drain must follow terminal admission closure");
+    assert!(lifecycle.contains("failures.record(\"Cache value backend drain\")"));
+    assert!(service.contains("recreated_handle_rejects_epoch_from_previous_activation"));
 }

@@ -464,6 +464,7 @@ impl CacheBackend for GenerationAwareCacheBackend {
         Some(CacheWriteEpoch {
             generation: snapshot.generation,
             trusted: snapshot.trusted,
+            activation: None,
         })
     }
 
@@ -492,6 +493,7 @@ impl CacheBackend for GenerationAwareCacheBackend {
             != Some(CacheWriteEpoch {
                 generation: snapshot.generation,
                 trusted: snapshot.trusted,
+                activation: None,
             })
         {
             return Err(Self::write_generation_changed());
@@ -530,6 +532,7 @@ impl CacheBackend for GenerationAwareCacheBackend {
             != Some(CacheWriteEpoch {
                 generation: snapshot.generation,
                 trusted: snapshot.trusted,
+                activation: None,
             })
         {
             return Ok(CacheCompareAndSetOutcome::Mismatch);

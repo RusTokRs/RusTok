@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
@@ -9,7 +9,7 @@ use tokio::sync::{Mutex as AsyncMutex, broadcast};
 use rustok_core::CircuitBreakerConfig;
 use rustok_core::{CacheBackend, InMemoryCacheBackend};
 
-use crate::backend_lifecycle::{ManagedValueBackend, VALUE_BACKENDS_RETIRED};
+use crate::backend_lifecycle::{ManagedValueBackend, VALUE_BACKENDS_RETIRED, ValueBackendAdmission};
 use crate::instrumentation::InstrumentedCacheBackend;
 use crate::settings::{CacheDeploymentMode, CacheSettings};
 
@@ -142,7 +142,7 @@ impl Drop for ConstructionGateLease {
 #[derive(Default)]
 struct SharedBackendRegistry {
     backends: HashMap<SharedBackendKey, Arc<ManagedValueBackend>>,
-    retired: Arc<AtomicBool>,
+    admission: Arc<ValueBackendAdmission>,
     construction_gates: HashMap<SharedBackendKey, Arc<AsyncMutex<()>>>,
     constructions: u64,
 }
@@ -375,14 +375,14 @@ impl CacheService {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-        if registry.retired.load(Ordering::Acquire) {
+        if registry.admission.is_retired() {
             return Arc::new(RejectedSharedBackend(VALUE_BACKENDS_RETIRED));
         }
         if let Some(existing) = registry.backends.get(&key) {
             return Arc::clone(existing) as Arc<dyn CacheBackend>;
         }
         debug_assert!(registry.construction_gates.contains_key(&key));
-        let handle = Arc::new(ManagedValueBackend::new(backend, Arc::clone(&registry.retired)));
+        let handle = Arc::new(ManagedValueBackend::new(backend, Arc::clone(&registry.admission)));
         registry.backends.insert(key, Arc::clone(&handle));
         registry.constructions = registry.constructions.saturating_add(1);
         handle
@@ -425,6 +425,10 @@ impl CacheService {
             return existing;
         }
 
+        let admission = self.value_backend_admission();
+        let Ok(_lease) = admission.admit() else {
+            return Arc::new(RejectedSharedBackend(VALUE_BACKENDS_RETIRED));
+        };
         let backend = build().await;
         self.insert_shared_backend(key, backend)
     }
@@ -434,7 +438,7 @@ impl CacheService {
             .shared_registry()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if registry.retired.load(Ordering::Acquire) {
+        if registry.admission.is_retired() {
             return None;
         }
         let gate = if let Some(existing) = registry.construction_gates.get(key) {
@@ -491,11 +495,23 @@ impl CacheService {
     /// Whether the runtime has terminally closed shared value-cache admission.
     /// Explicit memory caches and distributed coordination are separate capabilities.
     pub fn value_backends_retired(&self) -> bool {
-        self.shared_registry()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .retired
-            .load(Ordering::Acquire)
+        self.value_backend_admission().is_retired()
+    }
+
+    fn value_backend_admission(&self) -> Arc<ValueBackendAdmission> {
+        Arc::clone(
+            &self.shared_registry()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .admission,
+        )
+    }
+
+    /// Wait for all admitted value-backend I/O and construction futures to
+    /// settle after terminal retirement. The host owns the timeout.
+    /// This is a local future drain, not proof that remote commands did not execute.
+    pub async fn wait_for_retired_value_backends(&self) -> rustok_core::Result<()> {
+        self.value_backend_admission().wait_retired().await
     }
 
     /// Terminally retire all deployment-selected value backends, including handles
@@ -509,7 +525,7 @@ impl CacheService {
                 .shared_registry()
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            registry.retired.store(true, Ordering::Release);
+            registry.admission.retire();
             std::mem::take(&mut registry.backends)
         };
         for handle in retired.into_values() {
@@ -530,7 +546,7 @@ impl CacheService {
                 .shared_registry()
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if registry.retired.load(Ordering::Acquire) {
+            if registry.admission.is_retired() {
                 return Err(rustok_core::Error::Cache(VALUE_BACKENDS_RETIRED.to_string()));
             }
             registry.backends.values().cloned().collect()
@@ -2029,10 +2045,38 @@ mod tests {
         });
         started_rx.await.unwrap();
         service.retire_value_backends();
+        assert!(tokio::time::timeout(
+            Duration::from_millis(10),
+            service.wait_for_retired_value_backends(),
+        ).await.is_err());
         release_tx.send(()).unwrap();
+        service.wait_for_retired_value_backends().await.unwrap();
         assert!(construction.await.unwrap().health().await.is_err());
         assert_eq!(service.shared_backend_registry_len(), 0);
         assert_eq!(service.shared_backend_construction_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn recreated_handle_rejects_epoch_from_previous_activation() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let prefix = format!("activation-{}", uuid::Uuid::new_v4());
+        let ttl = Duration::from_secs(30);
+        let first = service.backend(&prefix, ttl, 8).await;
+        let old_epoch = first.write_epoch().unwrap();
+        drop(first);
+        service.clear_shared_backends();
+        let second = service.backend(&prefix, ttl, 8).await;
+        let current_epoch = second.write_epoch().unwrap();
+        assert_eq!(old_epoch.generation, current_epoch.generation);
+        assert_ne!(old_epoch.activation, current_epoch.activation);
+        second.set("key".into(), b"same".to_vec()).await.unwrap();
+        assert!(second.set_at_epoch(Some(old_epoch), "key".into(), b"old".to_vec(), None).await.is_err());
+        assert_eq!(
+            second.compare_and_set_at_epoch(Some(old_epoch), "key", b"same", b"old".to_vec(), None).await.unwrap(),
+            rustok_core::CacheCompareAndSetOutcome::Mismatch
+        );
+        assert_eq!(second.get("key").await.unwrap(), Some(b"same".to_vec()));
+        assert!(service.wait_for_retired_value_backends().await.is_err());
     }
 
     #[tokio::test]
