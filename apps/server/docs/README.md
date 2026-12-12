@@ -1993,6 +1993,12 @@ tests for long chains and context-sensitive cycles are present but unrun.
   owner readiness checks remain mandatory and separate from physical
   eviction. This API is deliberately process-local, not a Redis-backed
   value cache. Shared adaptive backends remain owned by CacheService.
+  Flex field-definition and RBAC permission snapshot storage also use
+  LocalCache. Flex retains synchronous generation rotation and clear,
+  a 30-second TTL and a 16 MiB weight budget. RBAC retains its 60-second
+  TTL, 16 MiB weight budget, process-wide epoch stripes, typed owner
+  revision checks and request-scope invalidation. Storage migration does
+  not change either owner's authority or distributed recovery contract.
   Focused mode/freshness and local-cache regressions are authored,
   not executed.
   A monotonic failure epoch now fences readiness publication from older
