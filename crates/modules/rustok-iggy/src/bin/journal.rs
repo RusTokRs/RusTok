@@ -1,14 +1,18 @@
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
-use std::{env, process::ExitCode, time::Duration};
+use std::{collections::BTreeMap, env, fs::File, io::Read, process::ExitCode, time::Duration};
 
 use pgwire_replication::lsn::Lsn;
 use rustok_iggy::postgres_journal::{PostgresEventJournal, PostgresJournalTransport};
+use rustok_iggy::{IggyConfig, IggyDrainObserver};
 use sea_orm::{ConnectOptions, Database};
+use serde::Deserialize;
+use uuid::Uuid;
 
 const DATABASE_URL_ENV: &str = "RUSTOK_IGGY_JOURNAL_DATABASE_URL";
 const USAGE: &str = "Usage: rustok-iggy-journal <initialize-checkpoint|begin-drain|drain-status> <slot> <publication>\n\
                    Or: rustok-iggy-journal cancel-drain <slot> <publication> <boundary-lsn>\n\
+                   Or: rustok-iggy-journal enroll-fresh-subscriptions <slot> <publication> <manifest.json> <operator-uuid> --attest-offline\n\
                    Set RUSTOK_IGGY_JOURNAL_DATABASE_URL to the writer's PostgreSQL URL.";
 
 enum JournalCommand {
@@ -42,6 +46,9 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
         .iter()
         .map(|arg| arg.to_str().ok_or("Arguments must be valid UTF-8."))
         .collect::<Result<_, _>>()?;
+    if let ["enroll-fresh-subscriptions", slot, publication, manifest, operator, "--attest-offline"] = args.as_slice() {
+        return enroll_fresh_subscriptions(slot, publication, manifest, operator).await;
+    }
     let (command, slot, publication) = match args.as_slice() {
         ["initialize-checkpoint", slot, publication] => {
             (JournalCommand::Initialize, slot, publication)
@@ -86,6 +93,86 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
             .map(|()| "Iggy write admission reopened.".into()),
     };
     message.map_err(|error| error.to_string())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubscriptionManifest {
+    route: String,
+    config: IggyConfig,
+    required_groups: Vec<RequiredSubscription>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RequiredSubscription {
+    topic: String,
+    group: String,
+}
+
+fn required_inventory(
+    groups: Vec<RequiredSubscription>,
+) -> Result<BTreeMap<String, Vec<String>>, String> {
+    let mut inventory = BTreeMap::<String, Vec<String>>::new();
+    for group in groups {
+        let names = inventory.entry(group.topic).or_default();
+        if names.contains(&group.group) {
+            return Err("Duplicate required subscription in manifest.".into());
+        }
+        names.push(group.group);
+    }
+    Ok(inventory)
+}
+
+async fn enroll_fresh_subscriptions(
+    slot: &str,
+    publication: &str,
+    path: &str,
+    operator: &str,
+) -> Result<String, String> {
+    let operator = Uuid::parse_str(operator)
+        .ok().filter(|id| !id.is_nil())
+        .ok_or("Enrollment requires a non-nil operator UUID.")?;
+    const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+    let mut bytes = Vec::new();
+    File::open(path).map_err(|_| "Could not open subscription manifest.")?
+        .take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut bytes).map_err(|_| "Could not read subscription manifest.")?;
+    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err("Subscription manifest exceeds the size limit.".into());
+    }
+    // Do not print parsing details that could include connector secrets.
+    let manifest: SubscriptionManifest = serde_json::from_slice(&bytes)
+        .map_err(|_| "Invalid subscription manifest.")?;
+    let required = required_inventory(manifest.required_groups)?;
+    let transport = connect(slot).await?;
+    let broker = IggyDrainObserver::connect(manifest.config, &manifest.route)
+        .await.map_err(|error| error.to_string())?;
+    let recorded = transport.record_fresh_subscription_inventory(
+        publication, &broker, &required, operator,
+    ).await;
+    let closed = broker.shutdown().await;
+    match (recorded, closed) {
+        (Ok(()), Ok(())) => Ok("Fresh Iggy subscription inventory recorded. Admission remains closed.".into()),
+        (Ok(()), Err(error)) => Err(format!(
+            "Inventory committed, but observer shutdown failed: {error}. Inspect the recorded inventory; do not repeat enrollment."
+        )),
+        (Err(error), Ok(())) => Err(error.to_string()),
+        (Err(error), Err(cleanup)) => Err(format!("{error}; observer shutdown also failed: {cleanup}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn required_subscription_inventory_rejects_duplicates() {
+        let parse = |input: &str| serde_json::from_str::<Vec<RequiredSubscription>>(input).unwrap();
+        assert!(required_inventory(parse(r#"[{"topic":"domain","group":"owner"},{"topic":"domain","group":"owner"}]"#)).is_err());
+        let inventory = required_inventory(parse(r#"[{"topic":"domain","group":"owner"},{"topic":"system","group":"owner"}]"#)).unwrap();
+        assert_eq!(inventory.len(), 2);
+    }
 }
 
 async fn connect(slot: &str) -> Result<PostgresJournalTransport, String> {
