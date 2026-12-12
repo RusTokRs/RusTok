@@ -1,3 +1,6 @@
+#[path = "storefront_federation_postgres.rs"]
+mod federation;
+
 use std::{env, error::Error, sync::Arc, time::Duration};
 
 use rustok_api::{PortActor, PortContext};

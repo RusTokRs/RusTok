@@ -627,6 +627,14 @@ needed for Direct.
       retries and the total deadline. Test partial failure and cancellation. Push
       selection into a complete bounded owner operation or use admitted materialization
       when foreign fields affect membership or ordering. Test mixed deployments too.
+      The M8 runner covers the first comparison on two separate PostgreSQL
+      databases: Index supplies a fixed page and Product supplies display tags
+      over live loopback gRPC, with one bounded call in page order. Requested and
+      fallback locales reach Product, an owner label change does not change the
+      Index page, and a withdrawn row or unavailable owner refuses hydration.
+      An owner-lock timeout must clear the database wait before the lock
+      is released. This does not admit a remote commerce predicate, a separate
+      pricing/stock write destination, or a serving route.
 - [ ] **Gate marketplace separately.** Require a named buyer operation and audience
       contract. [Listing](../../rustok-marketplace-listing/src/service.rs) owns approval,
       terms and eligibility. Its [administrative API](../../rustok-marketplace-listing/src/graphql.rs)

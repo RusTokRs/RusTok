@@ -10,7 +10,9 @@ bash scripts/verify/run-index-m8-evidence.sh
 
 Add `--inventory` to run the Inventory owner and bridge checks only. The runner
 starts temporary PostgreSQL (or uses an explicitly provided disposable
-`RUSTOK_INDEX_TEST_DATABASE_URL`) and keeps a log per phase. The PostgreSQL
+`RUSTOK_INDEX_TEST_DATABASE_URL`) and keeps a log per phase. A full run also
+creates and drops two temporary databases for Product tag federation, so an
+explicit stand role needs `CREATE DATABASE`. The PostgreSQL
 lifecycle scenario uses native Inventory baseline/quantity/deletion operations
 and original Outbox envelopes, the registered Index listener, the PostgreSQL
 replay runtime and Index queries. It drives the saved job across a worker

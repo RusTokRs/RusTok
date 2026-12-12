@@ -77,6 +77,15 @@ It checks replay pagination, tenant scoping, credential grants, mutation identit
 parity with the embedded port, the minimum revision fence, and the persisted Index
 record through creation, update, and deletion.
 
+## Independent-store display tags
+
+The combined `bash scripts/verify/run-index-m8-evidence.sh` run provisions
+separate Product and Index PostgreSQL databases and uses live loopback gRPC
+for post-page Product tag reads. It checks bounded ordered batches, owner
+label changes, withdrawal, and a real Product database lock and outage.
+The disposable PostgreSQL role needs `CREATE DATABASE` for this phase.
+This is non-serving evidence; tags never determine page membership or totals.
+
 ## Localized record Index bridge
 
 The `localized_record_index` adapter composes replay and live refresh for native

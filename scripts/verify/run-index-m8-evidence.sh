@@ -7,7 +7,8 @@ if [[ ${1:-} == --help && $# == 1 ]]; then
   printf '%s\n' 'Usage: bash scripts/verify/run-index-m8-evidence.sh [--price | --inventory | --scale]' \
     'Uses a temporary PostgreSQL cluster (initdb, pg_ctl, psql), or the explicitly' \
     'supplied RUSTOK_INDEX_TEST_DATABASE_URL for a disposable PostgreSQL database.' \
-    'Without an option, runs both price and Inventory evidence on the same PostgreSQL stand.' \
+    'Without an option, runs price, Inventory, and two disposable databases for federation.' \
+    'For an explicit test URL, full runs also require CREATE DATABASE on that stand.' \
     '--scale also runs the 100k-row Index storage benchmark on temporary PostgreSQL.' \
     'Logs: target/verification/index-m8-*/ (override RUSTOK_INDEX_M8_OUTPUT_DIR).'
   exit 0
@@ -155,6 +156,9 @@ if [[ $scope != price ]]; then
 fi
 
 if [[ $scope == commerce ]]; then
+  run_phase 'Product tag hydration with independent Product and Index databases' federation \
+    cargo test --locked -p rustok-distribution --features mod-inventory --lib \
+      postgres_federates_display_tags_over_separate_databases -- --ignored --test-threads=1
   run_phase 'Marketplace buyer seller match' marketplace-buyer \
     cargo test --locked -p rustok-marketplace-listing --lib -- --include-ignored --test-threads=1
   grep -Fx 'test buyer_seller_match_tests::postgres_buyer_match_keeps_seller_scope_and_current_terms_separate_from_admin_reads ... ok' \
