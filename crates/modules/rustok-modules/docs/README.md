@@ -2570,3 +2570,24 @@ durable receipt, not infer success from a changed state. Different requests
 still conflict; unrelated operations cannot reuse a verified target.
 The deterministic admission regression is authored, not executed; PostgreSQL
 concurrent restore execution remains a maintainer gate.
+
+### Standalone restore cancellation before copy reservation
+
+The snapshot owner exposes `cancel_restore_before_copy` with a separately
+authorized transaction-local cancellation command. A durable immutable
+receipt is keyed by tenant, data owner, target namespace and original restore
+operation; exact cancellation retries replay it. A cancelled ID cannot
+reserve a new hold. Cancellation serializes with the target and releases its
+exact hold in the same transaction as the no-intent check and receipt.
+Migration 000305 requires new restore-copy inserts to lock/check that exact
+active hold on PostgreSQL (SQLite enforces the same predicate in its writer
+transaction). If any copy intent exists, including a reservation with no
+visible bytes, cancellation is refused and the hold remains. Other active
+restore IDs cannot reserve the same target via the owner service.
+
+This is deliberately not post-purge recovery cancellation, writer drain,
+or orphan collection: recovery-owned targets are rejected, no physical
+objects are deleted, and no elapsed lease or missing object proves a stopped
+writer. Existing conflicting holds require explicit operator review. Host
+authorizers default to deny and must compose the new cancellation capability
+before it can be used. Source regressions are not executed.

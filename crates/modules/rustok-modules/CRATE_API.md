@@ -441,3 +441,9 @@ Registry publish-artifact download snapshots require the exact canonical
 checksum-derived object key and a bounded recorded size; inconsistent or
 incomplete locators are not returned. The trusted host receives the recorded
 size and checksum for delivery verification, not through public status DTOs.
+
+- `SeaOrmArtifactDataSnapshotService::cancel_restore_before_copy` cancels a
+  standalone restore only when no copy intent has ever been reserved for the
+  exact operation. It returns an immutable cancellation receipt, requires
+  the explicit transaction-local `authorize_cancel_restore_on` port (default
+  deny), and never deletes bytes or cancels a post-purge recovery.

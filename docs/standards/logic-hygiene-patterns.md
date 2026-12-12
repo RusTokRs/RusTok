@@ -4976,3 +4976,17 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
   [collection](../../crates/modules/rustok-modules/src/data_snapshot.rs),
   [copy intents](../../crates/modules/rustok-modules/src/data_snapshot_intents.rs).
   Source regression authored, not executed.
+
+### P-RESTORE-CANCEL-BEFORE-EFFECT — Serialize release with first durable copy
+
+- **Category / dimensions:** cancellation, lifecycle, external effects.
+- **Failure:** releasing an abandoned restore hold without proving copy
+  admission has stopped can race an already reserved external write.
+- **Canonical correction:** authorize the exact cancellation, serialize
+  with target admission and the durable hold, prove absence of all copy
+  intents, commit terminal cancellation evidence and release together.
+  First-copy admission locks/checks the same hold. Existing reservations
+  are uncertain effects, not safe-to-delete or safe-to-release evidence.
+- **Evidence:** [snapshot owner](../../crates/modules/rustok-modules/src/data_snapshot.rs),
+  [database fence](../../crates/modules/rustok-modules/src/migrations/m20261212_000305_restore_cancel_before_copy.rs).
+  This rule covers standalone pre-copy cancellation only.

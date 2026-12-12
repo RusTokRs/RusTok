@@ -73,6 +73,23 @@ pub struct ArtifactDataRestoreRequest {
     pub reason: String,
 }
 
+/// Cancel only a standalone restore that has not reserved any copy intent.
+/// The original command supplies the exact semantic operation evidence.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ArtifactDataRestoreCancelRequest {
+    pub restore: ArtifactDataRestoreRequest,
+    pub context: ModuleCommandContext,
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArtifactDataRestoreCancellation {
+    pub snapshot_id: Uuid,
+    pub restore_id: Uuid,
+    pub cancelled_at: DateTime<Utc>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArtifactDataRestoreResult {
     pub snapshot_id: Uuid,
@@ -203,6 +220,16 @@ pub trait ArtifactDataSnapshotAuthorizer: Send + Sync {
         &self,
         request: &ArtifactDataRestoreRequest,
     ) -> Result<ArtifactDataQuota, ArtifactDataError>;
+
+    /// Cancellation is separately privileged; existing host implementations
+    /// remain fail-closed until they explicitly compose this authorization.
+    async fn authorize_cancel_restore_on(
+        &self,
+        _transaction: &DatabaseTransaction,
+        _request: &ArtifactDataRestoreCancelRequest,
+    ) -> Result<(), ArtifactDataError> {
+        Err(ArtifactDataError::PolicyDenied)
+    }
 }
 
 #[derive(Clone)]
@@ -328,6 +355,147 @@ where
             quota,
         )
         .await
+    }
+
+    /// Terminal cancellation before the first external-copy reservation.
+    /// Once any intent exists, the owner cannot infer quiescence from age,
+    /// missing bytes or an error. This API leaves those holds untouched.
+    pub async fn cancel_restore_before_copy(
+        &self,
+        request: ArtifactDataRestoreCancelRequest,
+    ) -> Result<ArtifactDataRestoreCancellation, ArtifactDataError> {
+        let restore = &request.restore;
+        validate_restore_request(restore)?;
+        let tenant_id = restore.target.tenant_id;
+        if !valid_command_context(tenant_id, &request.context)
+            || !valid_reason(&request.reason)
+            || request.context.idempotency_key == restore.context.idempotency_key
+        {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        let restore_digest = crate::idempotency::semantic_request_digest(restore)
+            .map_err(snapshot_storage_error)?;
+        // Bind the original semantic digest and explicit operation ID rather
+        // than nesting retry-specific trace/reason fields in replay identity.
+        let cancel_digest = digest_json(&serde_json::json!({
+            "restore_id": restore.context.idempotency_key,
+            "restore_digest": restore_digest,
+            "actor_id": request.context.actor_id,
+        }))?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await.map_err(snapshot_storage_error)?;
+        configure_tenant_scope(&transaction, tenant_id).await?;
+        if !lock_restore_target_identity(&transaction, restore).await? {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        self.authorizer.authorize_cancel_restore_on(&transaction, &request).await?;
+        let backend = SupportedBackend::new(transaction.get_database_backend())
+            .map_err(snapshot_storage_error)?;
+        let mark = |n| backend.placeholder(n);
+        let mut values = scope_values(&restore.target, backend)?;
+        values.push(backend.uuid_value(restore.context.idempotency_key));
+        values.push(backend.uuid_value(request.context.idempotency_key));
+        let row = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT * FROM module_artifact_data_restore_cancellations
+                WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={}
+                  AND (restore_id={} OR cancel_id={})",
+                mark(1), mark(2), mark(3), mark(4), mark(5)),
+            values,
+        )).await.map_err(snapshot_storage_error)?;
+        if let Some(row) = row {
+            if uuid_from_row(&row, "restore_id", backend)? != restore.context.idempotency_key
+                || uuid_from_row(&row, "cancel_id", backend)? != request.context.idempotency_key
+                || uuid_from_row(&row, "snapshot_id", backend)? != restore.snapshot_id
+                || row.try_get::<String>("", "cancel_request_digest")
+                    .map_err(snapshot_storage_error)? != cancel_digest
+                || row.try_get::<String>("", "restore_request_digest")
+                    .map_err(snapshot_storage_error)? != restore_digest
+            {
+                return Err(ArtifactDataError::IdempotencyConflict);
+            }
+            let receipt = ArtifactDataRestoreCancellation {
+                snapshot_id: restore.snapshot_id,
+                restore_id: restore.context.idempotency_key,
+                cancelled_at: datetime_from_row(&row, "cancelled_at", backend)?,
+            };
+            transaction.commit().await.map_err(snapshot_storage_error)?;
+            return Ok(receipt);
+        }
+        if find_restore_operation_in(&transaction, restore, &restore_digest).await?.is_some() {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        // Post-purge recovery owns a second hold and a separate cutover
+        // lifecycle. It must not be partially cancelled via this API.
+        let recovery = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT 1 FROM module_artifact_data_namespace_recovery_operations
+                WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={} LIMIT 1",
+                mark(1), mark(2), mark(3)),
+            scope_values(&restore.target, backend)?,
+        )).await.map_err(snapshot_storage_error)?;
+        if recovery.is_some() {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        // UPDATE acquires the same hold row lock as the copy-insert trigger.
+        // It is not visible outside this transaction until absence of *all*
+        // intents for this operation has been established. A rejected cancel
+        // rolls the release back together with every other change.
+        release_restore_snapshot_hold_on(&transaction, restore, &restore_digest).await?;
+        let mut values = scope_values(&restore.target, backend)?;
+        values.push(backend.uuid_value(restore.context.idempotency_key));
+        let intent = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT 1 FROM module_artifact_data_snapshot_copy_intents
+                WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={}
+                  AND operation_id={} AND operation_kind='restore' LIMIT 1",
+                mark(1), mark(2), mark(3), mark(4)),
+            values,
+        )).await.map_err(snapshot_storage_error)?;
+        if intent.is_some() {
+            return Err(ArtifactDataError::RestorePrecondition);
+        }
+        let cancelled_at = self.infrastructure.now();
+        let mut values = scope_values(&restore.target, backend)?;
+        values.extend([
+            backend.uuid_value(restore.context.idempotency_key),
+            backend.uuid_value(restore.snapshot_id),
+            restore_digest.into(),
+            backend.uuid_value(request.context.idempotency_key),
+            cancel_digest.into(),
+            backend.uuid_value(request.context.actor_id),
+            request.context.trace_id.clone().into(),
+            backend.uuid_value(request.context.correlation_id),
+            request.reason.into(),
+            backend.datetime_value(cancelled_at),
+        ]);
+        let placeholders = (1..=values.len()).map(mark).collect::<Vec<_>>().join(", ");
+        transaction.execute_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("INSERT INTO module_artifact_data_restore_cancellations
+                (tenant_id,data_owner_id,namespace_instance_id,restore_id,snapshot_id,
+                 restore_request_digest,cancel_id,cancel_request_digest,actor_id,trace_id,
+                 correlation_id,reason,cancelled_at) VALUES ({placeholders})"),
+            values,
+        )).await.map_err(snapshot_storage_error)?;
+        // Read back the persisted time so retries are identical even if the
+        // backend rounds timestamp precision.
+        let mut values = scope_values(&restore.target, backend)?;
+        values.push(backend.uuid_value(restore.context.idempotency_key));
+        let row = transaction.query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!("SELECT cancelled_at FROM module_artifact_data_restore_cancellations
+                WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={} AND restore_id={}",
+                mark(1), mark(2), mark(3), mark(4)),
+            values,
+        )).await.map_err(snapshot_storage_error)?.ok_or(ArtifactDataError::RestorePrecondition)?;
+        let receipt = ArtifactDataRestoreCancellation {
+            snapshot_id: restore.snapshot_id,
+            restore_id: restore.context.idempotency_key,
+            cancelled_at: datetime_from_row(&row, "cancelled_at", backend)?,
+        };
+        transaction.commit().await.map_err(snapshot_storage_error)?;
+        Ok(receipt)
     }
 
     async fn stage_snapshot(
@@ -1984,23 +2152,26 @@ async fn admit_restore_namespace(
 ) -> Result<Option<ArtifactDataRestoreResult>, ArtifactDataError> {
     let backend = SupportedBackend::new(transaction.get_database_backend())
         .map_err(snapshot_storage_error)?;
-    let locked = transaction
-        .query_one_raw(Statement::from_sql_and_values(
-            backend.db_backend(),
-            format!(
-                "SELECT namespace_instance_id FROM module_artifact_data_namespaces
-                 WHERE tenant_id = {} AND data_owner_id = {} AND namespace_instance_id = {}{}",
-                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
-                namespace_lock_clause(backend),
-            ),
-            scope_values(&request.target, backend)?,
-        ))
-        .await
-        .map_err(snapshot_storage_error)?;
+    let locked = lock_restore_target_identity(transaction, request).await?;
     if let Some(result) = find_restore_operation_in(transaction, request, request_digest).await? {
         return Ok(Some(result));
     }
-    if locked.is_none() {
+    if !locked {
+        return Err(ArtifactDataError::RestorePrecondition);
+    }
+    let mut values = scope_values(&request.target, backend)?;
+    values.push(backend.uuid_value(request.context.idempotency_key));
+    let cancelled = transaction.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT restore_request_digest FROM module_artifact_data_restore_cancellations
+            WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={} AND restore_id={}",
+            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3), backend.placeholder(4)),
+        values,
+    )).await.map_err(snapshot_storage_error)?;
+    if let Some(row) = cancelled {
+        if row.try_get::<String>("", "restore_request_digest").map_err(snapshot_storage_error)? != request_digest {
+            return Err(ArtifactDataError::IdempotencyConflict);
+        }
         return Err(ArtifactDataError::RestorePrecondition);
     }
     // This separate read sees mutable eligibility after acquiring the lock.
@@ -2021,6 +2192,28 @@ async fn admit_restore_namespace(
         return Err(ArtifactDataError::RestorePrecondition);
     }
     Ok(None)
+}
+
+async fn lock_restore_target_identity(
+    transaction: &DatabaseTransaction,
+    request: &ArtifactDataRestoreRequest,
+) -> Result<bool, ArtifactDataError> {
+    let backend = SupportedBackend::new(transaction.get_database_backend())
+        .map_err(snapshot_storage_error)?;
+    let locked = transaction
+        .query_one_raw(Statement::from_sql_and_values(
+            backend.db_backend(),
+            format!(
+                "SELECT namespace_instance_id FROM module_artifact_data_namespaces
+                 WHERE tenant_id = {} AND data_owner_id = {} AND namespace_instance_id = {}{}",
+                backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+                namespace_lock_clause(backend),
+            ),
+            scope_values(&request.target, backend)?,
+        ))
+        .await
+        .map_err(snapshot_storage_error)?;
+    Ok(locked.is_some())
 }
 
 async fn ensure_namespace_empty(
@@ -2202,6 +2395,31 @@ async fn reserve_restore_snapshot_hold_on<C: ConnectionTrait>(
 ) -> Result<(), ArtifactDataError> {
     let backend =
         SupportedBackend::new(db.get_database_backend()).map_err(snapshot_storage_error)?;
+    // The caller holds the immutable target namespace lock. Permit exact
+    // retries, but refuse a second active operation on the same destination.
+    // Also prevent a released operation ID from being reused for another
+    // source snapshot (the historical hold primary key includes snapshot_id).
+    let mut values = scope_values(&request.target, backend)?;
+    values.extend([
+        backend.uuid_value(request.context.idempotency_key),
+        backend.uuid_value(request.snapshot_id),
+        request_digest.to_owned().into(),
+    ]);
+    let conflicting = db.query_one_raw(Statement::from_sql_and_values(
+        backend.db_backend(),
+        format!("SELECT 1 FROM module_artifact_data_snapshot_holds
+            WHERE tenant_id={} AND data_owner_id={} AND namespace_instance_id={}
+              AND holder_kind='restore' AND (
+                  (holder_id={} AND (snapshot_id<>{} OR request_digest<>{}))
+                  OR (released_at IS NULL AND holder_id<>{})
+              ) LIMIT 1",
+            backend.placeholder(1), backend.placeholder(2), backend.placeholder(3),
+            backend.placeholder(4), backend.placeholder(5), backend.placeholder(6), backend.placeholder(4)),
+        values,
+    )).await.map_err(snapshot_storage_error)?;
+    if conflicting.is_some() {
+        return Err(ArtifactDataError::RestorePrecondition);
+    }
     db.execute_raw(Statement::from_sql_and_values(
         backend.db_backend(),
         format!(
@@ -2865,6 +3083,10 @@ mod tests {
                 tenant_id TEXT, data_owner_id TEXT, namespace_instance_id TEXT,
                 idempotency_key TEXT, request_digest TEXT, snapshot_id TEXT,
                 namespace_revision INTEGER, restored_records INTEGER, restored_objects INTEGER
+            )",
+            "CREATE TABLE module_artifact_data_restore_cancellations (
+                tenant_id TEXT, data_owner_id TEXT, namespace_instance_id TEXT,
+                restore_id TEXT, restore_request_digest TEXT
             )",
         ] {
             db.execute_raw(Statement::from_string(backend.db_backend(), sql))
