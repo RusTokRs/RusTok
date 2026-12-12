@@ -131,8 +131,12 @@ as not found. Unbinding remains available even after app deactivation.
 - `apps/server` registers the module as a core module, starts the supervised channel-cache invalidation runtime, and exposes its terminal state through critical runtime guardrails.
 - `apps/server` resolves the active channel and exposes the thin transport surface, while the module keeps domain logic and durable generation ownership locally.
 - `rustok-cache` supplies bounded invalidation transport; Redis PubSub is an acceleration path rather than the durable source of truth.
-  A newer notification is reconciled with the owner before the listener can
-  serve cached results again. After readiness loss, recovery clears previously
+  A newer notification disables cache eligibility before waiting for the
+  reconciliation mutex; an older in-flight observation cannot restore it.
+  It is reconciled with the owner before the listener can serve cached results
+  again. The best-effort generation read after a committed mutation uses the
+  same bounded timeout as the reconciler; periodic reconciliation recovers
+  missed publication. After readiness loss, recovery clears previously
   cached decisions even if the durable generation number is unchanged.
   A hung reconciliation cannot keep the cache eligible indefinitely: the
   last successful database observation expires independently of the workers.
