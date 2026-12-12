@@ -11,7 +11,8 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 /// client; independent contexts retain separate cache-service ownership.
 pub fn ensure_cache_service(ctx: &ServerRuntimeContext) -> CacheService {
     ctx.shared_get_or_insert_with(|| {
-        CacheService::from_url(ctx.settings().cache.redis_url.as_deref())
+        let settings = &ctx.settings().cache;
+        CacheService::from_mode(settings.mode, settings.redis_url.as_deref())
     })
 }
 
