@@ -1505,7 +1505,11 @@ impl MediaService {
         let rendition_id = claim.id;
         debug_assert_eq!(claim.attempt_id, Some(attempt_id));
 
-        let source_result: Result<bytes::Bytes> = async {
+        let output_format = input.recipe.output.extension();
+        let processing_started = std::time::Instant::now();
+        // Do not materialize the source while waiting for a worker slot.
+        // The loader is lazy and uses the same deadline as image processing.
+        let load_source = async {
             let expected = u64::try_from(source_blob.size)
                 .ok()
                 .filter(|size| (1..=DEFAULT_MAX_SIZE).contains(size))
@@ -1513,39 +1517,17 @@ impl MediaService {
                     declared: source_blob.mime_type.clone(),
                     reason: "rendition source size is outside the media limit".to_string(),
                 })?;
-            let result = self
-                .storage
-                .objects
-                .get(&source_path)
-                .await?;
-            read_exact_media_body(result, expected, &source_blob.mime_type).await
-        }
-        .await;
-        let source = match source_result {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                self.mark_rendition_failed(input.tenant_id, rendition_id, attempt_id, &error.to_string())
-                    .await;
-                return Err(error);
+            let result = self.storage.objects.get(&source_path).await?;
+            let source = read_exact_media_body(result, expected, &source_blob.mime_type).await?;
+            if !hex::encode(Sha256::digest(&source)).eq_ignore_ascii_case(&source_blob.checksum_sha256) {
+                return Err(MediaError::InvalidMediaContent {
+                    declared: source_blob.mime_type.clone(),
+                    reason: "rendition source does not match immutable blob metadata".to_string(),
+                });
             }
+            Ok::<_, MediaError>(source)
         };
-        if i64::try_from(source.len()).ok() != Some(source_blob.size)
-            || !hex::encode(Sha256::digest(&source)).eq_ignore_ascii_case(&source_blob.checksum_sha256)
-        {
-            let error = MediaError::InvalidMediaContent {
-                declared: source_blob.mime_type.clone(),
-                reason: "rendition source does not match immutable blob metadata".to_string(),
-            };
-            self.mark_rendition_failed(input.tenant_id, rendition_id, attempt_id, &error.to_string()).await;
-            return Err(error);
-        }
-        let output_format = input.recipe.output.extension();
-        let processing_started = std::time::Instant::now();
-        let output = match self
-            .image_worker
-            .process(source.to_vec(), input.recipe)
-            .await
-        {
+        let output = match self.image_worker.process_loaded(load_source, input.recipe).await {
             Ok(output) => output,
             Err(error) => {
                 rustok_telemetry::metrics::record_media_rendition(
@@ -1555,7 +1537,7 @@ impl MediaService {
                 );
                 self.mark_rendition_failed(input.tenant_id, rendition_id, attempt_id, &error.to_string())
                     .await;
-                return Err(error.into());
+                return Err(error);
             }
         };
 
