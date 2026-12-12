@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { containsMarker } from './lib/source-text.mjs';
 
 const configuredRoot = process.env.RUSTOK_VERIFY_REPO_ROOT?.trim();
 const root = configuredRoot
@@ -47,7 +48,7 @@ const evidence = JSON.parse(
 
 const failures = [];
 const requireText = (source, value, label) => {
-  if (!source.includes(value)) failures.push(`${label}: missing ${value}`);
+  if (!containsMarker(source, value)) failures.push(`${label}: missing ${value}`);
 };
 const forbidText = (source, value, label) => {
   if (source.includes(value)) failures.push(`${label}: forbidden ${value}`);
@@ -115,7 +116,7 @@ const compensationBlock = between(
 for (const [source, value, label] of [
   [productModuleEntry, 'depends_on = ["taxonomy"]', 'root Product dependency'],
   [pricingModuleEntry, 'depends_on = ["product", "region"]', 'root Pricing dependency'],
-  [inventoryModuleEntry, 'depends_on = ["product"]', 'root Inventory dependency'],
+  [inventoryModuleEntry, /depends_on\s*=\s*\[[^\]]*"product"[^\]]*\]/, 'root Inventory dependency'],
   [defaultEnabled, '"product"', 'default Product activation'],
   [defaultEnabled, '"pricing"', 'default Pricing activation'],
   [defaultEnabled, '"inventory"', 'default Inventory activation'],
@@ -131,11 +132,11 @@ for (const [source, value, label] of [
   [pricingPort, 'pub trait ProductPricingPort: Send + Sync', 'Product pricing port contract'],
   [pricingAdapter, 'impl ProductPricingPort for PricingProductPricingPortAdapter', 'Pricing adapter port implementation'],
   [commands, '.bootstrap_variants_in_tx(', 'initial inventory bootstrap collaboration'],
-  [commands, '.create_initial_prices_in_tx(&txn, tenant_id, initial_prices)', 'tenant-scoped initial price collaboration'],
+  [commands, '.create_initial_prices_in_tx(&txn, tenant_id, actor_id, initial_prices)', 'tenant-scoped initial price collaboration'],
   [commands, '.delete_records_for_variants_in_tx(', 'inventory cleanup collaboration'],
   [commands, '.delete_prices_for_variants_in_tx(&txn, tenant_id, &variant_ids)', 'tenant-scoped product price cleanup'],
   [commands, '.delete_prices_for_variants_in_tx(&txn, tenant_id, &[variant_id])', 'tenant-scoped variant price cleanup'],
-  [commands, '.replace_catalog_base_prices_in_tx(&txn, tenant_id, variant_id, initial_prices)', 'tenant-scoped variant price replacement'],
+  [commands, /\.replace_catalog_base_prices_in_tx\(\s*&txn,\s*tenant_id,\s*actor_id,\s*variant_id,\s*initial_prices,?\s*\)/, 'tenant-scoped variant price replacement'],
   [inventoryBootstrap, 'Owner-owned, transaction-aware inventory bootstrap operations.', 'Inventory owner contract'],
 
   [manifestCorequisites, 'pub(crate) fn module_policy_corequisites', 'owner co-requisite input entrypoint'],
@@ -144,7 +145,7 @@ for (const [source, value, label] of [
   [manifestManager, 'pub fn validate_deployment_selection(', 'manifest deployment selection API'],
   [startupValidationBlock, '.and_then(|_| ManifestManager::validate_deployment_selection(&manifest))', 'startup co-requisite preflight'],
   [registryValidationBlock, 'dependencies: resolved_spec.depends_on.iter().cloned().collect()', 'ordinary registry dependency source'],
-  [installBuiltinBlock, 'Self::validate(manifest)?;', 'ordinary install validation'],
+  [installBuiltinBlock, 'Self::validate(&candidate)?; *manifest = candidate;', 'ordinary install validates candidate before publishing'],
 
   [ownerPolicy, 'pub struct ModuleEffectivePolicyCoRequisite', 'owner co-requisite input'],
   [ownerPolicy, 'CoRequisiteUnavailable { module_slug: String }', 'owner unavailable denial'],

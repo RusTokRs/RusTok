@@ -160,6 +160,8 @@
 
 - Canonical `PortErrorKind` classification and safe `PricingPublicError` presentation remain
   shared by native and GraphQL boundaries; payloads/SQL are not public messages.
+- Price-list write port entry logs use the shared bounded Pricing diagnostics.
+  They do not log tenant, channel or price-list identifiers as payload fields.
 - `pricing.product_identity_capability_unavailable`: selected Product lacks lean SKU identity;
   `pricing.product_write_capability_unavailable`: no supported external SKU write/preview
   protocol. Both are Unavailable/non-retryable, publicly `PRICING_CAPABILITY_UNAVAILABLE`.

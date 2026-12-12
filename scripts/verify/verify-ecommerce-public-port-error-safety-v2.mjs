@@ -72,6 +72,8 @@ const storefrontStore = read('crates/modules/rustok-commerce/src/controllers/sto
 const adminCheckoutOperations = read('crates/modules/rustok-commerce/src/controllers/admin/checkout_operations.rs');
 const adminPayments = read('crates/modules/rustok-commerce/src/controllers/admin/payments_owner_reads.rs');
 const pricing = read('crates/modules/rustok-pricing/src/ports.rs');
+const pricingReadAdapter = read('crates/modules/rustok-pricing/src/integrations/read_context.rs');
+const pricingListService = read('crates/modules/rustok-pricing/src/services/price_list_owner.rs');
 const payment = read('crates/modules/rustok-payment/src/ports.rs');
 const paymentCompensation = read('crates/modules/rustok-payment/src/checkout_compensation.rs');
 const fulfillment = read('crates/modules/rustok-fulfillment/src/ports.rs');
@@ -313,7 +315,7 @@ requireAll(product, [
 requireAll(productCommandPort, ['"product.context_invalid"'], 'product command port diagnostics');
 
 
-forbidAll(pricing, [
+forbidAll(pricing + '\n' + pricingReadAdapter, [
   'format!("pricing storage unavailable: {error}")',
   '"pricing.rich_error",\n            error.to_string()',
   '"pricing.core_error",\n            error.to_string()',
@@ -333,7 +335,7 @@ forbidAll(pricing, [
   '.map_err(pricing_error_to_port_error)',
 ], 'pricing public error mapping');
 
-forbidAll(pricing, [
+forbidAll(pricing + '\n' + pricingReadAdapter, [
   'error = ?error',
   'cause = %message',
   'tenant_id = %context.tenant_id',
@@ -351,6 +353,13 @@ forbidAll(pricing, [
   'slug = %',
   'code = "pricing.insufficient_inventory",\n                requested,\n                available,',
 ], 'pricing payload diagnostics');
+
+forbidAll(pricingListService, [
+  'tenant_id = %tenant_id',
+  'price_list_id = %price_list_id',
+  'list_type = %input.list_type',
+  '#[tracing::instrument(skip(self',
+], 'price-list service payload diagnostics');
 
 forbidAll(payment, [
   'PortError::validation("payment.validation", message)',
@@ -761,6 +770,7 @@ forbidAll(storefrontOrderController, [
 requireAll(adminPayments, [
   'fn require_command_idempotency_key(headers: &HeaderMap)',
   'let idempotency_key = require_command_idempotency_key(&headers)?;',
+  'request_context.correlation_id.clone()',
   '.with_idempotency_key(idempotency_key)',
   'owner_code_length = error.code.chars().count()',
 ], 'admin payment replay/error boundary');
@@ -770,11 +780,31 @@ forbidAll(adminPayments, [
   'format!("admin-refund:{refund_id}:{operation}")',
   'internal_code = %error.code',
   'error = ?error',
+  'tenant_id = %tenant.id',
+  'actor_id = %auth.user_id',
+  'collection_id = %id',
+  'refund_id = %id',
 ], 'admin payment unsafe/generated boundary');
 
-if ((adminPayments.match(/let idempotency_key = require_command_idempotency_key\(&headers\)\?;/g) ?? []).length !== 5) {
-  throw new Error('expected five admin payment collection/refund transitions to require caller-owned Idempotency-Key');
+const adminPaymentContext = between(adminPayments, 'fn admin_payment_context(', 'fn require_command_idempotency_key(');
+requireText(adminPaymentContext, 'request_context.correlation_id.clone()', 'admin payment request correlation');
+for (const operation of [
+  'authorize_payment_collection',
+  'capture_payment_collection',
+  'cancel_payment_collection',
+  'complete_refund',
+  'cancel_refund',
+]) {
+  const start = adminPayments.indexOf(`pub async fn ${operation}(`);
+  const nextRoute = adminPayments.indexOf('#[utoipa::path', start + 1);
+  const route = start < 0 ? '' : adminPayments.slice(start, nextRoute < 0 ? undefined : nextRoute);
+  requireText(route, /let idempotency_key = require_command_idempotency_key\(&headers\)\?;\s*let context = admin_payment_context\(&tenant, &auth, &request_context\)\s*\.with_idempotency_key\(idempotency_key\);/, `admin payment ${operation} caller-owned replay key`);
 }
+requireAll(pricingReadAdapter, [
+  'const RESOLVE_PRODUCT_PRICE_OPERATION: &str = "resolve_product_price";',
+  /PricingReadPort::resolve_product_price\(&self\.inner, context, request\),\s*\)\s*\.await;\s*result\.map_err\(\|error\|\s*\{\s*map_pricing_read_local_port_error\(\s*&diagnostic_context,\s*RESOLVE_PRODUCT_PRICE_OPERATION,\s*&diagnostic_facts,\s*error,/,
+  /RESOLVE_PRODUCT_PRICE_OPERATION \| RESOLVE_PRODUCT_PRICES_OPERATION,\s*PortErrorKind::Validation,\s*"pricing.variant_product_mismatch",\s*\) => PricingReadLocalOutcome \{\s*local_operation: "validate_variant_product_identity",\s*sanitized_message: Some\("variant does not belong to the requested product"\)/,
+], 'pricing read adapter local diagnostics');
 const required = [
   [pricing, [
     'correlation_id = %context.correlation_id',
@@ -798,7 +828,6 @@ const required = [
     '"pricing.core_error"',
     '"pricing request context is invalid"',
     '"pricing write actor is invalid"',
-    '"variant does not belong to the requested product"',
     '"price was not found"',
     '"price list was not found"',
     '"product was not found"',
@@ -814,7 +843,6 @@ const required = [
     'parse_port_tenant_id(&context, owner_operation)',
     'parse_port_actor_id(&context, owner_operation)',
     'pricing_error_to_port_error(&context, owner_operation, error)',
-    'let owner_operation = "resolve_product_price"',
     'let owner_operation = "upsert_variant_price"',
   ], 'pricing'],
   [payment, [
@@ -1001,7 +1029,7 @@ const required = [
     '"order request context is invalid"',
     'order_checkout_identity_error_to_port_error(',
     'order_error_to_port_error(context, owner_operation, error)',
-    'order_error_to_port_error(&context, owner_operation, error)',
+    /order_error_to_port_error\(\s*&context,\s*owner_operation,\s*create_error,?\s*\)/,
     'let owner_operation = "read_checkout_identity_by_operation"',
     'let owner_operation = "read_checkout_identity_by_cart"',
     'let owner_operation = "bind_checkout_identity"',

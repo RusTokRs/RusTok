@@ -12,7 +12,9 @@ import {
 
 const moduleSlug = 'pricing';
 
-const createFixtureRoot = ({ mutateRegistry, mutateCommerceRegistry } = {}) => {
+const createFixtureRoot = ({
+  mutateRegistry, mutateCommerceRegistry, apiDependency = 'rustok-api.workspace = true',
+} = {}) => {
   const rootPath = mkdtempSync(join(tmpdir(), 'rustok-ecommerce-fba-'));
   const write = (relativePath, content) => {
     const fullPath = join(rootPath, ...relativePath.split('/'));
@@ -116,7 +118,7 @@ const createFixtureRoot = ({ mutateRegistry, mutateCommerceRegistry } = {}) => {
   write('crates/modules/rustok-pricing/contracts/pricing-fba-registry.json', `${JSON.stringify(registry, null, 2)}\n`);
   write('crates/modules/rustok-pricing/docs/implementation-plan.md', '# Plan\n- FBA status: `boundary_ready`\n`pricing-fba-registry.json`\n');
   write('crates/modules/rustok-pricing/rustok-module.toml', '[fba.provider]\nregistry = "contracts/pricing-fba-registry.json"\ncontract_version = "pricing.read_projection.v1"\ncontext = "rustok_api::ports::PortContext"\nerror = "rustok_api::ports::PortError"\n');
-  write('crates/modules/rustok-pricing/Cargo.toml', '[dependencies]\nrustok-api.workspace = true\n');
+  write('crates/modules/rustok-pricing/Cargo.toml', `[dependencies]\n${apiDependency}\n`);
   write('crates/modules/rustok-pricing/src/lib.rs', 'pub mod ports;\npub use ports::*;\n');
   write('crates/modules/rustok-pricing/src/ports.rs', 'use rustok_api::{PortCallPolicy, PortContext, PortError};\ntrait PricingReadPort {\n  fn resolve_product_price(&self, context: PortContext) -> Result<(), PortError>;\n}\nimpl PricingReadPort for crate::PricingService { fn resolve_product_price(&self, context: PortContext) -> Result<(), PortError> { context.require_policy(PortCallPolicy::read())?; Ok(()) } }\n');
   write('crates/modules/rustok-commerce/contracts/commerce-fba-registry.json', `${JSON.stringify(commerceRegistry, null, 2)}\n`);
@@ -155,6 +157,25 @@ const createPublishedPortsFixture = ({ publishTrait = true, enforcePolicy = true
     (enforcePolicy ? 'context.require_policy(PortCallPolicy::read())?; ' : '') + 'Ok(()) }\n}\n');
   return root;
 };
+
+test('registry verification accepts an optional workspace API but not a dev-only dependency', () => {
+  const verify = (apiDependency) => verifyEcommerceFbaRegistries({
+    root: createFixtureRoot({ apiDependency }), modules: [moduleSlug],
+  });
+  assert.doesNotThrow(() => verify('rustok-api = { workspace = true, optional = true }'));
+  assert.throws(() => verify('[dev-dependencies]\nrustok-api.workspace = true'), {
+    message: /lacks rustok-api dependency/,
+  });
+});
+
+test('an unrelated published capability does not replace owner-local registry ports', () => {
+  const root = createFixtureRoot();
+  const owner = new URL('crates/modules/rustok-pricing/', root);
+  mkdirSync(new URL('ports/src/', owner), { recursive: true });
+  writeFileSync(new URL('ports/Cargo.toml', owner), '[package]\nname = "rustok-pricing-ports"\n');
+  writeFileSync(new URL('ports/src/lib.rs', owner), 'pub trait StorefrontCardPriceReadPort {}\n');
+  assert.doesNotThrow(() => verifyEcommerceFbaRegistries({ root, modules: [moduleSlug] }));
+});
 
 test('verifyEcommerceFbaRegistries reads a published contract and its owner implementation separately', () => {
   assert.doesNotThrow(() => verifyEcommerceFbaRegistries({ root: createPublishedPortsFixture(), modules: [moduleSlug] }));
