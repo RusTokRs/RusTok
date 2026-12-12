@@ -45,6 +45,21 @@ owner mutation. Events are not a generic audit trail of SQL statements, internal
 steps, reads, counter updates or every changed column. A direct request/response
 port remains correct when the caller needs an immediate result.
 
+**Search execution is request/response, not event delivery.** Search queries,
+suggestions, ranking, facets and live audience/authorization checks use the
+Search-owned query ports and selected search provider, never an Events
+publisher, consumer cursor, broker round trip or event completion wait.
+Events may carry committed source changes and scoped refresh requests for
+named Search/Index consumers. Search owns materialization, rebuild,
+reconciliation, freshness and query failure semantics; Index remains an
+optional read-model substrate. A paused or unavailable delivery backend may
+delay refresh, but must not itself be a query admission condition once Search
+is serving. Required owner checks still fail closed and the freshness contract
+still applies; this is not permission to serve stale private data or to
+bypass host startup admission. Full rebuilds and repair use authoritative
+owner reads rather than treating retained transport history as the source of
+truth. See the [Search/Index boundary](./2026-03-29-index-search-boundary.md).
+
 **Outbox is delivery infrastructure, not a domain write model.** Domain modules
 MUST NOT instantiate a concrete Outbox/Iggy transport, create a parallel
 module-specific outbox/relay/retry queue, or read `sys_events` to reconstruct
