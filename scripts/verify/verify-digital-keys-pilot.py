@@ -308,10 +308,8 @@ def exercise_keys(base, token, bridge, supplier_check=None):
     }, "journal does not match the issued key cost")
 
 
-def pilot(bins, work, db, config):
+def pilot(bins, work, db, config, jwt):
     password = "Pilot-Aa1!" + secrets.token_hex(16)
-    jwt = work / "jwt.json"
-    run("python3", ROOT / "scripts/dev/provision-jwt-keyring.py", "--output", jwt)
     config.mkdir()
     source = (ROOT / "apps/server/config/browser-smoke.yaml").read_text()
     require(source.count("oauth_enabled: false") == 1, "smoke OAuth configuration changed")
@@ -411,20 +409,32 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--pg-bin", type=Path, default=None)
     parser.add_argument("--pg-share", type=Path, help="PostgreSQL share directory for relocated binaries")
-    parser.add_argument("--binaries", type=Path, help="reuse previously built 'core', 'keys' and 'seller' binaries")
+    binaries = parser.add_mutually_exclusive_group()
+    binaries.add_argument("--binaries", type=Path, help="reuse previously built 'core', 'keys' and 'seller' binaries")
+    binaries.add_argument("--save-binaries", type=Path, help="save built binaries to a new directory for a repeat run")
     args = parser.parse_args()
     initdb = shutil.which("initdb")
     require(args.pg_bin or initdb, "set --pg-bin to the directory containing PostgreSQL initdb and pg_ctl")
     pg_bin = (args.pg_bin or Path(initdb).parent).resolve()
-    with tempfile.TemporaryDirectory(prefix="rustok-digital-pilot-") as directory:
+    # Cargo may intentionally use a TMPDIR inside the standard target. The
+    # disposable database and its private keyring must stay outside the checkout.
+    private_tmp = Path(tempfile.gettempdir()).resolve()
+    if private_tmp.is_relative_to(ROOT):
+        private_tmp = Path("/tmp").resolve()
+    require(not private_tmp.is_relative_to(ROOT), "pilot runtime data must stay outside the repository")
+    with tempfile.TemporaryDirectory(dir=private_tmp, prefix="rustok-digital-pilot-") as directory:
         work = Path(directory)
-        bins = args.binaries.resolve() if args.binaries else work
+        jwt = work / "jwt.json"
+        run("python3", ROOT / "scripts/dev/provision-jwt-keyring.py", "--output", jwt)
+        bins = (args.binaries or args.save_binaries or work).resolve()
+        if args.save_binaries:
+            bins.mkdir(mode=0o700)
         if not args.binaries:
             build_servers(bins)
         for name in MANIFESTS:
             require((bins / name).is_file(), f"missing server binary: {name}")
         with postgres(pg_bin, args.pg_share, work) as db:
-            pilot(bins, work, db, work / "config")
+            pilot(bins, work, db, work / "config", jwt)
     print("PASS: Core (13), Digital Keys (16), DigiSeller (17), restart, connector toggle and exactly-one posting")
 
 
