@@ -179,3 +179,9 @@ prevent this path. The tool requires matching inventory/protection before
 mutation and checks the expected absence delta afterwards. No automatic
 retries, retention bypass, producer fencing or release authority. Source
 regressions are unrun.
+
+A durable create-only intent precedes each exact version deletion; a separate
+receipt binds the confirmed observation. The same private journal must be
+used across cooperating offline invocations. Ambiguous outcomes remain
+blocked even after replanning the same physical version. Distributed journal
+authority and external writer/credential fencing remain open.

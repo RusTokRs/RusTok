@@ -118,3 +118,9 @@ unprotected, version-enabled, already-hidden case. All payload versions
 must be absent before marker removal. Protected/null-version buckets,
 authenticated writer fencing, replica/reclamation guarantees and production
 completion verifier composition remain open.
+
+Offline version execution now requires a private durable intent/receipt
+journal keyed by exact physical version independently of the reviewed plan.
+An uncertain attempt is not resubmitted through the same journal. The
+trusted journal root and exclusive operator control are host obligations;
+production distributed execution and authenticated writer fencing remain open.

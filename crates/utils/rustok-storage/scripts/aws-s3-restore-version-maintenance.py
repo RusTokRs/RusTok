@@ -10,9 +10,11 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import sys
+import stat
 
 _SPEC = importlib.util.spec_from_file_location(
     "restore_inspect", Path(__file__).with_name("aws-s3-restore-cleanup-inspect.py")
@@ -152,7 +154,48 @@ def inspect(aws, plan):
             "external_quiescence_proven": False, "finalization_authority": False}
 
 
-def apply(aws, plan):
+def journal_identity(plan):
+    # A new plan, approval, deployment digest or region must not reset a
+    # previously attempted physical version in this commercial AWS bucket.
+    target = plan["selection"]["target"]
+    return {"bucket": target["bucket"], "owner": target["owner"],
+            "key": plan["key"], "version_id": plan["version_id"]}
+
+
+def open_journal(directory):
+    # Require an independently provisioned private directory on a durable
+    # local filesystem. Never create or replace the journal root implicitly.
+    if not all(hasattr(os, flag) for flag in ("O_DIRECTORY", "O_NOFOLLOW", "geteuid")):
+        raise Error("durable journal requires a supported Unix host")
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+            raise Error("journal directory must be owned by the operator with mode 0700")
+        os.fsync(fd)
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def journal_record(directory_fd, name, value):
+    # Exclusive creation is the admission fence for cooperating invocations.
+    # Even an empty/partial record after a crash consumes this identity.
+    raw = _i._m._shared.canonical(value) + b"\n"
+    try:
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                     0o600, dir_fd=directory_fd)
+    except FileExistsError as exc:
+        raise Error("version already attempted or journal record exists; never resend") from exc
+    with os.fdopen(fd, "wb") as handle:
+        handle.write(raw)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.fsync(directory_fd)
+
+
+def apply(aws, plan, journal_dir):
     validate_plan(aws, plan)
     # A plan is single-use in normal operation: an absent or altered version
     # is not permission to issue another delete. Uncertain outcomes must be
@@ -160,14 +203,27 @@ def apply(aws, plan):
     if make_plan(aws, plan["selection"], plan["selection_sha256"], plan["key"],
                  plan["version_id"], plan["kind"]) != plan:
         raise Error("reviewed version inventory or protection drift")
-    result = aws.call("delete-object", [f"--key={plan['key']}", f"--version-id={plan['version_id']}"])
-    if (not isinstance(result, dict) or result.get("VersionId") != plan["version_id"]
-            or result.get("DeleteMarker", False) is not (plan["kind"] == "delete_marker")):
-        raise Error("delete response did not identify reviewed version; inspect before further action")
-    observation = inspect(aws, plan)
-    if observation["status"] != "selected_version_absent":
-        raise Error("delete acknowledged but exact absence not confirmed")
-    return observation
+    identity = journal_identity(plan)
+    shared = _i._m._shared
+    stem = shared.digest(identity).split(":", 1)[1]
+    commitment = {"schema": "rustok-aws-s3-version-attempt-v1", "identity": identity,
+                  "plan_digest": shared.digest(plan)}
+    directory_fd = open_journal(journal_dir)
+    try:
+        journal_record(directory_fd, stem + ".intent.json", commitment)
+        result = aws.call("delete-object", [f"--key={plan['key']}", f"--version-id={plan['version_id']}"])
+        if (not isinstance(result, dict) or result.get("VersionId") != plan["version_id"]
+                or result.get("DeleteMarker", False) is not (plan["kind"] == "delete_marker")):
+            raise Error("delete response did not identify reviewed version; inspect before further action")
+        observation = inspect(aws, plan)
+        if observation["status"] != "selected_version_absent":
+            raise Error("delete acknowledged but exact absence not confirmed")
+        journal_record(directory_fd, stem + ".receipt.json",
+                       {"schema": "rustok-aws-s3-version-observed-v1",
+                        "intent": commitment, "observation_digest": shared.digest(observation)})
+        return observation
+    finally:
+        os.close(directory_fd)
 
 
 def read_plan(path, digest):
@@ -198,6 +254,8 @@ def main():
         command.add_argument("--plan", required=True)
         command.add_argument("--confirm-plan-sha256", required=True)
         if action == "apply":
+            command.add_argument("--journal-dir", required=True,
+                                 help="existing private durable directory shared by all invocations")
             command.add_argument("--exclusive-drain", action="store_true", required=True)
             command.add_argument("--owner-approved-abandonment", action="store_true", required=True)
             command.add_argument("--retention-reviewed", action="store_true", required=True)
@@ -210,7 +268,7 @@ def main():
         else:
             plan = read_plan(args.plan, args.confirm_plan_sha256)
             aws = _i._m.Aws(plan["selection"]["target"], args.profile)
-            report = apply(aws, plan) if args.action == "apply" else inspect(aws, plan)
+            report = apply(aws, plan, args.journal_dir) if args.action == "apply" else inspect(aws, plan)
         raw = (json.dumps(report, ensure_ascii=True, sort_keys=True, indent=2) + "\n").encode("ascii")
         if len(raw) > MAX_PLAN:
             raise Error("report exceeds size bound")

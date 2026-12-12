@@ -3,6 +3,7 @@ import copy
 import importlib.util
 from pathlib import Path
 import unittest
+import tempfile
 from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location("version_maintenance", Path(__file__).with_name("aws-s3-restore-version-maintenance.py"))
@@ -76,19 +77,24 @@ class Fake:
 
 
 class VersionTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.journal = Path(directory.name)
+
     def plan(self, aws, version="v1", kind="version"):
         return m.make_plan(aws, SELECTION, DIGEST, KEY, version, kind)
 
     def test_single_version_removal_and_no_blind_replay(self):
         aws = Fake()
         plan = self.plan(aws)
-        self.assertEqual(m.apply(aws, plan)["status"], "selected_version_absent")
+        self.assertEqual(m.apply(aws, plan, self.journal)["status"], "selected_version_absent")
         self.assertEqual(aws.deletes(), [["--key="+KEY, "--version-id=v1"]])
         self.assertEqual(len(aws.versions), 1)
         self.assertEqual(len(aws.markers), 2)
         self.assertEqual(m.inspect(aws, plan)["status"], "selected_version_absent")
         with self.assertRaises(m.Error):
-            m.apply(aws, plan)
+            m.apply(aws, plan, self.journal)
         self.assertEqual(len(aws.deletes()), 1)
 
     def test_markers_only_after_all_payload_versions(self):
@@ -97,7 +103,7 @@ class VersionTests(unittest.TestCase):
             self.plan(aws, "m2", "delete_marker")
         aws.versions = []
         plan = self.plan(aws, "m1", "delete_marker")
-        report = m.apply(aws, plan)
+        report = m.apply(aws, plan, self.journal)
         self.assertEqual(report["status"], "selected_version_absent")
         self.assertTrue(aws.markers[0]["IsLatest"])
         self.assertFalse(report["finalization_authority"])
@@ -125,15 +131,82 @@ class VersionTests(unittest.TestCase):
         plan = self.plan(aws)
         aws.versions.append({"Key": KEY, "VersionId": "new", "IsLatest": False, "Size": 9})
         with self.assertRaises(m.Error):
-            m.apply(aws, plan)
+            m.apply(aws, plan, self.journal)
         self.assertFalse(aws.deletes())
         aws = Fake()
         plan = self.plan(aws)
         aws.uncertain = True
         with self.assertRaises(m.Error):
-            m.apply(aws, plan)
+            m.apply(aws, plan, self.journal)
         self.assertEqual(m.inspect(aws, plan)["status"], "selected_version_absent")
         self.assertEqual(len(aws.deletes()), 1)
+
+    def test_uncertain_before_effect_blocks_same_version_even_with_new_plan(self):
+        aws = Fake()
+        plan = self.plan(aws)
+        original = aws.call
+
+        def no_effect(op, options=(), absent=None):
+            if op == "delete-object":
+                aws.calls.append((op, list(options)))
+                raise m.Error("uncertain before effect")
+            return original(op, options, absent)
+
+        with patch.object(aws, "call", side_effect=no_effect):
+            with self.assertRaises(m.Error):
+                m.apply(aws, plan, self.journal)
+        self.assertEqual(m.inspect(aws, plan)["status"], "unchanged")
+        aws.versions.append({"Key": KEY, "VersionId": "v3", "IsLatest": False, "Size": 5})
+        revised = self.plan(aws)
+        self.assertNotEqual(plan, revised)
+        with self.assertRaisesRegex(m.Error, "already attempted"):
+            m.apply(aws, revised, self.journal)
+        self.assertEqual(len(aws.deletes()), 1)
+        self.assertEqual(len(list(self.journal.glob("*.intent.json"))), 1)
+        self.assertFalse(list(self.journal.glob("*.receipt.json")))
+
+    def test_intent_is_exclusive_and_precedes_provider_call(self):
+        aws = Fake()
+        plan = self.plan(aws)
+        original = aws.call
+
+        def competing(op, options=(), absent=None):
+            if op == "delete-object":
+                self.assertEqual(len(list(self.journal.glob("*.intent.json"))), 1)
+                with self.assertRaisesRegex(m.Error, "already attempted"):
+                    m.apply(aws, plan, self.journal)
+            return original(op, options, absent)
+
+        with patch.object(aws, "call", side_effect=competing):
+            m.apply(aws, plan, self.journal)
+        self.assertEqual(len(aws.deletes()), 1)
+        self.assertEqual(len(list(self.journal.glob("*.receipt.json"))), 1)
+
+    def test_failed_intent_sync_never_calls_aws_delete(self):
+        aws = Fake()
+        plan = self.plan(aws)
+        real_sync = m.os.fsync
+
+        def sync(fd):
+            if not m.stat.S_ISDIR(m.os.fstat(fd).st_mode):
+                raise OSError("intent sync failed")
+            return real_sync(fd)
+
+        with patch.object(m.os, "fsync", side_effect=sync):
+            with self.assertRaises(OSError):
+                m.apply(aws, plan, self.journal)
+        self.assertFalse(aws.deletes())
+        with self.assertRaisesRegex(m.Error, "already attempted"):
+            m.apply(aws, plan, self.journal)
+        self.assertFalse(aws.deletes())
+
+    def test_invalid_journal_directory_refuses_delete(self):
+        aws = Fake()
+        plan = self.plan(aws)
+        self.journal.chmod(0o755)
+        with self.assertRaises(m.Error):
+            m.apply(aws, plan, self.journal)
+        self.assertFalse(aws.deletes())
 
     def test_access_denial_is_not_absent_lock(self):
         aws = Fake()

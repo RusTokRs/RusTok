@@ -316,6 +316,7 @@ python3 aws-s3-restore-version-maintenance.py --profile maintenance plan \
 # original deployment, writer/provider/admin exclusion and exact plan digest.
 python3 aws-s3-restore-version-maintenance.py --profile maintenance apply \
   --plan "$PRIVATE_DIR/version-plan.json" --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST" \
+  --journal-dir "$DURABLE_JOURNAL_DIR" \
   --exclusive-drain --owner-approved-abandonment --retention-reviewed
 python3 aws-s3-restore-version-maintenance.py --profile maintenance inspect \
   --plan "$PRIVATE_DIR/version-plan.json" --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST"
@@ -329,8 +330,20 @@ verifies the expected inventory difference with repeated listings. Other
 keys/versions must remain unchanged; the selected key may only change its
 latest marker designation when a marker is removed. An uncertain call,
 mismatched acknowledgement or partial outcome is not retry authority.
-Preserve the plan, run inspect, and independently reconcile any remaining
-provider effects before preparing a new reviewed plan. Inspect returns 2
+Before apply, provision one durable, operator-owned mode-0700 directory
+on a trusted Unix local filesystem, outside temporary or restore storage.
+Every invocation targeting this AWS bucket must use that same journal,
+with exclusive host/operator control of the directory and its ancestors.
+Apply creates a permanent, exclusive intent keyed by bucket owner, bucket,
+key and version ID; it syncs the record and directory before DeleteObject.
+Only a matching response and exact absence observation permit a separate
+synced receipt. Missing receipts, partial intent files and failed syncs
+are not retry authority. Retain both records and the original reviewed plan;
+never remove, replace or roll back an intent to retry. A revised plan cannot
+resend the same version through this journal. Run inspect and independently
+reconcile uncertain outcomes; a different directory or host is not a safe
+way to bypass the fence. This is a cooperative offline journal, not a
+distributed writer/credential fence or a production completion verifier. Inspect returns 2
 for unchanged listings, 0 for the exact expected absence observation, 1
 for failure or other drift. No deletion provenance is inferred from absence.
 
