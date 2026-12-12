@@ -108,8 +108,20 @@ class ArchiveTests(unittest.TestCase):
         manifest["files"][0]["name"] = "../other.json.gz"
         with self.assertRaises(OBS.ObservationError):
             self.analyze(manifest)
+        original.unlink()
         with patch.object(OBS, "MAX_UNCOMPRESSED", 10), self.assertRaises(OBS.ObservationError):
             self.analyze(self.fixture([issue()]))
+
+    def test_correlated_use_preserves_time_bounds_and_flags_expiration(self):
+        first = issue()
+        after = dict(use(), eventTime="2026-01-01T01:00:00Z")
+        earlier = dict(use(), eventTime="2026-01-01T00:10:00.999999Z")
+        latest = dict(use(), eventTime="2026-01-01T00:10:01Z")
+        report = self.analyze(self.fixture([after, latest, earlier, first]))
+        session = report["sessions"][0]
+        self.assertEqual(session["first_observed_at"], "2026-01-01T00:10:00.999999Z")
+        self.assertEqual(session["last_observed_at"], "2026-01-01T01:00:00Z")
+        self.assertEqual(report["gaps"]["session_use_at_or_after_observed_expiration"], 1)
 
     def test_role_mismatch_and_failed_assumption_are_not_issuance(self):
         first = issue()

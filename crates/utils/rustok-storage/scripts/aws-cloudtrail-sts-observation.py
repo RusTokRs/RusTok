@@ -283,8 +283,8 @@ def analyze(directory, raw_manifest, expected):
                             else:
                                 k = (identity, key)
                                 previous = uses.get(k)
-                                when = stamp(at)
-                                uses[k] = when if previous is None else max(previous, when)
+                                uses[k] = (at, at) if previous is None else (
+                                    min(previous[0], at), max(previous[1], at))
                 if source != "sts.amazonaws.com":
                     continue
                 if name not in ISSUANCE:
@@ -330,8 +330,21 @@ def analyze(directory, raw_manifest, expected):
     for identities in key_roles.values():
         if len(identities) > 1:
             gap("conflicting_access_key_role")
-    unmatched = [{"identity_digest": k[0], "access_key_digest": k[1], "last_observed_at": when}
-                 for k, when in sorted(uses.items()) if k not in sessions]
+    # Keep the entire observed interval for known sessions as well. A
+    # successful or failed API event is still an observation of key use,
+    # not proof the provider accepted that key.
+    for k, row in sessions.items():
+        observed = uses.get(k)
+        row["first_observed_at"] = stamp(observed[0]) if observed else None
+        row["last_observed_at"] = stamp(observed[1]) if observed else None
+        if observed:
+            if observed[0] < timestamp(row["issued_at"]):
+                gap("session_use_before_observed_issuance")
+            if row["expires_at"] is not None and observed[1] >= timestamp(row["expires_at"]):
+                gap("session_use_at_or_after_observed_expiration")
+    unmatched = [{"identity_digest": k[0], "access_key_digest": k[1],
+                  "first_observed_at": stamp(interval[0]), "last_observed_at": stamp(interval[1])}
+                 for k, interval in sorted(uses.items()) if k not in sessions]
     if unmatched:
         gaps["observed_use_without_issuance"] = len(unmatched)
     output = {"schema": SCHEMA, "deployment_id": manifest["deployment_id"],
