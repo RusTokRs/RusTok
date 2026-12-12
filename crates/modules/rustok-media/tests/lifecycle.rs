@@ -813,6 +813,34 @@ async fn rendition_is_content_addressed_by_source_and_recipe_and_reuses_ready_re
 }
 
 #[tokio::test]
+async fn rendition_reuse_rejects_corrupt_ready_result_without_replacing_it() {
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let item = service.upload(png_upload(tenant_id)).await.unwrap();
+    let create = || CreateRenditionInput {
+        tenant_id, asset_id: item.id, purpose: "thumbnail".into(), recipe: webp_recipe(),
+    };
+    let ready = service.create_rendition(create()).await.unwrap();
+    blob::Entity::update_many()
+        .col_expr(blob::Column::Width, sea_orm::sea_query::Expr::value(Option::<i32>::None))
+        .filter(blob::Column::Id.eq(ready.result_blob_id))
+        .exec(&database).await.unwrap();
+    assert!(matches!(service.create_rendition(create()).await, Err(MediaError::Db(_))));
+    let row = rendition::Entity::find_by_id(ready.id).one(&database).await.unwrap().unwrap();
+    assert_eq!(row.state, RenditionState::Ready.as_str());
+    assert_eq!(row.result_blob_id, Some(ready.result_blob_id));
+    assert_eq!(blob::Entity::find().filter(blob::Column::AssetId.eq(item.id)).count(&database).await.unwrap(), 2);
+    assert!(storage.objects.head(&object_store::path::Path::from(ready.storage_path.as_str())).await.is_ok());
+    blob::Entity::update_many()
+        .col_expr(blob::Column::Width, sea_orm::sea_query::Expr::value(Some(ready.width)))
+        .filter(blob::Column::Id.eq(ready.result_blob_id))
+        .exec(&database).await.unwrap();
+    assert_eq!(service.create_rendition(create()).await.unwrap().result_blob_id, ready.result_blob_id);
+}
+
+#[tokio::test]
 async fn source_deletion_or_loss_invalidates_ready_and_processing_renditions() {
     use sea_orm::{ActiveModelTrait, Set};
     let (database, storage, _directory) = test_runtime().await;

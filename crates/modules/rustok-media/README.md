@@ -174,7 +174,7 @@ Upload finalization and rendition processing use per-attempt UUID fences. A
 fresh in-progress claim is not displaced; an unexpired upload can be reclaimed
 after 60 seconds and a rendition after five minutes. Retryable storage/DB
 failures release only the matching upload claim; validation failures remain
-terminal. A replaced attempt cannot publish or settle its successor. Staged finalization rechecks its exact live claim after reading staging and again after image validation before starting the immutable PUT; publication retains the transactional fence.
+terminal. A replaced attempt cannot publish or settle its successor. Renditions refresh the exact claim and recheck the active source and immutable metadata after encoding, before PUT and again at publication; ambiguous commit recovery reads the current source under the owner fence. Invalid ready result metadata fails closed without replacing the existing object. Staged finalization rechecks its exact live claim after reading staging and again after image validation before starting the immutable PUT; publication retains the transactional fence.
 
 The owner CLI `media inventory --tenant-id <uuid> --limit <sample-count>` is
 read-only. It lists tenant object/staging prefixes, classifies exact metadata

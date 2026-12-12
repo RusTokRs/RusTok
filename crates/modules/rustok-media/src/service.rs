@@ -1770,9 +1770,17 @@ impl MediaService {
             }
         };
 
-        let result_blob_id = generate_id();
-        let created_at = Utc::now();
-        let key = ObjectKey::chronological(
+        // Encoding may have outlived the claim or the source asset. Check
+        // before creating another immutable object; publication repeats
+        // the same fence because provider I/O is outside the transaction.
+        let preparation = async {
+            let transaction = self.db.begin().await?;
+            self.require_current_rendition_source(&transaction, &asset, &source_blob).await?;
+            self.refresh_rendition_attempt_on(&transaction, &claim, attempt_id).await?;
+            transaction.commit().await?;
+            let result_blob_id = generate_id();
+            let created_at = Utc::now();
+            let key = ObjectKey::chronological(
             "media",
             ObjectZone::Objects,
             ObjectScope::TenantModule {
@@ -1782,7 +1790,19 @@ impl MediaService {
             created_at,
             result_blob_id,
             output.extension,
-        )?;
+            )?;
+            Ok::<_, MediaError>((result_blob_id, created_at, key))
+        }.await;
+        let (result_blob_id, created_at, key) = match preparation {
+            Ok(prepared) => prepared,
+            Err(error) => {
+                self.mark_rendition_failed(input.tenant_id, rendition_id, attempt_id, &error.to_string()).await;
+                rustok_telemetry::metrics::record_media_rendition(
+                    output_format, "failed", processing_started.elapsed().as_secs_f64(),
+                );
+                return Err(error);
+            }
+        };
         let object_key = key.to_string();
         let size = output.bytes.len() as i64;
         let checksum_sha256 = hex::encode(Sha256::digest(&output.bytes));
@@ -1805,22 +1825,8 @@ impl MediaService {
             let transaction = self.db.begin().await?;
             // Deletion, missing-source reconciliation and result publication
             // all serialize on the owner asset before changing its blobs.
-            let current = self
-                .lock_asset_for_write(&transaction, input.tenant_id, asset.id)
-                .await?
-                .filter(|current| current.lifecycle_state == AssetState::Active.as_str()
-                    && current.active_blob_id == Some(source_blob.id))
-                .ok_or(MediaError::NotFound(asset.id))?;
-            let source_ready = BlobEntity::find_by_id(source_blob.id)
-                .filter(BlobCol::TenantId.eq(input.tenant_id))
-                .filter(BlobCol::AssetId.eq(current.id))
-                .filter(BlobCol::State.eq(BlobState::Ready.as_str()))
-                .one(&transaction)
-                .await?
-                .is_some();
-            if !source_ready {
-                return Err(MediaError::NotFound(asset.id));
-            }
+            self.require_current_rendition_source(&transaction, &asset, &source_blob).await?;
+            self.refresh_rendition_attempt_on(&transaction, &claim, attempt_id).await?;
             self.consume_object_write_intent(&transaction, input.tenant_id, result_blob_id, &object_key)
                 .await?;
             BlobActiveModel {
@@ -1855,7 +1861,7 @@ impl MediaService {
                 )
                 .col_expr(
                     RenditionCol::UpdatedAt,
-                    sea_orm::sea_query::Expr::value(timestamp),
+                    sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()),
                 )
                 .col_expr(RenditionCol::AttemptId, sea_orm::sea_query::Expr::value(Option::<Uuid>::None))
                 .filter(RenditionCol::Id.eq(rendition_id))
@@ -1883,16 +1889,26 @@ impl MediaService {
                 .await
             {
                 Ok(Some(_)) => {
+                    // Re-read the current owner under the same asset fence.
+                    // A committed result does not imply the source is still
+                    // available when recovering an ambiguous commit.
+                    let transaction = self.db.begin().await?;
+                    let current = self.require_current_rendition_source(&transaction, &asset, &source_blob).await?;
                     let rendition = RenditionEntity::find_by_id(rendition_id)
-                        .one(&self.db)
+                        .filter(RenditionCol::TenantId.eq(input.tenant_id))
+                        .filter(RenditionCol::AssetId.eq(asset.id))
+                        .filter(RenditionCol::SourceBlobId.eq(source_blob.id))
+                        .filter(RenditionCol::RecipeHash.eq(&recipe_hash))
+                        .one(&transaction)
                         .await?
                         .ok_or(MediaError::NotFound(rendition_id))?;
-                    if rendition.result_blob_id == Some(result_blob_id)
-                        && let Some(item) = self.ready_rendition_item_on(&self.db, &rendition, &asset).await?
-                    {
-                        return Ok(item);
-                    }
-                    return Err(error);
+                    let item = if rendition.result_blob_id == Some(result_blob_id) {
+                        self.ready_rendition_item_on(&transaction, &rendition, &current).await?
+                    } else {
+                        None
+                    };
+                    transaction.commit().await?;
+                    return item.ok_or(error);
                 }
                 Ok(None) => {}
                 Err(verification_error) => {
@@ -1943,6 +1959,57 @@ impl MediaService {
         })
     }
 
+    // Caller holds or obtains the owner asset fence before touching a
+    // rendition row. Compare immutable source metadata as well as readiness.
+    async fn require_current_rendition_source(
+        &self,
+        transaction: &DatabaseTransaction,
+        asset: &crate::entities::asset::Model,
+        source: &blob::Model,
+    ) -> Result<crate::entities::asset::Model> {
+        let current = self.lock_asset_for_write(transaction, asset.tenant_id, asset.id)
+            .await?
+            .filter(|current| current.lifecycle_state == AssetState::Active.as_str()
+                && current.active_blob_id == Some(source.id)
+                && current.owner_module == asset.owner_module)
+            .ok_or(MediaError::NotFound(asset.id))?;
+        let observed = BlobEntity::find_by_id(source.id)
+            .filter(BlobCol::TenantId.eq(asset.tenant_id))
+            .filter(BlobCol::AssetId.eq(asset.id))
+            .filter(BlobCol::State.eq(BlobState::Ready.as_str()))
+            .filter(BlobCol::ObjectKey.eq(&source.object_key))
+            .filter(BlobCol::Size.eq(source.size))
+            .filter(BlobCol::ChecksumSha256.eq(&source.checksum_sha256))
+            .filter(BlobCol::MimeType.eq(&source.mime_type))
+            .one(transaction).await?
+            .ok_or(MediaError::NotFound(asset.id))?;
+        owned_blob_path(&observed, &current)?;
+        Ok(current)
+    }
+
+    async fn refresh_rendition_attempt_on(
+        &self,
+        transaction: &DatabaseTransaction,
+        claim: &crate::entities::rendition::Model,
+        attempt_id: Uuid,
+    ) -> Result<()> {
+        let refreshed = RenditionEntity::update_many()
+            .col_expr(RenditionCol::UpdatedAt, sea_orm::sea_query::Expr::value(Utc::now().fixed_offset()))
+            .filter(RenditionCol::Id.eq(claim.id))
+            .filter(RenditionCol::TenantId.eq(claim.tenant_id))
+            .filter(RenditionCol::AssetId.eq(claim.asset_id))
+            .filter(RenditionCol::SourceBlobId.eq(claim.source_blob_id))
+            .filter(RenditionCol::RecipeHash.eq(&claim.recipe_hash))
+            .filter(RenditionCol::State.eq(RenditionState::Processing.as_str()))
+            .filter(RenditionCol::AttemptId.eq(attempt_id))
+            .filter(RenditionCol::ResultBlobId.is_null())
+            .exec(transaction).await?;
+        if refreshed.rows_affected != 1 {
+            return Err(MediaError::RenditionInProgress(claim.id));
+        }
+        Ok(())
+    }
+
     async fn ready_rendition_item_on(
         &self,
         connection: &impl ConnectionTrait,
@@ -1965,6 +2032,20 @@ impl MediaService {
             return Ok(None);
         };
         let path = owned_blob_path(&blob, asset)?;
+        // Corrupt ready metadata is not a valid rendition and must not be
+        // silently replaced: preserve the existing result for operator repair.
+        let width = blob.width.filter(|width| *width > 0);
+        let height = blob.height.filter(|height| *height > 0);
+        if result_blob_id == rendition.source_blob_id
+            || blob.size <= 0
+            || !blob.mime_type.starts_with("image/")
+            || width.is_none()
+            || height.is_none()
+        {
+            return Err(MediaError::Db(sea_orm::DbErr::Custom(
+                "ready Media rendition has invalid result metadata".to_string(),
+            )));
+        }
         Ok(Some(MediaRenditionItem {
             id: rendition.id,
             asset_id: rendition.asset_id,
@@ -1974,8 +2055,8 @@ impl MediaService {
             recipe_hash: rendition.recipe_hash.clone(),
             mime_type: blob.mime_type,
             size: blob.size,
-            width: blob.width.unwrap_or_default(),
-            height: blob.height.unwrap_or_default(),
+            width: width.ok_or_else(invalid_object_identity)?,
+            height: height.ok_or_else(invalid_object_identity)?,
             public_url: self.storage.public_url(&path).unwrap_or_default(),
             storage_path: blob.object_key,
         }))
