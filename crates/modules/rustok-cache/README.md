@@ -73,6 +73,15 @@ instance is part of that identity, so two callers get the same backend exactly w
 the same backend — a caller with a stricter breaker policy is never handed a backend built for
 another one.
 
+## Runtime settings projection
+
+`CacheSettings::for_resolved_target` describes the already selected
+CacheService target without consulting the environment again. Its
+`None` means memory-only runtime; `for_deployment` retains environment
+resolution for deployment input. Client redaction drops malformed URLs
+rather than returning unverified raw credentials. The selected runtime
+target is not changed by redaction. URL parse diagnostics omit raw input.
+
 ## Typed local value storage
 
 Use `LocalCache<K, V>` for bounded process-local typed values that do not
