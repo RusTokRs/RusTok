@@ -222,6 +222,19 @@ Do not introduce placeholder backend variants or automatic fallback.
 Source change only; scoped compile and full multi-owner PostgreSQL/broker
 verification remain pending.
 
+## Same-route delivery recovery
+
+Events now shares the stop-aware reopen admission between the WAL publisher
+and host module-topic workers. The resource is reopened on its existing
+admitted route and group. An opening operation is not cancelled mid-flight;
+after it settles, a stopped or closed watch refuses the replacement and
+closes it without resuming delivery. A previous publisher run/close failure
+or cursor close failure is superseded only by a successfully admitted
+replacement, not by a shutdown signal. Failed late cleanup retains both
+diagnostics. Durable replay identity, offsets and WAL checkpoints are
+unchanged. Source regressions are authored but unrun; live reconnect and
+restart evidence and cross-backend subscription restoration remain open.
+
 ## Host-global authority boundary
 
 Events delivery and Iggy connector controls are host-global. They must never
