@@ -1087,8 +1087,11 @@ cross-read Product/Index consistency and deployment latency/cancellation admissi
 ### M8 - Commerce scale slice
 
 The [selected Inventory bridge](../../rustok-distribution/docs/inventory-index.md)
-now has source and worker code. Verify baseline, owner revisions, retained deletion,
-redelivery and recovery before admitting any stock-dependent query. See the proposed
+has an isolated PostgreSQL comparison covering baseline, bounded replay/resume,
+owner revisions, retained deletion and redelivery. Run
+`bash scripts/verify/run-index-m8-evidence.sh` for prices and Inventory together.
+A stock-dependent storefront query still needs current-owner admission and a
+serving evidence gate; the mounted storefront stays Direct. See the proposed
 [M8 execution sequence](#m8-after-acceptance--preserve-combinations-and-test-other-strategies).
 
 - [ ] Add Pricing, Inventory, Category, Collection, Tags, Region/Currency, and
