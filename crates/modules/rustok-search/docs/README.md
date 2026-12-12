@@ -31,6 +31,12 @@ or host-specific UI wiring.
 - events are invalidation/wake-up signals, not indexed document payloads: Search re-reads the authoritative owner source before replacing its derived rows;
 - domain modules deliver changes through the ingestion path without knowing about the active engine.
 
+The [query and event delivery boundary](../README.md#query-and-event-delivery-boundary)
+applies to every provider and transport: Search execution uses direct query
+ports; Events is used for asynchronous refresh, not request/response. Broker
+unavailability is not itself a query admission check. Required live audience
+checks and freshness policy still apply.
+
 ## Deployment scope
 
 The embedded PostgreSQL provider is the current Search profile. The isolated
