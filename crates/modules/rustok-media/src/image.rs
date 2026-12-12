@@ -484,6 +484,17 @@ fn flatten_alpha(image: &RgbaImage, background: ImageBackground) -> Vec<u8> {
     rgb
 }
 
+// Dropping a Tokio JoinHandle detaches its task. Cancel queued CPU work
+// instead when the calling future is dropped (including an outer deadline).
+// Tokio cannot interrupt a started blocking job; its closure owns the permit.
+struct AbortBlockingOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortBlockingOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ImageWorker {
     permits: Arc<Semaphore>,
@@ -604,16 +615,12 @@ impl ImageWorker {
             let _permit = permit;
             process(input)
         });
+        let _abort_on_drop = AbortBlockingOnDrop(task.abort_handle());
         match tokio::time::timeout_at(deadline, &mut task).await {
             Ok(result) => result
                 .map_err(|error| E::from(ImageProcessingError::WorkerJoin(error.to_string())))?
                 .map_err(E::from),
-            Err(_) => {
-                // Tokio can cancel a blocking job that has not started. A
-                // running job cannot be interrupted and retains its permit.
-                task.abort();
-                Err(E::from(ImageProcessingError::Timeout))
-            }
+            Err(_) => Err(E::from(ImageProcessingError::Timeout)),
         }
     }
 }
@@ -1280,6 +1287,59 @@ mod tests {
         ).await;
         assert!(matches!(result, Err(ImageProcessingError::Timeout)));
         assert_eq!(worker.permits.available_permits(), 1);
+    }
+
+    #[test]
+    fn dropping_worker_future_cancels_queued_blocking_job() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        // Occupy the only blocking thread so cancellation is tested before
+        // the queued codec can start, without depending on CPU timing.
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .max_blocking_threads(1)
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let worker = ImageWorker::new(
+                1, Duration::from_secs(10), ImageProcessingLimits::default(),
+            ).unwrap();
+            let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+            let (release_tx, release_rx) = std::sync::mpsc::channel();
+            let blocker = tokio::task::spawn_blocking(move || {
+                let _ = started_tx.send(());
+                let _ = release_rx.recv();
+            });
+            started_rx.await.unwrap();
+
+            let processed = Arc::new(AtomicBool::new(false));
+            {
+                let processed = Arc::clone(&processed);
+                let pending = worker.run_loaded(
+                    async { Ok::<_, ImageProcessingError>(bytes::Bytes::new()) },
+                    move |_| {
+                        processed.store(true, Ordering::SeqCst);
+                        Ok(())
+                    },
+                );
+                tokio::pin!(pending);
+                // Poll once through admission, loading and spawn_blocking,
+                // then drop the future instead of waiting for its deadline.
+                tokio::select! {
+                    biased;
+                    result = &mut pending => panic!("queued job completed: {result:?}"),
+                    _ = std::future::ready(()) => {}
+                }
+                assert_eq!(worker.permits.available_permits(), 0);
+            }
+            release_tx.send(()).unwrap();
+            blocker.await.unwrap();
+            let permit = tokio::time::timeout(
+                Duration::from_secs(5), worker.permits.clone().acquire_owned(),
+            ).await.expect("cancelled job must release admission").unwrap();
+            assert!(!processed.load(Ordering::SeqCst));
+            drop(permit);
+        });
     }
 
     #[tokio::test]
