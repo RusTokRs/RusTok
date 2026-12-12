@@ -703,6 +703,38 @@ fn rejected_forum_membership_and_version_changes_preserve_manifest() {
 }
 
 #[test]
+#[serial]
+fn native_version_commands_cannot_relabel_the_selected_package() {
+    let manifest = ManifestManager::load().unwrap();
+    let mut absent = manifest.clone();
+    ManifestManager::uninstall_module(&mut absent, "forum").unwrap();
+    let prior = serde_json::to_value(&absent).unwrap();
+    assert!(matches!(
+        ManifestManager::install_builtin_module(&mut absent, "forum", Some("9.9.9".into())),
+        Err(ManifestError::RequestedModuleVersionUnavailable { slug, requested, available })
+            if slug == "forum" && requested == "9.9.9" && available == "0.1.0"
+    ));
+    assert_eq!(serde_json::to_value(&absent).unwrap(), prior);
+    ManifestManager::install_builtin_module(&mut absent, "forum", Some("0.1.0".into())).unwrap();
+    assert_eq!(absent.modules["forum"].version.as_deref(), Some("0.1.0"));
+
+    // Even an incorrect historical pin is not package version evidence.
+    let mut installed = manifest;
+    installed.modules.get_mut("forum").unwrap().version = Some("9.8.7".into());
+    let prior = serde_json::to_value(&installed).unwrap();
+    for requested in [">=0.1.0", "9.9.9"] {
+        assert!(matches!(
+            ManifestManager::upgrade_module(&mut installed, "forum", requested.into()),
+            Err(ManifestError::InvalidModuleVersion { .. }
+                | ManifestError::RequestedModuleVersionUnavailable { .. })
+        ));
+        assert_eq!(serde_json::to_value(&installed).unwrap(), prior);
+    }
+    ManifestManager::upgrade_module(&mut installed, "forum", "0.1.0".into()).unwrap();
+    assert_eq!(installed.modules["forum"].version.as_deref(), Some("0.1.0"));
+}
+
+#[test]
 fn derives_single_role_build_plans_without_cross_role_surfaces() {
     let mut manifest = ModulesManifest {
         app: "rustok-server".to_string(),
@@ -873,7 +905,7 @@ fn uninstall_removes_default_enabled_entry() {
 fn install_builtin_module_restores_catalog_defaults() {
     let mut manifest = manifest_with_modules(&["index", "outbox", "content", "tenant", "rbac"]);
 
-    ManifestManager::install_builtin_module(&mut manifest, "pages", Some("1.2.0".to_string()))
+    ManifestManager::install_builtin_module(&mut manifest, "pages", None)
         .unwrap();
 
     assert!(manifest.modules.contains_key("pages"));

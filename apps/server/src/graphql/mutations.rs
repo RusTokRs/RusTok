@@ -284,6 +284,8 @@ fn map_manifest_error(err: ManifestError) -> FieldError {
         | ManifestError::UnknownDefaultEnabled(_)
         | ManifestError::VersionUnchanged(_, _)
         | ManifestError::InvalidVersion
+        | ManifestError::MissingModulePackageVersion(_)
+        | ManifestError::RequestedModuleVersionUnavailable { .. }
         | ManifestError::DeploymentCoRequisite(_)
         | ManifestError::InvalidBuildSurface(_)
         | ManifestError::MissingInRegistry(_)

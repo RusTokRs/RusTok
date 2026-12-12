@@ -4878,7 +4878,9 @@ Category: module lifecycle. Dimensions: dependency, composition, error handling.
 A native install, uninstall or version-pin operation must not mutate the caller's
 manifest before validating the complete candidate. Clone, apply, validate, and
 replace only on success; preserve membership, default-enabled intent and pins
-on every error. Owner-side build/deployment admission remains separate.
+on every error. An exact requested version constrains the selected package's
+declared version; it cannot replace that evidence or select another source.
+Owner-side build/deployment admission remains separate.
 Source: [manifest mutations](../../apps/server/src/modules/manifest/mod.rs),
 [Forum regression](../../apps/server/src/modules/manifest/tests.rs).
 Regression source authored, not executed.

@@ -139,6 +139,12 @@ The deployed release must separately prove artifact identity, readiness, and a
 current base revision before activation. A local executor success does not
 constitute that proof. This pilot does not alter other native lifecycle commands.
 
+Native Install and Upgrade accept an explicit exact version only when the
+selected package declares it. A version label in the composition is not
+evidence of another package revision and must not be used to queue a build
+for that revision. Reject unavailable versions before mutating composition or
+enqueueing; real source selection and release admission remain separate.
+
 ## Failure semantics
 
 New candidate jobs bind the active base revision and canonical base manifest

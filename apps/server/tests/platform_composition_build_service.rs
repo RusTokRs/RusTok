@@ -3,10 +3,10 @@ use rustok_build::build::Entity as BuildEntity;
 use rustok_core::ModuleRegistry;
 use rustok_modules::{ModuleCommandContext, ModuleCompositionError, ModuleControlPlane};
 use rustok_outbox::SysEventsMigration;
-use rustok_server::modules::{ManifestDiff, ManifestModuleSpec, ModulesManifest};
+use rustok_server::modules::{ManifestDiff, ManifestError, ManifestModuleSpec, ModulesManifest};
 use rustok_server::services::platform_composition::{
     PlatformCompositionBuildCommand, PlatformCompositionBuildError,
-    PlatformCompositionBuildService, PlatformCompositionModuleChange,
+    PlatformCompositionBuildService, PlatformCompositionError, PlatformCompositionModuleChange,
     PlatformCompositionModuleMutation, PlatformCompositionService,
 };
 use sea_orm::{ConnectionTrait, Database, DatabaseConnection, DbBackend, EntityTrait, Statement};
@@ -319,6 +319,49 @@ async fn manifest_validation_error_does_not_update_state_or_enqueue_build() {
 
     assert_snapshot_unchanged(&db, &seeded, "manifest validation failure (build path)").await;
     assert_no_builds_enqueued(&db, "manifest validation failure (build path)").await;
+}
+
+#[tokio::test]
+async fn unavailable_native_versions_leave_the_serving_snapshot_and_build_queue_unchanged() {
+    for upgrade in [false, true] {
+        let mut manifest: ModulesManifest =
+            toml::from_str(include_str!("../../../modules.toml")).unwrap();
+        let module_slug = "forum".to_owned();
+        let version = "9.9.9".to_owned();
+        let change = if upgrade {
+            PlatformCompositionModuleChange::Upgrade { module_slug, version }
+        } else {
+            manifest.modules.remove(&module_slug).unwrap();
+            manifest
+                .settings
+                .default_enabled
+                .retain(|slug| slug != &module_slug);
+            PlatformCompositionModuleChange::Install { module_slug, version }
+        };
+        let db = setup_db_with_manifest(true, &manifest).await;
+        let base = PlatformCompositionService::active_snapshot(&db).await.unwrap();
+        let result = PlatformCompositionBuildService::apply_module_mutation_and_request_build(
+            &db,
+            Arc::new(NoopBuildEventPublisher),
+            &ModuleRegistry::new(),
+            PlatformCompositionModuleMutation {
+                context: platform_command_context(Uuid::new_v4(), Uuid::new_v4()),
+                expected_revision: base.revision,
+                change,
+            },
+        )
+        .await;
+        assert!(matches!(
+            result,
+            Err(PlatformCompositionBuildError::Composition(
+                PlatformCompositionError::Manifest(
+                    ManifestError::RequestedModuleVersionUnavailable { .. }
+                )
+            ))
+        ));
+        assert_snapshot_unchanged(&db, &base, "unavailable native package version").await;
+        assert_no_builds_enqueued(&db, "unavailable native package version").await;
+    }
 }
 
 #[tokio::test]
