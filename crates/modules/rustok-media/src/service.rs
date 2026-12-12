@@ -1163,6 +1163,11 @@ impl MediaService {
         let content_type = normalize_upload_content_type(&input.content_type)?;
 
         let owner_module = normalize_owner_module(input.owner_module.as_deref())?;
+        let original_name = normalize_original_name(&input.original_name, "bin");
+        let expected_size = input.content_length.map(|size| size as i64);
+        if input.actor_id.is_some_and(|id| id.is_nil()) {
+            return Err(MediaError::Forbidden);
+        }
         if let Some(existing) = UploadSessionEntity::find_by_id(id)
             .filter(UploadSessionCol::TenantId.eq(input.tenant_id))
             .one(&self.db)
@@ -1179,10 +1184,17 @@ impl MediaService {
                 });
             }
             let path = owned_staging_path(&existing)?;
-            if existing.owner_module.as_deref().unwrap_or("general") != owner_module.as_str() {
+            if existing.actor_id != input.actor_id {
+                return Err(MediaError::Forbidden);
+            }
+            if existing.owner_module.as_deref().unwrap_or("general") != owner_module.as_str()
+                || existing.original_name != original_name
+                || existing.expected_mime_type != content_type
+                || existing.expected_size != expected_size
+            {
                 return Err(MediaError::InvalidMediaContent {
                     declared: content_type,
-                    reason: "upload session is bound to a different owner module".to_string(),
+                    reason: "upload session is bound to different upload metadata".to_string(),
                 });
             }
             return self
@@ -1216,9 +1228,9 @@ impl MediaService {
             actor_id: Set(input.actor_id),
             owner_module: Set(Some(owner_module)),
             staging_key: Set(key.to_string()),
-            original_name: Set(normalize_original_name(&input.original_name, "bin")),
+            original_name: Set(original_name),
             expected_mime_type: Set(content_type),
-            expected_size: Set(input.content_length.map(|size| size as i64)),
+            expected_size: Set(expected_size),
             state: Set(UploadState::Pending.as_str().to_string()),
             attempt_id: Set(None),
             created_at: Set(timestamp),
@@ -1289,6 +1301,27 @@ impl MediaService {
         }
     }
 
+    /// The port authenticates the actor separately from the tenant. A
+    /// user-bound session is not a tenant-wide upload capability.
+    pub(crate) async fn require_upload_session_actor(
+        &self,
+        tenant_id: Uuid,
+        session_id: Uuid,
+        actor_id: Option<Uuid>,
+    ) -> Result<()> {
+        let session = UploadSessionEntity::find_by_id(session_id)
+            .filter(UploadSessionCol::TenantId.eq(tenant_id))
+            .one(&self.db)
+            .await?
+            .ok_or(MediaError::NotFound(session_id))?;
+        if session.actor_id != actor_id {
+            return Err(MediaError::Forbidden);
+        }
+        Ok(())
+    }
+
+    /// Trusted owner-local lifecycle entry point; external adapters must
+    /// use the actor-authorized write port.
     pub async fn complete_upload_session(
         &self,
         tenant_id: Uuid,

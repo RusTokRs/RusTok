@@ -920,6 +920,50 @@ async fn presigned_finalization_retries_missing_staging_and_reclaims_stale_attem
 }
 
 #[tokio::test]
+async fn presigned_write_port_enforces_user_session_ownership_before_completion_and_replay() {
+    use rustok_media::{MediaAssetWritePort, MediaUploadRequest};
+    let (database, storage, _directory) = test_runtime().await;
+    let storage = storage.with_signer(Arc::new(TestSigner));
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let user_id = Uuid::new_v4();
+    let other_id = Uuid::new_v4();
+    for id in [user_id, other_id] {
+        database.execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite, "INSERT INTO users (id) VALUES (?)", [id.into()],
+        )).await.unwrap();
+    }
+    let ctx = |actor, key: &str| PortContext::new(tenant_id.to_string(), actor, "en", "upload-owner")
+        .with_deadline(Duration::from_secs(5)).with_idempotency_key(key);
+    let upload = png_upload(tenant_id);
+    let request = MediaUploadRequest {
+        original_name: upload.original_name.clone(),
+        content_type: upload.content_type.clone(),
+        content_length: Some(upload.data.len() as u64),
+        owner_module: None,
+    };
+    let invalid = service.prepare_upload(ctx(PortActor::user("not-a-uuid"), "invalid-actor"), request.clone()).await.unwrap_err();
+    assert_eq!(invalid.code, "media.invalid_upload_actor");
+    let target = service.prepare_upload(ctx(PortActor::user(user_id.to_string()), "owner-prepare"), request.clone()).await.unwrap();
+    let session_id = target.session_id.unwrap();
+    let session = upload_session::Entity::find_by_id(session_id).one(&database).await.unwrap().unwrap();
+    assert_eq!(session.actor_id, Some(user_id));
+    storage.objects.put(&object_store::path::Path::from(session.staging_key.as_str()), upload.data.into()).await.unwrap();
+    for actor in [PortActor::user(other_id.to_string()), PortActor::service(user_id.to_string()), PortActor::system()] {
+        let error = service.complete_upload(ctx(actor, "owner-complete"), session_id).await.unwrap_err();
+        assert_eq!(error.kind, PortErrorKind::Forbidden);
+    }
+    let first = service.complete_upload(ctx(PortActor::user(user_id.to_string()), "owner-complete"), session_id).await.unwrap();
+    assert_eq!(first.uploaded_by, Some(user_id));
+    assert_eq!(service.complete_upload(ctx(PortActor::user(user_id.to_string()), "owner-complete"), session_id).await.unwrap().id, first.id);
+    assert_eq!(service.complete_upload(ctx(PortActor::user(other_id.to_string()), "after-completion"), session_id).await.unwrap_err().kind, PortErrorKind::Forbidden);
+    let service_target = service.prepare_upload(ctx(PortActor::service(user_id.to_string()), "service-prepare"), request).await.unwrap();
+    let service_session = upload_session::Entity::find_by_id(service_target.session_id.unwrap()).one(&database).await.unwrap().unwrap();
+    assert!(service_session.actor_id.is_none());
+}
+
+#[tokio::test]
 async fn presigned_session_finalization_is_idempotent_and_cleans_staging() {
     let (database, storage, _directory) = test_runtime().await;
     let storage = storage.with_signer(Arc::new(TestSigner));

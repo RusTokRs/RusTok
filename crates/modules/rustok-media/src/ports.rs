@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use rustok_api::{PortCallPolicy, PortContext, PortError, PortErrorKind};
+use rustok_api::{PortActorKind, PortCallPolicy, PortContext, PortError, PortErrorKind};
 use rustok_media_ports::{MediaAdminPort, MediaUsageSnapshot};
 use rustok_outbox_storage::idempotency;
 use sea_orm::{ColumnTrait, DatabaseTransaction, EntityTrait, QueryFilter, TransactionTrait};
@@ -250,6 +250,7 @@ impl MediaAssetWritePort for MediaService {
         require_media_write_policy(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
         validate_upload_request(&request)?;
+        let actor_id = upload_actor_id(&context)?;
         let lease = match admit_write(
             self,
             &context,
@@ -260,7 +261,23 @@ impl MediaAssetWritePort for MediaService {
         .await?
         {
             WriteAdmission::Run(lease) => lease,
-            WriteAdmission::Replay(value) => return decode_replay(value),
+            WriteAdmission::Replay(value) => {
+                let target: MediaUploadTarget = decode_replay(value)?;
+                if target.transport == MediaUploadTransport::PresignedObjectStore {
+                    let session_id = target.session_id.ok_or_else(|| PortError::invariant_violation(
+                        "media.upload_receipt_invalid", "presigned receipt has no session ID",
+                    ))?;
+                    self.require_upload_session_actor(tenant_id, session_id, actor_id)
+                        .await.map_err(media_error_to_port_error)?;
+                    let expires_at = target.expires_at.ok_or_else(|| PortError::invariant_violation(
+                        "media.upload_receipt_invalid", "presigned receipt has no expiry",
+                    ))?;
+                    if expires_at <= chrono::Utc::now() {
+                        return Err(media_error_to_port_error(MediaError::UploadSessionExpired(session_id)));
+                    }
+                }
+                return Ok(target);
+            }
             WriteAdmission::ReplayError(error) => return Err(error),
         };
 
@@ -273,7 +290,7 @@ impl MediaAssetWritePort for MediaService {
                     PrepareUploadSessionInput {
                         tenant_id,
                         owner_module: request.owner_module,
-                        actor_id: Uuid::parse_str(&context.actor.id).ok(),
+                        actor_id,
                         original_name: request.original_name,
                         content_type: request.content_type,
                         content_length: request.content_length,
@@ -312,6 +329,11 @@ impl MediaAssetWritePort for MediaService {
         }
         require_media_write_policy(&context)?;
         let tenant_id = parse_tenant_id(&context)?;
+        let actor_id = upload_actor_id(&context)?;
+        // Authorize before consulting receipts, including historical successful
+        // receipts produced before the ownership check was introduced.
+        self.require_upload_session_actor(tenant_id, session_id, actor_id)
+            .await.map_err(media_error_to_port_error)?;
         let lease = match admit_write(
             self,
             &context,
@@ -720,6 +742,21 @@ fn require_media_read_policy(context: &PortContext) -> Result<(), PortError> {
 
 fn require_media_write_policy(context: &PortContext) -> Result<(), PortError> {
     context.require_policy(PortCallPolicy::write())
+}
+
+// Only a trusted User actor represents a user-table identity. Service and
+// system actors use the tenant-scoped, non-user upload lane.
+fn upload_actor_id(context: &PortContext) -> Result<Option<Uuid>, PortError> {
+    match context.actor.kind {
+        PortActorKind::User => Uuid::parse_str(&context.actor.id)
+            .ok()
+            .filter(|id| !id.is_nil())
+            .map(Some)
+            .ok_or_else(|| PortError::validation(
+                "media.invalid_upload_actor", "upload user actor must be a non-nil UUID",
+            )),
+        PortActorKind::Service | PortActorKind::System => Ok(None),
+    }
 }
 
 fn validate_upload_request(request: &MediaUploadRequest) -> Result<(), PortError> {

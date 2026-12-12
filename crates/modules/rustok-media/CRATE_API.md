@@ -75,6 +75,7 @@
 - `MediaError` variants: `NotFound`, `Forbidden`, `UnsupportedMimeType`, `InvalidMediaContent`, `FileTooLarge`, `AssetReferenced`, `AssetReferenceConflict`, `UploadSessionExpired`.
 - `PortError` mapped to `Validation`, `NotFound`, `Forbidden`, `Conflict`, `Timeout`, `Unavailable`, or `InvariantViolation`.
 
+- Upload control ports bind user sessions to the trusted User actor UUID; service/system actors share the tenant-scoped non-user lane. Expired presigned prepare receipts return a terminal conflict rather than an expired URL.
 - Upload finalization and rendition processing use owner-local attempt UUIDs;
   retries may reclaim stale claims without changing transport DTOs.
 

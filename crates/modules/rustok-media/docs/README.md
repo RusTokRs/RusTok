@@ -188,7 +188,16 @@ admission and do not bound all process memory.
 Recovery is request-driven; there is no autonomous rendition re-encoder.
 The write port marks in-progress conflicts retryable and releases the owner
 operation receipt, so the same idempotency key can resume the exact request.
-Expired sessions remain terminal conflicts.
+Expired sessions remain terminal conflicts. A successful presigned prepare receipt
+never extends its original capability expiry: replay after that advertised
+expiry returns `media.upload_session_expired`; a new upload requires a new
+idempotency key. User actors must supply a non-nil UUID and can complete or
+replay only their own user-bound sessions. Trusted service/system actors
+operate on the tenant-scoped non-user lane; their IDs are never persisted as
+user UUIDs. Direct owner-local finalization remains a trusted internal entry
+point. Service-to-service ownership within that non-user lane is not a separate
+authorization boundary. Re-signing an existing session checks the immutable
+upload metadata and user identity.
 
 ### Staging owner binding cutover
 
