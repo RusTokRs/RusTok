@@ -1534,14 +1534,11 @@ async fn drain_runtime_workers(
         crate::services::event_transport_factory::EventRuntimeInitializationLock::ensure(
             runtime_ctx,
         );
-    match tokio::time::timeout_at(startup_deadline, event_initialization.lock()).await {
-        Ok(guard) => drop(guard),
-        Err(_) => {
-            failures.record("event runtime startup barrier");
-            tracing::warn!(
-                "Event runtime initialization did not quiesce within the shutdown startup barrier"
-            );
-        }
+    if !event_initialization.settle_for_shutdown(startup_deadline).await {
+        failures.record("event runtime startup barrier");
+        tracing::warn!(
+            "Event runtime preparation did not settle cleanly within the shutdown startup barrier"
+        );
     }
 
     // Router bootstrap holds the lock above, but this public startup function
