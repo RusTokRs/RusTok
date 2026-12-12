@@ -1946,7 +1946,7 @@ impl ChannelService {
 
         let mut next_definition =
             serde_json::from_value::<ChannelResolutionRuleDefinition>(rule.definition.clone())?
-                .validated()?;
+                .validated_for_read()?;
 
         if has_definition_patch {
             let mut host_equals =
@@ -2352,7 +2352,7 @@ impl ChannelService {
                     definition: serde_json::from_value::<ChannelResolutionRuleDefinition>(
                         rule.definition,
                     )?
-                    .validated()?,
+                    .validated_for_read()?,
                 })
             })
             .collect()
@@ -3003,7 +3003,7 @@ fn to_channel_resolution_rule_response(
         is_active: model.is_active,
         action_channel_id: model.action_channel_id,
         definition: serde_json::from_value::<ChannelResolutionRuleDefinition>(model.definition)?
-            .validated()?,
+            .validated_for_read()?,
         created_at: model.created_at.into(),
         updated_at: model.updated_at.into(),
     })

@@ -41,6 +41,16 @@ pub struct StoredChannelResolutionRule {
 
 impl ChannelResolutionRuleDefinition {
     pub fn validated(self) -> ChannelResult<Self> {
+        self.validate(false)
+    }
+
+    /// Keep previously stored invalid locale predicates visible for repair.
+    /// They never match runtime facts, and new definitions remain strict.
+    pub(crate) fn validated_for_read(self) -> ChannelResult<Self> {
+        self.validate(true)
+    }
+
+    fn validate(self, allow_invalid_locale: bool) -> ChannelResult<Self> {
         if self.predicates.is_empty() {
             return Err(ChannelError::InvalidPolicyDefinition(
                 "resolution rule must contain at least one predicate".to_string(),
@@ -59,7 +69,13 @@ impl ChannelResolutionRuleDefinition {
         let predicates = self
             .predicates
             .into_iter()
-            .map(ResolutionPredicate::validated)
+            .map(|predicate| {
+                if allow_invalid_locale && predicate.has_invalid_runtime_locale() {
+                    Ok(predicate)
+                } else {
+                    predicate.validated()
+                }
+            })
             .collect::<ChannelResult<Vec<_>>>()?;
 
         // A rule is a conjunction: reject duplicate kinds and host predicates
@@ -104,6 +120,12 @@ impl ChannelResolutionRuleDefinition {
         })
     }
 
+    pub(crate) fn has_invalid_runtime_locale(&self) -> bool {
+        self.predicates
+            .iter()
+            .any(ResolutionPredicate::has_invalid_runtime_locale)
+    }
+
     pub fn matches(&self, facts: &RequestFacts) -> bool {
         self.predicates
             .iter()
@@ -127,6 +149,10 @@ impl ResolutionPredicate {
             Self::SurfaceIs(_) => "surface_is",
             Self::LocaleEquals(_) => "locale_equals",
         }
+    }
+
+    fn has_invalid_runtime_locale(&self) -> bool {
+        matches!(self, Self::LocaleEquals(value) if normalize_locale(value).is_err())
     }
 
     fn validated(self) -> ChannelResult<Self> {
@@ -162,11 +188,15 @@ impl ResolutionPredicate {
                 .is_some_and(|host| host_matches_suffix(host, expected_suffix)),
             Self::OAuthAppEquals(app_id) => facts.oauth_app_id == Some(*app_id),
             Self::SurfaceIs(surface) => &facts.surface == surface,
-            Self::LocaleEquals(expected) => facts
-                .locale
-                .as_deref()
-                .and_then(|value| normalize_locale(value).ok())
-                .is_some_and(|locale| locale == *expected),
+            Self::LocaleEquals(expected) => normalize_locale(expected)
+                .ok()
+                .is_some_and(|expected| {
+                    facts
+                        .locale
+                        .as_deref()
+                        .and_then(|value| normalize_locale(value).ok())
+                        .is_some_and(|locale| locale == expected)
+                }),
         }
     }
 }

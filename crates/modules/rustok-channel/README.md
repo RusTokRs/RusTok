@@ -216,9 +216,10 @@ this validation.
 Locale predicates use the platform runtime locale identity (including
 script/region tags and canonical aliases), retaining the lowercase policy wire
 representation. Storage-only `und` is not a runtime locale. Existing rules with
-previously accepted but invalid runtime locale values require operator repair;
-the rule reader reports invalid definitions rather than silently selecting a
-channel from corrupted configuration.
+previously accepted but invalid runtime locale values remain visible for
+operator repair; resolution explicitly rejects those rules in its trace and
+continues to the next rule or default. New or edited definitions must pass
+strict runtime locale validation.
 
 Rule predicates are a conjunction. An exact host and a host suffix may coexist
 only when the exact host equals the suffix or is its subdomain on a label

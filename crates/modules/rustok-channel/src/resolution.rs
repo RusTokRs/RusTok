@@ -392,6 +392,18 @@ impl ChannelResolver {
         }
 
         for rule in rules {
+            if rule.definition.has_invalid_runtime_locale() {
+                trace.push(ResolutionTraceStep {
+                    stage: ResolutionStage::Policy,
+                    outcome: ResolutionOutcome::Rejected,
+                    detail: format!(
+                        "Policy rule '{}' in set '{}' has an invalid runtime locale predicate",
+                        rule.id, rule.policy_set_slug
+                    ),
+                });
+                continue;
+            }
+
             if !rule.definition.matches(facts) {
                 trace.push(ResolutionTraceStep {
                     stage: ResolutionStage::Policy,
@@ -833,6 +845,86 @@ mod tests {
             policy_channel_id
         );
         assert_ne!(policy_channel_id, default_channel_id);
+    }
+
+    #[tokio::test]
+    async fn invalid_stored_locale_rule_is_rejected_and_can_be_repaired() {
+        let db = setup_channel_db().await;
+        let tenant_id = Uuid::new_v4();
+        seed_tenant(&db, tenant_id, "tenant").await;
+        let default_channel_id = create_channel(&db, tenant_id, "default").await;
+        let policy_channel_id = create_channel(&db, tenant_id, "policy").await;
+        add_policy_rule(
+            &db,
+            tenant_id,
+            policy_channel_id,
+            vec![ResolutionPredicate::LocaleEquals("en".to_string())],
+        )
+        .await;
+
+        // Simulate a definition accepted by the former locale parser.
+        let definition = ChannelResolutionRuleDefinition {
+            predicates: vec![ResolutionPredicate::LocaleEquals("und".to_string())],
+            action: ResolutionAction::ResolveToChannel {
+                channel_id: policy_channel_id,
+            },
+        };
+        db.execute_raw(Statement::from_sql_and_values(
+            db.get_database_backend(),
+            "UPDATE channel_resolution_policy_rules SET definition = ? WHERE action_channel_id = ?",
+            [
+                serde_json::to_string(&definition).unwrap().into(),
+                policy_channel_id.into(),
+            ],
+        ))
+        .await
+        .expect("legacy definition should be stored");
+
+        let facts = RequestFacts {
+            tenant_id,
+            locale: Some("en".to_string()),
+            ..Default::default()
+        };
+        let resolver = ChannelResolver::new(db.clone());
+        let decision = resolver
+            .resolve(&facts)
+            .await
+            .expect("fallback remains available");
+        assert_eq!(decision.source, Some(ChannelResolutionOrigin::Default));
+        assert_eq!(decision.detail.unwrap().channel.id, default_channel_id);
+        assert!(decision.trace.iter().any(|step| {
+            step.stage == ResolutionStage::Policy
+                && step.outcome == ResolutionOutcome::Rejected
+                && step.detail.contains("invalid runtime locale")
+        }));
+
+        let service = crate::ChannelService::new(db);
+        let rule = service
+            .list_active_resolution_rules(tenant_id)
+            .await
+            .unwrap()
+            .remove(0);
+        assert_eq!(rule.definition, definition);
+        service
+            .update_resolution_rule(
+                rule.policy_set_id,
+                rule.id,
+                crate::UpdateChannelResolutionRuleInput {
+                    priority: None,
+                    is_active: None,
+                    action_channel_id: None,
+                    host_equals: None,
+                    host_suffix: None,
+                    oauth_app_id: None,
+                    surface: None,
+                    locale: Some(crate::ChannelRuleFieldEdit::new("und".into(), "en".into())),
+                },
+            )
+            .await
+            .expect("the operator can repair the invalid predicate");
+        let decision = resolver.resolve(&facts).await.expect("repaired rule resolves");
+        assert_eq!(decision.source, Some(ChannelResolutionOrigin::Policy));
+        assert_eq!(decision.detail.unwrap().channel.id, policy_channel_id);
     }
 
     #[tokio::test]
