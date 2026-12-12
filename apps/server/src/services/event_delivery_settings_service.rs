@@ -99,6 +99,15 @@ async fn prepare_outbox_return(
         .ok_or_else(|| {
             crate::error::Error::BadRequest("Run the reverse cutover on an active Iggy host".into())
         })?;
+    let groups = required_iggy_consumer_groups(settings)?;
+    Ok(rustok_events_module::prepare_iggy_retirement(ctx.db(), settings, &broker, groups).await?)
+}
+
+/// Use one host group inventory for initial admission and retirement. External
+/// workers (including independent Module Build) are declared in settings.
+pub(crate) fn required_iggy_consumer_groups(
+    settings: &rustok_events_module::IggyJournalSettings,
+) -> crate::error::Result<std::collections::BTreeMap<String, Vec<String>>> {
     let mut groups = settings.required_consumer_groups.clone();
     #[cfg(feature = "mod-product")]
     {
@@ -127,7 +136,13 @@ async fn prepare_outbox_return(
             .or_default()
             .push(SOCIAL_GRAPH_INDEX_CONSUMER_GROUP.into());
     }
-    Ok(rustok_events_module::prepare_iggy_retirement(ctx.db(), settings, &broker, groups).await?)
+    // Enabled owners may also have been explicitly declared by deployment.
+    // Normalize the union, not the broker's observed inventory.
+    for groups in groups.values_mut() {
+        groups.sort();
+        groups.dedup();
+    }
+    Ok(groups)
 }
 
 async fn verify_iggy_journal(ctx: &ServerRuntimeContext) -> crate::error::Result<()> {
