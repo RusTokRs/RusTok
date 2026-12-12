@@ -15941,6 +15941,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rustok-digiseller-connector"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "rustok-core",
+ "sea-orm-migration",
+]
+
+[[package]]
 name = "rustok-digital-key"
 version = "0.1.0"
 dependencies = [
@@ -16027,6 +16036,7 @@ dependencies = [
  "rustok-core",
  "rustok-customer",
  "rustok-deal",
+ "rustok-digiseller-connector",
  "rustok-digital-key",
  "rustok-docs",
  "rustok-email",

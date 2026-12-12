@@ -517,6 +517,7 @@ rustok-ai-media-connector = { path = "crates/modules/rustok-ai-media-connector" 
 rustok-ai-order-connector = { path = "crates/modules/rustok-ai-order-connector" }
 rustok-ai-product-connector = { path = "crates/modules/rustok-ai-product-connector" }
 rustok-ai-blog-connector = { path = "crates/modules/rustok-ai-blog-connector" }
+rustok-digiseller-connector = { path = "crates/modules/rustok-digiseller-connector" }
 
 [profile.dev]
 debug = 0

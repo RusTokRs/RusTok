@@ -1,0 +1,19 @@
+[module]
+slug = "digiseller_connector"
+name = "DigiSeller Connector"
+version = "0.1.0"
+description = "Optional DigiSeller channel for Digital Keys"
+ownership = "first_party"
+trust_level = "private"
+ui_classification = "no_ui"
+recommended_admin_surfaces = []
+
+[marketplace]
+category = "commerce"
+tags = ["digiseller_connector"]
+
+[crate]
+entry_type = "DigisellerConnectorModule"
+
+[dependencies.digital_key]
+version_req = "0.1"

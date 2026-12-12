@@ -12,6 +12,16 @@ When Accounting is selected, an operator can post acquisition and issue
 documents through tenant posting rules from either admin client or the operator
 API. The inventory provides the source document IDs for journal lookup.
 
+### Optional DigiSeller connector
+
+The current project will explicitly select the optional
+[DigiSeller Connector](../../rustok-digiseller-connector/docs/implementation-plan.md)
+after the standalone adapter has been transferred and cutover validated.
+Generic Digital Keys builds leave it out. Digital Keys retains stock,
+assignments and disclosures; the connector owns the seller protocol and
+requires Digital Keys in its composition. Keep both the existing replay
+identity and the current standalone service until the cutover checks pass.
+
 ## FFA/FBA status
 
 - FFA status: `in_progress`. Leptos and Next.js both expose inventory, manual
