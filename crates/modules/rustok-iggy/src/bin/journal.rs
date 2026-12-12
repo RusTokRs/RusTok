@@ -13,6 +13,8 @@ const DATABASE_URL_ENV: &str = "RUSTOK_IGGY_JOURNAL_DATABASE_URL";
 const USAGE: &str = "Usage: rustok-iggy-journal <initialize-checkpoint|begin-drain|drain-status> <slot> <publication>\n\
                    Or: rustok-iggy-journal cancel-drain <slot> <publication> <boundary-lsn>\n\
                    Or: rustok-iggy-journal enroll-fresh-subscriptions <slot> <publication> <manifest.json> <operator-uuid> --attest-offline\n\
+                   Or: rustok-iggy-journal prepare-initial-subscriptions <slot> <publication> <manifest.json> <operator-uuid> --attest-offline\n\
+                   Or: rustok-iggy-journal inspect-subscription-route <config.json>\n\
                    Set RUSTOK_IGGY_JOURNAL_DATABASE_URL to the writer's PostgreSQL URL.";
 
 enum JournalCommand {
@@ -46,8 +48,20 @@ async fn run(args: &[std::ffi::OsString]) -> Result<String, String> {
         .iter()
         .map(|arg| arg.to_str().ok_or("Arguments must be valid UTF-8."))
         .collect::<Result<_, _>>()?;
-    if let ["enroll-fresh-subscriptions", slot, publication, manifest, operator, "--attest-offline"] = args.as_slice() {
-        return enroll_fresh_subscriptions(slot, publication, manifest, operator).await;
+    if let ["inspect-subscription-route", config] = args.as_slice() {
+        return IggyDrainObserver::inspect_route(read_subscription_document(config)?)
+            .await.map_err(|error| error.to_string());
+    }
+    if let [command, slot, publication, manifest, operator, "--attest-offline"] = args.as_slice() {
+        match *command {
+            "enroll-fresh-subscriptions" => {
+                return enroll_fresh_subscriptions(slot, publication, manifest, operator, false).await;
+            }
+            "prepare-initial-subscriptions" => {
+                return enroll_fresh_subscriptions(slot, publication, manifest, operator, true).await;
+            }
+            _ => {}
+        }
     }
     let (command, slot, publication) = match args.as_slice() {
         ["initialize-checkpoint", slot, publication] => {
@@ -124,38 +138,53 @@ fn required_inventory(
     Ok(inventory)
 }
 
+fn read_subscription_document<T: serde::de::DeserializeOwned>(path: &str) -> Result<T, String> {
+    const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
+    let file = File::open(path).map_err(|_| "Could not open subscription document.")?;
+    let metadata = file.metadata().map_err(|_| "Could not inspect subscription document.")?;
+    if !metadata.is_file() || metadata.len() > MAX_MANIFEST_BYTES {
+        return Err("Subscription document must be a regular file of at most 1 MiB.".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_MANIFEST_BYTES + 1)
+        .read_to_end(&mut bytes).map_err(|_| "Could not read subscription document.")?;
+    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
+        return Err("Subscription document exceeds the size limit.".into());
+    }
+    // Parsing errors can contain connector secrets.
+    serde_json::from_slice(&bytes).map_err(|_| "Invalid subscription document.".into())
+}
+
 async fn enroll_fresh_subscriptions(
     slot: &str,
     publication: &str,
     path: &str,
     operator: &str,
+    prepare_initial: bool,
 ) -> Result<String, String> {
     let operator = Uuid::parse_str(operator)
         .ok().filter(|id| !id.is_nil())
         .ok_or("Enrollment requires a non-nil operator UUID.")?;
-    const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
-    let mut bytes = Vec::new();
-    File::open(path).map_err(|_| "Could not open subscription manifest.")?
-        .take(MAX_MANIFEST_BYTES + 1)
-        .read_to_end(&mut bytes).map_err(|_| "Could not read subscription manifest.")?;
-    if bytes.len() as u64 > MAX_MANIFEST_BYTES {
-        return Err("Subscription manifest exceeds the size limit.".into());
-    }
-    // Do not print parsing details that could include connector secrets.
-    let manifest: SubscriptionManifest = serde_json::from_slice(&bytes)
-        .map_err(|_| "Invalid subscription manifest.")?;
+    let manifest: SubscriptionManifest = read_subscription_document(path)?;
     let required = required_inventory(manifest.required_groups)?;
     let transport = connect(slot).await?;
     let broker = IggyDrainObserver::connect(manifest.config, &manifest.route)
         .await.map_err(|error| error.to_string())?;
-    let recorded = transport.record_fresh_subscription_inventory(
-        publication, &broker, &required, operator,
-    ).await;
+    let recorded = if prepare_initial {
+        transport.prepare_initial_subscription_inventory(
+            publication, &broker, &required, operator,
+        ).await
+    } else {
+        transport.record_fresh_subscription_inventory(
+            publication, &broker, &required, operator,
+        ).await
+    };
     let closed = broker.shutdown().await;
     match (recorded, closed) {
+        (Ok(()), Ok(())) if prepare_initial => Ok("Initial Iggy subscription inventory prepared. The checkpoint remains unbound.".into()),
         (Ok(()), Ok(())) => Ok("Fresh Iggy subscription inventory recorded. Admission remains closed.".into()),
         (Ok(()), Err(error)) => Err(format!(
-            "Inventory committed, but observer shutdown failed: {error}. Inspect the recorded inventory; do not repeat enrollment."
+            "Inventory committed or confirmed, but observer shutdown failed: {error}. Inspect persisted evidence before continuing."
         )),
         (Err(error), Ok(())) => Err(error.to_string()),
         (Err(error), Err(cleanup)) => Err(format!("{error}; observer shutdown also failed: {cleanup}")),
