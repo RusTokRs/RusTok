@@ -630,6 +630,48 @@ async fn reconciliation_rotates_ready_and_delete_pending_rows_with_limit_one() {
 }
 
 #[tokio::test]
+async fn deletion_finalization_limit_skips_assets_with_remaining_blob_work() {
+    let (database, storage, _directory) = test_runtime().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let service = MediaService::new(database.clone(), storage.clone());
+    let blocked = service.upload(png_upload(tenant_id)).await.unwrap();
+    let eligible = service.upload(png_upload(tenant_id)).await.unwrap();
+    let now = chrono::Utc::now().fixed_offset();
+    // Simulate interruption after tombstone admission for both assets and
+    // after physical deletion for the newer one only.
+    for (id, requested_at) in [(blocked.id, now - chrono::Duration::minutes(2)), (eligible.id, now)] {
+        asset::Entity::update_many()
+            .col_expr(asset::Column::LifecycleState, sea_orm::sea_query::Expr::value(AssetState::DeletePending.as_str()))
+            .col_expr(asset::Column::ActiveBlobId, sea_orm::sea_query::Expr::value(Option::<Uuid>::None))
+            .col_expr(asset::Column::DeleteRequestedAt, sea_orm::sea_query::Expr::value(Some(requested_at)))
+            .filter(asset::Column::Id.eq(id))
+            .exec(&database).await.unwrap();
+    }
+    storage.objects.delete(&object_store::path::Path::from(eligible.storage_path.as_str())).await.unwrap();
+    blob::Entity::update_many()
+        .col_expr(blob::Column::State, sea_orm::sea_query::Expr::value(BlobState::Deleted.as_str()))
+        .col_expr(blob::Column::DeletedAt, sea_orm::sea_query::Expr::value(Some(now)))
+        .filter(blob::Column::AssetId.eq(eligible.id))
+        .exec(&database).await.unwrap();
+    // An invalid locator leaves the oldest candidate retryable; it must
+    // not monopolize the independently bounded asset finalization page.
+    blob::Entity::update_many()
+        .col_expr(blob::Column::State, sea_orm::sea_query::Expr::value(BlobState::DeletePending.as_str()))
+        .col_expr(blob::Column::ObjectKey, sea_orm::sea_query::Expr::value("invalid/blocked.png"))
+        .filter(blob::Column::AssetId.eq(blocked.id))
+        .exec(&database).await.unwrap();
+
+    let report = service.reconcile_storage(tenant_id, 1).await.unwrap();
+    assert_eq!(report.retry_later, 1);
+    let blocked = asset::Entity::find_by_id(blocked.id).one(&database).await.unwrap().unwrap();
+    let eligible = asset::Entity::find_by_id(eligible.id).one(&database).await.unwrap().unwrap();
+    assert_eq!(blocked.lifecycle_state, AssetState::DeletePending.as_str());
+    assert_eq!(eligible.lifecycle_state, AssetState::Deleted.as_str());
+    assert!(eligible.deleted_at.is_some());
+}
+
+#[tokio::test]
 async fn rendition_is_content_addressed_by_source_and_recipe_and_reuses_ready_result() {
     let (database, storage, _directory) = test_runtime().await;
     let tenant_id = Uuid::new_v4();

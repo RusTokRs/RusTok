@@ -218,6 +218,31 @@ fn next_reconciliation_time(row: &blob::Model) -> chrono::DateTime<chrono::Fixed
     std::cmp::max(Utc::now().fixed_offset(), next)
 }
 
+// Only deletions with no remaining blob work or retained references are
+// eligible for the bounded finalization page. Both subqueries are scoped
+// to the candidate owner, and the same predicate guards the state write.
+fn asset_deletion_ready() -> Condition {
+    use sea_orm::sea_query::{Expr, Query};
+
+    let remaining_blobs = Query::select()
+        .column(BlobCol::AssetId)
+        .from(BlobEntity)
+        .and_where(Expr::col((BlobEntity, BlobCol::TenantId)).equals((AssetEntity, AssetCol::TenantId)))
+        .and_where(Expr::col((BlobEntity, BlobCol::AssetId)).equals((AssetEntity, AssetCol::Id)))
+        .and_where(BlobCol::State.ne(BlobState::Deleted.as_str()))
+        .to_owned();
+    let retained_refs = Query::select()
+        .column(AssetReferenceCol::MediaId)
+        .from(AssetReferenceEntity)
+        .and_where(Expr::col((AssetReferenceEntity, AssetReferenceCol::TenantId)).equals((AssetEntity, AssetCol::TenantId)))
+        .and_where(Expr::col((AssetReferenceEntity, AssetReferenceCol::MediaId)).equals((AssetEntity, AssetCol::Id)))
+        .to_owned();
+    Condition::all()
+        .add(AssetCol::LifecycleState.eq(AssetState::DeletePending.as_str()))
+        .add(Expr::col((AssetEntity, AssetCol::Id)).not_in_subquery(remaining_blobs))
+        .add(Expr::col((AssetEntity, AssetCol::Id)).not_in_subquery(retained_refs))
+}
+
 const OBJECT_WRITE_WRITING: &str = "writing";
 const OBJECT_WRITE_WRITTEN: &str = "written";
 const OBJECT_WRITE_CLEANUP_PENDING: &str = "cleanup_pending";
@@ -3132,8 +3157,9 @@ impl MediaService {
         limit: u64,
     ) -> Result<()> {
         let mut query = AssetEntity::find()
-            .filter(AssetCol::LifecycleState.eq(AssetState::DeletePending.as_str()))
+            .filter(asset_deletion_ready())
             .order_by_asc(AssetCol::DeleteRequestedAt)
+            .order_by_asc(AssetCol::Id)
             .limit(limit);
         if let Some(tenant_id) = tenant_id {
             query = query.filter(AssetCol::TenantId.eq(tenant_id));
@@ -3147,35 +3173,19 @@ impl MediaService {
     }
 
     async fn finalize_asset_deletion(&self, tenant_id: Uuid, asset_id: Uuid) -> Result<()> {
-        let retained = AssetReferenceEntity::find()
-            .filter(AssetReferenceCol::TenantId.eq(tenant_id))
-            .filter(AssetReferenceCol::MediaId.eq(asset_id))
-            .count(&self.db)
+        let now = Utc::now().fixed_offset();
+        AssetEntity::update_many()
+            .col_expr(
+                AssetCol::LifecycleState,
+                sea_orm::sea_query::Expr::value(AssetState::Deleted.as_str()),
+            )
+            .col_expr(AssetCol::DeletedAt, sea_orm::sea_query::Expr::value(now))
+            .col_expr(AssetCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
+            .filter(AssetCol::TenantId.eq(tenant_id))
+            .filter(AssetCol::Id.eq(asset_id))
+            .filter(asset_deletion_ready())
+            .exec(&self.db)
             .await?;
-        if retained > 0 {
-            return Ok(());
-        }
-        let remaining = BlobEntity::find()
-            .filter(BlobCol::TenantId.eq(tenant_id))
-            .filter(BlobCol::AssetId.eq(asset_id))
-            .filter(BlobCol::State.ne(BlobState::Deleted.as_str()))
-            .count(&self.db)
-            .await?;
-        if remaining == 0 {
-            let now = Utc::now().fixed_offset();
-            AssetEntity::update_many()
-                .col_expr(
-                    AssetCol::LifecycleState,
-                    sea_orm::sea_query::Expr::value(AssetState::Deleted.as_str()),
-                )
-                .col_expr(AssetCol::DeletedAt, sea_orm::sea_query::Expr::value(now))
-                .col_expr(AssetCol::UpdatedAt, sea_orm::sea_query::Expr::value(now))
-                .filter(AssetCol::TenantId.eq(tenant_id))
-                .filter(AssetCol::Id.eq(asset_id))
-                .filter(AssetCol::LifecycleState.eq(AssetState::DeletePending.as_str()))
-                .exec(&self.db)
-                .await?;
-        }
         Ok(())
     }
 
