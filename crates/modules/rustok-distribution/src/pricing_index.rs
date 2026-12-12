@@ -18,7 +18,7 @@ use rustok_pricing::{
     StorefrontVariantBasePriceSnapshot,
 };
 use rustok_product::{ProductVariantReplayPort, ProductVariantReplayScan};
-use sea_orm::{DatabaseConnection, DbBackend, DbErr, TransactionTrait};
+use sea_orm::{DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, TransactionTrait};
 use thiserror::Error;
 use uuid::Uuid;
 
@@ -31,7 +31,7 @@ mod link_plan;
 pub use link_plan::{
     BasePriceIndexLinkFenceError, BasePriceIndexLinkObservation, BasePriceIndexLinkPlan,
     lock_base_price_index_link_plan, lock_delivered_base_price_index_link_plan,
-    plan_base_price_index_links,
+    plan_base_price_index_links, prepare_base_price_index_link_plan,
 };
 
 mod query_admission;
@@ -472,25 +472,39 @@ async fn apply_base_price_index_rows(
         tx.rollback().await?;
         return Err(error.into());
     }
-    if let Err(error) = PostgresSchemaRegistrationStore::new(db.clone())
-        .register_in_mutation_transaction(&tx, snapshot.tenant_id(), &schema)
-        .await
+    match apply_price_deliveries_in_transaction(
+        db, &tx, snapshot.tenant_id(), &schema, &registry, &deliveries,
+    )
+    .await
     {
-        tx.rollback().await?;
-        return Err(BasePriceIndexApplyError::Registration(error));
-    }
-    let store = PostgresMutationStore::new(db.clone());
-    let mut outcomes = Vec::with_capacity(deliveries.len());
-    for delivery in &deliveries {
-        match store.apply_in_transaction(&tx, &registry, delivery).await {
-            Ok(outcome) => outcomes.push(outcome),
-            Err(error) => {
-                tx.rollback().await?;
-                return Err(error.into());
-            }
+        Ok(outcomes) => {
+            tx.commit().await?;
+            Ok(outcomes)
+        }
+        Err(error) => {
+            tx.rollback().await?;
+            Err(error)
         }
     }
-    tx.commit().await?;
+}
+
+async fn apply_price_deliveries_in_transaction(
+    db: &DatabaseConnection,
+    transaction: &DatabaseTransaction,
+    tenant_id: Uuid,
+    schema: &IndexSchema,
+    registry: &SchemaRegistry,
+    deliveries: &[MutationDelivery],
+) -> Result<Vec<MutationApplyOutcome>, BasePriceIndexApplyError> {
+    PostgresSchemaRegistrationStore::new(db.clone())
+        .register_in_mutation_transaction(transaction, tenant_id, schema)
+        .await
+        .map_err(BasePriceIndexApplyError::Registration)?;
+    let store = PostgresMutationStore::new(db.clone());
+    let mut outcomes = Vec::with_capacity(deliveries.len());
+    for delivery in deliveries {
+        outcomes.push(store.apply_in_transaction(transaction, registry, delivery).await?);
+    }
     Ok(outcomes)
 }
 

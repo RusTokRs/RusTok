@@ -6,7 +6,8 @@ use rustok_core::events::{MemoryTransport, TransactionalEventBus};
 use rustok_distribution::pricing_index::{
     BasePriceIndexLinkFenceError, apply_base_price_index_snapshot, base_price_index_schema,
     lock_base_price_index_link_plan, lock_delivered_base_price_index_link_plan,
-    plan_base_price_index_links, register_base_price_query_admission,
+    plan_base_price_index_links, prepare_base_price_index_link_plan,
+    register_base_price_query_admission,
 };
 use rustok_index::{
     CursorCodec, FieldCardinality, IndexField, IndexLink, IndexLinkValue, IndexRecord, IndexSchema,
@@ -117,14 +118,53 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         ),
     )
     .await?;
-    fence.commit().await?;
-    let witness = database.work.begin().await?;
+    fence.rollback().await?;
+
     assert!(matches!(
-        lock_delivered_base_price_index_link_plan(&witness, destination, &unpriced).await,
-        Err(BasePriceIndexLinkFenceError::NotDelivered)
+        prepare_base_price_index_link_plan(&database.mutation, Uuid::from_u128(903), &unpriced)
+            .await,
+        Err(BasePriceIndexLinkFenceError::Destination(_))
     ));
+    database
+        .mutation
+        .execute_unprepared(
+            "ALTER TABLE index_entities ADD CONSTRAINT fixture_block_price
+         CHECK (module_name <> 'rustok-pricing')",
+        )
+        .await?;
+    assert!(matches!(
+        prepare_base_price_index_link_plan(&database.mutation, destination, &unpriced).await,
+        Err(BasePriceIndexLinkFenceError::Preparation(_))
+    ));
+    let witness = database.work.begin().await?;
+    assert!(
+        matches!(
+            lock_base_price_index_link_plan(&witness, &baseline).await,
+            Err(BasePriceIndexLinkFenceError::NotCurrent)
+        ),
+        "Index write failure must also roll back baseline creation"
+    );
     witness.rollback().await?;
-    apply_base_price_index_snapshot(&database.mutation, &unpriced).await?;
+    let effects = database
+        .work
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT (SELECT count(*) FROM index_entities) + (SELECT count(*) FROM index_inbox)
+              + (SELECT count(*) FROM index_schemas) AS written",
+        ))
+        .await?
+        .ok_or("missing price preparation side effects")?;
+    assert_eq!(effects.try_get::<i64>("", "written")?, 0);
+    database
+        .mutation
+        .execute_unprepared("ALTER TABLE index_entities DROP CONSTRAINT fixture_block_price")
+        .await?;
+    for _ in 0..2 {
+        assert_eq!(
+            prepare_base_price_index_link_plan(&database.mutation, destination, &unpriced).await?,
+            baseline
+        );
+    }
     let witness = database.work.begin().await?;
     assert_eq!(
         lock_delivered_base_price_index_link_plan(&witness, destination, &unpriced).await?,
@@ -150,6 +190,10 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     )).await?;
 
     let frozen = snapshot().await?;
+    assert!(matches!(
+        prepare_base_price_index_link_plan(&database.mutation, destination, &unpriced).await,
+        Err(BasePriceIndexLinkFenceError::NotCurrent)
+    ));
     assert_eq!(frozen.items().len(), 3);
     assert!(frozen.items().iter().all(|row| row.base_price_revision > 1));
     let witness = database.work.begin().await?;

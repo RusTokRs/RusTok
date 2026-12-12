@@ -1,18 +1,23 @@
 use rustok_channel::index_projection::POSTGRES_ACTIVE_CHANNEL_SELECTORS;
 use rustok_index::{
-    IndexStorageIdentityError, LinkedEntityKey, MutationStorageError, PostgresMutationStore,
-    SchemaRegistry, lock_index_storage_identity,
+    IndexStorageIdentityError, LinkedEntityKey, MutationDelivery, MutationStorageError,
+    PostgresMutationStore, SchemaRegistry, lock_index_storage_identity,
 };
 use rustok_pricing::StorefrontVariantBasePriceSnapshot;
-use rustok_pricing::index_projection::POSTGRES_BASE_PRICE_REVISIONS;
+use rustok_pricing::index_projection::{
+    BasePriceBaselineError, POSTGRES_BASE_PRICE_REVISIONS, provision_base_price_baselines,
+};
 use rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES;
-use sea_orm::{ConnectionTrait, DatabaseTransaction, DbBackend, DbErr, Statement};
+use sea_orm::{
+    ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbBackend, DbErr, Statement,
+    TransactionTrait,
+};
 use thiserror::Error;
 use uuid::Uuid;
 
 use super::{
-    BasePriceIndexApplyError, base_price_index_schema, price_source_version,
-    snapshot_price_deliveries, snapshot_price_key,
+    BasePriceIndexApplyError, apply_price_deliveries_in_transaction, base_price_index_schema,
+    price_source_version, snapshot_price_deliveries, snapshot_price_key,
 };
 
 /// Observed membership for exactly one owner-verified tenant, Channel and currency.
@@ -108,6 +113,8 @@ pub enum BasePriceIndexLinkFenceError {
     Preparation(#[from] BasePriceIndexApplyError),
     #[error(transparent)]
     Delivery(#[from] MutationStorageError),
+    #[error(transparent)]
+    Baseline(#[from] BasePriceBaselineError),
     #[error("base-price link owner fence failed")]
     Database(#[from] DbErr),
 }
@@ -192,14 +199,73 @@ pub async fn lock_delivered_base_price_index_link_plan(
         .map_err(BasePriceIndexApplyError::from)?;
     lock_index_storage_identity(transaction, expected_storage).await?;
     lock_base_price_index_link_plan(transaction, &plan).await?;
+    lock_plan_deliveries(transaction, &registry, &deliveries).await?;
+    Ok(plan)
+}
+
+/// Prepare one explicit, bounded Price scope for a later graph writer. Baseline
+/// counters, schema, current Price rows and their receipts commit together.
+/// The returned observations are not a lease; fence owner state and deliveries
+/// again in the transaction that actually writes links. No host switch,
+/// graph write or Pricing checkpoint acknowledgement is performed.
+pub async fn prepare_base_price_index_link_plan(
+    db: &DatabaseConnection,
+    expected_storage: Uuid,
+    snapshot: &StorefrontVariantBasePriceSnapshot,
+) -> Result<BasePriceIndexLinkPlan, BasePriceIndexLinkFenceError> {
+    let plan = plan_base_price_index_links(snapshot)?;
+    if plan.variants().is_empty() {
+        return Err(BasePriceIndexLinkFenceError::Empty);
+    }
+    let schema = base_price_index_schema().map_err(BasePriceIndexApplyError::from)?;
+    let deliveries = snapshot_price_deliveries(snapshot, &schema.reference, None, false)?;
+    let mut registry = SchemaRegistry::new();
+    registry
+        .register_batch([schema.clone()])
+        .map_err(BasePriceIndexApplyError::from)?;
+
+    let tx = db.begin().await?;
+    let result = async {
+        lock_index_storage_identity(&tx, expected_storage).await?;
+        provision_base_price_baselines(&tx, snapshot).await?;
+        lock_base_price_index_link_plan(&tx, &plan).await?;
+        apply_price_deliveries_in_transaction(
+            db,
+            &tx,
+            snapshot.tenant_id(),
+            &schema,
+            &registry,
+            &deliveries,
+        )
+        .await?;
+        lock_plan_deliveries(&tx, &registry, &deliveries).await
+    }
+    .await;
+    match result {
+        Ok(()) => {
+            tx.commit().await?;
+            Ok(plan)
+        }
+        Err(error) => {
+            tx.rollback().await?;
+            Err(error)
+        }
+    }
+}
+
+async fn lock_plan_deliveries(
+    transaction: &DatabaseTransaction,
+    registry: &SchemaRegistry,
+    deliveries: &[MutationDelivery],
+) -> Result<(), BasePriceIndexLinkFenceError> {
     if !PostgresMutationStore::lock_current_deliveries_in_transaction(
         transaction,
-        &registry,
-        &deliveries,
+        registry,
+        deliveries,
     )
     .await?
     {
         return Err(BasePriceIndexLinkFenceError::NotDelivered);
     }
-    Ok(plan)
+    Ok(())
 }

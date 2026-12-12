@@ -586,6 +586,9 @@ needed for Direct.
       or tombstone. Embedded Price queries and the link fence reject owner
       tables resolved outside the selected PostgreSQL schema. Graph
       publication, completeness and deployment evidence remain pending.
+      An explicit same-schema preparation can now commit baselines, Price
+      rows and exact receipts atomically before a separate graph publisher
+      acquires a fresh fence.
       Contextual price-list, regional, quantity and time-window rules are not
       admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel

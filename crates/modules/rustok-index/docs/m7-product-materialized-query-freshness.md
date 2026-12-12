@@ -430,5 +430,14 @@ fallback. Temporary copies of Pricing revisions, Product/Variant or Channel
 rows cannot prove readiness even with an exact receipt in the intended Index.
 A comparison through a shadowed Pricing relation admits no Price rows.
 
+An explicit non-serving preparation step commits Pricing baselines, Index
+schema registration, exact Price mutations and their verified receipts in
+one native PostgreSQL transaction. It leaves Pricing acknowledgement and
+graph edges untouched. The fixture forces a Price write failure and verifies
+that no baseline, schema, entity or receipt survives it. Retrying is safe;
+a snapshot superseded by a first price cannot prepare the old absence.
+Success records preparation only. A later graph write must fence the owners
+and deliveries again in its own transaction.
+
 No live graph, catalog completeness, storefront pricing or production routing
 is implied.
