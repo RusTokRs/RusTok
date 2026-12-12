@@ -63,7 +63,7 @@ jobs may list only their controlled namespace prefix.
 - Rotate S3 credentials through host configuration. Presigned URLs are short
   lived and scoped to one exact object key; they are not credentials to persist. Storage rejects empty keys and validity outside one second through seven days. Actual validity may be shorter due to provider credentials. Use shorter owner-specific lifetimes.
 
-The Local/S3 conformance suite is the pre-deployment backend gate. The common suite exercises simultaneous conditional creates with different payloads, complete overwrite snapshots, component-boundary listing, multipart invisibility/abort/ordered completion, range reads and isolated deletion. Every synthetic key is cleaned up even on a failed assertion; provider lifecycle rules still cover abandoned uploads after process termination. Local runs the same source with fsync disabled and enabled; this is not a power-loss simulation. A subprocess regression exits without
+The Local/S3 conformance suite is the pre-deployment backend gate. The common suite exercises simultaneous conditional creates with different payloads, complete overwrite snapshots, component-boundary listing, multipart invisibility/abort/ordered completion, range reads and isolated deletion. The common suite attempts cleanup of every synthetic key on ordinary failure; cleanup may itself fail, and process termination can prevent it. Provider lifecycle rules still cover abandoned uploads after process termination. Local runs the same source with fsync disabled and enabled; this is not a power-loss simulation. A subprocess regression exits without
 dropping two in-progress multipart handles, reopens the same Local root,
 checks preservation of a committed object, invisibility of incomplete objects
 in HEAD/list, and successful retry with both fsync settings. Native temporary
@@ -147,7 +147,7 @@ external fencing and handling uncertain outcomes.
 
 Unix runtime cleanup checks bind the original native object handle to the
 canonical root device/inode, reject replaced handles or backend kind, descendant symlinks,
-cross-device traversal and hard-linked present objects, and inspect only
+cross-device traversal, group/world-writable descendants and hard-linked present objects, and inspect only
 exact canonical ASCII keys already authorized by the owner. After an unlink,
 `sync_local_cleanup_absence` checks absence and syncs the surviving containing
 directory chain bottom-up to the root, including when automatic cleanup has
@@ -171,14 +171,14 @@ Multipart maintenance now requires ListParts NoSuchUpload rather than an
 empty successful part listing for absence. Regression sources are unrun.
 
 The [exact AWS restore version maintenance](../scripts/README.md#aws-s3-exact-restore-version-maintenance-exclusive-offline-maintenance)
-procedure supports a single reviewed non-null version-specific deletion for
-an already hidden abandoned restore key in an unprotected version-enabled
-bucket. Payload versions precede all marker removal; live current objects,
-multipart uploads, Object Lock, MFA Delete, Lifecycle and replication
-prevent this path. The tool requires matching inventory/protection before
-mutation and checks the expected absence delta afterwards. No automatic
-retries, retention bypass, producer fencing or release authority. Source
-regressions are unrun.
+procedure prepares evidence for a single reviewed non-null version-specific
+deletion for an already hidden abandoned restore key in an unprotected
+version-enabled bucket. Payload versions precede all marker removal; live
+current objects, multipart uploads, Object Lock, MFA Delete, Lifecycle and
+replication prevent this path. The read-only Python tool prepares/inspects
+evidence; only the Modules owner admits and dispatches the exact mutation.
+No automatic retries, retention bypass or standalone release authority.
+Source regressions are unrun.
 
 The Modules owner commits durable exact-version admission before issuing
 temporary credentials or provider deletion. The read-only Python inspector

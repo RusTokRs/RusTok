@@ -60,16 +60,14 @@ impl StorageArtifactBlobStore {
         infrastructure: ControlPlaneInfrastructure,
     ) -> Result<Self, ModuleInstallationError> {
         let prefix = prefix.into().trim_matches('/').to_string();
-        if prefix.is_empty()
-            || prefix.len() > 64
-            || !prefix
-                .bytes()
-                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-        {
-            return Err(ModuleInstallationError::Blob(
-                "artifact CAS prefix must be a non-empty relative object prefix".into(),
-            ));
-        }
+        // Validate the namespace with the same constructor used for actual
+        // CAS keys. The fixed digest is only a syntax probe; no I/O occurs.
+        DigestObjectKey::sha256(
+            &prefix,
+            ObjectScope::Platform,
+            "0000000000000000000000000000000000000000000000000000000000000000",
+        )
+        .map_err(|error| ModuleInstallationError::Blob(error.to_string()))?;
         Ok(Self {
             storage,
             prefix,
@@ -878,6 +876,23 @@ mod tests {
         })
         .expect("local storage runtime");
         (StorageArtifactBlobStore::new(storage), directory)
+    }
+
+    #[test]
+    fn cas_prefix_admission_uses_canonical_key_policy() {
+        let storage = StorageRuntime::in_memory();
+        let digest = sha256_digest(b"payload");
+        for prefix in ["", "/", "Uppercase", "two/segments", "con", "com1", "lpt9"] {
+            assert!(StorageArtifactBlobStore::with_prefix(storage.clone(), prefix).is_err());
+        }
+        assert!(StorageArtifactBlobStore::with_prefix(storage.clone(), "a".repeat(65)).is_err());
+        // Preserve the existing leading/trailing slash normalization.
+        let store = StorageArtifactBlobStore::with_prefix(storage, "/custom-cas/").unwrap();
+        assert_eq!(
+            store.blob_path(&digest).unwrap(),
+            DigestObjectKey::sha256("custom-cas", ObjectScope::Platform, &digest[7..])
+                .unwrap().to_string()
+        );
     }
 
     #[tokio::test]

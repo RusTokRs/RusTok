@@ -3929,3 +3929,8 @@ buffering; SHA-256 is checked before delivery. Alloy retains its separate 1 MiB
 workspace validation. Signed delivery checks the envelope and HEAD size but
 cannot attest the downloaded body. Upload replay retains streaming comparison
 against existing input without allocating a second body. Source tests unrun.
+
+CAS prefix admission now delegates to the canonical Storage digest-key
+constructor rather than maintaining a separate namespace grammar. Existing
+outer-slash normalization is preserved; invalid/reserved namespaces fail at
+construction rather than on the first object operation. Regression unrun.

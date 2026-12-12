@@ -14,7 +14,9 @@ metadata and signing. It owns no CRUD facade, object ledger, or domain lifecycle
 - FBA status: `not_started`
 - Structural shape: `no_ui_boundary`
 
-This crate has no UI or cross-module business port.
+This crate has no UI or cross-module business port. The status describes the
+implemented direct runtime/key contract, not acceptance of current-revision
+tests, external provider fencing, or production destructive maintenance.
 
 ## Runtime contract
 
@@ -36,8 +38,13 @@ This crate has no UI or cross-module business port.
 All keys are relative `object_store::path::Path` values:
 
 ```text
-namespace/{objects|staging}/{tenants/{id}|platform}/YYYY/MM/DD/{shard}/{id}.{ext}
-namespace/objects/{tenants/{id}|platform}/sha256/{aa}/{bb}/{digest}
+namespace/{objects|staging}/{scope}/YYYY/MM/DD/{shard}/{id}.{ext}
+namespace/objects/{scope}/sha256/{aa}/{bb}/{digest}
+
+scope = platform
+      | tenants/{tenant_id}
+      | tenants/{tenant_id}/modules/{module}
+      | tenants/{tenant_id}/owners/{owner_id}/instances/{instance_id}
 ```
 
 Identity and time are supplied by the owner. Namespaces/extensions are
@@ -60,7 +67,11 @@ domain queries.
 
 ## Verification
 
+Current-revision acceptance commands (not executed during this review):
+
 - `cargo test -p rustok-storage --all-features`
+- `cargo test -p rustok-storage --no-default-features`
+- `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p 'test_*.py'`
 - `cargo check -p rustok-storage --all-features`
 - `cargo test -p rustok-media`
 - `cargo test -p rustok-media --features s3 --test s3_lifecycle`
@@ -371,3 +382,34 @@ integrity check now apply consistently to the server buffered download and
 validation worker via one owner helper. Signed delivery remains metadata-only
 before redirect; independent validation is unchanged. No new generic Storage
 facade or dependencies. Source regression authored, not executed.
+
+## Scoped source review conclusion
+
+CAS prefix admission delegates to the typed key policy; no separate namespace
+validator is retained in that constructor. The Storage runtime remains a
+thin native object_store composition plus key policy, signing, URL formatting
+and narrowly scoped native maintenance evidence. The domain owners retain
+lifecycle and read bounds. No generic CRUD layer, second catalog, AI index,
+background scavenger or replacement AWS implementation is warranted.
+
+Remaining acceptance gates, not additional feature proposals:
+
+- Compile and run the current-revision Storage and affected owner regression
+  suites, including offline Python tooling.
+- Run Local restart/maintenance checks on the target filesystem; fsync and
+  process restart tests do not establish physical power-loss durability.
+- Exercise the target S3-compatible backend and its actual namespace policy
+  with disposable test credentials/keys. Current-object absence is not
+  historical version removal or multipart reclamation proof.
+- Before production AWS cutover or exact-version cleanup, provision the
+  independent attestor and trust root, authenticate complete historical IAM
+  and CloudTrail evidence and live owner state, establish external writer/
+  credential/admin exclusion and verify provider completion independently.
+  Offline observation and signed-decision verification alone do not certify
+  these conditions.
+- Digest-only CAS reads lack an independent expected-size cap. Preserve
+  configurable admission limits; use owner-issued sizes where available.
+  A future hard cap requires an explicit compatible owner contract.
+
+This is a scoped static review, not a full repository-wide audit or an
+assertion that no defects remain. Current-revision execution is pending.
