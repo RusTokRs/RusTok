@@ -39,6 +39,8 @@ mod error_tests {
             (MediaError::NotFound(Uuid::new_v4()), "NOT_FOUND"),
             (MediaError::AssetReferenced(Uuid::new_v4()), "CONFLICT"),
             (MediaError::Forbidden, "PERMISSION_DENIED"),
+            (MediaError::ImageProcessing(crate::image::ImageProcessingError::Timeout), "INTERNAL_ERROR"),
+            (MediaError::ImageProcessing(crate::image::ImageProcessingError::WorkerJoin("private diagnostic".into())), "INTERNAL_ERROR"),
             (
                 MediaError::Db(sea_orm::DbErr::Custom("private diagnostic".to_string())),
                 "INTERNAL_ERROR",

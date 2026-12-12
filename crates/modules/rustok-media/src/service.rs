@@ -1533,6 +1533,7 @@ impl MediaService {
         // must still own the row; a completed or replaced claim is untouched.
         let state = match error {
             MediaError::Storage(_) | MediaError::Db(_) | MediaError::RenditionInProgress(_) => UploadState::Pending,
+            MediaError::ImageProcessing(source) if source.is_operational() => UploadState::Pending,
             MediaError::UploadSessionExpired(_) => UploadState::Expired,
             _ => UploadState::Failed,
         };

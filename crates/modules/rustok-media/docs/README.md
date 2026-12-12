@@ -175,6 +175,11 @@ windows, not worker cancellation or provider quiescence: the older worker may
 continue I/O, but its UUID cannot publish or settle a replacement. Object-write
 intents protect separately keyed output. Retryable staging/storage/DB failures
 release the exact upload claim to Pending; content validation stays terminal.
+Image worker timeouts and operational failures are retryable port errors,
+not invalid-image validation failures. REST maps them to 504 or 503 and
+GraphQL returns its static internal error; detailed worker diagnostics stay
+in logs. If encountered during staged finalization, these failures release
+the exact claim back to Pending.
 Staging finalization has two independent process-local body slots, acquired
 before a new claim and held through publication/settlement. Published replay
 needs no slot. Saturation is a retryable storage-category error without a

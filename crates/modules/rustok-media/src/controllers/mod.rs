@@ -196,8 +196,14 @@ fn media_error(error: MediaError) -> HttpError {
             "media_presigned_upload_unavailable",
             "Presigned upload is unavailable for the configured storage backend",
         ),
-        MediaError::ImageProcessing(error) => {
-            HttpError::bad_request("media_image_processing_failed", error.to_string())
+        error @ MediaError::ImageProcessing(_) => {
+            let error = crate::ports::media_error_to_port_error(error);
+            let status = match error.kind {
+                PortErrorKind::Timeout => StatusCode::GATEWAY_TIMEOUT,
+                PortErrorKind::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
+                _ => StatusCode::BAD_REQUEST,
+            };
+            HttpError::new(status, error.code, error.message).with_retryable(error.retryable)
         }
         error @ MediaError::Json(_) => {
             let error = crate::ports::media_error_to_port_error(error);

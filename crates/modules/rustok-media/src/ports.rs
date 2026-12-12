@@ -931,7 +931,16 @@ pub(crate) fn media_error_to_port_error(error: MediaError) -> PortError {
             "presigned upload is unavailable for the configured storage backend",
         ),
         MediaError::ImageProcessing(source) => {
-            PortError::validation("media.image_processing", source.to_string())
+            if source.is_operational() {
+                tracing::warn!(error = %source, "Media image processing unavailable");
+                if matches!(source, crate::image::ImageProcessingError::Timeout) {
+                    PortError::timeout("media.image_timeout", "Media image processing timed out")
+                } else {
+                    PortError::unavailable("media.image_unavailable", "Media image processing is temporarily unavailable")
+                }
+            } else {
+                PortError::validation("media.image_processing", source.to_string())
+            }
         }
         MediaError::Json(source) => {
             tracing::error!(error = %source, "Media JSON encoding failed");
@@ -1157,6 +1166,35 @@ mod tests {
         let expired = media_error_to_port_error(MediaError::UploadSessionExpired(id));
         assert_eq!(expired.kind, PortErrorKind::Conflict);
         assert!(!expired.retryable);
+    }
+
+    #[test]
+    fn image_processing_operational_errors_are_retryable_and_hide_diagnostics() {
+        use crate::image::ImageProcessingError;
+
+        let timeout = media_error_to_port_error(MediaError::ImageProcessing(ImageProcessingError::Timeout));
+        assert_eq!(timeout.kind, PortErrorKind::Timeout);
+        assert_eq!(timeout.code, "media.image_timeout");
+        assert!(timeout.retryable);
+        for source in [
+            ImageProcessingError::WorkerClosed,
+            ImageProcessingError::WorkerJoin("private worker diagnostic".into()),
+            ImageProcessingError::Encoder("private encoder diagnostic".into()),
+            ImageProcessingError::RecipeEncoding("private recipe diagnostic".into()),
+            ImageProcessingError::InvalidLimits("private limits diagnostic".into()),
+        ] {
+            let error = media_error_to_port_error(MediaError::ImageProcessing(source));
+            assert_eq!(error.kind, PortErrorKind::Unavailable);
+            assert_eq!(error.code, "media.image_unavailable");
+            assert!(error.retryable);
+            assert!(!error.message.contains("private"));
+        }
+
+        let error = media_error_to_port_error(MediaError::ImageProcessing(
+            ImageProcessingError::InvalidRecipe("crop outside image".into()),
+        ));
+        assert_eq!(error.kind, PortErrorKind::Validation);
+        assert!(!error.retryable);
     }
 
     #[test]

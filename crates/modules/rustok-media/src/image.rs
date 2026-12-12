@@ -628,6 +628,22 @@ pub enum ImageProcessingError {
     WorkerJoin(String),
 }
 
+impl ImageProcessingError {
+    /// Operational failures are not evidence of invalid input. Retrying a
+    /// bounded worker is safe; permanent content/policy errors stay terminal.
+    pub(crate) fn is_operational(&self) -> bool {
+        matches!(
+            self,
+            Self::Timeout
+                | Self::WorkerClosed
+                | Self::WorkerJoin(_)
+                | Self::InvalidLimits(_)
+                | Self::Encoder(_)
+                | Self::RecipeEncoding(_)
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use image::{ImageBuffer, Rgba};
