@@ -4,9 +4,9 @@ use std::time::Duration;
 #[cfg(any(feature = "redis-cache", test))]
 use async_trait::async_trait;
 use rustok_cache_ports::CacheBackend;
-use rustok_core::InMemoryCacheBackend;
 #[cfg(any(feature = "redis-cache", test))]
 use rustok_cache_ports::{CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats};
+use rustok_core::InMemoryCacheBackend;
 
 #[cfg(feature = "redis-cache")]
 use rustok_core::{CircuitBreaker, CircuitBreakerConfig, CircuitBreakerError};
@@ -179,12 +179,7 @@ impl CacheBackend for SharedClientRedisCacheBackend {
         self.set_with_ttl(key, value, self.ttl).await
     }
 
-    async fn set_with_ttl(
-        &self,
-        key: String,
-        value: Vec<u8>,
-        ttl: Duration,
-    ) -> CacheResult<()> {
+    async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> CacheResult<()> {
         let Some(ttl_millis) = ttl_millis(ttl) else {
             return self.invalidate(&key).await;
         };

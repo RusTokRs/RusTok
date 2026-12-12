@@ -321,7 +321,11 @@ mod tests {
             .compare_and_set("key", b"old", b"new".to_vec(), None)
             .await
             .unwrap_err();
-        assert!(error.to_string().contains("atomic cache compare-and-set is not supported"));
+        assert!(
+            error
+                .to_string()
+                .contains("atomic cache compare-and-set is not supported")
+        );
 
         assert_eq!(
             metrics.snapshot(),

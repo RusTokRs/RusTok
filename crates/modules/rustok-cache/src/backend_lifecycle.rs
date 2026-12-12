@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rustok_cache_ports::{
-    CacheBackend, CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats, CacheWriteEpoch,
+    CacheBackend, CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats,
+    CacheWriteEpoch,
 };
 use tokio::sync::{Mutex as AsyncMutex, OwnedMutexGuard, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock, watch};
 use uuid::Uuid;
@@ -60,9 +61,9 @@ impl ValueBackendAdmission {
 
     pub(crate) fn admit(&self) -> CacheResult<OwnedRwLockReadGuard<()>> {
         self.ensure_active()?;
-        let lease = Arc::clone(&self.operations)
-            .try_read_owned()
-            .map_err(|_| CacheBackendError("cache value backend admission is closed".to_string()))?;
+        let lease = Arc::clone(&self.operations).try_read_owned().map_err(|_| {
+            CacheBackendError("cache value backend admission is closed".to_string())
+        })?;
         self.ensure_active()?;
         Ok(lease)
     }
@@ -82,7 +83,10 @@ impl ValueBackendAdmission {
         Ok(lease)
     }
 
-    pub(crate) async fn quiesce(self: &Arc<Self>, timeout: Duration) -> CacheResult<ValueBackendQuiescence> {
+    pub(crate) async fn quiesce(
+        self: &Arc<Self>,
+        timeout: Duration,
+    ) -> CacheResult<ValueBackendQuiescence> {
         let mut retired = self.retired.subscribe();
         self.ensure_active()?;
         let transition = Arc::clone(&self.transition).try_lock_owned().map_err(|_| {
@@ -107,7 +111,9 @@ impl ValueBackendAdmission {
     /// Only terminally closed admission may be drained without an activation owner.
     pub(crate) async fn wait_retired(&self) -> CacheResult<()> {
         if !self.is_retired() {
-            return Err(CacheBackendError("cache value backend admission is still active".to_string()));
+            return Err(CacheBackendError(
+                "cache value backend admission is still active".to_string(),
+            ));
         }
         let _exclusive = self.operations.write().await;
         Ok(())
@@ -253,7 +259,9 @@ impl CacheBackend for ManagedValueBackend {
     ) -> CacheResult<()> {
         let admitted = self.target()?;
         let epoch = admitted.target.inner_epoch(epoch).ok_or_else(|| {
-            CacheBackendError("cache backend activation changed; reload the source value".to_string())
+            CacheBackendError(
+                "cache backend activation changed; reload the source value".to_string(),
+            )
         })?;
         self.finish(admitted.target.backend.set_at_epoch(Some(epoch), key, value, ttl).await)
     }
@@ -315,7 +323,9 @@ mod tests {
 
     #[async_trait]
     impl CacheBackend for BlockingRead {
-        async fn health(&self) -> CacheResult<()> { Ok(()) }
+        async fn health(&self) -> CacheResult<()> {
+            Ok(())
+        }
 
         async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             self.started.notify_one();
@@ -323,11 +333,22 @@ mod tests {
             Ok(Some(vec![1]))
         }
 
-        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> { Ok(()) }
+        async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
+            Ok(())
+        }
 
-        async fn set_with_ttl(&self, _key: String, _value: Vec<u8>, _ttl: Duration) -> CacheResult<()> { Ok(()) }
+        async fn set_with_ttl(
+            &self,
+            _key: String,
+            _value: Vec<u8>,
+            _ttl: Duration,
+        ) -> CacheResult<()> {
+            Ok(())
+        }
 
-        async fn invalidate(&self, _key: &str) -> CacheResult<()> { Ok(()) }
+        async fn invalidate(&self, _key: &str) -> CacheResult<()> {
+            Ok(())
+        }
 
         fn stats(&self) -> CacheStats { CacheStats::default() }
     }

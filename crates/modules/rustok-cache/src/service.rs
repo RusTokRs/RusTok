@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex as StdMutex};
 use std::time::Duration;
 use tokio::sync::{Mutex as AsyncMutex, broadcast};
 
+use rustok_cache_ports::{CacheBackend, CacheBackendError, CacheResult};
 #[cfg(feature = "redis-cache")]
 use rustok_core::CircuitBreakerConfig;
-use rustok_cache_ports::{CacheBackend, CacheBackendError, CacheResult};
 use rustok_core::InMemoryCacheBackend;
 
 use crate::backend_lifecycle::{ManagedValueBackend, VALUE_BACKENDS_RETIRED, ValueBackendAdmission, ValueBackendQuiescence};
@@ -198,12 +198,7 @@ impl CacheBackend for RejectedSharedBackend {
         Err(self.error())
     }
 
-    async fn set_with_ttl(
-        &self,
-        _key: String,
-        _value: Vec<u8>,
-        _ttl: Duration,
-    ) -> CacheResult<()> {
+    async fn set_with_ttl(&self, _key: String, _value: Vec<u8>, _ttl: Duration) -> CacheResult<()> {
         Err(self.error())
     }
 

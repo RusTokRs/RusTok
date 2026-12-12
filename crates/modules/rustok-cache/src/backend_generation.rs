@@ -5,7 +5,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rustok_cache_ports::{
-    CacheBackend, CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats, CacheWriteEpoch,
+    CacheBackend, CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats,
+    CacheWriteEpoch,
 };
 use uuid::Uuid;
 
@@ -475,9 +476,7 @@ impl GenerationAwareCacheBackend {
     }
 
     fn write_generation_changed() -> CacheBackendError {
-        CacheBackendError(
-            "cache backend generation changed; reload the source value".to_string(),
-        )
+        CacheBackendError("cache backend generation changed; reload the source value".to_string())
     }
 
     fn generation_changed_error() -> CacheBackendError {
@@ -518,13 +517,9 @@ impl CacheBackend for GenerationAwareCacheBackend {
         self.set_at_epoch(self.write_epoch(), key, value, None).await
     }
 
-    async fn set_with_ttl(
-        &self,
-        key: String,
-        value: Vec<u8>,
-        ttl: Duration,
-    ) -> CacheResult<()> {
-        self.set_at_epoch(self.write_epoch(), key, value, Some(ttl)).await
+    async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> CacheResult<()> {
+        self.set_at_epoch(self.write_epoch(), key, value, Some(ttl))
+            .await
     }
 
     async fn set_at_epoch(

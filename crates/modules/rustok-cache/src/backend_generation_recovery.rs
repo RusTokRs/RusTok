@@ -4,7 +4,8 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use rustok_cache_ports::{
-    CacheBackend, CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats, CacheWriteEpoch,
+    CacheBackend, CacheBackendError, CacheCompareAndSetOutcome, CacheResult, CacheStats,
+    CacheWriteEpoch,
 };
 
 use crate::CacheService;
@@ -345,12 +346,7 @@ impl CacheBackend for GenerationRecoveryHealthBackend {
         self.inner.set(key, value).await
     }
 
-    async fn set_with_ttl(
-        &self,
-        key: String,
-        value: Vec<u8>,
-        ttl: Duration,
-    ) -> CacheResult<()> {
+    async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> CacheResult<()> {
         self.ensure_owner()?;
         self.inner.set_with_ttl(key, value, ttl).await
     }

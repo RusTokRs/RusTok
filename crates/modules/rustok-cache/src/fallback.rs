@@ -515,12 +515,7 @@ impl CacheBackend for DegradationAwareFallbackBackend {
         self.write_with_ttl(key, value, None).await
     }
 
-    async fn set_with_ttl(
-        &self,
-        key: String,
-        value: Vec<u8>,
-        ttl: Duration,
-    ) -> CacheResult<()> {
+    async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> CacheResult<()> {
         if ttl.is_zero() {
             // Zero TTL is a deletion, not an availability-preserving write. A failed shared delete
             // remains visible to the caller while a bounded local tombstone prevents resurrection.
@@ -663,22 +658,16 @@ mod tests {
             if self.healthy.load(Ordering::SeqCst) {
                 Ok(())
             } else {
-                Err(CacheBackendError(
-                    "shared primary unavailable".to_string(),
-                ))
+                Err(CacheBackendError("shared primary unavailable".to_string()))
             }
         }
 
         async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
-            Err(CacheBackendError(
-                "shared primary unavailable".to_string(),
-            ))
+            Err(CacheBackendError("shared primary unavailable".to_string()))
         }
 
         async fn set(&self, _key: String, _value: Vec<u8>) -> CacheResult<()> {
-            Err(CacheBackendError(
-                "shared primary unavailable".to_string(),
-            ))
+            Err(CacheBackendError("shared primary unavailable".to_string()))
         }
 
         async fn set_with_ttl(
@@ -697,15 +686,11 @@ mod tests {
             _value: Vec<u8>,
             _ttl: Option<Duration>,
         ) -> CacheResult<CacheCompareAndSetOutcome> {
-            Err(CacheBackendError(
-                "shared primary unavailable".to_string(),
-            ))
+            Err(CacheBackendError("shared primary unavailable".to_string()))
         }
 
         async fn invalidate(&self, _key: &str) -> CacheResult<()> {
-            Err(CacheBackendError(
-                "shared primary unavailable".to_string(),
-            ))
+            Err(CacheBackendError("shared primary unavailable".to_string()))
         }
 
         fn stats(&self) -> CacheStats {
@@ -725,9 +710,7 @@ mod tests {
 
         async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             if self.failing.load(Ordering::SeqCst) {
-                Err(CacheBackendError(
-                    "shared primary unavailable".to_string(),
-                ))
+                Err(CacheBackendError("shared primary unavailable".to_string()))
             } else {
                 Ok(None)
             }
@@ -807,9 +790,7 @@ mod tests {
 
         async fn get(&self, _key: &str) -> CacheResult<Option<Vec<u8>>> {
             if self.fail_writes.load(Ordering::SeqCst) {
-                return Err(CacheBackendError(
-                    "shared primary unavailable".to_string(),
-                ));
+                return Err(CacheBackendError("shared primary unavailable".to_string()));
             }
             Ok(self
                 .value
@@ -829,9 +810,7 @@ mod tests {
             _ttl: Duration,
         ) -> CacheResult<()> {
             if self.fail_writes.load(Ordering::SeqCst) {
-                return Err(CacheBackendError(
-                    "shared primary unavailable".to_string(),
-                ));
+                return Err(CacheBackendError("shared primary unavailable".to_string()));
             }
             *self
                 .value
@@ -842,9 +821,7 @@ mod tests {
 
         async fn invalidate(&self, _key: &str) -> CacheResult<()> {
             if self.fail_writes.load(Ordering::SeqCst) {
-                return Err(CacheBackendError(
-                    "shared primary unavailable".to_string(),
-                ));
+                return Err(CacheBackendError("shared primary unavailable".to_string()));
             }
             *self
                 .value

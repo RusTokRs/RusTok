@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use rustok_cache_ports::CacheBackend;
 use sea_orm::DatabaseConnection;
 
-use crate::events::EventTransport;
 use crate::Result;
+use crate::events::EventTransport;
 
 #[async_trait]
 pub trait SearchBackend: Send + Sync {

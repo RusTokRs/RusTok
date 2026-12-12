@@ -19,11 +19,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use async_trait::async_trait;
+#[cfg(test)]
+use rustok_cache_ports::CacheBackendError;
 use rustok_cache_ports::{
     CacheBackend, CacheCompareAndSetOutcome, CacheResult, CacheStats, CacheWriteEpoch,
 };
-#[cfg(test)]
-use rustok_cache_ports::CacheBackendError;
 
 /// Instrumentation wrapper shared by every cache backend factory.
 ///
@@ -69,12 +69,7 @@ impl CacheBackend for InstrumentedCacheBackend {
         self.inner.set(key, value).await
     }
 
-    async fn set_with_ttl(
-        &self,
-        key: String,
-        value: Vec<u8>,
-        ttl: Duration,
-    ) -> CacheResult<()> {
+    async fn set_with_ttl(&self, key: String, value: Vec<u8>, ttl: Duration) -> CacheResult<()> {
         self.inner.set_with_ttl(key, value, ttl).await
     }
 

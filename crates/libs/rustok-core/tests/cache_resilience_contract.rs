@@ -1,5 +1,5 @@
-use rustok_core::InMemoryCacheBackend;
 use rustok_cache_ports::CacheBackend;
+use rustok_core::InMemoryCacheBackend;
 use rustok_core::resilience::{
     Bulkhead, BulkheadConfig, BulkheadError, CircuitBreaker, CircuitBreakerConfig,
     CircuitBreakerError, CircuitState, RetryPolicy, RetryStrategy, with_timeout,
