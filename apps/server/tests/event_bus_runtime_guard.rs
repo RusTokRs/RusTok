@@ -437,6 +437,7 @@ async fn iggy_profile_refuses_sqlite_without_starting_outbox_or_iggy() {
         required_consumer_groups: Default::default(),
     });
     let ctx = ServerRuntimeContext::new(db, settings);
+    ctx.shared_insert(rustok_server::services::event_transport_factory::IggyConnectorInstalled(true));
     ctx.shared_insert(rustok_cache::CacheService::from_url(None));
     let outbound = event_bus_from_context(&ctx);
     let tenant_id = Uuid::new_v4();
@@ -563,6 +564,7 @@ async fn check_configured_iggy_profile(
     settings.runtime.background_workers.seo_index_repair_enabled = false;
     settings.runtime.background_workers.auth_retention_enabled = false;
     let ctx = ServerRuntimeContext::new(db.clone(), settings);
+    ctx.shared_insert(rustok_server::services::event_transport_factory::IggyConnectorInstalled(true));
     ctx.shared_insert(rustok_cache::CacheService::from_url(None));
     ctx.shared_insert(rustok_storage::StorageRuntime::in_memory());
     let outbound = event_bus_from_context(&ctx);
@@ -1329,6 +1331,7 @@ fn event_bus_runtime_is_atomically_owned_and_restartable() {
 #[test]
 fn configured_event_runtime_is_published_before_dispatcher_startup() {
     let factory = include_str!("../src/services/event_transport_factory.rs");
+    let broker = include_str!("../src/services/event_transport_factory/iggy.rs");
     let bootstrap = include_str!("../src/services/app_runtime.rs");
 
     let (build, publication) = factory
@@ -1352,7 +1355,7 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
         .find("if stop.is_stopping()")
         .expect("stop check");
     let connector = publication
-        .find("ctx.shared_insert(Arc::clone(transport))")
+        .find("registration.publish(ctx)")
         .expect("connector must be registered before publishing the runtime");
     let graph = publication
         .find("ctx.shared_insert(Arc::new(runtime.clone()))")
@@ -1360,11 +1363,12 @@ fn configured_event_runtime_is_published_before_dispatcher_startup() {
     assert!(gate < stop && stop < connector && connector < graph);
 
     let shutdown = include_str!("../src/services/app_lifecycle.rs");
-    assert!(shutdown.contains(
-        "take_direct_worker_for_shutdown::<std::sync::Arc<rustok_iggy::IggyTransport>>(runtime_ctx)"
-    ));
-    assert!(build.contains("rustok_events_module::open_iggy_transport("));
-    assert!(!build.contains("IggyTransport::new("));
+    assert!(shutdown.contains("event_runtime.shutdown_iggy()"));
+    assert!(broker.contains("rustok_events_module::open_iggy_transport("));
+    assert!(!build.contains("IggyTransport"));
+    assert!(!broker.contains("IggyTransport::new("));
+    assert!(broker.contains("ctx.shared_insert(self.module_delivery)"));
+    assert!(broker.contains("ctx.shared_insert(config)"));
     let events = include_str!("../../../crates/modules/rustok-events-module/src/event_runtime.rs");
     let open = events
         .split_once("pub async fn open_iggy_transport(")

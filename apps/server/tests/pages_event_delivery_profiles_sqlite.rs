@@ -40,6 +40,9 @@ impl ProfileFixture {
         settings.events.relay_retry_policy.max_backoff_ms = 1;
 
         let ctx = ServerRuntimeContext::new(db, settings);
+        if profile.requires_iggy() {
+            ctx.shared_insert(rustok_server::services::event_transport_factory::IggyConnectorInstalled(true));
+        }
         let cache = CacheService::from_url(None);
         ctx.shared_insert(cache.clone());
         let runtime = build_event_runtime(&ctx).await?;

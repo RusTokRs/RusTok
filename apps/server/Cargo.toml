@@ -260,9 +260,11 @@ rustok-mcp = { workspace = true, features = ["graphql", "persistence"] }
 rustok-ai = { workspace = true, features = ["graphql"], optional = true }
 rustok-runtime.workspace = true
 rustok-telemetry.workspace = true
-rustok-iggy.workspace = true
+# The Events profile adapter selects the broker transport. These host-facing
+# types do not independently activate another Iggy publisher.
+rustok-iggy = { path = "../../crates/modules/rustok-iggy", default-features = false }
 rustok-iggy-connector = { workspace = true, features = ["migrations"] }
-rustok-outbox = { workspace = true, features = ["iggy"] }
+rustok-outbox.workspace = true
 rustok-installer = { path = "../../crates/utils/rustok-installer" }
 rustok-installer-persistence.workspace = true
 rustok-starter.workspace = true

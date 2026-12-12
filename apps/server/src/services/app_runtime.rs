@@ -159,6 +159,9 @@ pub(super) async fn bootstrap_app_runtime_inner(
     ManifestManager::validate(&manifest)
         .and_then(|_| ManifestManager::validate_with_registry(&manifest, &registry))
         .map_err(|error| Error::BadRequest(format!("modules.toml validation failed: {error}")))?;
+    runtime_ctx.shared_insert(crate::services::event_transport_factory::IggyConnectorInstalled(
+        manifest.modules.contains_key("iggy_connector"),
+    ));
     // Both public application entrypoints must honor the same deployment
     // selections before any provider-dependent host snapshot is constructed.
     let Some(product_catalog_result) =
@@ -1789,6 +1792,7 @@ mod tests {
         settings.runtime.host_mode = RuntimeHostMode::RegistryOnly;
         settings.events.delivery_profile = EventDeliveryProfile::Iggy;
         let ctx = super::ServerRuntimeContext::new(db.clone(), settings.clone());
+        ctx.shared_insert(crate::services::event_transport_factory::IggyConnectorInstalled(true));
         assert!(
             super::registry_event_transport(&ctx)
                 .await
@@ -1800,6 +1804,7 @@ mod tests {
 
         settings.events.delivery_profile = EventDeliveryProfile::Outbox;
         let ctx = super::ServerRuntimeContext::new(db, settings);
+        ctx.shared_insert(crate::services::event_transport_factory::IggyConnectorInstalled(true));
         assert_eq!(
             super::registry_event_transport(&ctx)
                 .await

@@ -47,23 +47,18 @@ fn every_runtime_transport_uses_the_canonical_listener_gate() {
         ],
     );
 
-    let (_, routes) = initializer
-        .split_once("let runtime = match delivery_profile")
-        .expect("explicit runtime profile selection");
-    let (journal, outbox_profiles) = routes
-        .split_once("EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {")
-        .expect("separate journal from SQL outbox profiles");
-    let (_, relay_selection) = outbox_profiles
-        .split_once(
-            "let (relay, iggy_mode) = if delivery_profile == EventDeliveryProfile::Outbox {",
-        )
-        .expect("explicit local and broker branches");
-    let (local, broker) = relay_selection
-        .split_once("let iggy_transport = open_configured_iggy")
-        .expect("broker connection is not part of local SQL delivery");
-    let (broker, _) = broker
-        .split_once("let relay_config = RelayRuntimeConfig::new")
-        .expect("shared registration happens after route composition");
+    let broker_factory = source("apps/server/src/services/event_transport_factory/iggy.rs");
+    let (journal, broker) = broker_factory
+        .split_once("pub(super) async fn prepare_legacy(")
+        .expect("Journal and legacy drain must be separate adapter paths");
+    let local = initializer
+        .split_once("let target = with_delivery_effects(")
+        .expect("local SQL delivery uses the shared effect chain")
+        .1;
+    let local = format!("let target = with_delivery_effects({local}");
+    assert!(initializer.contains("iggy::prepare_journal("));
+    assert!(initializer.contains("iggy::prepare_legacy("));
+    assert!(!initializer.contains("open_configured_iggy("));
     assert_ordered(
         journal,
         &[
@@ -75,7 +70,7 @@ fn every_runtime_transport_uses_the_canonical_listener_gate() {
         ],
     );
     assert_ordered(
-        local,
+        &local,
         &[
             "let target = with_delivery_effects(",
             "LocalEventDeliveryTransport::new(listener_bus.clone())",

@@ -9,11 +9,12 @@ use async_trait::async_trait;
 use rustok_cache::CacheService;
 #[cfg(test)]
 use rustok_core::events::{ContractEventWriteOnceError, EventBus, EventEnvelope, ReliabilityLevel};
-use rustok_core::events::{EventTransport, MemoryTransport, TransactionalEventBus};
+use rustok_core::events::{EventTransport, MemoryTransport};
 #[cfg(test)]
 use rustok_events::ContractEventEnvelope;
 #[cfg(test)]
 use rustok_events::ContractEventPayload;
+use rustok_events_module::LocalEventDeliveryTransport;
 use rustok_events_module::outbox_relay_worker::RelayConfig;
 pub use rustok_events_module::outbox_relay_worker::{
     OutboxRelaySupervisorMetricsSnapshot, RelayRuntimeConfig,
@@ -22,24 +23,18 @@ pub use rustok_events_module::outbox_relay_worker::{
 pub use rustok_events_module::{
     EventLocalDeliveryMetricsSnapshot, event_local_delivery_metrics_snapshot,
 };
-use rustok_events_module::{IggyConsumerRuntime, LocalEventDeliveryTransport, shutdown_unpublished_iggy};
-use rustok_iggy::IggyTransport;
-use rustok_iggy::postgres_journal::ReplicationConfig;
 use rustok_modules::{
-    ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ControlPlaneInfrastructure,
-    ModuleControlPlane, SeaOrmArtifactEventSubscriptionProjector,
+    ArtifactEventDeliveryConfig, ArtifactEventProjectionTransport, ModuleControlPlane,
+    SeaOrmArtifactEventSubscriptionProjector,
 };
 #[cfg(test)]
 use rustok_outbox::OutboxRelay;
 #[cfg(test)]
 use rustok_telemetry::metrics::{OutboxIggyStage, measure_outbox_iggy_stage};
 
-use crate::common::settings::{EventDeliveryProfile, IggyJournalSettings, RustokSettings};
+use crate::common::settings::{EventDeliveryProfile, RustokSettings};
 use crate::services::app_lifecycle::DirectWorkerRegistrationLock;
 use crate::services::event_delivery_settings_service::EventDeliverySettingsService;
-use crate::services::iggy_module_delivery_worker::{
-    IggyJournalPublisherConfig, IggyModuleDeliveryConfig,
-};
 use crate::services::rbac_cache_invalidation::start_rbac_cache_invalidation_listener;
 use crate::services::server_runtime_context::{ServerRuntimeContext, ServerRuntimeContextLink};
 use crate::services::stop_handle::{StopHandle, await_worker_startup_or_stop};
@@ -47,6 +42,45 @@ use crate::services::tenant_cache_generation::{
     TenantCacheGenerationTransport, start_tenant_cache_generation_listener,
 };
 use crate::services::tenant_generation_delivery_gate::TenantGenerationDeliveryGate;
+
+mod iggy;
+
+/// Marker supplied by the host from the validated serving manifest, never
+/// inferred from broker settings, a checkpoint, or an executable on PATH.
+#[derive(Clone, Copy)]
+pub struct IggyConnectorInstalled(pub bool);
+
+pub(crate) const IGGY_CONNECTOR_NOT_INSTALLED: &str =
+    "Iggy Connector is not installed in the serving composition";
+
+pub(crate) fn iggy_connector_installed(ctx: &ServerRuntimeContext) -> bool {
+    ctx.shared_get::<IggyConnectorInstalled>()
+        .is_some_and(|installed| installed.0)
+}
+
+fn require_installed_transport(
+    ctx: &ServerRuntimeContext,
+    profile: EventDeliveryProfile,
+) -> Result<()> {
+    if profile.requires_iggy() && !iggy_connector_installed(ctx) {
+        return Err(Error::BadRequest(IGGY_CONNECTOR_NOT_INSTALLED.into()));
+    }
+    Ok(())
+}
+
+/// Resources installed only after the shared host startup fence, or rolled
+/// back if startup fails before publication.
+#[async_trait::async_trait]
+trait EventStartupRegistration: Send + Sync {
+    fn publish(self: Box<Self>, ctx: &ServerRuntimeContext);
+    async fn abort(&self);
+}
+
+async fn abort_registration(registration: Option<&dyn EventStartupRegistration>) {
+    if let Some(registration) = registration {
+        registration.abort().await;
+    }
+}
 
 pub use rustok_events_module::EventRuntime;
 
@@ -73,33 +107,6 @@ fn event_runtime_shutdown_error() -> Error {
     Error::Message("server shutdown started during event runtime initialization".to_string())
 }
 
-fn iggy_start_error(error: impl std::fmt::Display) -> Error {
-    Error::BadRequest(format!("Iggy event runtime admission failed: {error}"))
-}
-
-pub(crate) fn iggy_journal_replication(
-    settings: &IggyJournalSettings,
-) -> Result<ReplicationConfig> {
-    rustok_events_module::iggy_journal_replication(settings).map_err(iggy_start_error)
-}
-
-async fn open_configured_iggy(
-    ctx: &ServerRuntimeContext,
-    stop: &StopHandle,
-) -> Result<Arc<IggyTransport>> {
-    let config = await_worker_startup_or_stop(
-        stop,
-        crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::resolved_config(ctx),
-    )
-    .await
-    .ok_or_else(event_runtime_shutdown_error)?
-    .map_err(iggy_start_error)?;
-    rustok_events_module::open_iggy_transport(config, &stop.subscribe())
-        .await
-        .map_err(iggy_start_error)?
-        .ok_or_else(event_runtime_shutdown_error)
-}
-
 pub(crate) fn outbox_relay_config(settings: &RustokSettings) -> RelayConfig {
     let events = &settings.events;
     rustok_events_module::resolve_outbox_relay_config(
@@ -120,7 +127,14 @@ pub(crate) async fn registry_event_transport(
     let desired = EventDeliverySettingsService::desired_profile(ctx)
         .await
         .map_err(|error| Error::BadRequest(error.to_string()))?;
-    Ok(rustok_events_module::registry_database_transport(ctx.db(), desired).await?)
+    require_installed_transport(ctx, desired)?;
+    let transport = rustok_events_module::registry_database_transport(ctx.db(), desired).await?;
+    // The database may still pin the writer to an installed journal even when
+    // the bootstrap default is Outbox. Refuse rather than replacing it.
+    if transport.reliability_level() == rustok_core::events::ReliabilityLevel::Streaming {
+        require_installed_transport(ctx, EventDeliveryProfile::Iggy)?;
+    }
+    Ok(transport)
 }
 
 pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRuntime> {
@@ -142,107 +156,18 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             .await
             .ok_or_else(event_runtime_shutdown_error)?
             .map_err(|error| Error::BadRequest(error.to_string()))?;
+    require_installed_transport(ctx, delivery_profile)?;
     let channel_capacity = settings.events.channel_capacity;
     let cache = ctx.shared_get::<CacheService>().ok_or_else(|| {
         Error::BadRequest("CacheService must be initialized before the event runtime".to_string())
     })?;
 
-    // Build and validate the complete delivery runtime before starting any
-    // cache/listener workers. In particular, an unavailable configured Iggy
-    // deployment or an invalid artifact projector must not leave detached
-    // listeners running after bootstrap has failed.
-    let mut iggy_transport_handle: Option<Arc<IggyTransport>> = None;
-    let mut iggy_module_delivery = None;
-    let mut journal_publisher = None;
-    let runtime = match delivery_profile {
+    // Prepare the selected transport before starting shared listeners. A failed
+    // connector must not leave any listener or worker registered.
+    let (runtime, mut registration) = match delivery_profile {
         EventDeliveryProfile::Iggy => {
-            let journal = settings.events.iggy_journal.as_ref().ok_or_else(|| {
-                Error::BadRequest("iggy requires events.iggy_journal configuration".into())
-            })?;
-            let transport = rustok_events_module::journal_transport(ctx.db(), journal)
-                .map_err(iggy_start_error)?;
-            let owner_receipt_retention = rustok_events_module::resolve_owner_receipt_retention(
-                ctx.db(),
-                &settings.events.outbox_retention,
-            )?;
-            if settings.runtime.runs_background_workers() {
-                rustok_events_module::verify_outbox_drain_for_iggy(ctx.db())
-                    .await
-                    .map_err(iggy_start_error)?;
-            }
-            let replication = iggy_journal_replication(journal)?;
-            let writer = TransactionalEventBus::new(transport.clone());
-            let infrastructure = ControlPlaneInfrastructure::default()
-                .with_transactional_event_writer(Arc::new(writer));
-            let projector = ModuleControlPlane::with_infrastructure(ctx.db_clone(), infrastructure)
-                .artifact_event_projector(ArtifactEventDeliveryConfig::default())
-                .map_err(iggy_start_error)?;
-            let required_groups = super::event_delivery_settings_service::required_iggy_consumer_groups(journal)?;
-            let broker = open_configured_iggy(ctx, &stop).await?;
-            let admission = rustok_events_module::admit_iggy_publisher_route(
-                &transport,
-                &journal.publication,
-                &broker,
-                settings.runtime.runs_background_workers(),
-                &required_groups,
-            )
-            .await;
-            if let Err(error) = admission {
-                shutdown_unpublished_iggy(Some(&broker)).await;
-                return Err(iggy_start_error(error));
-            }
-            if stop.is_stopping() {
-                shutdown_unpublished_iggy(Some(&broker)).await;
-                return Err(event_runtime_shutdown_error());
-            }
-            let listener_bus = MemoryTransport::with_capacity(channel_capacity).event_bus();
-            let delivery_runtime = ServerRuntimeContextLink::attached(ctx);
-            let delivery_cache = cache.clone();
-            #[cfg(feature = "mod-notifications")]
-            let delivery_db = ctx.db_clone();
-            #[cfg(feature = "mod-notifications")]
-            let intake = crate::services::notification_outbox_intake_worker::outbox_intake_enabled_from_environment();
-            iggy_module_delivery = Some(rustok_events_module::journal_module_delivery(
-                ctx.db(),
-                broker.clone(),
-                listener_bus.clone(),
-                move |downstream| {
-                    let downstream = with_delivery_effects(
-                        delivery_runtime.clone(),
-                        &delivery_cache,
-                        projector.clone(),
-                        downstream,
-                        EventDeliveryProfile::Iggy,
-                    );
-                    #[cfg(feature = "mod-notifications")]
-                    if intake {
-                        return crate::services::notification_outbox_intake_worker::with_notification_event_intake(
-                            delivery_db.clone(), downstream,
-                        );
-                    }
-                    downstream
-                },
-            ));
-            journal_publisher = Some(IggyJournalPublisherConfig {
-                transport: transport.clone(),
-                replication,
-                broker: broker.clone(),
-            });
-            let iggy_mode = Some(broker.config().mode.clone());
-            let iggy_consumer_runtime = IggyConsumerRuntime::new_journal(Arc::clone(&broker), ctx.db_clone());
-            iggy_transport_handle = Some(broker);
-            EventRuntime {
-                delivery_profile,
-                iggy_mode,
-                iggy_consumer_runtime: Some(iggy_consumer_runtime),
-                transport,
-                listener_bus,
-                relay_config: None,
-                outbox_retention: None,
-                owner_receipt_retention,
-                channel_capacity,
-                relay_fallback_active: false,
-            }
+            let (runtime, registration) = iggy::prepare_journal(ctx, &stop, &cache).await?;
+            (runtime, Some(registration))
         }
         EventDeliveryProfile::Outbox | EventDeliveryProfile::OutboxIggy => {
             let outbox_transport = await_worker_startup_or_stop(
@@ -277,7 +202,22 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 })?;
             let local = MemoryTransport::with_capacity(channel_capacity);
             let listener_bus = local.event_bus();
-            let (relay, iggy_mode, iggy_consumer_runtime) = if delivery_profile == EventDeliveryProfile::Outbox {
+            if delivery_profile == EventDeliveryProfile::OutboxIggy {
+                let (runtime, registration) = iggy::prepare_legacy(
+                    ctx,
+                    &stop,
+                    &cache,
+                    iggy::LegacyOutbox {
+                        transport: outbox_transport,
+                        listeners: listener_bus,
+                        projector: artifact_projector,
+                        policy: relay_policy_config,
+                        retention: outbox_retention,
+                    },
+                )
+                .await?;
+                (runtime, Some(registration))
+            } else {
                 if settings.runtime.runs_background_workers() {
                     await_worker_startup_or_stop(
                         &stop,
@@ -294,58 +234,28 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                     Arc::new(LocalEventDeliveryTransport::new(listener_bus.clone())),
                     EventDeliveryProfile::Outbox,
                 );
+                let relay = rustok_events_module::local_outbox_relay(ctx.db(), target);
+                let relay_config = RelayRuntimeConfig::new(
+                    Duration::from_millis(settings.events.relay_interval_ms),
+                    relay,
+                    relay_policy_config,
+                );
+
                 (
-                    rustok_events_module::local_outbox_relay(ctx.db(), target),
-                    None,
+                    EventRuntime {
+                        delivery_profile,
+                        iggy_mode: None,
+                        iggy_consumer_runtime: None,
+                        transport: outbox_transport,
+                        listener_bus,
+                        relay_config: Some(relay_config),
+                        outbox_retention,
+                        owner_receipt_retention: None,
+                        channel_capacity,
+                        relay_fallback_active: false,
+                    },
                     None,
                 )
-            } else {
-                let iggy_transport = open_configured_iggy(ctx, &stop).await?;
-                let iggy_mode = iggy_transport.config().mode.clone();
-                let iggy_consumer_runtime =
-                    IggyConsumerRuntime::new(Arc::clone(&iggy_transport));
-                // Durable inbound consumers must reuse the exact configured connector.
-                // Creating another bundled transport would start a second native broker
-                // process on the same ports and split lifecycle ownership. Register it only
-                // after the rest of event-runtime construction succeeds.
-                iggy_transport_handle = Some(Arc::clone(&iggy_transport));
-
-                let delivery_runtime = ServerRuntimeContextLink::attached(ctx);
-                let delivery_cache = cache.clone();
-                let (relay, delivery) = rustok_events_module::legacy_iggy_relay(
-                    ctx.db(),
-                    iggy_transport,
-                    listener_bus.clone(),
-                    move |downstream| {
-                        with_delivery_effects(
-                            delivery_runtime.clone(),
-                            &delivery_cache,
-                            artifact_projector.clone(),
-                            downstream,
-                            EventDeliveryProfile::OutboxIggy,
-                        )
-                    },
-                );
-                iggy_module_delivery = Some(delivery);
-                (relay, Some(iggy_mode), Some(iggy_consumer_runtime))
-            };
-            let relay_config = RelayRuntimeConfig::new(
-                Duration::from_millis(settings.events.relay_interval_ms),
-                relay,
-                relay_policy_config,
-            );
-
-            EventRuntime {
-                delivery_profile,
-                iggy_mode,
-                iggy_consumer_runtime,
-                transport: outbox_transport,
-                listener_bus,
-                relay_config: Some(relay_config),
-                outbox_retention,
-                owner_receipt_retention: None,
-                channel_capacity,
-                relay_fallback_active: false,
             }
         }
     };
@@ -360,13 +270,13 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
             .ok_or_else(event_runtime_shutdown_error)
             .and_then(|result| result.map_err(|error| Error::BadRequest(error.to_string())));
         if let Err(error) = verification {
-            shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
+            abort_registration(registration.as_deref()).await;
             return Err(error);
         }
     }
 
     if stop.is_stopping() {
-        shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
+        abort_registration(registration.as_deref()).await;
         return Err(event_runtime_shutdown_error());
     }
 
@@ -374,7 +284,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
     // generation listeners before returning the runtime, so no relay can publish into
     // an unobserved cache-generation channel.
     if let Err(error) = start_tenant_cache_generation_listener(ctx, cache.clone()).await {
-        shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
+        abort_registration(registration.as_deref()).await;
         return Err(error.into());
     }
     if let Err(error) = start_rbac_cache_invalidation_listener(ctx, cache.clone()).await {
@@ -393,7 +303,7 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
                 );
             }
         }
-        shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
+        abort_registration(registration.as_deref()).await;
         return Err(error);
     }
     crate::services::cache_redis_status_monitor::start_cache_redis_status_monitor(
@@ -402,14 +312,8 @@ pub async fn build_event_runtime(ctx: &ServerRuntimeContext) -> Result<EventRunt
     )
     .await;
 
-    if !publish_event_runtime(
-        ctx,
-        &stop,
-        &runtime,
-        iggy_module_delivery,
-        journal_publisher,
-    ) {
-        shutdown_unpublished_iggy(iggy_transport_handle.as_ref()).await;
+    if !publish_event_runtime(ctx, &stop, &runtime, &mut registration) {
+        abort_registration(registration.as_deref()).await;
         return Err(event_runtime_shutdown_error());
     }
     Ok(runtime)
@@ -419,8 +323,7 @@ fn publish_event_runtime(
     ctx: &ServerRuntimeContext,
     stop: &StopHandle,
     runtime: &EventRuntime,
-    module_delivery: Option<IggyModuleDeliveryConfig>,
-    journal_publisher: Option<IggyJournalPublisherConfig>,
+    registration: &mut Option<Box<dyn EventStartupRegistration>>,
 ) -> bool {
     // The async initialization barrier is bounded during shutdown. Use the
     // same synchronous gate as the shutdown take for final publication, even
@@ -433,11 +336,8 @@ fn publish_event_runtime(
     if stop.is_stopping() {
         return false;
     }
-    if let Some(config) = module_delivery {
-        ctx.shared_insert(config);
-    }
-    if let Some(config) = journal_publisher {
-        ctx.shared_insert(config);
+    if let Some(registration) = registration.take() {
+        registration.publish(ctx);
     }
     // Publish the graph last so its consumers also see its prerequisites.
     ctx.shared_insert(Arc::new(runtime.clone()));
@@ -771,9 +671,48 @@ mod tests {
         let stop = StopHandle::ensure(&ctx);
         stop.stop().await;
 
+        struct Pending(std::sync::Arc<std::sync::atomic::AtomicBool>);
+        #[async_trait::async_trait]
+        impl EventStartupRegistration for Pending {
+            fn publish(self: Box<Self>, _ctx: &ServerRuntimeContext) {
+                panic!("stopped startup published an optional transport");
+            }
+
+            async fn abort(&self) {
+                self.0.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        let aborted = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mut registration: Option<Box<dyn EventStartupRegistration>> =
+            Some(Box::new(Pending(aborted.clone())));
         assert!(!publish_event_runtime(
-            &ctx, &stop, &runtime, None, None
+            &ctx,
+            &stop,
+            &runtime,
+            &mut registration
         ));
+        assert!(
+            registration.is_some(),
+            "refused publication must leave rollback authority intact"
+        );
+        abort_registration(registration.as_deref()).await;
+        assert!(aborted.load(std::sync::atomic::Ordering::SeqCst));
+        assert!(!ctx.shared_contains::<Arc<EventRuntime>>());
+    }
+
+    #[tokio::test]
+    async fn persisted_iggy_route_without_installed_connector_is_refused_before_startup() {
+        let db =
+            crate::services::event_delivery_settings_service::event_delivery_settings_test_db()
+                .await;
+        let mut settings = RustokSettings::default();
+        settings.events.delivery_profile = EventDeliveryProfile::Iggy;
+        let ctx = ServerRuntimeContext::new(db, settings);
+        let error = build_event_runtime(&ctx)
+            .await
+            .err()
+            .expect("must refuse the uninstalled connector");
+        assert!(error.to_string().contains(IGGY_CONNECTOR_NOT_INSTALLED));
         assert!(!ctx.shared_contains::<Arc<EventRuntime>>());
     }
 

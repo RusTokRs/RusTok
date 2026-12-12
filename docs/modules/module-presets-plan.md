@@ -128,6 +128,19 @@ all three profiles before starting any server build.
 | Broker consumers and diagnostics | [Forum search](../../apps/server/src/services/forum_search_contract_consumer.rs), [Social Graph index](../../apps/server/src/services/social_graph_index_worker.rs), and [DLQ observer](../../apps/server/src/services/event_dlq_duplicate_alert_observer.rs) | Preserve owner handlers and evidence; register broker cursor drivers only with the adapter. Keep SQL queue health separate from Iggy health. |
 | Configuration and admin | [Iggy settings](../../apps/server/src/services/iggy_connector_settings_service.rs), connector control and GraphQL status | Expose neutral Events state in Core; broker settings and readiness are optional adapter operations. |
 
+The host startup now separates broker-only setup into
+[`event_transport_factory/iggy.rs`](../../apps/server/src/services/event_transport_factory/iggy.rs).
+The common factory owns listener startup, rollback and final registration
+under the existing shutdown fence. A broker-backed profile is refused before
+startup or a profile write unless the validated serving composition includes
+the connector. A registry-only host also refuses a database-pinned streaming
+writer without that module; it does not substitute Outbox. This is runtime
+admission, not compile-time isolation. The host no longer independently
+enables either the Iggy default feature or the Outbox Iggy bridge; Events
+profile-control remains the broker feature root. Making that adapter optional
+still requires moving the other host broker consumers behind the boundary.
+
+
 Business producers use the Events transactional writer; do not introduce a
 second bus, bypass the owner transaction, or remove historical migrations
 to trim the native build. Acceptance is absence of the broker SDK, Iggy

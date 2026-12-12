@@ -6,7 +6,7 @@ use rustok_iggy::{
 use uuid::Uuid;
 
 use crate::common::settings::EventDeliveryProfile;
-use crate::services::event_transport_factory::outbox_relay_config;
+use crate::services::event_transport_factory::{IGGY_CONNECTOR_NOT_INSTALLED, iggy_connector_installed, outbox_relay_config};
 use crate::services::server_runtime_context::ServerRuntimeContext;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,11 +27,12 @@ impl EventDeliverySettingsService {
     ) -> Result<EventDeliveryConfiguration, EventDeliverySettingsError> {
         let active_profile = Self::active_profile(ctx);
         let desired_profile = Self::desired_profile(ctx).await?;
+        let iggy_installed = iggy_connector_installed(ctx);
         Ok(EventDeliveryConfiguration {
             active_profile,
             desired_profile,
-            iggy_journal_ready: verify_iggy_journal(ctx).await.is_ok(),
-            iggy_configured:
+            iggy_journal_ready: iggy_installed && verify_iggy_journal(ctx).await.is_ok(),
+            iggy_configured: iggy_installed &&
                 crate::services::iggy_connector_settings_service::IggyConnectorSettingsService::readiness_error(ctx)
                     .await
                     .is_none(),
@@ -55,6 +56,11 @@ impl EventDeliverySettingsService {
         profile: EventDeliveryProfile,
         actor_id: Uuid,
     ) -> Result<(), EventDeliverySettingsError> {
+        if profile.requires_iggy() && !iggy_connector_installed(ctx) {
+            return Err(EventDeliverySettingsError::IggyNotConfigured(
+                IGGY_CONNECTOR_NOT_INSTALLED.into(),
+            ));
+        }
         rustok_events_module::save_profile(
             ctx.db(),
             ProfileChange {
