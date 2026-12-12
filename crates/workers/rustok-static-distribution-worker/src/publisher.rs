@@ -20,8 +20,8 @@ use thiserror::Error;
 use tokio::time::timeout;
 
 use crate::{
-    StaticDistributionPublicationReceipt, StaticDistributionPublisherRequest,
-    StaticDistributionTestEvidence,
+    NativeCandidateServerArtifact, StaticDistributionPublicationReceipt,
+    StaticDistributionPublisherRequest, StaticDistributionTestEvidence,
 };
 
 mod evidence;
@@ -345,6 +345,137 @@ fn serialize_artifact_config(
         ));
     }
     Ok(bytes)
+}
+
+/// One signed native server artifact, not an admitted release or an installer receipt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SignedNativeServerArtifact {
+    pub artifact: rustok_modules::OciArtifactReference,
+    pub signature: rustok_modules::OciArtifactReference,
+}
+
+const NATIVE_SERVER_CONFIG: &str = "application/vnd.rustok.native-server.config.v1+json";
+const NATIVE_SERVER_LAYER: &str = "application/vnd.rustok.native-server.executable.v1";
+const NATIVE_IGGY_LAYER: &str = "application/vnd.rustok.native-server.iggy-executable.v1";
+
+#[derive(Serialize)]
+struct NativeServerFile {
+    name: &'static str,
+    media_type: &'static str,
+    digest: String,
+    bytes: u64,
+    mode: u32,
+}
+
+/// Build the exact signed file inventory from the checked candidate outputs.
+/// Fixed names and mode avoid turning deployment metadata into a writable path.
+fn prepare_native_server(
+    candidate: &NativeCandidateServerArtifact,
+    max_bytes: u64,
+) -> Result<(OciBuildPublicationBlob, Vec<OciBuildPublicationBlob>), StaticDistributionPublisherError>
+{
+    prepare_native_server_files(
+        (candidate.binary(), candidate.digest()),
+        candidate
+            .iggy_broker()
+            .map(|broker| (broker.binary(), broker.digest())),
+        candidate.target(),
+        &candidate.binding().manifest_sha256,
+        max_bytes,
+    )
+}
+
+fn prepare_native_server_files(
+    server: (&Path, &str),
+    iggy: Option<(&Path, &str)>,
+    target: &str,
+    manifest_digest: &str,
+    max_bytes: u64,
+) -> Result<(OciBuildPublicationBlob, Vec<OciBuildPublicationBlob>), StaticDistributionPublisherError>
+{
+    let mut remaining = max_bytes;
+    let mut files = Vec::with_capacity(2);
+    let mut layers = Vec::with_capacity(2);
+    let mut add = |name, media_type, (path, expected): (&Path, &str)| {
+        let bytes = read_bounded_regular(path, remaining)?;
+        let size = bytes.len() as u64;
+        let blob = publication_blob(media_type, bytes);
+        if size == 0 || size > remaining || blob.digest != expected {
+            return Err(StaticDistributionPublisherError::InvalidInput(format!(
+                "native server output {name} differs from the reviewed build"
+            )));
+        }
+        remaining -= size;
+        files.push(NativeServerFile {
+            name,
+            media_type,
+            digest: blob.digest.clone(),
+            bytes: size,
+            mode: 0o755,
+        });
+        layers.push(blob);
+        Ok(())
+    };
+    add("rustok-server", NATIVE_SERVER_LAYER, server)?;
+    if let Some(broker) = iggy {
+        add("iggy-server", NATIVE_IGGY_LAYER, broker)?;
+    }
+    let config = serde_json::to_vec(&serde_json::json!({
+        "contract": "rustok.native-server.files.v1",
+        "target": target,
+        "candidate_manifest_digest": manifest_digest,
+        "files": files,
+    }))
+    .map_err(|error| StaticDistributionPublisherError::Io(error.to_string()))?;
+    Ok((publication_blob(NATIVE_SERVER_CONFIG, config), layers))
+}
+
+/// Publish and sign the server and optional broker under one immutable OCI
+/// digest. The caller must still attach release evidence and obtain owner
+/// admission before handing the artifact to the installer.
+pub async fn publish_signed_native_server(
+    candidate: &NativeCandidateServerArtifact,
+    publisher_config_path: &Path,
+) -> Result<SignedNativeServerArtifact, StaticDistributionPublisherError> {
+    let config = StaticDistributionPublisherConfig::load(
+        publisher_config_path,
+        candidate.publisher_config_digest(),
+    )?;
+    let publish = async {
+        let (artifact_config, layers) =
+            prepare_native_server(candidate, config.max_artifact_bytes)?;
+        let target = config.publication_target();
+        let (publisher, signer, credentials) = setup_publisher_and_signer(&config, &target).await?;
+        let artifact = publisher
+            .publish_build_artifact_layers(
+                &target,
+                &artifact_config,
+                &layers,
+                config.max_artifact_bytes,
+            )
+            .await
+            .map_err(|error| StaticDistributionPublisherError::Publication(error.to_string()))?;
+        let signature = sign_and_resolve_signature(
+            &publisher,
+            &signer,
+            &target,
+            &artifact,
+            &credentials,
+            config.publication_timeout(),
+        )
+        .await?;
+        Ok(SignedNativeServerArtifact {
+            artifact,
+            signature,
+        })
+    };
+    timeout(config.publication_timeout(), publish)
+        .await
+        .map_err(|_| {
+            StaticDistributionPublisherError::Publication(
+                "native server publication exceeded its configured deadline".into(),
+            )
+        })?
 }
 
 struct PublishedArtifactEvidence {
@@ -851,14 +982,16 @@ fn read_bounded_regular(
             "publisher input is not a bounded regular file".to_string(),
         ));
     }
-    let mut file = fs::File::open(path).map_err(io_error)?;
+    let file = fs::File::open(path).map_err(io_error)?;
     let capacity = usize::try_from(metadata.len()).map_err(|_| {
         StaticDistributionPublisherError::InvalidInput(
             "publisher input length cannot be represented on this platform".to_string(),
         )
     })?;
     let mut bytes = Vec::with_capacity(capacity);
-    file.read_to_end(&mut bytes).map_err(io_error)?;
+    file.take(maximum_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io_error)?;
     if bytes.len() as u64 != metadata.len() {
         return Err(StaticDistributionPublisherError::Io(
             "publisher input changed while being read".to_string(),
@@ -919,6 +1052,45 @@ fn io_error(error: impl std::fmt::Display) -> StaticDistributionPublisherError {
 #[cfg(test)]
 mod manifest_binding_tests {
     use super::*;
+
+    #[test]
+    fn native_role_covers_only_verified_server_and_explicit_broker_bytes() {
+        let root =
+            std::env::temp_dir().join(format!("rustok-native-role-{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&root).unwrap();
+        let server = root.join("rustok-server");
+        let broker = root.join("iggy-server");
+        fs::write(&server, b"server").unwrap();
+        let server_digest = digest_bytes(b"server");
+        let broker_digest = digest_bytes(b"broker");
+        let manifest_digest = "a".repeat(64);
+        let prepare = |with_iggy: bool, bytes| {
+            prepare_native_server_files(
+                (&server, server_digest.as_str()),
+                with_iggy.then_some((broker.as_path(), broker_digest.as_str())),
+                "x86_64-unknown-linux-gnu",
+                &manifest_digest,
+                bytes,
+            )
+        };
+        let (core_config, core) = prepare(false, 12).unwrap();
+        assert_eq!(core.len(), 1);
+        assert_eq!(core[0].digest, server_digest);
+        assert!(prepare(true, 12).is_err());
+        fs::write(&broker, b"broker").unwrap();
+        let (bundled_config, bundled) = prepare(true, 12).unwrap();
+        assert_eq!(bundled.len(), 2);
+        assert_ne!(core_config.digest, bundled_config.digest);
+        assert_eq!(bundled[1].digest, broker_digest);
+        let config: serde_json::Value = serde_json::from_slice(&bundled_config.bytes).unwrap();
+        assert_eq!(config["files"][1]["name"], "iggy-server");
+        assert_eq!(config["files"][1]["digest"], broker_digest);
+        assert_eq!(config["files"][1]["mode"], 0o755);
+        assert!(prepare(true, 11).is_err());
+        fs::write(&broker, b"forged").unwrap();
+        assert!(prepare(true, 12).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
 
     fn publication_inputs() -> (
         StaticDistributionPublisherRequest,

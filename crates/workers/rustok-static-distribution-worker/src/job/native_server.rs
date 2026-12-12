@@ -51,6 +51,7 @@ pub struct NativeCandidateServerArtifact {
     binding: NativeCandidateOverlayBinding,
     lease_id: uuid::Uuid,
     toolchain_digest: String,
+    publisher_config_digest: String,
     target: String,
 }
 
@@ -78,6 +79,9 @@ impl NativeCandidateServerArtifact {
     }
     pub fn toolchain_digest(&self) -> &str {
         &self.toolchain_digest
+    }
+    pub(crate) fn publisher_config_digest(&self) -> &str {
+        &self.publisher_config_digest
     }
     pub fn target(&self) -> &str {
         &self.target
@@ -152,6 +156,7 @@ pub async fn compile_native_candidate_server(
         binding: prepared.binding.clone(),
         lease_id: work.lease().lease_id,
         toolchain_digest: config.toolchain_digest.clone(),
+        publisher_config_digest: config.publisher_config_digest.clone(),
         target: config.build_target.clone(),
     })
 }

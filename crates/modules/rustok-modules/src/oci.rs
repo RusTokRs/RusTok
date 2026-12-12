@@ -489,35 +489,60 @@ impl OciDistributionArtifactPublisher {
         artifact: OciBuildPublicationArtifact,
         maximum_blob_bytes: u64,
     ) -> Result<OciArtifactReference, OciArtifactPublicationError> {
+        self.publish_build_artifact_layers(
+            target,
+            &artifact.config,
+            std::slice::from_ref(&artifact.layer),
+            maximum_blob_bytes,
+        )
+        .await
+    }
+
+    /// Publish a build artifact whose ordered layers are bound by one OCI
+    /// manifest. The existing single-layer format and write tag are unchanged.
+    pub async fn publish_build_artifact_layers(
+        &self,
+        target: &OciArtifactPublicationTarget,
+        config: &OciBuildPublicationBlob,
+        layers: &[OciBuildPublicationBlob],
+        maximum_blob_bytes: u64,
+    ) -> Result<OciArtifactReference, OciArtifactPublicationError> {
         target.validate()?;
-        validate_build_blob("config", &artifact.config, maximum_blob_bytes)?;
-        validate_build_blob("layer", &artifact.layer, maximum_blob_bytes)?;
-        let write_reference = target.tag_reference(derived_current_tag(
-            "build",
-            &[
-                &artifact.config.digest,
-                &artifact.config.media_type,
-                &artifact.layer.digest,
-                &artifact.layer.media_type,
-            ],
-        ))?;
-        let layers = [Blob {
-            media_type: &artifact.layer.media_type,
-            digest: &artifact.layer.digest,
-            bytes: &artifact.layer.bytes,
-        }];
+        validate_build_blob("config", config, maximum_blob_bytes)?;
+        let primary = layers
+            .first()
+            .filter(|_| layers.len() <= 8)
+            .ok_or_else(|| {
+                OciArtifactPublicationError::InvalidBundle(
+                    "build artifact must have between one and eight layers".to_string(),
+                )
+            })?;
+        let mut remaining = maximum_blob_bytes;
+        let mut identity = vec![config.digest.as_str(), config.media_type.as_str()];
+        let mut blobs = Vec::with_capacity(layers.len());
+        for layer in layers {
+            validate_build_blob("layer", layer, remaining)?;
+            remaining -= layer.bytes.len() as u64;
+            identity.extend([layer.digest.as_str(), layer.media_type.as_str()]);
+            blobs.push(Blob {
+                media_type: &layer.media_type,
+                digest: &layer.digest,
+                bytes: &layer.bytes,
+            });
+        }
+        let write_reference = target.tag_reference(derived_current_tag("build", &identity))?;
         let digest = self
             .client
             .push_artifact(
                 &write_reference,
                 &self.auth,
                 Blob {
-                    media_type: &artifact.config.media_type,
-                    digest: &artifact.config.digest,
-                    bytes: &artifact.config.bytes,
+                    media_type: &config.media_type,
+                    digest: &config.digest,
+                    bytes: &config.bytes,
                 },
-                &layers,
-                &artifact.layer.media_type,
+                &blobs,
+                &primary.media_type,
             )
             .await
             .map_err(|error| OciArtifactPublicationError::Registry(error.to_string()))?;

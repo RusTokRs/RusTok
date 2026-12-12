@@ -20,6 +20,7 @@ pub use job::{
     run_static_distribution_job,
 };
 pub use publisher::{
-    StaticDistributionPublisherConfig, StaticDistributionPublisherError,
-    StaticDistributionPublisherPaths, run_static_distribution_publisher,
+    SignedNativeServerArtifact, StaticDistributionPublisherConfig,
+    StaticDistributionPublisherError, StaticDistributionPublisherPaths,
+    publish_signed_native_server, run_static_distribution_publisher,
 };

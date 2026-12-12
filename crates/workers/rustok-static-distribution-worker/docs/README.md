@@ -192,9 +192,18 @@ any file, and reports its path and digest as a companion asset. An Outbox
 candidate neither opens this input nor emits a broker. No delivery-profile
 setting, broker data directory, or worker startup is changed.
 
-The signed-role packaging stage must carry this companion asset into the
-server image at the configured executable path. A successful native build
-alone does not prove installation or readiness.
+The native publication boundary now puts the server and optional broker in
+ordered OCI layers under one signed digest. Its config binds the reviewed
+candidate manifest, Linux target, fixed executable names, modes, lengths and
+digests. Publication rechecks each output's bytes and uses the publisher
+config digest already pinned to the build. Outbox-only publication has no
+broker layer. The native signer returns artifact and signature references,
+not release admission evidence or an installation receipt.
+
+The rollout controller must still verify this inventory and materialize the
+companion at the configured executable path. A successful native build or
+signature alone does not prove installation or readiness.
+
 
 The promotion launcher does not call this native stage. Orchestration still
 needs to make and renew the lease, produce any required Storefront output,
