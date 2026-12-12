@@ -86,3 +86,6 @@ is diagnostic only, not an ObjectStore API, sandbox or cleanup authorization.
 
 The [offline quarantine operator tool](scripts/README.md#local-physical-quarantine-linux-exclusive-offline-maintenance)
 is a separate maintenance procedure, not a runtime API or owner lifecycle authority.
+
+The [AWS multipart maintenance operator tool](scripts/README.md#aws-s3-multipart-maintenance-commercial-aws-general-purpose-buckets)
+is a scoped deployment procedure, not a serving API or proof of reclamation.

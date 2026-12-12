@@ -180,3 +180,53 @@ operator flags acknowledge, but do not establish, external exclusivity and
 backup verification. Never infer abandonment from age or naming alone.
 
 Verification source (not run): `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_local_storage_quarantine.py`.
+
+## AWS S3 multipart maintenance (commercial AWS general-purpose buckets)
+
+`aws-s3-multipart-maintenance.py` provides read-only inventory and exact
+single-upload plan/inspect/apply. It uses AWS CLI v2, fixed AWS HTTPS region
+endpoint and expected bucket owner on every request. It is not a generic
+S3-compatible tool. Inventory requires an explicit owner-zone-scope prefix;
+service markers paginate uploads and parts (maximum 10,000 rows / 200 pages;
+exceeding either fails rather than silently truncating). Inventory includes
+current Lifecycle and versioning configuration for review, not coverage proof.
+
+```sh
+umask 077
+python3 aws-s3-multipart-maintenance.py --profile maintenance inventory \\
+  --bucket "$BUCKET" --owner "$ACCOUNT" --region "$REGION" --prefix "$OWNER_PREFIX" > "$PRIVATE_DIR/inventory.json"
+python3 aws-s3-multipart-maintenance.py --profile maintenance plan \\
+  --bucket "$BUCKET" --owner "$ACCOUNT" --region "$REGION" --prefix "$OWNER_PREFIX" \\
+  --key "$EXACT_KEY" --upload-id "$EXACT_UPLOAD_ID" > "$PRIVATE_DIR/plan.json"
+# Review the plan and digest, verify abandonment and external drain first.
+python3 aws-s3-multipart-maintenance.py --profile maintenance apply \\
+  --plan "$PRIVATE_DIR/plan.json" --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST" \\
+  --exclusive-drain --owner-approved-abandonment
+python3 aws-s3-multipart-maintenance.py --profile maintenance inspect \\
+  --plan "$PRIVATE_DIR/plan.json" --confirm-plan-sha256 "$REVIEWED_PLAN_DIGEST"
+```
+
+Apply rechecks the exact key/upload ID, initiation time, all listed parts,
+Lifecycle and versioning before a single abort request. It does not abort
+other uploads of the same key, delete completed objects/versions, or change
+bucket configuration. No CLI automatic retries. An uncertain or partial
+outcome requires inspect before any further action; never recreate a plan to
+blindly repeat an abort. Inspect checks both multipart listing and ListParts;
+NoSuchUpload is accepted only from the exact ListParts operation. AWS warns
+that concurrent part requests may finish after abort; observation of absence
+is not physical reclamation or external quiescence proof. Stop and fence all
+writers/credentials and in-flight requests, coordinate scheduled lifecycle
+work and privileged administration, and independently confirm that the owner
+no longer needs the selected upload before any mutation. Flags acknowledge,
+not establish, those requirements. Plans contain private keys and upload IDs.
+
+Review `AbortIncompleteMultipartUpload` rules for explicit prefixes and age
+appropriate to the longest supported upload/retry window. Tag-based filters
+are unsupported for this action. Do not replace existing Lifecycle rules
+or conflict with an active CAS cutover fence. Versioning is a separate review:
+noncurrent versions and delete markers are not incomplete multipart parts.
+Provider references: [AbortMultipartUpload](https://docs.aws.amazon.com/AmazonS3/latest/API/API_AbortMultipartUpload.html),
+[ListMultipartUploads](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListMultipartUploads.html),
+[Lifecycle examples](https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-configuration-examples.html).
+
+Offline regression source (unrun): `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_aws_s3_multipart_maintenance.py`.

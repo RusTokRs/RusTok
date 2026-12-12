@@ -96,3 +96,9 @@ Offline Local quarantine is implemented as an explicit operator plan/apply
 procedure, with identity preflight, non-overwriting links and directory sync.
 It requires external writer/mount fencing and verified backups. No scheduled
 scavenger or permanent deletion is provided. Execution evidence is pending.
+
+AWS general-purpose multipart inventory and exact single-upload plan/apply/
+inspect are implemented in source, with service-marker pagination, part and
+configuration drift checks, and no automatic mutation retries. Lifecycle and
+versioning are observed only. No live AWS verification or generic compatible
+provider administration is claimed.

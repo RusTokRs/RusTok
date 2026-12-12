@@ -132,3 +132,13 @@ The [offline quarantine tool](../scripts/README.md#local-physical-quarantine-lin
 adds explicitly reviewed, digest-bound plans and a durable link-before-unlink
 move into private same-filesystem quarantine. It does not permanently delete
 bytes or establish exclusive access; partial outcomes require manual inspection.
+
+### AWS multipart recovery
+
+The [AWS multipart maintenance tool](../scripts/README.md#aws-s3-multipart-maintenance-commercial-aws-general-purpose-buckets)
+provides scoped read-only upload inventory, Lifecycle/versioning readback,
+and digest-reviewed single-upload abort with ListParts/list verification.
+No automatic bucket policy/Lifecycle change or completed-object deletion.
+Provider quiescence, actual freed allocation and S3-compatible equivalents
+remain separate operational gates. See the operator procedure for required
+external fencing and handling uncertain outcomes.
