@@ -42,6 +42,7 @@ mod m20261201_000243_guard_static_parent_identity;
 mod m20261203_000006_fence_rbac_tenant_parent_cascades;
 mod m20261210_000002_refresh_rbac_parent_cascade_function;
 mod m20261211_000001_create_role_assignment_history;
+mod m20261212_000003_seed_digital_key_secret_grant;
 mod membership_revision;
 pub mod module;
 pub mod ports;

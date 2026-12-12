@@ -640,7 +640,10 @@ async fn run_storage_matrix(db: DatabaseConnection) {
             S::OK,
         )
         .await;
-    matrix.post(Operator, &approve, json!({}), S::OK).await;
+    let approval = matrix
+        .post(MaskedOperator, &approve, json!({}), S::OK)
+        .await;
+    assert_eq!(approval, json!({ "id": submitted["id"] }));
     matrix.post(Operator, &approve, json!({}), S::OK).await;
     assert_eq!(
         matrix

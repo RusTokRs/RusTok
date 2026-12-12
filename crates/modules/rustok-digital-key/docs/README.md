@@ -37,10 +37,9 @@ Magento sells and sends emails using only the per-invoice delivery response.
    requires explicit migration of stored fingerprints. Keep key material
    outside file imports, database dumps and Magento. Without a configured
    keyring, imports and disclosures fail closed.
-3. Grant direct operator permissions according to duties. Fresh tenant
-   super administrators inherit the resource through platform RBAC bootstrap.
-   Existing tenants require an authorized operator to provision the new
-   resource through the RBAC owner. Create a tenant Service app in
+3. Grant direct operator permissions according to duties. A new tenant's
+   Super Admin role receives the built-in Digital Keys grants from RBAC.
+   Create a tenant Service app in
    [App Connections](../../../../docs/guides/connect-external-apps.md) with
    `client_credentials` and grant `digital_keys:create`, `digital_keys:read`
    and `digital_keys:resolve` as scopes and permissions. Bind the app to the
@@ -141,8 +140,10 @@ for an authorized operator, and closing the dialog clears it from the view.
 The owner records the operator, unit and time for every successful reveal.
 Direct recovery from an invoice also requires the secret-access grant along
 with `digital_keys:resolve`. Existing tenant grants under `digital_keys` cover
-stock operations. Grant access under `digital_key_secrets` to the authorized
-viewer role. Connector delivery follows its invoice and OAuth permissions.
+stock operations. The RBAC upgrade grants `digital_key_secrets:manage` to the
+protected Super Admin role. An authorized administrator can grant
+`digital_key_secrets:read` to the viewer role. Connector delivery follows its
+invoice and OAuth permissions.
 
 ### Receiving through the API
 

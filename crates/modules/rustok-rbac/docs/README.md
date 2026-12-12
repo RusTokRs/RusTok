@@ -44,6 +44,11 @@ includes the built-in `messages:manage` grant. The advertised base comes from
 `rustok_api::Permission::CATALOG`; the generic tenant catalog consumes the same
 vocabulary, independent of default-role grants. This does not change parsing,
 bootstrap grants, the authority ceiling, or the typed tenant overlay.
+
+The Digital Keys access upgrade adds `digital_key_secrets:manage` to the
+protected built-in Super Admin role. It preserves existing grants and leaves
+all other roles to the normal delegation workflow. The RBAC migration is
+transactional and runs during maintenance.
 Regression sources are authored; execution is pending.
 
 ## Optimistic grant editing

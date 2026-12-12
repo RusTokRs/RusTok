@@ -77,6 +77,9 @@ retain their invoice-scoped permissions. Stock list responses contain only
 metadata and an authorization hint. An explicit single-unit request commits
 the operator, unit, tenant and time before returning plaintext with no-store
 headers. The operator screens start masked and fetch one value on demand.
+Existing tenants receive the new grant on the protected Super Admin role
+through an RBAC-owned migration. Other roles receive secret access through
+explicit delegation under the existing authority ceiling.
 External clients may attach a verified payment timestamp to the invoice.
 Digital Keys preserves the first supplied value. It records allocation,
 disclosure and handoff acknowledgement separately from the external payment.

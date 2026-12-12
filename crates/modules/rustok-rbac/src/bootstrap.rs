@@ -272,6 +272,57 @@ struct EnsuredRole {
     created: bool,
 }
 
+pub(crate) async fn seed_digital_key_secret_grant(
+    db: &impl ConnectionTrait,
+) -> Result<(), RbacRoleAssignmentError> {
+    let backend = db.get_database_backend();
+    ensure_supported_backend(backend)?;
+    if backend == DbBackend::Postgres {
+        // The maintenance migration must fail if its connection can see only some tenants.
+        db.execute_unprepared("SET LOCAL row_security = off")
+            .await
+            .map_err(RbacRoleAssignmentError::Statement)?;
+        db.execute_unprepared(
+            "LOCK TABLE roles, permissions, role_permissions IN SHARE ROW EXCLUSIVE MODE NOWAIT",
+        )
+        .await
+        .map_err(RbacRoleAssignmentError::Statement)?;
+    } else {
+        db.execute_unprepared("UPDATE roles SET id = id WHERE 1 = 0")
+            .await
+            .map_err(RbacRoleAssignmentError::Statement)?;
+    }
+
+    let roles = db.query_all_raw(Statement::from_string(backend,
+        "SELECT id, tenant_id FROM roles WHERE slug = 'super_admin' AND is_system = TRUE ORDER BY tenant_id, id",
+    )).await.map_err(RbacRoleAssignmentError::Statement)?;
+    let writer = ConnectionRoleAssignmentWriter { db };
+    for role in roles {
+        let role_id = role
+            .try_get("", "id")
+            .map_err(RbacRoleAssignmentError::Statement)?;
+        let tenant_id = role
+            .try_get("", "tenant_id")
+            .map_err(RbacRoleAssignmentError::Statement)?;
+        let permission_id = writer
+            .ensure_permission(tenant_id, &Permission::DIGITAL_KEY_SECRETS_MANAGE)
+            .await?;
+        writer
+            .ensure_role_permission(role_id, permission_id)
+            .await?;
+        if !writer
+            .load_role_permission_ids(role_id)
+            .await?
+            .contains(&permission_id)
+        {
+            return Err(RbacRoleAssignmentError::MissingPersistedRecord(
+                "digital key secret grant",
+            ));
+        }
+    }
+    Ok(())
+}
+
 struct ConnectionRoleAssignmentWriter<'a, C>
 where
     C: ConnectionTrait,

@@ -83,6 +83,33 @@ fn stock() -> StockQuery {
 }
 
 #[tokio::test]
+async fn reveal_requires_a_persisted_disclosure_audit() {
+    let (db, vault, tenant, _) = setup().await;
+    let actor = Uuid::new_v4();
+    vault
+        .import(
+            tenant,
+            actor,
+            batch(Uuid::new_v4(), ImportFormat::Csv),
+            Bytes::from_static(b"product_key\nDEMO-KEY\n"),
+        )
+        .await
+        .unwrap();
+    let page = vault.units(tenant, Default::default()).await.unwrap();
+    db.execute_unprepared(
+        "CREATE TRIGGER suppress_key_disclosure BEFORE INSERT ON digital_key_unit_disclosures
+         BEGIN SELECT RAISE(IGNORE); END",
+    )
+    .await
+    .unwrap();
+
+    assert!(matches!(
+        vault.reveal_unit(tenant, actor, page.units[0].id).await,
+        Err(DigitalKeyError::Storage)
+    ));
+}
+
+#[tokio::test]
 async fn stock_stays_atomic_and_issued_keys_are_scoped() {
     let (db, vault, tenant, other_tenant) = setup().await;
     let actor = Uuid::new_v4();
