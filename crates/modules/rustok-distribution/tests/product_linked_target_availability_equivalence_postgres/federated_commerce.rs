@@ -313,7 +313,7 @@ async fn exercise(
         index,
         storage,
         _owner_url,
-        (&port, &query, &initial, &quantities),
+        (&port, &query, &initial),
     )
     .await?;
 
@@ -727,13 +727,21 @@ fn stock_query(query: &IndexQuery, quantities: &HashMap<Uuid, i32>) -> TestResul
             eligible.push(IndexValue::Uuid(variant));
         }
     }
+    let variant = FieldPath::linked([link.clone()], FieldName::new("variant_id")?);
+    let sku = if eligible.is_empty() {
+        // The fixture's complete candidate set is known. Exclude it explicitly
+        // rather than sending an invalid empty IN or dropping the SKU filter.
+        FilterExpr::Not(Box::new(FilterExpr::In(
+            variant,
+            VARIANTS.into_iter().map(IndexValue::Uuid).collect(),
+        )))
+    } else {
+        FilterExpr::In(variant, eligible)
+    };
     query.filter = Some(FilterExpr::AnyLinked {
         link: link.clone(),
         predicate: Box::new(FilterExpr::And(vec![
-            FilterExpr::In(
-                FieldPath::linked([link.clone()], FieldName::new("variant_id")?),
-                eligible,
-            ),
+            sku,
             // Match an actual eligible price, including zero, not a confirmed absent edge.
             FilterExpr::Gte(
                 FieldPath::linked([link, LinkName::new("price")?], FieldName::new("amount")?),
@@ -883,6 +891,12 @@ async fn compare_pages(
     expected: &[(Decimal, Uuid)],
 ) -> TestResult<()> {
     let mut query = stock_query(query, quantities)?;
+    if expected.is_empty() {
+        let empty = page(port, query, snapshot).await?;
+        assert!(!empty.has_more && empty.next_cursor.is_none());
+        assert_ids_ordered(empty, &[], 0);
+        return Ok(());
+    }
     for (i, &(amount, product)) in expected.iter().enumerate() {
         let page = page(port, query.clone(), snapshot).await?;
         let has_more = i + 1 < expected.len();

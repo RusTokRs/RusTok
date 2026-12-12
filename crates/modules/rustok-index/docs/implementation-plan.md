@@ -1196,8 +1196,14 @@ then verifies the separate Index against a complete, Product-admitted batch
 under one bounded call. The same two-database test proves that stale seller or
 Listing revisions, missing terms and a payload mismatch prevent a result;
 after publication the Index agrees with the native buyer match before Price
-ordering, cursor and exact count. This is a bounded comparison, not a
-distributed Commerce snapshot or a storefront cutover. The mounted storefront
+ordering, cursor and exact count. That fixture also joins the verified
+channel-stock batch from the separate Index with the verified seller match
+and stored Price links by the same SKU, and compares against the native
+owners. A warehouse scope edit and seller suspension refuse a partial read
+until both projections catch up. An active offer without visible stock and a
+stocked zero-price rival do not enter the exact count. This is a bounded
+comparison with sequential owner checks, not a distributed Commerce snapshot
+or a storefront cutover. The mounted storefront
 stays Direct.
 
 Run `bash scripts/verify/run-index-m8-evidence.sh --commerce-load` for the

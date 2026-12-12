@@ -1,7 +1,15 @@
 //! One offer lifecycle in the shared two-database M8 scenario.
+use rustok_core::MigrationTrait;
+use rustok_distribution::inventory_index::{
+    ChannelStockRefresh, ChannelStockRefreshError, publish_channel_stock_to_separate_store,
+    read_verified_channel_stock_from_separate_store,
+};
 use rustok_distribution::marketplace_index::{
     BuyerOfferPublish, BuyerOfferPublishError, SeparateIndexBuyerSellerMatcher,
     publish_buyer_offers_to_separate_store,
+};
+use rustok_inventory::source_history::{
+    InventoryBaselinePageRequest, InventorySourceHistory, StockLocationChannelVisibilityChange,
 };
 use rustok_marketplace_listing::{
     BUYER_SELLER_MATCH_CLAIM, BuyerSellerCandidate, BuyerSellerMatchRequest,
@@ -9,9 +17,13 @@ use rustok_marketplace_listing::{
     buyer_offer_source::{BUYER_OFFER_PUBLISH_CLAIM, BuyerOfferScope},
 };
 use rustok_marketplace_seller::MarketplaceSellerService;
+use rustok_outbox::{OutboxTransport, SysEventsMigration};
 use sea_orm::TransactionTrait;
 
-use super::{super::channel_stock_order::seller_stock_order::*, *};
+use super::{
+    super::channel_stock_order::{ALPHA_LOCATION, seller_stock_order::*},
+    *,
+};
 
 pub(super) async fn exercise_offer_publication(
     owner: &DatabaseConnection,
@@ -22,7 +34,6 @@ pub(super) async fn exercise_offer_publication(
         &PostgresIndexQueryPort,
         &IndexQuery,
         &StorefrontVariantBasePriceSnapshot,
-        &HashMap<Uuid, i32>,
     ),
 ) -> TestResult<()> {
     seed_offers(owner).await?;
@@ -137,7 +148,7 @@ pub(super) async fn exercise_offer_publication(
             TransactionalEventBus::new(Arc::new(MemoryTransport::new())),
         )),
     );
-    let (port, query, prices, stock) = commerce;
+    let (port, query, prices) = commerce;
     let indexed = SeparateIndexBuyerSellerMatcher::new(owner.clone(), index.query.clone(), storage);
     let selection = BuyerSellerMatchRequest {
         seller_id: SELLER,
@@ -186,32 +197,128 @@ pub(super) async fn exercise_offer_publication(
             .is_err()
     );
 
+    let history = InventorySourceHistory::new(owner.clone());
+    let stock_events = TransactionalEventBus::new(Arc::new(OutboxTransport::new(owner.clone())));
+    let stock_context = PortContext::new(
+        TENANT_ID.to_string(),
+        PortActor::user(Uuid::from_u128(836).to_string()),
+        "en",
+        "m8-joint-commerce",
+    )
+    .with_claim(rustok_api::Permission::INVENTORY_MANAGE.to_string())
+    .with_channel(CHANNEL)
+    .with_deadline(Duration::from_secs(10))
+    .with_idempotency_key("m8-joint-commerce");
+    let stock_request = ChannelStockRefresh {
+        context: stock_context.clone(),
+        channel_id: prices.channel_id(),
+        baseline_id: Uuid::from_u128(837),
+        variants: VARIANTS.to_vec(),
+        index_storage_id: storage,
+    };
+    let publish_stock =
+        || publish_channel_stock_to_separate_store(owner, writer, stock_request.clone());
+    let read_stock = || {
+        read_verified_channel_stock_from_separate_store(owner, &index.query, stock_request.clone())
+    };
+    let route_stock = |from: &str, to: &str| {
+        history.set_location_channel_visibility(
+            &stock_context,
+            &stock_events,
+            StockLocationChannelVisibilityChange {
+                location_id: ALPHA_LOCATION,
+                expected_channels: vec![from.to_owned()],
+                allowed_channels: vec![to.to_owned()],
+            },
+        )
+    };
+    let manager = SchemaManager::new(owner);
+    let source_history = rustok_inventory::migrations::migrations()
+        .into_iter()
+        .find(|migration| migration.name() == "m20261101_000027_create_inventory_source_history")
+        .ok_or("missing Inventory source history migration")?;
+    source_history.up(&manager).await?;
+    SysEventsMigration.up(&manager).await?;
+    assert!(
+        !history
+            .start_baseline(&stock_context, stock_request.baseline_id)
+            .await?
+            .active
+    );
+    let baseline = history
+        .advance_baseline(
+            &stock_context,
+            &stock_events,
+            InventoryBaselinePageRequest {
+                baseline_id: stock_request.baseline_id,
+                page_id: Uuid::from_u128(838),
+                after_variant_id: None,
+                limit: VARIANTS.len(),
+            },
+        )
+        .await?;
+    assert!(baseline.active);
+    assert_eq!(baseline.record_count, VARIANTS.len() as u64);
+    assert!(matches!(
+        read_stock().await,
+        Err(ChannelStockRefreshError::IndexNotCurrent)
+    ));
+    publish_stock().await?;
+
+    // The test-only buyer query requires complete Inventory and Marketplace
+    // observations before using the same-Variant price predicate in Index.
+    // A rejection is never turned into a partial or empty result.
+    let eligible_stock = || async {
+        let stocks = read_stock().await?;
+        let offers = read().await?;
+        let mut eligible = HashMap::new();
+        for row in stocks {
+            let candidate = selection
+                .candidates
+                .iter()
+                .find(|sku| sku.variant_id == row.variant_id)
+                .ok_or("unexpected Inventory SKU")?;
+            assert_eq!(candidate.product_id, row.product_id);
+            let quantity = row.available.ok_or("live SKU reported as deleted")?;
+            let matches = offers.iter().any(|offer| offer.candidate == *candidate);
+            eligible.insert(row.variant_id, if matches { quantity } else { 0 });
+        }
+        assert_eq!(eligible.len(), selection.candidates.len());
+        Ok::<_, Box<dyn std::error::Error + Send + Sync>>(eligible)
+    };
     let agree = async |expected: &[(Uuid, i32)]| -> TestResult<()> {
         let current = buyer
             .match_buyer_seller_offers(context.clone(), selection.clone())
             .await?;
         let verified = read().await?;
         assert_eq!(verified, current);
-        if !verified.is_empty() {
-            let mut eligible = stock.clone();
-            for (variant, quantity) in &mut eligible {
-                if !verified
-                    .iter()
-                    .any(|offer| offer.candidate.variant_id == *variant)
-                {
-                    *quantity = 0;
-                }
+        let eligible = eligible_stock().await?;
+        let direct = load_available_inventory_by_variant_for_public_channel(
+            owner,
+            TENANT_ID,
+            &VARIANTS,
+            Some(CHANNEL),
+        )
+        .await?;
+        let mut native_eligible = direct;
+        for (variant, quantity) in &mut native_eligible {
+            if !current
+                .iter()
+                .any(|offer| offer.candidate.variant_id == *variant)
+            {
+                *quantity = 0;
             }
-            let ordered = [
-                (LISTING_B, Decimal::new(1525, 2), PRODUCT_B_ID),
-                (LISTING_A, Decimal::new(2250, 2), PRODUCT_A_ID),
-            ]
-            .into_iter()
-            .filter(|(listing, _, _)| expected.iter().any(|(id, _)| id == listing))
-            .map(|(_, amount, product)| (amount, product))
-            .collect::<Vec<_>>();
-            compare_pages(port, query, prices, &eligible, &ordered).await?;
         }
+        assert_eq!(eligible, native_eligible);
+        let ordered = [
+            (VARIANT_B_ID, Decimal::new(1525, 2), PRODUCT_B_ID),
+            (VARIANT_A_ID, Decimal::new(2250, 2), PRODUCT_A_ID),
+        ]
+        .into_iter()
+        .filter(|(variant, _, _)| native_eligible[variant] > 0)
+        .map(|(_, amount, product)| (amount, product))
+        .collect::<Vec<_>>();
+        compare_pages(port, query, prices, &eligible, &ordered).await?;
         assert_eq!(
             current
                 .iter()
@@ -238,6 +345,12 @@ pub(super) async fn exercise_offer_publication(
         vec![MutationApplyOutcome::Duplicate { source_version: 2 }; 2]
     );
     assert_eq!(inbox().await?, 2);
+    assert!(
+        read_stock()
+            .await?
+            .iter()
+            .any(|row| { row.variant_id == EXTRA_VARIANT_ID && row.available == Some(4) })
+    );
     agree(&[(LISTING_A, 1), (LISTING_B, 1)]).await?;
 
     // A changed stored payload with its old revision and receipt is not current.
@@ -271,6 +384,15 @@ pub(super) async fn exercise_offer_publication(
         ))
         .await?;
     assert_unverified().await;
+    assert_eq!(route_stock(CHANNEL, "beta").await?.invalidated_variants, 2);
+    let blocked = eligible_stock().await.expect_err("stale warehouse scope");
+    assert!(matches!(
+        blocked.downcast_ref::<ChannelStockRefreshError>(),
+        Some(ChannelStockRefreshError::IndexNotCurrent)
+    ));
+    publish_stock().await?;
+    // Inventory has caught up, but Marketplace is still stale.
+    assert!(eligible_stock().await.is_err());
     publish(request.clone()).await?;
     agree(&[]).await?;
     assert_eq!(
@@ -292,11 +414,24 @@ pub(super) async fn exercise_offer_publication(
         .await?;
     assert_unverified().await;
     publish(request.clone()).await?;
+    // The selected B offer is current again, but its warehouse is still
+    // hidden; the rival's stocked zero-price SKU must not make the count 1.
+    assert!(
+        eligible_stock()
+            .await?
+            .into_values()
+            .all(|quantity| quantity == 0)
+    );
     agree(&[(LISTING_B, 1)]).await?;
     assert_eq!(
         read_offers(index).await?,
         [(LISTING_A, 5, None), (LISTING_B, 4, Some(1))]
     );
+    assert_eq!(route_stock("beta", CHANNEL).await?.invalidated_variants, 2);
+    assert!(eligible_stock().await.is_err());
+    publish_stock().await?;
+    assert_eq!(eligible_stock().await?[&VARIANT_B_ID], 1);
+    agree(&[(LISTING_B, 1)]).await?;
 
     owner
         .execute_unprepared(&format!(
@@ -345,7 +480,9 @@ pub(super) async fn exercise_offer_publication(
     );
     #[allow(clippy::print_stdout)]
     {
-        println!("M8 federated Marketplace offer freshness before sorting and counts verified");
+        println!(
+            "M8 separate Index Price, Inventory and Marketplace agree before sorting and exact count"
+        );
     }
     Ok(())
 }
