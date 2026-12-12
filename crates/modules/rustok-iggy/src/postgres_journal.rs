@@ -875,26 +875,71 @@ impl PostgresJournalTransport {
         if Self::first_subscription_inventory(&txn, route).await?.is_some() {
             return Err(Error::Validation("Iggy first subscription inventory already recorded".into()));
         }
-        let boundaries = Self::observe_offline_journal_groups(broker, required_groups, true).await?;
+        let observe = || async {
+            tokio::time::timeout(Duration::from_secs(30),
+                Self::observe_offline_journal_groups(broker, required_groups, true))
+                .await.map_err(|_| Error::Validation("Iggy subscription enrollment observation timed out".into()))?
+        };
+        let boundaries = observe().await?;
         validate_fresh_subscription_inventory(route, &boundaries)?;
-        let confirmed_boundaries = Self::observe_offline_journal_groups(broker, required_groups, true).await?;
+        let confirmed_boundaries = observe().await?;
         if confirmed_boundaries != boundaries
             || Self::verify_offline_wal_drain_on(&txn, route).await? != wal
         {
             return Err(Error::Validation("Iggy subscription enrollment evidence changed".into()));
         }
-        let evidence = serde_json::to_value(&boundaries)?;
+        Self::insert_first_subscription_inventory_on(&txn, route, operator, &boundaries, "fresh").await?;
+        txn.commit().await?;
+        Ok(())
+    }
+
+    /// Trusted Events offline composition only. Owner and neutral receipt
+    /// settlement must already be verified on this transaction, with all
+    /// fences retained and the broker re-observed. This establishes a new
+    /// settled baseline, not proof of a group's historical incarnation.
+    pub async fn record_historical_subscription_inventory_on(
+        txn: &DatabaseTransaction,
+        route: &str,
+        operator: Uuid,
+        boundaries: &[IggyCutoverBoundary],
+        required_groups: &BTreeMap<String, Vec<String>>,
+    ) -> Result<()> {
+        if operator.is_nil() || Self::consumer_generation(txn, route).await? != 1 {
+            return Err(Error::Validation("Historical subscription adoption requires generation 1 and an operator".into()));
+        }
+        // Reuse the same exact WAL/publication/completion proof as the source
+        // of a rebind; no target route or successor is needed for adoption.
+        Self::verify_offline_route_rebind_readiness_on(txn, route, boundaries, required_groups).await?;
+        txn.execute_unprepared(
+            "LOCK TABLE iggy_journal_first_subscription_inventory IN EXCLUSIVE MODE NOWAIT",
+        ).await?;
+        if Self::first_subscription_inventory(txn, route).await?.is_some() {
+            return Err(Error::Validation("Iggy first subscription inventory already recorded".into()));
+        }
+        verify_settlement_inventory(boundaries, route)?;
+        Self::insert_first_subscription_inventory_on(txn, route, operator, boundaries, "historical").await
+    }
+
+    async fn insert_first_subscription_inventory_on(
+        txn: &DatabaseTransaction,
+        route: &str,
+        operator: Uuid,
+        boundaries: &[IggyCutoverBoundary],
+        kind: &str,
+    ) -> Result<()> {
+        let evidence = serde_json::to_value(boundaries)?;
         let inserted = txn.query_one_raw(Statement::from_sql_and_values(
             DbBackend::Postgres,
-            "INSERT INTO iggy_journal_first_subscription_inventory (route, operator_id, boundaries)
-             VALUES ($1, $2, $3::jsonb)
-             RETURNING route = $1 AND operator_id = $2 AND boundaries = $3::jsonb AS exact",
-            [route.into(), operator.into(), evidence.into()],
+            "INSERT INTO iggy_journal_first_subscription_inventory (route, operator_id, boundaries, admission_kind)
+             SELECT $1, $2, $3::jsonb, $4
+             WHERE pg_catalog.current_setting('synchronous_commit') <> 'off'
+               AND NOT pg_catalog.row_security_active('iggy_journal_first_subscription_inventory'::regclass)
+             RETURNING route = $1 AND operator_id = $2 AND boundaries = $3::jsonb AND admission_kind = $4 AS exact",
+            [route.into(), operator.into(), evidence.into(), kind.into()],
         )).await?.ok_or_else(|| Error::Validation("Iggy subscription inventory insert missing".into()))?;
         if !inserted.try_get::<bool>("", "exact")? {
             return Err(Error::Validation("Iggy subscription inventory readback mismatch".into()));
         }
-        txn.commit().await?;
         Ok(())
     }
 
@@ -915,7 +960,7 @@ impl PostgresJournalTransport {
         }
         let Some(row) = db.query_one_raw(Statement::from_string(
             DbBackend::Postgres,
-            "SELECT route, boundaries FROM iggy_journal_first_subscription_inventory WHERE singleton".to_owned(),
+            "SELECT route, boundaries, admission_kind FROM iggy_journal_first_subscription_inventory WHERE singleton".to_owned(),
         )).await? else {
             return Ok(None);
         };
@@ -924,7 +969,11 @@ impl PostgresJournalTransport {
         }
         let boundaries: Vec<IggyCutoverBoundary> =
             serde_json::from_value(row.try_get::<serde_json::Value>("", "boundaries")?)?;
-        validate_fresh_subscription_inventory(route, &boundaries)?;
+        match row.try_get::<String>("", "admission_kind")?.as_str() {
+            "fresh" => validate_fresh_subscription_inventory(route, &boundaries)?,
+            "historical" => verify_settlement_inventory(&boundaries, route)?,
+            _ => return Err(Error::Validation("Unknown Iggy subscription admission kind".into())),
+        }
         Ok(Some(boundaries))
     }
 
@@ -1219,7 +1268,7 @@ impl PostgresJournalTransport {
         if generation == 2 {
             Self::released_consumer_boundary(db, route, group, topic).await?;
         } else if let Some(boundaries) = Self::first_subscription_inventory(db, route).await? {
-            select_pristine_consumer_boundary(boundaries, route, group, topic)?;
+            select_admitted_consumer_boundary(boundaries, route, group, topic)?;
         }
         Ok(generation)
     }
@@ -1255,7 +1304,7 @@ impl PostgresJournalTransport {
             Some(Self::released_consumer_boundary(db, route, group, topic).await?)
         } else {
             Self::first_subscription_inventory(db, route).await?
-                .map(|boundaries| select_pristine_consumer_boundary(boundaries, route, group, topic))
+                .map(|boundaries| select_admitted_consumer_boundary(boundaries, route, group, topic))
                 .transpose()?
         };
         if let Some(boundary) = boundary {
@@ -2420,7 +2469,11 @@ fn require_matching_subscription_inventory(
 ) -> Result<()> {
     if saved.len() != current.len()
         || saved.iter().any(|expected| current.iter()
-            .filter(|actual| expected.same_incarnation(actual)).count() != 1)
+            .filter(|actual| expected.same_incarnation(actual)
+                && expected.offsets().iter().all(|(partition, floor)| {
+                    floor.is_none_or(|floor| actual.offsets().get(partition)
+                        .copied().flatten().is_some_and(|tail| tail >= floor))
+                })).count() != 1)
     {
         return Err(Error::Validation("Iggy first subscription inventory changed".into()));
     }
@@ -2433,15 +2486,26 @@ fn select_pristine_consumer_boundary(
     group: &str,
     topic: &str,
 ) -> Result<IggyCutoverBoundary> {
+    let boundary = select_admitted_consumer_boundary(boundaries, route, group, topic)?;
+    if boundary.offsets().values().any(Option::is_some) {
+        return Err(Error::Validation("Iggy released consumer boundary is not pristine".into()));
+    }
+    Ok(boundary)
+}
+
+fn select_admitted_consumer_boundary(
+    boundaries: Vec<IggyCutoverBoundary>,
+    route: &str,
+    group: &str,
+    topic: &str,
+) -> Result<IggyCutoverBoundary> {
     let mut matching = boundaries.into_iter().filter(|b|
         b.route_fingerprint() == route && b.topic() == topic && b.group_name() == group);
     let boundary = matching.next().ok_or_else(|| Error::Validation(
         "Iggy consumer is outside the admitted group inventory".into(),
     ))?;
-    if matching.next().is_some() || boundary.offsets().is_empty()
-        || boundary.offsets().values().any(Option::is_some)
-    {
-        return Err(Error::Validation("Iggy admitted consumer boundary is ambiguous or not pristine".into()));
+    if matching.next().is_some() || boundary.offsets().is_empty() {
+        return Err(Error::Validation("Iggy admitted consumer boundary is ambiguous or empty".into()));
     }
     Ok(boundary)
 }
@@ -2465,6 +2529,18 @@ fn released_consumer_inventory_requires_exact_pristine_boundary() -> Result<()> 
     let selected = select_pristine_consumer_boundary(vec![valid.clone()], &route, JOURNAL_MODULE_GROUP, "domain")?;
     assert_eq!(selected.group_id(), 7);
     let progressed = fixture(7, serde_json::json!({"1": 42}))?;
+    assert_eq!(select_admitted_consumer_boundary(
+        vec![progressed.clone()], &route, JOURNAL_MODULE_GROUP, "domain",
+    )?.offsets().get(&1), Some(&Some(42)));
+    assert!(require_matching_subscription_inventory(
+        &[progressed.clone()], &[valid.clone()],
+    ).is_err());
+    assert!(require_matching_subscription_inventory(
+        &[progressed.clone()], &[fixture(7, serde_json::json!({"1": 41}))?],
+    ).is_err());
+    assert!(require_matching_subscription_inventory(
+        &[progressed.clone()], &[fixture(7, serde_json::json!({"1": 43}))?],
+    ).is_ok());
     assert!(require_matching_subscription_inventory(
         &[valid.clone()], &[progressed.clone()],
     ).is_ok());
@@ -2529,7 +2605,8 @@ fn first_subscription_inventory_requires_all_unique_pristine_host_groups() -> Re
 #[tokio::test]
 #[ignore = "requires RUSTOK_IGGY_JOURNAL_TEST_DATABASE_URL and PostgreSQL schema creation privileges"]
 async fn first_subscription_inventory_is_immutable_and_route_scoped() -> Result<()> {
-    use crate::migrations::{EventEvidenceMigration, JournalFirstSubscriptionInventoryMigration};
+    use crate::migrations::{EventEvidenceMigration, JournalFirstSubscriptionInventoryMigration,
+        JournalSubscriptionAdmissionKindMigration};
     use sea_orm::Database;
     use sea_orm_migration::MigrationTrait;
 
@@ -2542,6 +2619,7 @@ async fn first_subscription_inventory_is_immutable_and_route_scoped() -> Result<
     let manager = SchemaManager::new(&txn);
     EventEvidenceMigration.up(&manager).await?;
     JournalFirstSubscriptionInventoryMigration.up(&manager).await?;
+    JournalSubscriptionAdmissionKindMigration.up(&manager).await?;
     let route = "a".repeat(64);
     assert!(PostgresJournalTransport::first_subscription_inventory(&txn, &route).await?.is_none());
     let boundaries = fresh_inventory_fixture(&route)?;
