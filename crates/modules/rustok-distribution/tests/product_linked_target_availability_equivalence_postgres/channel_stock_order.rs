@@ -170,7 +170,7 @@ pub(super) async fn compare(
     Ok(())
 }
 
-fn composed_query(
+pub(super) fn composed_query(
     original: &IndexQuery,
     visible: &[Uuid],
     candidates: &[Uuid],
