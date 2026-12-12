@@ -134,7 +134,13 @@ The Media write port locks the admitted receipt before changing a reference or
 translation. Both the owner row and successful replay receipt commit in one
 database transaction. Upload, deletion and reconciliation use their persisted
 lifecycle checkpoints for object storage recovery and finalize the successful
-port receipt in a separate database transaction.
+port receipt in a separate database transaction. If receipt completion fails
+with a retryable error, the owner rolls back that receipt transaction before
+releasing its exact processing lease. A repeated key can then resume against
+the durable lifecycle checkpoint without waiting for lease expiry. An
+uncertain commit or lost lease remains governed by normal receipt recovery;
+receipt failure must not turn an already committed owner operation into a
+terminal failed receipt.
 
 ## Public-image HTTP retry advice (2026-10-30; source only)
 

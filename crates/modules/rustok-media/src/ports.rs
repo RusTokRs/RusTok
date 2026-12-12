@@ -610,7 +610,16 @@ async fn finish_lifecycle<T: Serialize>(
     match result {
         Ok(value) => {
             let transaction = begin_write(service, lease).await?;
-            idempotency::complete(&transaction, lease, &value).await?;
+            if let Err(error) = idempotency::complete(&transaction, lease, &value).await {
+                // The owner checkpoint may already be committed. Release only
+                // after rolling back the failed receipt transaction, and never
+                // record a terminal operation failure for a successful mutation.
+                transaction.rollback().await.map_err(receipt_database_error)?;
+                if error.retryable {
+                    idempotency::release_retryable(service.database(), lease, &error).await?;
+                }
+                return Err(error);
+            }
             transaction.commit().await.map_err(receipt_database_error)?;
             Ok(value)
         }

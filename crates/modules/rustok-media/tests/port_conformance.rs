@@ -510,6 +510,47 @@ async fn retain_reference_rolls_back_if_receipt_completion_fails() {
 }
 
 #[tokio::test]
+async fn lifecycle_receipt_completion_failure_allows_immediate_delete_retry() {
+    let (service, _, database, _directory) = test_service().await;
+    let tenant_id = Uuid::new_v4();
+    seed_tenant(&database, tenant_id).await;
+    let asset = service
+        .upload(png_upload(tenant_id, "lifecycle-receipt.png"))
+        .await
+        .unwrap();
+    database
+        .execute_unprepared(
+            "CREATE TRIGGER reject_lifecycle_receipt BEFORE UPDATE ON owner_operation_receipts \
+             WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'receipt failed'); END",
+        )
+        .await
+        .unwrap();
+
+    let port: &dyn MediaAssetWritePort = service.as_ref();
+    let context = write_context(tenant_id, "delete-receipt-retry");
+    let error = port
+        .delete_asset(context.clone(), asset.id)
+        .await
+        .expect_err("failed receipt completion must return an error");
+    assert!(error.retryable);
+    assert!(matches!(
+        service.get(tenant_id, asset.id).await,
+        Err(rustok_media::MediaError::NotFound(_))
+    ));
+
+    database
+        .execute_unprepared("DROP TRIGGER reject_lifecycle_receipt")
+        .await
+        .unwrap();
+    port.delete_asset(context.clone(), asset.id)
+        .await
+        .expect("same key should retry immediately against the durable deletion");
+    port.delete_asset(context, asset.id)
+        .await
+        .expect("successful retry should be replayed");
+}
+
+#[tokio::test]
 async fn embedded_and_loopback_grpc_providers_pass_the_same_port_suite() {
     let (service, public_images, database, _directory) = test_service().await;
     let tenant_id = Uuid::new_v4();
