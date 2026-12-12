@@ -163,7 +163,10 @@ intent, not the authoritative persisted runtime profile. The redacted plan
 and receipts preserve the choice. CLI uses `--event-delivery outbox|iggy`;
 the Leptos setup page and HTTP plan carry the same typed choice. Historical
 `outbox_iggy` is not selectable. An Iggy request needs PostgreSQL and must not
-request database creation.
+request database creation. Iggy installation schema support is opt-in via
+the existing `iggy-schema` feature, forwarded by the server and platform CLI.
+A build without it reports `event_delivery_unavailable` in host preflight
+and refuses apply before layout, job creation or database mutation.
 
 For now standalone Iggy requires a pre-admitted target: explicitly provision
 the Iggy schema, slot/publication, topology and required groups, then perform
