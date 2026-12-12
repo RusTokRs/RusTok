@@ -303,3 +303,36 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         ),
     ]
 }
+
+/// Stable owner slug shared by the registry and the migration inventory.
+pub const MODULE_SLUG: &str = "product";
+
+/// Historical schema contribution without loading the server feature.
+pub struct ProductMigrationSource;
+
+impl rustok_core::MigrationSource for ProductMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        self::migrations()
+    }
+
+    fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
+        self::migration_dependencies()
+    }
+
+    fn migration_safety_metadata(&self) -> Vec<rustok_core::MigrationSafetyMetadata> {
+        [
+            "m20261109_000040_fix_index_graph_update_trigger",
+            "m20261116_000041_move_product_attached_localized_values",
+            "m20261202_000050_enforce_product_channel_visibility",
+        ]
+        .into_iter()
+        .map(|migration| {
+            rustok_core::MigrationSafetyMetadata::new(
+                migration,
+                rustok_core::MigrationSafetyClass::MaintenanceOnly,
+                rustok_core::MigrationPhaseConstraint::MaintenanceWindow,
+            )
+        })
+        .collect()
+    }
+}

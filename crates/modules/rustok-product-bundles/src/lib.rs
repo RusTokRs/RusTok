@@ -3,23 +3,35 @@
 //! Provides product bundles, kits, configurable sets, item-level discounts,
 //! localized translations, and durable caller idempotency derivations.
 
+#[cfg(feature = "server")]
 use sha2::{Digest, Sha256};
+#[cfg(feature = "server")]
 use uuid::Uuid;
 
+#[cfg(feature = "server")]
 pub mod dto;
+#[cfg(feature = "server")]
 pub mod entities;
+#[cfg(feature = "server")]
 pub mod error;
+#[cfg(feature = "migrations")]
 pub mod migrations;
+#[cfg(feature = "server")]
 pub mod ports;
+#[cfg(feature = "server")]
 pub mod services;
 
+#[cfg(feature = "server")]
 pub use dto::{
     BundleDto, BundleFilter, BundleItemDto, BundleItemInput, BundleListResponse,
     BundleTranslationDto, BundleTranslationInput, BundleTranslationUpdateInput, CreateBundleInput,
     UpdateBundleInput,
 };
+#[cfg(feature = "server")]
 pub use error::{BundleError, BundleResult};
+#[cfg(feature = "server")]
 pub use ports::BundlePort;
+#[cfg(feature = "server")]
 pub use services::{
     ADD_BUNDLE_ITEM_OPERATION, BundleCommandContext, BundleCommandError, BundleService,
     CREATE_BUNDLE_OPERATION, DELETE_BUNDLE_OPERATION, PRODUCT_BUNDLE_OWNER_SLUG,
@@ -30,6 +42,7 @@ pub use services::{
 ///
 /// Kept compatible with the initial Commerce GraphQL namespace so existing retries retain their
 /// receipt identity as native and GraphQL adapters converge on this owner helper.
+#[cfg(feature = "server")]
 pub const BUNDLE_CALLER_IDEMPOTENCY_NAMESPACE: &str = "commerce-graphql-bundle";
 
 /// Derives the owner receipt identity for a caller-supplied Bundle command key.
@@ -39,6 +52,7 @@ pub const BUNDLE_CALLER_IDEMPOTENCY_NAMESPACE: &str = "commerce-graphql-bundle";
 /// Commerce GraphQL receipts after an upgrade. A transition to a newly framed key must support
 /// both receipt identities atomically rather than silently replacing this formula. Callers must
 /// validate the caller key (non-empty, bounded length) before calling this.
+#[cfg(feature = "server")]
 pub fn scoped_caller_idempotency_key(
     tenant_id: Uuid,
     user_id: Uuid,
@@ -60,13 +74,17 @@ pub fn scoped_caller_idempotency_key(
     )
 }
 
+#[cfg(feature = "server")]
 pub mod module;
+#[cfg(feature = "server")]
 pub use module::ProductBundlesModule;
 
 #[cfg(test)]
+#[cfg(feature = "server")]
 mod contract_tests;
 
 #[cfg(test)]
+#[cfg(feature = "server")]
 mod tests {
     use super::scoped_caller_idempotency_key;
     use uuid::Uuid;

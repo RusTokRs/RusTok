@@ -18,7 +18,7 @@ impl ContentModule {
 #[async_trait]
 impl RusToKModule for ContentModule {
     fn slug(&self) -> &'static str {
-        "content"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -61,7 +61,7 @@ impl RusToKModule for ContentModule {
 
 impl MigrationSource for ContentModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::ContentMigrationSource.migrations()
     }
 }
 

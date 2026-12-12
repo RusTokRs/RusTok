@@ -29,7 +29,7 @@ impl ProductBundlesModule {
 #[async_trait]
 impl RusToKModule for ProductBundlesModule {
     fn slug(&self) -> &'static str {
-        "product_bundles"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -63,11 +63,11 @@ impl RusToKModule for ProductBundlesModule {
 
 impl MigrationSource for ProductBundlesModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::ProductBundlesMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::ProductBundlesMigrationSource.migration_dependencies()
     }
 }
 

@@ -27,3 +27,19 @@ pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
         ),
     ]
 }
+
+/// Stable owner slug shared by the registry and the migration inventory.
+pub const MODULE_SLUG: &str = "product_relations";
+
+/// Historical schema contribution without loading the server feature.
+pub struct ProductRelationsMigrationSource;
+
+impl rustok_core::MigrationSource for ProductRelationsMigrationSource {
+    fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
+        self::migrations()
+    }
+
+    fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
+        self::migration_dependencies()
+    }
+}

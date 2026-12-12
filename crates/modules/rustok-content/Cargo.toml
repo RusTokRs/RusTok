@@ -15,25 +15,25 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 
 [dependencies]
-rustok-api.workspace = true
+rustok-api = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 async-graphql = { workspace = true, optional = true }
-async-trait.workspace = true
-chrono.workspace = true
-rustok-core.workspace = true
-rustok-events.workspace = true
-sea-orm.workspace = true
-sea-orm-migration.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-rustok-telemetry.workspace = true
+async-trait = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+rustok-core = { workspace = true, optional = true }
+rustok-events = { workspace = true, optional = true }
+sea-orm = { workspace = true, optional = true }
+sea-orm-migration = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+rustok-telemetry = { workspace = true, optional = true }
 rustok-web = { workspace = true, optional = true }
-tracing.workspace = true
-utoipa = { workspace = true, features = ["uuid", "chrono"] }
-thiserror.workspace = true
-url.workspace = true
-uuid.workspace = true
-validator.workspace = true
+tracing = { workspace = true, optional = true }
+utoipa = { workspace = true, features = ["uuid", "chrono"], optional = true }
+thiserror = { workspace = true, optional = true }
+url = { workspace = true, optional = true }
+uuid = { workspace = true, optional = true }
+validator = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio.workspace = true
@@ -41,9 +41,25 @@ proptest.workspace = true
 rustok-outbox = { workspace = true, features = ["test-transport-fallback"] }
 
 [features]
-default = []
-graphql = ["dep:async-graphql", "rustok-api/server"]
-richtext-assets = ["dep:axum", "dep:rustok-web"]
+default = ["server"]
+migrations = ["dep:async-trait", "dep:rustok-core", "dep:sea-orm", "dep:sea-orm-migration"]
+server = [
+    "migrations",
+    "dep:chrono",
+    "dep:rustok-api",
+    "dep:rustok-events",
+    "dep:rustok-telemetry",
+    "dep:serde",
+    "dep:serde_json",
+    "dep:thiserror",
+    "dep:tracing",
+    "dep:url",
+    "dep:utoipa",
+    "dep:uuid",
+    "dep:validator",
+]
+graphql = ["server", "dep:async-graphql", "rustok-api/server"]
+richtext-assets = ["server", "dep:axum", "dep:rustok-web"]
 
 [build-dependencies]
 serde_json.workspace = true

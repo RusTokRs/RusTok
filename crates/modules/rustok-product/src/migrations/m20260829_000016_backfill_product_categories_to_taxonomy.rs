@@ -562,7 +562,7 @@ fn exact_taxonomy_locale(value: &str, category_id: Uuid) -> Result<String, DbErr
 }
 
 fn exact_taxonomy_route_key(value: &str, category_id: Uuid) -> Result<String, DbErr> {
-    let key = crate::services::catalog::helpers::slugify(value);
+    let key = crate::slug::slugify(value);
     let normalized = if key.is_empty() {
         return Err(DbErr::Migration(format!(
             "Product Category Taxonomy backfill blocked: category {category_id} has an empty route key",

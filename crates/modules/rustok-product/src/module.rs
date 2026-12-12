@@ -11,7 +11,7 @@
 use async_trait::async_trait;
 use rustok_api::Permission;
 use rustok_core::{
-    HealthStatus, MigrationDependencyDescriptor, MigrationPhaseConstraint, MigrationSafetyClass,
+    HealthStatus, MigrationDependencyDescriptor,
     MigrationSafetyMetadata, MigrationSource, ModuleKind, ModuleRuntimeExtensions, RusToKModule,
 };
 use rustok_seo_targets::register_seo_target_provider;
@@ -36,7 +36,7 @@ impl ProductModule {
 #[async_trait]
 impl RusToKModule for ProductModule {
     fn slug(&self) -> &'static str {
-        "product"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -92,28 +92,15 @@ impl RusToKModule for ProductModule {
 
 impl MigrationSource for ProductModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::ProductMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::ProductMigrationSource.migration_dependencies()
     }
 
     fn migration_safety_metadata(&self) -> Vec<MigrationSafetyMetadata> {
-        [
-            "m20261109_000040_fix_index_graph_update_trigger",
-            "m20261116_000041_move_product_attached_localized_values",
-            "m20261202_000050_enforce_product_channel_visibility",
-        ]
-        .into_iter()
-        .map(|migration| {
-            MigrationSafetyMetadata::new(
-                migration,
-                MigrationSafetyClass::MaintenanceOnly,
-                MigrationPhaseConstraint::MaintenanceWindow,
-            )
-        })
-        .collect()
+        migrations::ProductMigrationSource.migration_safety_metadata()
     }
 }
 

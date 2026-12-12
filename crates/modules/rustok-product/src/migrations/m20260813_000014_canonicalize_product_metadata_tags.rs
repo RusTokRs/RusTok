@@ -10,7 +10,27 @@ use sea_orm_migration::prelude::*;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::entities::product_tag;
+// This historical backfill needs only the columns that existed at this point.
+mod product_tag {
+    use sea_orm::entity::prelude::*;
+    use uuid::Uuid;
+
+    #[derive(Clone, Debug, PartialEq, DeriveEntityModel)]
+    #[sea_orm(table_name = "product_tags")]
+    pub struct Model {
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub product_id: Uuid,
+        #[sea_orm(primary_key, auto_increment = false)]
+        pub term_id: Uuid,
+        pub tenant_id: Uuid,
+        pub created_at: DateTimeWithTimeZone,
+    }
+
+    #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
+    pub enum Relation {}
+
+    impl ActiveModelBehavior for ActiveModel {}
+}
 
 const PRODUCT_SCOPE_VALUE: &str = "product";
 const BACKFILL_BATCH_SIZE: u64 = 256;
@@ -222,7 +242,7 @@ fn legacy_tag_locale(metadata: &Value) -> String {
 }
 
 fn normalize_term_route_key(label: &str) -> Option<String> {
-    let key = crate::services::catalog::helpers::slugify(label);
+    let key = crate::slug::slugify(label);
     (!key.is_empty()).then_some(key)
 }
 

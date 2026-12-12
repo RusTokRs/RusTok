@@ -559,12 +559,27 @@ mod composition {
             super::ModuleMigrationSource::new(&rustok_navigation::NavigationModule),
             super::ModuleMigrationSource::new(&rustok_cart::CartModule),
             super::ModuleMigrationSource::new(&rustok_customer::CustomerModule),
-            super::ModuleMigrationSource::new(&rustok_product::ProductModule),
-            super::ModuleMigrationSource::new(&rustok_product_relations::ProductRelationsModule),
-            super::ModuleMigrationSource::new(&rustok_product_bundles::ProductBundlesModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_product::migrations::MODULE_SLUG,
+                &rustok_product::migrations::ProductMigrationSource,
+            ),
+            super::ModuleMigrationSource::from_source(
+                rustok_product_relations::migrations::MODULE_SLUG,
+                &rustok_product_relations::migrations::ProductRelationsMigrationSource,
+            ),
+            super::ModuleMigrationSource::from_source(
+                rustok_product_bundles::migrations::MODULE_SLUG,
+                &rustok_product_bundles::migrations::ProductBundlesMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_region::RegionModule),
-            super::ModuleMigrationSource::new(&rustok_pricing::PricingModule),
-            super::ModuleMigrationSource::new(&rustok_inventory::InventoryModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_pricing::migrations::MODULE_SLUG,
+                &rustok_pricing::migrations::PricingMigrationSource,
+            ),
+            super::ModuleMigrationSource::from_source(
+                rustok_inventory::migrations::MODULE_SLUG,
+                &rustok_inventory::migrations::InventoryMigrationSource,
+            ),
             super::ModuleMigrationSource::new(&rustok_accounting::AccountingModule),
             super::ModuleMigrationSource::from_source(
                 rustok_order::migrations::MODULE_SLUG,
@@ -577,8 +592,9 @@ mod composition {
                 &rustok_commerce::migrations::CommerceMigrationSource,
             ),
             super::ModuleMigrationSource::new(&rustok_marketplace_seller::MarketplaceSellerModule),
-            super::ModuleMigrationSource::new(
-                &rustok_marketplace_listing::MarketplaceListingModule,
+            super::ModuleMigrationSource::from_source(
+                rustok_marketplace_listing::migrations::MODULE_SLUG,
+                &rustok_marketplace_listing::migrations::MarketplaceListingMigrationSource,
             ),
             super::ModuleMigrationSource::from_source(
                 rustok_marketplace_allocation::migrations::MODULE_SLUG,
@@ -600,7 +616,10 @@ mod composition {
                 rustok_moderation::migrations::MODULE_SLUG,
                 &rustok_moderation::migrations::ModerationMigrationSource,
             ),
-            super::ModuleMigrationSource::new(&rustok_content::ContentModule),
+            super::ModuleMigrationSource::from_source(
+                rustok_content::migrations::MODULE_SLUG,
+                &rustok_content::migrations::ContentMigrationSource,
+            ),
             super::ModuleMigrationSource::from_source(
                 rustok_blog::migrations::MODULE_SLUG,
                 &rustok_blog::migrations::BlogMigrationSource,

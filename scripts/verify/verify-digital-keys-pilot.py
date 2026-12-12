@@ -65,6 +65,8 @@ def run(*args, env=None, output=False, cwd=ROOT):
 SCHEMA_ONLY_CRATES = {
     "rustok-comments", "rustok-moderation", "rustok-pages", "rustok-seo",
     "rustok-content", "rustok-pricing", "rustok-product",
+    "rustok-inventory", "rustok-marketplace-listing",
+    "rustok-product-bundles", "rustok-product-relations",
 }
 
 

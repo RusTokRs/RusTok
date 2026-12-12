@@ -13,66 +13,107 @@
 //! Provides canonical product catalog management, variant lifecycle handling,
 //! custom attribute schemas, faceted search projections, and media attachments.
 
+#[cfg(feature = "server")]
 pub use async_trait::async_trait;
+#[cfg(feature = "server")]
 pub use rustok_events::{
     PRODUCT_INDEX_LOCALE_REFRESH_REQUESTED_EVENT_TYPE,
     PRODUCT_INDEX_VARIANT_REFRESH_REQUESTED_EVENT_TYPE,
 };
+#[cfg(feature = "server")]
 pub use rustok_product_ports::*;
 
+#[cfg(feature = "server")]
 mod catalog_command_port;
+#[cfg(feature = "server")]
 mod catalog_schema_read_port;
+#[cfg(feature = "server")]
 mod catalog_schema_write_port;
+#[cfg(feature = "server")]
 pub mod dto;
+#[cfg(feature = "server")]
 pub mod entities;
+#[cfg(feature = "server")]
 pub mod error;
+#[cfg(feature = "server")]
 pub mod fulfillment;
+#[cfg(feature = "server")]
 mod image_translation_progress_target;
+#[cfg(feature = "server")]
 mod image_translation_target;
+#[cfg(feature = "server")]
 pub mod index_channel_visibility;
+#[cfg(feature = "server")]
 pub mod index_projection;
+#[cfg(feature = "server")]
 mod locale_replay_port;
+#[cfg(feature = "server")]
 pub use locale_replay_port::PostgresProductLocaleReplay;
+#[cfg(feature = "server")]
 mod media_reference;
+#[cfg(feature = "migrations")]
 pub mod migrations;
+#[cfg(feature = "server")]
 pub mod ports;
+#[cfg(feature = "server")]
 mod public_error;
+#[cfg(feature = "server")]
 mod runtime;
+#[cfg(feature = "server")]
 mod seo_targets;
+#[cfg(feature = "server")]
 pub mod services;
+#[cfg(feature = "server")]
 mod shipping_profile;
+#[cfg(feature = "server")]
 mod storefront_http_read_port;
+#[cfg(feature = "server")]
 mod storefront_tag_read_port;
+#[cfg(feature = "server")]
 mod translation_change_cursor;
+#[cfg(feature = "server")]
 mod translation_target;
+#[cfg(feature = "server")]
 mod variant_identity_read_port;
+#[cfg(feature = "server")]
 mod variant_replay_port;
+#[cfg(feature = "server")]
 pub use variant_replay_port::PostgresProductVariantReplay;
+#[cfg(feature = "server")]
 mod variant_translation_progress_target;
+#[cfg(feature = "server")]
 mod variant_translation_target;
 
+#[cfg(feature = "server")]
 pub use catalog_command_port::{
     ProductCatalogCommandPort, product_catalog_command_error_is_terminal,
 };
+#[cfg(feature = "server")]
 pub use catalog_schema_read_port::{
     ProductAttributeValuesRequest, ProductCatalogSchemaReadPort,
     ProductEffectiveFormAttributeProjection, ProductEffectiveFormProjection,
     ProductEffectiveFormRequest, ProductEffectiveFormSubject,
     ProductStorefrontAttributeFilterResolutionRequest,
 };
+#[cfg(feature = "server")]
 pub use catalog_schema_write_port::{
     PRODUCT_CALLER_IDEMPOTENCY_NAMESPACE, ProductCatalogSchemaWritePort,
     scoped_caller_idempotency_key,
 };
+#[cfg(feature = "server")]
 pub use error::{CommerceError, CommerceResult};
+#[cfg(feature = "server")]
 pub use fulfillment::ProductFulfillmentRequirement;
+#[cfg(feature = "server")]
 pub use image_translation_progress_target::ProductImageTranslationTargetProvider;
+#[cfg(feature = "server")]
 pub use media_reference::{
     ProductMediaAuditIssue, ProductMediaAuditPage, ProductMediaBackfillPage,
     ProductMediaMaintenancePort, ProductMediaReference, ProductMediaReferencePage,
     ProductMediaReferencePolicy, ProductMediaReferencePort, ProductMediaReleasePage,
     ProductMediaReleaseReport, ProductMediaReleaseStatus, process_product_media_releases,
 };
+#[cfg(feature = "server")]
 pub use ports::{
     AdminCatalogFacetsRequest, AdminProductsRequest, AsInventoryConnection, AsPricingConnection,
     AsTaxonomyConnection, CatalogBasePriceSnapshot, FilteredPublishedProductsRequest, InitialPrice,
@@ -87,16 +128,20 @@ pub use ports::{
     StorefrontProductProjectionSubject, StorefrontVariantProductProjectionRequest,
     TaxonomyConnection, VariantProductProjectionRequest,
 };
+#[cfg(feature = "server")]
 pub use public_error::{ProductPublicError, map_product_public_error};
+#[cfg(feature = "server")]
 pub use runtime::{
     ProductCatalogCommandProfile, ProductCatalogCommandRuntime, ProductCatalogReadProfile,
     ProductCatalogReadRuntime, ProductStorefrontCatalogListPort,
     ProductStorefrontCatalogListRuntime,
 };
+#[cfg(feature = "server")]
 pub use rustok_product_ports::{
     LegacyStorefrontHttpProductsRequest, ProductStorefrontAttributeFilterReadPort,
     ProductStorefrontHttpReadPort,
 };
+#[cfg(feature = "server")]
 pub use services::{
     AdminProductList, AdminProductListItem, AdminProductListQuery, AdminProductListQueryExt,
     CatalogService, MAX_CATALOG_FACET_VALUES, MAX_CATALOG_FACETS,
@@ -139,21 +184,32 @@ pub use services::{
     product_attribute_localized_text_term, product_attribute_option_term,
     product_attribute_text_term,
 };
+#[cfg(feature = "server")]
 pub use shipping_profile::ProductShippingProfilePort;
+#[cfg(feature = "server")]
 pub use storefront_tag_read_port::{
     ProductStorefrontTagHydration, ProductStorefrontTagHydrationItem,
     ProductStorefrontTagHydrationRequest, ProductStorefrontTagReadPort,
 };
+#[cfg(feature = "server")]
 pub use translation_target::ProductTranslationTargetProvider;
+#[cfg(feature = "server")]
 pub use variant_identity_read_port::{
     MAX_VARIANT_IDENTITY_BATCH, ProductVariantIdentitiesRequest, ProductVariantIdentityListRequest,
     ProductVariantIdentityReadPort, ProductVariantIdentitySnapshot,
     validate_product_variant_identity_list_response, validate_variant_identities_response,
 };
+#[cfg(feature = "server")]
 pub use variant_translation_progress_target::ProductVariantTranslationTargetProvider;
 
+#[cfg(feature = "server")]
 pub mod module;
+#[cfg(feature = "server")]
 pub use module::{ProductModule, ProductRuntimeSelected};
 
 #[cfg(test)]
+#[cfg(feature = "server")]
 mod tests;
+
+#[cfg(feature = "migrations")]
+mod slug;

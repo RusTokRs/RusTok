@@ -99,7 +99,6 @@ use sea_orm::{
     RuntimeErr, Statement, TransactionTrait, Value as SqlValue, sea_query::Expr,
 };
 use serde_json::Value;
-use unicode_normalization::UnicodeNormalization;
 use uuid::Uuid;
 
 /// One owner SQL snapshot for a catalog response composed from multiple statements.
@@ -207,40 +206,7 @@ pub fn normalize_variant_sku(value: Option<&str>) -> Option<String> {
         .map(str::to_owned)
 }
 
-pub fn slugify(text: &str) -> String {
-    const MAX_LENGTH: usize = 255;
-    const RESERVED_NAMES: &[&str] = &["admin", "api", "null", "undefined", "new", "edit", "delete"];
-
-    let normalized: String = text.nfc().collect();
-
-    let slug: String = normalized
-        .to_lowercase()
-        .chars()
-        .filter(|c| c.is_alphanumeric() || *c == '-' || *c == ' ' || *c == '_')
-        .map(|c| if c == ' ' || c == '_' { '-' } else { c })
-        .collect();
-
-    let slug = slug
-        .split('-')
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("-");
-
-    let slug: String = slug.chars().take(MAX_LENGTH).collect();
-    let slug = slug.trim_matches('-').to_owned();
-
-    let slug = if RESERVED_NAMES.contains(&slug.as_str()) {
-        format!("{}-1", slug)
-    } else {
-        slug
-    };
-
-    if slug.is_empty() {
-        "untitled".to_string()
-    } else {
-        slug
-    }
-}
+pub use crate::slug::slugify;
 
 /// Resolves a Product handle. An omitted or blank form value means "generate from the
 /// localized title"; a nonblank authored value is preserved after trimming.

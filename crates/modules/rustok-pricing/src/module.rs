@@ -19,7 +19,7 @@ impl PricingModule {
 #[async_trait]
 impl RusToKModule for PricingModule {
     fn slug(&self) -> &'static str {
-        "pricing"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -62,11 +62,11 @@ impl RusToKModule for PricingModule {
 
 impl MigrationSource for PricingModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::PricingMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::PricingMigrationSource.migration_dependencies()
     }
 }
 

@@ -6,21 +6,33 @@
 
 #![deny(clippy::float_arithmetic)]
 
+#[cfg(feature = "server")]
 pub mod entities;
 
+#[cfg(feature = "server")]
 pub mod dto;
+#[cfg(feature = "server")]
 pub mod error;
+#[cfg(feature = "server")]
 pub mod index_projection;
+#[cfg(feature = "server")]
 pub mod integrations;
+#[cfg(feature = "migrations")]
 pub mod migrations;
+#[cfg(feature = "server")]
 pub mod module;
+#[cfg(feature = "server")]
 pub mod ports;
+#[cfg(feature = "server")]
 pub mod services;
 
 #[cfg(test)]
+#[cfg(feature = "server")]
 mod tests;
 
+#[cfg(feature = "server")]
 pub use error::{PricingPublicError, map_pricing_port_error, map_pricing_service_error};
+#[cfg(feature = "server")]
 pub use integrations::{
     InProcessPricingReadPort, InProcessPricingWritePort, PriceListTranslationChangeLifecycle,
     PriceListTranslationChangeRecord, PriceListTranslationTargetProvider,
@@ -28,7 +40,9 @@ pub use integrations::{
     in_process_pricing_read_port, in_process_pricing_write_port, in_process_product_pricing_port,
     register_price_list_translation_target_provider,
 };
+#[cfg(feature = "server")]
 pub use module::PricingModule;
+#[cfg(feature = "server")]
 pub use ports::{
     ActivePriceListProjectionRequest, ActivePriceListProjectionSnapshot,
     AdminProductPricingProjectionRequest, ApplyVariantDiscountRequest,
@@ -39,6 +53,7 @@ pub use ports::{
     SetPriceListScopeRequest, StorefrontProductPricingListRequest,
     StorefrontProductPricingProjectionRequest, UpsertVariantPriceRequest,
 };
+#[cfg(feature = "server")]
 pub use services::{
     ActivePriceListOption, AdminPricingPrice, AdminPricingProductDetail, AdminPricingProductList,
     AdminPricingProductListItem, AdminPricingProductTranslation, AdminPricingVariant,
@@ -58,4 +73,5 @@ pub use services::{
 };
 
 // Shared signal for embedded storefront base-price callers.
+#[cfg(feature = "server")]
 pub use rustok_pricing_ports::STOREFRONT_CARD_PRICE_READ_CLAIM;

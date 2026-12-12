@@ -23,7 +23,7 @@ impl InventoryModule {
 #[async_trait]
 impl RusToKModule for InventoryModule {
     fn slug(&self) -> &'static str {
-        "inventory"
+        migrations::MODULE_SLUG
     }
 
     fn name(&self) -> &'static str {
@@ -72,11 +72,11 @@ impl RusToKModule for InventoryModule {
 
 impl MigrationSource for InventoryModule {
     fn migrations(&self) -> Vec<Box<dyn MigrationTrait>> {
-        migrations::migrations()
+        migrations::InventoryMigrationSource.migrations()
     }
 
     fn migration_dependencies(&self) -> Vec<MigrationDependencyDescriptor> {
-        migrations::migration_dependencies()
+        migrations::InventoryMigrationSource.migration_dependencies()
     }
 }
 
