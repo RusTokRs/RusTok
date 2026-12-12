@@ -572,9 +572,15 @@ The reversible local admission barrier now shares the terminal I/O lock:
 a single owner drains admitted futures within a bounded acquisition deadline;
 cancellation, timeout or dropping the guard reopens admission unless shutdown
 has retired the service. Retained handles survive rollback, and new construction
-waits rather than returning a permanently rejected handle. No target publication,
+waits rather than returning a permanently rejected handle. Memory-to-memory
+replacement now publishes a fresh target for every registered handle under
+this barrier after all replacements pass health validation. It
+uses the existing factory, retains the service and local bus, and rejects
+foreign/stale candidates and retirement. Invalidations wait for rollback or
+publication; terminal retirement wakes queued calls. No Redis target change,
 generation recovery or subscriber handoff occurs yet. Regression sources cover
-timeout, cancellation, rollback, waiting construction and terminal precedence.
+timeout, cancellation, rollback, waiting construction, invalidation, foreign
+and stale candidates, failed preparation and terminal precedence.
 Compilation and tests are unrun.
 
 Required cutover evidence includes memory-to-Redis and Redis-to-memory with

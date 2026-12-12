@@ -146,6 +146,7 @@ struct SharedBackendRegistry {
     admission: Arc<ValueBackendAdmission>,
     construction_gates: HashMap<SharedBackendKey, Arc<AsyncMutex<()>>>,
     constructions: u64,
+    activation_revision: u64,
 }
 
 impl SharedBackendRegistry {
@@ -323,7 +324,7 @@ impl CacheService {
 
     /// Verify an explicit, deployment-authorized candidate without changing
     /// the serving target, invalidation transport or generation authority.
-    /// Callers own authorization and secret resolution. There is no activation API.
+    /// Callers own authorization and secret resolution. Cross-target activation is not available.
     pub async fn prepare_value_backend_target(
         &self,
         mode: CacheDeploymentMode,
@@ -334,12 +335,111 @@ impl CacheService {
         })?;
         let admission = self.value_backend_admission();
         let _lease = admission.admit()?;
-        let candidate =
-            PreparedCacheTarget::prepare(mode, redis_url, self.default_backend_options()).await?;
+        let revision = self.shared_registry()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .activation_revision;
+        let candidate = PreparedCacheTarget::prepare(
+            mode, redis_url, self.default_backend_options(), &admission, revision,
+        ).await?;
         if admission.is_retired() {
             return Err(rustok_core::Error::Cache(VALUE_BACKENDS_RETIRED.into()));
         }
         Ok(candidate)
+    }
+
+    /// Atomically replace all registered value targets in an explicitly
+    /// memory-only runtime. Existing handles and the local invalidation bus
+    /// retain their identity. No Redis authority or deployment policy changes.
+    /// The caller owns operational authorization; no admin endpoint invokes this.
+    /// The timeout bounds local drain and unpublished replacement preparation.
+    pub async fn activate_memory_value_backend_target(
+        &self,
+        candidate: PreparedCacheTarget,
+        timeout: Duration,
+    ) -> rustok_core::Result<usize> {
+        use rustok_core::Error;
+
+        if self.deployment_mode() != CacheDeploymentMode::Memory
+            || candidate.deployment_mode() != CacheDeploymentMode::Memory
+        {
+            return Err(Error::Cache(
+                "only explicit memory-to-memory cache activation is supported".into(),
+            ));
+        }
+        if timeout.is_zero() {
+            return Err(Error::Cache("cache activation timeout must be positive".into()));
+        }
+
+        let deadline = tokio::time::Instant::now().checked_add(timeout)
+            .ok_or_else(|| Error::Cache("cache activation deadline overflow".into()))?;
+        // Reject unrelated or stale candidates without interrupting serving I/O.
+        {
+            let registry = self.shared_registry()
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !candidate.matches(&registry.admission, registry.activation_revision) {
+                return Err(Error::Cache("cache candidate is foreign or stale".into()));
+            }
+        }
+
+        tokio::time::timeout_at(deadline, async {
+            let admission = self.value_backend_admission();
+            let barrier = admission.quiesce(timeout).await?;
+            let (revision, handles) = {
+                let registry = self.shared_registry()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if registry.admission.is_retired() {
+                    return Err(Error::Cache(VALUE_BACKENDS_RETIRED.into()));
+                }
+                if !candidate.matches(&registry.admission, registry.activation_revision) {
+                    return Err(Error::Cache("cache candidate is foreign or stale".into()));
+                }
+                let next = registry.activation_revision.checked_add(1)
+                    .ok_or_else(|| Error::Cache("cache activation revision exhausted".into()))?;
+                // Strong references prevent pruning during preparation; the
+                // exclusive barrier prevents publication of new handles.
+                let handles = registry.backends.iter()
+                    .map(|(key, handle)| (key.clone(), Arc::clone(handle)))
+                    .collect::<Vec<_>>();
+                (next, handles)
+            };
+
+            let mut replacements = Vec::with_capacity(handles.len());
+            for (key, handle) in handles {
+                let backend = self.build_shared_value_backend(&key).await;
+                backend.health().await?;
+                replacements.push((handle, crate::backend_lifecycle::ValueBackendTarget::new(backend)));
+            }
+
+            // No await or fallible preparation after the first replacement.
+            // Retirement and publication use the same registry lock. No
+            // admitted operation can observe a partially replaced target set.
+            let old_targets = {
+                let mut registry = self.shared_registry()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if registry.admission.is_retired() {
+                    return Err(Error::Cache(VALUE_BACKENDS_RETIRED.into()));
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(Error::Cache("cache activation timed out".into()));
+                }
+                let mut old = Vec::with_capacity(replacements.len());
+                for (handle, target) in replacements {
+                    old.push(handle.replace_quiesced_target(target, &barrier));
+                }
+                registry.activation_revision = revision;
+                old
+            };
+            let count = old_targets.len();
+            drop(old_targets);
+            drop(barrier);
+            Ok(count)
+        })
+        .await
+        .map_err(|_| Error::Cache("cache activation timed out".into()))?
     }
 
     /// Requested deployment policy; effective mode is derived from the target.
@@ -440,7 +540,7 @@ impl CacheService {
         }
 
         let admission = self.value_backend_admission();
-        let Ok(_lease) = admission.admit_construction().await else {
+        let Ok(_lease) = admission.admit_waiting().await else {
             return Arc::new(RejectedSharedBackend(VALUE_BACKENDS_RETIRED));
         };
         let backend = build().await;
@@ -525,7 +625,8 @@ impl CacheService {
     /// admitted local futures. The deadline bounds acquisition, not the guard
     /// lifetime. Dropping the guard restores admission unless retired.
     /// No target, generation or transport is changed. Do not await new backend
-    /// construction or acquire this guard from an admitted backend operation.
+    /// construction or invalidation under this guard, or acquire this guard
+    /// from an admitted backend operation.
     pub async fn quiesce_value_backends(
         &self,
         timeout: Duration,
@@ -2102,6 +2203,108 @@ mod tests {
         assert_eq!(handle.get("key").await.unwrap(), Some(vec![1]));
         assert_eq!(handle.write_epoch(), epoch);
         assert_eq!(service.shared_backend_registry_len(), 2);
+    }
+
+    #[tokio::test]
+    async fn invalidation_waits_for_rollback_instead_of_leaving_old_bytes() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let prefix = format!("rollback-invalidate-{}", uuid::Uuid::new_v4());
+        let handle = service.backend(&prefix, Duration::from_secs(30), 8).await;
+        handle.set("key".into(), vec![1]).await.unwrap();
+        let barrier = service.quiesce_value_backends(Duration::from_secs(5)).await.unwrap();
+        let mut invalidation = Box::pin(handle.invalidate("key"));
+        assert!(std::future::Future::poll(invalidation.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+        drop(barrier);
+        invalidation.await.unwrap();
+        assert_eq!(handle.get("key").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn memory_activation_replaces_all_targets_and_fences_old_loads() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let clone = service.clone();
+        let prefix = format!("memory-activation-{}", uuid::Uuid::new_v4());
+        let ttl = Duration::from_secs(30);
+        let first = service.backend(&prefix, ttl, 8).await;
+        let second = clone.backend_weighted(&prefix, ttl, 4096).await;
+        let epoch = first.write_epoch().unwrap();
+        let second_epoch = second.write_epoch().unwrap();
+        first.set("key".into(), vec![1]).await.unwrap();
+        second.set("key".into(), vec![2]).await.unwrap();
+        let bus = service.invalidations().subscribe_local();
+        let candidate = clone.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        let stale = service.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        let (started_tx, started_rx) = oneshot::channel();
+        let (release_tx, release_rx) = oneshot::channel();
+        let loading = {
+            let service = clone.clone();
+            let backend = first.clone();
+            tokio::spawn(async move {
+                service.load_or_fill(backend, "miss", None, || async {
+                    started_tx.send(()).unwrap();
+                    release_rx.await.unwrap();
+                    Ok(vec![3])
+                }).await
+            })
+        };
+        started_rx.await.unwrap();
+        assert_eq!(service.activate_memory_value_backend_target(candidate, Duration::from_secs(5)).await.unwrap(), 2);
+        assert!(Arc::ptr_eq(&first, &clone.backend(&prefix, ttl, 8).await));
+        assert!(Arc::ptr_eq(&second, &clone.backend_weighted(&prefix, ttl, 4096).await));
+        assert!(bus.same_channel(&clone.invalidations().subscribe_local()));
+        assert_eq!(first.get("key").await.unwrap(), None);
+        assert_eq!(second.get("key").await.unwrap(), None);
+        assert_ne!(first.write_epoch().unwrap().activation, epoch.activation);
+        assert_ne!(second.write_epoch().unwrap().activation, second_epoch.activation);
+        first.set("key".into(), vec![1]).await.unwrap();
+        assert_eq!(first.compare_and_set_at_epoch(Some(epoch), "key", &[1], vec![9], None).await.unwrap(), CacheCompareAndSetOutcome::Mismatch);
+        release_tx.send(()).unwrap();
+        assert!(loading.await.unwrap().is_err());
+        assert_eq!(first.get("miss").await.unwrap(), None);
+        assert!(service.activate_memory_value_backend_target(stale, Duration::from_secs(5)).await.is_err());
+        assert_eq!(first.get("key").await.unwrap(), Some(vec![1]));
+    }
+
+    #[tokio::test]
+    async fn memory_activation_failure_or_timeout_preserves_all_old_targets() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let prefix = format!("failed-activation-{}", uuid::Uuid::new_v4());
+        let ttl = Duration::from_secs(30);
+        let handle = service.backend(&prefix, ttl, 8).await;
+        handle.set("key".into(), vec![1]).await.unwrap();
+        let epoch = handle.write_epoch();
+        let candidate = service.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        let admission = service.value_backend_admission();
+        let admitted = admission.admit().unwrap();
+        assert!(service.activate_memory_value_backend_target(candidate, Duration::from_millis(1)).await.is_err());
+        drop(admitted);
+        assert_eq!(handle.write_epoch(), epoch);
+        assert_eq!(handle.get("key").await.unwrap(), Some(vec![1]));
+
+        // The existing factory rejects an empty generation namespace. A
+        // retained unhealthy target must prevent partial replacement.
+        let unhealthy = service.backend("", ttl, 8).await;
+        assert!(unhealthy.health().await.is_err());
+        let candidate = service.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        assert!(service.activate_memory_value_backend_target(candidate, Duration::from_secs(5)).await.is_err());
+        assert_eq!(handle.write_epoch(), epoch);
+        assert_eq!(handle.get("key").await.unwrap(), Some(vec![1]));
+        drop(unhealthy);
+        service.clear_shared_backends();
+        let candidate = service.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        assert_eq!(service.activate_memory_value_backend_target(candidate, Duration::from_secs(5)).await.unwrap(), 1);
+        assert_eq!(handle.get("key").await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn memory_activation_rejects_foreign_candidates_and_retired_runtime() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let other = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let foreign = other.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        assert!(service.activate_memory_value_backend_target(foreign, Duration::from_secs(5)).await.is_err());
+        let candidate = service.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.unwrap();
+        service.retire_value_backends();
+        assert!(service.activate_memory_value_backend_target(candidate, Duration::from_secs(5)).await.is_err());
     }
 
     #[tokio::test]

@@ -344,20 +344,32 @@ impl CacheService {
             redis_circuit_breaker: options.redis_circuit_breaker.clone(),
         };
 
-        self.shared_backend_slot(key, || async {
-            let backend = self
-                .raw_value_backend(prefix, ttl, max_capacity, weighted, &options)
-                .await;
-            let backend = self.wrap_generation_aware_backend(prefix, backend).await;
-            let backend = self.wrap_generation_recovery_health(prefix, backend);
-            if options.metrics_enabled {
-                Arc::new(SharedInstrumentedCacheBackend::new(prefix, backend))
-                    as Arc<dyn CacheBackend>
-            } else {
-                backend
-            }
-        })
-        .await
+        self.shared_backend_slot(key.clone(), || async {
+            self.build_shared_value_backend(&key).await
+        }).await
+    }
+
+    /// Canonical target factory shared by construction and local activation.
+    pub(crate) async fn build_shared_value_backend(
+        &self,
+        key: &crate::service::SharedBackendKey,
+    ) -> Arc<dyn CacheBackend> {
+        let options = CacheBackendOptions {
+            metrics_enabled: key.metrics_enabled,
+            #[cfg(feature = "redis-cache")]
+            redis_circuit_breaker: key.redis_circuit_breaker.clone(),
+        };
+        let prefix = key.prefix.as_str();
+        let backend = self
+            .raw_value_backend(prefix, key.ttl, key.max_capacity, key.weighted, &options)
+            .await;
+        let backend = self.wrap_generation_aware_backend(prefix, backend).await;
+        let backend = self.wrap_generation_recovery_health(prefix, backend);
+        if options.metrics_enabled {
+            Arc::new(SharedInstrumentedCacheBackend::new(prefix, backend))
+        } else {
+            backend
+        }
     }
 
     async fn raw_value_backend(

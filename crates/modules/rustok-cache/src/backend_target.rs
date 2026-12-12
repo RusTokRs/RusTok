@@ -3,11 +3,13 @@
 //! Candidate preparation does not construct a second CacheService, register
 //! namespace generations, publish invalidations or update active health metrics.
 
+use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use rustok_core::{CacheBackend, CacheCompareAndSetOutcome, Error, InMemoryCacheBackend, Result};
 use uuid::Uuid;
 
+use crate::backend_lifecycle::ValueBackendAdmission;
 use crate::{CacheBackendOptions, CacheDeploymentMode, CacheSettings};
 #[cfg(feature = "redis-cache")]
 use crate::shared_backend::SharedClientRedisCacheBackend;
@@ -42,11 +44,14 @@ impl ResolvedCacheTarget {
     }
 }
 
-/// A successfully probed, unpublished deployment target. No activation API is
-/// exposed until generation recovery and subscription cutover are coordinated.
+/// A successfully probed, unpublished target bound to its preparation owner
+/// and activation revision. Cross-target switching remains unavailable until
+/// generation recovery and subscription cutover are coordinated.
 /// Intentionally not Debug or serializable: the target can contain credentials.
 pub struct PreparedCacheTarget {
     target: ResolvedCacheTarget,
+    owner: Weak<ValueBackendAdmission>,
+    revision: u64,
 }
 
 impl PreparedCacheTarget {
@@ -58,10 +63,16 @@ impl PreparedCacheTarget {
         self.target.redis_required()
     }
 
+    pub(crate) fn matches(&self, owner: &Arc<ValueBackendAdmission>, revision: u64) -> bool {
+        self.revision == revision && self.owner.upgrade().is_some_and(|prepared| Arc::ptr_eq(&prepared, owner))
+    }
+
     pub(crate) async fn prepare(
         mode: CacheDeploymentMode,
         url: Option<&str>,
         options: &CacheBackendOptions,
+        owner: &Arc<ValueBackendAdmission>,
+        revision: u64,
     ) -> Result<Self> {
         // Do not resolve process environment again during an operational change.
         let url = url.map(str::trim).filter(|url| !url.is_empty());
@@ -86,7 +97,7 @@ impl PreparedCacheTarget {
         tokio::time::timeout(PREPARATION_TIMEOUT, verify_target(&target, options))
             .await
             .map_err(|_| Error::Cache("cache candidate verification timed out".into()))??;
-        Ok(Self { target })
+        Ok(Self { target, owner: Arc::downgrade(owner), revision })
     }
 }
 

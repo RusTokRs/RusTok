@@ -90,5 +90,16 @@ rejected handle on rollback. Dropping or cancelling the owner restores
 admission unless terminal retirement intervened. No target or activation token
 changes on rollback. The acquisition deadline does not bound the owner's guard
 lifetime. This is only a local future drain, not a distributed effect fence.
-Atomic replacement publication and subscriber coordination remain open.
+Construction and invalidation wait at the reversible barrier; rejecting
+an invalidation could retain stale values on rollback. Terminal retirement
+wakes waiters without waiting for the transition owner.
+For an explicitly memory-only runtime, a prepared candidate is bound to its
+runtime and activation revision. All new value targets are built by the
+existing factory and checked before an exclusive, registry-serialized
+publication. Each retained handle receives a fresh activation identity.
+Cancellation before publication leaves the old targets intact; terminal
+retirement wins if it acquires the registry lock first. Local invalidation
+transport, namespace authority and deployment mode are unchanged.
+Cross-target atomic publication, Redis namespace validation and distributed
+subscriber coordination remain open.
 This decision does not expose administrative hot switching.

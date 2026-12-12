@@ -91,7 +91,12 @@ Late construction cannot publish, and already admitted I/O may settle against
 its old target but cannot acknowledge success after observing retirement.
 `quiesce_value_backends` temporarily drains local I/O and construction under an
 exclusive, single-owner guard. New construction waits; cancellation or dropping
-the guard reopens admission unless retired. This does not publish a new target.
+the guard reopens admission unless retired. Invalidations also wait for the
+barrier rather than being rejected on rollback. Terminal retirement wakes
+queued callers. Explicit memory-only runtimes can atomically rebuild all
+registered value targets via a runtime- and revision-bound prepared candidate;
+existing handles and the local bus survive, and old fill/CAS epochs are fenced.
+Redis mode or endpoint changes remain unavailable.
 `wait_for_retired_value_backends` waits for admitted backend I/O and construction
 futures to settle; the host bounds this wait and records failure on timeout.
 Source loaders outside backend I/O are fenced rather than drained. Managed

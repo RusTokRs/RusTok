@@ -743,6 +743,19 @@ fn shared_value_backend_retirement_is_runtime_owned() {
 }
 
 #[test]
+fn memory_activation_uses_the_single_factory_and_keeps_cross_target_switch_closed() {
+    let service = source("crates/modules/rustok-cache/src/service.rs");
+    let shared = source("crates/modules/rustok-cache/src/shared_backend.rs");
+    let lifecycle = source("crates/modules/rustok-cache/src/backend_lifecycle.rs");
+    assert!(service.contains("only explicit memory-to-memory cache activation is supported"));
+    assert!(service.contains("candidate.matches(&registry.admission, registry.activation_revision)"));
+    assert!(service.contains("self.build_shared_value_backend(&key).await"));
+    assert!(shared.contains("self.build_shared_value_backend(&key).await"));
+    assert!(lifecycle.contains("replace_quiesced_target("));
+    assert!(lifecycle.contains("self.admission.admit_waiting().await?"));
+}
+
+#[test]
 fn candidate_preparation_is_isolated_from_serving_generation() {
     let target = source("crates/modules/rustok-cache/src/backend_target.rs");
     let service = source("crates/modules/rustok-cache/src/service.rs");
