@@ -13,9 +13,9 @@ async fn exercise_runtime(runtime: &StorageRuntime) -> FenceResult {
     let root = format!("storage-conformance/objects/tenants/{}/", Uuid::new_v4());
     let object = Path::from(format!("{root}object.bin"));
     let aborted = Path::from(format!("{root}aborted.bin"));
-    let multipart = Path::from(format!("{root}completed.bin"));
+    let multipart = Path::from(format!("{root}multipart/completed.bin"));
     let neighbor = Path::from(format!("{}-neighbor/object.bin", root.trim_end_matches('/')));
-    let sibling = Path::from(format!("{root}sibling.bin"));
+    let sibling = Path::from(format!("{root}multipart/sibling.bin"));
     let result: FenceResult = async {
         let first = Bytes::from_static(b"first conditional creator");
         let second = Bytes::from_static(b"second conditional creator");
