@@ -141,32 +141,39 @@ pub async fn start_iggy_journal_publisher(
             if !may_admit_next_worker_operation(&stop) {
                 return result;
             }
-            match result {
-                Err(error) => tracing::warn!(%error, "Iggy journal publisher disconnected"),
+            let error = match result {
+                Err(error) => error,
                 Ok(()) => {
-                    return Err(rustok_core::Error::External(
+                    return Err(Error::External(
                         "Iggy journal publisher stopped before shutdown".into(),
                     ));
                 }
-            }
-            loop {
-                if wait_for_worker_retry_or_stop(RECONCILE_INTERVAL, &mut stop).await {
-                    return Ok(());
-                }
-                match transport
-                    .open_publisher(replication.clone(), broker.clone())
-                    .await
-                {
-                    Ok(opened) => {
-                        publisher = opened;
-                        task_ready.store(true, Ordering::Release);
-                        break;
+            };
+            tracing::warn!(%error, "Iggy journal publisher disconnected");
+            // run() includes reader shutdown. Preserve its error until an
+            // admitted replacement actually supersedes the failed reader.
+            let Some(opened) = reopen_until_stopped(
+                &mut stop,
+                RECONCILE_INTERVAL,
+                Err(error),
+                || {
+                    let transport = transport.clone();
+                    let replication = replication.clone();
+                    let broker = broker.clone();
+                    async move {
+                        let result = transport.open_publisher(replication, broker).await;
+                        if let Err(error) = &result {
+                            tracing::warn!(%error, "Could not reopen the Iggy journal publisher");
+                        }
+                        result
                     }
-                    Err(error) => {
-                        tracing::warn!(%error, "Could not reopen the Iggy journal publisher")
-                    }
-                }
-            }
+                },
+                |publisher| async move { publisher.shutdown().await },
+            ).await? else {
+                return Ok(());
+            };
+            publisher = opened;
+            task_ready.store(true, Ordering::Release);
         }
     });
     Ok(IggyJournalPublisherHandle { task, ready })
@@ -456,13 +463,17 @@ async fn run_topic(
         let reopen_group = group.as_ref();
         let reopen_types = event_types.as_slice();
         let Some(opened) =
-            reopen_until_stopped(&mut stop, RECONCILE_INTERVAL, close, move || async move {
-                let result = reopen_topic(reopen_config, reopen_group, topic, reopen_types).await;
-                if let Err(error) = &result {
-                    tracing::warn!(topic, %error, "Could not reopen Iggy module cursor");
-                }
-                result
-            })
+            reopen_until_stopped(
+                &mut stop, RECONCILE_INTERVAL, close,
+                move || async move {
+                    let result = reopen_topic(reopen_config, reopen_group, topic, reopen_types).await;
+                    if let Err(error) = &result {
+                        tracing::warn!(topic, %error, "Could not reopen Iggy module cursor");
+                    }
+                    result
+                },
+                |cursor| async move { cursor.shutdown().await },
+            )
             .await?
         else {
             return Ok(());
@@ -471,23 +482,36 @@ async fn run_topic(
     }
 }
 
-async fn reopen_until_stopped<T, F>(
+/// Recover the same admitted transport resource. Opening can have external
+/// effects: let it settle, then recheck stop before accepting a replacement.
+/// Only an admitted replacement can supersede the previous failure.
+async fn reopen_until_stopped<T, F, CloseFuture>(
     stop: &mut watch::Receiver<bool>,
     delay: Duration,
-    previous_close: rustok_core::Result<()>,
+    previous_result: rustok_core::Result<()>,
     mut reopen: impl FnMut() -> F,
+    close: impl FnOnce(T) -> CloseFuture,
 ) -> rustok_core::Result<Option<T>>
 where
     F: Future<Output = rustok_core::Result<T>>,
+    CloseFuture: Future<Output = rustok_core::Result<()>>,
 {
     loop {
         if wait_for_worker_retry_or_stop(delay, stop).await {
-            // Without a replacement cursor, this is the terminal close result.
-            // Keep it visible to the runtime drain even if the poll also failed.
-            return previous_close.map(|()| None);
+            return previous_result.map(|()| None);
         }
-        if let Ok(cursor) = reopen().await {
-            return Ok(Some(cursor));
+        if let Ok(resource) = reopen().await {
+            if may_admit_next_worker_operation(stop) {
+                return Ok(Some(resource));
+            }
+            let closed = close(resource).await;
+            return match (previous_result, closed) {
+                (Ok(()), Ok(())) => Ok(None),
+                (Err(error), Ok(())) | (Ok(()), Err(error)) => Err(error),
+                (Err(error), Err(cleanup)) => Err(Error::External(format!(
+                    "{error}; failed to close replacement after shutdown: {cleanup}"
+                ))),
+            };
         }
     }
 }
@@ -590,6 +614,7 @@ mod tests {
             Duration::from_secs(60),
             Err(rustok_core::Error::External("cursor close failed".into())),
             || async { panic!("shutdown must not reopen the cursor") },
+            |_: ()| async { panic!("no replacement to close") },
         ));
         assert!(futures_util::poll!(&mut recovering).is_pending());
         signal.send(true).unwrap();
@@ -606,12 +631,74 @@ mod tests {
     async fn stop_during_backoff_after_a_clean_close_is_not_a_failure() {
         let (signal, mut stop) = watch::channel(true);
         let result: rustok_core::Result<Option<()>> =
-            reopen_until_stopped(&mut stop, Duration::ZERO, Ok(()), || async {
-                panic!("shutdown must not reopen the cursor")
-            })
+            reopen_until_stopped(
+                &mut stop, Duration::ZERO, Ok(()),
+                || async { panic!("shutdown must not reopen the cursor") },
+                |_: ()| async { panic!("no replacement to close") },
+            )
             .await;
         assert_eq!(result.unwrap(), None);
         drop(signal);
+    }
+
+    #[tokio::test]
+    async fn stop_during_reopen_closes_replacement_without_admitting_it() {
+        for close_failed in [false, true] {
+            for previous_failed in [false, true] {
+                let (signal, mut stop) = watch::channel(false);
+                let closed = std::cell::Cell::new(false);
+                let previous_result = if previous_failed {
+                    Err(Error::External("previous failure".into()))
+                } else {
+                    Ok(())
+                };
+                let result = reopen_until_stopped(
+                    &mut stop, Duration::ZERO, previous_result,
+                    || {
+                        signal.send(true).unwrap();
+                        std::future::ready(Ok(42))
+                    },
+                    |resource| {
+                        assert_eq!(resource, 42);
+                        closed.set(true);
+                        std::future::ready(if close_failed {
+                            Err(Error::External("replacement close failed".into()))
+                        } else {
+                            Ok(())
+                        })
+                    },
+                ).await;
+                assert!(closed.get());
+                if previous_failed || close_failed {
+                    let message = result.unwrap_err().to_string();
+                    assert_eq!(message.contains("previous failure"), previous_failed);
+                    assert_eq!(message.contains("replacement close failed"), close_failed);
+                } else {
+                    assert_eq!(result.unwrap(), None);
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn closed_stop_channel_during_reopen_closes_replacement() {
+        let (signal, mut stop) = watch::channel(false);
+        let mut signal = Some(signal);
+        let closed = std::cell::Cell::new(false);
+        let result = reopen_until_stopped(
+            &mut stop, Duration::ZERO, Ok(()),
+            || {
+                drop(signal.take());
+                std::future::ready(Ok(42))
+            },
+            |resource| {
+                assert_eq!(resource, 42);
+                closed.set(true);
+                std::future::ready(Ok(()))
+            },
+        ).await.unwrap();
+        assert!(closed.get());
+        assert_eq!(result, None);
     }
 
     #[tokio::test]
@@ -630,6 +717,7 @@ mod tests {
                     Ok("replacement")
                 })
             },
+            |_| async { panic!("admitted replacement must not close") },
         )
         .await
         .unwrap();
