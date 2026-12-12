@@ -750,6 +750,11 @@ fn validate_upload_request(request: &MediaUploadRequest) -> Result<(), PortError
             format!("media upload content exceeds the {DEFAULT_MAX_SIZE}-byte limit"),
         ));
     }
+    // Both transports must admit the same metadata before writing a receipt.
+    crate::service::normalize_upload_content_type(&request.content_type)
+        .map_err(media_error_to_port_error)?;
+    crate::service::normalize_owner_module(request.owner_module.as_deref())
+        .map_err(media_error_to_port_error)?;
     Ok(())
 }
 

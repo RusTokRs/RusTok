@@ -455,14 +455,21 @@ fn validate_upload_policy(input: &UploadInput) -> Result<(u64, VerifiedMediaType
     Ok((size, media_type))
 }
 
-fn verify_media_type(declared: &str, data: &[u8]) -> Result<VerifiedMediaType> {
+pub(crate) fn normalize_upload_content_type(declared: &str) -> Result<String> {
     let normalized = declared
         .split(';')
         .next()
         .unwrap_or_default()
         .trim()
         .to_ascii_lowercase();
+    if !is_supported_declared_type(&normalized) {
+        return Err(MediaError::UnsupportedMimeType(normalized));
+    }
+    Ok(normalized)
+}
 
+fn verify_media_type(declared: &str, data: &[u8]) -> Result<VerifiedMediaType> {
+    let normalized = normalize_upload_content_type(declared)?;
     let candidate = match normalized.as_str() {
         "image/jpeg" if starts_with(data, &[0xff, 0xd8, 0xff]) => Some(VerifiedMediaType {
             mime_type: "image/jpeg",
@@ -543,17 +550,9 @@ fn verify_media_type(declared: &str, data: &[u8]) -> Result<VerifiedMediaType> {
         _ => None,
     };
 
-    candidate.ok_or_else(|| {
-        if normalized == "image/svg+xml" || normalized.ends_with("+xml") {
-            MediaError::UnsupportedMimeType(normalized)
-        } else if is_supported_declared_type(&normalized) {
-            MediaError::InvalidMediaContent {
-                declared: normalized,
-                reason: "file signature does not match the declared media type".to_string(),
-            }
-        } else {
-            MediaError::UnsupportedMimeType(normalized)
-        }
+    candidate.ok_or_else(|| MediaError::InvalidMediaContent {
+        declared: normalized,
+        reason: "file signature does not match the declared media type".to_string(),
     })
 }
 
@@ -1161,16 +1160,7 @@ impl MediaService {
                 max: DEFAULT_MAX_SIZE,
             });
         }
-        let content_type = input
-            .content_type
-            .split(';')
-            .next()
-            .unwrap_or_default()
-            .trim()
-            .to_ascii_lowercase();
-        if !is_supported_declared_type(&content_type) {
-            return Err(MediaError::UnsupportedMimeType(content_type));
-        }
+        let content_type = normalize_upload_content_type(&input.content_type)?;
 
         let owner_module = normalize_owner_module(input.owner_module.as_deref())?;
         if let Some(existing) = UploadSessionEntity::find_by_id(id)

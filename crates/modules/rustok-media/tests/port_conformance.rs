@@ -248,6 +248,30 @@ async fn exercise_provider(
         1
     );
 
+    // The same control-plane validation applies to embedded and gRPC callers
+    // even when the selected backend is the owner-streaming transport.
+    for (content_type, owner_module, expected_code) in [
+        ("text/html", None, "media.unsupported_mime_type"),
+        ("image/svg+xml", None, "media.unsupported_mime_type"),
+        ("image/png", Some("../forum"), "media.invalid_owner_module"),
+    ] {
+        let error = write
+            .prepare_upload(
+                write_context(tenant_id, "invalid-prepare"),
+                MediaUploadRequest {
+                    original_name: "next.png".to_string(),
+                    content_type: content_type.to_string(),
+                    content_length: Some(128),
+                    owner_module: owner_module.map(str::to_string),
+                },
+            )
+            .await
+            .expect_err("invalid upload metadata must fail before transport selection");
+        assert_eq!(error.kind, PortErrorKind::Validation);
+        assert_eq!(error.code, expected_code);
+        assert!(!error.retryable);
+    }
+
     let upload_target = write
         .prepare_upload(
             write_context(tenant_id, "prepare"),
