@@ -11,40 +11,40 @@ language: markdown
 
 - Decision: [Module presets and installation defaults](../../DECISIONS/2026-12-08-module-presets.md).
 - Original planning baseline (2026-12-08) was `412b3ef775e7d8968d226ff42b8869f5532c54d6`.
-- **0 / 10 full acceptance stages closed** as of 2026-12-12. The catalog, initial preview, four automatic AI connectors and a limited additive build queue exist. All three pilot manifests pass server feature selection. HTTP and CLI apply still lack deployment support.
-- **Pilot and next target.** Follow [Core and Digital Keys](#current-pilot-and-digital-keys). Verify Core (13), generic Digital Keys (16) and the project variant (17) separately. The earlier 14-owner fixture cannot establish either current Digital Keys target.
+- **0 / 10 full acceptance stages closed** as of 2026-12-12. The catalog, initial preview, four automatic AI connectors and a limited additive build queue exist. Both pilot manifests pass server feature selection. HTTP and CLI apply still lack deployment support.
+- **Pilot and next target.** Follow [Core and Digital Case](#current-pilot-and-digital-case): Core (13) and Digital Case (17). DigiSeller is a tenant-toggleable Digital Case adapter, not a third build.
 - **Reducing modules and connectors.** Start with the [execution order](#83-execution-order). The target is zero separately installed first-party modules whose only job is to connect two owners. The current four AI connectors remain governed by the accepted decision until the replacement is approved and each operation is verified.
-- [Current selector results](#selector-recheck-for-the-seven-profiles) supersede the [initial review](#composition-review-on-2026-12-12) for feature selection. The ten MP stages remain the full acceptance record.
+- [Current selector results](#native-selector-recheck) supersede the [initial review](#composition-review-on-2026-12-12) for feature selection. The ten MP stages remain the full acceptance record.
 
 This is the separate feature plan for functional module sets, initial composition, optional infrastructure selection and demo content. It complements the [module control-plane plan](module-control-plane-consolidation-plan.md) and [installer owner plan](../../crates/utils/rustok-installer/docs/implementation-plan.md); it does not replace them, their lifecycle work, or any audit ledger. Track preset delivery here; owner plans link here rather than maintain competing checklists.
 
-## Current pilot and Digital Keys
+## Current pilot and Digital Case
 
-**Digital Keys** is the selected build name for the digital-keys use case. Its target is the thirteen Core owners plus `digital_key`, `accounting` and `media` (16 registered modules). Shared `rustok-storage` is host infrastructure, not a seventeenth module. Core stays at 13 without the Media runtime. Media is selected for supplier documents, cards and photographs. Attachments that contain redeemable keys must stay private and respect the owner's existing disclosure permissions; do not route them through public asset delivery. Selecting Media does not by itself implement attachment workflows.
+[Digital Case](../../modules.digital-case.toml) includes the thirteen Core
+owners plus Digital Keys, Accounting, Media and the DigiSeller adapter
+(17 registered modules). Shared `rustok-storage` is host infrastructure,
+not an extra module. Attachments that contain redeemable keys must stay
+private and respect the owner's existing disclosure permissions.
+Selecting Media does not by itself implement attachment workflows.
 
-The [project variant](../../modules.digital-keys-digiseller.toml) adds the separate
-optional DigiSeller connector (17 registered modules). The
-[generic variant](../../modules.digital-keys.toml) selects 16 and omits it.
-The server requires an explicit tenant and existing seller Service app
-binding before mounting callbacks. Keep the standalone process until the
-same receipts and disclosure audit have been verified across cutover.
-See the [connector owner plan](../../crates/modules/rustok-digiseller-connector/docs/implementation-plan.md).
+DigiSeller is enabled by default in this composition for the current project,
+but callbacks require the authorized seller Service app and tenant binding.
+An operator can disable and re-enable it for that tenant without rebuilding
+Digital Case. Keep the standalone launcher available until paid order retry
+and disclosure evidence have been verified across cutover. See the
+[connector owner plan](../../crates/modules/rustok-digiseller-connector/docs/implementation-plan.md).
 
-The initial 14-owner baseline did not include Media. The revised compositions
-still use external Next.js Admin without an embedded storefront. Keep the
-Distribution posting adapter and external Magento integration unchanged.
+The two compositions use external Next.js Admin without an embedded
+storefront. Keep the Distribution posting adapter and external Magento
+integration unchanged.
 
-- [x] **Feature selection.** The release CLI selects the server features for Core and both Digital Keys variants. See the [selector recheck](#selector-recheck-for-the-seven-profiles). The compiled registry, dependency isolation and deployment still need verification.
-- [ ] **Repair the release regression.** The [CLI test](../../crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs)
-  `dedicated_keys_release_adds_only_two_modules_to_core` still expects
-  14 entries and omits `mod-media`. Replace that assumption with three
-  exact-set assertions. Preserve all 13 Core specifications. Generic
-  adds only `digital_key`, `accounting` and `media`. The project variant
-  adds only `digiseller_connector` to generic. Verify both manifest slugs
-  and selected features, including the absence of AI, Flex and DigiSeller
-  from the generic selection. Verify callback routes separately in both
-  deployments with and without an authorized seller binding.
-- [ ] **Fresh deployment acceptance:** build and start each reviewed target against a separate disposable PostgreSQL database. Verify the registry after migration and restart (13 Core, 16 generic, 17 project), Core auth and Outbox, no embedded storefront, and no active optional infrastructure. No demo data. Record failures before widening the test matrix.
+- **Feature selection:** verify Core and Digital Case with exact module and
+  feature sets. Only Digital Case includes DigiSeller.
+- **Fresh deployment acceptance:** start each target against a separate
+  disposable PostgreSQL database; check registry membership after migration
+  and restart, Core auth and Outbox without a broker, and the DigiSeller
+  toggle on the same Digital Case server.
+
 - [ ] **One business flow:** on the dedicated target, import synthetic keys, issue a test unit, post its document through the existing Accounting adapter, and replay posting to verify no duplicates. Verify the document in the existing Admin workspace. No live Magento, provider traffic or new connector module is needed for this first pass.
 - [ ] **Installer execution:** carry the reviewed composition into the existing owner-controlled bundle rollout and verify apply, convergence and recovery before calling this a supported installer path. Until then retain the HTTP/CLI refusal and use the documented explicit build for the pilot.
 
@@ -52,7 +52,7 @@ Distribution posting adapter and external Magento integration unchanged.
 
 Use the [dedicated Cargo manifest](../../crates/modules/rustok-ai-athanor/Cargo.toml)
 for this tool. It is a separate build, outside the ten functional presets
-and seven platform manifests. [The operator guide](../../crates/modules/rustok-ai-athanor/README.md)
+and the platform manifests. [The operator guide](../../crates/modules/rustok-ai-athanor/README.md)
 explains how to view an indexed project's graph locally. The
 [decision](../../DECISIONS/2026-12-12-standalone-athanor-build.md) supersedes
 the earlier default retrieval provider choice.
@@ -109,8 +109,7 @@ packages. Preserve their upgrade history while splitting those boundaries.
 
 ### Why unselected Content, Pricing and Product compile
 
-The inverse normal Cargo graph for Core (also reproduced in both Digital
-Keys profiles) leads to the [shared migrator](../../crates/utils/rustok-migrations/Cargo.toml),
+The inverse normal Cargo graph for Core (also reproduced in Digital Case) leads to the [shared migrator](../../crates/utils/rustok-migrations/Cargo.toml),
 not to a preset or Events. Server startup depends on `rustok-migrations`
 directly, and installer persistence enables its `composition` feature.
 The [migration inventory](../../crates/utils/rustok-migrations/src/lib.rs)
@@ -141,7 +140,7 @@ Content, Pricing, Product and their inbound module dependencies now expose
 the historical migration sources through owner-local `migrations` features.
 The same boundary covers Accounting, Cart, Customer, Fulfillment,
 Marketplace Seller, Navigation, Payment, Region, Social Graph, Taxonomy and
-Workflow. Accounting uses its runtime in both Digital Keys profiles but only
+Workflow. Accounting uses its runtime in Digital Case but only
 its migration source in Core. Navigation's Starter driver is selected with
 Navigation; built-in seeds omit it when unavailable and authored blueprints
 fail before writes. The Content bridge is no longer an unconditional host
@@ -172,7 +171,7 @@ roots in [the server manifest](../../apps/server/Cargo.toml): direct
 and Outbox's `iggy` feature (also enabled by `profile-control`). The direct
 Iggy Connector migration feature preserves schema; it is not sufficient to
 explain the broker SDK. The pilot preflight reports all detected edges for
-all three profiles before starting any server build.
+both pilot profiles before starting any server build.
 
 | Boundary | Current paths | Separation |
 | --- | --- | --- |
@@ -679,7 +678,7 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
    across preview, candidate, [release CLI](../../crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs)
    and [worker](../../crates/workers/rustok-static-distribution-worker/src/job/native_plan.rs).
    The CLI, server and worker now call `composition_roots` with the requested
-   embedding flags. The [selector recheck](#selector-recheck-for-the-seven-profiles)
+   embedding flags. The [selector recheck](#native-selector-recheck)
    passed for all three pilots. Verify worker and server parity separately.
    Keep live membership admission separate from feature selection. Automate the
    [matrix below](#composition-review-on-2026-12-12) and require zero unexpected
@@ -843,17 +842,13 @@ exposed a second failure. The check missed all four features inside
 `native-default-connectors`. Preserve the shipped tenant choices when fixing
 both checks.
 
-### Selector recheck for the seven profiles
+### Native selector recheck
 
-At `fed529456d` the release CLI matched the expected local `mod-*` feature
-sets for all [seven checked-in profiles](#81-baseline-and-success-criteria).
-This comparison covers modules with a corresponding server feature.
-Each of the three pilot manifests selects `redis-cache` and `mod-translation`. Generic
-Digital Keys adds Accounting, Media and Digital Keys. The project variant
-adds only DigiSeller to that set. Reproduce those three checks with
+The release CLI selects `redis-cache` and `mod-translation` for both pilot
+manifests. Digital Case adds Accounting, Media, Digital Keys and DigiSeller.
 
 ```sh
-for manifest in modules.browser-smoke.toml modules.digital-keys.toml modules.digital-keys-digiseller.toml
+for manifest in modules.browser-smoke.toml modules.digital-case.toml
 do
   cargo run --locked -p rustok-manifest --bin rustok-release-composition -- \
     server "$manifest" apps/server/Cargo.toml || exit 1
@@ -909,13 +904,12 @@ runs. Tenant choices about these integrations are real state.
 | `modules.toml.example` | 71 | 4 | Media pair off, other three on | 67 |
 | `modules.runtime-local.toml` | 56 | 4 | All four on | 52 |
 | `modules.local.toml` | 15 | 0 | None | 15 |
-| `modules.browser-smoke.toml` | 12 | 0 | None | 12 |
-| `modules.digital-keys.toml` | 15 | 0 | None | 15 |
-| `modules.digital-keys-digiseller.toml` | 16 | 0 | None | 16 |
+| `modules.browser-smoke.toml` | 13 | 0 | None | 13 |
+| `modules.digital-case.toml` | 17 | 0 | None | 17 |
 
 The stock manifest previously included Digital Keys. Moving that owner to
 a dedicated build explains the change from 71 to 70. Count no AI migration
-credit for it. Neither Digital Keys profile includes Flex. Run the field
+credit for it. Digital Case does not include Flex. Run the field
 editing cases in section 8.4 with an explicit additional Flex selection.
 
 The following arithmetic uses the [ten preset roots](#2-initial-preset-catalog-owner-source-pending-verification),
@@ -1407,4 +1401,4 @@ MP gate for missing runtime, client or rollout evidence.
 | Date and main SHA | Operation and MP stage | Before → after modules, crates and features | Saved intent and work reconciled | Commands, test counts and observed results | Blocker or next action |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-12, `d567218be3` | Baseline for MP-02/03/05 | Four AI pair modules and four pair crates remain | No conversion performed | Metadata counts in section 8.1 | P0, decision and behavior tests pending |
-| 2026-12-12, `fed529456d` | MP-02/03/05 recheck | Four pairs remain. Stock membership changed independently to 70. | No conversion performed | 23 Manifest library tests, 5 of 6 release CLI tests, 8 feature tests and 7 removal tests passed. See [selector results](#selector-recheck-for-the-seven-profiles). | Repair the 14-owner expectation, the six tenant-default edges still rejected by `verify:manifest`, embedded Admin selection and [two Blog checks](#checks-to-repair-before-moving-blog). |
+| 2026-12-12, `fed529456d` | MP-02/03/05 recheck | Four pairs remain. Stock membership changed independently to 70. | No conversion performed | 23 Manifest library tests, 5 of 6 release CLI tests, 8 feature tests and 7 removal tests passed. See [selector results](#native-selector-recheck). | Repair the 14-owner expectation, the six tenant-default edges still rejected by `verify:manifest`, embedded Admin selection and [two Blog checks](#checks-to-repair-before-moving-blog). |

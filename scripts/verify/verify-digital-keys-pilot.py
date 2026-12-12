@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One disposable PostgreSQL acceptance run for Core, Digital Keys and DigiSeller."""
+"""One disposable PostgreSQL acceptance run for Core and Digital Case."""
 
 import argparse
 import base64
@@ -25,8 +25,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[2]
 MANIFESTS = {
     "core": "modules.browser-smoke.toml",
-    "keys": "modules.digital-keys.toml",
-    "seller": "modules.digital-keys-digiseller.toml",
+    "digital_case": "modules.digital-case.toml",
 }
 CORE_FEATURES = {"redis-cache", "mod-translation"}
 EMAIL = "digital-pilot@example.invalid"
@@ -113,9 +112,9 @@ def build_servers(destination):
         features = run("cargo", "run", "--locked", "--quiet", "-p", "rustok-manifest",
                        "--bin", "rustok-release-composition", "--", "server", manifest,
                        "apps/server/Cargo.toml", env=env, output=True).strip()
-        expected = CORE_FEATURES if name == "core" else CORE_FEATURES | {"mod-accounting", "mod-digital_key", "mod-media"}
-        if name == "seller":
-            expected |= {"mod-digiseller_connector"}
+        expected = CORE_FEATURES
+        if name == "digital_case":
+            expected = expected | {"mod-accounting", "mod-digital_key", "mod-media", "mod-digiseller_connector"}
         require(set(features.split(",")) == expected, f"{name}: unexpected pilot feature set: {features}")
         violations.extend(f"[{name}] {edge}" for edge in optional_graph_violations(features, env))
         selections.append((name, features, env.copy()))
@@ -342,14 +341,14 @@ def pilot(bins, work, db, config, jwt):
         expected = set(modules)
         required = {"modules", "auth", "rbac", "tenant", "cache", "channel", "email",
                     "index", "search", "outbox", "events", "iggy_connector", "translation"}
-        selected = required if name == "core" else required | {"digital_key", "accounting", "media"}
-        if name == "seller":
-            selected |= {"digiseller_connector"}
+        selected = required if name == "core" else required | {
+            "digital_key", "accounting", "media", "digiseller_connector",
+        }
         require(expected == selected, f"{name}: unexpected pilot manifest membership")
         require({slug for slug, spec in modules.items() if spec.get("required")} == required,
                 f"{name}: unexpected required membership")
         profile_env.update(DATABASE_URL=f"{db}/{name}", RUSTOK_MODULES_MANIFEST=str(manifest))
-        if name != "core":
+        if name == "digital_case":
             profile_env["RUSTOK_DIGITAL_KEY_KEYRING"] = json.dumps({
                 "active": "pilot",
                 "encryption": {"pilot": {"resolver": "env", "key": "PILOT_ENCRYPTION"}},
@@ -361,18 +360,18 @@ def pilot(bins, work, db, config, jwt):
             token = login(base, password)
             registry(base, token, expected)
             http(base, "/supplier/stock", payload={}, status=404)
-            if name != "core":
+            if name == "digital_case":
                 bridge = create_bridge(base, token)
                 # Read the disposable host's own login token only to configure its fixture.
                 segment = token.split(".")[1]
                 tenant_id = json.loads(base64.urlsafe_b64decode(segment + "=" * (-len(segment) % 4)))["tenant_id"]
-        if name != "core":
+        if name == "digital_case":
             profile_env["RUSTOK_DIGITAL_KEY_STORES"] = json.dumps({
                 bridge["app"]["clientId"]: {"store_id": "pilot", "pools": [POOL],
                                              "issue_on_delivery": False},
             })
-        supplier_secret = secrets.token_hex(24)
-        if name == "seller":
+        if name == "digital_case":
+            supplier_secret = secrets.token_hex(24)
             profile_env.update(
                 DIGISELLER_TENANT_ID=tenant_id, RUSTOK_CLIENT_ID=bridge["app"]["clientId"],
                 RUSTOK_CLIENT_SECRET=bridge["clientSecret"], RUSTOK_STORE_ID="pilot",
@@ -384,8 +383,9 @@ def pilot(bins, work, db, config, jwt):
         with host(bins / name, profile_env, work, f"{name}-restart") as base:
             token = login(base, password)
             registry(base, token, expected)
-            if name != "seller":
+            if name == "core":
                 http(base, "/supplier/stock", payload={}, status=404)
+                continue
 
             def supplier_check():
                 signed = sha256(f"pilot:1:{supplier_secret}".encode()).hexdigest()
@@ -400,9 +400,8 @@ def pilot(bins, work, db, config, jwt):
                 require(http(base, "/supplier/stock", payload=request) == reply,
                         "native supplier did not recover after re-enabling it")
 
-            if name != "core":
-                print(f"[{name}] import, issue and replay Accounting posting", flush=True)
-                exercise_keys(base, token, bridge, supplier_check if name == "seller" else None)
+            print(f"[{name}] import, issue and replay Accounting posting", flush=True)
+            exercise_keys(base, token, bridge, supplier_check)
 
 
 def main():
@@ -410,7 +409,7 @@ def main():
     parser.add_argument("--pg-bin", type=Path, default=None)
     parser.add_argument("--pg-share", type=Path, help="PostgreSQL share directory for relocated binaries")
     binaries = parser.add_mutually_exclusive_group()
-    binaries.add_argument("--binaries", type=Path, help="reuse previously built 'core', 'keys' and 'seller' binaries")
+    binaries.add_argument("--binaries", type=Path, help="reuse previously built 'core' and 'digital_case' binaries")
     binaries.add_argument("--save-binaries", type=Path, help="save built binaries to a new directory for a repeat run")
     args = parser.parse_args()
     initdb = shutil.which("initdb")
@@ -435,7 +434,7 @@ def main():
             require((bins / name).is_file(), f"missing server binary: {name}")
         with postgres(pg_bin, args.pg_share, work) as db:
             pilot(bins, work, db, work / "config", jwt)
-    print("PASS: Core (13), Digital Keys (16), DigiSeller (17), restart, connector toggle and exactly-one posting")
+    print("PASS: Core (13), Digital Case (17), restart, DigiSeller toggle and exactly-one posting")
 
 
 if __name__ == "__main__":

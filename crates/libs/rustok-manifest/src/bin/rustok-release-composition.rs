@@ -322,28 +322,37 @@ mod tests {
     }
 
     #[test]
-    fn dedicated_keys_release_adds_only_two_modules_to_core() {
+    fn digital_case_adds_four_owners_to_core_and_enables_digiseller_by_default() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let args = |filename: &str| [
             OsString::from("server"),
             root.join(filename).into_os_string(),
             root.join("apps/server/Cargo.toml").into_os_string(),
         ];
-        let keys_path = "modules.digital-keys.toml";
-        let keys_manifest = load_modules_manifest(&root.join(keys_path)).unwrap();
+        let case_path = "modules.digital-case.toml";
+        let case = load_modules_manifest(&root.join(case_path)).unwrap();
         let core_path = "modules.browser-smoke.toml";
-        let core_manifest = load_modules_manifest(&root.join(core_path)).unwrap();
-        assert_eq!(core_manifest.modules.len(), 12);
-        assert_eq!(keys_manifest.modules.len(), 14);
-        for (slug, spec) in &core_manifest.modules {
-            assert_eq!(keys_manifest.modules.get(slug), Some(spec), "{slug}");
+        let core = load_modules_manifest(&root.join(core_path)).unwrap();
+        let added = ["accounting", "digital_key", "digiseller_connector", "media"];
+        assert_eq!(core.modules.len(), 13);
+        assert_eq!(case.modules.len(), 17);
+        for (slug, spec) in &core.modules {
+            assert_eq!(case.modules.get(slug), Some(spec), "{slug}");
         }
-        let keys = features(&args(keys_path)).unwrap();
-        let core = features(&args(core_path)).unwrap();
-        assert_eq!(core, ["redis-cache", "mod-translation"]);
         assert_eq!(
-            keys,
-            ["redis-cache", "mod-accounting", "mod-translation", "mod-digital_key"]
+            case.modules.keys().filter(|slug| !core.modules.contains_key(*slug))
+                .map(String::as_str).collect::<BTreeSet<_>>(),
+            BTreeSet::from(added)
+        );
+        let enabled = case.settings.unwrap().default_enabled.unwrap();
+        assert_eq!(enabled.iter().map(String::as_str).collect::<BTreeSet<_>>(), BTreeSet::from(added));
+        assert_eq!(features(&args(core_path)).unwrap(), ["redis-cache", "mod-translation"]);
+        assert_eq!(
+            features(&args(case_path)).unwrap(),
+            [
+                "redis-cache", "mod-accounting", "mod-translation", "mod-media",
+                "mod-digital_key", "mod-digiseller_connector",
+            ]
         );
         assert!(!native_build::supports_native_membership_candidate("digital_key"));
     }

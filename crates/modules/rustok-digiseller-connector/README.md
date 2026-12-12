@@ -14,11 +14,12 @@ Digital Keys remains the owner of inventory, assignment and disclosure audit.
 - The native module declares a Digital Keys dependency. It has no migrations,
   database, UI, or independent listener.
 
-## Native project profile
+## Digital Case integration
 
-Build RusToK with [modules.digital-keys-digiseller.toml](../../../modules.digital-keys-digiseller.toml).
-Core and generic Digital Keys do not compile this connector. With the project
-artifact, leave DIGISELLER_TENANT_ID unset to omit the callbacks entirely.
+Build RusToK with [modules.digital-case.toml](../../../modules.digital-case.toml).
+Digital Case includes this adapter; there is no separate DigiSeller build.
+Core does not compile it. In Digital Case it can be disabled by tenant policy,
+or omit the tenant binding to leave its callbacks unmounted.
 
 1. Enable OAuth Service apps. Set DIGISELLER_TENANT_ID to the intended RusToK
    tenant UUID. Keep the existing RUSTOK_CLIENT_ID, RUSTOK_CLIENT_SECRET and

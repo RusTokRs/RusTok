@@ -597,8 +597,7 @@ mod tests {
             include_str!("../../../../modules.toml.example"),
             include_str!("../../../../modules.runtime-local.toml"),
             include_str!("../../../../modules.browser-smoke.toml"),
-            include_str!("../../../../modules.digital-keys.toml"),
-            include_str!("../../../../modules.digital-keys-digiseller.toml"),
+            include_str!("../../../../modules.digital-case.toml"),
         ] {
             let modules = manifest_modules(content);
             let actual: BTreeSet<_> = modules

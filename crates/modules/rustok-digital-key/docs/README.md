@@ -14,24 +14,25 @@ Magento sells and sends emails using only the per-invoice delivery response.
 
 ## Host setup
 
-1. For the dedicated Digital Keys and Accounting installation, use
-   [modules.digital-keys.toml](../../../../modules.digital-keys.toml).
-   It selects the twelve Core owners plus Digital Keys, Accounting and Media,
+1. For the Digital Case installation, use
+   [modules.digital-case.toml](../../../../modules.digital-case.toml).
+   It selects the thirteen Core owners plus Digital Keys, Accounting, Media and the DigiSeller adapter,
    with external Next.js Admin and no embedded storefront. The existing
    Distribution posting adapter is available when both owners are present;
    Magento remains a separately configured external client, not a server module.
    The stock Cargo build does not include Digital Keys. From the workspace root:
 
    ```sh
-   export RUSTOK_MODULES_MANIFEST="$PWD/modules.digital-keys.toml"
+   export RUSTOK_MODULES_MANIFEST="$PWD/modules.digital-case.toml"
    features=$(cargo run --locked -q -p rustok-manifest --bin rustok-release-composition -- \
      server "$RUSTOK_MODULES_MANIFEST" apps/server/Cargo.toml) &&
    cargo build --locked -p rustok-server --bin rustok-server --release \
      --no-default-features --features "$features"
    ```
 
-   For the project that uses DigiSeller, use the [optional connector profile](../../../../modules.digital-keys-digiseller.toml)
-   and its [tenant binding instructions](../../rustok-digiseller-connector/README.md).
+   DigiSeller is included in Digital Case, not a separate profile. Follow its
+   [tenant binding instructions](../../rustok-digiseller-connector/README.md) to use it,
+   or disable it for the tenant without rebuilding.
 
    Apply the platform migrations and configure the target tenant and external
    Admin. A feature plan alone does not install or start a deployment.
