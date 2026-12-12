@@ -570,3 +570,72 @@ is a valid observation. No network, AWS mutation, signing or credential
 issuance occurs. Regression source:
 `python3 -m unittest discover -s . -p 'test_aws_cloudtrail_sts_observation.py'`.
 Tests and live AWS validation were not run during implementation.
+
+## Offline ordinary CloudTrail digest-chain authentication
+
+`aws-cloudtrail-digest-chain.py` independently checks the RSA SHA-256
+signature of each selected digest, the signed S3 location, the previous
+digest location and uncompressed hash, and every referenced log's exact
+uncompressed hash. It additionally pins local compressed bytes and checks
+contiguous delivery intervals. The newest digest signature must come
+from original S3 object metadata; previous signatures come from the
+authenticated successor. No JSON reserialization is used for AWS hashes.
+
+This is a deliberately narrow offline verifier: one commercial account,
+region, trail, home region and bucket, ordinary (not backfill) digests,
+newest to oldest, with an exact delivery interval and a predecessor link
+even at the lower boundary. Starting or restarted chains, moved objects,
+backfill filenames, unsupported paths and missing references are rejected.
+Empty signed hourly digests are accepted. A delivery interval is not an
+event-time completeness assertion. In particular, the reviewer must
+separately establish backfill coverage, original S3 provenance, historical
+trail settings and all required accounts and regions.
+
+The reviewed chain manifest has exactly these fields:
+```json
+{
+  "schema": "rustok-aws-cloudtrail-digest-chain-v1",
+  "deployment_id": "11111111-1111-4111-8111-111111111111",
+  "account": "123456789012",
+  "region": "us-east-1",
+  "home_region": "us-east-1",
+  "trail": "review-trail",
+  "bucket": "archive-bucket",
+  "prefix": "AWSLogs/123456789012/",
+  "delivery_start": "2026-01-01T00:00:00Z",
+  "delivery_end": "2026-01-01T02:00:00Z",
+  "head_signature": "<hex from x-amz-meta-signature>",
+  "digests": [{"name":"local-digest.json.gz","object":"<original S3 key>","sha256":"sha256:<compressed hex>"}],
+  "logs": [{"name":"local-log.json.gz","object":"<original S3 key>","sha256":"sha256:<compressed hex>"}]
+}
+```
+
+The separately trusted key bundle uses schema
+`rustok-aws-cloudtrail-public-keys-v1`, `region`, and `keys` (each
+with `fingerprint`, `valid_from`, `valid_until` in exact UTC seconds and
+`der_base64` from the CloudTrail ListPublicKeys response). Obtain keys
+from the authenticated regional AWS API with complete pagination; normalize
+only timestamps and field names. Pin the bundle's SHA-256 independently
+of the untrusted archive selection. Do not accept a caller-selected trust
+root. Preserve source versions and metadata separately. Use a protected
+Linux reviewer installation with OpenSSL 3 and pinned actual executable,
+libraries and all parent directories.
+
+```sh
+umask 077
+python3 -I -B aws-cloudtrail-digest-chain.py \
+  --archive-dir "$PRIVATE_ARCHIVE" --manifest "$CHAIN_MANIFEST" \
+  --manifest-sha256 "$CHAIN_SHA256" --trusted-keys "$PINNED_KEYS" \
+  --trusted-keys-sha256 "$KEY_BUNDLE_SHA256" --openssl /usr/bin/openssl \
+  --openssl-sha256 "$PINNED_OPENSSL_SHA256" > "$PRIVATE_DIR/chain-report.json"
+```
+
+Only successful exit and exact stdout-byte hash are accepted. The
+`verified_log_files` array binds the exact compressed names/digests that
+can be used in the STS selection; check equality rather than trusting an
+arbitrary subset. The report explicitly denies admission authority and
+historical completeness. See [AWS custom validation](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-custom-validation.html)
+and [digest structure](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-digest-file-structure.html).
+No AWS network calls, mutations, signing or revocation. Regression source:
+`python3 -m unittest discover -s . -p 'test_aws_cloudtrail_digest_chain.py'`.
+Tests and live provider validation were not run during implementation.

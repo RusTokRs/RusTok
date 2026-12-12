@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""Verify a bounded ordinary CloudTrail digest chain against pinned AWS keys.
+
+Offline only. A successful result authenticates the selected digest/log bytes
+relative to independently obtained keys. It cannot establish S3 provenance,
+backfill coverage, event completeness, effective permissions or revocation.
+"""
+import argparse
+import base64
+import binascii
+import datetime as dt
+import gzip
+import hashlib
+import importlib.util
+import io
+import os
+from pathlib import Path
+import re
+import sys
+import tempfile
+import time
+
+_DIR = Path(__file__).resolve().parent
+
+
+def load_sibling(name, filename):
+    spec = importlib.util.spec_from_file_location(name, _DIR / filename)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+obs = load_sibling("sts_observation", "aws-cloudtrail-sts-observation.py")
+transport = load_sibling("iam_observation", "aws-iam-principal-inventory.py")
+Error = obs.ObservationError
+SCHEMA = "rustok-aws-cloudtrail-digest-chain-v1"
+KEY_SCHEMA = "rustok-aws-cloudtrail-public-keys-v1"
+REPORT_SCHEMA = "rustok-aws-cloudtrail-chain-observation-v1"
+MAX_DIGESTS = 1024
+MAX_KEYS = 128
+MAX_DIGEST_BYTES = 4 * 1024 * 1024
+MAX_TOTAL = 512 * 1024 * 1024
+MAX_REPORT = 16 * 1024 * 1024
+REGION = re.compile(r"(?:us|eu|ap|sa|ca|me|af|il|mx)-[a-z]+-[0-9]+")
+TRAIL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{2,127}")
+BUCKET = re.compile(r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]")
+PREFIX = re.compile(r"(?:[A-Za-z0-9_.-]+/)*AWSLogs/(?:o-[a-z0-9]+/)?[0-9]{12}/")
+HEX64 = re.compile(r"[0-9a-f]{64}")
+FINGERPRINT = re.compile(r"[0-9a-f]{32}")
+SIGNATURE = re.compile(r"(?:[0-9a-f]{2}){256,512}")
+EXACT_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+def require(condition, message):
+    if not condition:
+        raise Error(message)
+
+
+def checked_time(value):
+    require(obs.match(EXACT_TIME, value), "expected exact UTC timestamp")
+    result = obs.timestamp(value)
+    require(result is not None, "invalid UTC timestamp")
+    return result
+
+
+def committed(raw, expected):
+    require(obs.match(obs.DIGEST, expected) and obs.digest(raw) == expected,
+            "reviewed input commitment mismatch")
+    return obs.parse(raw)
+
+
+def shape(value, keys):
+    return isinstance(value, dict) and set(value) == set(keys)
+
+
+def unpack(raw, limit):
+    try:
+        with gzip.GzipFile(fileobj=io.BytesIO(raw)) as handle:
+            result = handle.read(limit + 1)
+    except (OSError, EOFError, ValueError) as exc:
+        raise Error("invalid gzip archive") from exc
+    require(len(result) <= limit, "decompressed input exceeds bound")
+    return result
+
+
+def load_keys(raw, expected, region):
+    value = committed(raw, expected)
+    require(shape(value, ("schema", "region", "keys"))
+            and value["schema"] == KEY_SCHEMA and value["region"] == region
+            and isinstance(value["keys"], list) and 1 <= len(value["keys"]) <= MAX_KEYS,
+            "invalid trusted regional key bundle")
+    result = {}
+    for item in value["keys"]:
+        require(shape(item, ("fingerprint", "valid_from", "valid_until", "der_base64"))
+                and obs.match(FINGERPRINT, item["fingerprint"])
+                and item["fingerprint"] not in result
+                and isinstance(item["der_base64"], str) and len(item["der_base64"]) <= 2048,
+                "invalid or duplicate public key")
+        start, end = checked_time(item["valid_from"]), checked_time(item["valid_until"])
+        require(start < end, "invalid public key validity interval")
+        try:
+            der = base64.b64decode(item["der_base64"], validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise Error("invalid public key encoding") from exc
+        require(256 <= len(der) <= 1024, "invalid RSA public key size")
+        result[item["fingerprint"]] = (start, end, der)
+    return result
+
+
+class OpenSslVerifier:
+    """Use deployment-pinned OpenSSL, not hand-rolled RSA or ambient config."""
+
+    def __init__(self, executable, expected_digest):
+        self.executable = executable
+        self.expected_digest = expected_digest
+        self.deadline = time.monotonic() + 600
+        transport.verify_binary(executable, expected_digest)
+
+    def __call__(self, der, message, signature):
+        transport.verify_binary(self.executable, self.expected_digest)
+        with tempfile.TemporaryDirectory(prefix="rustok-cloudtrail-verify-") as tmp:
+            directory = Path(tmp)
+            key, data, sig = (directory / name for name in ("key.der", "message", "signature"))
+            for path, raw in ((key, der), (data, message), (sig, bytes.fromhex(signature))):
+                with path.open("xb") as handle:
+                    handle.write(raw)
+            # OpenSSL 3 supports both PKCS#1 and SPKI DER public keys.
+            # No private key, config, provider path or environment override.
+            result = transport.bounded_command(
+                [str(self.executable), "dgst", "-sha256", "-keyform", "DER",
+                 "-verify", str(key), "-signature", str(sig), str(data)],
+                {"OPENSSL_CONF": "/dev/null", "LC_ALL": "C"},
+                min(self.deadline, time.monotonic() + 15))
+            require(result.strip() == b"Verified OK", "RSA signature not verified")
+
+
+def scope(value):
+    require(shape(value, ("schema", "deployment_id", "account", "region", "trail",
+                          "home_region", "bucket", "prefix", "delivery_start", "delivery_end",
+                          "head_signature", "digests", "logs"))
+            and value["schema"] == SCHEMA and obs.valid_uuid(value["deployment_id"])
+            and obs.match(obs.ACCOUNT, value["account"])
+            and obs.match(REGION, value["region"]) and obs.match(REGION, value["home_region"])
+            and obs.match(TRAIL, value["trail"]) and obs.match(BUCKET, value["bucket"])
+            and obs.match(PREFIX, value["prefix"])
+            and value["prefix"].endswith("/" + value["account"] + "/")
+            and all(part not in (".", "..") for part in value["prefix"].split("/"))
+            and obs.match(SIGNATURE, value["head_signature"]),
+            "invalid ordinary digest chain scope")
+    start, end = checked_time(value["delivery_start"]), checked_time(value["delivery_end"])
+    require(start < end, "invalid delivery interval")
+    require(isinstance(value["digests"], list) and 1 <= len(value["digests"]) <= MAX_DIGESTS
+            and isinstance(value["logs"], list) and len(value["logs"]) <= obs.MAX_FILES,
+            "archive selection exceeds bounds")
+    seen_names, seen_objects = set(), set()
+    for item in value["digests"] + value["logs"]:
+        require(shape(item, ("name", "object", "sha256")) and obs.match(obs.FILENAME, item["name"])
+                and obs.match(obs.DIGEST, item["sha256"])
+                and isinstance(item["object"], str) and 1 <= len(item["object"]) <= 1024
+                and item["name"] not in seen_names and item["object"] not in seen_objects,
+                "duplicate or invalid archive location")
+        seen_names.add(item["name"])
+        seen_objects.add(item["object"])
+    return start, end
+
+
+def digest_path(value, end):
+    region, account, trail, home = (value[k] for k in ("region", "account", "trail", "home_region"))
+    return (value["prefix"] + f"CloudTrail-Digest/{region}/" + end.strftime("%Y/%m/%d/")
+            + f"{account}_CloudTrail-Digest_{region}_{trail}_{home}_"
+            + end.strftime("%Y%m%dT%H%M%SZ") + ".json.gz")
+
+
+def log_path(value, name):
+    region, account = value["region"], value["account"]
+    pattern = (re.escape(value["prefix"] + f"CloudTrail/{region}/")
+               + r"([0-9]{4}/[0-9]{2}/[0-9]{2})/"
+               + re.escape(f"{account}_CloudTrail_{region}_")
+               + r"([0-9]{8})T[0-9]{4}Z_[A-Za-z0-9]+\.json\.gz")
+    found = re.fullmatch(pattern, name)
+    return bool(found and found[1].replace("/", "") == found[2])
+
+
+def previous_fields(document):
+    fields = ("previousDigestS3Bucket", "previousDigestS3Object", "previousDigestHashValue",
+              "previousDigestHashAlgorithm", "previousDigestSignature")
+    require(all(field in document for field in fields), "incomplete previous digest link")
+    bucket, key, hashed, algorithm, signature = (document[field] for field in fields)
+    # Starting/restarted chains have null fields. Do not guess the signing
+    # convention or silently span a disabled-validation interval.
+    require(isinstance(bucket, str) and isinstance(key, str)
+            and obs.match(HEX64, hashed) and algorithm == "SHA-256"
+            and obs.match(SIGNATURE, signature), "starting, broken or unsupported digest link")
+    return bucket, key, hashed, signature
+
+
+def validate(directory, manifest_raw, expected, keys_raw, keys_expected, verify):
+    value = committed(manifest_raw, expected)
+    start, end = scope(value)
+    keys = load_keys(keys_raw, keys_expected, value["region"])
+    logs = {item["object"]: item for item in value["logs"]}
+    selected_logs = {}
+    authenticated = []
+    current_end, signature = end, value["head_signature"]
+    expected_previous_hash = None
+    total_bytes = 0
+
+    def read_item(item, max_size):
+        nonlocal total_bytes
+        raw = obs.read_regular(item["name"], obs.MAX_COMPRESSED, dir_fd=fd)
+        require(obs.digest(raw) == item["sha256"], "compressed archive commitment mismatch")
+        decoded = unpack(raw, min(max_size, MAX_TOTAL - total_bytes))
+        total_bytes += len(decoded)
+        return decoded
+
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        # Exact ordered newest-to-oldest selection, no omitted middle digest.
+        for item in value["digests"]:
+            require(item["object"] == digest_path(value, current_end),
+                    "digest object does not match original trail location or interval")
+            raw = read_item(item, MAX_DIGEST_BYTES)
+            hashed = hashlib.sha256(raw).hexdigest()
+            require(expected_previous_hash is None or hashed == expected_previous_hash,
+                    "previous digest hash mismatch")
+            doc = obs.parse(raw)
+            require(isinstance(doc, dict)
+                    and doc.get("awsAccountId") == value["account"]
+                    and doc.get("digestS3Bucket") == value["bucket"]
+                    and doc.get("digestS3Object") == item["object"]
+                    and doc.get("digestSignatureAlgorithm") == "SHA256withRSA",
+                    "digest identity or signature algorithm mismatch")
+            digest_start, digest_end = checked_time(doc.get("digestStartTime")), checked_time(doc.get("digestEndTime"))
+            require(digest_end == current_end and digest_start < digest_end
+                    and digest_start >= start, "digest delivery interval gap or overlap")
+            prev_bucket, prev_object, prev_hash, prev_signature = previous_fields(doc)
+            require(prev_bucket == value["bucket"] and prev_object == digest_path(value, digest_start),
+                    "previous digest is outside the selected ordinary chain")
+            fingerprint = doc.get("digestPublicKeyFingerprint")
+            require(obs.match(FINGERPRINT, fingerprint) and fingerprint in keys,
+                    "unknown regional signing key")
+            valid_from, valid_until, der = keys[fingerprint]
+            require(valid_from <= digest_end <= valid_until, "signing key outside validity interval")
+            # AWS signs the hash of the exact uncompressed digest bytes and
+            # the original S3 location; no JSON reserialization or s3:// prefix.
+            message = "\n".join((doc["digestEndTime"], value["bucket"] + "/" + item["object"],
+                                 hashed, prev_signature)).encode("ascii")
+            verify(der, message, signature)
+            entries = doc.get("logFiles")
+            require(isinstance(entries, list) and len(entries) <= obs.MAX_FILES,
+                    "invalid digest log inventory")
+            for entry in entries:
+                require(isinstance(entry, dict) and entry.get("s3Bucket") == value["bucket"]
+                        and entry.get("hashAlgorithm") == "SHA-256"
+                        and obs.match(HEX64, entry.get("hashValue"))
+                        and isinstance(entry.get("s3Object"), str)
+                        and log_path(value, entry["s3Object"]),
+                        "invalid signed log reference")
+                key = entry["s3Object"]
+                require(key in logs and key not in selected_logs,
+                        "missing or duplicate signed log object")
+                local = logs[key]
+                log = read_item(local, obs.MAX_UNCOMPRESSED)
+                require(hashlib.sha256(log).hexdigest() == entry["hashValue"],
+                        "signed uncompressed log hash mismatch")
+                selected_logs[key] = {"name": local["name"], "sha256": local["sha256"]}
+            authenticated.append({"object": item["object"], "sha256": item["sha256"],
+                                  "uncompressed_sha256": "sha256:" + hashed,
+                                  "start": obs.stamp(digest_start), "end": obs.stamp(digest_end),
+                                  "fingerprint": fingerprint, "log_count": len(entries)})
+            current_end, signature, expected_previous_hash = digest_start, prev_signature, prev_hash
+    finally:
+        os.close(fd)
+    require(current_end == start and set(selected_logs) == set(logs),
+            "incomplete delivery interval or unreferenced log selection")
+    report = {"schema": REPORT_SCHEMA, "deployment_id": value["deployment_id"],
+              "account": value["account"], "region": value["region"], "trail": value["trail"],
+              "home_region": value["home_region"], "delivery_start": value["delivery_start"],
+              "delivery_end": value["delivery_end"], "manifest_digest": expected,
+              "trusted_keys_digest": keys_expected, "digests": authenticated,
+              "verified_log_files": sorted(selected_logs.values(), key=lambda x: x["name"]),
+              "selected_signatures_and_log_hashes_verified": True,
+              "selected_delivery_chain_contiguous": True,
+              "original_s3_provenance_proven": False, "backfill_coverage_proven": False,
+              "historical_completeness_proven": False, "prior_sessions_revoked": False,
+              "effective_permissions_proven": False, "external_quiescence_proven": False,
+              "admission_authority": False}
+    raw = obs.canonical(report) + b"\n"
+    require(len(raw) <= MAX_REPORT, "chain report exceeds evidence bound")
+    return raw
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--archive-dir", type=Path, required=True)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--manifest-sha256", required=True)
+    parser.add_argument("--trusted-keys", type=Path, required=True)
+    parser.add_argument("--trusted-keys-sha256", required=True)
+    parser.add_argument("--openssl", type=Path, required=True)
+    parser.add_argument("--openssl-sha256", required=True)
+    args = parser.parse_args(argv)
+    try:
+        require(sys.platform == "linux", "Linux reviewer host required")
+        verify = OpenSslVerifier(args.openssl, args.openssl_sha256)
+        output = validate(args.archive_dir, obs.read_regular(args.manifest, obs.MAX_MANIFEST),
+                          args.manifest_sha256, obs.read_regular(args.trusted_keys, obs.MAX_MANIFEST),
+                          args.trusted_keys_sha256, verify)
+        sys.stdout.buffer.write(output)
+        sys.stdout.buffer.flush()
+        print(obs.digest(output), file=sys.stderr)
+        return 0
+    except (Error, transport.ObservationError, OSError, UnicodeError, RecursionError):
+        print("CloudTrail digest validation failed; no evidence produced", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

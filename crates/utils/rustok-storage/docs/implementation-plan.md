@@ -270,3 +270,15 @@ commitments do not establish AWS archive authenticity or complete
 historical coverage. Independently verify original AWS digest chains,
 trail configuration and account/region/time coverage before any signed
 decision; no automatic revocation or admission follows from this report.
+
+The offline ordinary CloudTrail chain verifier
+(`rustok-storage/scripts/aws-cloudtrail-digest-chain.py`) checks exact
+AWS RSA signatures against independently pinned regional public keys,
+predecessor locations/hashes, contiguous delivery intervals and every
+referenced uncompressed log hash. Its report binds the exact compressed
+log selection for historical STS analysis. The supported scope is one
+ordinary continuous account/region/trail chain; starting/restarted chains,
+backfill and missing objects fail closed. Original S3 provenance, backfill
+and event-time coverage, historical completeness, effective authorization
+and session revocation remain independent review requirements. The report
+never authorizes admission or proves provider quiescence.
