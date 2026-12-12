@@ -2200,7 +2200,10 @@ at most 100 candidates and reads one extra row to determine whether the cycle
 continues. The process-local cursor advances by the last scanned storage key,
 even for no-op rows and per-row errors. Page-load failures leave the cursor
 unchanged; the end of the cycle or a worker restart returns to the beginning.
-This bounds rows loaded per tick, not database scan time or fleet-wide work.
+This bounds rows loaded per tick, not database scan time or fleet-wide work. The host
+checks shutdown between checkpoint transactions as well as between pages.
+An admitted transaction is allowed to settle; an interrupted page retains
+its input cursor so unprocessed rows are not skipped on a retry.
 
 ## Verification
 

@@ -162,7 +162,11 @@ pub fn spawn_module_transition_watchdog_handle(
                     if !may_admit_next_worker_operation(&stop_rx) {
                         break;
                     }
-                    match evaluate_transition_watchdog(&db, checkpoint_cursor).await {
+                    match evaluate_transition_watchdog(&db, checkpoint_cursor, || {
+                        may_admit_next_worker_operation(&stop_rx)
+                    })
+                    .await
+                    {
                         Ok(page) => {
                             // Save scan progress even if none of these rows
                             // changed, or one failed to decode or reconcile.

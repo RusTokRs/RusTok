@@ -211,6 +211,8 @@ pub enum ModuleTransitionServiceError {
 
 /// Result of a loaded page. Individual row failures do not erase progress;
 /// an error loading the page instead leaves the caller's position unchanged.
+/// If admission stops partway through, next_cursor retains the input cursor
+/// and scanned counts only the rows considered before that stop.
 #[derive(Debug)]
 pub struct ModuleTransitionWatchdogPage {
     pub scanned: usize,
@@ -895,11 +897,23 @@ impl SeaOrmModuleTransitionService {
     /// generic intervention would incorrectly permit predecessor recovery.
     /// A failed checkpoint transaction does not stop processing other
     /// checkpoints in the loaded page. The result keeps both their progress
-    /// and the first failure. A missing next cursor ends the cycle.
+    /// and the first failure. A missing next cursor on a completed page
+    /// ends the cycle. The host may stop admission before the next
+    /// checkpoint; a transaction already started is not cancelled here.
     pub async fn evaluate_watchdog(
         &self,
         after: Option<ModuleTransitionWatchdogCursor>,
+        mut may_admit: impl FnMut() -> bool,
     ) -> Result<ModuleTransitionWatchdogPage, ModuleTransitionServiceError> {
+        let mut page = ModuleTransitionWatchdogPage {
+            scanned: 0,
+            updated: Vec::new(),
+            next_cursor: after,
+            first_failure: None,
+        };
+        if !may_admit() {
+            return Ok(page);
+        }
         // The epoch is durable and shared across processes; a snapshot taken
         // at sweep start is sufficient because a racing advancement is then
         // picked up by the next sweep, and `finalize` re-reads the epoch
@@ -907,18 +921,22 @@ impl SeaOrmModuleTransitionService {
         let security_registry = SeaOrmSecurityEpochStore::load_registry(&self.db)
             .await
             .map_err(database_error)?;
+        if !may_admit() {
+            return Ok(page);
+        }
         let candidates = TransitionCheckpointStore::watchdog_candidates(&self.db, after)
             .await
             .map_err(store_error)?;
-        let scanned = candidates.rows.len();
-        let mut updated = Vec::new();
-        let mut first_failure = None;
         for candidate in candidates.rows {
+            if !may_admit() {
+                return Ok(page);
+            }
+            page.scanned += 1;
             let observed = match candidate {
                 Ok(checkpoint) => checkpoint,
                 Err(error) => {
-                    if first_failure.is_none() {
-                        first_failure = Some(store_error(error));
+                    if page.first_failure.is_none() {
+                        page.first_failure = Some(store_error(error));
                     }
                     continue;
                 }
@@ -951,7 +969,7 @@ impl SeaOrmModuleTransitionService {
             };
 
             match self.require_watchdog_intervention(&observed, failure_reason).await {
-                Ok(Some(checkpoint)) => updated.push(checkpoint),
+                Ok(Some(checkpoint)) => page.updated.push(checkpoint),
                 Ok(None) => {}
                 Err(error) => {
                     tracing::warn!(
@@ -959,18 +977,14 @@ impl SeaOrmModuleTransitionService {
                         error_code = "module_transition_watchdog_checkpoint_failed",
                         "Watchdog could not reconcile one checkpoint"
                     );
-                    if first_failure.is_none() {
-                        first_failure = Some(error);
+                    if page.first_failure.is_none() {
+                        page.first_failure = Some(error);
                     }
                 }
             }
         }
-        Ok(ModuleTransitionWatchdogPage {
-            scanned,
-            updated,
-            next_cursor: candidates.next_cursor,
-            first_failure,
-        })
+        page.next_cursor = candidates.next_cursor;
+        Ok(page)
     }
 
     async fn require_watchdog_intervention(
@@ -1033,12 +1047,13 @@ impl SeaOrmModuleTransitionService {
 pub async fn evaluate_transition_watchdog(
     db: &DatabaseConnection,
     after: Option<ModuleTransitionWatchdogCursor>,
+    may_admit: impl FnMut() -> bool,
 ) -> Result<ModuleTransitionWatchdogPage, ModuleTransitionServiceError> {
     SeaOrmModuleTransitionService::with_infrastructure(
         db.clone(),
         ControlPlaneInfrastructure::for_database(db.clone()),
     )
-    .evaluate_watchdog(after)
+    .evaluate_watchdog(after, may_admit)
     .await
 }
 
