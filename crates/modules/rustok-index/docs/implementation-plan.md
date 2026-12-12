@@ -599,7 +599,10 @@ needed for Direct.
       edge or tombstone is not absence and never enters the count. A bounded
       Product fixture now sorts through those actual stored scope and Price
       rows, exercising minimum price, cursor and count before and after
-      refresh. The fixture anchors are not published Product membership.
+      refresh. The comparison roots take their membership from the native
+      Product Variant replay port; they do not install a live Product relation.
+      Run the [combined price evidence](m7-product-materialized-query-freshness.md#one-command-m8-base-price-evidence)
+      before advancing the candidate.
       Contextual price-list, regional, quantity and time-window rules are not
       admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel

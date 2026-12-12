@@ -464,5 +464,31 @@ Price; another SKU's lower price cannot determine the order. The Product
 page and count exclude stale or broken membership. Price delivery alone does
 not restore a Product until its scoped links are current. Confirmed absence
 sorts after priced Products in ascending order, with genuine zero still
-encoded in the cursor. The Product anchors in this comparison are fixtures,
-not an installed relation source.
+encoded in the cursor. The comparison roots use membership read through
+the native Product Variant replay port, rather than reconstructing membership
+from Pricing. The fixture roots are not an installed relation source.
+
+### One-command M8 base-price evidence
+
+From the repository root:
+
+```sh
+bash scripts/verify/run-index-m8-price-evidence.sh
+```
+
+The runner provisions a private PostgreSQL cluster with `initdb`, `pg_ctl`
+and `psql` on the path (or locates them through `pg_config`), then removes
+the temporary cluster. To use an existing disposable PostgreSQL 16+ test
+database instead, pass `RUSTOK_INDEX_TEST_DATABASE_URL` explicitly. It never
+falls back to `DATABASE_URL`.
+
+The single run verifies the Index engine's default checks, the PostgreSQL
+reference comparisons, and the end-to-end Product/Pricing packet. The latter
+reads live owner membership and prices and exercises refresh, delivery,
+saved links, freshness, sorting, continuation and count in PostgreSQL.
+A failed phase stops the run with its failure status. The combined log
+and PostgreSQL startup log are retained under
+`target/verification/index-m8-price/` (override with `RUSTOK_INDEX_M8_OUTPUT_DIR`).
+
+This is the base-price gate, not the full M8 commerce roadmap, mounted
+storefront parity, or permission to switch away from Direct.

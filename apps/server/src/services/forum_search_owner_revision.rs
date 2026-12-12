@@ -201,3 +201,7 @@ fn map_forum_error(error: ForumError) -> PortError {
         ),
     }
 }
+
+#[cfg(all(test, feature = "mod-taxonomy"))]
+#[path = "forum_search_owner_revision/tests.rs"]
+mod tests;
