@@ -4895,6 +4895,16 @@ authority. See [transition coordinator](../../crates/modules/rustok-modules/src/
 and [watchdog regression](../../crates/modules/rustok-modules/tests/transition_watchdog_tests.rs).
 Regression sources authored, unrun.
 
+### P-MODULE-FINALIZE-DEADLINE — check expiry at owner admission
+
+Category: module lifecycle. Dimensions: time-of-check and idempotency.
+Do not rely on a periodic watchdog to enforce a stored observation deadline.
+After the owner fences and receipt waits, reject a fresh finalization at or
+after expiry with no durable side effects. Replay exact completed receipts
+before judging current state. See [transition service](../../crates/modules/rustok-modules/src/transition_service.rs)
+and [service regression](../../crates/modules/rustok-modules/tests/transition_service_tests.rs).
+Regression source authored, unrun.
+
 ### P-POISON-CHOICE-ATOMICITY — cross-store terminal choice before external send
 
 Category: durable consumers. Dimensions: concurrency, identity, external effects.

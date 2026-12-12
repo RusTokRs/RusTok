@@ -832,7 +832,9 @@ impl SeaOrmModuleTransitionService {
             return Ok(receipt);
         }
         let mut coordinator = ModuleTransitionCoordinator::new(checkpoint);
-        coordinator.finalize_convergence(&security_registry)?;
+        // Judge freshness at owner admission, after the slug, epoch and
+        // receipt waits. An exact completed replay already returned above.
+        coordinator.finalize_convergence_at(&security_registry, self.infrastructure.now())?;
         TransitionCheckpointStore::save_checkpoint(&transaction, coordinator.checkpoint())
             .await
             .map_err(store_error)?;
@@ -908,11 +910,9 @@ impl SeaOrmModuleTransitionService {
             let stale_epoch = security_registry
                 .validate_epoch(observed.security_epoch)
                 .is_err();
-            let timed_out = matches!(
-                observed.state,
-                crate::ModuleTransitionState::Observing { timeout_at }
-                    if self.infrastructure.now() >= timeout_at
-            );
+            let timed_out = observed
+                .state
+                .observation_window_elapsed(self.infrastructure.now());
             let failure_reason = if stale_epoch {
                 format!(
                     "Security epoch preemption: epoch {} is stale; current epoch is {}. Automatic rollback requires a fresh owner policy grant and was not attempted; serving selection was not changed by the watchdog.",

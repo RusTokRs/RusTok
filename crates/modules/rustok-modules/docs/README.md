@@ -2021,11 +2021,14 @@ transition.
 authenticated command carries tenant scope, `modules:manage` evidence,
 `expected_revision`, and an idempotency key. Its checkpoint CAS, retention-hold
 release, operation receipt, and `module.transition.finalized` event commit in
-one transaction. The watchdog never treats an elapsed observation window as
-convergence evidence: stale-epoch and expired-window checkpoints move to
-`InterventionRequired` without changing serving selection, retaining recovery
-evidence for an explicit operator rollback or deactivation instead of reusing
-an obsolete capability grant automatically.
+one transaction. An observed rollout must be admitted for finalization strictly
+before its stored deadline, checked after the owner fences and receipt
+reservation. This does not depend on when the watchdog next runs. An exact
+completed receipt still replays after expiry; an expired fresh command changes
+neither checkpoint nor holds. The watchdog never treats elapsed time as
+convergence evidence: stale-epoch and expired-window checkpoints that have
+not crossed the point of no return move to `InterventionRequired` without
+changing serving selection or reusing an obsolete capability grant.
 
 File-backed admission uses `ArtifactPayloadSource::TemporaryFile` and
 `DurableArtifactBlobStore::stage_file`; the storage adapter hashes the staging

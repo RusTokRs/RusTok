@@ -477,6 +477,13 @@ single recovery attempt even before the candidate serves traffic. The
 observation window still begins only with the first candidate traffic. An
 arbitrary older release is a new fully preflighted update, not rollback.
 
+A fresh explicit convergence command for an observing checkpoint must be
+admitted before the stored observation deadline. Read the owner clock after
+acquiring the write fences and receipt admission, independent of watchdog
+polling. Exact completed receipts are historical results and remain
+replayable; the deadline does not reopen or replace forward-only finalization
+after the point of no return.
+
 Candidate acceptance requires runtime/topology health plus terminal
 update-owned migration/backfill checkpoints and invariants, activation or
 migration hooks, serving binding/work-generation materialization, required
