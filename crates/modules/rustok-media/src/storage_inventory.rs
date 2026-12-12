@@ -373,7 +373,7 @@ pub(crate) async fn inventory(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use object_store::memory::InMemory;
+    use object_store::{ObjectStore, memory::InMemory};
 
     #[tokio::test]
     async fn inventory_provider_wait_times_out_without_reporting_absence() {
@@ -388,7 +388,7 @@ mod tests {
         let result = inventory_io_before(INVENTORY_IO_TIMEOUT, store.head(&path)).await;
         assert!(matches!(result, Err(object_store::Error::NotFound { .. })));
 
-        let mut stream = store.list(None);
+        let mut stream = ObjectStore::list(&store, None);
         let end = inventory_io_before(
             INVENTORY_IO_TIMEOUT,
             async { stream.next().await.transpose() },
