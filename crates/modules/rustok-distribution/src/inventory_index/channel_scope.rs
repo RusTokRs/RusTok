@@ -1,12 +1,18 @@
 //! Selected channel-stock deployment and internal bounded backfill.
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use rustok_api::PortContext;
 use rustok_core::ModuleRuntimeExtensions;
+use rustok_inventory::source_history::InventoryChannelBackfillKey;
+use rustok_runtime::ModuleWorkRegistrations;
 use sea_orm::{DatabaseConnection, DbBackend};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use super::backfill_worker::{BackfillRegistration, BackfillTarget};
 use super::channel_projection::{ChannelStockRefreshError as E, StockBatch, refresh_batch};
 
 /// Explicit tenant, Index destination and exact channel scopes for changed
@@ -74,10 +80,12 @@ struct TenantConfig {
 struct ChannelConfig {
     id: Uuid,
     slug: String,
+    backfill_id: Option<Uuid>,
 }
 
 /// Install the explicit allowlist before listener construction. No schema
-/// creation, startup backfill, serving switch or direct write happens here.
+/// creation, serving switch or direct write happens here. The scheduler
+/// later runs only scopes carrying an explicit backfill ID.
 pub fn configure_channel_stock_events(
     extensions: &mut ModuleRuntimeExtensions,
     db: &DatabaseConnection,
@@ -98,7 +106,24 @@ pub fn configure_channel_stock_events(
         return Err(E::Invalid);
     }
     let mut scopes = ChannelStockEventScopes::default();
+    let mut backfills = Vec::new();
     for entry in entries {
+        for channel in &entry.channels {
+            if let Some(backfill_id) = channel.backfill_id {
+                if backfill_id.is_nil() {
+                    return Err(E::Invalid);
+                }
+                backfills.push(BackfillTarget {
+                    tenant_id: entry.tenant_id,
+                    key: InventoryChannelBackfillKey {
+                        index_storage_id: entry.index_storage_id,
+                        channel_id: channel.id,
+                        channel_slug: channel.slug.clone(),
+                        backfill_id,
+                    },
+                });
+            }
+        }
         scopes.register(
             entry.tenant_id,
             entry.index_storage_id,
@@ -108,6 +133,11 @@ pub fn configure_channel_stock_events(
                 .map(|ch| (ch.id, ch.slug))
                 .collect(),
         )?;
+    }
+    if !backfills.is_empty() {
+        extensions
+            .get_or_insert_with::<ModuleWorkRegistrations, _>(Default::default)
+            .register(Arc::new(BackfillRegistration(backfills)));
     }
     extensions.insert(scopes);
     Ok(())

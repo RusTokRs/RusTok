@@ -143,6 +143,10 @@ def fence_statements(target, roles, identities):
 
 
 def merge_policy(previous, target, roles, identities):
+    return merge_denies(previous, fence_statements(target, roles, identities))
+
+
+def merge_denies(previous, required_statements):
     if previous is None:
         result = {"Version": "2012-10-17", "Statement": []}
     else:
@@ -157,7 +161,7 @@ def merge_policy(previous, target, roles, identities):
     statements = result["Statement"]
     if any(not isinstance(statement, dict) for statement in statements):
         raise FenceError("invalid existing bucket policy statement")
-    for required in fence_statements(target, roles, identities):
+    for required in required_statements:
         found = [statement for statement in statements if statement.get("Sid") == required["Sid"]]
         if found:
             if len(found) != 1 or found[0] != required:

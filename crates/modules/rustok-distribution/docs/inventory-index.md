@@ -10,7 +10,9 @@ bash scripts/verify/run-index-m8-evidence.sh
 
 Add `--inventory` to run the Inventory owner and bridge checks only. The runner
 starts temporary PostgreSQL (or uses an explicitly provided disposable
-`RUSTOK_INDEX_TEST_DATABASE_URL`) and keeps a log per phase. The PostgreSQL
+`RUSTOK_INDEX_TEST_DATABASE_URL`) and keeps a log per phase. A full run also
+creates and drops two temporary databases for Product tag federation, so an
+explicit stand role needs `CREATE DATABASE`. The PostgreSQL
 lifecycle scenario uses native Inventory baseline/quantity/deletion operations
 and original Outbox envelopes, the registered Index listener, the PostgreSQL
 replay runtime and Index queries. It drives the saved job across a worker
@@ -185,8 +187,22 @@ destination and Channel ID/slug. A missing next checkpoint marks the end of
 the scan; it does not prove a live-delivery watermark. Replaying a page is
 idempotent. Start with Events delivery configured so concurrent changes behind
 the cursor still refresh the projection. Do not accept raw checkpoints from
-HTTP or GraphQL clients. This is an explicit internal entry point, not a
-startup job, scheduler, public endpoint or automatic scope discovery.
+HTTP or GraphQL clients.
+
+A configured Channel may also declare an explicit non-nil `backfill_id`.
+Only those entries register the `inventory_channel_stock_backfill` worker
+with the canonical ModuleWork scheduler, on roles that run background
+workers. It resolves fresh `inventory-stock-primary` authority and the
+active baseline before each bounded page (at most 32 keys). The checkpoint
+binds tenant, baseline, destination, exact Channel, and backfill ID.
+One PostgreSQL transaction acquires the scope lock, writes the page and
+advances or finishes its checkpoint. An interruption or rejected write
+leaves the previous cursor intact. Overlapping workers do not process the
+same scope concurrently, and a completed ID is not restarted. Keep the
+ID on restart; explicitly choose a new one for a reconciliation pass after
+re-enabling a channel or when intentionally rescanning the same baseline.
+This worker does not infer a new baseline, replace Events catch-up, expose
+a public endpoint, or enroll any channel automatically.
 
 BaselineActivated additionally requires envelope UUID equal to the original baseline UUID. It
 verifies the current owner baseline and commits a pending rebuild under that same original job

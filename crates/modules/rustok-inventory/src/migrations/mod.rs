@@ -15,6 +15,7 @@ mod m20261101_000026_index_catalog_deletion_history;
 mod m20261101_000027_create_inventory_source_history;
 mod m20261208_000028_order_stock_location_translation_change_commits;
 mod m20261212_000029_index_stock_location_refresh_fanout;
+mod m20261212_000030_create_channel_stock_backfills;
 
 use rustok_core::MigrationDependencyDescriptor;
 use sea_orm_migration::MigrationTrait;
@@ -36,11 +37,19 @@ pub fn migrations() -> Vec<Box<dyn MigrationTrait>> {
         Box::new(m20261101_000027_create_inventory_source_history::Migration),
         Box::new(m20261208_000028_order_stock_location_translation_change_commits::Migration),
         Box::new(m20261212_000029_index_stock_location_refresh_fanout::Migration),
+        Box::new(m20261212_000030_create_channel_stock_backfills::Migration),
     ]
 }
 
 pub fn migration_dependencies() -> Vec<MigrationDependencyDescriptor> {
     vec![
+        MigrationDependencyDescriptor::new(
+            "m20261212_000030_create_channel_stock_backfills",
+            vec![
+                "m20261101_000027_create_inventory_source_history",
+                "m20250101_000001_create_tenants",
+            ],
+        ),
         MigrationDependencyDescriptor::new(
             "m20261212_000029_index_stock_location_refresh_fanout",
             vec!["m20250130_000016_create_commerce_inventory"],

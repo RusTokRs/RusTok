@@ -50,14 +50,15 @@ def validate_selection(prefix, key, upload_id):
 
 
 class Aws:
-    def __init__(self, target, profile):
+    def __init__(self, target, profile, *, executable="aws"):
         _shared.validate_target(target)
         self.target = target
         self.profile = profile
+        self.executable = executable
 
     def call(self, operation, options=(), absent=None):
         # All operations use a fixed commercial AWS endpoint and owner check.
-        args = ["aws", "--no-cli-pager", "--no-cli-auto-prompt", "--output", "json",
+        args = [self.executable, "--no-cli-pager", "--no-cli-auto-prompt", "--output", "json",
                 "--region", self.target["region"], "--endpoint-url",
                 "https://s3." + self.target["region"] + ".amazonaws.com"]
         if self.profile:

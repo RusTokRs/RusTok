@@ -235,7 +235,7 @@ impl ChannelCacheInvalidationListenerHandle {
 }
 
 #[derive(Clone, Default)]
-struct ChannelCacheInvalidationListenerStartLock(Arc<tokio::sync::Mutex<()>>);
+struct ChannelCacheInvalidationListenerStartLock(Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>);
 
 #[derive(Clone, Default)]
 struct AppliedChannelResolutionGeneration(Arc<RwLock<Option<u64>>>);
@@ -632,7 +632,7 @@ pub async fn start_channel_cache_invalidation_listener(
             Error::Cache("channel invalidation start lock is unavailable".to_string())
         })?;
     let stop = StopHandle::ensure(ctx);
-    let Some(_start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
+    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
         return Ok(());
     };
 
@@ -646,22 +646,16 @@ pub async fn start_channel_cache_invalidation_listener(
         for task in &tasks {
             task.abort();
         }
-        let Some(()) = await_worker_startup_or_stop(&stop, async {
-            for task in tasks {
-                if let Err(error) = task.await
-                    && !error.is_cancelled()
-                {
-                    tracing::warn!(
-                        ?error,
-                        "Old channel invalidation worker failed while being replaced"
-                    );
-                }
-            }
-        })
-        .await
-        else {
-            return Ok(());
-        };
+        start_guard.extend(tasks);
+    }
+    if !crate::services::stop_handle::join_retiring_listener_tasks(
+        &stop,
+        &mut start_guard,
+        "Channel cache invalidation",
+    )
+    .await
+    {
+        return Ok(());
     }
 
     let health = Arc::new(ChannelCacheInvalidationHealth::default());
@@ -731,7 +725,7 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
 ) -> Vec<JoinHandle<()>> {
     let start_lock =
         ctx.shared_get_or_insert_with(ChannelCacheInvalidationListenerStartLock::default);
-    let _start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
+    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
     {
         Ok(guard) => guard,
         Err(_) => {
@@ -743,9 +737,11 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
             return Vec::new();
         }
     };
-    ctx.shared_take::<ChannelCacheInvalidationListenerHandle>()
-        .map(|listener| listener.take_tasks())
-        .unwrap_or_default()
+    let mut tasks = std::mem::take(&mut *start_guard);
+    if let Some(listener) = ctx.shared_take::<ChannelCacheInvalidationListenerHandle>() {
+        tasks.extend(listener.take_tasks());
+    }
+    tasks
 }
 
 fn is_missing_generation_state(error: &Error) -> bool {

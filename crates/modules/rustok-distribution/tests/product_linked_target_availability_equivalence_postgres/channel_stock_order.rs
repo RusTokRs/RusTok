@@ -11,8 +11,8 @@ mod seller_stock_order;
 
 const CHANNEL_B: &str = "beta";
 const ALPHA_LOCATION: Uuid = Uuid::from_u128(720);
-const OTHER_LOCATION: Uuid = Uuid::from_u128(721);
-const VARIANTS: [Uuid; 3] = [VARIANT_A_ID, VARIANT_B_ID, EXTRA_VARIANT_ID];
+pub(super) const OTHER_LOCATION: Uuid = Uuid::from_u128(721);
+pub(super) const VARIANTS: [Uuid; 3] = [VARIANT_A_ID, VARIANT_B_ID, EXTRA_VARIANT_ID];
 
 pub(super) async fn compare(
     database: &TestDatabase,
@@ -22,31 +22,7 @@ pub(super) async fn compare(
     prices: &StorefrontVariantBasePriceSnapshot,
     context: &PortContext,
 ) -> TestResult<()> {
-    // Use the native Inventory storage and reader. Only these stock quantities
-    // and the test location allowlists are fixtures; no mock supplies eligibility.
-    let migration = rustok_inventory::migrations::migrations()
-        .into_iter()
-        .find(|step| step.name() == "m20250130_000016_create_commerce_inventory")
-        .ok_or("missing Inventory storage migration")?;
-    migration
-        .up(&SchemaManager::new(&database.migration))
-        .await?;
-    let [a_item, b_item, extra_item, a_level, b_level, extra_level] =
-        [722, 723, 724, 725, 726, 727].map(Uuid::from_u128);
-    database.writer.execute_unprepared(&format!(
-        r#"INSERT INTO stock_locations (id, tenant_id, name, metadata) VALUES
-            ('{ALPHA_LOCATION}', '{TENANT_ID}', 'Alpha stock',
-             '{{"channel_visibility":{{"allowed_channel_slugs":["{CHANNEL}"]}}}}'::jsonb),
-            ('{OTHER_LOCATION}', '{TENANT_ID}', 'Other stock',
-             '{{"channel_visibility":{{"allowed_channel_slugs":["{CHANNEL_B}"]}}}}'::jsonb);
-            INSERT INTO inventory_items (id, variant_id) VALUES
-              ('{a_item}', '{VARIANT_A_ID}'), ('{b_item}', '{VARIANT_B_ID}'),
-              ('{extra_item}', '{EXTRA_VARIANT_ID}');
-            INSERT INTO inventory_levels (id, inventory_item_id, location_id, stocked_quantity, reserved_quantity)
-            VALUES ('{a_level}', '{a_item}', '{ALPHA_LOCATION}', 3, 1),
-                   ('{b_level}', '{b_item}', '{ALPHA_LOCATION}', 1, 0),
-                   ('{extra_level}', '{extra_item}', '{OTHER_LOCATION}', 4, 0);"#
-    )).await?;
+    seed_inventory(&database.writer).await?;
     let sku_candidates = [EXTRA_VARIANT_ID, VARIANT_B_ID];
     let quantities = |channel: &'static str| {
         load_available_inventory_by_variant_for_public_channel(
@@ -222,4 +198,31 @@ fn composed_query(
     // the same MIN aggregate. A separate Product-level IN would be wrong.
     query.filter = Some(stored_price_scope(link.clone(), &eligible)?);
     restrict_to_direct_products(query, visible)
+}
+
+pub(super) async fn seed_inventory(db: &DatabaseConnection) -> TestResult<()> {
+    // Use the native Inventory storage and reader. Only these stock quantities
+    // and the test location allowlists are fixtures; no mock supplies eligibility.
+    let migration = rustok_inventory::migrations::migrations()
+        .into_iter()
+        .find(|step| step.name() == "m20250130_000016_create_commerce_inventory")
+        .ok_or("missing Inventory storage migration")?;
+    migration.up(&SchemaManager::new(db)).await?;
+    let [a_item, b_item, extra_item, a_level, b_level, extra_level] =
+        [722, 723, 724, 725, 726, 727].map(Uuid::from_u128);
+    db.execute_unprepared(&format!(
+        r#"INSERT INTO stock_locations (id, tenant_id, name, metadata) VALUES
+            ('{ALPHA_LOCATION}', '{TENANT_ID}', 'Alpha stock',
+             '{{"channel_visibility":{{"allowed_channel_slugs":["{CHANNEL}"]}}}}'::jsonb),
+            ('{OTHER_LOCATION}', '{TENANT_ID}', 'Other stock',
+             '{{"channel_visibility":{{"allowed_channel_slugs":["{CHANNEL_B}"]}}}}'::jsonb);
+            INSERT INTO inventory_items (id, variant_id) VALUES
+              ('{a_item}', '{VARIANT_A_ID}'), ('{b_item}', '{VARIANT_B_ID}'),
+              ('{extra_item}', '{EXTRA_VARIANT_ID}');
+            INSERT INTO inventory_levels (id, inventory_item_id, location_id, stocked_quantity, reserved_quantity)
+            VALUES ('{a_level}', '{a_item}', '{ALPHA_LOCATION}', 3, 1),
+                   ('{b_level}', '{b_item}', '{ALPHA_LOCATION}', 1, 0),
+                   ('{extra_level}', '{extra_item}', '{OTHER_LOCATION}', 4, 0);"#
+    )).await?;
+    Ok(())
 }

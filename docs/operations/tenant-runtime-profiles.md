@@ -123,8 +123,8 @@ contract across replicas.
 ### Two-company runtime smoke
 
 The [Tenant Isolation Smoke workflow](../../.github/workflows/tenant-isolation-smoke.yml)
-runs this scenario on its throwaway PostgreSQL database and loopback Rust host,
-with a generated per-run operator credential. To run it manually, use a
+runs this scenario on two loopback Rust processes with shared disposable
+PostgreSQL and Redis, and a generated per-run operator credential. To run it manually, use a
 **disposable** loopback host with `profile: multi_tenant` and
 `resolution: header` using `X-Tenant-ID` or `X-Tenant-Slug`.
 Configure a dedicated, test-only host Manage
@@ -141,12 +141,20 @@ RUSTOK_BROWSER_MUTATIONS=1 RUSTOK_BROWSER_MULTI_TENANT=1 \
 ```
 
 Use `RUSTOK_BROWSER_BASE_URL` if the test host is not on the default loopback
-port. The scenario creates two companies with the same admin email and
+port. Set `RUSTOK_BROWSER_REPLICA_URL` to a different loopback port to enable
+the replica checks. The second process must share PostgreSQL, Redis, the JWT
+keyring and operator policy with the first process, and have a distinct
+artifact node ID. Without this variable the fixture checks only one process.
+
+The scenario creates two companies with the same admin email and
 independent credentials. It checks each authenticated directory, host authority
 separation, session revocation, and company suspension/resumption while the
-other company stays usable. It leaves fixture rows in the disposable database.
-Discard that database and the test credential afterward. This check does not
-replace separate worker or multi-replica cache coverage.
+other company stays usable. In replica mode it requires healthy Redis and
+invalidation listeners, warms the active and disabled cache entries through
+the second process, and checks that lifecycle changes sent to the first
+process reach both. The fixture allows time for asynchronous delivery. It
+does not simulate a Redis outage or check work admitted before suspension.
+Discard the fixture database and credentials afterward.
 
 ### Background service authority
 

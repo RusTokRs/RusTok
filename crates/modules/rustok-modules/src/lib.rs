@@ -32,6 +32,7 @@ pub mod data_object_migration;
 pub mod data_post_purge_recovery;
 mod data_snapshot;
 mod data_snapshot_scan;
+mod data_snapshot_version_executor;
 pub mod data_snapshot_intents;
 pub mod data_snapshot_readiness;
 pub mod data_upgrade;
@@ -401,11 +402,15 @@ pub use data::{
     SeaOrmArtifactDataSchemaValidator, SnapshotArtifactDataObjectRetentionPolicy,
     validate_artifact_data_key, validate_artifact_data_prefix,
 };
+pub use data_snapshot_version_executor::{AwsRestoreVersionExecution, AwsRestoreVersionExecutor, AwsRestoreVersionInstallation};
 pub use data_snapshot::{
     ArtifactDataRestoreCancelRequest, ArtifactDataRestoreCancellation,
     ArtifactDataRestoreCleanupAbsence, ArtifactDataRestoreCleanupAuthorization, ArtifactDataRestoreCleanupAuthorizer,
     ArtifactDataRestoreCleanupEvidence, ArtifactDataRestoreCleanupPreflight,
-    ArtifactDataRestoreDrain, ArtifactDataRestoreRequest,
+    ArtifactDataRestoreDeleteIdentity, ArtifactDataRestoreDeleteReconciliation,
+    ArtifactDataRestoreDeleteReconciliationReceipt, ArtifactDataRestoreDrain, ArtifactDataRestoreRequest,
+    ArtifactDataRestoreVersionAttempt, ArtifactDataRestoreVersionIdentity,
+    ArtifactDataRestoreVersionSettlement, ArtifactDataRestoreVersionReceipt,
     ArtifactDataRestoreResult, ArtifactDataSnapshot,
     ArtifactDataSnapshotAuthorizer, ArtifactDataSnapshotCollectionAuthorizer,
     ArtifactDataSnapshotCollectionCandidate, ArtifactDataSnapshotCollectionPolicy,

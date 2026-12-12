@@ -822,6 +822,29 @@ pub(crate) fn additional_runtime_worker_snapshots(
     snapshots
 }
 
+/// Transfer a successfully started event worker to the host before the next
+/// asynchronous startup step. Losing the stop race returns ownership to the
+/// caller for cleanup; shutdown uses the same registration gate for its take.
+fn register_started_event_worker<T>(
+    ctx: &ServerRuntimeContext,
+    stop: &StopHandle,
+    worker: T,
+) -> std::result::Result<(), T>
+where
+    T: 'static + Send + Sync,
+{
+    let registration = DirectWorkerRegistrationLock::ensure(ctx);
+    let _guard = registration
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if stop.is_stopping() {
+        return Err(worker);
+    }
+    ctx.shared_insert(worker);
+    Ok(())
+}
+
 /// The caller owns the host worker startup reservation. The registration lock
 /// keeps the prepared consumer and relay from publishing after shutdown.
 async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHandle) -> Result<()> {
@@ -866,14 +889,28 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
         None
     };
 
-    let mut publisher = prepare_iggy_journal_publisher(ctx, &runtime, stop).await?;
+    let publisher_started = if let Some(worker) =
+        prepare_iggy_journal_publisher(ctx, &runtime, stop).await?
+    {
+        // Opening module cursors below can await external I/O. Do not keep a
+        // running publisher in that cancellable future's local variables.
+        if let Err(worker) = register_started_event_worker(ctx, stop, worker) {
+            drain_iggy_journal_publisher(ctx, worker).await;
+            return Ok(());
+        }
+        true
+    } else {
+        false
+    };
     let mut consumer = if let Some(config) = consumer_config {
         match config.start(stop.subscribe()).await {
             Ok(worker) => Some(worker),
             Err(error) => {
-                if let Some(worker) = publisher {
-                    stop.stop().await;
-                    drain_iggy_journal_publisher(ctx, worker).await;
+                if publisher_started {
+                    // The publisher is already registered. Keep its handle
+                    // for the ordered host drain, even if this caller is
+                    // cancelled during error propagation.
+                    stop.request_stop();
                 }
                 return Err(error.into());
             }
@@ -882,7 +919,7 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
         None
     };
 
-    if relay.is_none() && consumer.is_none() && publisher.is_none() {
+    if relay.is_none() && consumer.is_none() {
         return Ok(());
     }
 
@@ -898,9 +935,6 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
             if let Some(worker) = consumer.take() {
                 ctx.shared_insert(worker);
             }
-            if let Some(worker) = publisher.take() {
-                ctx.shared_insert(worker);
-            }
             if let Some(config) = relay {
                 ctx.shared_insert(spawn_relay_worker_handle(config, stop.subscribe()));
             }
@@ -908,9 +942,6 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
     }
     if let Some(worker) = consumer {
         drain_iggy_module_delivery(ctx, worker).await;
-    }
-    if let Some(worker) = publisher {
-        drain_iggy_journal_publisher(ctx, worker).await;
     }
     Ok(())
 }
@@ -960,17 +991,9 @@ pub(super) async fn admit_iggy_journal_for_bootstrap(
     let Some(worker) = prepare_iggy_journal_publisher(ctx, runtime, stop).await? else {
         return Ok(());
     };
-    let registration = DirectWorkerRegistrationLock::ensure(ctx);
-    {
-        let _guard = registration
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !stop.is_stopping() {
-            ctx.shared_insert(worker);
-            return Ok(());
-        }
-    }
+    let Err(worker) = register_started_event_worker(ctx, stop, worker) else {
+        return Ok(());
+    };
     drain_iggy_journal_publisher(ctx, worker).await;
     Err(Error::Message(
         "server shutdown started during bootstrap journal admission".into(),
@@ -3592,6 +3615,54 @@ mod tests {
             .expect("subscribed receiver should observe stop signal");
         assert!(*initial_rx.borrow());
         assert!(*subscribed_rx.borrow());
+    }
+
+    #[tokio::test]
+    async fn started_event_worker_remains_owned_when_later_startup_is_cancelled() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        let stop = super::StopHandle::ensure(&ctx);
+        let mut stopped = stop.subscribe();
+        let (finished_tx, finished_rx) = tokio::sync::oneshot::channel();
+        let worker = OutboxRelayWorkerHandle {
+            instance_id: 1,
+            _handle: tokio::spawn(async move {
+                stopped.wait_for(|requested| *requested).await.unwrap();
+                let _ = finished_tx.send(());
+            }),
+        };
+        let mut startup = Box::pin(async {
+            assert!(super::register_started_event_worker(&ctx, &stop, worker).is_ok());
+            std::future::pending::<()>().await;
+        });
+        assert!(futures_util::poll!(&mut startup).is_pending());
+        drop(startup);
+        assert!(ctx.shared_contains::<OutboxRelayWorkerHandle>());
+
+        super::shutdown_runtime_workers(&ctx).await.unwrap();
+        finished_rx.await.unwrap();
+        assert!(!ctx.shared_contains::<OutboxRelayWorkerHandle>());
+    }
+
+    #[tokio::test]
+    async fn stopped_event_worker_registration_returns_handle_for_cleanup() {
+        let ctx = ServerRuntimeContext::new(
+            sea_orm::DatabaseConnection::default(),
+            RustokSettings::default(),
+        );
+        let stop = super::StopHandle::ensure(&ctx);
+        stop.stop().await;
+        let worker = OutboxRelayWorkerHandle {
+            instance_id: 1,
+            _handle: tokio::spawn(async {}),
+        };
+        let Err(worker) = super::register_started_event_worker(&ctx, &stop, worker) else {
+            panic!("stopped runtime must not accept a worker");
+        };
+        assert!(!ctx.shared_contains::<OutboxRelayWorkerHandle>());
+        worker.join().await.unwrap();
     }
 
     #[tokio::test]

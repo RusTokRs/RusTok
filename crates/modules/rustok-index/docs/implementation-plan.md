@@ -627,6 +627,23 @@ needed for Direct.
       retries and the total deadline. Test partial failure and cancellation. Push
       selection into a complete bounded owner operation or use admitted materialization
       when foreign fields affect membership or ordering. Test mixed deployments too.
+      The M8 runner covers the first comparison on two separate PostgreSQL
+      databases: Index supplies a fixed page and Product supplies display tags
+      over live loopback gRPC, with one bounded call in page order. Requested and
+      fallback locales reach Product, an owner label change does not change the
+      Index page, and a withdrawn row or unavailable owner refuses hydration.
+      An owner-lock timeout must clear the database wait before the lock
+      is released. A second comparison uses independent PostgreSQL databases for
+      Product/Pricing/Inventory and Index. The full bounded Product selection,
+      current channel stock and a frozen Pricing witness are read from the owners
+      before selection. Index checks the stored Price representations against
+      that witness in the same Index snapshot as page and exact count. A Variant
+      stocked only in another channel cannot affect the minimum; a location scope
+      edit can change the order without a quantity edit. Stale Price rejects the
+      comparison, and replay cannot undo a confirmed deletion. This comparison
+      uses test-only roots and one channel/currency. It does not prove a common
+      owner/Index snapshot, cross-store stock or Price-link publication, a live
+      federation transport for commerce, or a serving route.
 - [ ] **Gate marketplace separately.** Require a named buyer operation and audience
       contract. [Listing](../../rustok-marketplace-listing/src/service.rs) owns approval,
       terms and eligibility. Its [administrative API](../../rustok-marketplace-listing/src/graphql.rs)
@@ -1119,10 +1136,11 @@ channel stock and tombstones under the Channel identity and slug, and
 withholds stale revisions before pages and counts. With explicit tenant,
 Index destination and Channel scopes, the existing Events listener commits
 all active scoped rows before success. The server accepts explicit opt-in
-scopes, and internal orchestration can backfill each configured channel in
-bounded, repeatable PostgreSQL pages with a caller-owned checkpoint.
-Automatic backfill scheduling, large warehouse fan-out, separate stores and
-serving admission remain open; the mounted storefront stays Direct. The fixed Product owner
+scopes, and an explicit backfill ID enrolls a channel in ModuleWork. The
+worker saves each bounded page and its durable checkpoint atomically and
+resumes that ID after restart; Events still covers changes behind the cursor.
+Large warehouse fan-out, separate stores and serving admission remain open;
+the mounted storefront stays Direct. The fixed Product owner
 category selection can be combined with channel, positive stock, selected
 seller and price order in the same comparison. For repeatable cardinality evidence use
 `bash scripts/verify/run-index-m8-evidence.sh --scale`: the same run adds

@@ -337,8 +337,9 @@ with exclusive host/operator control of the directory and its ancestors.
 Apply creates a permanent, exclusive intent keyed by bucket owner, bucket,
 key and version ID; it syncs the record and directory before DeleteObject.
 Only a matching response and exact absence observation permit a separate
-synced receipt. Missing receipts, partial intent files and failed syncs
-are not retry authority. Retain both records and the original reviewed plan;
+synced receipt. Missing receipts, partial intent files, receipt-only
+history and failed syncs are not retry authority. A nonblocking exclusive
+directory lock serializes cooperating apply and journal sealing operations. Retain both records and the original reviewed plan;
 never remove, replace or roll back an intent to retry. A revised plan cannot
 resend the same version through this journal. Run inspect and independently
 reconcile uncertain outcomes; a different directory or host is not a safe
@@ -356,3 +357,88 @@ authority or production integration is supplied. Review the AWS
 and [delete marker](https://docs.aws.amazon.com/AmazonS3/latest/userguide/ManagingDelMarkers.html)
 contracts. Offline regression source (unrun):
 `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_aws_s3_restore_version_maintenance.py`.
+
+## AWS S3 abandoned restore writer fence (exclusive maintenance)
+
+`aws-s3-restore-writer-fence.py` prepares and applies a reviewed, additive
+bucket policy for an irrevocably abandoned **whole** namespace instance,
+not merely the selected keys. Independently authenticate that abandonment
+and the deployment before applying. It denies every object action except
+enumerated reads and cleanup actions to all principals on that namespace;
+the cleanup exception is separately constrained by both the exact dedicated
+same-account IAM role ARN and its immutable RoleId. It grants no rights.
+In particular, no principal (including a newly issued cleanup session)
+can PUT, copy into, complete multipart uploads, or replicate into that
+namespace through the denied S3 actions after effective policy enforcement.
+Other namespaces are not included in the object denies. The bucket-wide
+configuration deny also prevents versioning, lifecycle, replication, Object
+Lock and ownership changes; coordinate with every bucket owner before
+applying. Prefer dedicated buckets. The tool has no removal, role rotation
+or rollback command. Conflicting reserved statements and the AWS policy
+size limit fail closed.
+
+```sh
+umask 077
+python3 aws-s3-restore-writer-fence.py --profile deployment-admin plan --selection "$PRIVATE_DIR/selection.json" --confirm-selection-sha256 "$REVIEWED_SELECTION_DIGEST" --cleanup-role "$DEDICATED_CLEANUP_ROLE" > "$PRIVATE_DIR/fence-plan.json"
+# Review exact namespace, role ID/trust, policy and canonical sha256: digest.
+python3 aws-s3-restore-writer-fence.py --profile deployment-admin apply --plan "$PRIVATE_DIR/fence-plan.json" --confirm-plan-sha256 "$REVIEWED_FENCE_DIGEST" --exclusive-policy-admin --owner-approved-namespace-abandonment
+python3 aws-s3-restore-writer-fence.py --profile deployment-admin inspect --plan "$PRIVATE_DIR/fence-plan.json" --confirm-plan-sha256 "$REVIEWED_FENCE_DIGEST"
+```
+
+The tool reuses CAS policy transport, predecessor/readback and immutable
+role identity validation. It requires BucketOwnerEnforced, matching region,
+enabled versioning, no MFA Delete, Object Lock, lifecycle or replication.
+Existing IAM grants and trust must independently restrict the dedicated
+cleanup role to the intended exact operations; do not grant it to serving
+workers. Role trust readback is not a credential issuance lock. Policy
+propagation, already admitted requests, existing lifecycle/replication
+effects, access paths, privileged policy replacement, bucket recreation and
+actual deployment identity require separate controls. S3 policy replacement
+is not compare-and-swap. No production worker or completion verifier is
+wired; the exact-version operator journal remains a separate offline gate.
+Do not release holds on policy readback alone. See AWS
+[API policy actions](https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-with-s3-policy-actions.html)
+and [bucket policy limitations](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-policies.html).
+Offline regression source (unrun):
+`python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_aws_s3_restore_writer_fence.py`.
+
+The separate Modules owner exact-version journal is implemented in source,
+but this offline tool is not wired to it. Do not run the two admission
+paths concurrently or treat a local receipt as a distributed authorization.
+A trusted production executor and migration of prior attempt evidence are
+required before switching to distributed execution.
+
+After revoking and draining all legacy dispatch authority and discovering
+every historical journal, seal and export each directory (no AWS calls):
+
+```sh
+umask 077
+python3 aws-s3-restore-version-maintenance.py seal-journal \
+  --journal-dir "$DURABLE_JOURNAL_DIR" > "$PRIVATE_DIR/journal-export.json"
+```
+
+The permanent seal blocks cooperating apply calls, including for new
+identities. Export is deterministic and repeatable; every intent or receipt
+filename contributes its physical identity SHA-256, even if the body is
+empty or partial. Exact file digest and byte size retain evidence without
+inferring settlement. Unknown files, unsafe file types and export bounds
+fail closed; a failed export does not remove the seal. The export is bounded
+to 8192 records, 64 KiB per record and the existing report size limit.
+Keep original journals, seals, plans and exports; authenticate completeness
+independently. Never delete a seal or a record to resume dispatch. An old
+binary or privileged operator can ignore this cooperative seal. The
+distributed import, durable cross-host identity deny gate and independent
+reconciliation of uncertain history are not implemented by this command.
+Do not enable the broker merely because export succeeds.
+
+The Modules offline owner broker now invokes this same algorithm using
+`--aws-executable /absolute/pinned/aws` and `--plan -` (bounded exact bytes
+on stdin; the raw SHA-256 is still mandatory). The broker commits its
+database admission before starting the process and still requires the
+private local journal directory. Direct `apply` is the legacy offline
+operator mode, not a distributed permit. Never issue cleanup-role sessions
+to direct CLI users during broker operation; exclusively migrate and account
+for all prior journals/attempts first. Interpreter and CLI dependencies,
+process containment, IAM isolation and independent verification are host
+obligations. A process timeout does not prove its descendants or provider
+effects stopped.

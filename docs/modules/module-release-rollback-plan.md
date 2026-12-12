@@ -2297,7 +2297,10 @@ backend preflight.
   directory sync are implemented. Read-only AWS exact-key version/current-object/
   multipart inspection and explicitly reviewed single-version deletion for
   unprotected, already-hidden keys are implemented with a durable offline per-version attempt journal; neither is an external
-  writer fence or production verifier.
+  writer fence or production verifier. An opt-in abandoned-namespace AWS
+  policy tool now denies writes without exceptions and binds cleanup role
+  ARN/ID, but policy propagation, credential issuance and administrator
+  isolation, distributed execution and authenticated completion remain open.
   The default-deny completion port
   requires independent evidence; do not infer physical erasure from a
   logical absence receipt. Runtime evidence is pending.
@@ -2751,3 +2754,23 @@ This plan is complete only when:
 - [`rustok-static-distribution-worker` documentation](../../crates/workers/rustok-static-distribution-worker/docs/README.md)
 - [`rustok-installer` implementation plan](../../crates/utils/rustok-installer/docs/implementation-plan.md)
 - [`rustok-migrations` documentation](../../crates/utils/rustok-migrations/README.md)
+
+The standalone restore logical DELETE path now has an owner-database per-key
+one-attempt journal and an unresolved-effect gate at absence/finalization.
+External reconciliation, SDK dispatch semantics and distributed exact-version
+maintenance remain open. Source regression changes are unrun.
+
+The owner now supports distinct, permanent terminal-effect reconciliation
+attestations for uncertain logical DELETEs, without resubmission or synthetic
+provider returns. Production evidence authentication remains uncomposed;
+a present object needs separately reviewed external resolution.
+
+Modules has source-level distributed exact-version admission and independent
+settlement, with permanent physical identity uniqueness and one pending
+attempt per restore. Actual trusted dispatch, offline journal cutover,
+provider authentication and production completion remain open.
+
+A concrete offline owner broker now dispatches the pinned existing AWS
+version operator after private durable admission. Production host wiring,
+exclusive credential isolation, prior offline journal migration and
+independent provider verification remain open.

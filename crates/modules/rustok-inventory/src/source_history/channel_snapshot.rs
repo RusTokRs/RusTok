@@ -88,7 +88,7 @@ pub async fn scan_channel_stock_keys_in_transaction(
     Ok((keys, more))
 }
 
-async fn snapshot_tenant(
+pub(super) async fn snapshot_tenant(
     tx: &DatabaseTransaction,
     context: &PortContext,
     baseline_id: Uuid,

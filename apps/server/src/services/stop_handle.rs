@@ -53,6 +53,37 @@ where
     }
 }
 
+/// Join retired read-only listener tasks in place under their startup gate.
+/// The caller aborts the old group before adding it to the gate's task list.
+/// A cancelled initializer must leave unjoined handles for the next startup
+/// or shutdown, rather than dropping them with its preparation future.
+pub(crate) async fn join_retiring_listener_tasks(
+    stop: &StopHandle,
+    tasks: &mut Vec<tokio::task::JoinHandle<()>>,
+    worker: &'static str,
+) -> bool {
+    let mut stopped = stop.subscribe();
+    while let Some(task) = tasks.last_mut() {
+        if !may_admit_next_worker_operation(&stopped) {
+            return false;
+        }
+        let result = tokio::select! {
+            biased;
+            _ = stopped.changed() => return false,
+            result = task => result,
+        };
+        // Remove a completed handle before checking stop again: polling a
+        // JoinHandle after its result has been consumed is invalid.
+        tasks.pop();
+        if let Err(error) = result
+            && !error.is_cancelled()
+        {
+            tracing::warn!(worker, ?error, "Retired listener task failed while being replaced");
+        }
+    }
+    !stop.is_stopping()
+}
+
 /// Run a cancellation-safe background listener until host shutdown.
 ///
 /// Use only for workers whose current operation is safe to cancel (for
@@ -94,9 +125,14 @@ impl StopHandle {
         self.stop_tx.subscribe()
     }
 
+    /// Publish the terminal signal without awaiting, including from Drop.
+    /// Returns true only for the first stop request.
+    pub(crate) fn request_stop(&self) -> bool {
+        !self.stop_tx.send_replace(true)
+    }
+
     pub async fn stop(&self) {
-        let was_stopping = self.stop_tx.send_replace(true);
-        if !was_stopping {
+        if self.request_stop() {
             // Yield so spawned tasks have a chance to notice the signal.
             tokio::task::yield_now().await;
         }
@@ -167,6 +203,40 @@ mod tests {
         StopHandle, await_worker_startup_or_stop, may_admit_next_worker_operation,
         run_admitted_worker_operation, run_until_stopped, wait_for_worker_retry_or_stop,
     };
+
+    #[tokio::test]
+    async fn cancelled_listener_replacement_retains_unjoined_handles() {
+        let (stop, _) = StopHandle::new();
+        let (release, wait) = tokio::sync::oneshot::channel::<()>();
+        let mut tasks = vec![tokio::spawn(async move {
+            let _ = wait.await;
+        })];
+
+        let mut replacement = Box::pin(super::join_retiring_listener_tasks(
+            &stop, &mut tasks, "test listener",
+        ));
+        assert!(futures_util::poll!(&mut replacement).is_pending());
+        drop(replacement);
+        assert_eq!(tasks.len(), 1);
+
+        stop.stop().await;
+        assert!(!super::join_retiring_listener_tasks(
+            &stop, &mut tasks, "test listener",
+        ).await);
+        assert_eq!(tasks.len(), 1);
+        release.send(()).unwrap();
+        tasks.pop().unwrap().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn completed_listener_replacement_consumes_join_handles_once() {
+        let (stop, _) = StopHandle::new();
+        let mut tasks = vec![tokio::spawn(async {})];
+        assert!(super::join_retiring_listener_tasks(
+            &stop, &mut tasks, "test listener",
+        ).await);
+        assert!(tasks.is_empty());
+    }
 
     #[tokio::test]
     async fn http_shutdown_fences_upgrades_without_stopping_workers() {

@@ -347,8 +347,14 @@ existing bootstrap lock. The router calls the internal runtime operation
 under its own phase claim rather than recursively acquiring that lock.
 Repeated calls fail before service publication; errors and cancellation
 after a phase claim permanently fail the bootstrap generation. A fresh
-context is required for another attempt, and the original owner must drain
-its workers. Partial publication is not rolled back; durable side effects
+context is required for another attempt. Dropping an unsuccessful claimed
+phase synchronously closes worker admission and schedules the existing
+runtime-owned ordered drain on the current Tokio runtime. Direct callers
+must still await shutdown to observe its outcome; without a live Tokio
+runtime they must initiate the drain themselves. The executable also awaits
+that same drain and preserves the original startup error. Rejected inputs
+before a phase claim and successful phases do not request shutdown.
+Partial publication is not rolled back; durable side effects
 retain owner recovery rules. Readiness reports an observed incomplete or
 failed bootstrap as critical. Contexts constructed by lower-level callers
 without a bootstrap claim retain their existing readiness contract.
@@ -581,8 +587,10 @@ Production database validation now requires an explicit URL-authority host; a
 query-only `host` parameter cannot substitute for it. Authority hosts and
 query overrides are checked for loopback, socket and placeholder targets.
 These targets are rejected independently of the database name, including
-when only a query override points to a prohibited endpoint. Non-production
-endpoint policy is unchanged. Regression sources added; tests remain unrun.
+when only a query override points to a prohibited endpoint. IPv4-mapped IPv6
+addresses are classified by their canonical IPv4 identity, consistently with
+request trust. Non-production endpoint policy is unchanged. Regression sources
+added; tests remain unrun.
 
 SuperAdmin bootstrap, installer configuration, runtime host mode, event
 delivery profile and Alloy sandbox endpoint handling now fail closed on
@@ -1003,9 +1011,16 @@ provisioning the initial tenant and SuperAdmin. A combined Iggy host starts
 the WAL publisher before these writes to bind its route. API-only startup
 requires the route to be bound already. The Tenant owner publishes tenant
 creation in its transaction, and Auth publishes account registration through
-the same writer. Consumers start after handler composition. Router bootstrap
-checks stop again after the worker starters, which may return a stopped-host
-no-op.
+the same writer. Consumers start after handler composition. The worker-host
+startup path registers an opened WAL publisher under the direct worker
+registration gate before awaiting module consumer cursor admission. A
+cancelled consumer startup therefore cannot detach a running publisher.
+If cursor startup fails after this new publisher was registered, close
+admission and retain its handle for the normal ordered host drain; direct
+callers must await shutdown for its result. Relay publication still follows
+successful consumer admission. Router bootstrap checks stop again after
+the worker starters, which may return a stopped-host no-op. Two focused
+registration and cancellation regressions are authored, not executed.
 Readiness and Prometheus use the same runtime snapshot for Outbox relay,
 Outbox retention, and remote-executor reaper, including host-mode admission.
 The cache reconciliation workers retain their independent serving-profile
@@ -1344,7 +1359,9 @@ The configured issuer string is preserved exactly in JWTs and discovery.
 JWT-only deployments retain their independent issuer policy.
 Unspecified bind addresses (IPv4 `0.0.0.0` and IPv6 `[::]`) are
 rejected even when supplied as explicit CORS entries: they are network
-listeners, not browser-authorized origins. Explicit environment and settings
+listeners, not browser-authorized origins. IPv4-mapped unspecified IPv6
+addresses are also rejected; other explicitly configured origins retain their
+existing policy. Explicit environment and settings
 entries reach the same origin validator without bind-host rewriting.
 Validation rejects raw non-origin components before URL normalization can
 erase them (including dot-segment paths, backslashes and control characters).
@@ -1465,6 +1482,12 @@ separate compatibility defaults. The concurrency quota uses a single semaphore s
 by all route services in one composed HTTP router, not a quota per endpoint.
 The permit spans response body production, including streamed frames, rather
 than ending at response headers; queued admission consumes the request budget.
+The request-to-response-header deadline is checked before and after each
+handler poll. A non-yielding poll that completes after expiry cannot publish
+its late response: the edge returns the canonical HTTP 504 envelope. This
+cannot preempt synchronous work, prove rollback of committed effects, or
+bound streaming body production after timely response headers. The focused
+late-poll regression is authored but unrun.
 Only POST `multipart/form-data` requests to `/api/media` or `/api/media/`
 and PUT requests matching the exact registry artifact route grammar receive
 the extended upload timeout budget; repeated separators and unregistered
@@ -1902,6 +1925,30 @@ tests for long chains and context-sensitive cycles are present but unrun.
   returns an error instead of admitting obsolete locale policy. Exhausted
   local version counters retain the uncached owner-read path. This fences
   observed local invalidations, not yet-undelivered cross-instance changes.
+  A registered but unready locale generation listener now disables cache
+  reads and fills, using the existing owner-policy port directly. Cached
+  reads and coalesced fills recheck listener readiness after I/O; direct
+  owner reads also retry on observed local version changes. Standalone
+  contexts without a listener retain their existing local-cache contract.
+  This is an observation fence, not a synchronous cross-replica freshness
+  guarantee; focused failure and recovery regressions are unrun.
+  Listener supervisors can report failure outside the async transition gate.
+  A monotonic failure epoch now fences readiness publication from older
+  in-flight observations. Recovering trust clears every local locale cache
+  generation even when the durable generation is unchanged or the successful
+  observation is a duplicate or tenant-specific notification. This prevents
+  re-admission of entries held before known failure. Epoch exhaustion fails
+  closed. Focused failure-epoch and same-generation recovery regressions
+  are authored, not executed.
+- Channel, RBAC, tenant routing and tenant locale invalidation listener
+  replacements retain aborted but unjoined tasks under their existing
+  runtime-local startup mutex. An initializer cancelled while joining a
+  retired listener leaves its unconsumed JoinHandles available to a
+  subsequent initializer or shutdown. The shutdown snapshot takes both
+  retired and current tasks, and the shared join helper removes a handle
+  only after consuming its result. This covers cancellation of replacement,
+  not hard process termination or an unresponsive task past the shutdown
+  grace. Three focused regression functions are authored, not executed.
 - The global Event DLQ physical duplicate-alert scanner and identifier-free
   telemetry companion share a shutdown-aware registration lock. Their
   `shared_contains` / `shared_insert` race could spawn duplicate tasks,

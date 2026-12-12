@@ -519,3 +519,25 @@ or WAL checkpoint authority. Source regressions authored, unrun.
 Modules collection completion now requires HEAD NotFound after an accepted
 DELETE for CAS, object GC and snapshot collection. Exact claim authority and
 legacy no-retry behavior remain unchanged; see the owner documentation.
+
+Restore logical cleanup now reserves one permanent per-key DELETE effect in
+the owner database before dispatch. A missing return blocks observation and
+hold release; external reconciliation of uncertain deletes and distributed
+version-specific AWS maintenance remain incomplete.
+
+Uncertain logical DELETEs can now be settled by an independently verified
+terminal-effect attestation without recording a provider return or allowing
+resubmission. The host verifier remains default-deny and is not composed in
+production; distributed physical-version execution remains incomplete.
+
+The Modules owner exposes default-deny admission and independent settlement
+for exact AWS physical version effects after logical restore absence.
+A permanent global version identity and per-restore pending gate prevent
+cooperating executors from resubmitting. Production dispatch integration and
+provider evidence authentication remain open.
+
+The offline owner version broker now consumes a reviewed plan and pinned
+AWS/Python installation, commits the single-use admission privately, then
+invokes the existing exact-version script once using explicit temporary
+credentials. Its return is only a local observation; production verifier,
+credential isolation and legacy journal cutover remain open.

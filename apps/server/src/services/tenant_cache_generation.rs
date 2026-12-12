@@ -518,7 +518,7 @@ impl TenantCacheGenerationListenerHandle {
 }
 
 #[derive(Clone, Default)]
-struct TenantCacheGenerationListenerStartLock(Arc<tokio::sync::Mutex<()>>);
+struct TenantCacheGenerationListenerStartLock(Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>);
 
 /// A boot namespace isolates cache keys, but cannot prove their freshness
 /// while the runtime's invalidation listener is absent or degraded.
@@ -556,34 +556,30 @@ pub async fn start_tenant_cache_generation_listener(
         .shared_get::<TenantCacheGenerationListenerStartLock>()
         .ok_or_else(|| Error::Cache("tenant listener start lock is unavailable".to_string()))?;
     let stop = StopHandle::ensure(ctx);
-    let Some(_start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
+    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
         return Ok(());
     };
     if let Some(existing) = ctx.shared_get::<TenantCacheGenerationListenerHandle>() {
         if existing.is_running() {
             return Ok(());
         }
-        tracing::warn!("Tenant cache generation listener stopped; replacing runtime");
+        tracing::warn!("Tenant cache generation runtime stopped; replacing workers");
         if let Some(stale) = ctx.shared_take::<TenantCacheGenerationListenerHandle>() {
             let tasks = stale.take_tasks();
             for task in &tasks {
                 task.abort();
             }
-            let Some(()) = await_worker_startup_or_stop(&stop, async {
-                for task in tasks {
-                    if let Err(join_err) = task.await
-                        && !join_err.is_cancelled()
-                    {
-                        tracing::warn!(
-                            failure_code = "tenant_cache_generation_listener_join_failed",
-                            "Aborted stale tenant cache generation listener task failed unexpectedly"
-                        );
-                    }
-                }
-            }).await else {
-                return Ok(());
-            };
+            start_guard.extend(tasks);
         }
+    }
+    if !crate::services::stop_handle::join_retiring_listener_tasks(
+        &stop,
+        &mut start_guard,
+        "Tenant cache generation",
+    )
+    .await
+    {
+        return Ok(());
     }
 
     let redis_required = cache.redis_configuration_present();
@@ -910,7 +906,7 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
     ctx: &ServerRuntimeContext,
 ) -> Vec<tokio::task::JoinHandle<()>> {
     let start_lock = ctx.shared_get_or_insert_with(TenantCacheGenerationListenerStartLock::default);
-    let _start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
+    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
     {
         Ok(guard) => guard,
         Err(_) => {
@@ -922,9 +918,11 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
             return Vec::new();
         }
     };
-    ctx.shared_take::<TenantCacheGenerationListenerHandle>()
-        .map(|listener| listener.take_tasks())
-        .unwrap_or_default()
+    let mut tasks = std::mem::take(&mut *start_guard);
+    if let Some(listener) = ctx.shared_take::<TenantCacheGenerationListenerHandle>() {
+        tasks.extend(listener.take_tasks());
+    }
+    tasks
 }
 
 #[cfg(test)]

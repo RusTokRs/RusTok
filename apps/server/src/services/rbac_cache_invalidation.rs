@@ -163,7 +163,7 @@ impl RbacCacheInvalidationListenerHandle {
 }
 
 #[derive(Clone, Default)]
-struct RbacCacheInvalidationListenerStartLock(Arc<tokio::sync::Mutex<()>>);
+struct RbacCacheInvalidationListenerStartLock(Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RbacInvalidationTarget {
@@ -641,7 +641,7 @@ pub async fn start_rbac_cache_invalidation_listener(
         .shared_get::<RbacCacheInvalidationListenerStartLock>()
         .ok_or_else(|| Error::Cache("RBAC invalidation start lock is unavailable".to_string()))?;
     let stop = StopHandle::ensure(ctx);
-    let Some(_start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
+    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
         return Ok(());
     };
 
@@ -655,22 +655,16 @@ pub async fn start_rbac_cache_invalidation_listener(
         for task in &tasks {
             task.abort();
         }
-        let Some(()) = await_worker_startup_or_stop(&stop, async {
-            for task in tasks {
-                if let Err(error) = task.await
-                    && !error.is_cancelled()
-                {
-                    tracing::warn!(
-                        ?error,
-                        "Old RBAC invalidation worker failed while being replaced"
-                    );
-                }
-            }
-        })
-        .await
-        else {
-            return Ok(());
-        };
+        start_guard.extend(tasks);
+    }
+    if !crate::services::stop_handle::join_retiring_listener_tasks(
+        &stop,
+        &mut start_guard,
+        "RBAC cache invalidation",
+    )
+    .await
+    {
+        return Ok(());
     }
 
     let durable_state = ensure_rbac_invalidation_generation_state(ctx);
@@ -744,7 +738,7 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
     ctx: &ServerRuntimeContext,
 ) -> Vec<JoinHandle<()>> {
     let start_lock = ctx.shared_get_or_insert_with(RbacCacheInvalidationListenerStartLock::default);
-    let _start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
+    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
     {
         Ok(guard) => guard,
         Err(_) => {
@@ -756,9 +750,11 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
             return Vec::new();
         }
     };
-    ctx.shared_take::<RbacCacheInvalidationListenerHandle>()
-        .map(|listener| listener.take_tasks())
-        .unwrap_or_default()
+    let mut tasks = std::mem::take(&mut *start_guard);
+    if let Some(listener) = ctx.shared_take::<RbacCacheInvalidationListenerHandle>() {
+        tasks.extend(listener.take_tasks());
+    }
+    tasks
 }
 
 fn rbac_invalidation_key(tenant_id: Uuid, user_id: Uuid) -> String {

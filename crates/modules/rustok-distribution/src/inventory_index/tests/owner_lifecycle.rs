@@ -71,6 +71,7 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
                 | "m20261021_000024_create_inventory_return_restocks"
                 | "m20261101_000025_create_shipment_stock_proofs"
                 | "m20261212_000029_index_stock_location_refresh_fanout"
+                | "m20261212_000030_create_channel_stock_backfills"
         ) {
             migration.up(&manager).await?;
         }

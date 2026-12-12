@@ -4,6 +4,12 @@ use crate::inventory_index::{
     refresh_channel_stock_index, register_channel_stock_query_admission,
 };
 use rustok_index::MutationApplyOutcome;
+use rustok_inventory::source_history::{
+    InventoryChannelBackfill, InventoryChannelBackfillKey, InventoryChannelBackfillState,
+};
+use rustok_runtime::{HostRuntimeContext, ModuleWorkRegistrations, ModuleWorkScheduler};
+
+use crate::inventory_index::backfill_worker::{BackfillRegistration, BackfillTarget};
 
 use super::*;
 
@@ -25,9 +31,12 @@ pub(super) async fn exercise(
     let alpha = Uuid::from_u128(61);
     let beta = Uuid::from_u128(62);
     let destination = Uuid::from_u128(63);
+    let gamma = Uuid::from_u128(64);
+    let backfill = Uuid::from_u128(65);
     db.execute_unprepared(&format!(
         "INSERT INTO channels (id, tenant_id, slug, name) VALUES
-             ('{alpha}', '{TENANT}', 'alpha', 'Alpha'), ('{beta}', '{TENANT}', 'beta', 'Beta');
+             ('{alpha}', '{TENANT}', 'alpha', 'Alpha'), ('{beta}', '{TENANT}', 'beta', 'Beta'),
+             ('{gamma}', '{TENANT}', 'gamma', 'Gamma');
          INSERT INTO index_storage_identity (singleton, storage_id) VALUES (true, '{destination}')"
     ))
     .await?;
@@ -68,7 +77,11 @@ pub(super) async fn exercise(
     );
     let configured = serde_json::json!([{
         "tenant_id": TENANT, "index_storage_id": destination,
-        "channels": [{"id": beta, "slug": "beta"}, {"id": alpha, "slug": "alpha"}]
+        "channels": [
+            {"id": beta, "slug": "beta"},
+            {"id": alpha, "slug": "alpha"},
+            {"id": gamma, "slug": "gamma", "backfill_id": backfill}
+        ]
     }]);
     let mut extensions = fixture.extensions();
     configure_channel_stock_events(&mut extensions, db, "[]")?;
@@ -142,6 +155,110 @@ pub(super) async fn exercise(
     assert_eq!(fixture.inbox_count().await, receipts + 2);
     assert_channel(&admitted, alpha, "alpha", Some(0)).await?;
     assert_channel(&admitted, beta, "beta", Some(available)).await?;
+
+    let automatic_host = extensions.apply_to_host_runtime(HostRuntimeContext::new(db.clone()));
+    let registration = BackfillRegistration(vec![BackfillTarget {
+        tenant_id: TENANT,
+        key: InventoryChannelBackfillKey {
+            index_storage_id: destination,
+            channel_id: gamma,
+            channel_slug: "gamma".into(),
+            backfill_id: backfill,
+        },
+    }]);
+    let progress = || async {
+        let row = db
+            .query_one_raw(Statement::from_string(
+                DbBackend::Postgres,
+                format!(
+                    "SELECT after_variant_id, completed FROM inventory_channel_stock_backfills
+                     WHERE tenant_id = '{TENANT}' AND backfill_id = '{backfill}'"
+                ),
+            ))
+            .await?;
+        row.map(|row| {
+            Ok::<_, sea_orm::DbErr>((
+                row.try_get::<Option<Uuid>>("", "after_variant_id")?,
+                row.try_get::<bool>("", "completed")?,
+            ))
+        })
+        .transpose()
+    };
+    let before = fixture.inbox_count().await;
+    let worker = ModuleWorkScheduler::new();
+    registration
+        .register_pages(&automatic_host, &worker, 1)
+        .await?;
+    let selected_schema = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Postgres,
+            "SELECT current_schema() AS name",
+        ))
+        .await?
+        .ok_or("missing stand schema")?
+        .try_get::<String>("", "name")?;
+    let mut options = ConnectOptions::new(std::env::var("RUSTOK_INVENTORY_INDEX_DATABASE_URL")?);
+    options.max_connections(1);
+    let other = Database::connect(options).await?;
+    // The schema is a fixture-generated name from this connection, not external input.
+    other
+        .execute_unprepared(&format!("SET search_path TO \"{selected_schema}\""))
+        .await?;
+    let overlapping = other.begin().await?;
+    overlapping
+        .execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .await?;
+    assert!(matches!(
+        InventoryChannelBackfill::begin(
+            &overlapping,
+            &owner.clone().with_channel("gamma"),
+            BASELINE,
+            &registration.0[0].key,
+        )
+        .await?,
+        InventoryChannelBackfillState::Ready(_)
+    ));
+    assert_eq!(worker.run_once().await?, 1);
+    assert_eq!(progress().await?, None);
+    assert_eq!(fixture.inbox_count().await, before);
+    overlapping.rollback().await?;
+    db.execute_unprepared(
+        "ALTER TABLE inventory_channel_stock_backfills
+        ADD CONSTRAINT fixture_deny_backfill_cursor CHECK (false)",
+    )
+    .await?;
+    assert_eq!(worker.run_once().await?, 1);
+    assert_eq!(progress().await?, None);
+    assert_eq!(fixture.inbox_count().await, before);
+    assert_channel(&raw, gamma, "gamma", None).await?;
+    db.execute_unprepared(
+        "ALTER TABLE inventory_channel_stock_backfills
+        DROP CONSTRAINT fixture_deny_backfill_cursor",
+    )
+    .await?;
+    assert_eq!(worker.run_once().await?, 1);
+    assert_eq!(progress().await?, Some((Some(VARIANT), false)));
+    assert_eq!(fixture.inbox_count().await, before + 1);
+    assert_channel(&admitted, gamma, "gamma", Some(0)).await?;
+    drop(worker);
+
+    // Fresh registrations and scheduler have no shared in-memory position.
+    let worker = ModuleWorkScheduler::new();
+    automatic_host
+        .shared_get::<ModuleWorkRegistrations>()
+        .ok_or("missing configured ModuleWork")?
+        .register_all(&automatic_host, &worker)
+        .await?;
+    fixture.authority.revoked.store(true, Ordering::SeqCst);
+    assert_eq!(worker.run_once().await?, 1);
+    assert_eq!(progress().await?, Some((Some(VARIANT), false)));
+    assert_eq!(fixture.inbox_count().await, before + 1);
+    fixture.authority.revoked.store(false, Ordering::SeqCst);
+    assert_eq!(worker.run_once().await?, 1);
+    assert_eq!(progress().await?, Some((None, true)));
+    assert_eq!(fixture.inbox_count().await, before + 2);
+    assert_eq!(worker.run_once().await?, 1);
+    assert_eq!(fixture.inbox_count().await, before + 2);
 
     let mut listeners = ModuleEventListenerRegistry::new();
     IndexModule.register_event_listeners(

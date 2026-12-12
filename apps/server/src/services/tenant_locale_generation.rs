@@ -1,6 +1,5 @@
 use std::panic::AssertUnwindSafe;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use futures_util::FutureExt;
@@ -28,20 +27,47 @@ const TENANT_LOCALE_RECONCILE_INTERVAL: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 struct TenantLocaleGenerationHealth {
-    ready: AtomicBool,
+    state: RwLock<TenantLocaleGenerationVerification>,
+}
+
+#[derive(Default)]
+struct TenantLocaleGenerationVerification {
+    ready: bool,
+    failure_epoch: u64,
 }
 
 impl TenantLocaleGenerationHealth {
-    fn mark_ready(&self) {
-        self.ready.store(true, Ordering::Release);
+    fn failure_epoch(&self) -> u64 {
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .failure_epoch
+    }
+
+    fn mark_ready(&self, observed_epoch: u64) {
+        let mut state = self.state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Supervisor failure notifications can arrive outside the async
+        // operation gate. A previously started observation cannot undo one.
+        if state.failure_epoch == observed_epoch && observed_epoch != u64::MAX {
+            state.ready = true;
+        }
     }
 
     fn mark_failed(&self) {
-        self.ready.store(false, Ordering::Release);
+        let mut state = self.state
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.ready = false;
+        state.failure_epoch = state.failure_epoch.saturating_add(1);
     }
 
     fn is_ready(&self) -> bool {
-        self.ready.load(Ordering::Acquire)
+        self.state
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .ready
     }
 }
 
@@ -118,9 +144,10 @@ impl TenantLocaleGenerationListener {
 
     async fn recover_if_advanced(&self) -> Result<u64> {
         let _operation_guard = self.operation_gate.lock().await;
+        let observed_epoch = self.health.failure_epoch();
         let result = self.recover_if_advanced_inner().await;
         match &result {
-            Ok(_) => self.health.mark_ready(),
+            Ok(_) => self.health.mark_ready(observed_epoch),
             Err(_) => self.health.mark_failed(),
         }
         result
@@ -134,7 +161,13 @@ impl TenantLocaleGenerationListener {
 
         match previous {
             None => invalidate_all_tenant_locale_cache(&self.ctx).await,
-            Some(previous) if generation == previous => {}
+            Some(previous) if generation == previous => {
+                // A failed listener invalidates trust in the old local
+                // snapshot even when durable generation has not advanced.
+                if !self.health.is_ready() {
+                    invalidate_all_tenant_locale_cache(&self.ctx).await;
+                }
+            }
             Some(previous) if generation > previous => {
                 invalidate_all_tenant_locale_cache(&self.ctx).await;
             }
@@ -161,6 +194,7 @@ impl TenantLocaleGenerationListener {
 
     async fn handle_message(&self, message: CacheInvalidationMessage) -> Result<()> {
         let _operation_guard = self.operation_gate.lock().await;
+        let observed_epoch = self.health.failure_epoch();
         let result = async {
             let event = VersionedCacheInvalidation::from_message(&message)
                 .map_err(|error| Error::Cache(error.to_string()))?;
@@ -178,11 +212,17 @@ impl TenantLocaleGenerationListener {
                     event.generation
                 )));
             }
+            // A duplicate or tenant-specific notification can be the first
+            // successful observation after failure. Do not restore trust in
+            // unrelated cached entries without rotating their local versions.
+            if !self.health.is_ready() {
+                invalidate_all_tenant_locale_cache(&self.ctx).await;
+            }
             self.handle_event(event, durable).await
         }
         .await;
         match &result {
-            Ok(()) => self.health.mark_ready(),
+            Ok(()) => self.health.mark_ready(observed_epoch),
             Err(_) => self.health.mark_failed(),
         }
         result
@@ -410,7 +450,7 @@ impl TenantLocaleGenerationListenerHandle {
 }
 
 #[derive(Clone, Default)]
-struct TenantLocaleGenerationStartLock(Arc<tokio::sync::Mutex<()>>);
+struct TenantLocaleGenerationStartLock(Arc<tokio::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>>);
 
 pub async fn start_tenant_locale_generation_listener(
     ctx: &ServerRuntimeContext,
@@ -422,7 +462,7 @@ pub async fn start_tenant_locale_generation_listener(
         .shared_get::<TenantLocaleGenerationStartLock>()
         .unwrap_or(candidate);
     let stop = StopHandle::ensure(ctx);
-    let Some(_start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
+    let Some(mut start_guard) = await_worker_startup_or_stop(&stop, start_lock.0.lock()).await else {
         return;
     };
 
@@ -430,28 +470,22 @@ pub async fn start_tenant_locale_generation_listener(
         if existing.is_running() {
             return;
         }
-        tracing::warn!("Tenant locale generation listener stopped; replacing runtime");
+        tracing::warn!("Tenant locale generation runtime stopped; replacing workers");
         existing.abort();
         let tasks = existing.take_tasks();
         for task in &tasks {
             task.abort();
         }
-        let Some(()) = await_worker_startup_or_stop(&stop, async {
-            for task in tasks {
-                if let Err(error) = task.await
-                    && !error.is_cancelled()
-                {
-                    tracing::warn!(
-                        ?error,
-                        "Old tenant locale generation task failed while being replaced"
-                    );
-                }
-            }
-        })
-        .await
-        else {
-            return;
-        };
+        start_guard.extend(tasks);
+    }
+    if !crate::services::stop_handle::join_retiring_listener_tasks(
+        &stop,
+        &mut start_guard,
+        "Tenant locale generation",
+    )
+    .await
+    {
+        return;
     }
 
     let health = Arc::new(TenantLocaleGenerationHealth::default());
@@ -504,7 +538,7 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
     ctx: &ServerRuntimeContext,
 ) -> Vec<JoinHandle<()>> {
     let start_lock = ctx.shared_get_or_insert_with(TenantLocaleGenerationStartLock::default);
-    let _start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
+    let mut start_guard = match tokio::time::timeout(Duration::from_secs(5), start_lock.0.lock()).await
     {
         Ok(guard) => guard,
         Err(_) => {
@@ -518,9 +552,11 @@ pub(crate) async fn take_listener_tasks_for_shutdown(
             return Vec::new();
         }
     };
-    ctx.shared_take::<TenantLocaleGenerationListenerHandle>()
-        .map(|listener| listener.take_tasks())
-        .unwrap_or_default()
+    let mut tasks = std::mem::take(&mut *start_guard);
+    if let Some(listener) = ctx.shared_take::<TenantLocaleGenerationListenerHandle>() {
+        tasks.extend(listener.take_tasks());
+    }
+    tasks
 }
 
 async fn recover_local_listener_until_ready(
@@ -686,6 +722,26 @@ async fn run_periodic_reconciliation_with_interval(
                 "periodic_reconciliation",
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod health_tests {
+    use super::TenantLocaleGenerationHealth;
+
+    #[test]
+    fn older_observation_cannot_restore_readiness_after_worker_failure() {
+        let health = TenantLocaleGenerationHealth::default();
+        health.mark_ready(health.failure_epoch());
+        assert!(health.is_ready());
+
+        let before_failure = health.failure_epoch();
+        health.mark_failed();
+        health.mark_ready(before_failure);
+        assert!(!health.is_ready());
+
+        health.mark_ready(health.failure_epoch());
+        assert!(health.is_ready());
     }
 }
 

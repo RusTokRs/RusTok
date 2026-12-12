@@ -125,6 +125,29 @@ async fn host_shutdown_aborts_and_joins_tenant_locale_listener_tasks() {
 }
 
 #[tokio::test]
+async fn shutdown_takes_listener_tasks_retained_by_cancelled_replacement() {
+    let ctx = ServerRuntimeContext::new(
+        sea_orm::DatabaseConnection::default(),
+        RustokSettings::default(),
+    );
+    let start_lock = ctx.shared_get_or_insert_with(TenantLocaleGenerationStartLock::default);
+    let task = tokio::spawn(std::future::pending::<()>());
+    let abort = task.abort_handle();
+    start_lock.0.lock().await.push(task);
+    StopHandle::ensure(&ctx).stop().await;
+
+    let tasks = take_listener_tasks_for_shutdown(&ctx).await;
+    assert_eq!(tasks.len(), 1);
+    assert!(start_lock.0.lock().await.is_empty());
+    for task in tasks {
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+    }
+    assert!(abort.is_finished());
+}
+
+
+#[tokio::test]
 #[serial_test::serial]
 async fn local_listener_restart_reconciles_before_readiness_recovers() {
     let db = sea_orm::Database::connect("sqlite::memory:")

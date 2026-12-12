@@ -1,5 +1,8 @@
 """Offline tests for exact reviewed version deletion; never contact AWS."""
 import copy
+import hashlib
+import io
+import json
 import importlib.util
 from pathlib import Path
 import unittest
@@ -84,6 +87,16 @@ class VersionTests(unittest.TestCase):
 
     def plan(self, aws, version="v1", kind="version"):
         return m.make_plan(aws, SELECTION, DIGEST, KEY, version, kind)
+
+    def test_stdin_plan_is_exact_digest_bound(self):
+        plan = self.plan(Fake())
+        raw = json.dumps(plan).encode("ascii")
+        digest = hashlib.sha256(raw).hexdigest()
+        with patch.object(m.sys, "stdin", io.TextIOWrapper(io.BytesIO(raw))):
+            self.assertEqual(m.read_plan("-", digest), plan)
+        with patch.object(m.sys, "stdin", io.TextIOWrapper(io.BytesIO(raw + b" "))):
+            with self.assertRaises(m.Error):
+                m.read_plan("-", digest)
 
     def test_single_version_removal_and_no_blind_replay(self):
         aws = Fake()
@@ -199,6 +212,64 @@ class VersionTests(unittest.TestCase):
         with self.assertRaisesRegex(m.Error, "already attempted"):
             m.apply(aws, plan, self.journal)
         self.assertFalse(aws.deletes())
+
+    def test_receipt_only_history_blocks_dispatch(self):
+        aws = Fake()
+        plan = self.plan(aws)
+        stem = m._i._m._shared.digest(m.journal_identity(plan)).split(":", 1)[1]
+        receipt = self.journal / (stem + ".receipt.json")
+        receipt.touch(mode=0o600)
+        with self.assertRaisesRegex(m.Error, "already attempted"):
+            m.apply(aws, plan, self.journal)
+        self.assertFalse(aws.deletes())
+        self.assertFalse(list(self.journal.glob("*.intent.json")))
+
+    def test_seal_exports_partial_and_receipt_only_history_and_blocks_new_effects(self):
+        aws = Fake()
+        plan = self.plan(aws)
+        stem = m._i._m._shared.digest(m.journal_identity(plan)).split(":", 1)[1]
+        other = "f" * 64
+        for name, raw in ((stem + ".intent.json", b""),
+                          (stem + ".receipt.json", b"{partial"),
+                          (other + ".receipt.json", b"broken")):
+            path = self.journal / name
+            path.write_bytes(raw)
+            path.chmod(0o600)
+        exported = m.seal_journal(self.journal)
+        self.assertEqual(exported, m.seal_journal(self.journal))
+        self.assertEqual(len(exported["records"]), 3)
+        self.assertEqual({row["identity_sha256"] for row in exported["records"]},
+                         {"sha256:" + stem, "sha256:" + other})
+        self.assertIn({"identity_sha256": "sha256:" + stem, "record": "intent",
+                       "record_digest": "sha256:" + hashlib.sha256(b"").hexdigest(),
+                       "size": 0}, exported["records"])
+        with self.assertRaisesRegex(m.Error, "sealed"):
+            m.apply(aws, self.plan(aws, "v2"), self.journal)
+        self.assertFalse(aws.deletes())
+
+    def test_seal_failure_is_fail_closed_and_preserves_records(self):
+        aws = Fake()
+        unknown = self.journal / "unexpected"
+        unknown.touch(mode=0o600)
+        with self.assertRaisesRegex(m.Error, "unexpected journal entry"):
+            m.seal_journal(self.journal)
+        self.assertTrue((self.journal / m.SEAL).exists())
+        self.assertTrue(unknown.exists())
+        with self.assertRaisesRegex(m.Error, "sealed"):
+            m.apply(aws, self.plan(aws), self.journal)
+        self.assertFalse(aws.deletes())
+
+    def test_seal_rejects_symlink_and_concurrent_dispatch(self):
+        fd = m.open_journal(self.journal)
+        try:
+            with self.assertRaisesRegex(m.Error, "journal busy"):
+                m.seal_journal(self.journal)
+        finally:
+            m.os.close(fd)
+        (self.journal / ("a" * 64 + ".intent.json")).symlink_to("/dev/null")
+        with self.assertRaises(OSError):
+            m.seal_journal(self.journal)
+        self.assertTrue((self.journal / m.SEAL).exists())
 
     def test_invalid_journal_directory_refuses_delete(self):
         aws = Fake()

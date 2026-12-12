@@ -1,6 +1,7 @@
 //! Selected Inventory native-owner source and real generic Index consumers.
 //! All stock conversion stays here; source authority/state remain with Auth/Inventory.
 
+mod backfill_worker;
 mod channel_projection;
 mod channel_scope;
 mod consumer;

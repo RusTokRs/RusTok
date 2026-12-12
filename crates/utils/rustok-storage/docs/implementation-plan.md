@@ -124,3 +124,38 @@ journal keyed by exact physical version independently of the reviewed plan.
 An uncertain attempt is not resubmitted through the same journal. The
 trusted journal root and exclusive operator control are host obligations;
 production distributed execution and authenticated writer fencing remain open.
+
+An opt-in AWS abandoned-namespace writer policy plan/apply/inspect is
+implemented in source: no writer exception, exact cleanup role ARN and
+immutable ID, additive predecessor/readback, and bucket configuration
+freeze. Live propagation, IAM issuance and administrator isolation,
+in-flight request drain, distributed execution and production verification
+remain open. Source regressions are unrun.
+
+Modules now reserves durable per-key logical DELETE effects under its restore
+authorization before dispatch, blocking repeat dispatch and unresolved hold
+release. This is not distributed exact-version AWS execution; independent
+uncertain-effect reconciliation and provider verification remain open.
+
+Modules supports immutable independent reconciliation of uncertain logical
+DELETE effects, with a default-deny host verifier and no automatic resend.
+Production attestation authentication and distributed physical-version
+execution remain open.
+
+The owner database now has exact AWS version admission and settlement
+commands with global physical uniqueness and an unresolved-effect final
+hold gate. The offline operator is not connected to this journal; exclusive
+executor integration, legacy journal migration and production verification
+remain open.
+
+The owner now has a concrete offline executor bridge to the existing Python
+version algorithm, with private commit-before-dispatch admission, raw-plan
+binding, pinned files, explicit temporary credentials and bounded transport.
+Local journal cutover preparation now supports permanent cooperative sealing
+and deterministic bounded export of every intent/receipt filename identity,
+including receipt-only and partially written records. Exact record bytes are
+committed by digest; the export never settles an attempt. Apply refuses sealed
+journals and receipt-only history. Source regressions are unrun.
+Distributed ingestion, immutable global identity denial, completeness
+attestation across all historical journals, IAM isolation and production
+verification remain mandatory before broker activation.

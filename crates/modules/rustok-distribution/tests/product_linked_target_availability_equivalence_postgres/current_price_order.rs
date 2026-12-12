@@ -31,6 +31,10 @@ use super::*;
 #[path = "channel_stock_order.rs"]
 mod channel_stock_order;
 
+#[cfg(feature = "mod-inventory")]
+#[path = "federated_commerce.rs"]
+mod federated_commerce;
+
 const CHANNEL: &str = "alpha";
 const CURRENCY: &str = "USD";
 
@@ -47,7 +51,7 @@ async fn current_price_orders_products_by_the_matching_variant_minimum() -> Test
 }
 
 async fn exercise(database: &TestDatabase) -> TestResult<()> {
-    seed_m8_variant_and_translation(database).await?;
+    seed_m8_variant_and_translation(&database.writer).await?;
     database
         .writer
         .execute_unprepared(&format!(

@@ -77,7 +77,19 @@ standalone path. Execute cleanup only against that durable authorization,
 recheck the manifest and abandoned keys before and after provider I/O,
 and preserve an immutable observation only after the entire inventory
 returns NotFound. Retry incomplete execution by rechecking the bounded
-inventory. This is logical object absence, not erasure of historical
+inventory. Before any owner logical DELETE, commit one permanent per-key
+dispatch reservation under the same owner locks. Record a definitive return
+separately; unresolved reservations prohibit new dispatch for that key and
+block absence/finalization even if HEAD returns NotFound. Independently
+reconcile uncertain effects before terminal release; no elapsed-time reset.
+A distinct immutable reconciliation attestation binds the exact original
+logical DELETE, runtime and cleanup authorization to independently verified
+terminal no-further-effect evidence. It cannot create a provider return,
+permit another dispatch or replace the final absence/completion checks.
+Exact replay is supported while the drain remains active; the host port
+is default-deny until independently composed.
+This is distinct from physical version deletion, external operator effects,
+and SDK-level request retries. This is logical object absence, not erasure of historical
 versions or power-loss-durable media reclamation; reappearance after an
 observation fails closed. Production external writer and storage-deployment
 evidence remain mandatory before final hold release. The terminal
@@ -109,6 +121,13 @@ a separate durable receipt may record a confirmed expected observation.
 An unresolved attempt is not resubmission authority even under a new plan.
 The local operator journal does not establish distributed admission,
 provider-side writer fencing or terminal completion authority.
+An offline AWS namespace fence may add permanent explicit object-write
+Denies for an independently authorized irrevocably abandoned instance,
+with no writer exception and cleanup restricted by exact role ARN and
+immutable role ID. It grants no permissions and freezes unsafe bucket
+configuration changes at bucket scope. Policy readback is not proof of
+propagation, drained admitted requests, role issuance exclusion or
+privileged administrator isolation; no terminal release follows from it.
 
 ## Consequences
 
@@ -129,3 +148,22 @@ provider-side writer fencing or terminal completion authority.
   policy fails closed.
 - Full control-plane database disaster recovery, CAS reconstruction, and outbox
   replay drills remain the separate Phase 11 platform recovery scope.
+
+For distributed exact-version execution the Modules owner persists a
+single-use admission after logical absence and under the active drain,
+globally unique by commercial AWS account/bucket/key/version independent
+of plan or executor, with one pending attempt per restore. Separate
+independent terminal-effect evidence settles but never resets the identity.
+Unresolved attempts block terminal cancellation. The host must authenticate
+the exact reviewed plan, fence, deployment and exclusive executor, and
+prove terminal effects independently. No live executor or offline-journal
+integration is implied; the completion verifier remains mandatory.
+
+The offline owner broker consumes the exact reviewed raw plan and pins the
+executor installation before private admission, then calls the existing AWS
+version operator algorithm once after commit. It retains the local durable
+journal as an additional gate and returns observation bytes without settling
+the effect. Explicit temporary credentials and cleared ambient configuration
+do not establish IAM isolation or process/provider quiescence. Legacy
+journals must be reconciled before exclusive cutover; independently
+authenticated settlement and completion remain required.

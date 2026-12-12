@@ -13,6 +13,7 @@ use rustok_index::{
     SchemaRef, SchemaRegistry, SchemaVersion, lock_index_storage_identity,
 };
 use rustok_inventory::source_history::{
+    InventoryChannelBackfill, InventoryChannelBackfillKey, InventoryChannelBackfillState,
     InventorySourceError, MAX_SOURCE_PAGE, index_projection::POSTGRES_CURRENT_STOCK,
     load_channel_stock_in_transaction, scan_channel_stock_keys_in_transaction,
 };
@@ -39,6 +40,8 @@ pub enum ChannelStockRefreshError {
     Invalid,
     #[error("the selected Channel is not active in the current owner schema")]
     ChannelNotCurrent,
+    #[error("another worker is filling this channel")]
+    Busy,
     #[error("scoped stock refresh reached its deadline; retry the same scope")]
     Deadline,
     #[error(transparent)]
@@ -139,7 +142,14 @@ pub(super) async fn refresh_channels(
 
 pub(super) enum StockBatch<'a> {
     Keys(&'a [Uuid]),
-    Page { after: Option<Uuid>, limit: usize },
+    Page {
+        after: Option<Uuid>,
+        limit: usize,
+    },
+    Scheduled {
+        key: &'a InventoryChannelBackfillKey,
+        limit: usize,
+    },
 }
 
 pub(super) struct StockBatchResult {
@@ -184,9 +194,37 @@ pub(super) async fn refresh_batch(
             // No owner read may occur before the repeatable snapshot is set.
             tx.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 .await?;
+            let mut checkpoint = None;
+            let batch = match batch {
+                StockBatch::Scheduled { key, limit } => {
+                    if channels != &[(key.channel_id, key.channel_slug.as_str())]
+                        || skip_inactive
+                        || index_storage_id != key.index_storage_id
+                    {
+                        return Err(E::Invalid);
+                    }
+                    match InventoryChannelBackfill::begin(&tx, context, baseline_id, key).await? {
+                        InventoryChannelBackfillState::Busy => return Err(E::Busy),
+                        InventoryChannelBackfillState::Complete => {
+                            return Ok(StockBatchResult {
+                                outcomes: Vec::new(),
+                                scanned: 0,
+                                next: None,
+                            });
+                        }
+                        InventoryChannelBackfillState::Ready(work) => {
+                            let after = work.after;
+                            checkpoint = Some(work);
+                            StockBatch::Page { after, limit }
+                        }
+                    }
+                }
+                other => other,
+            };
             let scanned_keys;
             let (variants, next) = match batch {
                 StockBatch::Keys(keys) => (keys, None),
+                StockBatch::Scheduled { .. } => return Err(E::Invalid),
                 StockBatch::Page { after, limit } => {
                     let (keys, more) = scan_channel_stock_keys_in_transaction(
                         &tx,
@@ -247,6 +285,9 @@ pub(super) async fn refresh_batch(
                 .await
                 .map_err(|_| E::Index)?;
             if scanned == 0 {
+                if let Some(checkpoint) = checkpoint {
+                    checkpoint.advance(next).await?;
+                }
                 return Ok(StockBatchResult {
                     outcomes: Vec::new(),
                     scanned,
@@ -318,6 +359,9 @@ pub(super) async fn refresh_batch(
                             .map_err(|_| E::Index)?,
                     );
                 }
+            }
+            if let Some(checkpoint) = checkpoint {
+                checkpoint.advance(next).await?;
             }
             Ok(StockBatchResult {
                 outcomes,

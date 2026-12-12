@@ -8,7 +8,8 @@ use rustok_core::MigrationSource;
 use rustok_modules::{
     ArtifactDataError, ArtifactDataQuota, ArtifactDataRestoreCancelRequest,
     ArtifactDataRestoreCleanupAuthorizer, ArtifactDataRestoreCleanupEvidence,
-    ArtifactDataRestoreCleanupPreflight, ArtifactDataRestoreRequest, ArtifactDataScope,
+    ArtifactDataRestoreCleanupPreflight, ArtifactDataRestoreDeleteIdentity,
+    ArtifactDataRestoreDeleteReconciliation, ArtifactDataRestoreRequest, ArtifactDataScope,
     ArtifactDataSnapshotAuthorizer, ArtifactDataSnapshotCollectionAuthorizer,
     ArtifactDataSnapshotCollectionRequest, ArtifactDataSnapshotCollectionRule,
     ArtifactDataSnapshotCreateRequest, ArtifactDataSnapshotIntentService, ModuleCommandContext,
@@ -153,6 +154,21 @@ impl ArtifactDataRestoreCleanupAuthorizer for FixtureCleanupVerifier {
         if !self.allowed || !std::sync::Arc::ptr_eq(&self.storage.objects, &storage.objects)
             || preflight.inventory_digest != evidence.inventory_digest
             || keys.len() as u64 != preflight.reserved_objects
+        {
+            return Err(ArtifactDataError::PolicyDenied);
+        }
+        Ok(())
+    }
+
+    async fn authorize_delete_reconciliation_on(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        storage: &StorageRuntime,
+        identity: &ArtifactDataRestoreDeleteIdentity,
+        attestation: &ArtifactDataRestoreDeleteReconciliation,
+    ) -> Result<(), ArtifactDataError> {
+        if !self.allowed || !std::sync::Arc::ptr_eq(&self.storage.objects, &storage.objects)
+            || identity.storage_key != attestation.storage_key
         {
             return Err(ArtifactDataError::PolicyDenied);
         }
@@ -1588,7 +1604,48 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
     assert!(wrong_storage.objects.head(&Path::from(key.as_str())).await.is_ok());
     assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
 
-    // Simulate a crash after provider deletion, before durable observation.
+    // No provider effect is admitted if the durable reservation fails.
+    db.execute_unprepared("CREATE TRIGGER fixture_delete_admission_failure BEFORE INSERT ON
+        module_artifact_data_restore_delete_effects BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
+        .await.expect("install admission failure");
+    assert!(service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed).await.is_err());
+    assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_delete_effects").await, 0);
+    db.execute_unprepared("DROP TRIGGER fixture_delete_admission_failure").await.expect("remove admission failure");
+
+    // Provider succeeds but the durable return cannot commit.
+    db.execute_unprepared("CREATE TRIGGER fixture_delete_return_failure BEFORE UPDATE ON
+        module_artifact_data_restore_delete_effects WHEN NEW.returned_at IS NOT NULL
+        BEGIN SELECT RAISE(ABORT,'fixture failure'); END").await.expect("inject return failure");
+    assert!(service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed).await.is_err());
+    assert!(matches!(storage.objects.head(&Path::from(key.as_str())).await,
+        Err(object_store::Error::NotFound { .. })));
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_delete_effects
+        WHERE returned_at IS NULL AND reconciled_at IS NULL").await, 1);
+    db.execute_unprepared("DROP TRIGGER fixture_delete_return_failure").await.expect("remove return failure");
+    assert!(service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed).await.is_err());
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cleanup_absences").await, 0);
+    let attestation = ArtifactDataRestoreDeleteReconciliation {
+        storage_key: key.clone(), evidence_id: Uuid::new_v4(),
+        evidence_digest: format!("sha256:{}", "d".repeat(64)), attestor_id: Uuid::new_v4(),
+    };
+    assert_eq!(service.reconcile_restore_delete(request.clone(), evidence.clone(), attestation.clone(), &denied).await,
+        Err(ArtifactDataError::PolicyDenied));
+    let mut reused = attestation.clone();
+    reused.evidence_id = evidence.evidence_id;
+    assert_eq!(service.reconcile_restore_delete(request.clone(), evidence.clone(), reused, &allowed).await,
+        Err(ArtifactDataError::RestorePrecondition));
+    let reconciled = service.reconcile_restore_delete(request.clone(), evidence.clone(), attestation.clone(), &allowed)
+        .await.expect("independently settled");
+    assert_eq!(service.reconcile_restore_delete(request.clone(), evidence.clone(), attestation.clone(), &allowed).await,
+        Ok(reconciled));
+    let mut conflicting = attestation;
+    conflicting.attestor_id = Uuid::new_v4();
+    assert_eq!(service.reconcile_restore_delete(request.clone(), evidence.clone(), conflicting, &allowed).await,
+        Err(ArtifactDataError::IdempotencyConflict));
+    assert!(db.execute_unprepared("UPDATE module_artifact_data_restore_delete_effects SET returned_at=started_at").await.is_err());
+
+    // Simulate a crash before durable aggregate observation.
     db.execute_unprepared("CREATE TRIGGER fixture_cleanup_absence_failure BEFORE INSERT ON
         module_artifact_data_restore_cleanup_absences BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
         .await.expect("install observation failure");
@@ -1598,6 +1655,22 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
     assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cleanup_absences").await, 0);
     assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
         WHERE holder_kind='restore' AND released_at IS NULL").await, 1);
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_delete_effects
+        WHERE returned_at IS NULL AND reconciled_at IS NOT NULL").await, 1);
+    // A reconciled delete is not permission to delete reappeared bytes,
+    // even if the aggregate absence receipt failed to commit.
+    storage.objects.put(&Path::from(key.as_str()), bytes.clone().into()).await.expect("simulate reappearance");
+    assert!(service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed).await.is_err());
+    assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
+    storage.objects.delete(&Path::from(key.as_str())).await.expect("fixture external repair");
+    for sql in [
+        "UPDATE module_artifact_data_restore_delete_effects SET reconciled_at=NULL",
+        "UPDATE module_artifact_data_restore_delete_effects SET reconciliation_attestor_id=NULL",
+        "DELETE FROM module_artifact_data_restore_delete_effects",
+        "INSERT OR REPLACE INTO module_artifact_data_restore_delete_effects SELECT * FROM module_artifact_data_restore_delete_effects",
+    ] {
+        assert!(db.execute_unprepared(sql).await.is_err());
+    }
     db.execute_unprepared("DROP TRIGGER fixture_cleanup_absence_failure").await.expect("remove failure injection");
     let absence = service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed)
         .await.expect("resume already absent key");
@@ -1611,6 +1684,34 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
     ] {
         assert!(db.execute_unprepared(sql).await.is_err());
     }
+
+    // Exercise the SQL-side version journal guards with a synthetic provider
+    // identity; the actual runtime here is Local, not AWS.
+    let attempt_id = Uuid::new_v4();
+    let executor = Uuid::new_v4();
+    let insert = format!("INSERT INTO module_artifact_data_restore_version_attempts
+        (attempt_id,tenant_id,data_owner_id,namespace_instance_id,restore_id,executor_id,
+         bucket_owner,bucket,region,storage_key,version_id,delete_marker,plan_digest,fence_digest,deployment_digest,started_at)
+        SELECT '{}',tenant_id,data_owner_id,namespace_instance_id,restore_id,'{}',
+         '123456789012','fixture-bucket','eu-west-1','{}','version-fixture',FALSE,
+         'sha256:{}','sha256:{}','sha256:{}',authorized_at
+        FROM module_artifact_data_restore_cleanup_authorizations",
+        attempt_id,executor,key,"1".repeat(64),"2".repeat(64),"3".repeat(64));
+    db.execute_unprepared(&insert).await.expect("fixture version admission");
+    assert!(db.execute_unprepared(&insert.replace(&attempt_id.to_string(), &Uuid::new_v4().to_string())
+        .replace("version-fixture", "second-version")).await.is_err());
+    assert!(db.execute_unprepared(&insert.replace("INSERT INTO", "INSERT OR REPLACE INTO")).await.is_err());
+    assert!(service.finalize_restore_cleanup(request.clone(), evidence.clone(), completion.clone(), &allowed).await.is_err());
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
+        WHERE holder_kind='restore' AND released_at IS NULL").await, 1);
+    let settle = format!("UPDATE module_artifact_data_restore_version_attempts SET
+        settled_at=started_at,settlement_evidence_id='{}',settlement_evidence_digest='sha256:{}',
+        settlement_attestor_id='{}'",Uuid::new_v4(),"4".repeat(64),Uuid::new_v4());
+    db.execute_unprepared(&settle).await.expect("fixture independent settlement");
+    assert!(db.execute_unprepared(&insert.replace(&attempt_id.to_string(), &Uuid::new_v4().to_string())
+        .replace("eu-west-1", "us-east-1")).await.is_err());
+    assert!(db.execute_unprepared("DELETE FROM module_artifact_data_restore_version_attempts").await.is_err());
+    assert!(db.execute_unprepared("UPDATE module_artifact_data_restore_version_attempts SET settled_at=NULL").await.is_err());
 
     // Recovery or a broken writer fence can reintroduce bytes. A previous
     // observation must never be presented as a fresh successful cleanup.

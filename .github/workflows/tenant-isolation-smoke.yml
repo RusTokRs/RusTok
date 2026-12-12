@@ -7,6 +7,7 @@ on:
       - main
     paths:
       - .github/workflows/tenant-isolation-smoke.yml
+      - .github/workflows/rust-host-browser-smoke.yml
       - apps/next-admin/tests/rust-hosts/tenant-company-isolation.spec.ts
 
 permissions:
