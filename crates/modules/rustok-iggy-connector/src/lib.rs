@@ -76,7 +76,7 @@ pub const fn bundled_runtime_supported() -> bool {
 use futures_util::StreamExt;
 #[cfg(feature = "iggy")]
 use iggy::prelude::{
-    Checkpoint, Client, CommitPolicy, Consumer, ConsumerKind, Durability, Identifier, IggyClient,
+    Checkpoint, Client, CommitPolicy, Consumer, ConsumerGroupClient, ConsumerKind, Durability, Identifier, IggyClient,
     IggyConsumer, IggyError, IggyExpiry, MaxTopicSize, PollOptions, StreamClient,
     StreamCreateOptions, TopicClient, TopicCreateOptions, TopicUpdateOptions,
 };
@@ -1638,6 +1638,9 @@ impl IggyConnector for ExternalConnector {
                 ))?;
             let partitions = *self.partitions.read().await;
             verify_consumer_topic(client, stream, topic, partitions, &expected).await?;
+            let previous_group = observe_consumer_group_id(
+                client, stream, group_name, partitions, &expected,
+            ).await?;
             let mut consumer = client
                 .consumer_group(group_name, stream, topic)
                 .map_err(|error: IggyError| ConnectorError::Subscribe(error.to_string()))?
@@ -1651,9 +1654,19 @@ impl IggyConnector for ExternalConnector {
                 .await
                 .map_err(|error: IggyError| ConnectorError::Subscribe(error.to_string()))?;
 
-            if let Err(error) = verify_consumer_topic(client, stream, topic, partitions, &expected).await {
+            let checked = async {
+                verify_consumer_topic(client, stream, topic, partitions, &expected).await?;
+                let joined_group = observe_consumer_group_id(
+                    client, stream, group_name, partitions, &expected,
+                ).await?;
+                require_joined_group(previous_group, joined_group)?;
+                verify_consumer_topic(client, stream, topic, partitions, &expected).await
+            }.await;
+            if let Err(error) = checked {
                 if let Err(close_error) = consumer.shutdown().await {
-                    tracing::warn!(%close_error, "Failed to close unadmitted Iggy consumer cursor");
+                    return Err(ConnectorError::Subscribe(format!(
+                        "{error}; failed to close unadmitted Iggy consumer cursor: {close_error}"
+                    )));
                 }
                 return Err(error);
             }
@@ -1964,6 +1977,51 @@ impl ExternalConsumerGroupCursor {
             self.invalidated = true;
         }
         result
+    }
+}
+
+// Observe the actual group ID on the pinned physical topic. A missing group
+// before first join is permitted by the existing deployment contract; a
+// known group must not be replaced while the SDK initializes the cursor.
+#[cfg(feature = "iggy")]
+async fn observe_consumer_group_id(
+    client: &IggyClient,
+    stream: &str,
+    group: &str,
+    partitions: u32,
+    expected: &TopicIncarnation,
+) -> Result<Option<u32>, ConnectorError> {
+    let stream = Identifier::try_from(stream.to_owned())
+        .map_err(|error| ConnectorError::Config(error.to_string()))?;
+    let topic = Identifier::numeric(expected.id)
+        .map_err(|error| ConnectorError::Config(error.to_string()))?;
+    let group_name = Identifier::try_from(group.to_owned())
+        .map_err(|error| ConnectorError::Config(error.to_string()))?;
+    let observed = client.get_consumer_group(&stream, &topic, &group_name)
+        .await
+        .map_err(|error| ConnectorError::Subscribe(error.to_string()))?;
+    match observed {
+        Some(observed) if observed.name == group && observed.partitions_count == partitions => {
+            Ok(Some(observed.id))
+        }
+        Some(_) => Err(ConnectorError::Topology(
+            "Iggy consumer group name or partition inventory changed".into(),
+        )),
+        None => Ok(None),
+    }
+}
+
+#[cfg(any(feature = "iggy", test))]
+fn require_joined_group(
+    previous: Option<u32>,
+    joined: Option<u32>,
+) -> Result<(), ConnectorError> {
+    match (previous, joined) {
+        (None, Some(_)) => Ok(()),
+        (Some(expected), Some(actual)) if expected == actual => Ok(()),
+        _ => Err(ConnectorError::Topology(
+            "Iggy consumer group missing or changed during cursor initialization".into(),
+        )),
     }
 }
 
@@ -2691,6 +2749,22 @@ mod tests {
         let mut changed_policy = original.clone();
         changed_policy.policy_fingerprint = "different-policy".to_string();
         assert_ne!(original, changed_policy);
+    }
+
+    #[test]
+    fn cursor_join_requires_existing_group_identity_and_confirmed_membership_target() {
+        assert!(require_joined_group(None, Some(7)).is_ok());
+        assert!(require_joined_group(Some(7), Some(7)).is_ok());
+        for (previous, joined) in [
+            (None, None),
+            (Some(7), None),
+            (Some(7), Some(8)),
+        ] {
+            assert!(matches!(
+                require_joined_group(previous, joined),
+                Err(ConnectorError::Topology(_))
+            ));
+        }
     }
 
     #[test]
