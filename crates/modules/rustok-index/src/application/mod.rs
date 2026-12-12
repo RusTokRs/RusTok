@@ -24,7 +24,6 @@ mod registry;
 mod replay_mode;
 mod source_absence;
 mod source_continuation;
-mod source_event_id;
 mod source_refresh_event;
 mod source_registry;
 mod source_replay;
@@ -152,6 +151,9 @@ pub use registry::{
     LinkPathStep, RegisteredSchema, RegistrationOutcome, SchemaRegistry, SchemaRegistryError,
 };
 pub use replay_mode::{IndexReplayExecutionSurface, IndexReplayMode, IndexReplayModeSelection};
+pub use rustok_index_ports::{
+    IndexSourceEventIdError, derive_index_schema_source_event_id, derive_index_source_event_id,
+};
 pub use source_absence::{
     IndexSourceAbsenceCatalog, IndexSourceAbsenceDescriptor, IndexSourceAbsenceError,
     IndexSourceAbsenceProvider, IndexSourceAbsenceWatermark, SharedIndexSourceAbsenceRegistry,
@@ -161,9 +163,6 @@ pub use source_continuation::{
     IndexBrowseContinuation, IndexBrowseContinuationProvider, IndexSourceContinuationCodec,
     IndexSourceContinuationError, IndexSourceContinuationScope, IndexSourceContinuationToken,
     SharedIndexBrowseContinuationProvider,
-};
-pub use source_event_id::{
-    IndexSourceEventIdError, derive_index_schema_source_event_id, derive_index_source_event_id,
 };
 pub use source_refresh_event::{
     IndexSourceRefreshEventDelivery, IndexSourceRefreshEventError,

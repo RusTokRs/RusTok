@@ -127,7 +127,7 @@ for (const forbidden of ['StopHandle', 'is_stopping', 'request_cancel', 'continu
   if (targetedMethod.includes(forbidden)) fail(`Targeted GraphQL method gained durable/scan lifecycle marker ${forbidden}`);
 }
 
-const sourceRegistry = requireMarkers('crates/modules/rustok-index/src/application/source_registry.rs', [
+const sourceRegistry = requireMarkers('crates/modules/rustok-index/ports/src/source.rs', [
   'const MAX_LOAD_KEYS: usize = 256;',
   'pub struct IndexSourceLoadRequest',
   'IndexSourceError::EmptyLoadKeys',

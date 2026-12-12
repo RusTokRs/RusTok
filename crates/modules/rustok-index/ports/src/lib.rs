@@ -9,6 +9,7 @@ mod mutation;
 mod record;
 mod schema;
 mod source;
+mod source_event_id;
 mod value;
 
 pub use error::DomainError;
@@ -25,5 +26,8 @@ pub use schema::{
 pub use source::{
     IndexSource, IndexSourceCursor, IndexSourceError, IndexSourceFailure, IndexSourceFailureKind,
     IndexSourceLoadBatch, IndexSourceLoadRequest, IndexSourcePage, IndexSourceScanRequest,
+};
+pub use source_event_id::{
+    IndexSourceEventIdError, derive_index_schema_source_event_id, derive_index_source_event_id,
 };
 pub use value::{IndexValue, IndexValueType};

@@ -96,17 +96,19 @@ if (mode.includes('PostgresMutationStore')) {
   fail('replay_mode.rs must remain storage-neutral');
 }
 
-requireMarkers('crates/modules/rustok-index/src/application/source_registry.rs', [
+requireMarkers('crates/modules/rustok-index/ports/src/source.rs', [
   'const MAX_LOAD_KEYS: usize = 256;',
   'pub struct IndexSourceLoadRequest',
   'IndexSourceError::EmptyLoadKeys',
   'IndexSourceError::TooManyLoadKeys',
   'IndexSourceError::MixedLoadScope',
   'IndexSourceError::DuplicateLoadKey',
-  'pub async fn load(',
-  'validate_load_batch(&request, &batch)?;',
   'IndexSourceError::LoadMutationNotRequested',
   'IndexSourceError::DuplicateLoadMutationKey',
+]);
+requireMarkers('crates/modules/rustok-index/src/application/source_registry.rs', [
+  'pub async fn load(',
+  'batch.validate_for(&request)?;',
 ]);
 requireMarkers('crates/modules/rustok-index/src/application/mod.rs', [
   'mod targeted_replay;',

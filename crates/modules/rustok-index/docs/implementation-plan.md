@@ -221,6 +221,7 @@ source modules
 ```
 
 ```text
+crates/modules/rustok-index/ports/src/source_event_id.rs
 crates/modules/rustok-index/src/
   domain/
   application/
@@ -229,7 +230,6 @@ crates/modules/rustok-index/src/
     postgres_query_sql.rs
     postgres_query_result.rs
     query_port.rs
-    source_event_id.rs
     source_schema_registry.rs
     source_registry.rs
     source_replay.rs

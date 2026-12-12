@@ -18,7 +18,7 @@ const requireMarkers = (relative, markers) => {
   return source;
 };
 
-const sourcePath = 'crates/modules/rustok-index/src/application/source_registry.rs';
+const sourcePath = 'crates/modules/rustok-index/ports/src/source.rs';
 const source = requireMarkers(sourcePath, [
   'locale: Option<LocaleKey>',
   'pub fn for_locale(',

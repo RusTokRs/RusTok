@@ -10,6 +10,8 @@ The trusted host still selects, authorizes and registers providers through the
 existing Index runtime. Request tenant/schema validation does not authenticate
 the caller. This package does not publish an arbitrary query endpoint, a WASI
 capability or a network protocol. Schema identities, fingerprints, mutation
-encoding, and cursor behavior are shared with the Index runtime.
+encoding, cursor behavior, and deterministic replay delivery UUIDs are shared with the
+Index runtime. Source adapters that already use a published replay UUID domain
+must retain that domain and encoding when moving to this package.
 
 See the [native source integration guide](../docs/module-source-integration.md).
