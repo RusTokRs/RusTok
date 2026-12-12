@@ -531,7 +531,7 @@ pub(crate) fn runtime_worker_snapshots(ctx: &ServerRuntimeContext) -> Vec<Runtim
             required: local
                 && event_runtime
                     .as_ref()
-                    .is_some_and(|runtime| runtime.relay_config.is_some()),
+                    .is_some_and(|runtime| runtime.delivery_profile.requires_outbox_relay()),
             finished: ctx
                 .shared_map::<OutboxRelayWorkerHandle, _>(OutboxRelayWorkerHandle::is_finished),
         },
@@ -828,6 +828,14 @@ async fn start_event_delivery_workers(ctx: &ServerRuntimeContext, stop: &StopHan
     let runtime = ctx
         .shared_get::<std::sync::Arc<EventRuntime>>()
         .ok_or_else(|| Error::Message("EventRuntime not initialized".to_string()))?;
+    // Worker requirements come from the admitted profile, not from whether
+    // composition happened to provide a configuration.
+    if runtime.delivery_profile.requires_outbox_relay() != runtime.relay_config.is_some() {
+        return Err(Error::Message(format!(
+            "Outbox relay configuration does not match selected Events profile '{}'",
+            runtime.delivery_profile.as_str(),
+        )));
+    }
     let relay = match &runtime.relay_config {
         Some(config)
             if !published_worker_running::<OutboxRelayWorkerHandle>(
@@ -3597,7 +3605,7 @@ mod tests {
             let ctx = ServerRuntimeContext::new(db.clone(), settings);
             let stop = super::StopHandle::ensure(&ctx);
             let local = Arc::new(MemoryTransport::new());
-            let relay_config = relay_running.then(|| RelayRuntimeConfig {
+            let relay_config = Some(RelayRuntimeConfig {
                 interval: Duration::from_secs(60),
                 relay: OutboxRelay::new(db, local.clone()),
             });
@@ -3637,7 +3645,8 @@ mod tests {
                 .iter()
                 .find(|worker| worker.name == "outbox_relay")
                 .unwrap();
-            assert_eq!(outbox.required, relay_running);
+            assert!(outbox.required);
+            assert_eq!(outbox.finished, relay_running.then_some(false));
 
             let error = super::start_event_delivery_workers(&ctx, &stop)
                 .await
@@ -3651,6 +3660,54 @@ mod tests {
             if let Some(worker) = ctx.shared_take::<OutboxRelayWorkerHandle>() {
                 worker.join().await.unwrap();
             }
+        }
+    }
+
+    #[tokio::test]
+    async fn event_worker_start_rejects_relay_configuration_that_conflicts_with_profile() {
+        use crate::common::settings::{EventDeliveryProfile, RuntimeHostMode};
+
+        for (profile, configure_relay) in [
+            (EventDeliveryProfile::Outbox, false),
+            (EventDeliveryProfile::OutboxIggy, false),
+            (EventDeliveryProfile::Iggy, true),
+        ] {
+            let db = sea_orm::DatabaseConnection::default();
+            let mut settings = RustokSettings::default();
+            settings.runtime.host_mode = RuntimeHostMode::Worker;
+            let ctx = ServerRuntimeContext::new(db.clone(), settings);
+            let stop = super::StopHandle::ensure(&ctx);
+            let local = Arc::new(MemoryTransport::new());
+            let relay_config = configure_relay.then(|| RelayRuntimeConfig {
+                interval: Duration::from_secs(60),
+                relay: OutboxRelay::new(db, local.clone()),
+            });
+            ctx.shared_insert(Arc::new(EventRuntime {
+                delivery_profile: profile,
+                iggy_mode: None,
+                iggy_consumer_runtime: None,
+                transport: local.clone(),
+                listener_bus: local.event_bus(),
+                relay_config,
+                outbox_retention: None,
+                owner_receipt_retention: None,
+                channel_capacity: 128,
+                relay_fallback_active: false,
+            }));
+
+            let snapshot = super::runtime_worker_snapshots(&ctx)
+                .into_iter()
+                .find(|worker| worker.name == "outbox_relay")
+                .expect("relay worker inventory");
+            assert_eq!(snapshot.required, profile.requires_outbox_relay());
+            assert_eq!(snapshot.finished, None);
+            let error = super::start_event_delivery_workers(&ctx, &stop)
+                .await
+                .expect_err("mismatched relay configuration must fail before startup");
+            assert!(error.to_string().contains("Outbox relay configuration does not match"));
+            assert!(!ctx.shared_contains::<OutboxRelayWorkerHandle>());
+            assert!(!ctx.shared_contains::<IggyModuleDeliveryWorkerHandle>());
+            assert!(!ctx.shared_contains::<IggyJournalPublisherHandle>());
         }
     }
 
