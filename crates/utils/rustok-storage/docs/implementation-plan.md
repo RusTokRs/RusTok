@@ -259,3 +259,14 @@ admission decision. Historical completeness, effective access, external
 administration, prior-session exclusion, multi-account coverage and
 production signing remain independent review obligations. See the storage
 script README for deployment requirements and bounded failure behavior.
+
+Historical STS observations can now be derived offline from explicitly
+committed CloudTrail gzip log selections using
+`rustok-storage/scripts/aws-cloudtrail-sts-observation.py`. The report
+correlates immutable role IDs and hashed access-key identities, rejects
+conflicting duplicate events, and records unresolved issuance, observed
+use and expiration gaps without exporting session tokens. Local byte
+commitments do not establish AWS archive authenticity or complete
+historical coverage. Independently verify original AWS digest chains,
+trail configuration and account/region/time coverage before any signed
+decision; no automatic revocation or admission follows from this report.

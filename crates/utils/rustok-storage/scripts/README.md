@@ -518,3 +518,55 @@ signing input. No live AWS operation or test was run during implementation.
 
 Offline regression source: `python3 -m unittest discover -s . -p 'test_aws_iam_principal_inventory.py'`
 from this directory.
+
+## Independent historical CloudTrail STS observation (offline)
+
+`aws-cloudtrail-sts-observation.py` analyzes an explicit byte-committed
+selection of original gzip CloudTrail log files on a trusted Linux reviewer
+host. It accepts only flat filenames, refuses links and nonregular files,
+verifies each exact compressed-byte digest, bounds decompression and total
+events, rejects conflicting duplicate event IDs, and correlates observed
+STS role issuance and assumed-role API use by canonical immutable RoleId
+and a domain-separated access-key ID digest. Session names are not unique.
+The report never copies session tokens, raw access key IDs or full events.
+It preserves missing issuance, inconsistent identity and unresolved expiration
+as gaps. Expiration without explicit timezone is not interpreted.
+
+The private selection JSON has exactly these fields:
+
+```json
+{
+  "schema": "rustok-aws-cloudtrail-archive-selection-v1",
+  "deployment_id": "11111111-1111-4111-8111-111111111111",
+  "accounts": ["123456789012"],
+  "start": "2026-01-01T00:00:00Z",
+  "end": "2026-02-01T00:00:00Z",
+  "files": [{"name": "example.json.gz", "sha256": "sha256:<64 lowercase hex>"}]
+}
+```
+
+The interval is half-open; files may contain events outside it. The reviewer
+must separately authenticate original AWS log objects, signatures and digest
+chains before export, track every required account, region, trail and time
+interval, and retain the original source locations/version IDs and validation
+output. See [AWS CLI log validation](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/cloudtrail-log-file-validation-cli.html)
+and [IAM/STS logging](https://docs.aws.amazon.com/IAM/latest/UserGuide/cloudtrail-integration.html).
+AWS validates only logs referenced by corresponding digests. Matching
+local file hashes or an empty set of observed sessions is not archive
+authenticity, historical coverage, effective permissions or proof of
+revocation. Other STS APIs and service/federated issuance paths require
+independent investigation. Do not automatically sign an admission from
+this report. Keep raw CloudTrail logs and derived metadata private.
+
+```sh
+umask 077
+python3 -I -B aws-cloudtrail-sts-observation.py \
+  --archive-dir "$PRIVATE_LOG_DIR" --manifest "$PRIVATE_SELECTION" \
+  --manifest-sha256 "$REVIEWED_SELECTION_SHA256" > "$PRIVATE_DIR/sts-observation.json"
+```
+
+Only a successful exit with the exact output-byte hash printed on stderr
+is a valid observation. No network, AWS mutation, signing or credential
+issuance occurs. Regression source:
+`python3 -m unittest discover -s . -p 'test_aws_cloudtrail_sts_observation.py'`.
+Tests and live AWS validation were not run during implementation.
