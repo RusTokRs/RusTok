@@ -662,6 +662,7 @@ impl TenantService {
                     "stored idempotency receipt is invalid: {error}"
                 ))
             })?;
+            validate_locale_policy_receipt(tenant_id, &request, &projection)?;
             txn.commit().await?;
             return Ok(projection);
         }
@@ -1209,6 +1210,34 @@ fn locale_policy_request_hash(request: &ReplaceTenantLocalePolicyRequest) -> Ten
         TenantError::InvalidLocalePolicy(format!("failed to encode locale policy request: {error}"))
     })?;
     Ok(hex::encode(Sha256::digest(encoded)))
+}
+
+/// Verify durable replay evidence against the command it claims to answer,
+/// not against today's policy: a later revision must not invalidate a retry.
+fn validate_locale_policy_receipt(
+    tenant_id: Uuid,
+    request: &ReplaceTenantLocalePolicyRequest,
+    projection: &TenantLocalePolicyProjection,
+) -> TenantResult<()> {
+    let mut stored_entries = projection.locales.iter().collect::<Vec<_>>();
+    // Earlier receipts did not necessarily order the default locale first.
+    // Compare canonical entries without changing the recorded response.
+    stored_entries.sort_unstable_by(|left, right| left.locale.cmp(&right.locale));
+
+    if projection.tenant_id != tenant_id
+        || request.expected_revision.checked_add(1) != Some(projection.revision)
+        || !request
+            .locales
+            .iter()
+            .any(|entry| entry.is_default && entry.locale == projection.default_locale)
+        || !stored_entries.into_iter().eq(request.locales.iter())
+    {
+        return Err(TenantError::LocalePolicyInvariant(
+            "stored idempotency receipt does not match the tenant locale command".to_string(),
+        ));
+    }
+
+    Ok(())
 }
 
 fn locale_policy_revision(mut revisions: impl Iterator<Item = i64>) -> TenantResult<i64> {

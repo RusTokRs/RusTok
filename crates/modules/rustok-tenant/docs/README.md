@@ -99,7 +99,10 @@ domain contract and must not dissolve into middleware or host-specific logic.
   comparing revisions. PostgreSQL/MySQL lock the parent row; SQLite reserves
   its writer slot with a zero-row statement before resolving the exact parent
   key, so the fence itself cannot fire row-update triggers. Identical concurrent commands replay the
-  winner in one transaction; new stale commands still conflict;
+  winner in one transaction; new stale commands still conflict. Replay
+  verifies that the stored response matches the requested tenant, next
+  revision, default and locale entries. Later changes do not invalidate an
+  exact historical replay, and existing response ordering is preserved;
 - locale-policy reads obtain the tenant default and locale rows in one
   statement. SQLite resolves the parent through the same indexed UUID
   representations as tenant metadata, rejects ambiguous parents, and joins

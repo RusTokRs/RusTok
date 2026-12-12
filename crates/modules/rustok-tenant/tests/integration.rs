@@ -1228,6 +1228,93 @@ async fn tenant_locale_policy_port_replaces_with_cas_and_replays_idempotently() 
 }
 
 #[tokio::test]
+async fn tenant_locale_policy_replay_rejects_mismatched_receipt_evidence() {
+    let db = setup_db().await;
+    let service = outbox_service(db.clone());
+    let tenant = service
+        .create_tenant(CreateTenantInput {
+            name: "Receipt verification".into(),
+            slug: "receipt-verification".into(),
+            domain: None,
+        })
+        .await
+        .unwrap();
+    let request = ReplaceTenantLocalePolicyRequest {
+        expected_revision: 1,
+        locales: vec![
+            locale_entry("fr", true, true, None),
+            locale_entry("en", false, true, Some("fr")),
+        ],
+    };
+    let context = locale_port_context(tenant.id, Some("receipt-verification"));
+    let original = service
+        .replace_locale_policy(context.clone(), request.clone())
+        .await
+        .unwrap();
+    let latest = service
+        .replace_locale_policy(
+            locale_port_context(tenant.id, Some("later-change")),
+            ReplaceTenantLocalePolicyRequest {
+                expected_revision: original.revision,
+                locales: vec![locale_entry("en", true, true, None)],
+            },
+        )
+        .await
+        .unwrap();
+    let count_before = SysEvents::find().all(&db).await.unwrap().len();
+
+    let mut historical_order = original.clone();
+    historical_order.locales.reverse();
+    let mut wrong_tenant = historical_order.clone();
+    wrong_tenant.tenant_id = uuid::Uuid::new_v4();
+    let mut wrong_revision = historical_order.clone();
+    wrong_revision.revision += 1;
+    let mut wrong_default = historical_order.clone();
+    wrong_default.default_locale = TenantLocale::new("en").unwrap();
+    let mut wrong_entries = historical_order.clone();
+    wrong_entries.locales[0].name = "Unexpected name".into();
+
+    for (receipt, valid) in [
+        (historical_order.clone(), true),
+        (wrong_tenant, false),
+        (wrong_revision, false),
+        (wrong_default, false),
+        (wrong_entries, false),
+    ] {
+        db.execute_raw(Statement::from_sql_and_values(
+            DatabaseBackend::Sqlite,
+            "UPDATE tenant_locale_policy_receipts SET response = ?1 WHERE idempotency_key = ?2",
+            [
+                serde_json::to_string(&receipt).unwrap().into(),
+                "receipt-verification".into(),
+            ],
+        ))
+        .await
+        .unwrap();
+        let result = service
+            .replace_locale_policy(context.clone(), request.clone())
+            .await;
+        if valid {
+            assert_eq!(result.unwrap(), historical_order);
+        } else {
+            let error = result.unwrap_err();
+            assert_eq!(error.code, "tenant.locale_policy_invariant");
+        }
+    }
+    assert_eq!(
+        service
+            .read_locale_policy(locale_port_context(tenant.id, None))
+            .await
+            .unwrap(),
+        latest
+    );
+    assert_eq!(
+        SysEvents::find().all(&db).await.unwrap().len(),
+        count_before
+    );
+}
+
+#[tokio::test]
 async fn tenant_locale_policy_adds_french_and_switches_default_without_losing_languages() {
     let db = setup_db().await;
     let service = outbox_service(db.clone());
