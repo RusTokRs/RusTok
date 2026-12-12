@@ -14,7 +14,7 @@ use rustok_index::{
 };
 use rustok_inventory::source_history::{
     InventorySourceError, MAX_SOURCE_PAGE, index_projection::POSTGRES_CURRENT_STOCK,
-    load_channel_stock_in_transaction,
+    load_channel_stock_in_transaction, scan_channel_stock_keys_in_transaction,
 };
 use rustok_product::index_projection::POSTGRES_LIVE_VARIANT_IDENTITIES;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend, DbErr, Statement, TransactionTrait};
@@ -121,11 +121,46 @@ pub(super) async fn refresh_channels(
     channels: &[(Uuid, &str)],
     skip_inactive: bool,
 ) -> Result<Vec<MutationApplyOutcome>, ChannelStockRefreshError> {
+    if !(1..=MAX_SOURCE_PAGE).contains(&variants.len()) {
+        return Err(ChannelStockRefreshError::Invalid);
+    }
+    let result = refresh_batch(
+        db,
+        context,
+        baseline_id,
+        StockBatch::Keys(variants),
+        index_storage_id,
+        channels,
+        skip_inactive,
+    )
+    .await?;
+    Ok(result.outcomes)
+}
+
+pub(super) enum StockBatch<'a> {
+    Keys(&'a [Uuid]),
+    Page { after: Option<Uuid>, limit: usize },
+}
+
+pub(super) struct StockBatchResult {
+    pub outcomes: Vec<MutationApplyOutcome>,
+    pub scanned: usize,
+    pub next: Option<Uuid>,
+}
+
+pub(super) async fn refresh_batch(
+    db: &DatabaseConnection,
+    context: &PortContext,
+    baseline_id: Uuid,
+    batch: StockBatch<'_>,
+    index_storage_id: Uuid,
+    channels: &[(Uuid, &str)],
+    skip_inactive: bool,
+) -> Result<StockBatchResult, ChannelStockRefreshError> {
     use ChannelStockRefreshError as E;
     if db.get_database_backend() != DbBackend::Postgres
         || baseline_id.is_nil()
         || index_storage_id.is_nil()
-        || !(1..=MAX_SOURCE_PAGE).contains(&variants.len())
         || channels.is_empty()
         || channels
             .iter()
@@ -149,12 +184,38 @@ pub(super) async fn refresh_channels(
             // No owner read may occur before the repeatable snapshot is set.
             tx.execute_unprepared("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 .await?;
+            let scanned_keys;
+            let (variants, next) = match batch {
+                StockBatch::Keys(keys) => (keys, None),
+                StockBatch::Page { after, limit } => {
+                    let (keys, more) = scan_channel_stock_keys_in_transaction(
+                        &tx,
+                        context,
+                        baseline_id,
+                        after,
+                        limit,
+                    )
+                    .await?;
+                    let next = if more {
+                        Some(*keys.last().ok_or(E::Index)?)
+                    } else {
+                        None
+                    };
+                    scanned_keys = keys;
+                    (scanned_keys.as_slice(), next)
+                }
+            };
+            let scanned = variants.len();
             let mut batches = Vec::with_capacity(channels.len());
             for &(channel_id, channel) in channels {
                 let scoped_context = context.clone().with_channel(channel);
-                let observations =
+                let observations = if variants.is_empty() {
+                    // The native page scan already verified its owner and baseline.
+                    Vec::new()
+                } else {
                     load_channel_stock_in_transaction(&tx, &scoped_context, baseline_id, variants)
-                        .await?;
+                        .await?
+                };
                 let current = tx
                     .query_one_raw(Statement::from_sql_and_values(
                         DbBackend::Postgres,
@@ -176,11 +237,22 @@ pub(super) async fn refresh_channels(
             }
             if batches.is_empty() {
                 // All exactly configured channels are dormant in this snapshot.
-                return Ok(Vec::new());
+                return Ok(StockBatchResult {
+                    outcomes: Vec::new(),
+                    scanned,
+                    next,
+                });
             }
             lock_index_storage_identity(&tx, index_storage_id)
                 .await
                 .map_err(|_| E::Index)?;
+            if scanned == 0 {
+                return Ok(StockBatchResult {
+                    outcomes: Vec::new(),
+                    scanned,
+                    next,
+                });
+            }
             let schema = channel_stock_index_schema().map_err(|_| E::Index)?;
             let mut registry = SchemaRegistry::new();
             registry
@@ -247,7 +319,11 @@ pub(super) async fn refresh_channels(
                     );
                 }
             }
-            Ok(outcomes)
+            Ok(StockBatchResult {
+                outcomes,
+                scanned,
+                next,
+            })
         }
         .await;
         match result {

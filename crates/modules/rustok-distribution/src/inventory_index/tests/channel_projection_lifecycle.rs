@@ -1,7 +1,7 @@
 use crate::inventory_index::{
     ChannelStockEventScopes, ChannelStockRefresh, ChannelStockRefreshError,
-    channel_stock_entity_id, channel_stock_index_schema, refresh_channel_stock_index,
-    register_channel_stock_query_admission,
+    channel_stock_entity_id, channel_stock_index_schema, configure_channel_stock_events,
+    refresh_channel_stock_index, register_channel_stock_query_admission,
 };
 use rustok_index::MutationApplyOutcome;
 
@@ -66,28 +66,83 @@ pub(super) async fn exercise(
             .iter()
             .all(|outcome| matches!(outcome, MutationApplyOutcome::Duplicate { .. }))
     );
-    refresh_channel_stock_index(db, request(beta, "beta")).await?;
+    let configured = serde_json::json!([{
+        "tenant_id": TENANT, "index_storage_id": destination,
+        "channels": [{"id": beta, "slug": "beta"}, {"id": alpha, "slug": "alpha"}]
+    }]);
+    let mut extensions = fixture.extensions();
+    configure_channel_stock_events(&mut extensions, db, "[]")?;
+    assert!(!extensions.contains::<ChannelStockEventScopes>());
+    let mut duplicate_config = configured.clone();
+    duplicate_config
+        .as_array_mut()
+        .ok_or("expected config array")?
+        .push(configured[0].clone());
+    assert!(
+        configure_channel_stock_events(&mut extensions, db, &duplicate_config.to_string()).is_err()
+    );
+    assert!(!extensions.contains::<ChannelStockEventScopes>());
+    configure_channel_stock_events(&mut extensions, db, &configured.to_string())?;
+    let scopes = extensions
+        .get::<ChannelStockEventScopes>()
+        .ok_or("missing selected scopes")?;
+    let beta_context = owner.clone().with_channel("beta");
+    let alpha_context = owner.clone().with_channel("alpha");
+    let receipts = fixture.inbox_count().await;
+    let first = scopes
+        .backfill_page(db, &beta_context, BASELINE, beta, None, 1)
+        .await?;
+    assert_eq!(first.scanned, 1);
+    let cursor = first.next.ok_or("missing next channel page")?;
+    assert_eq!(fixture.inbox_count().await, receipts + 1);
+    assert!(matches!(
+        scopes
+            .backfill_page(db, &alpha_context, BASELINE, alpha, Some(&cursor), 1)
+            .await,
+        Err(ChannelStockRefreshError::Invalid)
+    ));
+    assert!(matches!(
+        scopes
+            .backfill_page(
+                db,
+                &beta_context,
+                Uuid::from_u128(8),
+                beta,
+                Some(&cursor),
+                1
+            )
+            .await,
+        Err(ChannelStockRefreshError::Invalid)
+    ));
+    let resumed = serde_json::from_str(&serde_json::to_string(&cursor)?)?;
+    let mut wrong_scopes = ChannelStockEventScopes::default();
+    wrong_scopes.register(TENANT, Uuid::from_u128(66), vec![(beta, "beta".into())])?;
+    assert!(matches!(
+        wrong_scopes
+            .backfill_page(db, &beta_context, BASELINE, beta, None, 1)
+            .await,
+        Err(ChannelStockRefreshError::Index)
+    ));
+    assert!(matches!(
+        wrong_scopes
+            .backfill_page(db, &beta_context, BASELINE, beta, Some(&resumed), 1)
+            .await,
+        Err(ChannelStockRefreshError::Invalid)
+    ));
+    let last = scopes
+        .backfill_page(db, &beta_context, BASELINE, beta, Some(&resumed), 1)
+        .await?;
+    assert_eq!(last.scanned, 1);
+    assert!(last.next.is_none());
+    assert_eq!(fixture.inbox_count().await, receipts + 2); // live row plus retained deletion
+    let retry = scopes
+        .backfill_page(db, &beta_context, BASELINE, beta, Some(&cursor), 1)
+        .await?;
+    assert!(retry.next.is_none());
+    assert_eq!(fixture.inbox_count().await, receipts + 2);
     assert_channel(&admitted, alpha, "alpha", Some(0)).await?;
     assert_channel(&admitted, beta, "beta", Some(available)).await?;
 
-    let mut scopes = ChannelStockEventScopes::default();
-    scopes.register(
-        TENANT,
-        destination,
-        vec![(beta, "beta".into()), (alpha, "alpha".into())],
-    )?;
-    scopes.register(
-        Uuid::from_u128(65),
-        Uuid::from_u128(66),
-        vec![(alpha, "alpha".into())],
-    )?;
-    assert!(
-        scopes
-            .register(TENANT, destination, vec![(alpha, "alpha".into())])
-            .is_err()
-    );
-    let mut extensions = fixture.extensions();
-    extensions.insert(scopes);
     let mut listeners = ModuleEventListenerRegistry::new();
     IndexModule.register_event_listeners(
         &mut listeners,
@@ -161,6 +216,12 @@ pub(super) async fn exercise(
     .await?;
     assert!(matches!(
         refresh_channel_stock_index(db, request(beta, "beta")).await,
+        Err(ChannelStockRefreshError::ChannelNotCurrent)
+    ));
+    assert!(matches!(
+        scopes
+            .backfill_page(db, &beta_context, BASELINE, beta, Some(&cursor), 1)
+            .await,
         Err(ChannelStockRefreshError::ChannelNotCurrent)
     ));
     assert_channel(&admitted, beta, "beta", None).await?;

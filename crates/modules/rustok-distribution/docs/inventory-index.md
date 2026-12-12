@@ -162,8 +162,9 @@ UUID; the immutable inbox hash remains stable per owner change.
 An embedded composition can insert `ChannelStockEventScopes` into
 `ModuleRuntimeExtensions` before listener construction. Each entry binds one
 tenant to an exact Index storage UUID and at most 16 distinct Channel UUID/slug
-pairs. By default no tenant is enrolled; the standard server does not expose
-a configuration switch for this extension. For an enrolled tenant the same
+pairs. By default no tenant is enrolled. The standard server installs the
+extension from [its channel-stock setting](../../../../docs/operations/configuration-reference.md#51-fba-provider-selectors).
+For an enrolled tenant the same
 `inventory.source.changed` listener loads the current owner revision and
 commits all active scoped rows in one PostgreSQL snapshot before returning
 success. An exact inactive Channel is skipped; a missing or renamed
@@ -171,9 +172,21 @@ configured scope fails closed. If one scoped write fails, none of that
 event's scoped rows or receipts commit. The global write can already be
 durable, but the listener returns failure; retrying the original envelope
 does not create duplicates or replace the current owner mutation identity.
-`BaselineActivated` still enqueues the global replay only. Use the explicit
-bounded refresh for initial or re-enabled scopes: neither automatic scope
-discovery nor scoped baseline backfill is implied by this listener.
+`BaselineActivated` still enqueues the global replay only.
+
+For initial or re-enabled scopes, trusted in-process orchestration calls
+`ChannelStockEventScopes::backfill_page` for one configured active channel,
+using a current Inventory-authorized context bound to that tenant and slug
+and the expected active baseline. It scans at most 128 SKU keys, including
+retained deletions, and writes that page in the same PostgreSQL snapshot.
+Persist the returned checkpoint only after success, leave a failed page's
+previous checkpoint in place, and resume with the same tenant, baseline,
+destination and Channel ID/slug. A missing next checkpoint marks the end of
+the scan; it does not prove a live-delivery watermark. Replaying a page is
+idempotent. Start with Events delivery configured so concurrent changes behind
+the cursor still refresh the projection. Do not accept raw checkpoints from
+HTTP or GraphQL clients. This is an explicit internal entry point, not a
+startup job, scheduler, public endpoint or automatic scope discovery.
 
 BaselineActivated additionally requires envelope UUID equal to the original baseline UUID. It
 verifies the current owner baseline and commits a pending rebuild under that same original job

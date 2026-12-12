@@ -41,3 +41,8 @@ See [module documentation](./docs/README.md) and the
 
 The [Linux offline physical inventory](./scripts/README.md#local-physical-inventory-linux-offline-read-only)
 reports native staging files and filesystem anomalies without deleting files.
+
+Exact AWS restore version maintenance requires a persistent private local
+attempt journal. Production external writer fencing, distributed execution
+and authenticated completion verification remain incomplete; see the
+[operator procedure](./scripts/README.md#aws-s3-exact-restore-version-maintenance-exclusive-offline-maintenance).

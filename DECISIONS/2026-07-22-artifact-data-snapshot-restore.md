@@ -97,7 +97,18 @@ is not yet composed. Read-only AWS exact-key inventory distinguishes live
 objects, historical versions, delete markers and multipart uploads with
 bounded complete scans. A reviewed selection and repeated observations are
 not authenticated deployment identity, external quiescence or reclamation
-proof, and must never independently authorize terminal release.
+proof, and must never independently authorize terminal release. An offline
+operator may remove an independently reviewed exact non-null version in a
+version-enabled, unprotected bucket only after the key is hidden and listed
+multipart effects are absent. Keep all delete markers until every payload
+version is absent; do not bypass protection, guess version identity, retry
+uncertain mutations automatically or treat the resulting listing as release
+authority. Offline version removal must persist an exclusive durable intent
+for the exact provider version before dispatch and retain it permanently;
+a separate durable receipt may record a confirmed expected observation.
+An unresolved attempt is not resubmission authority even under a new plan.
+The local operator journal does not establish distributed admission,
+provider-side writer fencing or terminal completion authority.
 
 ## Consequences
 

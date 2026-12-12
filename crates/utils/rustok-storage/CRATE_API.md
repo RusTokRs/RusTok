@@ -96,3 +96,7 @@ is a scoped deployment procedure, not a serving API or proof of reclamation.
 The [AWS exact restore cleanup inspection](scripts/README.md#aws-s3-exact-restore-cleanup-inspection-read-only)
 is an offline read-only observation procedure, not an owner authorization
 or serving API.
+
+The [AWS exact restore version maintenance](scripts/README.md#aws-s3-exact-restore-version-maintenance-exclusive-offline-maintenance)
+procedure is an offline explicit single-version operator mutation, not a
+serving API, provider fence or owner lifecycle authority.

@@ -2295,7 +2295,9 @@ backend preflight.
   physical reclamation guarantees remain open. Actual runtime is passed to
   every cleanup verification; Unix Local exact-path preflight and explicit
   directory sync are implemented. Read-only AWS exact-key version/current-object/
-  multipart inspection is implemented; it is not an external writer fence.
+  multipart inspection and explicitly reviewed single-version deletion for
+  unprotected, already-hidden keys are implemented with a durable offline per-version attempt journal; neither is an external
+  writer fence or production verifier.
   The default-deny completion port
   requires independent evidence; do not infer physical erasure from a
   logical absence receipt. Runtime evidence is pending.

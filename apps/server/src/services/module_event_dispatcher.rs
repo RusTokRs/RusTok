@@ -466,6 +466,20 @@ pub fn build_shared_runtime_extensions_with_host_providers(
         )
     })?;
     let db = runtime_ctx.db_clone();
+    const CHANNEL_STOCK_ENV: &str = "RUSTOK_CHANNEL_STOCK_INDEX_SCOPES_JSON";
+    match std::env::var(CHANNEL_STOCK_ENV) {
+        Err(std::env::VarError::NotPresent) => {}
+        #[cfg(feature = "mod-inventory")]
+        Ok(raw) => rustok_distribution::inventory_index::configure_channel_stock_events(
+            &mut extensions, &db, &raw,
+        ).map_err(|_| Error::BadRequest(format!(
+            "{CHANNEL_STOCK_ENV} requires valid channel scopes and selected PostgreSQL Inventory"
+        )))?,
+        #[cfg(not(feature = "mod-inventory"))]
+        Ok(_) => return Err(Error::BadRequest(format!("{CHANNEL_STOCK_ENV} requires mod-inventory"))),
+        Err(_) => return Err(Error::BadRequest(format!("{CHANNEL_STOCK_ENV} must be UTF-8 JSON"))),
+    }
+
     let tenant_locale_policies: Arc<dyn rustok_tenant::TenantLocalePolicyPort> =
         Arc::new(rustok_tenant::TenantService::with_event_bus(
             db.clone(),
@@ -1125,8 +1139,8 @@ mod tests {
             )
             .expect("host runtime extensions should initialize");
             let from_extensions = extensions.get::<Arc<dyn ProfileSummaryReader>>();
-            let host = extensions
-                .apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
+            let host =
+                extensions.apply_to_host_runtime(rustok_api::HostRuntimeContext::new(db.clone()));
             let in_host = host.shared_get::<Arc<dyn ProfileSummaryReader>>();
             if selected {
                 assert!(Arc::ptr_eq(
