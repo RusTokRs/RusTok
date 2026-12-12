@@ -188,3 +188,28 @@ async fn durable_generation_ahead_of_exact_event_forces_full_clear() {
     );
     assert!(health.is_ready());
 }
+
+#[tokio::test]
+#[serial_test::serial]
+async fn recovering_locale_listener_rotates_cache_even_at_same_generation() {
+    let db = rustok_test_utils::db::setup_test_db_with_migrations::<Migrator>().await;
+    let tenant = insert_tenant(&db, "Locale recovery").await;
+    insert_locale(&db, tenant.id, "en", true, true).await;
+    let tenant_context = tenant_context(&tenant);
+
+    let ctx = ServerRuntimeContext::new(db.clone(), RustokSettings::default());
+    let app = locale_router(ctx.clone());
+    let cache = CacheService::from_url(None);
+    let health = Arc::new(TenantLocaleGenerationHealth::default());
+    let listener = TenantLocaleGenerationListener::new(ctx, cache, Arc::clone(&health));
+    let generation = listener.recover_if_advanced().await.unwrap();
+    assert_eq!(request_locale(&app, &tenant_context).await, "en");
+
+    // Model a loss of listener trust without a new generation observation.
+    // Change the fixture directly to make reuse of a pre-failure entry visible.
+    health.mark_failed();
+    replace_default_locale(&db, tenant.id, "fr").await;
+    assert_eq!(listener.recover_if_advanced().await.unwrap(), generation);
+    assert!(health.is_ready());
+    assert_eq!(request_locale(&app, &tenant_context).await, "fr");
+}
