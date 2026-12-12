@@ -4929,3 +4929,20 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
 - **Detection:** `rg -n 'MAX_SNAPSHOT_COLLECTION_SCAN|load_collection_candidates' crates/modules/rustok-modules/src/data_snapshot.rs`.
 - **Evidence:** [snapshot collection and regression](../../crates/modules/rustok-modules/src/data_snapshot.rs).
   Source regression authored, not executed.
+
+
+### P-SNAPSHOT-RECOVERY-FAILURE-ISOLATION — Preserve independent durable work
+
+- **Category / dimensions:** lifecycle progress, failure propagation, bounded storage reads.
+- **Failure:** one failed snapshot collection or copy-intent verification
+  prevented later independent work; a single reconciliation transaction
+  could roll back already verified receipts. Unbounded object reads and late
+  restore quota checks admitted unnecessary memory and storage side effects.
+- **Canonical correction:** keep per-claim completion independent and report
+  the first failure after the bounded sweep. Verify exact metadata again
+  before committing each receipt. Bound object reads by owner size and
+  digest; validate the locked manifest and quota before reserving copy work.
+- **Detection:** `rg -n 'reconcile_stale_intents|collect_candidate|read_verified_snapshot_object' crates/modules/rustok-modules/src`.
+- **Evidence:** [snapshot service](../../crates/modules/rustok-modules/src/data_snapshot.rs),
+  [copy-intent reconciliation](../../crates/modules/rustok-modules/src/data_snapshot_intents.rs).
+  Source regressions authored, not executed.

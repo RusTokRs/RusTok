@@ -302,24 +302,9 @@ impl ArtifactDataSnapshotIntentService {
         &self,
         intent: &SnapshotCopyIntent,
     ) -> Result<(), SnapshotIntentError> {
-        use object_store::{ObjectStoreExt, path::Path};
-        let bytes = self
-            .storage
-            .objects
-            .get(&Path::from(intent.target_storage_key.as_str()))
-            .await
-            .map_err(storage_error)?
-            .bytes()
-            .await
-            .map_err(storage_error)?;
-        let size = u64::try_from(bytes.len()).map_err(storage_error)?;
-        if size != intent.size_bytes
-            || crate::installation::sha256_digest(&bytes) != intent.digest_sha256
-        {
-            return Err(SnapshotIntentError::Storage(
-                "Published copy bytes do not match the intent".into(),
-            ));
-        }
+        crate::data_snapshot::read_verified_snapshot_object(
+            &self.storage, &intent.target_storage_key, intent.size_bytes, &intent.digest_sha256,
+        ).await.map_err(storage_error)?;
         Ok(())
     }
 
@@ -352,27 +337,55 @@ impl ArtifactDataSnapshotIntentService {
                     backend.placeholder(1),
                     backend.placeholder(2),
                 ),
-                vec![backend.uuid_value(tenant_id), threshold.into()],
+                vec![backend.uuid_value(tenant_id), backend.datetime_value(threshold)],
             ))
             .await
             .map_err(storage_error)?;
+        transaction.commit().await.map_err(storage_error)?;
         let mut receipt = ReconciledSnapshotIntentsReceipt {
             total_scanned: u64::try_from(rows.len()).map_err(storage_error)?,
             committed_resumed: 0,
             retained_unresolved: 0,
         };
+        let mut first_error = None;
         for row in rows {
             let intent = intent_from_row(&row, backend)?;
-            if !intent_metadata_committed(&transaction, &intent).await? {
-                receipt.retained_unresolved += 1;
-                continue;
+            match self.reconcile_intent(&intent).await {
+                Ok(true) => receipt.committed_resumed += 1,
+                Ok(false) => receipt.retained_unresolved += 1,
+                Err(error) => {
+                    tracing::warn!(
+                        tenant_id = %tenant_id, intent_id = %intent.intent_id,
+                        "Snapshot copy reconciliation failed; intent retained"
+                    );
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
+                }
             }
-            self.verify_bytes(&intent).await?;
-            mark_copy_intent_committed_on(&transaction, &intent).await?;
-            receipt.committed_resumed += 1;
+        }
+        if let Some(error) = first_error {
+            return Err(error);
+        }
+        Ok(receipt)
+    }
+
+    async fn reconcile_intent(&self, intent: &SnapshotCopyIntent) -> Result<bool, SnapshotIntentError> {
+        let transaction = self.db.begin().await.map_err(storage_error)?;
+        configure_tenant_scope(&transaction, intent.tenant_id).await.map_err(storage_error)?;
+        if !intent_metadata_committed(&transaction, intent).await? {
+            transaction.commit().await.map_err(storage_error)?;
+            return Ok(false);
         }
         transaction.commit().await.map_err(storage_error)?;
-        Ok(receipt)
+        // Do not hold a database transaction open for a remote read. The
+        // committing helper independently rechecks the exact parent and key.
+        self.verify_bytes(intent).await?;
+        let transaction = self.db.begin().await.map_err(storage_error)?;
+        configure_tenant_scope(&transaction, intent.tenant_id).await.map_err(storage_error)?;
+        mark_copy_intent_committed_on(&transaction, intent).await?;
+        transaction.commit().await.map_err(storage_error)?;
+        Ok(true)
     }
 }
 

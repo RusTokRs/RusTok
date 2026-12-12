@@ -834,3 +834,72 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         .is_err()
     );
 }
+
+
+#[tokio::test]
+async fn snapshot_collection_failure_does_not_block_an_independent_claim() {
+    let db = Database::connect("sqlite::memory:").await.expect("sqlite");
+    rustok_outbox::SysEventsMigration
+        .up(&SchemaManager::new(&db)).await.expect("outbox");
+    for migration in ModulesModule.migrations() {
+        migration.up(&SchemaManager::new(&db)).await.expect("module migration");
+    }
+    let storage = StorageRuntime::in_memory();
+    let tenant_id = Uuid::new_v4();
+    let actor_id = Uuid::new_v4();
+    let owner_id = Uuid::new_v4();
+    let now = Utc::now();
+    let scope = ArtifactDataScope {
+        tenant_id,
+        data_owner_id: owner_id,
+        namespace_instance_id: Uuid::new_v4(),
+        data_contract_digest: format!("sha256:{}", hex::encode(Sha256::digest(b"collection fixture"))),
+        module_slug: "snapshot_module".into(),
+        data_contract_revision: 1,
+        policy_revision: 1,
+    };
+    execute(&db, "INSERT INTO module_artifact_data_namespaces
+        (tenant_id,data_owner_id,namespace_instance_id,module_slug,data_contract_revision,data_contract_digest,
+         state,namespace_revision,purged_at,created_at,updated_at)
+        VALUES (?1,?2,?3,?4,1,?5,'serving',1,NULL,?6,?6)",
+        vec![tenant_id.to_string().into(), owner_id.to_string().into(),
+             scope.namespace_instance_id.to_string().into(), scope.module_slug.clone().into(),
+             scope.data_contract_digest.clone().into(), now.into()]).await;
+    let policy = || FixturePolicy { db: db.clone(), tenant_id, actor_id, owner_id };
+    let context = || ModuleCommandContext {
+        actor_id, tenant_id: Some(tenant_id), trace_id: "test:independent-collection".into(),
+        correlation_id: Uuid::new_v4(), idempotency_key: Uuid::new_v4(),
+    };
+    let snapshots = SeaOrmArtifactDataSnapshotService::new(db.clone(), storage.clone(), policy());
+    let mut ids = Vec::new();
+    for _ in 0..2 {
+        ids.push(snapshots.create(ArtifactDataSnapshotCreateRequest {
+            scope: scope.clone(), expected_namespace_revision: 1, context: context(),
+            reason: "Create collection fixture".into(), retain_until: now,
+            legal_hold: false,
+        }).await.expect("ready snapshot").snapshot_id);
+    }
+    // Simulate inconsistent interrupted work: no durable collection claim.
+    // It must fail closed without starving an independent eligible snapshot.
+    execute(&db, "UPDATE module_artifact_data_snapshots SET status='collecting' WHERE snapshot_id=?1",
+        vec![ids[0].to_string().into()]).await;
+    let request = ArtifactDataSnapshotCollectionRequest {
+        tenant_id, context: context(), reason: "Collect independent fixture".into(),
+        policy_snapshot_id: "fixture-approved-policy".into(), limit: 1,
+    };
+    let collection_policy = SnapshotArtifactDataSnapshotCollectionPolicy::new(
+        request.policy_snapshot_id.clone(),
+        std::collections::HashMap::from([(ids[1], ArtifactDataSnapshotCollectionRule {
+            audit_hold: false, rollback_hold: false, collection_approved: true,
+        })]),
+    ).expect("approved collection policy");
+    let collector = SeaOrmArtifactDataSnapshotCollectionService::new(db.clone(), storage, policy());
+    assert!(matches!(collector.collect(request, &collection_policy).await,
+        Err(ArtifactDataError::SnapshotCollectionPrecondition)));
+    assert_eq!(scalar_with(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshots
+        WHERE snapshot_id=?1 AND status='collecting'", vec![ids[0].to_string().into()]).await, 1);
+    assert_eq!(scalar_with(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshots
+        WHERE snapshot_id=?1", vec![ids[1].to_string().into()]).await, 0);
+    assert_eq!(scalar_with(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_collections
+        WHERE snapshot_id=?1 AND completed_at IS NOT NULL", vec![ids[1].to_string().into()]).await, 1);
+}

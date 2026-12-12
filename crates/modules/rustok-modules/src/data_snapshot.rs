@@ -1,5 +1,6 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use futures_util::TryStreamExt;
 use object_store::{ObjectStoreExt, PutMode, path::Path};
 use sea_orm::{
     ConnectionTrait, DatabaseConnection, DatabaseTransaction, Statement, TransactionTrait,
@@ -18,7 +19,7 @@ use crate::{
     ArtifactDataError, ArtifactDataObject, ArtifactDataQuota, ArtifactDataRecord,
     ArtifactDataScope, ControlPlaneInfrastructure, ModuleCommandContext,
     data::{
-        artifact_data_value_size, configure_tenant_scope, namespace_lock_clause,
+        MAX_ARTIFACT_OBJECT_BYTES, artifact_data_value_size, configure_tenant_scope, namespace_lock_clause,
         private_object_key_state, retire_private_object_key, revision_value, uuid_from_row,
     },
     data_snapshot_intents::{
@@ -271,12 +272,6 @@ where
         {
             return Err(ArtifactDataError::RestorePrecondition);
         }
-        let objects = self
-            .load_snapshot_objects(request.target.tenant_id, request.snapshot_id)
-            .await?;
-        if objects.len() > MAX_SNAPSHOT_OBJECTS {
-            return Err(ArtifactDataError::SnapshotLimitExceeded);
-        }
         let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.target.tenant_id).await?;
         let (revision, purged) = lock_restore_namespace(&transaction, &request).await?;
@@ -293,6 +288,18 @@ where
         if status != "ready" || current != snapshot {
             return Err(ArtifactDataError::SnapshotIntegrity);
         }
+        // Refuse an invalid or over-quota manifest before creating a durable
+        // hold, reserving physical keys or writing any restore bytes.
+        let manifest = load_manifest(&transaction, request.target.tenant_id, request.snapshot_id).await?;
+        if !manifest_within_limits(&manifest)
+            || digest_json(&manifest.logical())? != snapshot.manifest_digest
+            || !manifest_matches_snapshot(&manifest, &snapshot)
+            || manifest.objects.iter().any(|object| object.snapshot_storage_key.is_none())
+        {
+            return Err(ArtifactDataError::SnapshotIntegrity);
+        }
+        enforce_restore_quota(&manifest, quota)?;
+        let objects = manifest.objects;
         reserve_restore_snapshot_hold_on(&transaction, &request, &request_digest).await?;
         transaction.commit().await.map_err(snapshot_storage_error)?;
         let copied = self
@@ -621,16 +628,9 @@ where
             }
             Err(error) => return Err(snapshot_storage_error(error)),
         }
-        let bytes = self
-            .storage
-            .objects
-            .get(&Path::from(source))
-            .await
-            .map_err(snapshot_storage_error)?
-            .bytes()
-            .await
-            .map_err(snapshot_storage_error)?;
-        verify_object_bytes(&object, &bytes)?;
+        let bytes = read_verified_snapshot_object(
+            &self.storage, &source, object.size_bytes, &object.digest_sha256,
+        ).await?;
         let mut options = self.storage.put_options(&object.content_type);
         options.mode = PutMode::Create;
         match self
@@ -643,7 +643,9 @@ where
             )
             .await
         {
-            Ok(_) | Err(object_store::Error::AlreadyExists { .. }) => {}
+            Ok(_)
+            | Err(object_store::Error::AlreadyExists { .. })
+            | Err(object_store::Error::Precondition { .. }) => {}
             Err(error) => return Err(snapshot_storage_error(error)),
         }
         // Re-read also after successful create: the receipt attests actual
@@ -1012,16 +1014,10 @@ where
             return Err(ArtifactDataError::SnapshotIntegrity);
         }
         for object in &actual.objects {
-            let bytes = self
-                .storage
-                .objects
-                .get(&Path::from(object.source_storage_key.as_str()))
-                .await
-                .map_err(snapshot_storage_error)?
-                .bytes()
-                .await
-                .map_err(snapshot_storage_error)?;
-            verify_object_bytes(&object.object, &bytes)?;
+            read_verified_snapshot_object(
+                &self.storage, &object.source_storage_key,
+                object.object.size_bytes, &object.object.digest_sha256,
+            ).await?;
         }
         let physical_objects: Vec<_> = actual.objects.iter().map(|object| {
             serde_json::json!({"name": object.object.name, "storage_key": object.source_storage_key})
@@ -1263,49 +1259,71 @@ where
         let now = self.infrastructure.now();
         let candidates = self.load_collection_candidates(&request, now.to_owned()).await?;
         let mut result = ArtifactDataSnapshotCollectionResult::default();
+        let mut first_error = None;
         for candidate in candidates {
             if result.collected >= u64::from(request.limit) {
                 break;
             }
-            let work = if candidate.status == "collecting" {
-                result.resumed = result
-                    .resumed
-                    .checked_add(1)
-                    .ok_or(ArtifactDataError::SnapshotCollectionPrecondition)?;
-                self.load_collection_work(request.tenant_id, candidate.snapshot.snapshot_id)
-                    .await?
-            } else {
-                if candidate.snapshot.legal_hold
-                    || candidate.snapshot.retain_until > now
-                    || !policy.may_collect(&candidate.snapshot).await?
-                {
-                    result.retained = result
-                        .retained
-                        .checked_add(1)
-                        .ok_or(ArtifactDataError::SnapshotCollectionPrecondition)?;
-                    continue;
+            match self.collect_candidate(&request, policy, &candidate, now.to_owned()).await {
+                Ok(Some(resumed)) => {
+                    result.collected += 1;
+                    if resumed {
+                        result.resumed += 1;
+                    }
                 }
-                self.start_collection(&request, &candidate.snapshot, now.to_owned())
-                    .await?
-            };
-            let objects = self.load_snapshot_storage_keys(&work).await?;
-            for storage_key in &objects {
-                let path = Path::from(storage_key.as_str());
-                match self.storage.objects.delete(&path).await {
-                    Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
-                    Err(error) => return Err(snapshot_storage_error(error)),
+                Ok(None) => result.retained += 1,
+                Err(error) => {
+                    // A failed claim remains durable and retryable. Continue
+                    // independent work, but do not report a successful sweep.
+                    tracing::warn!(
+                        tenant_id = %request.tenant_id,
+                        snapshot_id = %candidate.snapshot.snapshot_id,
+                        "Snapshot collection candidate failed; collection remains unresolved"
+                    );
+                    if first_error.is_none() {
+                        first_error = Some(error);
+                    }
                 }
-                crate::collection_absence::confirm_absence(&self.storage, &path)
-                    .await
-                    .map_err(snapshot_storage_error)?;
             }
-            self.finish_collection(&work, objects.len() as u64).await?;
-            result.collected = result
-                .collected
-                .checked_add(1)
-                .ok_or(ArtifactDataError::SnapshotCollectionPrecondition)?;
+        }
+        if let Some(error) = first_error {
+            return Err(error);
         }
         Ok(result)
+    }
+
+    async fn collect_candidate(
+        &self,
+        request: &ArtifactDataSnapshotCollectionRequest,
+        policy: &dyn ArtifactDataSnapshotCollectionPolicy,
+        candidate: &CollectionCandidate,
+        now: DateTime<Utc>,
+    ) -> Result<Option<bool>, ArtifactDataError> {
+        let resumed = candidate.status == "collecting";
+        let work = if resumed {
+            self.load_collection_work(request.tenant_id, candidate.snapshot.snapshot_id).await?
+        } else {
+            if candidate.snapshot.legal_hold
+                || candidate.snapshot.retain_until > now
+                || !policy.may_collect(&candidate.snapshot).await?
+            {
+                return Ok(None);
+            }
+            self.start_collection(request, &candidate.snapshot, now).await?
+        };
+        let objects = self.load_snapshot_storage_keys(&work).await?;
+        for storage_key in &objects {
+            let path = Path::from(storage_key.as_str());
+            match self.storage.objects.delete(&path).await {
+                Ok(()) | Err(object_store::Error::NotFound { .. }) => {}
+                Err(error) => return Err(snapshot_storage_error(error)),
+            }
+            crate::collection_absence::confirm_absence(&self.storage, &path)
+                .await
+                .map_err(snapshot_storage_error)?;
+        }
+        self.finish_collection(&work, objects.len() as u64).await?;
+        Ok(Some(resumed))
     }
 
     // Prioritize durable recovery and locally eligible ready snapshots before
@@ -2547,13 +2565,37 @@ fn digest_json(value: &impl Serialize) -> Result<String, ArtifactDataError> {
     Ok(format!("sha256:{}", hash_manifest_snapshot(&canonical)))
 }
 
-fn verify_object_bytes(object: &ArtifactDataObject, bytes: &[u8]) -> Result<(), ArtifactDataError> {
-    if u64::try_from(bytes.len()).ok() != Some(object.size_bytes)
-        || crate::installation::sha256_digest(bytes) != object.digest_sha256
+/// Read exactly the immutable owner-declared object, rejecting oversized
+/// metadata and bodies before allocating or appending beyond the owner cap.
+pub(crate) async fn read_verified_snapshot_object(
+    storage: &StorageRuntime,
+    key: &str,
+    expected_size: u64,
+    expected_digest: &str,
+) -> Result<bytes::Bytes, ArtifactDataError> {
+    if expected_size == 0 || expected_size > MAX_ARTIFACT_OBJECT_BYTES
+        || !crate::installation::valid_digest(expected_digest)
     {
         return Err(ArtifactDataError::SnapshotIntegrity);
     }
-    Ok(())
+    let size = usize::try_from(expected_size)
+        .map_err(|_| ArtifactDataError::SnapshotLimitExceeded)?;
+    let result = storage.objects.get(&Path::from(key)).await.map_err(snapshot_storage_error)?;
+    if result.meta.size != expected_size {
+        return Err(ArtifactDataError::SnapshotIntegrity);
+    }
+    let mut stream = result.into_stream();
+    let mut bytes = Vec::with_capacity(size);
+    while let Some(chunk) = stream.try_next().await.map_err(snapshot_storage_error)? {
+        if bytes.len().checked_add(chunk.len()).is_none_or(|end| end > size) {
+            return Err(ArtifactDataError::SnapshotIntegrity);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.len() != size || crate::installation::sha256_digest(&bytes) != expected_digest {
+        return Err(ArtifactDataError::SnapshotIntegrity);
+    }
+    Ok(bytes.into())
 }
 
 fn scope_values(
@@ -2746,6 +2788,32 @@ mod tests {
         assert_eq!(candidates[0].snapshot.snapshot_id, collecting);
         assert_eq!(candidates[1].snapshot.snapshot_id, eligible);
         assert!(!candidates.iter().any(|candidate| candidate.snapshot.snapshot_id == held));
+    }
+
+
+    #[tokio::test]
+    async fn snapshot_object_read_enforces_owner_size_and_digest() {
+        let storage = StorageRuntime::in_memory();
+        let key = "test/snapshot";
+        let bytes = bytes::Bytes::from_static(b"good");
+        let digest = crate::installation::sha256_digest(&bytes);
+        storage.objects.put(&Path::from(key), bytes.clone().into())
+            .await.expect("fixture object");
+        assert_eq!(
+            read_verified_snapshot_object(&storage, key, 4, &digest).await.expect("verified"),
+            bytes
+        );
+        for size in [0, 3, 5, MAX_ARTIFACT_OBJECT_BYTES + 1] {
+            assert_eq!(
+                read_verified_snapshot_object(&storage, key, size, &digest).await,
+                Err(ArtifactDataError::SnapshotIntegrity)
+            );
+        }
+        let wrong_digest = crate::installation::sha256_digest(b"evil");
+        assert_eq!(
+            read_verified_snapshot_object(&storage, key, 4, &wrong_digest).await,
+            Err(ArtifactDataError::SnapshotIntegrity)
+        );
     }
 
     #[test]

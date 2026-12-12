@@ -2529,6 +2529,23 @@ snapshots whose durable legal hold is clear and retention deadline has elapsed,
 before applying the bounded candidate scan. Retained snapshots are still
 reported when encountered; active holds are excluded and policy authorization
 and the locked retention recheck remain mandatory. This removes starvation by
-older locally ineligible snapshots, but does not guarantee progress past a
-persistent storage failure or a policy-denied backlog larger than the scan cap.
-The bounded SQLite selection regression is authored, not executed.
+older locally ineligible snapshots. Individual candidate failures retain
+their unresolved claims and are logged with tenant/snapshot identity; the
+sweep continues independent candidates within its existing scan and success
+limits, then returns the first error rather than reporting success. A
+policy-denied or failing backlog larger than the scan cap can still starve
+later candidates. The bounded SQLite selection and independent-claim
+regressions are authored, not executed.
+
+Snapshot restore validates the locked source manifest and target quota before
+reserving a hold or publishing restore bytes, and revalidates at commit.
+Snapshot copy, intent reconciliation and restored-row verification share one
+owner-size-bounded reader that verifies metadata size, streaming body length
+and digest. Create-only collisions, including provider precondition failures,
+require verification of the existing target. Reconciliation commits independent
+intent receipts separately, rechecks parent metadata at commit and continues
+after an individual failure before returning the first error. It does not hold
+a database transaction across the reconciliation storage read. Missing parents
+remain unresolved; no age-based deletion or implicit recovery is authorized.
+An unresolved backlog larger than the reconciliation scan limit remains open.
+Source regressions are authored; runtime execution remains pending.
