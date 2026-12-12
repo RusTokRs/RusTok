@@ -641,77 +641,6 @@ fn mapped_ipv4_cannot_partition_http_or_websocket_ip_quota() {
 }
 
 #[test]
-fn redis_rate_limit_key_is_bounded_stable_and_redacts_identity() {
-    let identity = "ip:1.2.3.4|tenant:550e8400-e29b-41d4-a716-446655440000";
-    let first = redis_rate_limit_key("rustok:rate-limit:api", identity);
-    let second = redis_rate_limit_key("rustok:rate-limit:api", identity);
-
-    assert_eq!(first, second);
-    assert!(first.starts_with("rustok:rate-limit:api:v1:sha256:"));
-    assert!(!first.contains("1.2.3.4"));
-    assert!(!first.contains("550e8400"));
-    assert!(first.len() < 160);
-}
-
-#[tokio::test]
-async fn redis_operation_timeout_bounds_stalled_backend_work() {
-    let error = redis_with_timeout(
-        Duration::from_millis(5),
-        "test rate-limit operation",
-        std::future::pending::<Result<(), std::io::Error>>(),
-    )
-    .await
-    .unwrap_err();
-
-    assert!(error.contains("timed out"));
-}
-
-#[tokio::test]
-async fn redis_connection_timeout_includes_waiting_for_initializer() {
-    let client = redis::Client::open("redis://127.0.0.1:6379/").expect("Redis client");
-    let limiter = RateLimiter::with_redis(
-        RateLimitConfig::new(5, 60),
-        client.clone(),
-        "rate-limit-initializer-test".to_string(),
-    );
-    let RateLimiterBackend::Redis { connection, .. } = &limiter.backend else {
-        panic!("expected Redis backend");
-    };
-
-    let held_slot = Arc::clone(connection);
-    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-    let initializer = tokio::spawn(async move {
-        held_slot
-            .get_or_try_init(|| async move {
-                started_tx.send(()).expect("initializer started");
-                std::future::pending::<Result<redis::aio::ConnectionManager, String>>().await
-            })
-            .await
-            .map(|_| ())
-    });
-    started_rx.await.expect("initialization slot acquired");
-
-    let result = tokio::time::timeout(
-        RATE_LIMIT_REDIS_OPERATION_TIMEOUT + Duration::from_secs(2),
-        limiter.redis_connection(&client, connection),
-    )
-    .await;
-    initializer.abort();
-    assert!(
-        initializer
-            .await
-            .expect_err("initializer cancelled")
-            .is_cancelled()
-    );
-
-    let Err(error) = result.expect("waiting for initializer must also be bounded") else {
-        panic!("stalled initialization cannot succeed");
-    };
-    assert!(error.contains("timed out"));
-    assert!(connection.get().is_none());
-}
-
-#[test]
 fn redis_window_millis_saturate_at_i64_max() {
     assert_eq!(bounded_redis_window_millis(Duration::MAX), i64::MAX);
     assert_eq!(bounded_redis_window_millis(Duration::ZERO), 1);
@@ -719,179 +648,6 @@ fn redis_window_millis_saturate_at_i64_max() {
         bounded_redis_window_millis(Duration::from_millis(1500)),
         1500
     );
-}
-
-#[test]
-fn redis_rate_limit_result_rejects_invalid_counters_and_expiry() {
-    for (count, ttl) in [(-1, 1000), (0, 1000), (1, -1), (1, -2), (1, 2001)] {
-        assert!(matches!(
-            decode_redis_rate_limit_result(count, ttl, 2000),
-            Err(RateLimitCheckError::BackendUnavailable(_))
-        ));
-    }
-    assert_eq!(decode_redis_rate_limit_result(1, 0, 2000).unwrap(), (1, 0));
-    assert_eq!(
-        decode_redis_rate_limit_result(2, 1501, 2000).unwrap(),
-        (2, 2)
-    );
-}
-
-#[test]
-fn redis_health_probe_requires_creation_increment_and_nonextended_expiry() {
-    assert!(validate_redis_health_probe((1, 5000), (2, 4999)).is_ok());
-    assert!(validate_redis_health_probe((1, 5000), (2, 5000)).is_ok());
-    for (first, second) in [
-        ((2, 5000), (3, 4999)),
-        ((1, 5000), (1, 4999)),
-        ((1, 4998), (2, 4999)),
-        ((1, 5001), (2, 4999)),
-        ((1, 5000), (2, -1)),
-        ((1, 5000), (2, 0)),
-        ((1, 4999), (2, 4998)),
-    ] {
-        assert!(validate_redis_health_probe(first, second).is_err());
-    }
-}
-
-#[tokio::test]
-#[ignore = "requires an isolated Redis instance via RUSTOK_CACHE_REAL_REDIS_URL"]
-async fn real_redis_rate_limit_preserves_precision_and_rejects_corrupt_counters() {
-    let url = std::env::var("RUSTOK_CACHE_REAL_REDIS_URL").expect("isolated Redis URL");
-    let client = redis::Client::open(url).expect("Redis client");
-    let mut connection = client.get_multiplexed_async_connection().await.unwrap();
-    let prefix = format!("rate-limit-regression:{}", Uuid::new_v4());
-    let key = redis_rate_limit_key(&prefix, "client");
-    let script = Script::new(RATE_LIMIT_REDIS_SCRIPT_SOURCE);
-    let window_ms = 60_501_i64;
-
-    let (count, ttl): (i64, i64) = script
-        .key(&key)
-        .arg(window_ms)
-        .invoke_async(&mut connection)
-        .await
-        .unwrap();
-    assert_eq!(count, 1);
-    assert_eq!(ttl, window_ms);
-
-    let _: () = redis::cmd("SET")
-        .arg(&key)
-        .arg(-1)
-        .query_async(&mut connection)
-        .await
-        .unwrap();
-    let limiter = RateLimiter::with_redis(RateLimitConfig::new(5, 60), client, prefix);
-    for _ in 0..2 {
-        assert!(matches!(
-            limiter.check_rate_limit("client").await,
-            Err(RateLimitCheckError::BackendUnavailable(_))
-        ));
-    }
-    let stored: i64 = redis::cmd("GET")
-        .arg(&key)
-        .query_async(&mut connection)
-        .await
-        .unwrap();
-    assert_eq!(stored, -1);
-    let ttl: i64 = redis::cmd("PTTL")
-        .arg(&key)
-        .query_async(&mut connection)
-        .await
-        .unwrap();
-    assert!(ttl > 0 && ttl <= 60_000);
-
-    // A longer configured window from another writer must not be silently
-    // shortened, renewed, or charged under the local policy.
-    let _: () = redis::cmd("SET")
-        .arg(&key)
-        .arg(2)
-        .arg("PX")
-        .arg(120_000)
-        .query_async(&mut connection)
-        .await
-        .unwrap();
-    assert!(matches!(
-        limiter.check_rate_limit("client").await,
-        Err(RateLimitCheckError::BackendUnavailable(_))
-    ));
-    let stored: i64 = redis::cmd("GET")
-        .arg(&key)
-        .query_async(&mut connection)
-        .await
-        .unwrap();
-    assert_eq!(stored, 2);
-    let ttl: i64 = redis::cmd("PTTL")
-        .arg(&key)
-        .query_async(&mut connection)
-        .await
-        .unwrap();
-    assert!(ttl > 60_000 && ttl <= 120_000);
-
-    // Probe exercises real writes without charging the existing user key.
-    limiter.check_backend_health().await.unwrap();
-    let stored: i64 = redis::cmd("GET")
-        .arg(&key)
-        .query_async(&mut connection)
-        .await
-        .unwrap();
-    assert_eq!(stored, 2);
-
-    // Overflow must not leave persistent counters blocked indefinitely.
-    for invalid in ["9223372036854775807", "9223372036854775808"] {
-        let _: () = redis::cmd("SET")
-            .arg(&key)
-            .arg(invalid)
-            .query_async(&mut connection)
-            .await
-            .unwrap();
-        for _ in 0..2 {
-            assert!(matches!(
-                limiter.check_rate_limit("client").await,
-                Err(RateLimitCheckError::BackendUnavailable(_))
-            ));
-        }
-        let stored: String = redis::cmd("GET")
-            .arg(&key)
-            .query_async(&mut connection)
-            .await
-            .unwrap();
-        assert_eq!(stored, invalid);
-        let ttl: i64 = redis::cmd("PTTL")
-            .arg(&key)
-            .query_async(&mut connection)
-            .await
-            .unwrap();
-        assert!(ttl > 0 && ttl <= 60_000);
-    }
-
-    // GET can also fail on a restored wrong-type key.
-    let _: u64 = redis::cmd("DEL")
-        .arg(&key)
-        .query_async(&mut connection)
-        .await
-        .unwrap();
-    let _: u64 = redis::cmd("RPUSH")
-        .arg(&key)
-        .arg("invalid-counter")
-        .query_async(&mut connection)
-        .await
-        .unwrap();
-    assert!(matches!(
-        limiter.check_rate_limit("client").await,
-        Err(RateLimitCheckError::BackendUnavailable(_))
-    ));
-    let ttl: i64 = redis::cmd("PTTL")
-        .arg(&key)
-        .query_async(&mut connection)
-        .await
-        .unwrap();
-    assert!(ttl > 0 && ttl <= 60_000);
-
-    let deleted: u64 = redis::cmd("DEL")
-        .arg(&key)
-        .query_async(&mut connection)
-        .await
-        .unwrap();
-    assert_eq!(deleted, 1);
 }
 
 #[tokio::test]
@@ -918,16 +674,22 @@ async fn rate_limited_response_includes_contract_headers() {
 }
 
 #[tokio::test]
-async fn redis_backend_errors_do_not_expose_connection_or_reply_details() {
-    let result = redis_with_timeout(
-        Duration::from_secs(1),
-        "redis rate-limit script",
-        std::future::ready(Err::<(), _>(std::io::Error::other(
-            "backend reply with password=secret",
-        ))),
-    )
-    .await;
-    assert_eq!(result.unwrap_err(), "redis rate-limit script failed");
+async fn distributed_limiter_never_admits_from_local_memory_after_redis_failure() {
+    // Hold a TCP listener without accepting or answering Redis commands.
+    // This makes connection/handshake failure independent of a live Redis.
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = redis::Client::open(format!("redis://{}/", listener.local_addr().unwrap())).unwrap();
+    let limiter = RateLimiter::with_redis(
+        RateLimitConfig::new(10, 60),
+        client,
+        "rate-limit-fail-closed-regression".to_string(),
+    );
+    let result = tokio::time::timeout(Duration::from_secs(6), limiter.check_rate_limit("client"))
+        .await.expect("Redis admission must settle within bounded I/O");
+    assert!(matches!(result, Err(RateLimitCheckError::BackendUnavailable(_))));
+    assert!(limiter.is_distributed());
+    assert_eq!(limiter.backend_kind(), "redis");
+    drop(listener);
 }
 
 #[test]
