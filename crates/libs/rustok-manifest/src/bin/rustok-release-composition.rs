@@ -323,6 +323,8 @@ mod tests {
 
     #[test]
     fn digital_case_adds_four_owners_to_core_and_enables_digiseller_by_default() {
+        use std::collections::BTreeSet;
+
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
         let args = |filename: &str| [
             OsString::from("server"),
@@ -340,13 +342,22 @@ mod tests {
             assert_eq!(case.modules.get(slug), Some(spec), "{slug}");
         }
         assert_eq!(
-            case.modules.keys().filter(|slug| !core.modules.contains_key(*slug))
-                .map(String::as_str).collect::<BTreeSet<_>>(),
+            case.modules
+                .keys()
+                .filter(|slug| !core.modules.contains_key(*slug))
+                .map(String::as_str)
+                .collect::<BTreeSet<_>>(),
             BTreeSet::from(added)
         );
         let enabled = case.settings.unwrap().default_enabled.unwrap();
-        assert_eq!(enabled.iter().map(String::as_str).collect::<BTreeSet<_>>(), BTreeSet::from(added));
-        assert_eq!(features(&args(core_path)).unwrap(), ["redis-cache", "mod-translation"]);
+        assert_eq!(
+            enabled.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+            BTreeSet::from(added)
+        );
+        assert_eq!(
+            features(&args(core_path)).unwrap(),
+            ["redis-cache", "mod-translation"]
+        );
         assert_eq!(
             features(&args(case_path)).unwrap(),
             [

@@ -43,7 +43,9 @@ integration unchanged.
 - **Fresh deployment acceptance:** start each target against a separate
   disposable PostgreSQL database; check registry membership after migration
   and restart, Core auth and Outbox without a broker, and the DigiSeller
-  toggle on the same Digital Case server.
+  toggle on the same Digital Case server. The consolidated local PostgreSQL
+  run passed on `cd54fd3ca3`, using the previously built Core and project
+  binaries with identical manifest contents.
 
 - [ ] **One business flow:** on the dedicated target, import synthetic keys, issue a test unit, post its document through the existing Accounting adapter, and replay posting to verify no duplicates. Verify the document in the existing Admin workspace. No live Magento, provider traffic or new connector module is needed for this first pass.
 - [ ] **Installer execution:** carry the reviewed composition into the existing owner-controlled bundle rollout and verify apply, convergence and recovery before calling this a supported installer path. Until then retain the HTTP/CLI refusal and use the documented explicit build for the pilot.
@@ -90,7 +92,7 @@ Manifest membership is not evidence of compile-time isolation. The historical
 migration inventory now selects schema-only features for Comments,
 Moderation, SEO and Pages. The owner slug, migration identifiers, SQL, order and
 dependency descriptors are preserved. Activated builds still select the
-server feature for these owners. The three pilot profiles resolve only
+server feature for these owners. Both pilot profiles resolve only
 their migration features, not their server features.
 
 Modules and the standard installer now request only the Events Outbox
@@ -679,7 +681,7 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
    and [worker](../../crates/workers/rustok-static-distribution-worker/src/job/native_plan.rs).
    The CLI, server and worker now call `composition_roots` with the requested
    embedding flags. The [selector recheck](#native-selector-recheck)
-   passed for all three pilots. Verify worker and server parity separately.
+   passed for both pilot profiles. Verify worker and server parity separately.
    Keep live membership admission separate from feature selection. Automate the
    [matrix below](#composition-review-on-2026-12-12) and require zero unexpected
    or missing runtime features for supported targets. Test Admin and Storefront
