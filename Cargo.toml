@@ -328,7 +328,7 @@ moka = { version = "0.12", features = ["future"] }
 rhai = { version = "1.27.0", features = ["compact_str"] }
 argon2 = "0.6"
 aws-lc-rs = "1.18"
-pem = "3.0"
+pem = "4.0"
 jsonwebtoken = { version = "11.1.0", features = ["aws_lc_rs"] }
 rand = "0.10.1"
 password-hash = "0.6"
