@@ -312,8 +312,22 @@ impl CacheService {
         max_capacity: u64,
         options: CacheBackendOptions,
     ) -> Arc<dyn CacheBackend> {
+        self.shared_value_backend(prefix, ttl, max_capacity, false, options)
+            .await
+    }
+
+    /// The single admission and construction path for deployment-selected value caches.
+    pub(crate) async fn shared_value_backend(
+        &self,
+        prefix: &str,
+        ttl: Duration,
+        max_capacity: u64,
+        weighted: bool,
+        options: CacheBackendOptions,
+    ) -> Arc<dyn CacheBackend> {
         tracing::debug!(
             prefix = %prefix,
+            weighted,
             ttl_ms = ttl.as_millis(),
             max_capacity = max_capacity,
             metrics_enabled = options.metrics_enabled,
@@ -324,7 +338,7 @@ impl CacheService {
             prefix: prefix.to_string(),
             ttl,
             max_capacity,
-            weighted: false,
+            weighted,
             metrics_enabled: options.metrics_enabled,
             #[cfg(feature = "redis-cache")]
             redis_circuit_breaker: options.redis_circuit_breaker.clone(),
@@ -332,7 +346,7 @@ impl CacheService {
 
         self.shared_backend_slot(key, || async {
             let backend = self
-                .raw_shared_client_backend(prefix, ttl, max_capacity, &options)
+                .raw_value_backend(prefix, ttl, max_capacity, weighted, &options)
                 .await;
             let backend = self.wrap_generation_aware_backend(prefix, backend).await;
             let backend = self.wrap_generation_recovery_health(prefix, backend);
@@ -346,15 +360,22 @@ impl CacheService {
         .await
     }
 
-    pub(crate) async fn raw_shared_client_backend(
+    async fn raw_value_backend(
         &self,
         prefix: &str,
         ttl: Duration,
         max_capacity: u64,
+        weighted: bool,
         options: &CacheBackendOptions,
     ) -> Arc<dyn CacheBackend> {
         #[cfg(not(feature = "redis-cache"))]
         let _ = (prefix, options);
+
+        let memory = Arc::new(if weighted {
+            InMemoryCacheBackend::new_weighted(ttl, max_capacity)
+        } else {
+            InMemoryCacheBackend::new(ttl, max_capacity)
+        });
 
         #[cfg(feature = "redis-cache")]
         if let Some(client) = self.redis_client().cloned() {
@@ -367,7 +388,6 @@ impl CacheService {
             .await
             {
                 Ok(redis) => {
-                    let memory = Arc::new(InMemoryCacheBackend::new(ttl, max_capacity));
                     return Arc::new(DegradationAwareFallbackBackend::new(
                         Arc::new(redis),
                         memory,
@@ -379,7 +399,7 @@ impl CacheService {
             }
         }
 
-        Arc::new(InMemoryCacheBackend::new(ttl, max_capacity))
+        memory
     }
 }
 
@@ -521,6 +541,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shared_value_factory_preserves_distinct_capacity_policies() {
+        let service = CacheService::from_mode(crate::CacheDeploymentMode::Memory, None);
+        let prefix = format!("capacity-policy:{}", Uuid::new_v4());
+        let ttl = Duration::from_secs(60);
+        let entries = service.backend(&prefix, ttl, 4096).await;
+        let weighted = service.backend_weighted(&prefix, ttl, 4096).await;
+        let weighted_again = service.clone().backend_weighted(&prefix, ttl, 4096).await;
+
+        assert!(!Arc::ptr_eq(&entries, &weighted));
+        assert!(Arc::ptr_eq(&weighted, &weighted_again));
+        assert_eq!(service.shared_backend_construction_count(), 2);
+
+        for backend in [&entries, &weighted] {
+            backend.set("key".into(), b"old".to_vec()).await.unwrap();
+        }
+        let epoch = weighted.write_epoch();
+        crate::observe_cache_backend_generation(&prefix, 1).unwrap();
+        assert_eq!(entries.get("key").await.unwrap(), None);
+        assert_eq!(weighted.get("key").await.unwrap(), None);
+        assert!(weighted.set_at_epoch(epoch, "key".into(), b"old".to_vec(), None).await.is_err());
+    }
+
+    #[tokio::test]
     async fn standard_factory_switches_namespace_on_generation_change() {
         let service = CacheService::from_url(None);
         let prefix = format!("shared-generation:{}", Uuid::new_v4().simple());
@@ -543,7 +586,7 @@ mod tests {
         let service = CacheService::from_url(Some("redis://127.0.0.1:1/"));
         let options = service.default_backend_options().clone();
         let backend = service
-            .raw_shared_client_backend("startup-outage", Duration::from_secs(30), 16, &options)
+            .raw_value_backend("startup-outage", Duration::from_secs(30), 16, false, &options)
             .await;
 
         assert!(backend.health().await.is_err());

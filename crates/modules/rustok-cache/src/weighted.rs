@@ -3,11 +3,7 @@ use std::time::Duration;
 
 use rustok_core::{CacheBackend, InMemoryCacheBackend};
 
-#[cfg(feature = "redis-cache")]
-use crate::fallback::DegradationAwareFallbackBackend;
 use crate::instrumentation::InstrumentedCacheBackend as InstrumentedWeightedCacheBackend;
-#[cfg(feature = "redis-cache")]
-use crate::shared_backend::SharedClientRedisCacheBackend;
 use crate::{CacheBackendOptions, CacheService};
 
 impl CacheService {
@@ -41,32 +37,8 @@ impl CacheService {
         max_weight_bytes: u64,
         options: CacheBackendOptions,
     ) -> Arc<dyn CacheBackend> {
-        let (ttl, max_weight_bytes) =
-            self.validated_backend_configuration(prefix, ttl, max_weight_bytes);
-        let key = crate::service::SharedBackendKey {
-            prefix: prefix.to_string(),
-            ttl,
-            max_capacity: max_weight_bytes,
-            weighted: true,
-            metrics_enabled: options.metrics_enabled,
-            #[cfg(feature = "redis-cache")]
-            redis_circuit_breaker: options.redis_circuit_breaker.clone(),
-        };
-
-        self.shared_backend_slot(key, || async {
-            let backend = self
-                .raw_weighted_backend(prefix, ttl, max_weight_bytes, &options)
-                .await;
-            let backend = self.wrap_generation_aware_backend(prefix, backend).await;
-            let backend = self.wrap_generation_recovery_health(prefix, backend);
-            if options.metrics_enabled {
-                Arc::new(InstrumentedWeightedCacheBackend::new(prefix, backend))
-                    as Arc<dyn CacheBackend>
-            } else {
-                backend
-            }
-        })
-        .await
+        self.shared_value_backend(prefix, ttl, max_weight_bytes, true, options)
+            .await
     }
 
     /// Create a pure byte-weighted in-memory backend.
@@ -88,42 +60,6 @@ impl CacheService {
         }
     }
 
-    async fn raw_weighted_backend(
-        &self,
-        prefix: &str,
-        ttl: Duration,
-        max_weight_bytes: u64,
-        options: &CacheBackendOptions,
-    ) -> Arc<dyn CacheBackend> {
-        #[cfg(not(feature = "redis-cache"))]
-        let _ = (prefix, options);
-
-        #[cfg(feature = "redis-cache")]
-        if let Some(client) = self.redis_client().cloned() {
-            match SharedClientRedisCacheBackend::new(
-                client,
-                prefix,
-                ttl,
-                options.redis_circuit_breaker.clone(),
-            )
-            .await
-            {
-                Ok(redis_backend) => {
-                    let memory =
-                        Arc::new(InMemoryCacheBackend::new_weighted(ttl, max_weight_bytes));
-                    return Arc::new(DegradationAwareFallbackBackend::new(
-                        Arc::new(redis_backend),
-                        memory,
-                    ));
-                }
-                Err(error) => {
-                    tracing::warn!(%error, prefix, "Weighted Redis backend initialization failed; using memory backend");
-                }
-            }
-        }
-
-        Arc::new(InMemoryCacheBackend::new_weighted(ttl, max_weight_bytes))
-    }
 }
 
 #[cfg(test)]

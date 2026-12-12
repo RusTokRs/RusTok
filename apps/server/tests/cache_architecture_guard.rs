@@ -135,7 +135,9 @@ fn redis_rate_limit_operations_are_bounded_and_redacted() {
 fn weighted_backend_uses_cache_service_owned_redis_client() {
     let weighted = source("crates/modules/rustok-cache/src/weighted.rs");
     assert!(
-        weighted.contains("SharedClientRedisCacheBackend::new"),
+        weighted.contains("self.shared_value_backend(prefix, ttl, max_weight_bytes, true, options)")
+            && source("crates/modules/rustok-cache/src/shared_backend.rs")
+                .contains("SharedClientRedisCacheBackend::new"),
         "weighted backend must reuse the CacheService-owned Redis client"
     );
     assert!(
@@ -216,7 +218,8 @@ fn shared_fallback_health_does_not_mask_primary_degradation() {
         "fallback health must report the shared primary state"
     );
     assert!(
-        weighted.contains("DegradationAwareFallbackBackend::new"),
+        weighted.contains("self.shared_value_backend(")
+            && !weighted.contains("DegradationAwareFallbackBackend::new"),
         "weighted Redis backends must use degradation-aware fallback"
     );
     assert!(

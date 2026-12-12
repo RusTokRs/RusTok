@@ -530,6 +530,15 @@ identical bytes in a newer namespace. This is local observed-generation
 protection; owner-specific direct read/load/write sequences and distributed
 cutover admission still require review. Compilation and tests are unrun.
 
+Source step: deployment-selected entry-count and weighted factories share one
+construction path for admission, Redis/fallback selection, namespace fencing,
+recovery and instrumentation. Capacity policy remains distinct in the registry.
+The Rust and script architecture guards follow that owner boundary. Explicit
+memory-only factories and distributed coordination retain their contracts.
+Runtime mode selection is still immutable; activation and retirement of backend
+generations have not been implemented. Compilation and regression execution
+remain pending.
+
 Required cutover evidence includes memory-to-Redis and Redis-to-memory with
 retained clones, in-flight load/CAS, subscriber gap recovery, candidate
 failure, concurrent activation, cancellation/shutdown, and multi-replica

@@ -77,6 +77,12 @@ fail explicitly; no unregistered Redis or fallback instance is created.
 `clear_shared_backends` releases only unreferenced entries, not live handles
 or active construction reservations. It is not a mode switch.
 
+Both entry-count and byte-weighted deployment-selected backends use one
+construction path: registry admission, local capacity policy, Redis primary
+and degraded fallback, namespace generation, recovery and instrumentation.
+The capacity policy remains part of backend identity. Explicit memory-only
+factories stay local and do not participate in deployment-mode switching.
+
 ## Deployment mode
 
 `CacheDeploymentMode` is the startup policy, not an indication of current
