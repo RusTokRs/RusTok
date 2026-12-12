@@ -263,6 +263,31 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
     );
     witness.rollback().await?;
 
+    // Identical-looking owner rows from another schema cannot authorize even
+    // an exact receipt and a current Price in the intended Index destination.
+    for relation in [
+        "pricing_base_price_revisions",
+        "product_variants",
+        "products",
+        "channels",
+    ] {
+        let witness = database.work.begin().await?;
+        witness
+            .execute_unprepared(&format!(
+                r#"CREATE TEMP TABLE {relation} AS TABLE "{}".{relation}"#,
+                database.schema_name,
+            ))
+            .await?;
+        assert!(
+            matches!(
+                lock_delivered_base_price_index_link_plan(&witness, destination, &frozen).await,
+                Err(BasePriceIndexLinkFenceError::NotCurrent)
+            ),
+            "shadowed owner relation: {relation}"
+        );
+        witness.rollback().await?;
+    }
+
     // A persistent receipt cannot substitute for a missing or superseded entity.
     let price_key = usd_a.target.as_ref().ok_or("missing USD target")?.entity_id;
     for sql in [
@@ -385,6 +410,24 @@ async fn exercise(database: &TestDatabase) -> TestResult<()> {
         ]
     );
     assert_pages(&port, query.clone(), &expected).await?;
+
+    let shadow = scoped_connection(
+        &database.database_url,
+        &database.schema_name,
+        "m8_price_shadow",
+    )
+    .await?;
+    shadow.execute_unprepared(&format!(
+        r#"CREATE TEMP TABLE pricing_base_price_revisions AS TABLE "{}".pricing_base_price_revisions"#,
+        database.schema_name,
+    )).await?;
+    let shadow_port = PostgresIndexQueryPort::with_admissions(
+        shadow,
+        Arc::clone(&registry),
+        port.admissions().clone(),
+    );
+    assert_ids_ordered(shadow_port.execute_query(query.clone()).await?, &[], 0);
+    drop(shadow_port);
 
     database
         .writer

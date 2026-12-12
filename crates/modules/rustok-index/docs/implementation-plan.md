@@ -581,8 +581,9 @@ needed for Direct.
       Untracked baseline revisions are not lockable and are refused.
       The same transaction can now require the configured Index destination
       and hold each exact terminal receipt plus its matching current entity
-      or tombstone. Graph publication, completeness and deployment evidence
-      remain pending.
+      or tombstone. Embedded Price queries and the link fence reject owner
+      tables resolved outside the selected PostgreSQL schema. Graph
+      publication, completeness and deployment evidence remain pending.
       Contextual price-list, regional, quantity and time-window rules are not
       admitted.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel

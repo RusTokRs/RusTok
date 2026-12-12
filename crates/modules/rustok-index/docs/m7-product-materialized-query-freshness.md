@@ -417,5 +417,11 @@ currency cannot prove another. Tests also verify that a different destination
 is refused and use the proven tombstones in the transaction that removes
 disposable graph links.
 
+The owner relations used by both the query and the delivery fence require their
+table names to resolve to the selected PostgreSQL schema, not a search-path
+fallback. Temporary copies of Pricing revisions, Product/Variant or Channel
+rows cannot prove readiness even with an exact receipt in the intended Index.
+A comparison through a shadowed Pricing relation admits no Price rows.
+
 No live graph, catalog completeness, storefront pricing or production routing
 is implied.
