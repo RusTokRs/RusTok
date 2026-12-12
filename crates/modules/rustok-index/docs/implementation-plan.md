@@ -1,8 +1,9 @@
 # Implementation plan for `rustok-index`
 
-The [bounded M8 stand acceptance](#m8-stand-acceptance) passed. The isolated live Events gate for
-[M7](#m7---first-vertical-slice) passed; deployment admission and outstanding
-M5/M6 delivery and recovery evidence remain separate. [Query Graph delivery](#query-graph-delivery)
+The [bounded M8 stand acceptance](#m8-stand-acceptance) passed. M9 starts with
+[consumer admission](#m9---content-flex-and-extension-schemas). The isolated
+live Events gate for [M7](#m7---first-vertical-slice) passed. Deployment admission
+and outstanding M5/M6 delivery and recovery evidence remain separate. [Query Graph delivery](#query-graph-delivery)
 starts with a single Direct Product list binding. The
 [accepted ADR](../../../../DECISIONS/2026-12-03-index-query-graph.md) governs future
 strategy qualification; no second strategy is admitted for this operation.
@@ -97,6 +98,7 @@ pull requests record checks and PostgreSQL runs that were not executed.
 - M8 scoped relations and Commerce inputs: bounded stand acceptance complete.
   The isolated M7 Events gate passed; persisted deployment readiness and
   consumer cutover remain open.
+- M9 extension admission: in progress; Pages public lookup stays owner-local.
 - FFA status: `in_progress`
 - FBA status: `in_progress`
 - M0 code reset: `complete`
@@ -1331,13 +1333,44 @@ recovery evidence under the accepted Query Graph ADR.
 
 ### M9 - Content, Flex, and extension schemas
 
-The checklist below records the existing scope pending review. On acceptance replace
-it with [consumer-driven admission](#m9-after-acceptance--admit-extensions-by-use-case).
-Hold bulk enrollment while the scope is under review.
+Use [consumer-driven admission](#m9-after-acceptance--admit-extensions-by-use-case).
+Do not enroll modules just because they exist.
 
-- [ ] Add Content, Pages, Blog, Forum, Taxonomy, SEO, and Flex schemas.
-- [ ] Make Flex use ordinary dynamic schema/source registration.
-- [ ] Prove a new module requires no Index-core code changes.
+#### First candidate: public Pages lookup
+
+**Keep Direct.** The concrete consumers are the Pages storefront route resolver
+and GraphQL `pageBySlug`. Pages owns the public route claim and canonical Page
+UUID, scoped by tenant, locale and slug. Resolve current routes and retained
+redirects or deletion tombstones with the
+[Pages route owner](../../rustok-pages/src/services/page/route.rs).
+[Public Page reads](../../rustok-pages/src/services/page/read.rs) check
+publication and channel visibility before choosing an eligible translation.
+The published artifact, not the authoring body, supplies public content.
+
+This is an exact lookup, not a cross-owner list; it needs no global ordering or
+cursor. Serving a withdrawn publication or an old route disposition is not an
+acceptable lag. No measured bottleneck justifies another projection. Keep
+route changes and deletion with Pages and ranked discovery with Search.
+Do not add Index schema, subscriptions or a rebuild job for this operation.
+Reconsider only for a named consumer that needs a complete cross-owner result
+or a measured bottleneck the direct owner cannot address more simply.
+
+The Direct baseline passed 38 SQLite integration tests on `d697ff61` in one
+Pages test run: public HTTP and GraphQL, locale fallback, route redirects and
+deletion tombstones, plus Search projection. This checks owner behavior, not
+PostgreSQL performance or parity with a materialized Pages strategy.
+
+#### Registration-only evidence
+
+Keep the [scaffold fixture](../../../../xtask/src/scaffold/matrix/index_fixture.rs.in)
+as the opt-in test of a generated owner, not as a reason to enroll Pages,
+Content, Forum, Blog or Flex. The
+[scaffold matrix](../../../../scripts/ci/verify-scaffold-matrix.sh) covers
+generated registration and its PostgreSQL fixture when
+`RUSTOK_SCAFFOLD_TEST_POSTGRES_URL` points to a disposable test server.
+Its embedded fixture checks owner replay, publication and withdrawal, discovery
+gating and the public query path. Remote browse and separately deployed owner
+recovery are separate evidence; do not infer them from an embedded pass.
 
 ### M10 - Horizontal scaling
 
