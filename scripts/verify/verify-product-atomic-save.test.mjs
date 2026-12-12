@@ -13,8 +13,8 @@ for (const [name, key, before, after, diagnostic] of [
   [
     'create preflight before initial values',
     'commands',
-    'let schema = ProductCatalogSchemaService::new(self.db.clone(), self.event_bus.clone());',
-    'schema.validate_product_publish_requirements_in(&txn, tenant_id, product_id).await?;\nlet schema = ProductCatalogSchemaService::new(self.db.clone(), self.event_bus.clone());',
+    'let attributes_changed = self\n            .schema_service()',
+    'ProductCatalogSchemaService::validate_product_publish_requirements_in(&txn, taxonomy_port.as_ref(), tenant_id, product_id).await?;\nlet attributes_changed = self\n            .schema_service()',
     /precede final publication/
   ],
   [
@@ -55,7 +55,7 @@ for (const [name, key, before, after, diagnostic] of [
   [
     'value-only update without predecessor',
     'dto',
-    '!self.attribute_values.is_empty()',
+    '.any(|batch| !batch.patches.is_empty())',
     'false',
     /predecessor revision/
   ],

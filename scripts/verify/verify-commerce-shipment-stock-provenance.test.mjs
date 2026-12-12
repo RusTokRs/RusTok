@@ -78,8 +78,14 @@ test("selected peer preparation cannot move under a Fulfillment write transactio
 });
 test("the whole Variant batch must be tenant-proved before tenant-less item reads", () => {
   fixture((root) => {
-    replace(root, "scope", /load_tenant_variant\(/g, "load_unscoped_variant(");
+    replace(root, "scope", /load_tenant_variants\(/g, "load_unscoped_variants(");
     rejected(root, "prove the whole Variant batch first");
+  });
+});
+test("preparation must return before reservation mutations", () => {
+  fixture((root) => {
+    replace(root, "inventory", "return require_remaining_budget(context, started);", "require_remaining_budget(context, started)?;");
+    rejected(root, "preparation exits before physical writes");
   });
 });
 test("native proof cannot accept a changed saved Variant", () => {
@@ -338,7 +344,7 @@ test("reopening Pending cancellation must inspect the nullable timestamp instead
 });
 test("HTTP and GraphQL owner scopes must reject a contradictory supplied request tenant", () => {
   fixture((root) => {
-    replace(root, "http", "request_context.tenant_id != tenant.id", "false");
+    replace(root, "http", /request_context\.tenant_id != tenant\.id/g, "false");
     rejected(
       root,
       "canonical request tenant matches authenticated owner scope",

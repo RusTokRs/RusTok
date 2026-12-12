@@ -12,7 +12,8 @@ const read = (relativePath) => readFileSync(path.join(root, relativePath), "utf8
 const failures = [];
 
 const requireText = (source, value, label) => {
-  if (!source.includes(value)) failures.push(`${label}: missing ${value}`);
+  const matches = value instanceof RegExp ? value.test(source) : source.includes(value);
+  if (!matches) failures.push(`${label}: missing ${value}`);
 };
 const forbidText = (source, value, label) => {
   if (source.includes(value)) failures.push(`${label}: forbidden ${value}`);
@@ -85,7 +86,7 @@ requireText(cargo, "uuid.workspace = true", `${paths.cargo}: correlation UUID de
 requireText(cargo, "tracing.workspace = true", `${paths.cargo}: diagnostics dependency`);
 for (const marker of [
   "graphql_error_safety",
-  "use rustok_graphql::GraphqlHttpError;",
+  /^use rustok_graphql::(?:GraphqlHttpError|\{[^}]*\bGraphqlHttpError\b[^}]*\});/m,
 ]) {
   requireText(facade, marker, `${paths.facade}: typed policy wiring`);
 }

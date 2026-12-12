@@ -911,6 +911,10 @@ deployment capture remains open.
 - [x] Connect storefront title search through typed UI state, native/GraphQL transports, and Product-owned server-side filtering.
 - [x] Connect storefront category and deterministic date sorting through typed UI state, native/GraphQL transports, and Product-owned server-side execution.
 - [x] Connect admin search/status/category and deterministic date sorting through typed UI state, native/GraphQL transports, and Product-owned server-side execution.
+      The facade forwards one typed list input without unpacking the sort fields.
+      The native adapter preserves their positional order, and the GraphQL adapter
+      serializes them together with category and pagination. The source verifier
+      exercises all three boundaries; it does not claim a mounted browser run.
 - [x] Connect typed attribute_filters through storefront/admin UI state, native/GraphQL transports, filterable-definition validation, and Product-owned typed EAV execution.
 - [x] Render storefront facet buckets from the Product owner contract: the shared `rustok-grid` facet contract, owner-counted `code=value` buckets, and URL-toggled selections in the storefront facet panel.
 - `node scripts/verify/verify-product-catalog-read-runtime-composition.mjs`

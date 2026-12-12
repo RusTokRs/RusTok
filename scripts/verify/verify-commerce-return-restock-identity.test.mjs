@@ -59,8 +59,8 @@ test("tenant proof cannot be removed before tenant-less item locks", () => {
     replace(
       root,
       "inventory",
-      "load_tenant_variant(&context, RESTOCK_OPERATION, &txn, tenant_id, *variant_id)",
-      "load_unscoped_variant(&context, RESTOCK_OPERATION, &txn, *variant_id)",
+      "let variants_map = load_tenant_variants(",
+      "let variants_map = load_unscoped_variants(",
     );
     rejected(root, "tenant proof before item lock");
   });
@@ -78,7 +78,7 @@ test("the native command must retain explicit saved Variant identity", () => {
 });
 test("first-row reservation selection cannot replace a two-candidate ambiguity proof", () => {
   fixture((root) => {
-    replace(root, "inventory", /\.all\(&txn\)/, ".one(&txn)");
+    replace(root, "inventory", /reservation_query\s*\.all\(txn\)/, "reservation_query.one(txn)");
     rejected(root, "bounded ambiguity proof");
   });
 });
@@ -98,10 +98,16 @@ test("reservation identity must be constrained by the tenant-proved item", () =>
     replace(
       root,
       "inventory",
-      "reservation_item::Column::InventoryItemId.eq(item.id)",
-      "reservation_item::Column::InventoryItemId.eq(unscoped_item.id)",
+      "reservation_item::Column::InventoryItemId.eq(inventory_item_id)",
+      "reservation_item::Column::InventoryItemId.eq(unscoped_item_id)",
     );
-    rejected(root, "Inventory identity/atomicity");
+    rejected(root, "bounded ambiguity proof");
+  });
+});
+test("a missing level in the locked batch cannot count as a receiving location", () => {
+  fixture((root) => {
+    replace(root, "inventory", "if !levels.contains_key(key) {", "if false {");
+    rejected(root, "every requested level must have exactly one locked row");
   });
 });
 test("changed selected quantity cannot count as an exact ledger replay", () => {

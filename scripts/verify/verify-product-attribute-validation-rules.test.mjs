@@ -157,7 +157,7 @@ fn validate_product_value_patch(
     tenant_id: Uuid,
     form: &mut EffectiveProductForm,
 ) -> CommerceResult<()> {
-    let _ = "SELECT id, validation FROM product_attributes WHERE tenant_id = $1 AND archived_at IS NULL AND id IN ({placeholders})";
+    let _ = "SELECT id, scope, value_type, is_localized, validation FROM product_attributes WHERE tenant_id = $1 AND archived_at IS NULL AND id IN ({placeholders})";
     binding.validation = attribute_validation::merge_product_attribute_validation(
         &base,
         &binding.validation_overrides,
@@ -169,7 +169,7 @@ async fn load_effective_form_for_category_in<C>() {
 }
 `,
   "crates/modules/rustok-product/src/services/catalog_schema_service/values.rs": `pub async fn validate_new_product_publish_requirements(&self) -> CommerceResult<()> {
-    Self::validate_new_product_publish_requirements_in(&self.db, tenant_id, primary_category_id).await
+    Self::validate_new_product_publish_requirements_in(&self.db, taxonomy_port.as_ref(), tenant_id, primary_category_id).await
 }
 pub(crate) async fn validate_new_product_publish_requirements_in<C>() {
     if binding.is_required || rules.required || !rules.required_locales.is_empty() {
@@ -178,6 +178,10 @@ pub(crate) async fn validate_new_product_publish_requirements_in<C>() {
     Ok(())
 }
 async fn validate_product_publish_requirements_in<C>() {
+    let form = Self::load_effective_form_for_product_in(conn, taxonomy_port, tenant_id, product_id).await?;
+    Self::validate_product_publish_requirements_for_form_in(conn, tenant_id, product_id, &form).await
+}
+async fn validate_product_publish_requirements_for_form_in<C>() {
     let rules = attribute_validation::parse_product_attribute_validation(&binding.validation)?;
     if binding.is_required || rules.required || !rules.required_locales.is_empty() {
         required_attribute_ids.push(binding.attribute_id);
@@ -215,7 +219,7 @@ pub(crate) async fn apply_product_attribute_values_in_tx(&self) -> CommerceResul
 }
 pub async fn save_variant_attribute_values(&self) -> CommerceResult<()> {
     load_variant_owner_for_update(&txn, tenant_id, variant_id).await?;
-    load_product_primary_category(&txn, tenant_id, product_id).await?;
+    let primary_category_id = product.primary_category_id;
     let validation_by_attribute = form
         .attributes
         .iter()
@@ -286,7 +290,9 @@ fn facts(error: &CommerceError) -> &'static str {
 `,
   "crates/modules/rustok-product/Cargo.toml": `[dependencies]
 serde.workspace = true
-regex = "1.12"
+regex = { version = "1.12", optional = true }
+[features]
+server = ["dep:regex"]
 `,
   "crates/modules/rustok-commerce/src/graphql/types.rs": `pub struct CreateProductAttributeInput {
     pub code: String,

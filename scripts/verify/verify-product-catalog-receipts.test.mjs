@@ -15,7 +15,7 @@ const sources = Object.fromEntries(
 test('current catalog receipt wiring satisfies the contract', () => {
   assert.deepEqual(verifyCatalogReceipts(sources), []);
 });
-for (const [name, key, before, after] of [
+for (const [name, key, before, after, all = false] of [
   [
     'unreceipted command',
     'port',
@@ -29,7 +29,13 @@ for (const [name, key, before, after] of [
     'forget_result();'
   ],
   ['pool product projection', 'projection', '.one(conn)', '.one(&self.db)'],
-  ['pool tag relations', 'tags', '.all(conn)', '.all(&self.db)'],
+  ['pool tag relations', 'tags', '.all(conn)', '.all(&self.db)', true],
+  [
+    'pool Taxonomy resolver delegation',
+    'taxonomy',
+    'resolve_term_names_in_before(conn,',
+    'resolve_term_names_in_before(&self.db,'
+  ],
   [
     'transaction-bound Taxonomy names',
     'tags',
@@ -72,7 +78,9 @@ for (const [name, key, before, after] of [
       sources[key].includes(before),
       'mutation must change a production marker'
     );
-    const mutated = { ...sources, [key]: sources[key].replace(before, after) };
+    const mutated = { ...sources, [key]: all
+      ? sources[key].replaceAll(before, after)
+      : sources[key].replace(before, after) };
     assert.ok(verifyCatalogReceipts(mutated).length > 0);
   });
 }

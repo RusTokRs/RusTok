@@ -220,8 +220,8 @@ export function verifyCommerceShipmentStockProvenance({
     "let reference_match = match existing.provider_reference",
     ".filter(reference_match)",
     "Some(saved) if saved == &provider_result",
-    "Expr::col(provider_operation::Column::ProviderResult).into()",
-    "Expr::col(provider_operation::Column::ProviderCompletedAt).into()",
+    /if existing\.provider_result\.is_some\(\) \{ Expr::col\(provider_operation::Column::ProviderResult\)/,
+    /if existing\.provider_completed_at\.is_some\(\) \{ Expr::col\(provider_operation::Column::ProviderCompletedAt\)/,
     ".filter(result_match)",
     ".filter(provider_operation::Column::CommittedAt.is_null())",
   ])
@@ -364,12 +364,16 @@ export function verifyCommerceShipmentStockProvenance({
   );
   before(
     native,
-    "if application == Application::Prepare",
+    "let Application::Move(events) = application else {",
     "active.quantity = Set(",
     "preparation stops before reservation writes",
   );
   const early = body(sources.inventory, "validate_shipment_stock_preparation");
   require(early, "txn.rollback().await", "no durable preparation receipt or stock");
+  const nativePreparation = spaced(native).split("let Application::Move(events) = application else {")[1]?.split("}; for line in ordered_lines.into_values()")[0] ?? "";
+  require(nativePreparation, "return require_remaining_budget(context, started);", "preparation exits before physical writes");
+  for (const marker of ["active.quantity = Set(", ".publish("])
+    forbid(nativePreparation, marker, "preparation must not write reservations or publish Events");
   require(native, "insert_new_proof(", "global proof key is probed before carrier");
   require(sources.inventory, "if affected != 1", "global proof-key collision refuses");
   require(sources.inventory, "OnConflict::column(proof::Column::FulfillmentItemId)", "unique proof primary-key fence");
@@ -388,7 +392,7 @@ export function verifyCommerceShipmentStockProvenance({
   const itemLocks = body(sources.scope, "lock_items");
   before(
     itemLocks,
-    "load_tenant_variant(",
+    "load_tenant_variants(context, OPERATION, txn, tenant_id, &variant_ids_vec)",
     "load_inventory_item_for_update(",
     "prove the whole Variant batch first",
   );
@@ -416,7 +420,12 @@ export function verifyCommerceShipmentStockProvenance({
   );
   require(sources.registry, "m20261101_000025_create_shipment_stock_proofs::Migration", "canonical migration registration");
   require(sources.support, "m20261101_000025_create_shipment_stock_proofs", "canonical fixture schema");
-  require(sources.adoptionParent, "support::ensure_commerce_schema(&db).await", "adoption target installs the new native schema");
+  require(sources.adoptionParent, "support::ensure_inventory_events_schema(&db).await", "adoption target installs the Inventory Events fixture");
+  require(
+    body(sources.support, "ensure_inventory_events_schema"),
+    "ensure_commerce_schema(db).await",
+    "adoption fixture also installs the shared Commerce schema",
+  );
 
   for (const marker of [
     "order_cancellation.fulfillment_reads_missing",
@@ -584,9 +593,9 @@ export function verifyCommerceShipmentStockProvenance({
   for (const marker of [
     "for _ in 0..2",
     "saved != reported",
-    "Expr::col(provider_operation::Column::ProviderResult).into()",
-    "Expr::col(provider_operation::Column::ProviderReference).into()",
-    "Expr::col(provider_operation::Column::ProviderCompletedAt).into()",
+    /if current\.provider_result\.is_some\(\) \|\| provider_result\.is_none\(\) \{ Expr::col\(provider_operation::Column::ProviderResult\)/,
+    /if current\.provider_reference\.is_some\(\) \{ Expr::col\(provider_operation::Column::ProviderReference\)/,
+    /if current\.provider_completed_at\.is_some\(\) \{ Expr::col\(provider_operation::Column::ProviderCompletedAt\)/,
     ".filter(result_match)",
     ".filter(reference_match)",
   ])

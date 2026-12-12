@@ -88,9 +88,14 @@ export function verifyAtomicSave(source) {
       ), `shared value writer must not own finalization: ${forbidden}`);
     }
   }
-  require(body(source.dto, 'pub fn changes_document(').includes(
-    '!self.attribute_values.is_empty()'
-  ), 'value batches must require the document predecessor revision');
+  require(
+    /self\s*\.attribute_values\s*\.iter\(\)\s*\.any\(\|batch\|\s*!batch\.patches\.is_empty\(\)\)/.test(
+      body(source.dto, 'pub fn changes_document(')
+    ) && body(source.dto, 'pub fn missing_expected_revision(').includes(
+      'self.changes_document() && self.expected_revision.is_none()'
+    ),
+    'nonempty value batches must require the document predecessor revision without treating empty batches as writes'
+  );
   require(source.next.includes(
     'attributeValues: payload.attributeValueBatches'
   ), 'Next save must compose value batches');

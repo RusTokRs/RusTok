@@ -168,6 +168,27 @@ mod tests {
     }
 
     #[test]
+    fn admin_catalog_graphql_serializes_category_and_sort_with_pagination() {
+        let filter = build_admin_product_catalog_filter(
+            ProductAdminListInput {
+                category_id: Some("category-42".into()),
+                sort_by: Some("created_at".into()),
+                sort_direction: Some("asc".into()),
+                page: 3,
+                per_page: 50,
+                ..ProductAdminListInput::default()
+            },
+            true,
+        );
+        let variables = serde_json::to_value(filter).unwrap();
+        assert_eq!(variables["categoryId"], "category-42");
+        assert_eq!(variables["sortBy"], "created_at");
+        assert_eq!(variables["sortDirection"], "asc");
+        assert_eq!(variables["page"], 3);
+        assert_eq!(variables["perPage"], 50);
+    }
+
+    #[test]
     fn admin_catalog_facets_are_not_limited_to_the_current_page() {
         let filter = build_admin_product_catalog_filter(ProductAdminListInput::default(), false);
 

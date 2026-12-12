@@ -20,7 +20,8 @@ function read(relativePath) {
 }
 
 function requireText(source, marker, message) {
-  if (!source.includes(marker)) failures.push(message);
+  const matches = marker instanceof RegExp ? marker.test(source) : source.includes(marker);
+  if (!matches) failures.push(message);
 }
 
 const files = {
@@ -41,8 +42,12 @@ for (const marker of ["ProductAdminListInput", "category_id", "sort_by", "sort_d
 for (const marker of ['name="category_id"', 'name="sort_by"', 'name="sort_direction"', "build_product_admin_list_input", "provide_context(catalog_controls)", "fetch_catalog_search_options", "super::leptos::ProductAdmin"]) {
   requireText(files.ui, marker, `admin UI must retain ${marker}`);
 }
-for (const marker of ["controls: ProductAdminListInput", "controls.category_id", "controls.sort_by", "controls.sort_direction", "admin_catalog_native::fetch_products", "admin_catalog_graphql::fetch_products"]) {
-  requireText(files.transport, marker, `admin transport facade must retain ${marker}`);
+const listFacade = files.transport.split("async fn fetch_products(")[1]?.split("pub(crate) async fn")[0] ?? "";
+for (const [adapter, call] of [
+  ["native", /admin_catalog_native::fetch_products\(\s*tenant_id,\s*locale,\s*controls,?\s*\)/],
+  ["GraphQL", /admin_catalog_graphql::fetch_products\(\s*token,\s*tenant_slug,\s*tenant_id,\s*locale,\s*controls,?\s*\)/],
+]) {
+  requireText(listFacade, call, `admin transport facade must forward the complete list controls to ${adapter}`);
 }
 for (const marker of ["adminProductCatalog", "AdminProductCatalogFilter", "categoryId", "sortBy", "sortDirection", "primaryCategoryId"]) {
   requireText(files.graphql, marker, `admin GraphQL adapter must retain ${marker}`);
@@ -50,6 +55,26 @@ for (const marker of ["adminProductCatalog", "AdminProductCatalogFilter", "categ
 for (const marker of ["product/admin/catalog-list", "AdminProductListQuery::try_from_transport", ".list_admin_products(", "PRODUCTS_LIST"]) {
   requireText(files.native, marker, `admin native adapter must retain ${marker}`);
 }
+const nativeList = files.native.split("async fn fetch_products(")[1]?.split("#[cfg")[0] ?? "";
+requireText(
+  nativeList,
+  /product_admin_catalog_list_native\([\s\S]*?controls\.category_id,\s*controls\.sort_by,\s*controls\.sort_direction,\s*controls\.attribute_filters,\s*controls\.page,\s*controls\.per_page,?\s*\)/,
+  "admin native list must forward category and both sort fields in the owner request's argument order",
+);
+const graphqlFilter = files.graphql.split("fn build_admin_product_catalog_filter(")[1]?.split("pub(crate) async fn")[0] ?? "";
+for (const field of ["category_id", "sort_by", "sort_direction"]) {
+  requireText(
+    graphqlFilter,
+    new RegExp(`\\b${field}:\\s*controls\\.${field}\\b`),
+    `admin GraphQL list filter must map ${field} from the supplied controls`,
+  );
+}
+const graphqlList = files.graphql.split("async fn fetch_products(")[1]?.split("pub(crate) async fn")[0] ?? "";
+requireText(
+  graphqlList,
+  /filter:\s*build_admin_product_catalog_filter\(\s*controls,\s*true\s*\)/,
+  "admin GraphQL list must use the paginated list filter",
+);
 for (const marker of ["AdminProductListQuery", "status must be `draft`, `active`, or `archived`", "category_id", "sort_by", "sort_direction"]) {
   requireText(files.ownerTypes, marker, `owner input must retain ${marker}`);
 }
