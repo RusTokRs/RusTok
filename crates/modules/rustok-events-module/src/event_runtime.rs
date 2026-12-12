@@ -53,7 +53,7 @@ async fn verify_offline_source_settlement_on(
 #[cfg(all(feature = "iggy-worker", feature = "profile-read"))]
 #[async_trait::async_trait]
 pub trait OfflineSubscriptionSettlement: Send + Sync {
-    fn topic(&self) -> &str;
+    fn subscription_topic(&self) -> &str;
     fn group(&self) -> &str;
 
     async fn verify_adoption_on(
@@ -776,7 +776,7 @@ impl OfflineContractDrainObserver {
             .flat_map(|(topic, groups)| groups.iter().map(move |group| (topic.as_str(), group.as_str())))
             .collect();
         let claimed: BTreeSet<_> = owners.iter()
-            .map(|owner| (owner.topic(), owner.group())).collect();
+            .map(|owner| (owner.subscription_topic(), owner.group())).collect();
         if declared != expected || claimed != expected || claimed.len() != owners.len()
             || declared.len() != required_groups.values().map(Vec::len).sum::<usize>()
             || required_groups.values().any(Vec::is_empty)
@@ -784,7 +784,7 @@ impl OfflineContractDrainObserver {
             return Err(Error::Validation("Historical adoption requires exact owner coverage of every non-host group".into()));
         }
         let mut owners = owners.to_vec();
-        owners.sort_by(|a, b| (a.topic(), a.group()).cmp(&(b.topic(), b.group())));
+        owners.sort_by(|a, b| (a.subscription_topic(), a.group()).cmp(&(b.subscription_topic(), b.group())));
         let route = self.broker.route_fingerprint();
         let txn = db.begin().await?;
         let result = async {
@@ -793,7 +793,7 @@ impl OfflineContractDrainObserver {
             txn.execute_unprepared("SET LOCAL lock_timeout = '5s'").await?;
             for owner in owners {
                 let boundary = boundaries.iter()
-                    .find(|b| b.topic() == owner.topic() && b.group_name() == owner.group())
+                    .find(|b| b.topic() == owner.subscription_topic() && b.group_name() == owner.group())
                     .ok_or_else(|| Error::Validation("Missing historical owner boundary".into()))?;
                 owner.verify_adoption_on(&txn, boundary).await?;
             }
