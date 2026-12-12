@@ -2560,6 +2560,15 @@ revisits work; after commit it continues from the saved position. These are
 owner-invoked APIs; no automatic snapshot maintenance worker is enabled.
 Source regressions are authored; runtime execution remains pending.
 
+Snapshot creation serializes on the immutable source namespace identity
+before replaying the durable request and checking mutable source revision,
+contract and purge state. Snapshot and restore admission use an explicitly
+read-committed PostgreSQL fence (SQLite retains its writer-transaction semantics).
+Copy-intent source matching resolves the data-contract digest through the exact
+source namespace row, not through a nonexistent snapshot-table column. The
+real-storage regression exercises both copy kinds and replay after source purge;
+source changes and PostgreSQL concurrency remain unverified at runtime.
+
 Restore admission serializes on the immutable target namespace identity
 before testing staging eligibility, and replays the exact operation receipt
 after that lock. Both reservation and final commit use the same fence.

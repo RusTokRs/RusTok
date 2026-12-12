@@ -417,11 +417,14 @@ async fn source_metadata_matches<C: ConnectionTrait>(
             "SELECT 1 FROM module_artifact_data_snapshot_objects object
              JOIN module_artifact_data_snapshots snapshot ON snapshot.tenant_id = object.tenant_id
               AND snapshot.snapshot_id = object.snapshot_id
+             JOIN module_artifact_data_namespaces namespace ON namespace.tenant_id = snapshot.tenant_id
+              AND namespace.data_owner_id = snapshot.data_owner_id
+              AND namespace.namespace_instance_id = snapshot.namespace_instance_id
              WHERE object.tenant_id = {1} AND object.snapshot_id = {2} AND object.object_name = {3}
               AND object.source_storage_key = {4} AND object.digest_sha256 = {5} AND object.size_bytes = {6}
               AND object.content_type = {7}
               AND snapshot.data_owner_id = {8} AND snapshot.namespace_instance_id = {9}
-              AND snapshot.request_digest = {10} AND snapshot.data_contract_digest = {11}
+              AND snapshot.request_digest = {10} AND namespace.data_contract_digest = {11}
               AND snapshot.status IN ('staging', 'ready')",
             vec![
                 backend.uuid_value(request.source_scope.tenant_id),
@@ -441,11 +444,14 @@ async fn source_metadata_matches<C: ConnectionTrait>(
             "SELECT 1 FROM module_artifact_data_snapshot_objects object
              JOIN module_artifact_data_snapshots snapshot ON snapshot.tenant_id = object.tenant_id
               AND snapshot.snapshot_id = object.snapshot_id
+             JOIN module_artifact_data_namespaces namespace ON namespace.tenant_id = snapshot.tenant_id
+              AND namespace.data_owner_id = snapshot.data_owner_id
+              AND namespace.namespace_instance_id = snapshot.namespace_instance_id
              WHERE object.tenant_id = {1} AND object.snapshot_id = {2} AND object.object_name = {3}
               AND object.snapshot_storage_key = {4} AND object.digest_sha256 = {5} AND object.size_bytes = {6}
               AND object.content_type = {7}
               AND snapshot.data_owner_id = {8} AND snapshot.namespace_instance_id = {9}
-              AND snapshot.data_contract_digest = {10} AND snapshot.status = 'ready'",
+              AND namespace.data_contract_digest = {10} AND snapshot.status = 'ready'",
             vec![
                 backend.uuid_value(request.source_scope.tenant_id),
                 backend.uuid_value(request.snapshot_id),

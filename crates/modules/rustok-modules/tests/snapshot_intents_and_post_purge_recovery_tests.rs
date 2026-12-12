@@ -423,6 +423,23 @@ async fn snapshot_restore_reuses_reserved_keys_and_preserves_tombstones_and_hold
         vec![now.into(), source.namespace_instance_id.to_string().into()],
     )
     .await;
+    // Replay must precede mutable source eligibility even after purge.
+    assert_eq!(
+        service.create(create.clone()).await.expect("replay after source purge"),
+        snapshot
+    );
+    let mut conflicting_create = create.clone();
+    conflicting_create.expected_namespace_revision += 1;
+    assert_eq!(
+        service.create(conflicting_create).await,
+        Err(ArtifactDataError::IdempotencyConflict)
+    );
+    let mut fresh_create = create.clone();
+    fresh_create.context.idempotency_key = Uuid::new_v4();
+    assert_eq!(
+        service.create(fresh_create).await,
+        Err(ArtifactDataError::SnapshotPrecondition)
+    );
     storage
         .objects
         .put(

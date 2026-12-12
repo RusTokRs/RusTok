@@ -292,7 +292,9 @@ where
         {
             return Ok(result);
         }
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.target.tenant_id).await?;
         if let Some(result) = admit_restore_namespace(&transaction, &request, &request_digest).await? {
             transaction.commit().await.map_err(snapshot_storage_error)?;
@@ -503,9 +505,31 @@ where
         request: &ArtifactDataSnapshotCreateRequest,
         request_digest: &str,
     ) -> Result<Uuid, ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.scope.tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
+            .map_err(snapshot_storage_error)?;
+        // Serialize on the immutable namespace identity before reading the
+        // operation receipt. A waiter must replay a committed request even
+        // when the namespace revision or lifecycle changed in the meantime.
+        let namespace = transaction
+            .query_one_raw(Statement::from_sql_and_values(
+                backend.db_backend(),
+                format!(
+                    "SELECT namespace_revision, data_contract_digest,
+                            CASE WHEN purged_at IS NULL THEN 0 ELSE 1 END AS is_purged
+                     FROM module_artifact_data_namespaces
+                     WHERE tenant_id = {} AND data_owner_id = {} AND namespace_instance_id = {}{}",
+                    backend.placeholder(1),
+                    backend.placeholder(2),
+                    backend.placeholder(3),
+                    namespace_lock_clause(backend),
+                ),
+                scope_values(&request.scope, backend)?,
+            ))
+            .await
             .map_err(snapshot_storage_error)?;
         if let Some(row) = transaction
             .query_one_raw(Statement::from_sql_and_values(
@@ -539,28 +563,18 @@ where
             return Ok(snapshot_id);
         }
 
-        let namespace = transaction
-            .query_one_raw(Statement::from_sql_and_values(
-                backend.db_backend(),
-                format!(
-                    "SELECT namespace_revision, CASE WHEN purged_at IS NULL THEN 0 ELSE 1 END AS is_purged
-                     FROM module_artifact_data_namespaces
-                     WHERE tenant_id = {} AND data_owner_id = {} AND namespace_instance_id = {}{}",
-                    backend.placeholder(1),
-                    backend.placeholder(2),
-                    backend.placeholder(3),
-                    namespace_lock_clause(backend),
-                ),
-                scope_values(&request.scope, backend)?,
-            ))
-            .await
-            .map_err(snapshot_storage_error)?
-            .ok_or(ArtifactDataError::SnapshotPrecondition)?;
+        let namespace = namespace.ok_or(ArtifactDataError::SnapshotPrecondition)?;
         let namespace_revision = positive_u64(&namespace, "namespace_revision")?;
         let is_purged: i64 = namespace
             .try_get("", "is_purged")
             .map_err(snapshot_storage_error)?;
-        if is_purged != 0 || namespace_revision != request.expected_namespace_revision {
+        let contract_digest: String = namespace
+            .try_get("", "data_contract_digest")
+            .map_err(snapshot_storage_error)?;
+        if is_purged != 0
+            || namespace_revision != request.expected_namespace_revision
+            || contract_digest != request.scope.data_contract_digest
+        {
             return Err(ArtifactDataError::SnapshotPrecondition);
         }
 
@@ -992,7 +1006,9 @@ where
         copied: &[SnapshotCopyIntent],
         quota: ArtifactDataQuota,
     ) -> Result<ArtifactDataRestoreResult, ArtifactDataError> {
-        let transaction = self.db.begin().await.map_err(snapshot_storage_error)?;
+        let transaction = crate::backend::begin_fenced_transaction(&self.db)
+            .await
+            .map_err(snapshot_storage_error)?;
         configure_tenant_scope(&transaction, request.target.tenant_id).await?;
         let backend = SupportedBackend::new(transaction.get_database_backend())
             .map_err(snapshot_storage_error)?;
