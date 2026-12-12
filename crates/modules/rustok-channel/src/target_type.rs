@@ -58,7 +58,7 @@ fn normalize_web_domain(raw: &str) -> Option<String> {
     }
 
     let host = strip_optional_port(authority)?;
-    let normalized = host.trim_end_matches('.').to_ascii_lowercase();
+    let normalized = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
     if normalized.is_empty() || !is_valid_web_domain(&normalized) {
         return None;
     }
@@ -72,10 +72,17 @@ fn strip_optional_port(authority: &str) -> Option<&str> {
     }
 
     match authority.rsplit_once(':') {
-        Some((host, port)) if !host.is_empty() && port.chars().all(|ch| ch.is_ascii_digit()) => {
+        Some((host, port)) => {
+            if host.is_empty()
+                || port.is_empty()
+                || !port.bytes().all(|byte| byte.is_ascii_digit())
+                || port.parse::<u16>().is_err()
+            {
+                return None;
+            }
             Some(host)
         }
-        _ => Some(authority),
+        None => Some(authority),
     }
 }
 
@@ -109,6 +116,29 @@ mod tests {
             ChannelTargetType::WebDomain.normalize_value("Example.test."),
             Some("example.test".to_string())
         );
+    }
+
+    #[test]
+    fn rejects_malformed_ports_and_empty_domain_labels() {
+        let target = ChannelTargetType::WebDomain;
+        for value in [
+            "example.test:",
+            "example.test:65536",
+            "example.test:999999999999999999",
+            "example.test:+443",
+            "example.test:abc",
+            "example.test..",
+            "example..test",
+        ] {
+            assert_eq!(target.normalize_value(value), None, "{value}");
+        }
+        for value in ["example.test:443", "example.test.:65535"] {
+            assert_eq!(
+                target.normalize_value(value).as_deref(),
+                Some("example.test"),
+                "{value}"
+            );
+        }
     }
 
     #[test]

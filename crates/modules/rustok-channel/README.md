@@ -208,6 +208,18 @@ after the page rows, and excluded from pagination totals. Missing or foreign sel
 are omitted. The rule editor receives a separate id/slug/name projection so that all
 tenant channels remain selectable regardless of the visible catalog page.
 
+Web-domain normalization accepts a single DNS root dot and an optional numeric
+port in the unsigned 16-bit range; empty or out-of-range ports and empty domain
+labels are rejected. Target writes, policy predicates and host lookup share
+this validation.
+
+Locale predicates use the platform runtime locale identity (including
+script/region tags and canonical aliases), retaining the lowercase policy wire
+representation. Storage-only `und` is not a runtime locale. Existing rules with
+previously accepted but invalid runtime locale values require operator repair;
+the rule reader reports invalid definitions rather than silently selecting a
+channel from corrupted configuration.
+
 Rule predicates are a conjunction. An exact host and a host suffix may coexist
 only when the exact host equals the suffix or is its subdomain on a label
 boundary. A partial update preserves the relative order of existing predicate
