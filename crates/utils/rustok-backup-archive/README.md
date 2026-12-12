@@ -1,4 +1,4 @@
-# RusTok backup archive verification
+# RusTok backup archive packing and verification
 
 Offline prerequisite for platform restore. The verifier never extracts paths,
 connects to PostgreSQL or Storage, changes a manifest, or admits traffic.
@@ -6,6 +6,36 @@ connects to PostgreSQL or Storage, changes a manifest, or admits traffic.
 ```sh
 cargo run -p rustok-backup-archive -- verify platform-backup.tar
 ```
+
+## Pack an already captured recovery point
+
+Prepare a **private and immutable** staging directory. The operator or capture
+process must already have obtained a coordinated PostgreSQL + Storage copy,
+for example by draining writers and deletion jobs before capturing both.
+The packer does not connect to PostgreSQL or freeze a running installation.
+
+- `postgres.dump`: the staged custom-format dump.
+- `capture.json`: source identity and the ordered inventory of permanent objects.
+- `objects/00000000`, `objects/00000001`, etc.: exactly the files listed in
+  inventory order; omit this directory when the inventory is empty.
+
+```json
+{
+  "source_release": "1.2.3",
+  "postgres_major": 16,
+  "objects": [{"store": "media", "key": "attachments/example", "source_version": null}]
+}
+```
+
+```sh
+cargo run -p rustok-backup-archive -- pack ./staging ./platform-backup.tar
+cargo run -p rustok-backup-archive -- verify ./platform-backup.tar
+```
+
+Run in a private destination directory. Packing streams the files into a
+private temporary archive, computes digests, verifies the result, then
+publishes without overwriting any existing archive. No credentials or target
+deployment settings are accepted in the inventory.
 
 ## Format 1
 
@@ -43,4 +73,4 @@ point. A future restore must separately validate release/module compatibility
 and referenced objects before switching traffic, keep target deployment
 settings rather than source topology, and must never treat archive contents
 as credentials or instructions. Protect archives as production data. This
-format and verifier do not enable backup capture, restore, or admin actions.
+utility does not perform live backup capture, restore, or admin actions.

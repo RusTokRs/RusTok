@@ -1,10 +1,15 @@
-//! Offline verification of one PostgreSQL + Storage backup. Never extracts or restores.
+//! Offline packing and verification of PostgreSQL + Storage backups. Never restores.
+
+mod pack;
+
+pub use pack::pack;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, io::Read};
 
+const FORMAT_VERSION: u32 = 1;
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_OBJECTS: usize = 100_000;
 const MAX_TRAILER_BYTES: u64 = 64 * 1024;
@@ -60,7 +65,7 @@ pub fn verify(reader: impl Read) -> Result<Manifest> {
             }
             let index = objects.len();
             ensure!(index < MAX_OBJECTS, "too many Storage objects");
-            check_entry(&entry, format!("objects/{index:08}").as_bytes())?;
+            check_entry(&entry, object_entry_name(index).as_bytes())?;
             objects
                 .push(hash(&mut entry, b"").with_context(|| format!("Storage payload {index}"))?);
         };
@@ -68,7 +73,10 @@ pub fn verify(reader: impl Read) -> Result<Manifest> {
             entries.next().transpose()?.is_none(),
             "entry after manifest"
         );
-        ensure!(manifest.format_version == 1, "unsupported backup format");
+        ensure!(
+            manifest.format_version == FORMAT_VERSION,
+            "unsupported backup format"
+        );
         ensure!(
             valid_label(&manifest.source_release, 128) && manifest.postgres_major > 0,
             "invalid source release or PostgreSQL major"
@@ -83,15 +91,12 @@ pub fn verify(reader: impl Read) -> Result<Manifest> {
         );
         let mut keys = BTreeSet::new();
         for (index, (object, actual)) in manifest.objects.iter().zip(objects).enumerate() {
-            ensure!(
-                valid_label(&object.store, 128)
-                    && valid_label(&object.key, 1024)
-                    && object
-                        .source_version
-                        .as_deref()
-                        .is_none_or(|v| valid_label(v, 1024)),
-                "invalid Storage identity at entry {index}"
-            );
+            check_storage_identity(
+                &object.store,
+                &object.key,
+                object.source_version.as_deref(),
+                index,
+            )?;
             ensure!(
                 keys.insert((&object.store, &object.key)),
                 "duplicate Storage key at entry {index}"
@@ -119,8 +124,27 @@ pub fn verify(reader: impl Read) -> Result<Manifest> {
     Ok(manifest)
 }
 
+fn object_entry_name(index: usize) -> String {
+    format!("objects/{index:08}")
+}
+
 fn valid_label(value: &str, max_len: usize) -> bool {
     !value.trim().is_empty() && value.len() <= max_len && !value.chars().any(char::is_control)
+}
+
+fn check_storage_identity(
+    store: &str,
+    key: &str,
+    source_version: Option<&str>,
+    index: usize,
+) -> Result<()> {
+    ensure!(
+        valid_label(store, 128)
+            && valid_label(key, 1024)
+            && source_version.is_none_or(|v| valid_label(v, 1024)),
+        "invalid Storage identity at entry {index}"
+    );
+    Ok(())
 }
 
 fn check_entry<R: Read>(entry: &tar::Entry<'_, R>, name: &[u8]) -> Result<()> {
