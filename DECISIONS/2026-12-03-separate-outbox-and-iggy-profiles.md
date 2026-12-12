@@ -143,12 +143,11 @@ For standalone Iggy, the released generation-2 inventory remains the
 authority for that generation. Generation-1 admission needs an explicit
 durable binding of route, generation, topic, logical group and observed
 physical group/partition identity before an admitted cursor can resume
-delivery after a restart. This is a target requirement, not implemented
-generation-1 requirement: the first-generation fresh inventory is now
-implemented for explicitly enrolled, pristine journals, but not mandatory
-for existing unregistered deployments until controlled adoption is available.
-Do not infer a historical binding from a newly
-observed group name, current offsets, or owner receipts that lack physical
+delivery after a restart. This target contract is implemented for explicitly
+enrolled, pristine first-generation journals, but is not yet mandatory for
+existing unregistered deployments until controlled adoption is available.
+Do not infer a historical binding from a newly observed group name, current
+offsets, or owner receipts that lack physical
 group identity. A fresh subscription and adoption of existing history must
 have distinct admission evidence. Existing deployments require an explicit
 controlled adoption with owner and retained-history verification; missing
