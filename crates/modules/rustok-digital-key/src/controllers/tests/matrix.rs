@@ -9,7 +9,10 @@ use axum::{
 use sea_orm::{ConnectOptions, DatabaseConnection};
 use serde_json::{Value, json};
 
-use crate::tests::vault::{setup_on, xlsx};
+use crate::{
+    services::statement,
+    tests::vault::{setup_on, xlsx},
+};
 
 use super::*;
 
@@ -22,6 +25,8 @@ const MAGENTO: Uuid = Uuid::from_u128(0x00000000_0000_4000_8000_000000000001);
 #[derive(Clone, Copy)]
 enum Caller {
     Operator,
+    MaskedOperator,
+    OtherViewer,
     ReadOnly,
     Magento,
     AutoStore,
@@ -88,10 +93,20 @@ impl Matrix {
                     Permission::DIGITAL_KEYS_UPDATE,
                     Permission::DIGITAL_KEYS_EXECUTE,
                     Permission::DIGITAL_KEYS_RESOLVE,
+                    Permission::DIGITAL_KEY_SECRETS_READ,
                 ],
             ),
             Caller::ReadOnly => (None, self.tenant, vec![Permission::DIGITAL_KEYS_READ]),
+            Caller::MaskedOperator => (None, self.tenant, vec![Permission::DIGITAL_KEYS_MANAGE]),
             Caller::OtherOperator => (None, self.other_tenant, vec![Permission::DIGITAL_KEYS_READ]),
+            Caller::OtherViewer => (
+                None,
+                self.other_tenant,
+                vec![
+                    Permission::DIGITAL_KEYS_READ,
+                    Permission::DIGITAL_KEY_SECRETS_READ,
+                ],
+            ),
             Caller::Magento | Caller::AutoStore | Caller::OtherTenant => {
                 let client = if matches!(caller, Caller::AutoStore) {
                     self.auto_store
@@ -207,6 +222,53 @@ fn batch(format: &str, pool: &str, currency: &str, unit_cost: &str) -> String {
     )
 }
 
+#[tokio::test]
+async fn downloaded_templates_can_be_imported_through_the_owner_route() {
+    for (format, mime) in [
+        ("csv", "text/csv; charset=utf-8"),
+        (
+            "xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        ),
+        ("xml", "application/xml; charset=utf-8"),
+    ] {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        let matrix = Matrix::new(db, false).await;
+        let path = format!("/api/digital-keys/imports/template/{format}");
+        matrix
+            .get(Caller::ReadOnly, &path, StatusCode::FORBIDDEN)
+            .await;
+        let mut request = Request::get(&path)
+            .header(header::AUTHORIZATION, "Bearer fixture")
+            .body(Body::empty())
+            .unwrap();
+        matrix.authenticate(Caller::MaskedOperator, &mut request);
+        let response = matrix.app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], mime);
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(
+            response.headers()[header::CONTENT_DISPOSITION]
+                .to_str()
+                .unwrap(),
+            format!("attachment; filename=\"digital-keys-template.{format}\"")
+        );
+        let bytes = to_bytes(response.into_body(), MAX_IMPORT_BYTES)
+            .await
+            .unwrap();
+        matrix
+            .request(
+                Caller::MaskedOperator,
+                Method::POST,
+                &batch(format, "WINDOWS", "USD", "0"),
+                bytes,
+                StatusCode::OK,
+            )
+            .await;
+        assert_eq!(matrix.available(Caller::Magento).await["WINDOWS"], 1);
+    }
+}
+
 fn invoice(id: &str, store: &str, lines: Value) -> Value {
     json!({"invoice_id":id,"invoice_number":id,"order_id":id,"store_id":store,"lines":lines})
 }
@@ -237,7 +299,7 @@ async fn run_storage_matrix(db: DatabaseConnection) {
         .await;
     let imported = matrix
         .request(
-            Operator,
+            MaskedOperator,
             Method::POST,
             &windows_batch,
             workbook.clone(),
@@ -252,7 +314,7 @@ async fn run_storage_matrix(db: DatabaseConnection) {
     );
     let batch_id = imported["id"].as_str().unwrap();
     let units_query = format!("/api/digital-keys/units?pool=WINDOWS&batch_id={batch_id}");
-    let page = matrix.get(ReadOnly, &units_query, S::OK).await;
+    let page = matrix.get(MaskedOperator, &units_query, S::OK).await;
     let units = page["units"].as_array().unwrap();
     assert_eq!(units.len(), 1);
     assert_eq!(units[0]["pool"], "WINDOWS");
@@ -261,9 +323,44 @@ async fn run_storage_matrix(db: DatabaseConnection) {
     assert_eq!(units[0]["issued_at"], Value::Null);
     assert_eq!(units[0]["sale"], Value::Null);
     assert_eq!(page["next_before_id"], Value::Null);
+    assert_eq!(page["can_reveal"], false);
     assert!(!page.to_string().contains(WIN));
     assert!(units[0].get("ciphertext").is_none());
     assert!(units[0].get("fingerprint").is_none());
+    let viewer_page = matrix.get(Operator, &units_query, S::OK).await;
+    assert_eq!(viewer_page["can_reveal"], true);
+    assert!(!viewer_page.to_string().contains(WIN));
+    let unit_id = units[0]["id"].as_str().unwrap();
+    let reveal = format!("/api/digital-keys/units/{unit_id}/reveal");
+    for denied in [MaskedOperator, ReadOnly, Magento] {
+        let result = matrix.post(denied, &reveal, json!({}), S::FORBIDDEN).await;
+        assert!(!result.to_string().contains(WIN));
+    }
+    matrix
+        .post(OtherViewer, &reveal, json!({}), S::NOT_FOUND)
+        .await;
+    assert_eq!(
+        matrix.post(Operator, &reveal, json!({}), S::OK).await,
+        json!({"id":unit_id,"product_key":WIN})
+    );
+    let audit = matrix
+        .db
+        .query_all_raw(statement(
+            &matrix.db,
+            "SELECT unit_id, disclosed_by FROM digital_key_unit_disclosures WHERE tenant_id=$1",
+            [matrix.tenant.into()],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(audit.len(), 1);
+    assert_eq!(
+        audit[0].try_get_by::<Uuid, _>("unit_id").unwrap(),
+        Uuid::parse_str(unit_id).unwrap()
+    );
+    assert_eq!(
+        audit[0].try_get_by::<Uuid, _>("disclosed_by").unwrap(),
+        matrix.operator
+    );
     matrix.get(Magento, &units_query, S::FORBIDDEN).await;
     assert_eq!(
         matrix.get(OtherOperator, &units_query, S::OK).await["units"],
@@ -596,7 +693,7 @@ async fn run_storage_matrix(db: DatabaseConnection) {
         .await;
     matrix
         .post(
-            ReadOnly,
+            MaskedOperator,
             &format!("{detail}/disclose"),
             json!({}),
             S::FORBIDDEN,

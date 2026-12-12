@@ -69,6 +69,14 @@ Keys records the label on the first successful invoice intake and uses it
 with the existing store and order references in the operator inventory.
 Retries retain the original label. Receipts without a recorded label retain
 unknown channel attribution. Direct users have separately assigned operator permissions.
+Stock metadata, import and fulfillment permissions are separate from plaintext
+access. `digital_key_secrets:read` is a distinct resource grant and applies to
+both direct invoice recovery and single-unit inspection. A direct stock
+inspection also requires `digital_keys:read`. Supply and delivery OAuth apps
+retain their invoice-scoped permissions. Stock list responses contain only
+metadata and an authorization hint. An explicit single-unit request commits
+the operator, unit, tenant and time before returning plaintext with no-store
+headers. The operator screens start masked and fetch one value on demand.
 External clients may attach a verified payment timestamp to the invoice.
 Digital Keys preserves the first supplied value. It records allocation,
 disclosure and handoff acknowledgement separately from the external payment.

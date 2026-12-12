@@ -4,7 +4,9 @@ mod rest_adapter;
 pub use graphql_adapter::{
     Scope, actor_name, add_field, annotation_editor, fields, values, write_values,
 };
-pub use rest_adapter::{ImportError, orders, post_movement, receive, units};
+pub use rest_adapter::{
+    ImportError, import_template, orders, post_movement, receive, reveal_unit, units,
+};
 
 use crate::model::JournalPage;
 

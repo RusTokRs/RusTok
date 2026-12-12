@@ -195,18 +195,20 @@ The final integrated change is owned by the lead agent/contributor, regardless o
 
 ## 4. Ideal platform implementation standard
 
-Treat every change as work on an ideal, long-lived, production-grade platform.
-Deliver the coherent target design, not the smallest patch that makes one symptom or test disappear.
+Design and implement the ideal solution for the task as part of a long-lived, production-grade platform.
+Before implementing, reason through the intended behavior, the invariants that must hold, and what can go wrong across the affected boundary.
+An ideal implementation is complete, correct, and maintainable.
+Among designs that fully satisfy current requirements and preserve applicable invariants and accepted contracts, choose the simplest.
+Justify each new layer, abstraction, or infrastructure component by identifying the current requirement a simpler design cannot meet.
 
 MUST:
-- investigate and address root causes;
-- understand the behavioral purpose of the code and verify its logical correctness, not merely its syntax or formatting;
-- thoroughly inspect and correct the complete affected functional and architectural boundary, not merely initially reported symptoms or edited files; for an explicitly activated full-stack audit, additionally inspect every source file of the in-scope crate and resolve all discovered crate defects before advancing to the next ledger component;
+- understand the intended behavior and its invariants, trace how the affected paths work, and fix the root causes;
+- thoroughly inspect the complete affected functional and architectural boundary and resolve every known defect or inconsistency within it before declaring the change complete. Follow the additional whole-crate inspection and remediation requirements in §2.1 for an explicitly activated full-stack audit;
 - systematically verify the 6 Universal Logic Dimensions (preconditions & bounds, branch completeness & anti-swallowing, state transitions, side-effect completeness, algorithmic/calculation precision, order/concurrency) throughout the affected boundary, and throughout every in-scope component during an activated full-stack audit;
 - preserve clear ownership and dependency direction;
 - keep code, schema, callers, transports, tests, configuration, generated artifacts, and documentation consistent;
 - implement required runtime wiring, not only source markers;
-- verify observable behavior at the appropriate boundary;
+- verify observable behavior through normal entry points at the appropriate boundary, including applicable success, failure, and edge cases;
 - run strictly crate-scoped verification: use `cargo check -p <crate>` or `cargo test -p <crate> --lib` targeted to the specific affected crate rather than workspace-wide builds.
 
 MUST NOT:
@@ -215,7 +217,6 @@ MUST NOT:
 - prioritize cosmetic/syntactic refactoring over behavioral and logical correctness;
 - suppress errors silently via `let _ = ...` or fake `Ok(())` defaults that hide broken execution chains;
 - introduce hidden coupling, special-case branches, fragile workarounds, or knowingly duplicated sources of truth;
-- leave a known inconsistency for a hypothetical later cleanup when it is part of the current cutover;
 - create speculative infrastructure, registries, providers, feature flags, abstractions, or config keys without a current canonical consumer or requirement;
 - run workspace-wide compilation (bare `cargo check`, `cargo build`, `cargo test`, `cargo clippy`, or `--workspace`/`--all`) without explicit user instruction;
 - compile `apps/server` (`-p rustok-server`) when working on an isolated domain module, as server default features pull all 40+ modules.

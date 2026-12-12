@@ -8,20 +8,56 @@ use uuid::Uuid;
 
 use crate::{
     dto::{
-        ImportQuery, PoolReportQuery, PoolReportRow, Receipt, StockQuery, StockRow, UnitRow,
-        UnitSale, UnitsPage, UnitsQuery, label,
+        DisclosedUnit, ImportQuery, PoolReportQuery, PoolReportRow, Receipt, StockQuery, StockRow,
+        UnitRow, UnitSale, UnitsPage, UnitsQuery, label,
     },
     error::DigitalKeyError,
 };
 
 use super::{
     Vault,
-    crypto::{fingerprint, seal},
+    crypto::{Sealed, fingerprint, seal},
     import::Batch,
     statement,
 };
 
 impl Vault {
+    pub async fn reveal_unit(
+        &self,
+        tenant: Uuid,
+        actor: Uuid,
+        id: Uuid,
+    ) -> Result<DisclosedUnit, DigitalKeyError> {
+        let tx = self.db.begin().await?;
+        let row = tx.query_one_raw(statement(&tx,
+            "SELECT batch_id,key_id,nonce,ciphertext FROM digital_key_units WHERE tenant_id=$1 AND id=$2",
+            [tenant.into(), id.into()],
+        )).await?.ok_or(DigitalKeyError::NotFound)?;
+        let crypto = self.crypto.as_ref().ok_or(DigitalKeyError::Crypto)?;
+        let product_key = crypto
+            .open(
+                tenant,
+                id,
+                row.try_get_by("batch_id")?,
+                Sealed {
+                    key_id: row.try_get_by("key_id")?,
+                    nonce: row.try_get_by("nonce")?,
+                    ciphertext: row.try_get_by("ciphertext")?,
+                },
+            )
+            .await?;
+        let audit = tx.execute_raw(statement(&tx,
+            "INSERT INTO digital_key_unit_disclosures (tenant_id,id,unit_id,disclosed_by,disclosed_at)
+             VALUES ($1,$2,$3,$4,$5)",
+            [tenant.into(), Uuid::new_v4().into(), id.into(), actor.into(), Utc::now().timestamp_millis().into()],
+        )).await?;
+        if audit.rows_affected() != 1 {
+            return Err(DigitalKeyError::Storage);
+        }
+        tx.commit().await?;
+        Ok(DisclosedUnit { id, product_key })
+    }
+
     pub async fn units(
         &self,
         tenant: Uuid,

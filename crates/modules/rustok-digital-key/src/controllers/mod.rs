@@ -11,6 +11,7 @@ use axum::{
         rejection::{JsonRejection, QueryRejection},
     },
     http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header},
+    response::{IntoResponse, Response},
     routing::{get, post},
 };
 use rustok_api::{
@@ -25,8 +26,9 @@ use uuid::Uuid;
 
 use crate::{
     dto::{
-        DisclosedKey, ImportQuery, Invoice, InvoiceQuery, InvoiceView, PoolReportQuery,
-        PoolReportRow, Receipt, ReceiptStatus, StockQuery, StockRow, UnitsPage, UnitsQuery, label,
+        DisclosedKey, DisclosedUnit, ImportFormat, ImportQuery, InventoryPage, Invoice,
+        InvoiceQuery, InvoiceView, PoolReportQuery, PoolReportRow, Receipt, ReceiptStatus,
+        StockQuery, StockRow, UnitsQuery, label,
     },
     error::DigitalKeyError,
     integrations::StockPostingPortFactory,
@@ -106,6 +108,7 @@ fn router(state: HttpState) -> Router {
         .route("/api/digital-keys/invoices/{id}/disclose", post(disclose))
         .route("/api/digital-keys/stock", get(stock))
         .route("/api/digital-keys/units", get(units))
+        .route("/api/digital-keys/units/{id}/reveal", post(reveal_unit))
         .route(
             "/api/digital-keys/accounting/{operation}/{id}",
             post(post_stock),
@@ -114,6 +117,10 @@ fn router(state: HttpState) -> Router {
         .route("/api/digital-keys/pool-report", post(pool_report))
         .route("/api/digital-keys/invoices/{id}/delivery", post(delivery))
         .route("/api/digital-keys/invoices/{id}/delivered", post(delivered))
+        .route(
+            "/api/digital-keys/imports/template/{format}",
+            get(import_template),
+        )
         .layer(DefaultBodyLimit::max(64 * 1024))
         .route(
             "/api/digital-keys/imports",
@@ -217,6 +224,54 @@ async fn submit(
     ))
 }
 
+async fn import_template(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path(format): Path<ImportFormat>,
+) -> HttpResult<Response> {
+    state
+        .admit(
+            &tenant,
+            &auth,
+            principal,
+            Access::Operator(Permission::DIGITAL_KEYS_UPDATE),
+            &headers,
+        )
+        .await?;
+    let (extension, content_type, body): (_, _, &'static [u8]) = match format {
+        ImportFormat::Csv => (
+            "csv",
+            "text/csv; charset=utf-8",
+            include_bytes!("../../assets/digital-keys-template.csv"),
+        ),
+        ImportFormat::Xlsx => (
+            "xlsx",
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            include_bytes!("../../assets/digital-keys-template.xlsx"),
+        ),
+        ImportFormat::Xml => (
+            "xml",
+            "application/xml; charset=utf-8",
+            include_bytes!("../../assets/digital-keys-template.xml"),
+        ),
+    };
+    Ok((
+        [
+            (header::CONTENT_TYPE, content_type.to_owned()),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"digital-keys-template.{extension}\""),
+            ),
+            (header::CACHE_CONTROL, "no-store".to_owned()),
+        ],
+        body,
+    )
+        .into_response())
+}
+
 async fn import(
     State(state): State<HttpState>,
     tenant: TenantContext,
@@ -277,7 +332,7 @@ async fn units(
     principal: AuthPrincipalContext,
     headers: HeaderMap,
     query: Result<Query<UnitsQuery>, QueryRejection>,
-) -> HttpResult<([(HeaderName, HeaderValue); 1], Json<UnitsPage>)> {
+) -> HttpResult<([(HeaderName, HeaderValue); 1], Json<InventoryPage>)> {
     state
         .admit(
             &tenant,
@@ -292,8 +347,42 @@ async fn units(
     let page = state.vault.units(tenant.id, query).await.map_err(error)?;
     Ok((
         [(header::CACHE_CONTROL, HeaderValue::from_static("no-store"))],
-        Json(page),
+        Json(InventoryPage {
+            page,
+            can_reveal: has_effective_permission(
+                &auth.permissions,
+                &Permission::DIGITAL_KEY_SECRETS_READ,
+            ),
+        }),
     ))
+}
+
+async fn reveal_unit(
+    State(state): State<HttpState>,
+    tenant: TenantContext,
+    auth: AuthContext,
+    principal: AuthPrincipalContext,
+    headers: HeaderMap,
+    Path(id): Path<Uuid>,
+) -> HttpResult<SecretResponse<DisclosedUnit>> {
+    let actor = state
+        .admit(
+            &tenant,
+            &auth,
+            principal,
+            Access::Operator(Permission::DIGITAL_KEY_SECRETS_READ),
+            &headers,
+        )
+        .await?;
+    if !has_effective_permission(&auth.permissions, &Permission::DIGITAL_KEYS_READ) {
+        return Err(deny());
+    }
+    let unit = state
+        .vault
+        .reveal_unit(tenant.id, actor, id)
+        .await
+        .map_err(error)?;
+    Ok(secret_response(unit))
 }
 
 async fn invoices(
@@ -405,10 +494,7 @@ async fn disclose(
     principal: AuthPrincipalContext,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-) -> HttpResult<(
-    [(header::HeaderName, HeaderValue); 2],
-    Json<Vec<DisclosedKey>>,
-)> {
+) -> HttpResult<SecretResponse<Vec<DisclosedKey>>> {
     let actor = state
         .admit(
             &tenant,
@@ -418,6 +504,9 @@ async fn disclose(
             &headers,
         )
         .await?;
+    if !has_effective_permission(&auth.permissions, &Permission::DIGITAL_KEY_SECRETS_READ) {
+        return Err(deny());
+    }
     let keys = state
         .vault
         .disclose(tenant.id, actor, id)
@@ -549,7 +638,7 @@ async fn delivery(
     principal: AuthPrincipalContext,
     headers: HeaderMap,
     Path(id): Path<Uuid>,
-) -> HttpResult<SecretResponse> {
+) -> HttpResult<SecretResponse<Vec<DisclosedKey>>> {
     let actor = state
         .admit(
             &tenant,
@@ -599,18 +688,15 @@ async fn delivered(
     ))
 }
 
-type SecretResponse = (
-    [(header::HeaderName, HeaderValue); 2],
-    Json<Vec<DisclosedKey>>,
-);
+type SecretResponse<T> = ([(header::HeaderName, HeaderValue); 2], Json<T>);
 
-fn secret_response(keys: Vec<DisclosedKey>) -> SecretResponse {
+fn secret_response<T>(secret: T) -> SecretResponse<T> {
     (
         [
             (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
             (header::PRAGMA, HeaderValue::from_static("no-cache")),
         ],
-        Json(keys),
+        Json(secret),
     )
 }
 

@@ -115,7 +115,9 @@ explicit confirmation. Magento confirms its mail handoff. Digiseller's
 retrieval remains visible while its external delivery is unconfirmed in RusToK.
 
 Choose **Add keys** to enter one key per line, or **Import file** to select a
-CSV, XLSX or XML file. Set the pool, source reference, receiving location,
+CSV, XLSX or XML file. Under **Download template**, choose the supplier's
+format and replace the example key before uploading. Set the pool, source
+reference, receiving location,
 currency and unit cost once per batch. For Magento, use the product's
 `productkey_pool` value, or its exact SKU when that attribute is unset. The
 code also needs to be authorized for the store's OAuth app. The table uses
@@ -125,11 +127,31 @@ record.
 The inventory requires `digital_keys:read`. Receiving new stock also requires
 `digital_keys:update`.
 
+### Stock access and code visibility
+
+In **Access Control**, grant the warehouse role `digital_keys:read` and
+`digital_keys:update`. Add `digital_keys:execute` if the role approves or
+rejects allocations. This role sees masked codes and can upload a file. Its
+browser shows the filename and the import outcome. The original supplier file
+still contains the keys.
+
+Grant `digital_key_secrets:read` separately to operators who may see raw code
+values. The list starts masked for every role. **Reveal code** opens one unit
+for an authorized operator, and closing the dialog clears it from the view.
+The owner records the operator, unit and time for every successful reveal.
+Direct recovery from an invoice also requires the secret-access grant along
+with `digital_keys:resolve`. Existing tenant grants under `digital_keys` cover
+stock operations. Grant access under `digital_key_secrets` to the authorized
+viewer role. Connector delivery follows its invoice and OAuth permissions.
+
 ### Receiving through the API
 
 Use a direct operator access token through the Authorization header. Send
 raw file bytes. Record one receiving location, source reference, pool and
 unit cost per batch. A retry sends the same UUID and metadata.
+Download the example with `GET /api/digital-keys/imports/template/{format}`,
+where the format is `csv`, `xlsx` or `xml`. This requires the same operator
+permission as receiving stock.
 
 ```bash
 curl --fail-with-body --request POST \

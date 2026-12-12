@@ -6,6 +6,7 @@ use crate::i18n::t;
 mod accounting;
 mod actor;
 mod inventory;
+mod key_code;
 mod orders;
 
 #[component]

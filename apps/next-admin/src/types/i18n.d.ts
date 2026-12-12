@@ -786,6 +786,8 @@ export type AppMessageKey =
   | 'digital.keys.currency'
   | 'digital-keys-denied'
   | 'digital.keys.denied'
+  | 'digital-keys-downloadTemplate'
+  | 'digital.keys.downloadTemplate'
   | 'digital-keys-empty'
   | 'digital.keys.empty'
   | 'digital-keys-error'
@@ -814,6 +816,8 @@ export type AppMessageKey =
   | 'digital.keys.handoffWaiting'
   | 'digital-keys-help'
   | 'digital.keys.help'
+  | 'digital-keys-hideCode'
+  | 'digital.keys.hideCode'
   | 'digital-keys-imported'
   | 'digital.keys.imported'
   | 'digital-keys-importedBatch'
@@ -844,18 +848,24 @@ export type AppMessageKey =
   | 'digital.keys.journal'
   | 'digital-keys-key'
   | 'digital.keys.key'
+  | 'digital-keys-keyCode'
+  | 'digital.keys.keyCode'
   | 'digital-keys-keyId'
   | 'digital.keys.keyId'
   | 'digital-keys-label'
   | 'digital.keys.label'
   | 'digital-keys-lineId'
   | 'digital.keys.lineId'
+  | 'digital-keys-loadingCode'
+  | 'digital.keys.loadingCode'
   | 'digital-keys-loadingKeys'
   | 'digital.keys.loadingKeys'
   | 'digital-keys-loadingOrders'
   | 'digital.keys.loadingOrders'
   | 'digital-keys-location'
   | 'digital.keys.location'
+  | 'digital-keys-maskedCode'
+  | 'digital.keys.maskedCode'
   | 'digital-keys-next'
   | 'digital.keys.next'
   | 'digital-keys-no'
@@ -920,6 +930,10 @@ export type AppMessageKey =
   | 'digital.keys.requestFailed'
   | 'digital-keys-required'
   | 'digital.keys.required'
+  | 'digital-keys-revealCode'
+  | 'digital.keys.revealCode'
+  | 'digital-keys-revealFailed'
+  | 'digital.keys.revealFailed'
   | 'digital-keys-reversal'
   | 'digital.keys.reversal'
   | 'digital-keys-saleOrder'
@@ -938,6 +952,10 @@ export type AppMessageKey =
   | 'digital.keys.source'
   | 'digital-keys-stockStatus'
   | 'digital.keys.stockStatus'
+  | 'digital-keys-templateFailed'
+  | 'digital.keys.templateFailed'
+  | 'digital-keys-templateHint'
+  | 'digital.keys.templateHint'
   | 'digital-keys-text'
   | 'digital.keys.text'
   | 'digital-keys-title'
@@ -4034,6 +4052,8 @@ export interface AppMessageArgs {
   'digital.keys.currency'?: Record<string, never>;
   'digital-keys-denied'?: Record<string, never>;
   'digital.keys.denied'?: Record<string, never>;
+  'digital-keys-downloadTemplate'?: Record<string, never>;
+  'digital.keys.downloadTemplate'?: Record<string, never>;
   'digital-keys-empty'?: Record<string, never>;
   'digital.keys.empty'?: Record<string, never>;
   'digital-keys-error'?: Record<string, never>;
@@ -4062,6 +4082,8 @@ export interface AppMessageArgs {
   'digital.keys.handoffWaiting'?: Record<string, never>;
   'digital-keys-help'?: Record<string, never>;
   'digital.keys.help'?: Record<string, never>;
+  'digital-keys-hideCode'?: Record<string, never>;
+  'digital.keys.hideCode'?: Record<string, never>;
   'digital-keys-imported'?: Record<string, never>;
   'digital.keys.imported'?: Record<string, never>;
   'digital-keys-importedBatch'?: Record<string, never>;
@@ -4092,18 +4114,24 @@ export interface AppMessageArgs {
   'digital.keys.journal'?: Record<string, never>;
   'digital-keys-key'?: Record<string, never>;
   'digital.keys.key'?: Record<string, never>;
+  'digital-keys-keyCode'?: Record<string, never>;
+  'digital.keys.keyCode'?: Record<string, never>;
   'digital-keys-keyId'?: Record<string, never>;
   'digital.keys.keyId'?: Record<string, never>;
   'digital-keys-label'?: Record<string, never>;
   'digital.keys.label'?: Record<string, never>;
   'digital-keys-lineId'?: Record<string, never>;
   'digital.keys.lineId'?: Record<string, never>;
+  'digital-keys-loadingCode'?: Record<string, never>;
+  'digital.keys.loadingCode'?: Record<string, never>;
   'digital-keys-loadingKeys'?: Record<string, never>;
   'digital.keys.loadingKeys'?: Record<string, never>;
   'digital-keys-loadingOrders'?: Record<string, never>;
   'digital.keys.loadingOrders'?: Record<string, never>;
   'digital-keys-location'?: Record<string, never>;
   'digital.keys.location'?: Record<string, never>;
+  'digital-keys-maskedCode'?: Record<string, never>;
+  'digital.keys.maskedCode'?: Record<string, never>;
   'digital-keys-next'?: Record<string, never>;
   'digital.keys.next'?: Record<string, never>;
   'digital-keys-no'?: Record<string, never>;
@@ -4168,6 +4196,10 @@ export interface AppMessageArgs {
   'digital.keys.requestFailed'?: Record<string, never>;
   'digital-keys-required'?: Record<string, never>;
   'digital.keys.required'?: Record<string, never>;
+  'digital-keys-revealCode'?: Record<string, never>;
+  'digital.keys.revealCode'?: Record<string, never>;
+  'digital-keys-revealFailed'?: Record<string, never>;
+  'digital.keys.revealFailed'?: Record<string, never>;
   'digital-keys-reversal'?: Record<string, never>;
   'digital.keys.reversal'?: Record<string, never>;
   'digital-keys-saleOrder'?: Record<string, never>;
@@ -4186,6 +4218,10 @@ export interface AppMessageArgs {
   'digital.keys.source'?: Record<string, never>;
   'digital-keys-stockStatus'?: Record<string, never>;
   'digital.keys.stockStatus'?: Record<string, never>;
+  'digital-keys-templateFailed'?: Record<string, never>;
+  'digital.keys.templateFailed'?: Record<string, never>;
+  'digital-keys-templateHint'?: Record<string, never>;
+  'digital.keys.templateHint'?: Record<string, never>;
   'digital-keys-text'?: Record<string, never>;
   'digital.keys.text'?: Record<string, never>;
   'digital-keys-title'?: Record<string, never>;
@@ -7283,6 +7319,8 @@ export interface AppMessages {
   'digital.keys.currency': Record<string, never>;
   'digital-keys-denied': Record<string, never>;
   'digital.keys.denied': Record<string, never>;
+  'digital-keys-downloadTemplate': Record<string, never>;
+  'digital.keys.downloadTemplate': Record<string, never>;
   'digital-keys-empty': Record<string, never>;
   'digital.keys.empty': Record<string, never>;
   'digital-keys-error': Record<string, never>;
@@ -7311,6 +7349,8 @@ export interface AppMessages {
   'digital.keys.handoffWaiting': Record<string, never>;
   'digital-keys-help': Record<string, never>;
   'digital.keys.help': Record<string, never>;
+  'digital-keys-hideCode': Record<string, never>;
+  'digital.keys.hideCode': Record<string, never>;
   'digital-keys-imported': Record<string, never>;
   'digital.keys.imported': Record<string, never>;
   'digital-keys-importedBatch': Record<string, never>;
@@ -7341,18 +7381,24 @@ export interface AppMessages {
   'digital.keys.journal': Record<string, never>;
   'digital-keys-key': Record<string, never>;
   'digital.keys.key': Record<string, never>;
+  'digital-keys-keyCode': Record<string, never>;
+  'digital.keys.keyCode': Record<string, never>;
   'digital-keys-keyId': Record<string, never>;
   'digital.keys.keyId': Record<string, never>;
   'digital-keys-label': Record<string, never>;
   'digital.keys.label': Record<string, never>;
   'digital-keys-lineId': Record<string, never>;
   'digital.keys.lineId': Record<string, never>;
+  'digital-keys-loadingCode': Record<string, never>;
+  'digital.keys.loadingCode': Record<string, never>;
   'digital-keys-loadingKeys': Record<string, never>;
   'digital.keys.loadingKeys': Record<string, never>;
   'digital-keys-loadingOrders': Record<string, never>;
   'digital.keys.loadingOrders': Record<string, never>;
   'digital-keys-location': Record<string, never>;
   'digital.keys.location': Record<string, never>;
+  'digital-keys-maskedCode': Record<string, never>;
+  'digital.keys.maskedCode': Record<string, never>;
   'digital-keys-next': Record<string, never>;
   'digital.keys.next': Record<string, never>;
   'digital-keys-no': Record<string, never>;
@@ -7417,6 +7463,10 @@ export interface AppMessages {
   'digital.keys.requestFailed': Record<string, never>;
   'digital-keys-required': Record<string, never>;
   'digital.keys.required': Record<string, never>;
+  'digital-keys-revealCode': Record<string, never>;
+  'digital.keys.revealCode': Record<string, never>;
+  'digital-keys-revealFailed': Record<string, never>;
+  'digital.keys.revealFailed': Record<string, never>;
   'digital-keys-reversal': Record<string, never>;
   'digital.keys.reversal': Record<string, never>;
   'digital-keys-saleOrder': Record<string, never>;
@@ -7435,6 +7485,10 @@ export interface AppMessages {
   'digital.keys.source': Record<string, never>;
   'digital-keys-stockStatus': Record<string, never>;
   'digital.keys.stockStatus': Record<string, never>;
+  'digital-keys-templateFailed': Record<string, never>;
+  'digital.keys.templateFailed': Record<string, never>;
+  'digital-keys-templateHint': Record<string, never>;
+  'digital.keys.templateHint': Record<string, never>;
   'digital-keys-text': Record<string, never>;
   'digital.keys.text': Record<string, never>;
   'digital-keys-title': Record<string, never>;

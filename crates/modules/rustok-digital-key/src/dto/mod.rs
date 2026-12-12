@@ -148,6 +148,12 @@ pub(crate) struct DisclosedKey {
 }
 
 #[derive(Serialize)]
+pub(crate) struct DisclosedUnit {
+    pub id: Uuid,
+    pub product_key: String,
+}
+
+#[derive(Serialize)]
 pub(crate) struct StockRow {
     pub batch_id: Uuid,
     pub source: String,
@@ -218,6 +224,13 @@ pub(crate) struct UnitSale {
 pub(crate) struct UnitsPage {
     pub units: Vec<UnitRow>,
     pub next_before_id: Option<Uuid>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct InventoryPage {
+    #[serde(flatten)]
+    pub page: UnitsPage,
+    pub can_reveal: bool,
 }
 
 #[derive(Deserialize)]

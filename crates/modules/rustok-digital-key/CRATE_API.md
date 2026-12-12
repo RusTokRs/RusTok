@@ -24,10 +24,12 @@ All paths use the `/api/digital-keys` prefix and the resolved active tenant.
 | `GET /api/digital-keys/invoices/{id}` | Direct user | `digital_keys:read` |
 | `POST /api/digital-keys/invoices/{id}/approve` | Direct user | `digital_keys:execute` |
 | `POST /api/digital-keys/invoices/{id}/reject` | Direct user | `digital_keys:execute` |
-| `POST /api/digital-keys/invoices/{id}/disclose` | Direct user | `digital_keys:resolve` |
+| `POST /api/digital-keys/invoices/{id}/disclose` | Direct user | `digital_keys:resolve` and `digital_key_secrets:read` |
 | `POST /api/digital-keys/imports` | Direct user | `digital_keys:update` |
+| `GET /api/digital-keys/imports/template/{format}` | Direct user | `digital_keys:update` |
 | `GET /api/digital-keys/stock` | Direct user | `digital_keys:read` |
 | `GET /api/digital-keys/units` | Direct user | `digital_keys:read` |
+| `POST /api/digital-keys/units/{id}/reveal` | Direct user | `digital_keys:read` and `digital_key_secrets:read` |
 | `POST /api/digital-keys/accounting/{operation}/{id}` | Direct operator | `digital_keys:execute` and `accounting:update` |
 | `POST /api/digital-keys/availability` | Bound OAuth service app | `digital_keys:read` |
 | `POST /api/digital-keys/pool-report` | Bound OAuth service app | `digital_keys:read` |
@@ -63,6 +65,8 @@ in the implementation plan.
   source document, destination location, pool, a three-letter uppercase
   currency code and decimal unit cost. Minor-unit precision follows the
   platform money contract, including its default for unlisted codes.
+- Template download returns a CSV, XLSX or XML attachment with a sample
+  key. Replace the sample before importing stock.
 - List invoices with `offset`, optional exact `sales_channel`, and
   `pending_only=true` to queue unassigned, unrejected orders. Inspect a
   receipt UUID for line and batch
@@ -82,6 +86,10 @@ in the implementation plan.
   first connector retrieval, and handoff acknowledgement when recorded.
   `receipt_id` identifies the source document for an Accounting issue entry.
   `invoice_id` and `line_id` identify the original external invoice and its line.
+  The list returns metadata and `can_reveal`, an operator capability hint.
+- Stock disclosure takes one internal unit UUID and returns `{id, product_key}`
+  after recording the direct operator, tenant, unit and time. It is read-only
+  with respect to allocation and delivery.
 - Approve atomically assigns keys. Reject terminates an unapproved request.
   Disclose returns only assigned keys and commits an audit row before response.
 - Availability accepts `{}` to list all pools bound to the calling OAuth

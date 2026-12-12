@@ -83,14 +83,14 @@ pub fn issue_interval(from: &str, through: &str) -> Result<(Option<i64>, Option<
     Ok((from, until))
 }
 
+pub(crate) const IMPORT_FORMATS: [&str; 3] = ["csv", "xlsx", "xml"];
+
 #[cfg(target_arch = "wasm32")]
 pub fn file_format(name: &str) -> Option<&'static str> {
-    match name.rsplit_once('.')?.1.to_ascii_lowercase().as_str() {
-        "csv" => Some("csv"),
-        "xlsx" => Some("xlsx"),
-        "xml" => Some("xml"),
-        _ => None,
-    }
+    let extension = name.rsplit_once('.')?.1;
+    IMPORT_FORMATS
+        .into_iter()
+        .find(|format| format.eq_ignore_ascii_case(extension))
 }
 
 type StatusText = (&'static str, &'static str);

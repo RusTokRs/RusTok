@@ -147,7 +147,7 @@ requireText(
 const factory = readRepo("apps/server/src/services/event_transport_factory.rs");
 requireText(
   factory,
-  /let outbox_retention =\s+rustok_events_module::resolve_outbox_retention\(ctx\.db\(\), &settings\.events\.outbox_retention\)\?;/,
+  /let outbox_retention\s*=\s*rustok_events_module::resolve_outbox_retention\(\s*ctx\.db\(\),\s*&settings\.events\.outbox_retention\s*,?\s*\)\?;/,
   "event runtime must resolve the retention policy from settings",
 );
 requireText(

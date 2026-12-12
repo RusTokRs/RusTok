@@ -27,8 +27,14 @@ export type Unit = {
   } | null;
 };
 
-export type UnitsPage = { units: Unit[]; next_before_id: string | null };
+export type UnitsPage = {
+  units: Unit[];
+  next_before_id: string | null;
+  can_reveal: boolean;
+};
 export type ImportMode = 'manual' | 'file';
+export const importFormats = ['csv', 'xlsx', 'xml'] as const;
+type ImportFormat = (typeof importFormats)[number];
 export type UnitFilters = {
   pool: string;
   salesChannel: string;
@@ -57,7 +63,8 @@ export class InventoryError extends Error {
 async function request<T>(
   scope: DashboardSessionScope,
   params: URLSearchParams,
-  options: { body?: Blob; signal?: AbortSignal; method?: 'POST' } = {}
+  options: { body?: Blob; signal?: AbortSignal; method?: 'POST' } = {},
+  decode: (response: Response) => Promise<T> = (response) => response.json()
 ): Promise<T> {
   const headers = new Headers({
     [RUSTOK_EXPECTED_SESSION_ID_HEADER]: scope.sessionId,
@@ -73,7 +80,19 @@ async function request<T>(
     cache: 'no-store'
   });
   if (!response.ok) throw new InventoryError(response.status);
-  return response.json();
+  return decode(response);
+}
+
+export function loadImportTemplate(
+  scope: DashboardSessionScope,
+  format: ImportFormat
+) {
+  return request(
+    scope,
+    new URLSearchParams({ view: 'template', format }),
+    {},
+    (response) => response.blob()
+  );
 }
 
 export async function postMovement(
@@ -89,6 +108,26 @@ export async function postMovement(
   if (typeof receipt?.id !== 'string' || !receipt.id)
     throw new InventoryError(503);
   return receipt.id;
+}
+
+export async function revealUnit(
+  scope: DashboardSessionScope,
+  id: string,
+  signal: AbortSignal
+) {
+  const unit = await request<{ id: string; product_key: string }>(
+    scope,
+    new URLSearchParams({ view: 'reveal', id }),
+    { method: 'POST', signal }
+  );
+  if (
+    unit?.id !== id ||
+    typeof unit.product_key !== 'string' ||
+    unit.product_key.length === 0
+  ) {
+    throw new InventoryError(503);
+  }
+  return unit.product_key;
 }
 
 export function listUnits(
@@ -144,10 +183,9 @@ export async function receive(
   if (mode === 'file') {
     const file = form.get('file');
     if (!(file instanceof File) || !file.size) throw new InventoryError(400);
-    const format = file.name.split('.').at(-1)?.toLowerCase();
-    if (format !== 'csv' && format !== 'xlsx' && format !== 'xml') {
-      throw new InventoryError(400);
-    }
+    const extension = file.name.split('.').at(-1)?.toLowerCase();
+    const format = importFormats.find((format) => format === extension);
+    if (!format) throw new InventoryError(400);
     params.set('format', format);
     body = file;
   } else {

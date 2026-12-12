@@ -76,6 +76,8 @@ pub struct UnitSale {
 pub struct UnitsPage {
     pub units: Vec<Unit>,
     pub next_before_id: Option<String>,
+    #[serde(default)]
+    pub can_reveal: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

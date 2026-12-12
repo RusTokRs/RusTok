@@ -28,12 +28,13 @@ API. The inventory provides the source document IDs for journal lookup.
 - Rollback unit: Component
 - Data boundary owner: `digital_key`.
 - Native migrations: `m20261209_000001_create_digital_key_stock`,
-  `m20261210_000001_add_invoice_sales_channel` and
-  `m20261210_000002_add_invoice_paid_at` (additive, pre-activation).
+  `m20261210_000001_add_invoice_sales_channel`,
+  `m20261210_000002_add_invoice_paid_at`, and
+  `m20261212_000002_create_digital_key_unit_disclosures` (additive, pre-activation).
 - Rollback eligibility: `DeniedMaintenanceOnly`. Disabling the optional
   feature preserves data. Destructive schema rollback is denied.
 - Recovery invariants: retain the deployment keyring, fingerprint secret,
-  acquisition history, invoice receipt identities, issue facts and audits
+  acquisition history, invoice receipt identities, issue facts and disclosure audits
   when restoring a database. Reconcile issued keys against later receipts
   before returning a restored database to service.
 

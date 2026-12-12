@@ -36,6 +36,8 @@ impl RusToKModule for DigitalKeyModule {
             Permission::DIGITAL_KEYS_EXECUTE,
             Permission::DIGITAL_KEYS_RESOLVE,
             Permission::DIGITAL_KEYS_MANAGE,
+            Permission::DIGITAL_KEY_SECRETS_READ,
+            Permission::DIGITAL_KEY_SECRETS_MANAGE,
         ]
     }
 }

@@ -22,6 +22,7 @@ fn native_contract_matches_the_declared_module() {
             "m20261209_000001_create_digital_key_stock",
             "m20261210_000001_add_invoice_sales_channel",
             "m20261210_000002_add_invoice_paid_at",
+            "m20261212_000002_create_digital_key_unit_disclosures",
         ]
     );
     let dependencies = module.migration_dependencies();
@@ -29,6 +30,7 @@ fn native_contract_matches_the_declared_module() {
     assert_eq!(dependencies[1].migration, migrations[1].name());
     assert_eq!(dependencies[1].after, [migrations[0].name()]);
     assert_eq!(dependencies[2].after, [migrations[1].name()]);
+    assert_eq!(dependencies[3].after, [migrations[0].name()]);
 }
 
 #[test]

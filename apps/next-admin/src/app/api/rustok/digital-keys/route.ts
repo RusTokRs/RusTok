@@ -10,8 +10,7 @@ import {
 
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 const NO_STORE = { 'cache-control': 'no-store' };
-const DOCUMENT_ID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function failure(status: number, code: string) {
   return Response.json({ code }, { status, headers: NO_STORE });
@@ -40,7 +39,18 @@ async function forward(request: Request) {
   const search = new URL(request.url).searchParams;
   const view = search.get('view');
   let resource: string;
-  if (view === 'accounting') {
+  if (view === 'template') {
+    const format = search.get('format');
+    if (
+      write ||
+      search.size !== 2 ||
+      (format !== 'csv' && format !== 'xlsx' && format !== 'xml')
+    ) {
+      return failure(400, 'BAD_USER_INPUT');
+    }
+    resource = `imports/template/${format}`;
+    search.delete('format');
+  } else if (view === 'accounting') {
     const operation = search.get('operation');
     const id = search.get('id');
     if (
@@ -49,12 +59,25 @@ async function forward(request: Request) {
       request.body !== null ||
       (operation !== 'receive' && operation !== 'issue') ||
       !id ||
-      !DOCUMENT_ID.test(id)
+      !UUID.test(id)
     ) {
       return failure(400, 'BAD_USER_INPUT');
     }
     resource = `accounting/${operation}/${id}`;
     search.delete('operation');
+    search.delete('id');
+  } else if (view === 'reveal') {
+    const id = search.get('id');
+    if (
+      !write ||
+      search.size !== 2 ||
+      request.body !== null ||
+      !id ||
+      !UUID.test(id)
+    ) {
+      return failure(400, 'BAD_USER_INPUT');
+    }
+    resource = `units/${id}/reveal`;
     search.delete('id');
   } else {
     if (
@@ -92,13 +115,17 @@ async function forward(request: Request) {
         redirect: 'error'
       }
     );
+    const headers = new Headers({
+      ...NO_STORE,
+      'content-type': upstream.headers.get('content-type') ?? 'application/json'
+    });
+    if (view === 'template' && upstream.ok) {
+      const attachment = upstream.headers.get('content-disposition');
+      if (attachment) headers.set('content-disposition', attachment);
+    }
     return new Response(upstream.body, {
       status: upstream.status,
-      headers: {
-        ...NO_STORE,
-        'content-type':
-          upstream.headers.get('content-type') ?? 'application/json'
-      }
+      headers
     });
   } catch {
     return failure(503, 'SERVICE_UNAVAILABLE');

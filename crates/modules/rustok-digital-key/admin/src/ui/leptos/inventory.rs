@@ -1,10 +1,11 @@
 use super::actor::ActorName;
+use super::key_code::KeyCode;
 use leptos::{html, prelude::*, task::spawn_local};
 use rustok_auth_ui::ui::leptos::hooks::{use_auth, use_tenant, use_token};
 use rustok_grid_leptos::{DataGrid, GridColumnDef, GridCursorPagination};
 
 use crate::{
-    core::{handoff_status, issue_interval, manual_csv, stock_status},
+    core::{IMPORT_FORMATS, handoff_status, issue_interval, manual_csv, stock_status},
     i18n::t,
     model::{ReceiptInput, Unit, UnitFilter, UnitsPage},
     transport::{self, ImportError, Scope},
@@ -60,6 +61,36 @@ async fn file_payload(input: NodeRef<html::Input>) -> Result<(&'static str, Vec<
     }
 }
 
+fn save_import_template(format: &str, bytes: &[u8]) -> Result<(), ImportError> {
+    #[cfg(target_arch = "wasm32")]
+    {
+        use web_sys::{Blob, HtmlAnchorElement, Url, wasm_bindgen::JsCast};
+
+        let link = document()
+            .create_element("a")
+            .map_err(|_| ImportError::Unavailable)?
+            .dyn_into::<HtmlAnchorElement>()
+            .map_err(|_| ImportError::Unavailable)?;
+        let parts = js_sys::Array::of1(&js_sys::Uint8Array::from(bytes));
+        let url = Blob::new_with_u8_array_sequence(parts.as_ref())
+            .and_then(|blob| Url::create_object_url_with_blob(&blob))
+            .map_err(|_| ImportError::Unavailable)?;
+        link.set_href(&url);
+        link.set_download(&format!("digital-keys-template.{format}"));
+        link.click();
+        set_timeout(
+            move || drop(Url::revoke_object_url(&url)),
+            std::time::Duration::from_secs(1),
+        );
+        Ok(())
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let _ = (format, bytes);
+        Err(ImportError::Unavailable)
+    }
+}
+
 #[component]
 pub(super) fn Inventory(locale: String) -> impl IntoView {
     let locale = StoredValue::new(locale);
@@ -81,6 +112,21 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
             tenant.try_get_untracked().flatten()?,
         ))
     };
+    let template_error = RwSignal::new(false);
+    let download_template = move |format: &'static str| {
+        template_error.set(false);
+        let (Some(scope), Some(current)) = (scope(), identity()) else {
+            template_error.set(true);
+            return;
+        };
+        spawn_local(async move {
+            let result = transport::import_template(&scope, format).await;
+            if identity().as_ref() == Some(&current) {
+                let saved = result.and_then(|bytes| save_import_template(format, &bytes));
+                template_error.set(saved.is_err());
+            }
+        });
+    };
     let filter = RwSignal::new(UnitFilter::default());
     let search = RwSignal::new(String::new());
     let sales_channel = RwSignal::new(String::new());
@@ -97,6 +143,12 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
     let mode = RwSignal::new(None::<Mode>);
     let attempt = RwSignal::new(None::<uuid::Uuid>);
     let result = RwSignal::new(None::<Result<UnitsPage, ImportError>>);
+    let can_reveal =
+        move || result.with(|result| matches!(result, Some(Ok(page)) if page.can_reveal));
+    let active_mode = move || {
+        mode.get()
+            .filter(|mode| *mode == Mode::File || can_reveal())
+    };
     let feedback = RwSignal::new(None::<Result<(), ImportError>>);
     let busy = RwSignal::new(false);
     let revision = RwSignal::new(0_u64);
@@ -139,6 +191,9 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
     let file = NodeRef::<html::Input>::new();
 
     let open = move |next| {
+        if next == Mode::Manual && !can_reveal() {
+            return;
+        }
         if mode.get_untracked() != Some(next) {
             attempt.set(None);
         }
@@ -147,7 +202,7 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
     };
     let submit = move |event: leptos::ev::SubmitEvent| {
         event.prevent_default();
-        let (Some(mode_value), Some(scope)) = (mode.get_untracked(), scope()) else {
+        let (Some(mode_value), Some(scope)) = (untrack(active_mode), scope()) else {
             return;
         };
         if busy.get_untracked() {
@@ -205,6 +260,7 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
     };
     let columns = [
         ("keyId", "digital-keys-keyId", "Key ID"),
+        ("keyCode", "digital-keys-keyCode", "Key code"),
         ("pool", "digital-keys-pool", "Pool or SKU"),
         ("stockStatus", "digital-keys-stockStatus", "Status"),
         ("salesChannel", "digital-keys-salesChannel", "Sales channel"),
@@ -222,20 +278,27 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
     let columns = StoredValue::new(columns);
     let render_cell = Callback::new(move |(unit, column): (Unit, String)| {
         let locale = locale.get_value();
+        if column == "keyCode" {
+            let allowed = untrack(can_reveal);
+            return view! { <KeyCode id=unit.id allowed=allowed locale=locale /> }.into_any();
+        }
         unit_cell(unit, &column, &locale)
     });
 
     view! {
         <section class="space-y-4" aria-label=text("digital-keys-inventory", "Digital keys")>
             <div class="flex flex-wrap gap-2">
-                <button class=BUTTON type="button" disabled=move || busy.get() on:click=move |_| open(Mode::Manual)>
+                <Show when=can_reveal><button class=BUTTON type="button" disabled=move || busy.get() on:click=move |_| open(Mode::Manual)>
                     {text("digital-keys-addKeys", "Add keys")}
-                </button>
-                <button class=BUTTON type="button" disabled=move || busy.get() on:click=move |_| open(Mode::File)>
+                </button></Show>
+                <button class=BUTTON type="button" disabled=move || busy.get() on:click=move |_| {
+                    template_error.set(false);
+                    open(Mode::File);
+                }>
                     {text("digital-keys-importFile", "Import file")}
                 </button>
             </div>
-            <Show when=move || mode.get().is_some()>
+            <Show when=move || active_mode().is_some()>
                 <form class="rounded-lg border p-4" on:submit=submit on:input=move |_| attempt.set(None) on:change=move |_| attempt.set(None) autocomplete="off">
                     <fieldset disabled=move || busy.get() class="grid gap-3 md:grid-cols-3">
                         <label class="grid gap-1">{text("digital-keys-pool", "Pool or SKU")}
@@ -246,10 +309,28 @@ pub(super) fn Inventory(locale: String) -> impl IntoView {
                         <label class="grid gap-1">{text("digital-keys-unitCost", "Unit cost")}<input node_ref=unit_cost class=CONTROL inputmode="decimal" value="0" required maxlength="32" /></label>
                         <label class="grid gap-1">{text("digital-keys-currency", "Currency")}<input node_ref=currency class=CONTROL value="USD" required pattern="[A-Z]{3}" maxlength="3" /></label>
                         <p class="self-end text-sm text-muted-foreground">{text("digital-keys-poolHint", "Use the product's key pool or, when unset, its exact Magento SKU.")}</p>
-                        <Show when=move || mode.get() == Some(Mode::Manual) fallback=move || view! {
+                        <Show when=move || active_mode() == Some(Mode::Manual) fallback=move || view! {
                             <label class="grid gap-1 md:col-span-3">{text("digital-keys-fileFormats", "CSV, Excel (.xlsx) or XML")}
-                                <input node_ref=file class=CONTROL type="file" accept=".csv,.xlsx,.xml" required />
+                                <input node_ref=file class=CONTROL type="file"
+                                    accept=IMPORT_FORMATS.map(|format| format!(".{format}")).join(",") required />
                             </label>
+                            <div class="grid gap-2 md:col-span-3">
+                                <div class="flex flex-wrap items-center gap-2" role="group"
+                                    aria-label=text("digital-keys-downloadTemplate", "Download template")>
+                                    <span class="text-sm">{text("digital-keys-downloadTemplate", "Download template")}</span>
+                                    {IMPORT_FORMATS.into_iter().map(|format| view! {
+                                        <button class=BUTTON type="button" on:click=move |_| download_template(format)>
+                                            {format.to_ascii_uppercase()}
+                                        </button>
+                                    }).collect_view()}
+                                </div>
+                                <p class="text-sm text-muted-foreground">
+                                    {text("digital-keys-templateHint", "Replace the example key with your own before uploading. The file limit is 2 MiB and 1,000 keys.")}
+                                </p>
+                                <Show when=move || template_error.get()>
+                                    <p role="alert">{text("digital-keys-templateFailed", "Could not download the template.")}</p>
+                                </Show>
+                            </div>
                         }>
                             <label class="grid gap-1 md:col-span-3">{text("digital-keys-onePerLine", "Keys, one per line")}
                                 <textarea node_ref=keys class=CONTROL required spellcheck="false" rows="4" maxlength="2097152"></textarea>

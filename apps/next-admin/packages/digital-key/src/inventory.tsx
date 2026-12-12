@@ -11,7 +11,10 @@ import { Textarea } from '@/shared/ui/shadcn/textarea';
 import { DataTableCursorPagination } from '@/widgets/data-table/data-table-pagination';
 import { DataTableShell } from '@/widgets/data-table/data-table-shell';
 import { ActorName } from './actor';
+import { KeyCode } from './key-code';
 import {
+  importFormats,
+  loadImportTemplate,
   InventoryError,
   listUnits,
   receive,
@@ -100,12 +103,15 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
     error?: ReturnType<typeof errorKey>;
   }>();
   const [submitting, setSubmitting] = useState(false);
+  const [templateError, setTemplateError] = useState(false);
   const [feedback, setFeedback] = useState<
     'imported' | ReturnType<typeof errorKey>
   >();
   const busy = useRef(false);
   const importId = useRef<string | null>(null);
   const current = result?.selection === selection ? result : undefined;
+  const canReveal = current?.page?.can_reveal === true;
+  const activeMode = mode === 'manual' && !canReveal ? null : mode;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -129,15 +135,31 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
   }, [scope, selection]);
 
   function showForm(next: ImportMode) {
-    if (busy.current) return;
+    if (busy.current || (next === 'manual' && !canReveal)) return;
     if (mode !== next) importId.current = null;
     setMode(next);
     setFeedback(undefined);
+    setTemplateError(false);
+  }
+
+  async function downloadTemplate(format: (typeof importFormats)[number]) {
+    setTemplateError(false);
+    try {
+      const file = await loadImportTemplate(scope, format);
+      const url = URL.createObjectURL(file);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `digital-keys-template.${format}`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      setTemplateError(true);
+    }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!mode || busy.current) return;
+    if (!activeMode || busy.current) return;
     busy.current = true;
     setSubmitting(true);
     setFeedback(undefined);
@@ -145,7 +167,7 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
     try {
       const { id, pool } = await receive(
         scope,
-        mode,
+        activeMode,
         importId.current,
         new FormData(event.currentTarget)
       );
@@ -172,6 +194,13 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
       minute: '2-digit'
     });
     const definitions = [
+      {
+        id: 'keyCode',
+        header: t('keyCode'),
+        cell: ({ row: { original: unit } }) => (
+          <KeyCode id={unit.id} allowed={canReveal} scope={scope} />
+        )
+      },
       {
         id: 'keyId',
         accessorKey: 'id',
@@ -294,18 +323,20 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
       enableColumnFilter: false,
       enableSorting: false
     }));
-  }, [locale, t]);
+  }, [canReveal, locale, scope, t]);
   const nextCursor = current?.page?.next_before_id;
   return (
     <section className='space-y-4' aria-label={t('inventory')}>
       <div className='flex flex-wrap gap-2'>
-        <Button
-          type='button'
-          onClick={() => showForm('manual')}
-          disabled={submitting}
-        >
-          {t('addKeys')}
-        </Button>
+        {canReveal && (
+          <Button
+            type='button'
+            onClick={() => showForm('manual')}
+            disabled={submitting}
+          >
+            {t('addKeys')}
+          </Button>
+        )}
         <Button
           type='button'
           variant='outline'
@@ -315,11 +346,11 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
           {t('importFile')}
         </Button>
       </div>
-      {mode && (
+      {activeMode && (
         <Card>
           <CardContent>
             <form
-              key={mode}
+              key={activeMode}
               onSubmit={submit}
               onChange={() => {
                 importId.current = null;
@@ -371,8 +402,8 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
                   {t('poolHint')}
                 </p>
                 <label className='grid gap-1 md:col-span-3'>
-                  {mode === 'manual' ? t('onePerLine') : t('fileFormats')}
-                  {mode === 'manual' ? (
+                  {activeMode === 'manual' ? t('onePerLine') : t('fileFormats')}
+                  {activeMode === 'manual' ? (
                     <Textarea
                       name='keys'
                       required
@@ -384,11 +415,39 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
                     <Input
                       name='file'
                       type='file'
-                      accept='.csv,.xlsx,.xml'
+                      accept={importFormats
+                        .map((format) => `.${format}`)
+                        .join(',')}
                       required
                     />
                   )}
                 </label>
+                {activeMode === 'file' && (
+                  <div className='grid gap-2 md:col-span-3'>
+                    <div
+                      className='flex flex-wrap items-center gap-2'
+                      role='group'
+                      aria-label={t('downloadTemplate')}
+                    >
+                      <span className='text-sm'>{t('downloadTemplate')}</span>
+                      {importFormats.map((format) => (
+                        <Button
+                          key={format}
+                          type='button'
+                          variant='outline'
+                          size='sm'
+                          onClick={() => void downloadTemplate(format)}
+                        >
+                          {format.toUpperCase()}
+                        </Button>
+                      ))}
+                    </div>
+                    <p className='text-muted-foreground text-sm'>
+                      {t('templateHint')}
+                    </p>
+                    {templateError && <p role='alert'>{t('templateFailed')}</p>}
+                  </div>
+                )}
                 <div className='flex gap-2 md:col-span-3'>
                   <Button type='submit'>{t('receiveKeys')}</Button>
                   <Button

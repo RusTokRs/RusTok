@@ -112,6 +112,32 @@ test('a rejected dashboard session cannot post a movement', async () => {
   assert.equal(response.status, 401);
 });
 
+test('key reveal is a bodyless no-store POST to one stock unit', async () => {
+  const calls = [];
+  const { GET, POST } = gateway(async (url, init) => {
+    calls.push([url, init.method, init.body]);
+    return Response.json({ id: documentId, product_key: 'DEMO-KEY' });
+  });
+  const query = `view=reveal&id=${documentId}`;
+  assert.equal((await GET(request(query))).status, 400);
+  assert.equal(
+    (await POST(request(`${query}&id=${documentId}`, { method: 'POST' })))
+      .status,
+    400
+  );
+  assert.equal(
+    (await POST(request(query, { method: 'POST', body: '{}' }))).status,
+    400
+  );
+  const response = await POST(request(query, { method: 'POST' }));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal((await response.json()).product_key, 'DEMO-KEY');
+  assert.deepEqual(calls, [
+    [`${api}/api/digital-keys/units/${documentId}/reveal`, 'POST', undefined]
+  ]);
+});
+
 test('inventory, orders and binary imports keep their owner routes', async () => {
   const calls = [];
   const { POST, GET } = gateway(async (url, init) => {
@@ -136,5 +162,42 @@ test('inventory, orders and binary imports keep their owner routes', async () =>
     [`${api}/api/digital-keys/units?pool=DEMO`, 'GET', undefined],
     [`${api}/api/digital-keys/invoices?offset=100`, 'GET', undefined],
     [`${api}/api/digital-keys/imports?format=csv`, 'POST', 'product_key\nDEMO']
+  ]);
+});
+
+test('forwards validated template downloads as attachments', async () => {
+  const calls = [];
+  const { GET, POST } = gateway(async (url, init) => {
+    calls.push([url, init.method, init.body]);
+    return new Response(new Uint8Array([255, 0, 127]), {
+      headers: {
+        'content-type': 'application/octet-stream',
+        'content-disposition':
+          'attachment; filename="digital-keys-template.xlsx"'
+      }
+    });
+  });
+  for (const query of [
+    'view=template',
+    'view=template&format=xls',
+    'view=template&format=xml&format=xlsx',
+    'view=template&format=xml&extra=1'
+  ])
+    assert.equal((await GET(request(query))).status, 400);
+  const query = 'view=template&format=xlsx';
+  assert.equal((await POST(request(query, { method: 'POST' }))).status, 400);
+  const response = await GET(request(query));
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(
+    response.headers.get('content-disposition'),
+    'attachment; filename="digital-keys-template.xlsx"'
+  );
+  assert.deepEqual(
+    [...new Uint8Array(await response.arrayBuffer())],
+    [255, 0, 127]
+  );
+  assert.deepEqual(calls, [
+    [`${api}/api/digital-keys/imports/template/xlsx`, 'GET', undefined]
   ]);
 });

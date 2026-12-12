@@ -98,6 +98,7 @@ pub enum Resource {
     Messages,
     Newsletter,
     DigitalKeys,
+    DigitalKeySecrets,
 }
 
 impl fmt::Display for Resource {
@@ -164,6 +165,7 @@ impl fmt::Display for Resource {
             Self::Messages => "messages",
             Self::Newsletter => "newsletter",
             Self::DigitalKeys => "digital_keys",
+            Self::DigitalKeySecrets => "digital_key_secrets",
         };
         write!(f, "{value}")
     }
@@ -235,6 +237,7 @@ impl FromStr for Resource {
             "messages" => Ok(Self::Messages),
             "newsletter" => Ok(Self::Newsletter),
             "digital_keys" => Ok(Self::DigitalKeys),
+            "digital_key_secrets" => Ok(Self::DigitalKeySecrets),
             _ => Err(ResourceParseError(value.to_string())),
         }
     }
@@ -685,6 +688,8 @@ impl Permission {
         DIGITAL_KEYS_EXECUTE => (DigitalKeys, Execute),
         DIGITAL_KEYS_RESOLVE => (DigitalKeys, Resolve),
         DIGITAL_KEYS_MANAGE => (DigitalKeys, Manage),
+        DIGITAL_KEY_SECRETS_READ => (DigitalKeySecrets, Read),
+        DIGITAL_KEY_SECRETS_MANAGE => (DigitalKeySecrets, Manage),
     }
 }
 

@@ -46,16 +46,34 @@ fn request(
         .header(rustok_graphql::ACCEPT_LANGUAGE_HEADER, &scope.locale))
 }
 
-async fn execute<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, ImportError> {
+async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, ImportError> {
     let response = request.send().await.map_err(|_| ImportError::Unavailable)?;
     match response.status().as_u16() {
-        200 => response.json().await.map_err(|_| ImportError::Unavailable),
+        200 => Ok(response),
         400 | 404 | 422 => Err(ImportError::Invalid),
         401 | 403 => Err(ImportError::Denied),
         409 => Err(ImportError::Conflict),
         413 => Err(ImportError::TooLarge),
         _ => Err(ImportError::Unavailable),
     }
+}
+
+async fn execute<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, ImportError> {
+    send(request)
+        .await?
+        .json()
+        .await
+        .map_err(|_| ImportError::Unavailable)
+}
+
+pub async fn import_template(scope: &Scope, format: &str) -> Result<Vec<u8>, ImportError> {
+    let path = format!("/api/digital-keys/imports/template/{format}");
+    send(request(scope, reqwest::Method::GET, &path)?)
+        .await?
+        .bytes()
+        .await
+        .map(|bytes| bytes.to_vec())
+        .map_err(|_| ImportError::Unavailable)
 }
 
 pub async fn units(scope: &Scope, filter: &UnitFilter) -> Result<UnitsPage, ImportError> {
@@ -83,6 +101,20 @@ pub async fn units(scope: &Scope, filter: &UnitFilter) -> Result<UnitsPage, Impo
 
 pub async fn orders(scope: &Scope, filter: &OrderFilter) -> Result<Vec<SaleOrder>, ImportError> {
     execute(request(scope, reqwest::Method::GET, "/api/digital-keys/invoices")?.query(filter)).await
+}
+
+pub async fn reveal_unit(scope: &Scope, id: uuid::Uuid) -> Result<String, ImportError> {
+    #[derive(Deserialize)]
+    struct UnitSecret {
+        id: uuid::Uuid,
+        product_key: String,
+    }
+    let path = format!("/api/digital-keys/units/{id}/reveal");
+    let secret: UnitSecret = execute(request(scope, reqwest::Method::POST, &path)?).await?;
+    if secret.id != id || secret.product_key.is_empty() {
+        return Err(ImportError::Unavailable);
+    }
+    Ok(secret.product_key)
 }
 
 pub async fn post_movement(
