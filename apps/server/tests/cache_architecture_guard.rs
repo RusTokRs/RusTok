@@ -741,3 +741,16 @@ fn shared_value_backend_retirement_is_runtime_owned() {
     assert!(lifecycle.contains("failures.record(\"Cache value backend drain\")"));
     assert!(service.contains("recreated_handle_rejects_epoch_from_previous_activation"));
 }
+
+#[test]
+fn candidate_preparation_is_isolated_from_serving_generation() {
+    let target = source("crates/modules/rustok-cache/src/backend_target.rs");
+    let service = source("crates/modules/rustok-cache/src/service.rs");
+    assert!(target.contains("SharedClientRedisCacheBackend::new("));
+    assert!(target.contains("verify_value_operations("));
+    assert!(!target.contains("DegradationAwareFallbackBackend::new("));
+    assert!(!target.contains("CacheService::from_"));
+    assert!(!target.contains("wrap_generation_aware_backend("));
+    assert!(service.contains("candidate_preparation_does_not_replace_serving_state"));
+    assert!(service.contains("unreachable_redis_candidate_does_not_fall_back_to_memory"));
+}

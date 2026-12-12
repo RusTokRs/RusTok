@@ -66,8 +66,20 @@ Compilation and scoped test execution remain pending.
 
 ## Consequences and next boundary
 
-An activation protocol must prepare and validate replacement targets and
-establish a generation-wide admission/drain barrier before publication.
+Candidate preparation is separate from activation: the serving runtime and
+its clones own one resolved target, and preparation constructs an unpublished
+target using the same constructor. Require an explicit deployment mode and
+resolved URL rather than reading environment again. The host must authorize
+the operation and resolve secrets; no tenant settings write invokes it.
+Only one preparation may run per runtime at once; it holds a cancellation-safe
+admission lease, uses a bounded deadline and cannot succeed after observing
+terminal retirement. A probe uses the existing production Redis primary with
+no fallback, or the existing memory capacity policies, and verifies health,
+binary write/read, CAS and invalidation. Probe keys are unique and expire;
+the probe does not register generations or update serving health metrics.
+A prepared target is not proof of fleet readiness, all namespace ACLs, or
+authority to activate. Activation must revalidate and establish a
+generation-wide admission/drain barrier before publication.
 It must use a distinct write-token activation identity for every replacement,
 coordinate namespace recovery and subscribers, and reject activation after
 shutdown. The terminal drain is implemented; reversible live admission and

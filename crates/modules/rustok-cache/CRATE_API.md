@@ -49,6 +49,10 @@
   releases targets and rejects late publication. `wait_for_retired_value_backends`
   drains locally admitted I/O and construction futures after retirement; the host owns the timeout.
   Managed write epochs also fence target activation. Neither method switches modes or closes coordination.
+  `prepare_value_backend_target` verifies an explicit unpublished target with bounded value
+  operations and no fallback or active-generation mutation; `PreparedCacheTarget` exposes
+  mode and Redis requirement only. Authorization and deployment secret resolution remain
+  the host's responsibility; no activation API is exposed.
 - **Generation convergence**:
   - `CacheNamespaceGenerationStore::read` heals a lost shared counter from a trusted local
     observation (`GENERATION_CATCH_UP_SCRIPT`, advance-only) and reports

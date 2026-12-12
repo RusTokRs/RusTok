@@ -8,6 +8,7 @@
 mod backend_generation;
 mod backend_generation_recovery;
 mod backend_lifecycle;
+mod backend_target;
 mod bounded_invalidation;
 mod cas_observability;
 mod clock;
@@ -49,6 +50,7 @@ mod weighted;
 #[cfg(test)]
 mod contract_tests;
 
+pub use backend_target::PreparedCacheTarget;
 pub use module::CacheModule;
 pub use settings::{
     CacheDeploymentMode, CacheSettings, DEFAULT_CACHE_MODE, DEFAULT_REDIS_DB, DEFAULT_REDIS_HOST, DEFAULT_REDIS_MODE,

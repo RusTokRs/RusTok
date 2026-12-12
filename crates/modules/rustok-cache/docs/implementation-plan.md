@@ -558,6 +558,18 @@ are fenced, not awaited by the I/O drain. The live cutover protocol, candidate
 validation and coordinated subscription activation remain unimplemented.
 Compilation and regression execution are pending.
 
+Source step: serving clones now share one resolved deployment target and client.
+Candidate preparation uses the same target constructor and the production
+primary without fallback or generation registration. Explicit target validation,
+a single-flight admission limit, bounded binary CRUD/CAS probes, secret-free
+returned errors and shutdown fencing are implemented. Regression sources cover
+serving-state isolation, malformed or missing targets, concurrent preparation,
+retired admission and Redis unavailability (including feature-disabled builds).
+Candidate success is limited to its probe prefix, not all application ACLs,
+distributed coordination, namespace recovery or subscriber readiness.
+Live activation, reversible admission and fleet cutover remain open.
+Compilation and tests are unrun.
+
 Required cutover evidence includes memory-to-Redis and Redis-to-memory with
 retained clones, in-flight load/CAS, subscriber gap recovery, candidate
 failure, concurrent activation, cancellation/shutdown, and multi-replica

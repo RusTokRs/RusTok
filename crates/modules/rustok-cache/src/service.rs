@@ -10,6 +10,7 @@ use rustok_core::CircuitBreakerConfig;
 use rustok_core::{CacheBackend, InMemoryCacheBackend};
 
 use crate::backend_lifecycle::{ManagedValueBackend, VALUE_BACKENDS_RETIRED, ValueBackendAdmission};
+use crate::backend_target::{PreparedCacheTarget, ResolvedCacheTarget};
 use crate::instrumentation::InstrumentedCacheBackend;
 use crate::settings::{CacheDeploymentMode, CacheSettings};
 
@@ -236,13 +237,10 @@ impl CacheBackend for RejectedSharedBackend {
 /// options, bounded by [`DEFAULT_MAX_SHARED_CACHE_BACKENDS`].
 #[derive(Clone)]
 pub struct CacheService {
-    /// Requested Redis URL, present in every build so that a deployment which
-    /// configured Redis can never look healthy while the build serves a
-    /// memory-only cache.
-    redis_url: Option<String>,
-    deployment_mode: CacheDeploymentMode,
-    #[cfg(feature = "redis-cache")]
-    redis_client: Option<redis::Client>,
+    // Clones share the resolved target and its client, rather than resolving
+    // configuration independently. The serving target is still immutable.
+    target: Arc<ResolvedCacheTarget>,
+    candidate_preparation: Arc<AsyncMutex<()>>,
     default_backend_options: CacheBackendOptions,
     loaders: Arc<CacheLoadCoordinator>,
     invalidations: CacheInvalidationService,
@@ -306,20 +304,15 @@ impl CacheService {
         redis_url: Option<String>,
         options: CacheBackendOptions,
     ) -> Self {
-        let redis_required = mode.requires_redis(redis_url.as_deref());
+        let target = Arc::new(ResolvedCacheTarget::new(mode, redis_url));
+        let redis_required = target.redis_required();
         #[cfg(feature = "redis-cache")]
-        let redis_client = redis_url
-            .as_ref()
-            .and_then(|url| redis::Client::open(url.as_str()).ok());
-        #[cfg(feature = "redis-cache")]
-        let invalidations = CacheInvalidationService::new(redis_required, redis_client.clone());
+        let invalidations = CacheInvalidationService::new(redis_required, target.redis_client.clone());
         #[cfg(not(feature = "redis-cache"))]
         let invalidations = CacheInvalidationService::new(redis_required);
         Self {
-            redis_url,
-            deployment_mode: mode,
-            #[cfg(feature = "redis-cache")]
-            redis_client,
+            target,
+            candidate_preparation: Arc::new(AsyncMutex::new(())),
             default_backend_options: options,
             loaders: Arc::new(CacheLoadCoordinator::default()),
             invalidations,
@@ -328,14 +321,35 @@ impl CacheService {
         }
     }
 
+    /// Verify an explicit, deployment-authorized candidate without changing
+    /// the serving target, invalidation transport or generation authority.
+    /// Callers own authorization and secret resolution. There is no activation API.
+    pub async fn prepare_value_backend_target(
+        &self,
+        mode: CacheDeploymentMode,
+        redis_url: Option<&str>,
+    ) -> rustok_core::Result<PreparedCacheTarget> {
+        let _preparation = self.candidate_preparation.try_lock().map_err(|_| {
+            rustok_core::Error::Cache("another cache candidate preparation is in progress".into())
+        })?;
+        let admission = self.value_backend_admission();
+        let _lease = admission.admit()?;
+        let candidate =
+            PreparedCacheTarget::prepare(mode, redis_url, self.default_backend_options()).await?;
+        if admission.is_retired() {
+            return Err(rustok_core::Error::Cache(VALUE_BACKENDS_RETIRED.into()));
+        }
+        Ok(candidate)
+    }
+
     /// Requested deployment policy; effective mode is derived from the target.
     pub fn deployment_mode(&self) -> CacheDeploymentMode {
-        self.deployment_mode
+        self.target.mode
     }
 
     /// Redis is required by policy or was selected by automatic resolution.
     pub(crate) fn redis_required(&self) -> bool {
-        self.deployment_mode.requires_redis(self.redis_url())
+        self.target.redis_required()
     }
 
     /// Effective admin projection without another environment lookup.
@@ -578,7 +592,7 @@ impl CacheService {
     pub fn has_redis(&self) -> bool {
         #[cfg(feature = "redis-cache")]
         {
-            self.redis_client.is_some()
+            self.target.redis_client.is_some()
         }
         #[cfg(not(feature = "redis-cache"))]
         {
@@ -588,7 +602,7 @@ impl CacheService {
 
     /// Returns the resolved Redis URL, if any.
     pub fn redis_url(&self) -> Option<&str> {
-        self.redis_url.as_deref()
+        self.target.redis_url.as_deref()
     }
 
     /// Returns the default backend options used by `backend()`.
@@ -599,7 +613,7 @@ impl CacheService {
     /// Returns a reference to the underlying Redis client, if available.
     #[cfg(feature = "redis-cache")]
     pub fn redis_client(&self) -> Option<&redis::Client> {
-        self.redis_client.as_ref()
+        self.target.redis_client.as_ref()
     }
 
     /// Reject degenerate backend configuration loudly and return the effective values.
@@ -2054,6 +2068,83 @@ mod tests {
         assert!(construction.await.unwrap().health().await.is_err());
         assert_eq!(service.shared_backend_registry_len(), 0);
         assert_eq!(service.shared_backend_construction_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn candidate_preparation_does_not_replace_serving_state() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let prefix = format!("candidate-{}", uuid::Uuid::new_v4());
+        let ttl = Duration::from_secs(30);
+        let backend = service.backend(&prefix, ttl, 8).await;
+        backend.set("key".into(), b"live".to_vec()).await.unwrap();
+        let epoch = backend.write_epoch();
+        let bus = service.invalidations().subscribe_local();
+        let owner = service.generation_store_identity();
+
+        let candidate = service.clone()
+            .prepare_value_backend_target(CacheDeploymentMode::Memory, None)
+            .await.unwrap();
+        assert_eq!(candidate.deployment_mode(), CacheDeploymentMode::Memory);
+        assert!(!candidate.redis_required());
+        assert_eq!(service.deployment_mode(), CacheDeploymentMode::Memory);
+        assert_eq!(service.shared_backend_registry_len(), 1);
+        assert_eq!(service.shared_backend_construction_count(), 1);
+        assert!(Arc::ptr_eq(&backend, &service.backend(&prefix, ttl, 8).await));
+        assert_eq!(backend.write_epoch(), epoch);
+        assert_eq!(backend.get("key").await.unwrap(), Some(b"live".to_vec()));
+        assert!(bus.same_channel(&service.invalidations().subscribe_local()));
+        assert!(Arc::ptr_eq(&owner, &service.generation_store_identity()));
+    }
+
+    #[tokio::test]
+    async fn candidate_preparation_rejects_ambiguous_invalid_and_retired_targets() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let backend = service.backend("candidate-rejection", Duration::from_secs(30), 8).await;
+        backend.set("key".into(), b"live".to_vec()).await.unwrap();
+        for (mode, url) in [
+            (CacheDeploymentMode::Auto, None),
+            (CacheDeploymentMode::Redis, None),
+            (CacheDeploymentMode::Memory, Some("redis://localhost")),
+            (CacheDeploymentMode::Redis, Some("http://user:secret@localhost")),
+        ] {
+            let result = service.prepare_value_backend_target(mode, url).await;
+            let Err(error) = result else { panic!("invalid candidate accepted") };
+            assert!(!error.to_string().contains("secret"));
+        }
+
+        let preparation = service.candidate_preparation.lock().await;
+        assert!(service.clone()
+            .prepare_value_backend_target(CacheDeploymentMode::Memory, None)
+            .await.is_err());
+        drop(preparation);
+
+        assert_eq!(backend.get("key").await.unwrap(), Some(b"live".to_vec()));
+        service.retire_value_backends();
+        assert!(service.prepare_value_backend_target(CacheDeploymentMode::Memory, None).await.is_err());
+    }
+
+    #[cfg(not(feature = "redis-cache"))]
+    #[tokio::test]
+    async fn candidate_redis_cannot_succeed_as_memory_without_feature() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        assert!(service.prepare_value_backend_target(
+            CacheDeploymentMode::Redis, Some("redis://127.0.0.1:6379"),
+        ).await.is_err());
+        assert_eq!(service.deployment_mode(), CacheDeploymentMode::Memory);
+    }
+
+    #[cfg(feature = "redis-cache")]
+    #[tokio::test]
+    async fn unreachable_redis_candidate_does_not_fall_back_to_memory() {
+        let service = CacheService::from_mode(CacheDeploymentMode::Memory, None);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("redis://{}", listener.local_addr().unwrap());
+        // The listener never responds to a Redis handshake.
+        let result = service.prepare_value_backend_target(CacheDeploymentMode::Redis, Some(&url)).await;
+        assert!(result.is_err());
+        assert_eq!(service.deployment_mode(), CacheDeploymentMode::Memory);
+        assert!(!service.redis_client_initialized());
+        assert_eq!(service.shared_backend_registry_len(), 0);
     }
 
     #[tokio::test]

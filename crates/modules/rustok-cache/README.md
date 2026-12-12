@@ -118,6 +118,19 @@ explicit Redis mode without a target. Effective settings remain a
 memory/Redis projection of the selected runtime, not a live mode editor.
 Changing policy or target requires a new runtime/restart.
 
+For the planned operational cutover, `CacheService::prepare_value_backend_target`
+prepares a separate, unpublished target using an explicit memory/Redis mode and
+a deployment-resolved URL (no environment lookup or admin setting mutation).
+One preparation can run at a time per service. A bounded probe exercises
+health, binary write/read, atomic CAS and invalidation against the production
+Redis primary without fallback, or both local capacity policies in memory
+mode. Redis probes use disposable `rustok-cache:activation-probe:<uuid>:<uuid>`
+keys with a 30-second TTL; ACLs must permit the relevant value-cache operations
+on that prefix. Preparation does not update active metrics, generation state,
+invalidation transport or registered handles. Failed preparation leaves the
+serving target unchanged. The returned `PreparedCacheTarget` is not activation
+authorization or proof of fleet readiness; there is no activation API yet.
+
 ## Runtime settings projection
 
 `CacheSettings::for_resolved_target` describes the already selected
