@@ -260,7 +260,18 @@ impl ArtifactStorageCutoverService {
     /// A retirement that wins before dispatch admission rejects the call.
     /// One that wins before response admission prevents returning the secret.
     /// Already-admitted external requests still need provider-side fencing.
+    #[cfg(any(test, feature = "test-support"))]
     pub async fn issue_storage_credential<P: StorageCredentialProvider>(
+        &self,
+        request: StorageCredentialIssuance,
+        provider: &P,
+    ) -> Result<P::Credential, ModuleInstallationError> {
+        self.issue_storage_credential_once(request, provider).await
+    }
+
+    // Production calls only through the concrete AWS adapter after the
+    // authenticated principal inventory gate. Generic providers are test-only.
+    pub(super) async fn issue_storage_credential_once<P: StorageCredentialProvider>(
         &self,
         request: StorageCredentialIssuance,
         provider: &P,

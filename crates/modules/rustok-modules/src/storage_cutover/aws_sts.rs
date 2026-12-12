@@ -57,7 +57,7 @@ fn canonical_json(value: &Value) -> String {
     }
 }
 
-fn valid_role_id(id: &str) -> bool {
+pub(super) fn valid_role_id(id: &str) -> bool {
     id.starts_with("AROA")
         && (16..=128).contains(&id.len())
         && id
@@ -66,7 +66,7 @@ fn valid_role_id(id: &str) -> bool {
 }
 
 // One canonical immutable role identity across every storage purpose.
-fn role_identity_digest(account: &str, role_id: &str) -> String {
+pub(super) fn role_identity_digest(account: &str, role_id: &str) -> String {
     digest(canonical_json(&json!([
         "rustok.storage.principal.aws-role.v1", "aws", account, role_id
     ])).as_bytes())
@@ -598,7 +598,7 @@ impl ArtifactStorageCutoverService {
             cli,
             bootstrap,
         };
-        let credential = self.issue_storage_credential(request, &provider).await?;
+        let credential = self.issue_storage_credential_once(request, &provider).await?;
         credential.ensure_unexpired().map_err(super::store_error)?;
         Ok(credential)
     }

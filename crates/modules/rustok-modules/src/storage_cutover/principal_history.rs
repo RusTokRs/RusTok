@@ -1,0 +1,252 @@
+//! Authenticated, immutable historical AWS role inventory.
+//! No provider operation or credential is performed here.
+use super::{ArtifactStorageCutoverService, aws_sts, conflict, principal_purpose, store_error};
+use crate::{ModuleInstallationError, backend::SupportedBackend};
+use sea_orm::{ConnectionTrait, DatabaseTransaction, DbErr, Statement};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use uuid::Uuid;
+
+const MAX_ENTRIES:usize=4096;
+const MAX_MANIFEST:usize=2*1024*1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all="snake_case")]
+pub enum AwsStoragePrincipalHistoryPurpose {
+    Legacy, Generation, GenerationIssuer, RestoreCleanup, RestoreIssuer,
+}
+impl AwsStoragePrincipalHistoryPurpose {
+    fn as_str(self)->&'static str {
+        match self {
+            Self::Legacy=>"legacy", Self::Generation=>"generation",
+            Self::GenerationIssuer=>"generation_issuer",
+            Self::RestoreCleanup=>"restore_cleanup", Self::RestoreIssuer=>"restore_issuer",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AwsStoragePrincipalHistoryEntry {
+    pub account: String,
+    pub role_id: String,
+    pub purpose: AwsStoragePrincipalHistoryPurpose,
+    /// Explicitly reviewed eligibility, never inferred from historical use.
+    pub dispatch_allowed: bool,
+}
+
+impl AwsStoragePrincipalHistoryEntry {
+    pub fn identity_digest(&self)->Result<String,ModuleInstallationError>{
+        if self.account.len()!=12 || !self.account.bytes().all(|b|b.is_ascii_digit())
+            || !aws_sts::valid_role_id(&self.role_id)
+        { return Err(conflict("invalid historical AWS role identity")); }
+        Ok(aws_sts::role_identity_digest(&self.account,&self.role_id))
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AwsStoragePrincipalHistory {
+    pub evidence_id:Uuid,
+    pub evidence_digest:String,
+    pub attestor_id:Uuid,
+    pub entries:Vec<AwsStoragePrincipalHistoryEntry>,
+}
+
+/// Host must authenticate the complete platform-wide historical and planned
+/// role inventory, canonical mappings of old commitments, dispatch eligibility,
+/// retirement, exclusive administration and prior issuer/credential exclusion.
+/// Assertions, a caller role or IAM readback alone are insufficient.
+#[async_trait::async_trait]
+pub trait AwsStoragePrincipalHistoryAuthorizer:Send+Sync {
+    async fn authorize_history_on(&self,_transaction:&DatabaseTransaction,
+        _request:&AwsStoragePrincipalHistory)->Result<(),ModuleInstallationError>{
+        Err(conflict("storage principal history authorization required"))
+    }
+}
+
+struct Prepared {
+    manifest:String,
+    allowed:String,
+    entries:BTreeMap<String,AwsStoragePrincipalHistoryEntry>,
+}
+
+fn prepare(request:&AwsStoragePrincipalHistory)->Result<Prepared,ModuleInstallationError>{
+    if request.evidence_id.is_nil() || request.attestor_id.is_nil()
+        || !crate::installation::valid_digest(&request.evidence_digest)
+        || request.entries.len()>MAX_ENTRIES
+    { return Err(conflict("invalid storage principal history")); }
+    let mut entries=BTreeMap::new();
+    let mut allowed=BTreeMap::new();
+    for entry in &request.entries {
+        let digest=entry.identity_digest()?;
+        if entry.dispatch_allowed && entry.purpose==AwsStoragePrincipalHistoryPurpose::Legacy {
+            return Err(conflict("legacy principal cannot dispatch"));
+        }
+        if entries.insert(digest.clone(),entry.clone()).is_some(){
+            return Err(conflict("duplicate historical role identity"));
+        }
+        if entry.dispatch_allowed {
+            allowed.insert(digest,entry.purpose.as_str());
+        }
+    }
+    // Stable exact replay regardless of inventory input ordering.
+    let mut normalized=request.clone();
+    normalized.entries=entries.values().cloned().collect();
+    let manifest=serde_json::to_string(&normalized).map_err(store_error)?;
+    let allowed=serde_json::to_string(&allowed).map_err(store_error)?;
+    if manifest.len()>MAX_MANIFEST || allowed.len()>MAX_MANIFEST {
+        return Err(conflict("storage principal history exceeds bound"));
+    }
+    Ok(Prepared{manifest,allowed,entries})
+}
+
+async fn persist_on(tx:&DatabaseTransaction,backend:SupportedBackend,prepared:Prepared)
+    ->Result<(),ModuleInstallationError>
+{
+    principal_purpose::visibility(tx,backend).await.map_err(store_error)?;
+    // Lock the purpose table before scanning, so the immutable inventory
+    // includes all concurrent prior registrations or fails closed.
+    if backend==SupportedBackend::Postgres {
+        tx.execute_unprepared("LOCK TABLE module_artifact_storage_principal_purposes IN SHARE ROW EXCLUSIVE MODE NOWAIT")
+            .await.map_err(store_error)?;
+        let row=tx.query_one_raw(Statement::from_string(backend.db_backend(),
+            "SELECT row_security_active('module_artifact_storage_principal_history'::regclass) AS incomplete"))
+            .await.map_err(store_error)?.ok_or_else(||store_error("history visibility unavailable"))?;
+        if row.try_get::<bool>("","incomplete").map_err(store_error)?{
+            return Err(store_error("history visibility incomplete"));
+        }
+    }
+    if let Some(row)=tx.query_one_raw(Statement::from_string(backend.db_backend(),
+        "SELECT manifest_json,allowed_json FROM module_artifact_storage_principal_history WHERE singleton=1"))
+        .await.map_err(store_error)?
+    {
+        if row.try_get::<String>("","manifest_json").map_err(store_error)?==prepared.manifest
+            && row.try_get::<String>("","allowed_json").map_err(store_error)?==prepared.allowed
+        {return Ok(());}
+        return Err(conflict("storage principal history already sealed"));
+    }
+    let rows=tx.query_all_raw(Statement::from_string(backend.db_backend(),
+        format!("SELECT identity_digest,purpose FROM module_artifact_storage_principal_purposes LIMIT {}",MAX_ENTRIES+1)))
+        .await.map_err(store_error)?;
+    if rows.len()>MAX_ENTRIES {return Err(conflict("existing storage principal inventory exceeds bound"));}
+    for row in rows {
+        let id:String=row.try_get("","identity_digest").map_err(store_error)?;
+        let kind:String=row.try_get("","purpose").map_err(store_error)?;
+        if prepared.entries.get(&id).map(|e|e.purpose.as_str())!=Some(kind.as_str()){
+            return Err(conflict("historical inventory omits or conflicts with registered principal"));
+        }
+    }
+    // Retired CAS registrations remain permanent but may not be eligible.
+    let retired=tx.query_all_raw(Statement::from_string(backend.db_backend(),
+        format!("SELECT p.identity_digest FROM module_artifact_storage_principals p
+            JOIN module_artifact_storage_principal_retirements r ON r.principal_id=p.principal_id LIMIT {}",MAX_ENTRIES+1)))
+        .await.map_err(store_error)?;
+    if retired.len()>MAX_ENTRIES {return Err(conflict("retirement inventory exceeds bound"));}
+    for row in retired {
+        let id:String=row.try_get("","identity_digest").map_err(store_error)?;
+        if prepared.entries.get(&id).is_none_or(|entry|entry.dispatch_allowed) {
+            return Err(conflict("retired principal cannot dispatch"));
+        }
+    }
+    for (identity,entry) in &prepared.entries {
+        principal_purpose::claim(tx,backend,identity,entry.purpose.as_str()).await.map_err(store_error)?;
+    }
+    let inserted=tx.execute_raw(Statement::from_sql_and_values(backend.db_backend(),
+        format!("INSERT INTO module_artifact_storage_principal_history
+            (singleton,manifest_json,allowed_json,recorded_at) VALUES(1,{},{},{})",
+            backend.placeholder(1),backend.placeholder(2),backend.lease_now_sql()),
+        vec![prepared.manifest.into(),prepared.allowed.into()])).await.map_err(store_error)?;
+    if inserted.rows_affected()!=1 {return Err(store_error("principal history not sealed"));}
+    Ok(())
+}
+
+impl ArtifactStorageCutoverService {
+    /// Offline owner-only import. The attestor verifies every entry and the
+    /// completeness boundary before committing. Exact replay reauthorizes.
+    pub async fn import_aws_storage_principal_history(&self,request:AwsStoragePrincipalHistory,
+        authorizer:&dyn AwsStoragePrincipalHistoryAuthorizer)->Result<(),ModuleInstallationError>{
+        let prepared=prepare(&request)?;
+        let (tx,backend)=self.transaction().await?;
+        authorizer.authorize_history_on(&tx,&request).await?;
+        persist_on(&tx,backend,prepared).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(())
+    }
+}
+
+pub(super) async fn require_allowed_on(tx:&DatabaseTransaction,backend:SupportedBackend,
+    identity:&str,purpose:&str)->Result<(),DbErr>{
+    if !crate::installation::valid_digest(identity) {return Err(DbErr::Custom("invalid role identity".into()));}
+    let a=backend.placeholder(1);
+    let b=backend.placeholder(2);
+    let member=match backend {
+        SupportedBackend::Postgres=>format!("jsonb_extract_path_text(h.allowed_json::jsonb,p.identity_digest)={b}"),
+        SupportedBackend::Sqlite=>format!("EXISTS(SELECT 1 FROM json_each(h.allowed_json)
+            WHERE key=p.identity_digest AND type='text' AND value={b})"),
+    };
+    if tx.query_one_raw(Statement::from_sql_and_values(backend.db_backend(),
+        format!("SELECT 1 FROM module_artifact_storage_principal_history h
+            JOIN module_artifact_storage_principal_purposes p ON p.identity_digest={a}
+            WHERE h.singleton=1 AND p.purpose={b} AND {member}"),
+        vec![identity.to_owned().into(),purpose.to_owned().into()]
+    )).await?.is_none(){
+        return Err(DbErr::Custom("authenticated storage principal inventory does not permit dispatch".into()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sea_orm::{Database,TransactionTrait};
+    use sea_orm_migration::SchemaManager;
+
+    fn entry(role:&str,purpose:AwsStoragePrincipalHistoryPurpose,allowed:bool)->AwsStoragePrincipalHistoryEntry{
+        AwsStoragePrincipalHistoryEntry{account:"123456789012".into(),role_id:format!("AROA{}",role.repeat(16)),
+            purpose,dispatch_allowed:allowed}
+    }
+
+    #[tokio::test]
+    async fn history_gate_covers_old_roles_and_never_grants_implicit_eligibility(){
+        use AwsStoragePrincipalHistoryPurpose::*;
+        let db=Database::connect("sqlite::memory:").await.unwrap();
+        db.execute_unprepared("CREATE TABLE module_artifact_storage_principals(principal_id TEXT PRIMARY KEY,identity_digest TEXT UNIQUE,purpose TEXT);
+            CREATE TABLE module_artifact_storage_principal_retirements(principal_id TEXT PRIMARY KEY)").await.unwrap();
+        let legacy=entry("A",Legacy,false);
+        let issuer=entry("B",RestoreIssuer,true);
+        let cleanup=entry("C",RestoreCleanup,true);
+        let old_issuer=entry("D",GenerationIssuer,false);
+        let legacy_id=legacy.identity_digest().unwrap();
+        db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
+            "INSERT INTO module_artifact_storage_principals VALUES('legacy',?,'legacy')",vec![legacy_id.into()])).await.unwrap();
+        for name in ["m20261212_000319_storage_principal_purposes","m20261212_000320_storage_principal_history"]{
+            crate::migrations::migrations().into_iter().find(|m|m.name()==name).unwrap()
+                .up(&SchemaManager::new(&db)).await.unwrap();
+        }
+        let backend=SupportedBackend::Sqlite;
+        let cleanup_id=cleanup.identity_digest().unwrap();
+        let issuer_id=issuer.identity_digest().unwrap();
+        let tx=db.begin().await.unwrap();
+        assert!(principal_purpose::bind_restore_pair_on(&tx,backend,&cleanup_id,&issuer_id).await.is_err());
+        tx.rollback().await.unwrap();
+        let mut request=AwsStoragePrincipalHistory{evidence_id:Uuid::new_v4(),attestor_id:Uuid::new_v4(),
+            evidence_digest:format!("sha256:{}","a".repeat(64)),entries:vec![cleanup,issuer,old_issuer.clone()]};
+        let tx=db.begin().await.unwrap();
+        assert!(persist_on(&tx,backend,prepare(&request).unwrap()).await.is_err());
+        tx.rollback().await.unwrap();
+        request.entries.push(legacy);
+        let tx=db.begin().await.unwrap();
+        persist_on(&tx,backend,prepare(&request).unwrap()).await.unwrap();
+        tx.commit().await.unwrap();
+        let tx=db.begin().await.unwrap();
+        principal_purpose::bind_restore_pair_on(&tx,backend,&cleanup_id,&issuer_id).await.unwrap();
+        assert!(require_allowed_on(&tx,backend,&old_issuer.identity_digest().unwrap(),"generation_issuer").await.is_err());
+        request.entries.reverse();
+        persist_on(&tx,backend,prepare(&request).unwrap()).await.unwrap();
+        request.entries.iter_mut().find(|e|e.role_id==old_issuer.role_id).unwrap().dispatch_allowed=true;
+        assert!(persist_on(&tx,backend,prepare(&request).unwrap()).await.is_err());
+        tx.rollback().await.unwrap();
+        assert!(db.execute_unprepared("DELETE FROM module_artifact_storage_principal_history").await.is_err());
+    }
+}

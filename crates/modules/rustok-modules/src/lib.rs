@@ -762,7 +762,8 @@ pub use static_settings_source_locale::{
 pub use storage_cutover::{
     ArtifactStorageCutoverPhase, ArtifactStorageCutoverService, ArtifactStorageCutoverStatus,
     AwsStsBootstrapCredentials, AwsStsCli, AwsStsGenerationCredential, AwsStsGenerationPlan,
-    AwsStsRestoreVersionIssuer,
+    AwsStsRestoreVersionIssuer, AwsStoragePrincipalHistory, AwsStoragePrincipalHistoryAuthorizer,
+    AwsStoragePrincipalHistoryEntry, AwsStoragePrincipalHistoryPurpose,
     LegacyCasEffectIdentity, LegacyCasEffectKind, LegacyCasReconciliation,
     LegacyCasReconciliationDisposition, LegacyCasReconciliationReceipt,
     LegacyCredentialFenceAttestation, LegacyCredentialFencePlan, LegacyCredentialFencePlanReceipt,

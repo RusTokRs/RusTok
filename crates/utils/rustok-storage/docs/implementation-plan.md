@@ -194,3 +194,19 @@ noncanonical historical commitments require independently authenticated
 inventory; older binaries and external STS clients must remain fenced.
 A recreated role is a new immutable identity, not authorization to replace
 an existing reviewed ARN/RoleId fence or to inherit prior permissions.
+
+Before either concrete AWS credential broker may issue a session, the
+owner must import one independently authenticated complete historical IAM
+inventory. Entries bind canonical account and immutable RoleId, purpose,
+and explicit dispatch eligibility; legacy and retired historical roles
+must be ineligible. All pre-existing purpose rows must be covered exactly.
+The immutable manifest and eligible role map commit atomically with any
+missing historical purpose claims. New roles are not automatically allowed
+after import; rotation requires a separately designed authenticated extension
+protocol. Existing history cannot be overwritten. The host authorizer must
+verify complete historical deployments, prior issuer sessions and canonical
+identity commitments, including roles absent from previous journals.
+Noncanonical or conflicting historical records fail closed and require
+independent remediation. The generic credential provider entry is test-only;
+production uses the concrete AWS adapter. This inventory is not evidence of
+provider-side revocation or quiescence. No AWS policies are changed by import.

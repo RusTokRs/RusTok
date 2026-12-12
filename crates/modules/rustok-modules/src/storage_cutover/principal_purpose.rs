@@ -7,7 +7,7 @@ fn invalid() -> DbErr {
     DbErr::Custom("storage IAM principal purpose is missing or incompatible".into())
 }
 
-async fn visibility(tx: &DatabaseTransaction, backend: SupportedBackend) -> Result<(), DbErr> {
+pub(super) async fn visibility(tx: &DatabaseTransaction, backend: SupportedBackend) -> Result<(), DbErr> {
     if backend == SupportedBackend::Postgres {
         let row = tx.query_one_raw(Statement::from_string(backend.db_backend(),
             "SELECT row_security_active('module_artifact_storage_principal_purposes'::regclass)
@@ -31,7 +31,7 @@ async fn purpose(tx: &DatabaseTransaction, backend: SupportedBackend, identity: 
         .map_err(DbErr::from)
 }
 
-async fn claim(tx: &DatabaseTransaction, backend: SupportedBackend, identity: &str, kind: &str)
+pub(super) async fn claim(tx: &DatabaseTransaction, backend: SupportedBackend, identity: &str, kind: &str)
     -> Result<(), DbErr>
 {
     match purpose(tx,backend,identity).await? {
@@ -55,9 +55,9 @@ pub(crate) async fn bind_restore_pair_on(tx:&DatabaseTransaction,backend:Support
 {
     visibility(tx,backend).await?;
     if cleanup==issuer { return Err(invalid()); }
-    // Consistent order across restores. Both claims roll back with admission.
-    claim(tx,backend,cleanup,"restore_cleanup").await?;
-    claim(tx,backend,issuer,"restore_issuer").await
+    // Both identities must be in the authenticated frozen inventory.
+    super::principal_history::require_allowed_on(tx,backend,cleanup,"restore_cleanup").await?;
+    super::principal_history::require_allowed_on(tx,backend,issuer,"restore_issuer").await
 }
 
 pub(super) async fn bind_generation_issuer_on(tx:&DatabaseTransaction,backend:SupportedBackend,
@@ -76,7 +76,8 @@ pub(super) async fn bind_generation_issuer_on(tx:&DatabaseTransaction,backend:Su
         vec![backend.uuid_value(request.principal_id),backend.uuid_value(request.drain_id),backend.uuid_value(request.plan_id)],
     )).await?.ok_or_else(invalid)?;
     if row.try_get::<String>("","identity_digest")?!=target { return Err(invalid()); }
-    claim(tx,backend,issuer,"generation_issuer").await
+    super::principal_history::require_allowed_on(tx,backend,target,"generation").await?;
+    super::principal_history::require_allowed_on(tx,backend,issuer,"generation_issuer").await
 }
 
 #[cfg(test)]
@@ -107,16 +108,18 @@ mod tests {
             vec![generation.clone().into()])).await.unwrap();
         let backend=SupportedBackend::Sqlite;
         let tx=db.begin().await.unwrap();
-        assert!(bind_restore_pair_on(&tx,backend,&legacy,&issuer).await.is_err());
-        assert!(bind_restore_pair_on(&tx,backend,&cleanup,&generation).await.is_err());
+        assert!(claim(&tx,backend,&legacy,"restore_cleanup").await.is_err());
+        claim(&tx,backend,&cleanup,"restore_cleanup").await.unwrap();
+        assert!(claim(&tx,backend,&generation,"restore_issuer").await.is_err());
         tx.rollback().await.unwrap();
         let tx=db.begin().await.unwrap();
         assert!(purpose(&tx,backend,&cleanup).await.unwrap().is_none());
-        bind_restore_pair_on(&tx,backend,&cleanup,&issuer).await.unwrap();
+        claim(&tx,backend,&cleanup,"restore_cleanup").await.unwrap();
+        claim(&tx,backend,&issuer,"restore_issuer").await.unwrap();
         tx.commit().await.unwrap();
         let tx=db.begin().await.unwrap();
-        bind_restore_pair_on(&tx,backend,&cleanup,&issuer).await.unwrap();
-        assert!(bind_restore_pair_on(&tx,backend,&issuer,&cleanup).await.is_err());
+        claim(&tx,backend,&cleanup,"restore_cleanup").await.unwrap();
+        assert!(claim(&tx,backend,&issuer,"restore_cleanup").await.is_err());
         assert!(claim(&tx,backend,&issuer,"generation_issuer").await.is_err());
         tx.rollback().await.unwrap();
         assert!(db.execute_raw(Statement::from_sql_and_values(db.get_database_backend(),
