@@ -470,3 +470,51 @@ Noncanonical or conflicting historical records fail closed and require
 independent remediation. The generic credential provider entry is test-only;
 production uses the concrete AWS adapter. This inventory is not evidence of
 provider-side revocation or quiescence. No AWS policies are changed by import.
+
+## Independent AWS IAM account observation (offline, read-only)
+
+`aws-iam-principal-inventory.py` collects the unfiltered account IAM
+authorization details using an independently provisioned, read-only temporary
+reviewer role. It checks the exact account, reviewer RoleId and session
+identity before and after two full reads, follows service Marker pagination
+with bounded pages/items/bytes, rejects duplicate identities, checks all
+referenced managed policy default versions and permission boundaries, and
+rejects any observed drift. The result covers current IAM users, groups,
+roles, managed and inline policies returned by the API. It is not an atomic
+AWS snapshot or an effective authorization decision.
+
+Use a trusted Linux reviewer host, immutable pinned AWS CLI v2 installation
+and dependencies, separate credentials supplied as explicit environment
+variables, and a private output directory. The reviewer role needs
+`iam:GetAccountAuthorizationDetails` and STS caller identity access only for
+this collector. The tool does not assume a role or run credential helpers.
+Do not use the storage issuer or cleanup role as reviewer.
+
+```sh
+umask 077
+python3 -I -B aws-iam-principal-inventory.py \
+  --aws-executable /trusted/aws-cli/v2/current/bin/aws \
+  --aws-sha256 "$PINNED_CLI_SHA256" --deployment-id "$DEPLOYMENT_UUID" \
+  --account "$ACCOUNT" --reviewer-role-id "$REVIEWER_ROLE_ID" \
+  --reviewer-role-name "$REVIEWER_ROLE_NAME" > "$PRIVATE_DIR/iam-observation.json"
+```
+
+Use the actual non-symlink executable path and a deployment-pinned digest,
+not a digest obtained from an untrusted installation. The exact stdout
+bytes (including the newline) are hashed on stderr. A failed/partial
+collection is not evidence; only accept a successful exit and matching hash.
+Retain privately; IAM policy metadata can be sensitive. The tool is limited
+to one commercial AWS account per invocation and refuses partial or oversized
+inventories rather than silently truncating them.
+
+The signed principal decision must still be issued independently, after
+reviewing historical inventory, provider-side fencing, all relevant accounts,
+organization SCPs/RCPs, resource policies, federation and session policies,
+external administration and old session exclusion. CloudTrail Event History
+alone is regional and limited to 90 days. This unsigned observation always
+sets admission authority, historical completeness, effective permissions,
+session revocation and quiescence to false. Do not use it as an automatic
+signing input. No live AWS operation or test was run during implementation.
+
+Offline regression source: `python3 -m unittest discover -s . -p 'test_aws_iam_principal_inventory.py'`
+from this directory.

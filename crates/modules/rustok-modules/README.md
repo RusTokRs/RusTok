@@ -640,3 +640,13 @@ AWS and historical checks. This adapter authenticates that decision, not
 live AWS state; a concrete independent AWS evidence collector/reviewer and
 deployment trust-root provisioning remain required. No signing key, IAM
 readback-only fallback or caller-selected trust root is supplied by the owner.
+
+An independent, read-only current-account IAM observation collector is
+available in `rustok-storage/scripts/aws-iam-principal-inventory.py`.
+It pins the CLI and reviewer identity, consumes all service pages, verifies
+managed policy references and default versions, and rejects observed drift
+between two reads. Its exact output is an unsigned evidence input, never an
+admission decision. Historical completeness, effective access, external
+administration, prior-session exclusion, multi-account coverage and
+production signing remain independent review obligations. See the storage
+script README for deployment requirements and bounded failure behavior.
