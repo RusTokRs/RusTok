@@ -257,11 +257,21 @@ pin; it is not the generation-1 durable registry.
 
 The accepted [subscription identity contract](../../../../DECISIONS/2026-12-03-separate-outbox-and-iggy-profiles.md#subscription-identity-and-recovery)
 requires durable generation-1 admission and controlled historical adoption.
-Next implementation must establish the fresh/adopted binding before
-delivery, verify it across independent processes and restarts, and retain
-the existing generation-2 release authority. Completion rows alone cannot
-establish group identity or prove that pending offsets survived. No schema
-or adoption command has been implemented yet.
+The Iggy journal now has an immutable singleton first-generation inventory,
+an explicit offline fresh enrollment command, and runtime/settlement
+verification of enrolled groups. The command refuses nonempty publication
+or completion history and requires a stopped, drained journal plus pristine
+physical groups observed twice. Existing unregistered installations retain
+their deployment-owned startup contract during this staged rollout.
+Completion rows alone cannot establish group identity or prove that pending
+offsets survived.
+
+Next: implement controlled historical adoption, integrate fresh enrollment
+before installer publication, then require the durable binding for every
+generation-1 startup. Do not infer historical identity or silently recreate
+a group. Generation-2 release evidence remains its own authority. Verify
+migration, restart, lost-group rejection and live multi-owner behavior;
+source regressions are authored but unrun.
 
 ## Host-global authority boundary
 
