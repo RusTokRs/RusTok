@@ -311,6 +311,15 @@ where
     if !report.passed() {
         return Err(InstallExecutionError::new("installer preflight failed"));
     }
+    // Resolve read-only prerequisites before laying out the instance or
+    // touching the database. A missing secret is correctable input, not
+    // evidence that an installation needs recovery.
+    let session_id = options.session_id.unwrap_or_else(Uuid::new_v4);
+    if session_id.is_nil() {
+        return Err(InstallExecutionError::new(
+            "installer session ID must not be nil",
+        ));
+    }
     let invocation_dir = std::env::current_dir().map_err(|error| {
         InstallExecutionError::new(format!(
             "failed to resolve installer invocation directory: {error}"
@@ -318,16 +327,12 @@ where
     })?;
     let layout = crate::InstanceLayout::resolve(plan.placement.clone(), invocation_dir)
         .map_err(|error| InstallExecutionError::new(error.to_string()))?;
-    let layout_preparation = crate::prepare_instance_layout(&layout)
-        .map_err(|error| InstallExecutionError::requiring_recovery(error.to_string()))?;
-    let session_id = options.session_id.unwrap_or_else(Uuid::new_v4);
-    if session_id.is_nil() {
-        return Err(InstallExecutionError::new(
-            "installer session ID must not be nil",
-        ));
-    }
     let database_url = crate::resolve_local_secret_value(&plan.database.url, "database URL")
         .map_err(|error| InstallExecutionError::new(error.to_string()))?;
+    let password = crate::resolve_local_secret_value(&plan.admin.password, "admin password")
+        .map_err(|error| InstallExecutionError::new(error.to_string()))?;
+    let layout_preparation = crate::prepare_instance_layout(&layout)
+        .map_err(|error| InstallExecutionError::requiring_recovery(error.to_string()))?;
     let database = ports
         .prepare_database(&plan, &database_url, &options)
         .await
@@ -530,19 +535,6 @@ where
         ports.set_state(&database.runtime, &session, InstallState::SeedApplied),
     )
     .await?;
-    let password = match crate::resolve_local_secret_value(&plan.admin.password, "admin password") {
-        Ok(pw) => pw,
-        Err(error) => {
-            return Err(persist_failure_state(
-                ports,
-                &database.runtime,
-                &session,
-                InstallState::RecoveryRequired,
-                InstallExecutionError::new(error.to_string()),
-            )
-            .await);
-        }
-    };
     let admin_outcome = match ports
         .provision_admin(&database.runtime, &plan, seed_outcome.tenant_id, &password)
         .await

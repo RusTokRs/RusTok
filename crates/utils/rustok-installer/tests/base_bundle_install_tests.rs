@@ -1,4 +1,5 @@
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use async_trait::async_trait;
 use rustok_installer::{
@@ -16,6 +17,7 @@ use uuid::Uuid;
 
 #[derive(Default)]
 struct TestPorts {
+    database_prepared: AtomicBool,
     pub states: Mutex<Vec<InstallState>>,
     pub receipts: Mutex<Vec<InstallReceipt>>,
     pub fail_at_bootstrap: Mutex<bool>,
@@ -37,6 +39,7 @@ impl InstallDatabasePort for TestPorts {
         _database_url: &str,
         _options: &InstallApplyOptions,
     ) -> Result<InstallDatabaseReady<Self::Runtime>, InstallExecutionError> {
+        self.database_prepared.store(true, Ordering::Relaxed);
         Ok(InstallDatabaseReady {
             runtime: (),
             database_name: Some("rustok_test".to_string()),
@@ -363,6 +366,50 @@ fn cleanup_temp_dir(path: &std::path::Path) {
             "failed to remove temporary install test directory {}: {error}",
             path.display()
         );
+    }
+}
+
+#[tokio::test]
+async fn invalid_prerequisites_do_not_prepare_the_root_or_database() {
+    for (case, expected) in [
+        ("nil-session", "installer session ID must not be nil"),
+        ("database", "failed to read database URL secret file"),
+        ("admin", "failed to read admin password secret file"),
+    ] {
+        let root = std::env::temp_dir().join(format!("rustok-install-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        let mut plan = sample_plan(&root);
+        let missing_secret = || SecretValue::Reference {
+            reference: SecretRef {
+                backend: "file".into(),
+                key: root.join("missing-secret").display().to_string(),
+            },
+        };
+        let session_id = match case {
+            "database" => {
+                plan.database.url = missing_secret();
+                None
+            }
+            "admin" => {
+                plan.admin.password = missing_secret();
+                None
+            }
+            _ => Some(Uuid::nil()),
+        };
+        let ports = TestPorts::default();
+        let options = InstallApplyOptions {
+            session_id,
+            ..Default::default()
+        };
+        let error = execute_install_apply(&ports, plan, options)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{case}: {error}");
+        assert!(!error.requires_recovery(), "{case}");
+        assert!(!ports.database_prepared.load(Ordering::Relaxed), "{case}");
+        assert!(ports.receipts.lock().unwrap().is_empty(), "{case}");
+        assert!(std::fs::read_dir(&root).unwrap().next().is_none(), "{case}");
+        cleanup_temp_dir(&root);
     }
 }
 

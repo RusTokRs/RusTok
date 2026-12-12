@@ -235,7 +235,10 @@ bundle identity, and executable-composition match before binding the receipt
 to the checksummed plan. Configuring this pair together with
 `RUSTOK_INSTALL_DISTRIBUTION_RELEASE_ID` is rejected. The CLI accepts the same
 environment inputs or matching `--base-distribution-*` options. The shared
-executor now applies the minimal owner schema, imports the signed receipt
+executor validates the session ID and resolves both the database URL and the
+administrator password before preparing the instance root or target database.
+Missing local secrets fail without a target session or recovery requirement.
+Once prepared, the executor applies the minimal owner schema, imports the signed receipt
 transactionally into the empty `rustok-modules` ledger, and only then runs the
 remaining canonical migrations. HTTP and CLI keep the public key outside the
 transport plan; the owner verifies it again, and exact replay uses one
