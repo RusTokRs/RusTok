@@ -9,7 +9,10 @@ use uuid::Uuid;
 
 use crate::{MediaService, load_media_usage_snapshot};
 
-use super::{GqlMediaItem, GqlMediaList, GqlMediaTranslation, MODULE_SLUG, MediaUsageStats, media_graphql_error};
+use super::{
+    GqlMediaItem, GqlMediaList, GqlMediaTranslation, MODULE_SLUG, MediaUsageStats,
+    media_graphql_error,
+};
 
 #[derive(SimpleObject)]
 pub struct GqlOwnMediaImageChoice {

@@ -9,7 +9,7 @@ pub use types::*;
 pub(crate) const MODULE_SLUG: &str = "media";
 
 use async_graphql::FieldError;
-use rustok_api::{graphql::GraphQLError, PortErrorKind};
+use rustok_api::{PortErrorKind, graphql::GraphQLError};
 
 use crate::{MediaError, ports::media_error_to_port_error};
 
@@ -39,7 +39,10 @@ mod error_tests {
             (MediaError::NotFound(Uuid::new_v4()), "NOT_FOUND"),
             (MediaError::AssetReferenced(Uuid::new_v4()), "CONFLICT"),
             (MediaError::Forbidden, "PERMISSION_DENIED"),
-            (MediaError::Db(sea_orm::DbErr::Custom("private diagnostic".to_string())), "INTERNAL_ERROR"),
+            (
+                MediaError::Db(sea_orm::DbErr::Custom("private diagnostic".to_string())),
+                "INTERNAL_ERROR",
+            ),
         ] {
             let error = media_graphql_error(error);
             assert_eq!(

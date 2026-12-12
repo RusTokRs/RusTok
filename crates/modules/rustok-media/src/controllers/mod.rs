@@ -562,7 +562,7 @@ mod tests {
         )));
         let body = response.body();
         assert_eq!(body.code, "internal_error");
-        assert_eq!(body.message, "Media database is temporarily unavailable");
+        assert_eq!(body.message, "the requested capability is temporarily unavailable");
     }
 
     fn tenant(id: Uuid) -> TenantContext {

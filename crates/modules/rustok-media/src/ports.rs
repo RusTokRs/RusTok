@@ -1134,7 +1134,8 @@ mod tests {
         assert_eq!(database.kind, PortErrorKind::Unavailable);
         assert_eq!(database.code, "media.database");
         assert!(database.retryable);
-        assert_eq!(storage.message, "Media storage is temporarily unavailable");
-        assert_eq!(database.message, "Media database is temporarily unavailable");
+        // The shared PortError constructor owns technical message sanitization.
+        assert_eq!(storage.message, "the requested capability is temporarily unavailable");
+        assert_eq!(database.message, storage.message);
     }
 }
