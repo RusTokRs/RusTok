@@ -4905,6 +4905,16 @@ before judging current state. See [transition service](../../crates/modules/rust
 and [service regression](../../crates/modules/rustok-modules/tests/transition_service_tests.rs).
 Regression source authored, unrun.
 
+### P-WATCHDOG-CHECKPOINT-ISOLATION — do not abort unrelated reconciliation
+
+Category: module lifecycle. Dimensions: transactional evidence and failure isolation.
+A rollout checkpoint and its event commit together. If one checkpoint
+transaction fails, preserve its prior state, process the other loaded
+checkpoints, and still report the failure. Treat an update lost to a newer
+revision as stale work, not as a new checkpoint outcome. See
+[transition service](../../crates/modules/rustok-modules/src/transition_service.rs).
+Regression source authored, unrun.
+
 ### P-POISON-CHOICE-ATOMICITY — cross-store terminal choice before external send
 
 Category: durable consumers. Dimensions: concurrency, identity, external effects.

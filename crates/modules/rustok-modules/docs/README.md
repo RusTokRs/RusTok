@@ -2028,7 +2028,12 @@ completed receipt still replays after expiry; an expired fresh command changes
 neither checkpoint nor holds. The watchdog never treats elapsed time as
 convergence evidence: stale-epoch and expired-window checkpoints that have
 not crossed the point of no return move to `InterventionRequired` without
-changing serving selection or reusing an obsolete capability grant.
+changing serving selection or reusing an obsolete capability grant. Each
+checkpoint change and its event remain one transaction. A failed checkpoint
+write or event append leaves that transition pending and does not stop the
+watchdog from processing the other loaded checkpoints. The sweep still reports
+the failure. If a newer owner revision wins the CAS, the watchdog leaves its
+result intact and emits no event for the obsolete attempt.
 
 File-backed admission uses `ArtifactPayloadSource::TemporaryFile` and
 `DurableArtifactBlobStore::stage_file`; the storage adapter hashes the staging

@@ -882,6 +882,8 @@ impl SeaOrmModuleTransitionService {
     /// [`finalize`](Self::finalize) command before intervention is required.
     /// After the point of no return, preserve the forward-only checkpoint:
     /// generic intervention would incorrectly permit predecessor recovery.
+    /// A failed checkpoint transaction does not stop processing other
+    /// checkpoints in the sweep. The first failure is reported after the sweep.
     pub async fn evaluate_watchdog(
         &self,
     ) -> Result<Vec<ModuleTransitionCheckpoint>, ModuleTransitionServiceError> {
@@ -896,6 +898,7 @@ impl SeaOrmModuleTransitionService {
             .await
             .map_err(store_error)?;
         let mut updated = Vec::new();
+        let mut first_failure = None;
         for observed in active {
             // The unresolved listing deliberately includes
             // intervention-required checkpoints for operator discovery.
@@ -929,51 +932,81 @@ impl SeaOrmModuleTransitionService {
                 continue;
             };
 
-            let transaction = self.db.begin().await.map_err(database_error)?;
-            match observed.tenant_id {
-                Some(tenant_id) => crate::backend::set_tenant_scope(&transaction, tenant_id).await,
-                None => crate::backend::set_platform_scope(&transaction).await,
+            match self.require_watchdog_intervention(&observed, failure_reason).await {
+                Ok(Some(checkpoint)) => updated.push(checkpoint),
+                Ok(None) => {}
+                Err(error) => {
+                    tracing::warn!(
+                        operation_id = %observed.operation_id,
+                        error_code = "module_transition_watchdog_checkpoint_failed",
+                        "Watchdog could not reconcile one checkpoint"
+                    );
+                    if first_failure.is_none() {
+                        first_failure = Some(error);
+                    }
+                }
             }
-            .map_err(database_error)?;
-            let current =
-                TransitionCheckpointStore::load_checkpoint(&transaction, observed.operation_id)
-                    .await
-                    .map_err(store_error)?
-                    .ok_or(ModuleTransitionServiceError::NotFound(
-                        observed.operation_id,
-                    ))?;
-            if current.revision != observed.revision || current.state.is_terminal() {
-                continue;
-            }
-            let mut coordinator = ModuleTransitionCoordinator::new(current);
-            coordinator.require_intervention(failure_reason.clone())?;
-            TransitionCheckpointStore::save_checkpoint(&transaction, coordinator.checkpoint())
-                .await
-                .map_err(store_error)?;
-            // The v1 root event contract retains its historical
-            // `module.transition.failed_closed` name. Its checkpoint fact is
-            // that automatic action stopped and intervention is required; it
-            // does not assert that serving selection changed.
-            self.infrastructure
-                .write_event(
-                    &transaction,
-                    self.infrastructure.event_envelope(
-                        coordinator.checkpoint().tenant_id,
-                        None,
-                        DomainEvent::ModuleTransitionFailedClosed {
-                            operation_id: coordinator.checkpoint().operation_id,
-                            module_slug: coordinator.checkpoint().module_slug.clone(),
-                            revision: coordinator.checkpoint().revision,
-                            failure_reason,
-                        },
-                    ),
-                )
-                .await
-                .map_err(|error| ModuleTransitionServiceError::Outbox(error.to_string()))?;
-            transaction.commit().await.map_err(database_error)?;
-            updated.push(coordinator.checkpoint().clone());
         }
-        Ok(updated)
+        match first_failure {
+            Some(error) => Err(error),
+            None => Ok(updated),
+        }
+    }
+
+    async fn require_watchdog_intervention(
+        &self,
+        observed: &ModuleTransitionCheckpoint,
+        failure_reason: String,
+    ) -> Result<Option<ModuleTransitionCheckpoint>, ModuleTransitionServiceError> {
+        let transaction = self.db.begin().await.map_err(database_error)?;
+        match observed.tenant_id {
+            Some(tenant_id) => crate::backend::set_tenant_scope(&transaction, tenant_id).await,
+            None => crate::backend::set_platform_scope(&transaction).await,
+        }
+        .map_err(database_error)?;
+        let current = TransitionCheckpointStore::load_checkpoint(&transaction, observed.operation_id)
+            .await
+            .map_err(store_error)?
+            .ok_or(ModuleTransitionServiceError::NotFound(observed.operation_id))?;
+        if current.revision != observed.revision || current.state.is_terminal() {
+            return Ok(None);
+        }
+        let mut coordinator = ModuleTransitionCoordinator::new(current);
+        coordinator.require_intervention(failure_reason.clone())?;
+        if let Err(error) =
+            TransitionCheckpointStore::save_checkpoint(&transaction, coordinator.checkpoint()).await
+        {
+            // A competing finalize, rollback, or worker can win after our
+            // reload. Never publish evidence for a checkpoint we did not advance.
+            if matches!(
+                &error,
+                TransitionStoreError::RevisionConflict { expected, current, .. } if current > expected
+            ) {
+                transaction.rollback().await.map_err(database_error)?;
+                return Ok(None);
+            }
+            return Err(store_error(error));
+        }
+        // The event name is historical: automatic action stopped, but
+        // serving selection did not change.
+        self.infrastructure
+            .write_event(
+                &transaction,
+                self.infrastructure.event_envelope(
+                    coordinator.checkpoint().tenant_id,
+                    None,
+                    DomainEvent::ModuleTransitionFailedClosed {
+                        operation_id: coordinator.checkpoint().operation_id,
+                        module_slug: coordinator.checkpoint().module_slug.clone(),
+                        revision: coordinator.checkpoint().revision,
+                        failure_reason,
+                    },
+                ),
+            )
+            .await
+            .map_err(|error| ModuleTransitionServiceError::Outbox(error.to_string()))?;
+        transaction.commit().await.map_err(database_error)?;
+        Ok(Some(coordinator.checkpoint().clone()))
     }
 }
 

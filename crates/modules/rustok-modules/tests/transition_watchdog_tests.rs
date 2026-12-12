@@ -1,12 +1,20 @@
 use chrono::{Duration, Utc};
-use rustok_core::MigrationSource;
+use rustok_core::{MigrationSource, events::TransactionalEventWriter};
+use rustok_events::EventEnvelope;
+use rustok_events_module::DatabaseEventWriter;
 use rustok_modules::{
-    ConflictFenceSet, ModuleTransitionCheckpoint, ModuleTransitionState, RetentionHoldKind,
-    RetentionHoldRecord, RetentionHoldStore, RetentionTarget, SeaOrmSecurityEpochStore,
-    TransitionCheckpointStore, evaluate_transition_watchdog, reap_expired_retention_holds,
+    ConflictFenceSet, ControlPlaneInfrastructure, ModuleControlPlane, ModuleTransitionCheckpoint,
+    ModuleTransitionServiceError, ModuleTransitionState, RetentionHoldKind, RetentionHoldRecord,
+    RetentionHoldStore, RetentionTarget, SeaOrmSecurityEpochStore, TransitionCheckpointStore,
+    evaluate_transition_watchdog, reap_expired_retention_holds,
 };
-use sea_orm::{ConnectOptions, Database, DatabaseConnection};
+use sea_orm::{
+    ConnectOptions, ConnectionTrait, Database, DatabaseConnection, DatabaseTransaction, DbBackend,
+    Statement,
+};
 use sea_orm_migration::SchemaManager;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use uuid::Uuid;
 
 async fn setup_test_db() -> DatabaseConnection {
@@ -300,4 +308,98 @@ async fn test_watchdog_epoch_preemption_requires_intervention_without_claiming_r
             .expect("read irreversible checkpoint after sweep"),
         Some(committed)
     );
+}
+
+#[tokio::test]
+async fn watchdog_reports_one_failed_append_and_still_commits_the_other_checkpoint() {
+    struct FailFirstAppend {
+        attempts: AtomicUsize,
+        writer: DatabaseEventWriter,
+    }
+
+    #[async_trait::async_trait]
+    impl TransactionalEventWriter for FailFirstAppend {
+        async fn write_event(
+            &self,
+            transaction: &DatabaseTransaction,
+            envelope: EventEnvelope,
+        ) -> rustok_core::Result<()> {
+            if self.attempts.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Err(rustok_core::Error::External("injected outbox failure".into()));
+            }
+            self.writer.write_event(transaction, envelope).await
+        }
+    }
+
+    let db = setup_test_db().await;
+    let epoch = SeaOrmSecurityEpochStore::current(&db).await.unwrap();
+    let now = Utc::now();
+    let mut ids = Vec::new();
+    for slug in ["checkout", "catalog"] {
+        let operation_id = Uuid::new_v4();
+        TransitionCheckpointStore::save_checkpoint_for_test(
+            &db,
+            &ModuleTransitionCheckpoint {
+                operation_id,
+                revision: 1,
+                module_slug: slug.to_string(),
+                tenant_id: None,
+                predecessor_digest: Some("sha256:predecessor".to_string()),
+                candidate_digest: "sha256:candidate".to_string(),
+                state: ModuleTransitionState::Observing {
+                    timeout_at: now - Duration::minutes(1),
+                },
+                security_epoch: epoch,
+                fences: ConflictFenceSet::new(vec![]),
+                recovery_attempt_count: 0,
+                created_at: now - Duration::minutes(2),
+                updated_at: now - Duration::minutes(2),
+            },
+        )
+        .await
+        .unwrap();
+        ids.push(operation_id);
+    }
+
+    let writer = Arc::new(FailFirstAppend {
+        attempts: AtomicUsize::new(0),
+        writer: DatabaseEventWriter::new(db.clone()),
+    });
+    let service = ModuleControlPlane::with_infrastructure(
+        db.clone(),
+        ControlPlaneInfrastructure::default().with_transactional_event_writer(writer.clone()),
+    )
+    .transitions();
+    assert!(matches!(
+        service.evaluate_watchdog().await,
+        Err(ModuleTransitionServiceError::Outbox(error)) if error.contains("injected outbox failure")
+    ));
+    assert_eq!(writer.attempts.load(Ordering::SeqCst), 2);
+
+    let mut retained = 0;
+    let mut advanced = 0;
+    for operation_id in ids {
+        let checkpoint = TransitionCheckpointStore::load_checkpoint(&db, operation_id)
+            .await
+            .unwrap()
+            .unwrap();
+        match (checkpoint.revision, checkpoint.state) {
+            (1, ModuleTransitionState::Observing { .. }) => retained += 1,
+            (2, ModuleTransitionState::InterventionRequired { .. }) => advanced += 1,
+            unexpected => panic!("unexpected watchdog outcome: {unexpected:?}"),
+        }
+    }
+    assert_eq!((retained, advanced), (1, 1));
+    let events = db
+        .query_one_raw(Statement::from_string(
+            DbBackend::Sqlite,
+            "SELECT COUNT(*) AS count FROM sys_events",
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(events.try_get::<i64>("", "count").unwrap(), 1);
+
+    // The failed checkpoint is still eligible on the next sweep.
+    assert_eq!(service.evaluate_watchdog().await.unwrap().len(), 1);
 }
