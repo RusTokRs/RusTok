@@ -377,15 +377,21 @@ impl CacheSettings {
             .filter(|url| !url.is_empty())
             .map(str::to_string)
             .or_else(crate::resolve_redis_url);
-        let Some(url) = resolved else {
+        Self::for_resolved_target(resolved.as_deref())
+    }
+
+    /// Describe an already selected runtime target without consulting the
+    /// environment. None is an explicit memory-only runtime, not auto mode.
+    pub fn for_resolved_target(redis_url: Option<&str>) -> Self {
+        let Some(url) = redis_url else {
             return Self::default();
         };
         let mut settings = Self {
             mode: DEFAULT_REDIS_MODE.to_string(),
-            redis_url: url.clone(),
+            redis_url: url.to_string(),
             ..Self::default()
         };
-        if let Ok(parsed) = parse_redis_url(&url) {
+        if let Ok(parsed) = parse_redis_url(url) {
             if let Some(host) = parsed.host_str() {
                 settings.redis_host = host.to_string();
             }
@@ -893,6 +899,17 @@ mod tests {
         if settings.resolved_url().is_none() {
             assert_eq!(settings.mode, DEFAULT_CACHE_MODE);
         }
+    }
+
+    #[test]
+    fn resolved_target_projection_does_not_resolve_the_environment_again() {
+        let memory = CacheSettings::for_resolved_target(None);
+        assert_eq!(memory.mode, DEFAULT_CACHE_MODE);
+        assert!(memory.redis_url.is_empty());
+        let redis = CacheSettings::for_resolved_target(Some("redis://cache.internal:6380/4"));
+        assert_eq!(redis.mode, DEFAULT_REDIS_MODE);
+        assert_eq!(redis.redis_url, "redis://cache.internal:6380/4");
+        assert_eq!(redis.redis_db, 4);
     }
 
     #[test]
