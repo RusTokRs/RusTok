@@ -1,3 +1,7 @@
+[standalone]
+# These tools resolve against their own Cargo.lock, even for optional features.
+tools = ["athanor"]
+
 [apps]
 # Only backend app(s) are checked by this rule. Frontend apps intentionally use
 # dedicated UI libs from the workspace and are not constrained by rustok-* only.

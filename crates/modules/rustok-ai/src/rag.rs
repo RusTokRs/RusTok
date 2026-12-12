@@ -1,9 +1,5 @@
-//! AI-owned retrieval contracts for the embedded Athanor data plane.
-//!
-//! `rustok-ai` owns the request, policy, context and citation contracts. The
-//! Athanor implementation owns SurrealDB/Tantivy storage and index details and
-//! is connected through [`RagRetrievalPort`]. No provider-specific database type
-//! is exposed here.
+//! Provider-neutral retrieval, ingestion, context and citation contracts.
+//! Storage and indexing belong to the provider selected by the host.
 
 use std::{collections::HashMap, sync::Arc};
 
@@ -215,9 +211,9 @@ pub enum RagError {
     InvalidEmbeddingDimensions,
     #[error("RAG embedding batch must contain at least one chunk")]
     EmptyEmbeddingBatch,
-    #[error("Athanor RAG provider failed: {0}")]
+    #[error("RAG provider failed: {0}")]
     Provider(String),
-    #[error("Athanor returned no atom for candidate `{0}`")]
+    #[error("RAG provider returned no atom for candidate `{0}`")]
     MissingAtom(String),
 }
 
@@ -502,10 +498,10 @@ fn validate_embeddings(
     Ok(())
 }
 
-/// Provider-neutral seam implemented by the embedded Athanor module.
+/// Read access to the host-selected retrieval provider.
 ///
 /// Implementations enforce tenant/source access filters before returning
-/// candidates or atoms. The AI layer never receives a SurrealDB/Tantivy handle.
+/// candidates or atoms. The AI layer never receives a storage handle.
 #[async_trait]
 pub trait RagRetrievalPort: Send + Sync {
     async fn search(&self, request: RagSearchRequest) -> RagResult<Vec<RagCandidate>>;
@@ -654,7 +650,7 @@ mod tests {
 
     fn source() -> RagSourceRef {
         RagSourceRef {
-            source_id: "athanor-doc".to_string(),
+            source_id: "sample-doc".to_string(),
             revision: "rev-1".to_string(),
             external_id: "doc-1".to_string(),
             locator: Some("docs/example.md".to_string()),
@@ -703,7 +699,7 @@ mod tests {
         assert_eq!(first, second);
         assert!(first.len() > 1);
         assert!(first.iter().all(|chunk| chunk.text.chars().count() <= 18));
-        assert_eq!(first[0].chunk_id, "athanor-doc:doc-1:rev-1:0");
+        assert_eq!(first[0].chunk_id, "sample-doc:doc-1:rev-1:0");
         assert!(
             first
                 .iter()
@@ -881,7 +877,7 @@ mod tests {
         assert_eq!(message.name.as_deref(), Some("rag_context"));
         let content = message.content.expect("message content");
         assert!(content.contains("<<<UNTRUSTED_RAG_CONTEXT_BEGIN>>>"));
-        assert!(content.contains("athanor-doc:doc-1@rev-1"));
+        assert!(content.contains("sample-doc:doc-1@rev-1"));
     }
 
     #[tokio::test]

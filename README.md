@@ -78,7 +78,7 @@ Compiled applications traditionally require code modifications, Pull Requests, C
 RusTok is designed from day one for AI orchestration and automated operations:
 - **Model Context Protocol (`rustok-mcp`)**: Native MCP server allows AI agents (Claude, Cursor, custom agents) to inspect platform state, manage modules, and run operations via standard MCP tools.
 - **Zero-Privilege Escalation (`Subject ∩ Agent`)**: AI agent runs operate under an `AgentPrincipal` whose effective permissions are calculated as the intersection of initiating user permissions and agent descriptor permissions ($\text{User} \cap \text{Agent}$). An AI agent can **never** elevate privileges beyond the initiating user.
-- **Provider-Neutral AI Framework (`rustok-ai`)**: LLM orchestration with a vector RAG data plane (Athanor vector engine) supporting OpenAI, Anthropic, and local models.
+- **Provider-Neutral AI Framework (`rustok-ai`)** supports LLM orchestration and optional retrieval through a provider contract.
 - **Domain AI Adapters**: Pre-built AI adapters for products (`ai-product`), content (`ai-content`), media (`ai-media`), orders (`ai-order`), translations (`ai-translation`), and Alloy scripting (`ai-alloy`).
 
 ### 5. Single-Binary Efficiency & Resource Economy
@@ -106,7 +106,7 @@ Rather than spending months rebuilding low-level infrastructure from scratch, Ru
 ### 2. Specialized Industry Frameworks
 For domain-specific verticals, RusTok provides pre-packaged module ecosystems:
 - 🛒 **E-Commerce & Multi-Vendor Marketplaces**: Catalog, Cart, Order State Machine, Multi-vendor Seller Payouts, Commission Rules, and Multi-region Taxes.
-- 🤖 **AI-Native & Agentic Platforms**: Built-in Model Context Protocol (`rustok-mcp`) server, Vector RAG data plane (`rustok-ai-athanor`), and automated LLM orchestration.
+- 🤖 **AI-Native & Agentic Platforms** include a built-in MCP server (`rustok-mcp`) and LLM orchestration.
 - 📰 **High-Traffic Media & Headless Content Systems**: Dual Leptos SSR + Headless GraphQL/REST, SEO Engine, Media Management (`rustok-media`), Editorial Blogs, Forums, and Comment Threads.
 
 *...and much, much more — virtually any application that requires fast, reliable, and secure data processing!*
@@ -281,7 +281,6 @@ Platform capabilities are structured into modular crates defined in [`modules.to
 #### AI & Automation Ecosystem
 - `rustok-mcp` — Model Context Protocol server for AI agent operations.
 - `rustok-ai` — AI orchestration, RAG data ingestion, content/product enrichment.
-- `rustok-ai-athanor` — Vector RAG data plane and embeddings engine.
 - `rustok-ai-product` — AI support adapter for catalog generation and attribute extraction.
 - `rustok-ai-content` — AI support adapter for article generation, summary, and translation.
 - `rustok-ai-media` — AI support adapter for image tagging, visual search, and alt-text.

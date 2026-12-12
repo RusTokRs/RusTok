@@ -1,38 +1,45 @@
-# rustok-ai-athanor
+# Athanor operator build
 
-For full public interface and operational contract definitions, see [CRATE_API.md](CRATE_API.md).
+This directory is an independent Cargo workspace. Its manifest and lock are
+the only build inputs that select the pinned Athanor libraries. Build from
+the RusToK checkout. The default executable reads a local project and has
+no AI runtime dependency, database service, HTTP listener or tenant menu.
 
-## Purpose
+## Build and run
 
-`rustok-ai-athanor` is the first-party adapter between the RusToK AI retrieval
-contract and the Athanor library. It keeps Athanor's embedded store and Tantivy
-index behind the RusToK AI retrieval and ingestion ports.
+From this directory, with access to the pinned upstream repository on the
+first build, run
 
-## Responsibilities
+```sh
+cargo build --locked --release -p rustok-ai-athanor --bin rustok-athanor
+target/release/rustok-athanor /path/to/indexed-project /path/to/new-private-report
+```
 
-- Build an Athanor-backed RAG provider from an explicit `RuntimeComposition`.
-- Publish deterministic RAG chunks into Athanor-owned canonical snapshots while
-  preserving previously published knowledge.
-- Run bounded Basic RAG searches through Athanor's canonical project search.
-- Expand ranked entity IDs into source-referenced atoms with document locators
-  and UTF-8 byte ranges.
-- Reject vector retrieval explicitly until Athanor's Phase 9 vector adapter is available.
+Use an existing, trusted project indexed with Athanor. For a new project
+run the upstream `ath index` in that project first. The viewer uses its
+`athanor.toml` and the latest canonical snapshot. JSONL is the default.
+For a project configured to use the embedded SurrealDB store, build with
+`--features surreal`.
 
-This is a support/capability crate, not a tenant-toggleable module and not a
-second storage implementation. SurrealDB and Tantivy remain owned by Athanor.
+Choose a new directory under an operator-only parent outside public assets.
+The command prints the path to `graph/index.html`. Open that local file to
+search nodes, filter relationships and inspect entity details. Keep the
+whole directory together. A new snapshot requires a new export.
 
-## Entry points
+Only use trusted project configurations and storage locations. The local
+operator must be authorized to read the entire project. Reports can contain
+sensitive paths, code metadata and diagnostics. They are local files, with
+no tenant filtering or authentication layer. On Unix the new directory is
+owner-only. On other systems use a private parent with appropriate ACLs.
+The viewer refuses to replace an existing path.
 
-- `AthanorRagAdapter`
-- `AthanorRagConfig`
-- `ATHANOR_SOURCE_ID`
+## Optional retrieval adapter
 
-Enable the `athanor` feature in the host that embeds the library. Add
-`athanor-surreal` when the Athanor project is configured for its embedded
-SurrealDB store; the default Athanor runtime remains JSONL-compatible.
+Enable `rag` in this workspace to compile `AthanorRagAdapter` against the
+RusToK AI retrieval and ingestion contracts. This does not change the
+ordinary RusToK server. The adapter requires a tenant-bound project,
+preserves source identity and rejects unavailable vector retrieval.
+The viewer does not ingest data or send prompts.
 
-## Documentation
-
-- [Module documentation](./docs/README.md)
-- [Implementation plan](./docs/implementation-plan.md)
-- [Platform documentation map](../../../docs/index.md)
+See [owner documentation](docs/README.md), [API](CRATE_API.md) and the
+[dedicated build decision](../../../DECISIONS/2026-12-12-standalone-athanor-build.md).

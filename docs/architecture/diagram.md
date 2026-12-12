@@ -96,7 +96,6 @@ graph TD
         OPT_CALLS["calls"]
         OPT_CALENDAR["calendar"]
         OPT_TASKS["tasks"]
-        OPT_DIGITAL_KEY["digital_key"]
         OPT_AI_MEDIA_CONNECTOR["ai_media_connector"]
         OPT_AI_ORDER_CONNECTOR["ai_order_connector"]
         OPT_AI_PRODUCT_CONNECTOR["ai_product_connector"]

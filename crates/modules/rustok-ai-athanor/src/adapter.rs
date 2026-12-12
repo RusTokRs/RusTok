@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
 use athanor_app::{
-    ProjectConfig, RuntimeComposition, SearchOptions, entity_text, search_project_with_composition,
+    RuntimeComposition, SearchOptions, entity_text, load_config, search_project_with_composition,
 };
 use athanor_core::{
     AtomicSnapshotPublication, CanonicalSnapshot, CanonicalSnapshotStore, KnowledgeStore,
@@ -91,7 +91,7 @@ impl AthanorRagAdapter {
 
     async fn load_snapshot(&self) -> RagResult<athanor_core::CanonicalSnapshot> {
         let root = canonical_root(&self.config.root).await?;
-        let config = load_project_config(&root).await?;
+        let config = load_config(&root).map_err(provider_error)?;
         let store = self
             .composition
             .init_store(&root, &config)
@@ -127,7 +127,7 @@ impl RagIngestionPort for AthanorRagAdapter {
         }
 
         let root = canonical_root(&self.config.root).await?;
-        let config = load_project_config(&root).await?;
+        let config = load_config(&root).map_err(provider_error)?;
         let store = self
             .composition
             .init_store(&root, &config)
@@ -411,18 +411,6 @@ async fn canonical_root(root: &Path) -> RagResult<PathBuf> {
     tokio::fs::canonicalize(root).await.map_err(provider_error)
 }
 
-async fn load_project_config(root: &Path) -> RagResult<ProjectConfig> {
-    let path = root.join(".athanor/config.toml");
-    if tokio::fs::try_exists(&path).await.unwrap_or(false) {
-        let raw = tokio::fs::read_to_string(&path)
-            .await
-            .map_err(provider_error)?;
-        toml::from_str(&raw).map_err(provider_error)
-    } else {
-        Ok(ProjectConfig::default())
-    }
-}
-
 fn provider_error(error: impl std::fmt::Display) -> RagError {
     RagError::Provider(error.to_string())
 }
@@ -439,8 +427,13 @@ mod tests {
 
     #[tokio::test]
     async fn publishes_and_retrieves_chunks_through_athanor_snapshot() {
-        let root = std::env::temp_dir().join(format!("rustok-rag-{}", Uuid::new_v4()));
-        std::fs::create_dir_all(&root).expect("test root should be created");
+        let dir = tempfile::tempdir().expect("test root should be created");
+        let root = dir.path().to_path_buf();
+        std::fs::write(
+            root.join("athanor.toml"),
+            "[storage]\npath = 'project-data'\n",
+        )
+        .expect("write configured storage path");
         let tenant_id = Uuid::new_v4();
         let adapter = Arc::new(AthanorRagAdapter::production(
             AthanorRagConfig::new(&root, tenant_id, 8).expect("config should be valid"),
@@ -467,12 +460,17 @@ mod tests {
         };
         let expected_chunks =
             chunk_document(&request.document, request.chunking).expect("chunking works");
+        let mut other_tenant = request.clone();
+        other_tenant.tenant_id = Uuid::new_v4();
+        assert!(coordinator.ingest(other_tenant).await.is_err());
+        assert!(!root.join("project-data").exists());
         let result = coordinator
             .ingest(request.clone())
             .await
             .expect("Athanor publication works");
 
         assert_eq!(result.source, request.document.source);
+        assert!(root.join("project-data").is_dir());
         assert_eq!(result.chunks, expected_chunks);
         let candidates = adapter
             .search(RagSearchRequest {
@@ -537,6 +535,6 @@ mod tests {
                 == Some("rev-2")
         }));
 
-        let _ = std::fs::remove_dir_all(root);
+        dir.close().expect("remove project fixture");
     }
 }

@@ -1,16 +1,17 @@
-# Athanor AI adapter documentation
+# Athanor ownership
 
-The adapter owns only the RusToK-facing boundary. Athanor owns project
-configuration, indexing, canonical snapshots, SurrealDB storage and Tantivy
-search. The adapter never exposes those implementation types through the AI
-contracts.
+[Build and operate the standalone tool](../README.md) from this directory's
+parent. The viewer delegates graph projection to the pinned Athanor
+application. Athanor owns project configuration, snapshots, storage,
+relationships and search. The output is a local derivative of a single
+snapshot. There is no registration in the RusToK module registry.
 
-The current integration is Basic RAG: structural expansion over canonical
-entities, provider-owned chunk publication into canonical snapshots, and
-lexical retrieval through Athanor's Tantivy-backed search. Vector retrieval
-remains an explicit capability gap until Athanor Phase 9 ships a concrete
-`VectorIndex` adapter.
+The optional library supports structural expansion, canonical chunk
+publication and lexical retrieval through the public Athanor application
+API. Both the report and the adapter read the same project configuration.
+Before switching an existing integration, check the selected storage path
+in `athanor.toml` against the existing canonical store. The adapter formerly
+looked at `.athanor/config.toml`. Reconcile any project-specific settings
+before publishing new data. The cutover never copies or deletes snapshots.
 
-## Related documents
-
-- [Implementation Plan](./implementation-plan.md)
+See the [implementation plan](implementation-plan.md) for verification.

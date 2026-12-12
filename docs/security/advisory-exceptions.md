@@ -29,24 +29,6 @@ waiver must also fail the gate.
 
 ## Active Exceptions
 
-### RUSTSEC-2026-0253 — `lru` lack of panic safety in `LruCache::pop()`
-
-| Field | Value |
-|---|---|
-| Severity | Unsound |
-| Risk | Potential use-after-free or double-free in `LruCache::pop()` if a key's `Drop` panics during eviction under `catch_unwind` |
-| Patched version | `lru >= 0.18.2`; the transitive dependency is constrained to `lru 0.16.4` by upstream `async-graphql 7.2.1` and `tantivy 0.22` |
-| Repository policy location | `deny.toml`, `.cargo/audit.toml` |
-| Accountable owner | Platform security / dependency maintainers |
-| Dependency path | Transitive dependency via `async-graphql 7.2.1` and `tantivy 0.22` |
-| Reachability | Neither `async-graphql` nor `tantivy` use panicking `Drop` types as cache keys; panics in RusToK domain keys are not caught with unwinding suppression |
-| Compensating controls | RusToK uses standard structured error handling without panicking drop types; cache keys in GraphQL and search engines are primitive strings and integers |
-| Remediation | Upgrade `async-graphql` and `tantivy` when upstreams adopt `lru >= 0.18.2` or release non-breaking patch releases |
-| Approved | 2026-10-01, transitive dependency exception |
-| Expires | 2026-11-01 |
-| Evidence required | `cargo audit` and `cargo deny check` output, inverse dependency tree via `cargo tree -i lru` |
-| Upstream advisory | <https://rustsec.org/advisories/RUSTSEC-2026-0253.html> |
-
 ### RUSTSEC-2026-0249 — `smartstring` unmaintained (archived repository)
 
 | Field | Value |
@@ -65,61 +47,17 @@ waiver must also fail the gate.
 | Evidence required | `cargo audit` and `cargo deny check` output, inverse dependency tree via `cargo tree -i smartstring`, and feature-edge confirmation via `cargo tree -e features -i compact_str` |
 | Upstream advisory | <https://rustsec.org/advisories/RUSTSEC-2026-0249.html> |
 
-### RUSTSEC-2026-0391 — `zstd` context reuse data leak with `with_context`
-
-| Field | Value |
-|---|---|
-| Severity | Medium |
-| Risk | Input/output data from an abandoned stream can leak into the next stream on a reused context |
-| Patched version | `zstd >= 0.14.3`; constrained to `zstd 0.13.3` by `tantivy-sstable 0.7.0` |
-| Repository policy location | `deny.toml, .cargo/audit.toml` |
-| Accountable owner | Platform security / dependency maintainers |
-| Dependency path | Transitive dependency via `tantivy-sstable 0.7.0` -> `tantivy-columnar` -> `tantivy 0.26.2` in `athanor-search-tantivy` |
-| Reachability | RusToK and `tantivy-sstable` do not use `with_context` to reuse zstd contexts across different sessions or user boundaries; tantivy creates dedicated reader/writer structures |
-| Compensating controls | Search index compression is handled through tantivy internal sstable writers with distinct lifecycles; no cross-tenant context reuse |
-| Remediation | Upgrade `tantivy` and `tantivy-sstable` when upstream updates to `zstd >= 0.14.3` |
-| Approved | 2026-10-28, transitive dependency exception |
-| Expires | 2027-01-28 |
-| Evidence required | `cargo audit` and `cargo deny check` output, inverse dependency tree via `cargo tree -i zstd` |
-| Upstream advisory | <https://rustsec.org/advisories/RUSTSEC-2026-0391.html> |
-
-### RUSTSEC-2026-0398 — `zstd` `Seekable::decompress` vector length extension beyond capacity
-
-| Field | Value |
-|---|---|
-| Severity | Medium |
-| Risk | `Seekable::decompress` sets vector length beyond capacity on offsets past end |
-| Patched version | `zstd >= 0.14.3`; constrained to `zstd 0.13.3` by `tantivy-sstable 0.7.0` |
-| Repository policy location | `deny.toml, .cargo/audit.toml` |
-| Accountable owner | Platform security / dependency maintainers |
-| Dependency path | Transitive dependency via `tantivy-sstable 0.7.0` -> `tantivy-columnar` -> `tantivy 0.26.2` in `athanor-search-tantivy` |
-| Reachability | `tantivy-sstable` does not call `Seekable::decompress`; it uses block-level streaming decompression with verified segment sizes |
-| Compensating controls | Tantivy index segments are verified with internal checksums before decompression |
-| Remediation | Upgrade `tantivy` and `tantivy-sstable` when upstream updates to `zstd >= 0.14.3` |
-| Approved | 2026-10-28, transitive dependency exception |
-| Expires | 2027-01-28 |
-| Evidence required | `cargo audit` and `cargo deny check` output, inverse dependency tree via `cargo tree -i zstd` |
-| Upstream advisory | <https://rustsec.org/advisories/RUSTSEC-2026-0398.html> |
-
-### RUSTSEC-2026-0403 — `zstd` uninitialized memory exposed during legacy frame decompression
-
-| Field | Value |
-|---|---|
-| Severity | Medium |
-| Risk | Stale heap memory exposed if streaming decompression of a legacy frame fails |
-| Patched version | `zstd >= 0.14.3`; constrained to `zstd 0.13.3` by `tantivy-sstable 0.7.0` |
-| Repository policy location | `deny.toml, .cargo/audit.toml` |
-| Accountable owner | Platform security / dependency maintainers |
-| Dependency path | Transitive dependency via `tantivy-sstable 0.7.0` -> `tantivy-columnar` -> `tantivy 0.26.2` in `athanor-search-tantivy` |
-| Reachability | Tantivy writes only modern zstd frames using standard frame headers; legacy zstd v0.x frames are never generated or processed |
-| Compensating controls | All index files are created and read by the same tantivy engine version; untrusted raw zstd frames are not accepted from external requests |
-| Remediation | Upgrade `tantivy` and `tantivy-sstable` when upstream updates to `zstd >= 0.14.3` |
-| Approved | 2026-10-28, transitive dependency exception |
-| Expires | 2027-01-28 |
-| Evidence required | `cargo audit` and `cargo deny check` output, inverse dependency tree via `cargo tree -i zstd` |
-| Upstream advisory | <https://rustsec.org/advisories/RUSTSEC-2026-0403.html> |
-
 ## Closed Exceptions
+
+### RUSTSEC-2026-0253, RUSTSEC-2026-0391, RUSTSEC-2026-0398, RUSTSEC-2026-0403 — retrieval dependency exceptions
+
+| Field | Value |
+|---|---|
+| Closed | 2026-12-12 |
+| Original scope | The shared lock included the graph tool's Tantivy dependencies. The lru exception also covered async-graphql and expired on 2026-11-01. |
+| Closure reason | The [dedicated build](../../DECISIONS/2026-12-12-standalone-athanor-build.md) isolates the Tantivy graph. Its rationale cannot cover other consumers in the platform lock. |
+| Remaining dependencies | The platform still resolves lru through async-graphql and zstd through Arrow and Lance. Closing the exceptions makes these paths subject to checks again. It does not establish that the advisories have been patched. |
+| Policy cleanup | Removed the four ignores from both platform policies. No waiver carries over to the dedicated build. |
 
 ### RUSTSEC-2026-0367, RUSTSEC-2026-0368, RUSTSEC-2026-0369 — `zip` archive extraction defects
 

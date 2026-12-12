@@ -225,24 +225,13 @@ tasks in R0-R4. The current wave exposes embeddings, reranking, and local
 FastEmbed engine entrypoints only. Remote Alloy transport remains owned by the
 `rustok-ai-alloy` plan.
 
-### RAG v0.1 architecture track
+### Provider-neutral retrieval
 
-The next RAG slice is planned as two deployment profiles behind one
-`rustok-ai` retrieval contract:
-
-- **Basic RAG** owns source references, source versions, citations and
-  structure-aware retrieval through Athanor's document/atom graph. Tantivy
-  provides lexical candidates and metadata filters, while optional Rig
-  reranking improves the result set. A task profile enables the path through
-  `metadata.rag.enabled`; the host registers `SharedAiRagRetrievalPort`, and
-  retrieved evidence is injected as explicitly delimited untrusted context,
-  never as a system instruction.
-- **Semantic RAG** is reserved for Rig embeddings and an Athanor vector-index
-  adapter. Athanor currently exposes the `EmbeddingProvider` and `VectorIndex`
-  core ports, but its concrete vector implementation is still a planned Phase
-  9 slice. Additional Athanor modules may provide parsers, connectors,
-  embedding providers or retrieval strategies; no `pgvector` installation is
-  required.
+The host may register a `SharedAiRagRetrievalPort`. Tasks explicitly requesting
+retrieval must fail if that binding is absent. Ordinary AI operation requires
+no graph engine. Keep source identities, revisions, citations and bounded
+untrusted context in the public AI contracts. See the
+[build boundary](../../../../DECISIONS/2026-12-12-standalone-athanor-build.md).
 
 The provider-neutral layer now also exposes `RagDocument`,
 `RagChunkingPolicy`, `RagChunk`, and `chunk_document`. Chunk ids are stable for
@@ -253,15 +242,8 @@ calling the provider-owned `RagIngestionPort`; the provider remains responsible
 for durable publication and vector indexes. `RagEmbeddingCoordinator` now
 validates bounded chunk batches, preserves chunk identity and dimensions, and
 delegates to `RagEmbeddingPort`; `RigRagEmbeddingProvider` adapts the existing
-Rig embedding entrypoint under the `server` feature. Athanor remains responsible
-for durable embedding/index publication, so document storage and vector
-ownership stay out of RusToK.
-
-The base AI schema remains provider-neutral. `rustok-search` keeps ownership
-of its own FTS/trigram read model; RAG does not reuse Search tables. Version
-0.1 uses embedded Athanor as the lexical and structural data plane. Semantic
-vector retrieval follows the Athanor Phase 9 adapter and future external
-providers must be added behind the same retrieval contract.
+Rig embedding entrypoint under the `server` feature. The provider owns
+durable publication. Search retains its own FTS and trigram read model.
 
 ## Verification
 

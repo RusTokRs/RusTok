@@ -115,6 +115,7 @@ members = [
 ]
 default-members = []
 exclude = [
+    "crates/modules/rustok-ai-athanor",
     "crates/utils/serde-columnar-vendored",
     "crates/utils/fluent-bundle-vendored",
     "crates/utils/fluent-syntax-vendored",
@@ -490,10 +491,6 @@ rustok-ai-order = { path = "crates/modules/rustok-ai-order" }
 rustok-ai-product = { path = "crates/modules/rustok-ai-product" }
 rustok-ai-media = { path = "crates/modules/rustok-ai-media" }
 rustok-ai-alloy = { path = "crates/modules/rustok-ai-alloy" }
-athanor-app = { git = "https://github.com/RusTokRs/Athanor.git", rev = "a24d2d017f76c1fe702ebd81771c7e602bfc3099" }
-athanor-core = { git = "https://github.com/RusTokRs/Athanor.git", rev = "a24d2d017f76c1fe702ebd81771c7e602bfc3099" }
-athanor-domain = { git = "https://github.com/RusTokRs/Athanor.git", rev = "a24d2d017f76c1fe702ebd81771c7e602bfc3099" }
-athanor-runtime-defaults = { git = "https://github.com/RusTokRs/Athanor.git", rev = "a24d2d017f76c1fe702ebd81771c7e602bfc3099" }
 rustok-telemetry = { path = "crates/libs/rustok-telemetry" }
 rustok-test-utils = { path = "crates/utils/rustok-test-utils" }
 rustok-storage = { path = "crates/utils/rustok-storage" }

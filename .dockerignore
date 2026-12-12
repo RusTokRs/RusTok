@@ -1,4 +1,6 @@
 .git
+.athanor
+crates/modules/rustok-ai-athanor
 .github
 .idea
 .vscode

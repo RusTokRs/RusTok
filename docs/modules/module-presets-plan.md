@@ -11,10 +11,10 @@ language: markdown
 
 - Decision: [Module presets and installation defaults](../../DECISIONS/2026-12-08-module-presets.md).
 - Original planning baseline (2026-12-08) was `412b3ef775e7d8968d226ff42b8869f5532c54d6`.
-- **0 / 10 full acceptance stages closed** as of 2026-12-12. The catalog, initial preview, four automatic AI connectors and a limited additive build queue exist. Local commit `599a1fff1d` passes release feature selection for exact Core and the dedicated Digital Keys profile. HTTP and CLI apply still lack deployment support.
-- **Pilot and next target:** [Core and Digital Keys](#current-pilot-and-digital-keys). Let the in-flight 12/14-owner baseline finish. Reconcile native build membership before accepting or retesting the 12/15-owner target.
+- **0 / 10 full acceptance stages closed** as of 2026-12-12. The catalog, initial preview, four automatic AI connectors and a limited additive build queue exist. All three pilot manifests pass server feature selection. HTTP and CLI apply still lack deployment support.
+- **Pilot and next target.** Follow [Core and Digital Keys](#current-pilot-and-digital-keys). Verify Core (12), generic Digital Keys (15) and the project variant (16) separately. The earlier 14-owner fixture cannot establish either current Digital Keys target.
 - **Reducing modules and connectors.** Start with the [execution order](#83-execution-order). The target is zero separately installed first-party modules whose only job is to connect two owners. The current four AI connectors remain governed by the accepted decision until the replacement is approved and each operation is verified.
-- [Review evidence](#composition-review-on-2026-12-12) records the pre-fix baseline. The current pilot records newer evidence; the ten MP stages remain the full acceptance record.
+- [Current selector results](#selector-recheck-for-the-seven-profiles) supersede the [initial review](#composition-review-on-2026-12-12) for feature selection. The ten MP stages remain the full acceptance record.
 
 This is the separate feature plan for functional module sets, initial composition, optional infrastructure selection and demo content. It complements the [module control-plane plan](module-control-plane-consolidation-plan.md) and [installer owner plan](../../crates/utils/rustok-installer/docs/implementation-plan.md); it does not replace them, their lifecycle work, or any audit ledger. Track preset delivery here; owner plans link here rather than maintain competing checklists.
 
@@ -34,10 +34,55 @@ The initial 14-owner baseline did not include Media. The revised compositions
 still use external Next.js Admin without an embedded storefront. Keep the
 Distribution posting adapter and external Magento integration unchanged.
 
-- [x] **Feature selection:** CLI selects Core and the dedicated target without enabling unrelated application modules. Verified by the scoped Manifest and release CLI tests. This evidence does not establish the compiled registry, dependency isolation or deployment.
+- [x] **Feature selection.** The release CLI selects the server features for Core and both Digital Keys variants. See the [selector recheck](#selector-recheck-for-the-seven-profiles). The compiled registry, dependency isolation and deployment still need verification.
+- [ ] **Repair the release regression.** The [CLI test](../../crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs)
+  `dedicated_keys_release_adds_only_two_modules_to_core` still expects
+  14 entries and omits `mod-media`. Replace that assumption with three
+  exact-set assertions. Preserve all 12 Core specifications. Generic
+  adds only `digital_key`, `accounting` and `media`. The project variant
+  adds only `digiseller_connector` to generic. Verify both manifest slugs
+  and selected features, including the absence of AI, Flex and DigiSeller
+  from the generic selection. Verify callback routes separately in both
+  deployments with and without an authorized seller binding.
 - [ ] **Fresh deployment acceptance:** build and start each reviewed target against a separate disposable PostgreSQL database. Verify the registry after migration and restart (12 Core, 15 generic, 16 project), Core auth and Outbox, no embedded storefront, and no active optional infrastructure. No demo data. Record failures before widening the test matrix.
 - [ ] **One business flow:** on the dedicated target, import synthetic keys, issue a test unit, post its document through the existing Accounting adapter, and replay posting to verify no duplicates. Verify the document in the existing Admin workspace. No live Magento, provider traffic or new connector module is needed for this first pass.
 - [ ] **Installer execution:** carry the reviewed composition into the existing owner-controlled bundle rollout and verify apply, convergence and recovery before calling this a supported installer path. Until then retain the HTTP/CLI refusal and use the documented explicit build for the pilot.
+
+## Standalone Athanor build
+
+Use the [dedicated Cargo manifest](../../crates/modules/rustok-ai-athanor/Cargo.toml)
+for this tool. It is a separate build, outside the ten functional presets
+and seven platform manifests. [The operator guide](../../crates/modules/rustok-ai-athanor/README.md)
+explains how to view an indexed project's graph locally. The
+[decision](../../DECISIONS/2026-12-12-standalone-athanor-build.md) supersedes
+the earlier default retrieval provider choice.
+
+- [x] Keep upstream dependencies and a separate lock inside the tool. The
+  platform workspace excludes the package. Ordinary AI has neutral retrieval
+  contracts and no automatic project access. Only the standalone workspace
+  can opt into its `rag` adapter.
+- [x] Check the platform lock, dependencies and module manifests with
+  `python3 scripts/architecture_dependency_guard.py`. Adding a tenant entry,
+  optional dependency or automatic connector would violate isolation.
+  Do not list the tool in the installer, discovery catalog, module manager,
+  navigation, seeds or ordinary images.
+- [x] Resolve normal and build dependencies offline with a registry cache
+  and no Cargo Git checkout. The default server, Admin, Storefront,
+  Distribution, AI server and the three pilot server selections resolve
+  without the tool. No upstream packages remain in the platform lock.
+- [x] Run the [dedicated tests](../../crates/modules/rustok-ai-athanor/docs/implementation-plan.md)
+  independently. With local JSONL storage, the executable produced an
+  interactive report from a synthetic indexed project, failed on a missing
+  index and refused to replace existing output. A local graph is private to
+  the project operator. There is no shared platform dashboard route.
+
+Isolation evidence on the working tree based on `fed529456d` (2026-12-12)
+includes all 248 platform workspace members, seven manifests, eight
+offline dependency selections and three architecture regression tests.
+The separate lock contains the adapter and 27 upstream packages. The main
+lock contains none of them. Use `python3 scripts/verify/test-standalone-build-isolation.py`
+to exercise the negative fixtures. No platform deployment or SurrealDB
+runtime was exercised in this check.
 
 ## 1. Accepted product rules
 
@@ -521,14 +566,17 @@ cargo test -p rustok-server --no-default-features --test platform_composition_bu
    across preview, candidate, [release CLI](../../crates/libs/rustok-manifest/src/bin/rustok-release-composition.rs)
    and [worker](../../crates/workers/rustok-static-distribution-worker/src/job/native_plan.rs).
    The CLI, server and worker now call `composition_roots` with the requested
-   embedding flags. CLI checks passed for both pilot profiles; exact parity for
-   additional targets and embedded surfaces still needs verification.
+   embedding flags. The [selector recheck](#selector-recheck-for-the-seven-profiles)
+   passed for all three pilots. Verify worker and server parity separately.
    Keep live membership admission separate from feature selection. Automate the
    [matrix below](#composition-review-on-2026-12-12) and require zero unexpected
    or missing runtime features for supported targets. Test Admin and Storefront
    independently as well as together. Break the unconditional
    `embed-admin → richtext-assets → mod-content` edge while retaining editor
-   assets when needed.
+   assets when needed. Start with Core plus embedded Admin and CRM plus
+   embedded Admin. Neither selection requests Content. Use Blog as the
+   positive control and exercise the rich-text editor in the built client.
+   Do not fix the negative cases by adding Content to Core or the CRM preset.
 5. **MP-03 and MP-05. Prove Core isolation.** Trace the normal and build
    dependency graphs beyond server aliases. The [server](../../apps/server/Cargo.toml)
    links Flex and Iggy infrastructure, [Modules](../../crates/modules/rustok-modules/Cargo.toml)
@@ -682,14 +730,43 @@ exposed a second failure. The check missed all four features inside
 `native-default-connectors`. Preserve the shipped tenant choices when fixing
 both checks.
 
-Reproduce the Core failure using the checked-in twelve-owner fixture. The
-selector currently rejects 40 unexpected modules. After remediation it must
-accept the fixture with no optional runtime roots.
+### Selector recheck for the seven profiles
+
+At `fed529456d` the release CLI matched the expected local `mod-*` feature
+sets for all [seven checked-in profiles](#81-baseline-and-success-criteria).
+This comparison covers modules with a corresponding server feature.
+Each of the three pilot manifests selects `redis-cache` and `mod-translation`. Generic
+Digital Keys adds Accounting, Media and Digital Keys. The project variant
+adds only DigiSeller to that set. Reproduce those three checks with
 
 ```sh
-cargo run --locked -p rustok-manifest --bin rustok-release-composition -- \
-  server modules.browser-smoke.toml apps/server/Cargo.toml
+for manifest in modules.browser-smoke.toml modules.digital-keys.toml modules.digital-keys-digiseller.toml
+do
+  cargo run --locked -p rustok-manifest --bin rustok-release-composition -- \
+    server "$manifest" apps/server/Cargo.toml || exit 1
+done
 ```
+
+The same CLI was exercised with temporary manifests for the ten presets.
+The 2,048 choices produced 1,536 distinct module sets per embedding mode.
+Run each unique set once and weight it by the number of choices it represents.
+Use empty tenant defaults to isolate build selection. Compare the expanded
+local `mod-*` roots against every selected owner with a corresponding
+server feature. The CLI rejects extras. Check missing roots independently.
+
+| Embedded Leptos surfaces | Exact feature matches | Rejected for extra Content |
+| --- | ---: | ---: |
+| Neither | 2,048 | 0 |
+| Storefront only | 2,048 | 0 |
+| Admin only | 1,792 | 256 |
+| Admin and Storefront | 1,792 | 256 |
+
+All 256 selections without Website, Blog or Community omit Content.
+Embedding Admin adds it through `richtext-assets`. Fix that edge and
+require 2,048 matches in each row. Preserve the four embedding modes as separate
+test dimensions. This experiment checked local feature selection only.
+The full Cargo graph, compiled registry, assets, database boot, tenant
+policy and live rollout remain separate acceptance gates.
 
 ## 8. Removing unnecessary connector modules
 
@@ -707,7 +784,7 @@ The decision still governs existing installations and tests. Follow the
 ### 8.1 Baseline and success criteria
 
 Count separately what an operator installs, what Cargo links, and which
-operations are available. At `d567218be3f5648f99c79a85c97596ae8c967a95` the
+operations are available. At `fed529456d5b593a25778965a4947b7063e12c03` the
 first-party pair modules are `ai_order_connector`, `ai_blog_connector`,
 `ai_product_connector` and `ai_media_connector`. They contribute factories.
 The business records belong to Order, Blog, Product and Media. AI owns the
@@ -715,17 +792,24 @@ runs. Tenant choices about these integrations are real state.
 
 | Checked-in profile | Current entries | Pair entries | Defaults for the pairs | Entries after only these removals |
 | --- | ---: | ---: | --- | ---: |
-| `modules.toml` | 71 | 4 | All four on | 67 |
+| `modules.toml` | 70 | 4 | All four on | 66 |
 | `modules.toml.example` | 71 | 4 | Media pair off, other three on | 67 |
 | `modules.runtime-local.toml` | 56 | 4 | All four on | 52 |
 | `modules.local.toml` | 15 | 0 | None | 15 |
 | `modules.browser-smoke.toml` | 12 | 0 | None | 12 |
+| `modules.digital-keys.toml` | 15 | 0 | None | 15 |
+| `modules.digital-keys-digiseller.toml` | 16 | 0 | None | 16 |
+
+The stock manifest previously included Digital Keys. Moving that owner to
+a dedicated build explains the change from 71 to 70. Count no AI migration
+credit for it. Neither Digital Keys profile includes Flex. Run the field
+editing cases in section 8.4 with an explicit additional Flex selection.
 
 The following arithmetic uses the [ten preset roots](#2-initial-preset-catalog-owner-source-pending-verification),
 Core, AI, transitive dependencies and co-requisites. No custom choices,
 Alloy or Iggy. The last column subtracts only the derived pairs. These
-are expectations from source metadata, independent of the failing release
-selector in [section 7](#composition-review-on-2026-12-12).
+are expectations from source metadata. Check the selected feature sets
+separately using the [composition review](#composition-review-on-2026-12-12).
 
 | Selection with AI | Current | Pair operations to preserve | Target |
 | --- | ---: | --- | ---: |
@@ -784,6 +868,7 @@ and [integration settings](../architecture/settings.md).
 | Is the same operation useful in several screens? | Use a shared control with an optional callback. Accept the smallest typed input and return a result to the caller. | Blog and Forum request a text suggestion. Neither needs a dedicated AI module. |
 | Is one owner accepting multiple contributions of the same shape? | Reuse its typed registration pattern. Validate keys before publishing extensions. | [SEO targets](../../crates/libs/rustok-seo-targets/src/lib.rs) accept providers from several owners and reject duplicate slugs. |
 | Does the capability own durable state, delivery guarantees or an independent operational lifecycle? | Keep the real owner and verify its own lifecycle. | AI owns providers and runs. Flex owns field definitions. `iggy_connector` owns delivery responsibilities and needs a drain. A suffix is insufficient evidence for deletion. |
+| Does the module implement a separately selected external protocol? | Keep its explicit selection and prove the generic deployment works without it. | [DigiSeller](../../crates/modules/rustok-digiseller-connector/docs/README.md) verifies signed supplier requests and payments. It requires Digital Keys. Installing Digital Keys alone must never expose supplier callbacks. |
 
 For a new pair, first try the existing provider port directly. If the
 request or reply differs, adapt it once at the [distribution boundary](../../crates/modules/rustok-distribution/src/lib.rs).
@@ -805,8 +890,8 @@ isolation and tests. Fold single-consumer forwarding code into its owner
 when that preserves independent builds. Keep a shared contract when removing
 it would link another runtime. [AI translation](../../crates/modules/rustok-ai-translation/README.md)
 already supplies machine translation without a module entry. Preserve manual
-translation when AI is absent. Verify the optional Athanor backend and the
-neutral sandbox independently. Avoid introducing an integration manager,
+translation when AI is absent. Verify the neutral sandbox independently.
+Avoid introducing an integration manager,
 another catalog, a table of enabled pairs, a generic event bus or runtime
 schema discovery to replace four small adapters.
 
@@ -1088,7 +1173,7 @@ a module to the manifest. Compare with the existing Digital Keys binding.
 
 | Surface | Files to inspect and reconcile |
 | --- | --- |
-| Selection and defaults | Five profiles in section 8.1, package `rustok-module.toml` files, [Manifest](../../crates/libs/rustok-manifest/src/) types, validation, connector rules, native build and release CLI, [catalog and preview](../../apps/server/src/modules/manifest/) |
+| Selection and defaults | All profiles in section 8.1, package `rustok-module.toml` files, [Manifest](../../crates/libs/rustok-manifest/src/) types, validation, connector rules, native build and release CLI, [catalog and preview](../../apps/server/src/modules/manifest/) |
 | Cargo and execution | Workspace `Cargo.toml` and `Cargo.lock`, [server](../../apps/server/Cargo.toml), [Distribution](../../crates/modules/rustok-distribution/Cargo.toml) features and registry, [CLI registry](../../crates/utils/rustok-cli-registry/Cargo.toml), [worker](../../crates/workers/rustok-static-distribution-worker/src/job/) `native_plan.rs`, `native_server.rs` and `workspace.rs` |
 | Policy and transport | Modules `definition.rs`, `policy.rs` and lifecycle writer, [installer preview](../../apps/server/src/controllers/installer.rs), CLI, GraphQL [types](../../apps/server/src/graphql/types.rs) and [queries](../../apps/server/src/graphql/queries.rs), schema, generated operations and error messages |
 | Screens and guards | [Leptos dependency dialog](../../apps/admin/src/features/modules/components/composition_dependency_dialog.rs), [Next.js modules](../../apps/next-admin/src/features/modules/components/modules-list.tsx), localized labels, policy cache, API tests, task selectors, owner UI and GraphQL contracts |
@@ -1134,7 +1219,7 @@ the evidence already collected. Capture failures before changing guards.
 ```sh
 rg -n 'automatic_connector|ai[_-](order|blog|product|media)[_-]connector|native-default-connectors|is_dependency_gated_connector' \
   --glob '!*.md' --glob '!target/**'
-cargo test --locked -p rustok-manifest --lib
+cargo test --locked -p rustok-manifest --lib --bin rustok-release-composition
 cargo test --locked -p rustok-modules --no-default-features --lib presets::tests
 cargo test --locked -p rustok-modules --test policy_commit_guard_sqlite native_ai_connectors_follow_owner_toggles_and_preserve_opt_out
 node --test scripts/ci/modules-manifest-features.test.mjs
@@ -1145,8 +1230,8 @@ npm run verify:manifest
 
 **Pilot and pair checks**
 
-Run each existing connector test suite before
-removing that crate. In the same change run its relocated tests under the
+Run each existing connector test suite before removing that crate.
+In the same change run its relocated tests under the
 surviving owner with the appropriate features. Check the number and names
 of tests executed. A filter matching zero tests is a failure.
 
@@ -1169,6 +1254,33 @@ npm run verify:ai-media:fba
 npm run verify:blog:ai-richtext-boundary
 ```
 
+### Checks to repair before moving Blog
+
+At `fed529456d` both checks below failed on the current sources while
+their fixture suites passed. Repair the tests and the guards together.
+Run each guard on the real checkout as well as its fixtures. Preserve
+Blog's optional membership and draft protections.
+
+- [ ] **Optional Admin packaging.** [The Blog Admin check](../../scripts/verify/verify-blog-admin-boundary.mjs)
+  expects unconditional forwarding for `csr`, `hydrate` and `ssr`. The
+  [Admin manifest](../../apps/admin/Cargo.toml) selects the optional dependency
+  through `ui-blog` and forwards `rustok-blog-admin?/csr` and its two peers.
+  Verify that Blog stays absent when omitted and receives the matching mode
+  when selected. Test a missing forward and an unconditional dependency
+  that pulls Blog into Core. Update `test:verify:blog:admin-boundary`
+  (22 fixture tests passed on the baseline).
+- [ ] **Editorial writer location.** [The rich-text check](../../scripts/verify/verify-blog-ai-richtext-boundary.mjs)
+  and [its evidence](../../crates/modules/rustok-blog/contracts/evidence/blog-ai-richtext-boundary.json)
+  look for `update_editorial_draft` in `commands.rs`. The implementation is
+  in [commands/editorial.rs](../../crates/modules/rustok-blog/src/services/post/commands/editorial.rs).
+  Check each invariant in its owning source, including shared checks left
+  in the parent. Test a missing writer, bypassed draft guard and publication
+  attempt. Update `test:verify:blog:ai-richtext-boundary` (seven fixture
+  tests passed on the baseline). Move the connector-specific paths again
+  with the Blog conversion.
+
+### Evidence for each completed operation
+
 Also run scoped checks for changed owner packages, the actual Installer,
 worker, GraphQL and CLI paths, mounted client behavior, PostgreSQL lifecycle
 and recovery. Use [the verification guide](../verification/README.md).
@@ -1182,3 +1294,4 @@ MP gate for missing runtime, client or rollout evidence.
 | Date and main SHA | Operation and MP stage | Before → after modules, crates and features | Saved intent and work reconciled | Commands, test counts and observed results | Blocker or next action |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-12, `d567218be3` | Baseline for MP-02/03/05 | Four AI pair modules and four pair crates remain | No conversion performed | Metadata counts in section 8.1 | P0, decision and behavior tests pending |
+| 2026-12-12, `fed529456d` | MP-02/03/05 recheck | Four pairs remain. Stock membership changed independently to 70. | No conversion performed | 23 Manifest library tests, 5 of 6 release CLI tests, 8 feature tests and 7 removal tests passed. See [selector results](#selector-recheck-for-the-seven-profiles). | Repair the 14-owner expectation, the six tenant-default edges still rejected by `verify:manifest`, embedded Admin selection and [two Blog checks](#checks-to-repair-before-moving-blog). |

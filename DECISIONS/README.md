@@ -53,6 +53,7 @@ Non-ADR plans and research documents do not belong in this registry.
 
 | ADR | Title | Decision status | Implementation status | Relations |
 | --- | --- | --- | --- | --- |
+| [2026-12-12](./2026-12-12-standalone-athanor-build.md) | Dedicated Athanor build | Accepted | Implemented | Supersedes [Athanor-owned RAG data plane](./2026-07-18-rag-postgres-capability-profiles.md) |
 | [2026-12-11](./2026-12-11-rbac-role-assignment-history.md) | RBAC operator role-assignment history | Accepted | In progress | Extends [Owner-local operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) and [Tenant Parent Cascade and Cross-Owner Lock Admission](./2026-12-03-tenant-parent-cascade-lock-admission.md) |
 | [2026-12-09](./2026-12-09-forum-route-deletion-generations.md) | Forum route disclosure follows the current deletion generation | Accepted | In progress | Extends [Topic restoration](./2026-11-26-forum-topic-restore-solution-replay.md) |
 | [2026-12-09](./2026-12-09-digital-key-custody.md) | Digital key custody and external invoice intake | Accepted | In progress | Extends [Owner-Local Operations](./2026-12-04-owner-local-operations-and-justified-derived-infrastructure.md) |
@@ -248,7 +249,7 @@ Non-ADR plans and research documents do not belong in this registry.
 | [2026-07-21](./2026-07-21-groups-owner-and-feature-provider-boundary.md) | Groups owner and feature-provider boundary | Accepted | Not tracked | — |
 | [2026-07-18](./2026-07-18-storage-physical-owner-media-facade.md) | Storage as the physical file owner and Media as the media facade | Superseded | Not applicable | Superseded by [Direct object-store runtime and owner-local lifecycle](./2026-07-22-direct-object-store-runtime-owner-local-lifecycle.md) |
 | [2026-07-18](./2026-07-18-repository-connector-module-github-first.md) | Repository connector module with GitHub as the first provider | Accepted | Not tracked | — |
-| [2026-07-18](./2026-07-18-rag-postgres-capability-profiles.md) | Athanor-owned RAG data plane | Accepted | Not tracked | — |
+| [2026-07-18](./2026-07-18-rag-postgres-capability-profiles.md) | Athanor-owned RAG data plane | Superseded | Not tracked | Superseded by [dedicated Athanor build](./2026-12-12-standalone-athanor-build.md) |
 | [2026-07-18](./2026-07-18-artifact-declarative-ddl-boundary.md) | Artifact declarative DDL boundary | Accepted | Not tracked | — |
 | [2026-07-17](./2026-07-17-typed-tenant-resolution.md) | Typed tenant resolution boundary | Accepted | Not tracked | — |
 | [2026-07-17](./2026-07-17-sealed-typed-event-families.md) | Sealed typed event families | Accepted | Not tracked | — |

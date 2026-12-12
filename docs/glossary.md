@@ -23,7 +23,7 @@ An authorization identity assigned to an AI agent invocation (`rustok-ai`). Effe
 The dynamic business logic and scripting extension layer ([`crates/modules/alloy`](../crates/modules/alloy/README.md)). Alloy runs sandboxed Rhai/WASM scripts (`rustok-sandbox`) for on-the-fly business rules, ETL data cleansing, and instant API/webhook integration without redeploying server binaries.
 
 ### Athanor
-The native vector RAG (Retrieval-Augmented Generation) data plane and embedding engine inside `rustok-ai` (`rustok-ai-athanor`), providing semantic search and vector indexing directly attached to database engines.
+An independent project analysis tool with a [dedicated operator build](../crates/modules/rustok-ai-athanor/README.md). Ordinary AI and application profiles exclude it.
 
 ---
 

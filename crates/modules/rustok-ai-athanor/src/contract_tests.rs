@@ -17,7 +17,7 @@ fn crate_api_defines_minimal_contract_sections() {
     }
 }
 
-#[cfg(feature = "athanor")]
+#[cfg(feature = "rag")]
 #[test]
 fn athanor_config_validation_and_constants() {
     use crate::{ATHANOR_SOURCE_ID, AthanorRagConfig};

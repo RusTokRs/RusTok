@@ -147,7 +147,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
   contract; persisted role-user queries remain module-owned. These boundaries
   and their remaining verification gates are recorded in the RBAC local plan.
 - [MCP Capability Documentation](../crates/modules/rustok-mcp/docs/README.md)
-- [AI Capability Documentation](../crates/modules/rustok-ai/docs/README.md) — provider-neutral RAG ingestion and Athanor data plane
+- [AI Capability Documentation](../crates/modules/rustok-ai/docs/README.md) — provider-neutral RAG ingestion and retrieval
 - [Content Module Documentation](../crates/modules/rustok-content/docs/README.md)
 - [Cart Module Documentation](../crates/modules/rustok-cart/docs/README.md)
 - [Product axis reconfiguration and standalone SKU recovery](../crates/modules/rustok-product/docs/variant-axis-reconfiguration.md) — source-only bounded preview/full-tuple CAS/receipts and Next/Leptos immutable full-request recovery, with unexecuted runtime gates.
@@ -227,7 +227,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 - [ADR: Effective module policy decision](../DECISIONS/2026-07-22-effective-module-policy-decision.md)
 - [ADR: Static promotion review boundary](../DECISIONS/2026-07-22-static-promotion-review-boundary.md)
 - [ADR: Durable artifact-data snapshot and guarded restore](../DECISIONS/2026-07-22-artifact-data-snapshot-restore.md)
-- [ADR: Athanor-owned RAG data plane](../DECISIONS/2026-07-18-rag-postgres-capability-profiles.md)
+- [ADR: Dedicated Athanor build](../DECISIONS/2026-12-12-standalone-athanor-build.md)
 - [ADR: Repository connector module with GitHub as the first provider](../DECISIONS/2026-07-18-repository-connector-module-github-first.md)
 - [ADR: Direct object-store runtime and owner-local lifecycle](../DECISIONS/2026-07-22-direct-object-store-runtime-owner-local-lifecycle.md) — canonical object keys with a portable `<instance-root>/storage` Local mapping or an external S3-compatible provider
 - [ADR: Event MessagePack wire format](../DECISIONS/2026-07-23-event-messagepack-wire-format.md)
@@ -301,7 +301,7 @@ RusToK provides a sandboxed, extensible module runtime supporting native Rust cr
 
 - [Workspace CLI Tool `xtask`](../xtask/README.md)
 - [Native Module Scaffolding Plan](../xtask/docs/implementation-plan.md) — current findings, production blockers and ordered verification gates.
-- [Athanor Operations Documentation](./operations/README.md)
+- [Standalone Athanor operator guide](../crates/modules/rustok-ai-athanor/README.md)
 - [Main Verification README](./verification/README.md)
 - [Migration Source Diagnostics](../scripts/dev/safe-migration-squash.mjs) — partial syntax coverage, see the consolidation guide for verification limits
 - [Cross-platform OpenAPI/GraphQL Reference Artifacts Export](../scripts/verify/export-reference-artifacts.mjs)

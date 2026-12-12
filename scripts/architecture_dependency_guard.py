@@ -229,6 +229,31 @@ def check_internal_module_imports(metadata: dict, rules: dict, errors: list[str]
                         )
 
 
+def check_standalone_tools(metadata: dict, rules: dict, errors: list[str]) -> None:
+    """Catch optional edges that escape an individual server feature check."""
+    tools = set(rules["standalone"]["tools"])
+
+    def check(origin: str, name: str) -> None:
+        matches = tools.intersection(re.split(r"[-_/]", name.lower()))
+        if matches:
+            errors.append(f"{origin}: {name} belongs to a standalone build")
+
+    for package in metadata["packages"]:
+        check("workspace", package["name"])
+        for dependency in package["dependencies"]:
+            check(package["name"], dependency["name"])
+    with (ROOT / "Cargo.lock").open("rb") as lock:
+        for package in tomllib.load(lock)["package"]:
+            check("Cargo.lock", package["name"])
+    for path in sorted(ROOT.glob("modules*.toml*")):
+        if not path.name.endswith((".toml", ".toml.example")):
+            continue
+        with path.open("rb") as manifest:
+            for slug, spec in tomllib.load(manifest)["modules"].items():
+                check(path.name, slug)
+                check(path.name, spec.get("crate", ""))
+
+
 def report_fba_inventory(metadata: dict) -> None:
     with (ROOT / "modules.toml").open("rb") as manifest:
         owners = {
@@ -276,6 +301,7 @@ def main() -> int:
     errors: list[str] = []
 
     check_app_workspace_rules(metadata, rules, errors)
+    check_standalone_tools(metadata, rules, errors)
     check_domain_edges(metadata, rules, errors)
     check_internal_module_imports(metadata, rules, errors)
 

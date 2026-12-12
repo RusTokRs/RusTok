@@ -2,6 +2,13 @@
 
 ## Public surface
 
+The standalone `rustok-athanor` executable takes a trusted indexed project
+and a fresh private output directory. It prints the local HTML entry point
+on success. Missing snapshots, invalid input, output collisions and failed
+projections return a nonzero exit status. No HTTP endpoint is registered.
+
+The following Rust API requires the optional `rag` feature.
+
 ### Constants & Configuration
 - `ATHANOR_SOURCE_ID`: stable source identifier for Athanor RAG providers.
 - `AthanorRagConfig`: configuration descriptor (`root`, `tenant_id`, `max_atoms`).
@@ -15,7 +22,7 @@
 - **Fail-Closed Vector Boundary**: Vector retrieval remains fail-closed until Phase 9 vector adapter availability.
 
 ## Domain Collaborations
-- **`rustok-ai`**: Core AI orchestration consuming RAG retrieval and ingestion ports.
+- **`rustok-ai`** owns the provider-neutral retrieval and ingestion ports. Only this separate build imports them.
 - **`athanor-core`**: Snapshot store and knowledge publication engine.
 - **`athanor-app`**: Project search composition and text extraction.
 
@@ -36,5 +43,5 @@
 - Publishes atomic snapshot batches and knowledge entities to persistent Athanor storage.
 
 ### Errors / Failure Codes
-- `RagError`: domain error types (e.g. `InvalidLimit`, `StorageError`, `SearchError`).
+- `RagError`: domain error types (e.g. `InvalidLimit`, `Provider`, `MissingAtom`).
 

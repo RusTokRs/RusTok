@@ -24,11 +24,13 @@ For platform modules, there are only two categories:
 - `Core`
 - `Optional`
 
-The source of truth for platform module composition and dependencies is `modules.toml`.
+The selected build manifest defines module membership. The tables below
+show the stock [modules.toml](../../modules.toml). The [Digital Keys profiles](module-presets-plan.md#current-pilot-and-digital-keys)
+select additional owners explicitly. Only the project variant selects DigiSeller.
 
 It is important to distinguish:
 
-- Platform module — a crate declared in `modules.toml` that belongs to the `Core` or `Optional` runtime taxonomy;
+- Platform module — a crate declared in a composition manifest that belongs to the `Core` or `Optional` runtime taxonomy;
 - Support/library crate — a shared dependency or infrastructure layer that lives in `crates/` but is not a platform module;
 - Capability extension — a deployment-scoped runtime capability declared with `runtime = "extension"` and composed globally when compiled.
 
@@ -130,7 +132,6 @@ The [Module presets ADR](../../DECISIONS/2026-12-08-module-presets.md) retains o
 | `calls` | `rustok-calls` | — |
 | `calendar` | `rustok-calendar` | — |
 | `tasks` | `rustok-tasks` | — |
-| `digital_key` | `rustok-digital-key` | — |
 | `ai_media_connector` | `rustok-ai-media-connector` | `ai`, `media` |
 | `ai_order_connector` | `rustok-ai-order-connector` | `ai`, `order` |
 | `ai_product_connector` | `rustok-ai-product-connector` | `ai`, `product` |
