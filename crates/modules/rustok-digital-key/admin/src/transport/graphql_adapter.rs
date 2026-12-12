@@ -33,6 +33,7 @@ pub async fn journal(
     scope: Scope,
     before: Option<String>,
     number: Option<String>,
+    document_id: Option<String>,
 ) -> Result<JournalPage, String> {
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
@@ -40,12 +41,12 @@ pub async fn journal(
         accounting_journal: JournalPage,
     }
     let data: Data = scope.execute(
-        "query DigitalKeyJournal($before:UUID,$number:String) {
-            accountingJournal(documentType:\"digital_key\", beforeId:$before, transactionNumber:$number, limit:25) {
+        "query DigitalKeyJournal($before:UUID,$number:String,$documentId:UUID) {
+            accountingJournal(documentType:\"digital_key\", documentId:$documentId, beforeId:$before, transactionNumber:$number, limit:25) {
                 entries { id transactionNumber documentId postedAt isStorno } nextBeforeId
             }
         }",
-        json!({"before":before,"number":number}),
+        json!({"before":before,"number":number,"documentId":document_id}),
     ).await?;
     Ok(data.accounting_journal)
 }

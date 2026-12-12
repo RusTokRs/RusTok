@@ -10,6 +10,8 @@ import {
 
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 const NO_STORE = { 'cache-control': 'no-store' };
+const DOCUMENT_ID =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function failure(status: number, code: string) {
   return Response.json({ code }, { status, headers: NO_STORE });
@@ -35,8 +37,37 @@ async function forward(request: Request) {
     );
   }
   const write = request.method === 'POST';
+  const search = new URL(request.url).searchParams;
+  const view = search.get('view');
+  let resource: string;
+  if (view === 'accounting') {
+    const operation = search.get('operation');
+    const id = search.get('id');
+    if (
+      !write ||
+      search.size !== 3 ||
+      request.body !== null ||
+      (operation !== 'receive' && operation !== 'issue') ||
+      !id ||
+      !DOCUMENT_ID.test(id)
+    ) {
+      return failure(400, 'BAD_USER_INPUT');
+    }
+    resource = `accounting/${operation}/${id}`;
+    search.delete('operation');
+    search.delete('id');
+  } else {
+    if (
+      view !== null &&
+      (write || view !== 'orders' || search.getAll('view').length !== 1)
+    ) {
+      return failure(400, 'BAD_USER_INPUT');
+    }
+    resource = write ? 'imports' : view === 'orders' ? 'invoices' : 'units';
+  }
+  search.delete('view');
   let body: Uint8Array<ArrayBuffer> | undefined;
-  if (write) {
+  if (resource === 'imports') {
     if (request.headers.get('content-type') !== 'application/octet-stream') {
       return failure(415, 'BAD_USER_INPUT');
     }
@@ -49,20 +80,10 @@ async function forward(request: Request) {
     admission.headers.set('content-type', 'application/octet-stream');
   }
 
-  const search = new URL(request.url).searchParams;
-  const view = search.get('view');
-  if (
-    view !== null &&
-    (write || view !== 'orders' || search.getAll('view').length !== 1)
-  ) {
-    return failure(400, 'BAD_USER_INPUT');
-  }
-  search.delete('view');
-  const resource = write ? 'imports' : view === 'orders' ? 'invoices' : 'units';
   const query = search.toString();
   try {
     const upstream = await fetch(
-      `${RUSTOK_API_BASE_URL}/api/digital-keys/${resource}?${query}`,
+      `${RUSTOK_API_BASE_URL}/api/digital-keys/${resource}${query ? `?${query}` : ''}`,
       {
         method: request.method,
         headers: admission.headers,

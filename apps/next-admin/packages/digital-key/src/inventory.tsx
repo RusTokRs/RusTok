@@ -230,8 +230,14 @@ export function Inventory({ scope }: { scope: DashboardSessionScope }) {
                 <dd className='font-mono'>{unit.recorded_by}</dd>
                 {unit.sale && (
                   <>
+                    <dt>{t('receiptId')}</dt>
+                    <dd className='font-mono'>{unit.sale.receipt_id}</dd>
+                    <dt>{t('externalInvoiceId')}</dt>
+                    <dd>{unit.sale.invoice_id}</dd>
                     <dt>{t('invoiceNumber')}</dt>
                     <dd>{unit.sale.invoice_number}</dd>
+                    <dt>{t('lineId')}</dt>
+                    <dd>{unit.sale.line_id}</dd>
                     <dt>{t('approvedBy')}</dt>
                     <dd className='font-mono'>{unit.sale.approved_by}</dd>
                   </>

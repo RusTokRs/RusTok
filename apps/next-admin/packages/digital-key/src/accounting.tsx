@@ -3,8 +3,17 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useLocale, useTranslations } from '@rustok/next-fluent/client';
 import type { GqlOpts } from '@/lib/graphql';
+import { useAdminSubmission } from '@/shared/hooks/use-admin-submission';
+import type { DashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { Button } from '@/shared/ui/shadcn/button';
 import { Input } from '@/shared/ui/shadcn/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue
+} from '@/shared/ui/shadcn/select';
 import {
   Card,
   CardContent,
@@ -24,8 +33,109 @@ import {
   type JournalPage,
   type Values
 } from './accounting-api';
+import { InventoryError, postMovement } from './inventory-api';
 
-export function AccountingSection({ scope }: { scope: GqlOpts }) {
+export function PostMovement({ scope }: { scope: DashboardSessionScope }) {
+  const t = useTranslations('digital.keys');
+  const [operation, setOperation] = useState<'receive' | 'issue'>('receive');
+  const [result, setResult] = useState<
+    | { id: string }
+    | { error: 'postingDenied' | 'postingInvalid' | 'postingUnconfirmed' }
+  >();
+  const { submitting, mounted, submit } = useAdminSubmission();
+
+  function post(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const id = String(
+      new FormData(event.currentTarget).get('document_id') ?? ''
+    ).trim();
+    if (!id) {
+      setResult({ error: 'postingInvalid' });
+      return;
+    }
+    void submit(async () => {
+      setResult(undefined);
+      try {
+        const journalId = await postMovement(scope, operation, id);
+        if (mounted.current) setResult({ id: journalId });
+      } catch (error) {
+        const status = error instanceof InventoryError ? error.status : 0;
+        if (mounted.current)
+          setResult({
+            error:
+              status === 401 || status === 403
+                ? 'postingDenied'
+                : status === 400 || status === 404 || status === 422
+                  ? 'postingInvalid'
+                  : 'postingUnconfirmed'
+          });
+      }
+    });
+  }
+
+  return (
+    <details className='rounded-lg border p-4'>
+      <summary className='cursor-pointer font-medium'>
+        {t('postMovement')}
+      </summary>
+      <form className='flex flex-wrap items-end gap-2 pt-4' onSubmit={post}>
+        <div className='grid gap-1'>
+          <span>{t('postingOperation')}</span>
+          <Select
+            value={operation}
+            disabled={submitting}
+            onValueChange={(value) => {
+              setOperation(value === 'issue' ? 'issue' : 'receive');
+              setResult(undefined);
+            }}
+          >
+            <SelectTrigger aria-label={t('postingOperation')}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value='receive'>{t('postReceipt')}</SelectItem>
+              <SelectItem value='issue'>{t('postIssue')}</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+        <label className='grid gap-1'>
+          {t(operation === 'receive' ? 'batchId' : 'receiptId')}
+          <Input
+            key={operation}
+            name='document_id'
+            required
+            maxLength={36}
+            disabled={submitting}
+            onChange={() => setResult(undefined)}
+          />
+        </label>
+        <Button type='submit' disabled={submitting}>
+          {t('postMovement')}
+        </Button>
+      </form>
+      {result &&
+        ('id' in result ? (
+          <p role='status' className='pt-2 break-all'>
+            {t('postedJournalId')} <code>{result.id}</code>
+          </p>
+        ) : (
+          <p role='alert' className='pt-2'>
+            {t(result.error)}
+          </p>
+        ))}
+    </details>
+  );
+}
+
+const emptyJournalFilter = { number: '', documentId: '' };
+
+export function AccountingSection({
+  scope,
+  flexEnabled
+}: {
+  scope: GqlOpts;
+  flexEnabled: boolean;
+}) {
   const locale = useLocale();
   const t = useTranslations('digital.keys');
   const [opened, setOpened] = useState(false);
@@ -40,9 +150,10 @@ export function AccountingSection({ scope }: { scope: GqlOpts }) {
       <summary className='cursor-pointer font-medium'>{t('title')}</summary>
       {opened && (
         <AccountingWorkspace
-          key={locale}
+          key={`${locale}:${flexEnabled}`}
           opts={{ ...scope, locale }}
           locale={locale}
+          flexEnabled={flexEnabled}
         />
       )}
     </details>
@@ -51,10 +162,12 @@ export function AccountingSection({ scope }: { scope: GqlOpts }) {
 
 function AccountingWorkspace({
   opts,
-  locale
+  locale,
+  flexEnabled
 }: {
   opts: GqlOpts;
   locale: string;
+  flexEnabled: boolean;
 }) {
   const t = useTranslations('digital.keys');
   const loadError = t('error');
@@ -75,7 +188,8 @@ function AccountingWorkspace({
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [selected, setSelected] = useState<string | null>(null);
   const [search, setSearch] = useState('');
-  const [filter, setFilter] = useState('');
+  const [documentId, setDocumentId] = useState('');
+  const [filter, setFilter] = useState(emptyJournalFilter);
   const [fieldKey, setFieldKey] = useState('');
   const [label, setLabel] = useState('');
   const [kind, setKind] = useState('text');
@@ -88,8 +202,8 @@ function AccountingWorkspace({
     running.current = true;
     setBusy(true);
     Promise.allSettled([
-      listJournal(initial, null, ''),
-      listFields(initial)
+      listJournal(initial, null, emptyJournalFilter),
+      flexEnabled ? listFields(initial) : null
     ]).then(([journal, definitions]) => {
       if (cancelled) return;
       if (journal.status === 'fulfilled') setPage(journal.value);
@@ -104,7 +218,7 @@ function AccountingWorkspace({
       cancelled = true;
       active.current = false;
     };
-  }, [loadError]);
+  }, [loadError, flexEnabled]);
 
   async function run<T>(operation: () => Promise<T>, apply: (data: T) => void) {
     if (running.current) return;
@@ -126,12 +240,12 @@ function AccountingWorkspace({
     }
   }
 
-  function load(cursor: string | null, number: string) {
+  function load(cursor: string | null, requested: typeof emptyJournalFilter) {
     void run(
-      () => listJournal(scope.current, cursor, number),
+      () => listJournal(scope.current, cursor, requested),
       (data) => {
         setPage(data);
-        setFilter(number);
+        setFilter(requested);
         setSelected(null);
         setValues({});
         setDraft({});
@@ -196,7 +310,7 @@ function AccountingWorkspace({
       {feedback && (
         <p role={feedback.ok ? 'status' : 'alert'}>{feedback.text}</p>
       )}
-      <div className='grid gap-6 lg:grid-cols-2'>
+      <div className={flexEnabled ? 'grid gap-6 lg:grid-cols-2' : 'grid gap-6'}>
         <Card>
           <CardHeader>
             <CardTitle>{t('journal')}</CardTitle>
@@ -206,7 +320,7 @@ function AccountingWorkspace({
               className='flex flex-wrap items-end gap-2'
               onSubmit={(event) => {
                 event.preventDefault();
-                load(null, search);
+                load(null, { number: search, documentId });
               }}
             >
               <label className='grid gap-1'>
@@ -217,6 +331,14 @@ function AccountingWorkspace({
                   onChange={(event) => setSearch(event.target.value)}
                 />
               </label>
+              <label className='grid gap-1'>
+                {t('postingDocumentId')}
+                <Input
+                  value={documentId}
+                  maxLength={36}
+                  onChange={(event) => setDocumentId(event.target.value)}
+                />
+              </label>
               <Button disabled={busy}>{t('find')}</Button>
               <Button
                 type='button'
@@ -224,7 +346,8 @@ function AccountingWorkspace({
                 disabled={busy}
                 onClick={() => {
                   setSearch('');
-                  load(null, '');
+                  setDocumentId('');
+                  load(null, emptyJournalFilter);
                 }}
               >
                 {t('recent')}
@@ -232,15 +355,9 @@ function AccountingWorkspace({
             </form>
             {page?.entries.length === 0 && <p>{t('empty')}</p>}
             <ul className='divide-y'>
-              {page?.entries.map((row) => (
-                <li key={row.id}>
-                  <button
-                    type='button'
-                    className='hover:bg-muted grid w-full gap-1 py-2 text-start'
-                    disabled={busy}
-                    aria-pressed={selected === row.id}
-                    onClick={() => open(row.id)}
-                  >
+              {page?.entries.map((row) => {
+                const summary = (
+                  <>
                     <span className='font-medium'>
                       {row.transactionNumber}
                       {row.isStorno && ` · ${t('reversal')}`}
@@ -248,9 +365,26 @@ function AccountingWorkspace({
                     <span className='text-muted-foreground text-xs'>
                       {row.postedAt} {row.documentId}
                     </span>
-                  </button>
-                </li>
-              ))}
+                  </>
+                );
+                return (
+                  <li key={row.id}>
+                    {flexEnabled ? (
+                      <button
+                        type='button'
+                        className='hover:bg-muted grid w-full gap-1 py-2 text-start'
+                        disabled={busy}
+                        aria-pressed={selected === row.id}
+                        onClick={() => open(row.id)}
+                      >
+                        {summary}
+                      </button>
+                    ) : (
+                      <div className='grid gap-1 py-2'>{summary}</div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
             {page?.nextBeforeId && (
               <Button
@@ -264,120 +398,127 @@ function AccountingWorkspace({
             )}
           </CardContent>
         </Card>
-        <Card>
-          <CardHeader>
-            <CardTitle>{t('fields')}</CardTitle>
-          </CardHeader>
-          <CardContent className='space-y-4'>
-            <p className='text-muted-foreground text-sm'>{t('help')}</p>
-            {fields && (
-              <form onSubmit={add}>
-                <fieldset className='grid gap-2 border-b pb-4' disabled={busy}>
-                  <label className='grid gap-1'>
-                    {t('key')}
-                    <Input
-                      required
-                      maxLength={64}
-                      placeholder='supplier_reference'
-                      value={fieldKey}
-                      onChange={(event) => setFieldKey(event.target.value)}
-                    />
-                  </label>
-                  <label className='grid gap-1'>
-                    {t('label')}
-                    <Input
-                      required
-                      maxLength={128}
-                      value={label}
-                      onChange={(event) => setLabel(event.target.value)}
-                    />
-                  </label>
-                  <label className='grid gap-1'>
-                    {t('type')}
-                    <select
-                      className='bg-background rounded border p-2'
-                      value={kind}
-                      onChange={(event) => setKind(event.target.value)}
-                    >
-                      <option value='text'>{t('text')}</option>
-                      <option value='integer'>{t('integer')}</option>
-                      <option value='boolean'>{t('boolean')}</option>
-                    </select>
-                  </label>
-                  <label className='flex gap-2'>
-                    <input
-                      type='checkbox'
-                      checked={required}
-                      onChange={(event) => setRequired(event.target.checked)}
-                    />
-                    {t('required')}
-                  </label>
-                  <Button className='justify-self-start' disabled={busy}>
-                    {t('add')}
-                  </Button>
-                </fieldset>
-              </form>
-            )}
-            {!selected && <p>{t('open')}</p>}
-            {selected && fields && (
-              <form onSubmit={save}>
-                <fieldset className='grid gap-3' disabled={busy}>
-                  <h3 className='font-medium'>
-                    {
-                      page?.entries.find((row) => row.id === selected)
-                        ?.transactionNumber
-                    }
-                  </h3>
-                  {fields.filter(editable).map((field) => {
-                    const value =
-                      draft[field.fieldKey] ??
-                      String(values[field.fieldKey] ?? '');
-                    const onChange = (updated: string) =>
-                      setDraft((previous) => ({
-                        ...previous,
-                        [field.fieldKey]: updated
-                      }));
-                    return (
-                      <label className='grid gap-1' key={field.fieldKey}>
-                        {fieldLabel(field, locale)}
-                        {field.fieldType === 'boolean' ? (
-                          <select
-                            className='bg-background rounded border p-2'
-                            value={value}
-                            required={field.isRequired}
-                            onChange={(event) => onChange(event.target.value)}
-                          >
-                            <option value=''>{t('unset')}</option>
-                            <option value='true'>{t('yes')}</option>
-                            <option value='false'>{t('no')}</option>
-                          </select>
-                        ) : (
-                          <Input
-                            value={value}
-                            required={field.isRequired}
-                            inputMode={
-                              field.fieldType === 'integer' ? 'numeric' : 'text'
-                            }
-                            onChange={(event) => onChange(event.target.value)}
-                          />
-                        )}
-                      </label>
-                    );
-                  })}
-                  <p className='text-muted-foreground text-sm'>
-                    {t('unsupported')}
-                  </p>
-                  <Button
-                    className='justify-self-start'
-                    disabled={busy || Object.keys(draft).length === 0}
+        {flexEnabled && (
+          <Card>
+            <CardHeader>
+              <CardTitle>{t('fields')}</CardTitle>
+            </CardHeader>
+            <CardContent className='space-y-4'>
+              <p className='text-muted-foreground text-sm'>{t('help')}</p>
+              {fields && (
+                <form onSubmit={add}>
+                  <fieldset
+                    className='grid gap-2 border-b pb-4'
+                    disabled={busy}
                   >
-                    {t('save')}
-                  </Button>
-                </fieldset>
-              </form>
-            )}
-          </CardContent>
-        </Card>
+                    <label className='grid gap-1'>
+                      {t('key')}
+                      <Input
+                        required
+                        maxLength={64}
+                        placeholder='supplier_reference'
+                        value={fieldKey}
+                        onChange={(event) => setFieldKey(event.target.value)}
+                      />
+                    </label>
+                    <label className='grid gap-1'>
+                      {t('label')}
+                      <Input
+                        required
+                        maxLength={128}
+                        value={label}
+                        onChange={(event) => setLabel(event.target.value)}
+                      />
+                    </label>
+                    <label className='grid gap-1'>
+                      {t('type')}
+                      <select
+                        className='bg-background rounded border p-2'
+                        value={kind}
+                        onChange={(event) => setKind(event.target.value)}
+                      >
+                        <option value='text'>{t('text')}</option>
+                        <option value='integer'>{t('integer')}</option>
+                        <option value='boolean'>{t('boolean')}</option>
+                      </select>
+                    </label>
+                    <label className='flex gap-2'>
+                      <input
+                        type='checkbox'
+                        checked={required}
+                        onChange={(event) => setRequired(event.target.checked)}
+                      />
+                      {t('required')}
+                    </label>
+                    <Button className='justify-self-start' disabled={busy}>
+                      {t('add')}
+                    </Button>
+                  </fieldset>
+                </form>
+              )}
+              {!selected && <p>{t('open')}</p>}
+              {selected && fields && (
+                <form onSubmit={save}>
+                  <fieldset className='grid gap-3' disabled={busy}>
+                    <h3 className='font-medium'>
+                      {
+                        page?.entries.find((row) => row.id === selected)
+                          ?.transactionNumber
+                      }
+                    </h3>
+                    {fields.filter(editable).map((field) => {
+                      const value =
+                        draft[field.fieldKey] ??
+                        String(values[field.fieldKey] ?? '');
+                      const onChange = (updated: string) =>
+                        setDraft((previous) => ({
+                          ...previous,
+                          [field.fieldKey]: updated
+                        }));
+                      return (
+                        <label className='grid gap-1' key={field.fieldKey}>
+                          {fieldLabel(field, locale)}
+                          {field.fieldType === 'boolean' ? (
+                            <select
+                              className='bg-background rounded border p-2'
+                              value={value}
+                              required={field.isRequired}
+                              onChange={(event) => onChange(event.target.value)}
+                            >
+                              <option value=''>{t('unset')}</option>
+                              <option value='true'>{t('yes')}</option>
+                              <option value='false'>{t('no')}</option>
+                            </select>
+                          ) : (
+                            <Input
+                              value={value}
+                              required={field.isRequired}
+                              inputMode={
+                                field.fieldType === 'integer'
+                                  ? 'numeric'
+                                  : 'text'
+                              }
+                              onChange={(event) => onChange(event.target.value)}
+                            />
+                          )}
+                        </label>
+                      );
+                    })}
+                    <p className='text-muted-foreground text-sm'>
+                      {t('unsupported')}
+                    </p>
+                    <Button
+                      className='justify-self-start'
+                      disabled={busy || Object.keys(draft).length === 0}
+                    >
+                      {t('save')}
+                    </Button>
+                  </fieldset>
+                </form>
+              )}
+            </CardContent>
+          </Card>
+        )}
       </div>
     </section>
   );

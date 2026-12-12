@@ -80,6 +80,8 @@ in the implementation plan.
   as `sales_channel`. A row identifies the actor who received the batch and
   the actor who authorized allocation. The sale contains the payment timestamp,
   first connector retrieval, and handoff acknowledgement when recorded.
+  `receipt_id` identifies the source document for an Accounting issue entry.
+  `invoice_id` and `line_id` identify the original external invoice and its line.
 - Approve atomically assigns keys. Reject terminates an unapproved request.
   Disclose returns only assigned keys and commits an audit row before response.
 - Availability accepts `{}` to list all pools bound to the calling OAuth

@@ -47,7 +47,8 @@ impl Vault {
             .query_all_raw(statement(
                 &self.db,
                 "SELECT u.id,u.batch_id,u.pool,u.issued_at,b.source,b.location,b.received_at,b.recorded_by,b.currency,b.unit_cost,
-                        i.sales_channel,i.store_id,i.order_id,i.invoice_number,i.paid_at,i.approved_by,i.delivery_started_at,i.delivered_at
+                        u.invoice_id AS receipt_id,u.line_id,i.invoice_id,i.sales_channel,i.store_id,i.order_id,i.invoice_number,
+                        i.paid_at,i.approved_by,i.delivery_started_at,i.delivered_at
                  FROM digital_key_units u
                  JOIN digital_key_batches b ON b.tenant_id=u.tenant_id AND b.id=u.batch_id
                  LEFT JOIN digital_key_invoices i ON i.tenant_id=u.tenant_id AND i.id=u.invoice_id
@@ -84,7 +85,10 @@ impl Vault {
                             channel: row.try_get_by("sales_channel")?,
                             store_id: row.try_get_by("store_id")?,
                             order_id: row.try_get_by("order_id")?,
+                            receipt_id: row.try_get_by("receipt_id")?,
+                            invoice_id: row.try_get_by("invoice_id")?,
                             invoice_number: row.try_get_by("invoice_number")?,
+                            line_id: row.try_get_by("line_id")?,
                             paid_at: row.try_get_by("paid_at")?,
                             approved_by: row.try_get_by("approved_by")?,
                             delivery_started_at: row.try_get_by("delivery_started_at")?,

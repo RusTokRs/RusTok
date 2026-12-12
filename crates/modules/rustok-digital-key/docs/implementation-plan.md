@@ -9,7 +9,8 @@ email from transient per-invoice disclosure followed by acknowledgement.
 Issued units show the store binding's recorded sales channel and the external
 store and order in both operator inventory views.
 When Accounting is selected, an operator can post acquisition and issue
-documents through tenant posting rules.
+documents through tenant posting rules from either admin client or the operator
+API. The inventory provides the source document IDs for journal lookup.
 
 ## FFA/FBA status
 
@@ -38,9 +39,30 @@ documents through tenant posting rules.
 
 ## Remaining delivery work
 
-- Reconcile externally settled revenue, gateway fees and refunds through
-  their accounting owners. Invoice totals and allocation cost alone do not
-  establish realized margin, especially for mixed orders or different currencies.
+- Receive and reconcile verified financial documents from the sales and payment
+  owners. The allocation invoice currently carries shipment references and a
+  nullable payment date. The following facts are still needed:
+
+  | Stage | Source evidence needed |
+  | --- | --- |
+  | Purchase | Supplier party, supplier document number and date, and a document line reference distinct from the free-text source and import timestamp. |
+  | Sale | External product/SKU if different from the pool, payment or capture ID, sale currency, and exact amounts per digital invoice line, including discount and tax when applicable. An order total alone does not identify the digital share of a mixed order. |
+  | Settlement | Payout or statement ID, provider and marketplace fee amounts, net settlement, settlement currency and date, and conversion evidence when currencies differ. |
+  | Refund and chargeback | External event or credit memo ID, original invoice and line, quantity or amount refunded, currency, date and outcome. An issued secret remains issued even when the financial event is reversed. |
+  | Key exception | A disposition and timestamp for supplier revocation, replacement or quarantine, with the original and replacement unit IDs when applicable. Customer activation requires evidence from the issuer. |
+  | Reconciliation | Effective transaction date distinct from journal posting time, linked entries by source event, and the posting or reversal outcome. |
+
+  Accounting owns journal lines. Verified sale, settlement and refund evidence
+  must come from the corresponding business owners or channel records. Missing
+  amounts do not establish revenue or realized margin.
+  Magento supplies item-level amounts in the
+  [invoice](https://developer.adobe.com/commerce/webapi/rest/tutorials/inventory/create-invoice)
+  and refund details in the
+  [credit memo](https://developer.adobe.com/commerce/webapi/rest/attributes).
+  DigiSeller's [purchase details](https://my.digiseller.com/inside/api_general.asp?view=settings)
+  and [seller account API](https://my.digiseller.com/inside/api_account.asp)
+  provide distinct purchase and account evidence. Preserve the source amount
+  and currency instrument and reconcile them before posting or conversion.
 - Verify host installation, role bootstrap, and Magento staging cutover with
   operator credentials and representative stock. Reconcile legacy history and
   verify which previously available keys must be replaced after the incident.
@@ -59,8 +81,9 @@ documents through tenant posting rules.
     infrastructure. Verify retry after mail failure without allocating
     new keys. Durable order data, events and notification queues carry
     references and status only.
-- Extend the Accounting workspace to post eligible receipts and issues from
-  the UI. The posting endpoints are available through the operator API.
+- Deliver committed stock and financial facts to Accounting durably for automatic
+  posting when enabled. Preserve the same document identities when replaying or
+  reconciling entries previously posted by an operator.
 
 ## Verification
 
@@ -71,6 +94,8 @@ documents through tenant posting rules.
 - `cargo check -p rustok-digital-key-admin --features ssr`
 - `cargo test -p rustok-digital-key-admin --lib`
 - `npm --prefix apps/next-admin run typecheck`
+- `npm --prefix apps/next-admin run test:digital-key` checks the authenticated
+  Next.js posting gateway and regression coverage for inventory and import routing.
 - `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<test database> cargo test -p rustok-digital-key --lib postgres_competing -- --ignored`
 - `RUSTOK_DIGITAL_KEYS_TEST_DATABASE_URL=<disposable PostgreSQL database> cargo test -p rustok-digital-key --lib postgres_imports_and_delivery_matrix -- --ignored`
   verifies HTTP imports for XLSX, CSV and XML, the negative import cases,

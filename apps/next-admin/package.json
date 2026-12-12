@@ -18,6 +18,7 @@
     "test:blog": "node --experimental-strip-types --test packages/blog/src/model/editor.test.mjs packages/blog/src/model/presentation.test.mjs packages/blog/src/model/preview-link.test.mjs",
     "test:cache": "node --experimental-strip-types --test packages/cache/src/cache-admin.test.mjs",
     "test:commerce": "node --experimental-strip-types --test packages/commerce/src/commerce-admin.test.mjs",
+    "test:digital-key": "node --experimental-strip-types --test src/app/api/rustok/digital-keys/route.test.mjs",
     "test:email": "node --experimental-strip-types --test packages/email/src/email-admin.test.mjs",
     "test:forms": "node --experimental-strip-types --test packages/forms/src/forms-admin.test.mjs",
     "test:iggy": "node --experimental-strip-types --test packages/iggy-connector/src/iggy-connector-admin.test.mjs",

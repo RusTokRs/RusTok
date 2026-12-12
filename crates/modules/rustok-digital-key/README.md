@@ -10,7 +10,8 @@ invoice and holds them in memory to send the buyer email.
 The [inventory workspace](./docs/README.md#receiving-stock) lists keys by
 pool or SKU and receives stock through manual entry and file import.
 Its [Accounting section](./docs/README.md#accounting-workspace) opens posted
-Digital Keys movements and edits their configurable document fields.
+Digital Keys movements and edits their configurable document fields. Operators
+can post stock receipts and issue costs through either admin client.
 
 - [Operator setup and API examples](./docs/README.md)
 - [Backend contract](./CRATE_API.md)
@@ -19,6 +20,6 @@ Digital Keys movements and edits their configurable document fields.
 
 ## Known limitations
 
-The workspace edits shared text, integer and yes/no fields. Posting stock
-movements uses the operator API. The embedded native
+The workspace edits shared text, integer and yes/no fields. Stock postings
+are initiated by an operator. The embedded native
 Commerce fulfilment flow remains in the implementation plan.

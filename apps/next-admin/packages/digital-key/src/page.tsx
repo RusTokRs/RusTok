@@ -3,7 +3,7 @@
 import { useTranslations } from '@rustok/next-fluent/client';
 import { useDashboardSessionScope } from '@/shared/hooks/use-dashboard-session-scope';
 import { useEnabledModulesContext } from '@/shared/lib/enabled-modules-context';
-import { AccountingSection } from './accounting';
+import { AccountingSection, PostMovement } from './accounting';
 import { Inventory } from './inventory';
 import { Orders } from './orders';
 
@@ -25,10 +25,13 @@ export function DigitalKeyPage() {
       <h1 className='text-2xl font-semibold'>{t('inventory')}</h1>
       <Inventory scope={scope} />
       <Orders scope={scope} />
-      {enabledModules.includes('accounting') &&
-        enabledModules.includes('flex') && (
-          <AccountingSection scope={graphqlScope} />
-        )}
+      {enabledModules.includes('accounting') && <PostMovement scope={scope} />}
+      {enabledModules.includes('accounting') && (
+        <AccountingSection
+          scope={graphqlScope}
+          flexEnabled={enabledModules.includes('flex')}
+        />
+      )}
     </div>
   );
 }

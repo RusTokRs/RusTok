@@ -181,19 +181,23 @@ Use `POST /api/digital-keys/accounting/receive/{batch-id}` for a supplier batch
 and `POST /api/digital-keys/accounting/issue/{invoice-id}` for assigned units.
 The request has no amount or account fields. RusToK loads the original cost
 and posts the nonzero amounts by currency. Retrying the same URL returns the
-existing journal UUID. A direct operator with `digital_keys:execute` and
-`accounting:update` invokes the posting after an import or issue.
+existing journal UUID. An operator with `digital_keys:execute` and
+`accounting:update` can also use **Post stock movement** in either admin
+client after an import or issue. Choose **Stock receipt** and enter the batch
+ID, or choose **Write off cost of issued keys** and enter the issue receipt
+ID. Both IDs are in **Batch and activity** for the inventory row, alongside
+the original external invoice and invoice line IDs. The form returns the
+Accounting journal ID. Posting is available with Accounting enabled.
 
 ## Accounting workspace
 
-Enable Digital Keys, Accounting and Flex for the tenant. Expand **Digital key
-accounting** below the inventory table. The workspace lists posted Digital Keys
-movements, supports exact journal-number search and opens the selected
-document's Flex fields.
+Enable Digital Keys and Accounting for the tenant. Expand **Digital key
+accounting** below the inventory. The journal lists posted movements and
+supports search by journal number, batch ID or issue receipt ID. Enable Flex
+to open and edit a selected document's configurable fields.
 
-The Accounting section loads on first open when both Accounting and Flex are
-enabled. Inventory queries and receiving are available through Digital Keys
-independently of that section.
+The Accounting section loads on first open. Inventory queries and receiving
+are available through Digital Keys independently of that section.
 
 Use **Add field** for shared text, whole number and yes/no fields. A definition
 applies across Accounting documents. Use **Required** when the value must be
@@ -203,11 +207,10 @@ metadata here. The posting rules for receipt and issue determine the accounts,
 and Digital Keys supplies the acquisition cost. Configurable field values
 remain separate from journal postings.
 
-The workspace requires `accounting:read` and the corresponding Flex read
-grants. Creating a field requires `accounting:manage` and
+The journal requires `accounting:read`. Opening annotations requires the
+corresponding Flex read grants. Creating a field requires `accounting:manage` and
 `flex_schemas:create`. Saving values requires `accounting:update` and
-`flex_entries:update`. Post the stock movement using the existing
-operator endpoints before editing its fields.
+`flex_entries:update`. Post the stock movement before editing its fields.
 
 ## Historical cutover
 

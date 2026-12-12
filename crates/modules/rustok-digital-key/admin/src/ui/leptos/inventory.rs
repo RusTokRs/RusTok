@@ -378,7 +378,10 @@ fn unit_cell(unit: Unit, column: &str, locale: &str) -> AnyView {
                     <dt>{text("digital-keys-batchId", "Batch ID")}</dt><dd class="font-mono">{unit.batch_id}</dd>
                     <dt>{text("digital-keys-recordedBy", "Recorded by")}</dt><dd class="font-mono">{unit.recorded_by}</dd>
                     {unit.sale.map(|sale| view! {
+                        <dt>{text("digital-keys-receiptId", "Issue receipt ID")}</dt><dd class="font-mono">{sale.receipt_id}</dd>
+                        <dt>{text("digital-keys-externalInvoiceId", "External invoice ID")}</dt><dd>{sale.invoice_id}</dd>
                         <dt>{text("digital-keys-invoiceNumber", "Invoice")}</dt><dd>{sale.invoice_number}</dd>
+                        <dt>{text("digital-keys-lineId", "Invoice line ID")}</dt><dd>{sale.line_id}</dd>
                         <dt>{text("digital-keys-approvedBy", "Approved by")}</dt><dd class="font-mono">{sale.approved_by}</dd>
                     })}
                 </dl>

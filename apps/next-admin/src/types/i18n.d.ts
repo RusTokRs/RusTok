@@ -786,6 +786,8 @@ export type AppMessageKey =
   | 'digital.keys.empty'
   | 'digital-keys-error'
   | 'digital.keys.error'
+  | 'digital-keys-externalInvoiceId'
+  | 'digital.keys.externalInvoiceId'
   | 'digital-keys-fields'
   | 'digital.keys.fields'
   | 'digital-keys-fileFormats'
@@ -842,6 +844,8 @@ export type AppMessageKey =
   | 'digital.keys.keyId'
   | 'digital-keys-label'
   | 'digital.keys.label'
+  | 'digital-keys-lineId'
+  | 'digital.keys.lineId'
   | 'digital-keys-loadingKeys'
   | 'digital.keys.loadingKeys'
   | 'digital-keys-loadingOrders'
@@ -876,8 +880,28 @@ export type AppMessageKey =
   | 'digital.keys.pool'
   | 'digital-keys-poolHint'
   | 'digital.keys.poolHint'
+  | 'digital-keys-postedJournalId'
+  | 'digital.keys.postedJournalId'
+  | 'digital-keys-postingDenied'
+  | 'digital.keys.postingDenied'
+  | 'digital-keys-postingDocumentId'
+  | 'digital.keys.postingDocumentId'
+  | 'digital-keys-postingInvalid'
+  | 'digital.keys.postingInvalid'
+  | 'digital-keys-postingOperation'
+  | 'digital.keys.postingOperation'
+  | 'digital-keys-postingUnconfirmed'
+  | 'digital.keys.postingUnconfirmed'
+  | 'digital-keys-postIssue'
+  | 'digital.keys.postIssue'
+  | 'digital-keys-postMovement'
+  | 'digital.keys.postMovement'
+  | 'digital-keys-postReceipt'
+  | 'digital.keys.postReceipt'
   | 'digital-keys-previous'
   | 'digital.keys.previous'
+  | 'digital-keys-receiptId'
+  | 'digital.keys.receiptId'
   | 'digital-keys-receivedAt'
   | 'digital.keys.receivedAt'
   | 'digital-keys-receiveKeys'
@@ -4002,6 +4026,8 @@ export interface AppMessageArgs {
   'digital.keys.empty'?: Record<string, never>;
   'digital-keys-error'?: Record<string, never>;
   'digital.keys.error'?: Record<string, never>;
+  'digital-keys-externalInvoiceId'?: Record<string, never>;
+  'digital.keys.externalInvoiceId'?: Record<string, never>;
   'digital-keys-fields'?: Record<string, never>;
   'digital.keys.fields'?: Record<string, never>;
   'digital-keys-fileFormats'?: Record<string, never>;
@@ -4058,6 +4084,8 @@ export interface AppMessageArgs {
   'digital.keys.keyId'?: Record<string, never>;
   'digital-keys-label'?: Record<string, never>;
   'digital.keys.label'?: Record<string, never>;
+  'digital-keys-lineId'?: Record<string, never>;
+  'digital.keys.lineId'?: Record<string, never>;
   'digital-keys-loadingKeys'?: Record<string, never>;
   'digital.keys.loadingKeys'?: Record<string, never>;
   'digital-keys-loadingOrders'?: Record<string, never>;
@@ -4092,8 +4120,28 @@ export interface AppMessageArgs {
   'digital.keys.pool'?: Record<string, never>;
   'digital-keys-poolHint'?: Record<string, never>;
   'digital.keys.poolHint'?: Record<string, never>;
+  'digital-keys-postedJournalId'?: Record<string, never>;
+  'digital.keys.postedJournalId'?: Record<string, never>;
+  'digital-keys-postingDenied'?: Record<string, never>;
+  'digital.keys.postingDenied'?: Record<string, never>;
+  'digital-keys-postingDocumentId'?: Record<string, never>;
+  'digital.keys.postingDocumentId'?: Record<string, never>;
+  'digital-keys-postingInvalid'?: Record<string, never>;
+  'digital.keys.postingInvalid'?: Record<string, never>;
+  'digital-keys-postingOperation'?: Record<string, never>;
+  'digital.keys.postingOperation'?: Record<string, never>;
+  'digital-keys-postingUnconfirmed'?: Record<string, never>;
+  'digital.keys.postingUnconfirmed'?: Record<string, never>;
+  'digital-keys-postIssue'?: Record<string, never>;
+  'digital.keys.postIssue'?: Record<string, never>;
+  'digital-keys-postMovement'?: Record<string, never>;
+  'digital.keys.postMovement'?: Record<string, never>;
+  'digital-keys-postReceipt'?: Record<string, never>;
+  'digital.keys.postReceipt'?: Record<string, never>;
   'digital-keys-previous'?: Record<string, never>;
   'digital.keys.previous'?: Record<string, never>;
+  'digital-keys-receiptId'?: Record<string, never>;
+  'digital.keys.receiptId'?: Record<string, never>;
   'digital-keys-receivedAt'?: Record<string, never>;
   'digital.keys.receivedAt'?: Record<string, never>;
   'digital-keys-receiveKeys'?: Record<string, never>;
@@ -7219,6 +7267,8 @@ export interface AppMessages {
   'digital.keys.empty': Record<string, never>;
   'digital-keys-error': Record<string, never>;
   'digital.keys.error': Record<string, never>;
+  'digital-keys-externalInvoiceId': Record<string, never>;
+  'digital.keys.externalInvoiceId': Record<string, never>;
   'digital-keys-fields': Record<string, never>;
   'digital.keys.fields': Record<string, never>;
   'digital-keys-fileFormats': Record<string, never>;
@@ -7275,6 +7325,8 @@ export interface AppMessages {
   'digital.keys.keyId': Record<string, never>;
   'digital-keys-label': Record<string, never>;
   'digital.keys.label': Record<string, never>;
+  'digital-keys-lineId': Record<string, never>;
+  'digital.keys.lineId': Record<string, never>;
   'digital-keys-loadingKeys': Record<string, never>;
   'digital.keys.loadingKeys': Record<string, never>;
   'digital-keys-loadingOrders': Record<string, never>;
@@ -7309,8 +7361,28 @@ export interface AppMessages {
   'digital.keys.pool': Record<string, never>;
   'digital-keys-poolHint': Record<string, never>;
   'digital.keys.poolHint': Record<string, never>;
+  'digital-keys-postedJournalId': Record<string, never>;
+  'digital.keys.postedJournalId': Record<string, never>;
+  'digital-keys-postingDenied': Record<string, never>;
+  'digital.keys.postingDenied': Record<string, never>;
+  'digital-keys-postingDocumentId': Record<string, never>;
+  'digital.keys.postingDocumentId': Record<string, never>;
+  'digital-keys-postingInvalid': Record<string, never>;
+  'digital.keys.postingInvalid': Record<string, never>;
+  'digital-keys-postingOperation': Record<string, never>;
+  'digital.keys.postingOperation': Record<string, never>;
+  'digital-keys-postingUnconfirmed': Record<string, never>;
+  'digital.keys.postingUnconfirmed': Record<string, never>;
+  'digital-keys-postIssue': Record<string, never>;
+  'digital.keys.postIssue': Record<string, never>;
+  'digital-keys-postMovement': Record<string, never>;
+  'digital.keys.postMovement': Record<string, never>;
+  'digital-keys-postReceipt': Record<string, never>;
+  'digital.keys.postReceipt': Record<string, never>;
   'digital-keys-previous': Record<string, never>;
   'digital.keys.previous': Record<string, never>;
+  'digital-keys-receiptId': Record<string, never>;
+  'digital.keys.receiptId': Record<string, never>;
   'digital-keys-receivedAt': Record<string, never>;
   'digital.keys.receivedAt': Record<string, never>;
   'digital-keys-receiveKeys': Record<string, never>;

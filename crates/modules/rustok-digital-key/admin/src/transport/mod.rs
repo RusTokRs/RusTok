@@ -2,7 +2,7 @@ mod graphql_adapter;
 mod rest_adapter;
 
 pub use graphql_adapter::{Scope, add_field, fields, values, write_values};
-pub use rest_adapter::{ImportError, orders, receive, units};
+pub use rest_adapter::{ImportError, orders, post_movement, receive, units};
 
 use crate::model::JournalPage;
 
@@ -10,6 +10,7 @@ pub async fn journal(
     scope: Scope,
     before: Option<String>,
     number: Option<String>,
+    document_id: Option<String>,
 ) -> Result<JournalPage, String> {
-    graphql_adapter::journal(scope, before, number).await
+    graphql_adapter::journal(scope, before, number, document_id).await
 }

@@ -14,6 +14,11 @@ pub enum ImportError {
     Unavailable,
 }
 
+#[derive(Deserialize)]
+struct Receipt {
+    id: uuid::Uuid,
+}
+
 fn request(
     scope: &Scope,
     method: reqwest::Method,
@@ -45,7 +50,7 @@ async fn execute<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Resul
     let response = request.send().await.map_err(|_| ImportError::Unavailable)?;
     match response.status().as_u16() {
         200 => response.json().await.map_err(|_| ImportError::Unavailable),
-        400 | 422 => Err(ImportError::Invalid),
+        400 | 404 | 422 => Err(ImportError::Invalid),
         401 | 403 => Err(ImportError::Denied),
         409 => Err(ImportError::Conflict),
         413 => Err(ImportError::TooLarge),
@@ -80,16 +85,25 @@ pub async fn orders(scope: &Scope, filter: &OrderFilter) -> Result<Vec<SaleOrder
     execute(request(scope, reqwest::Method::GET, "/api/digital-keys/invoices")?.query(filter)).await
 }
 
+pub async fn post_movement(
+    scope: &Scope,
+    operation: &str,
+    id: uuid::Uuid,
+) -> Result<uuid::Uuid, ImportError> {
+    if !matches!(operation, "receive" | "issue") || id.is_nil() {
+        return Err(ImportError::Invalid);
+    }
+    let path = format!("/api/digital-keys/accounting/{operation}/{id}");
+    let receipt: Receipt = execute(request(scope, reqwest::Method::POST, &path)?).await?;
+    Ok(receipt.id)
+}
+
 pub async fn receive(
     scope: &Scope,
     input: &ReceiptInput,
     format: &str,
     bytes: Vec<u8>,
 ) -> Result<(), ImportError> {
-    #[derive(Deserialize)]
-    struct Receipt {
-        id: uuid::Uuid,
-    }
     let receipt: Receipt = execute(
         request(scope, reqwest::Method::POST, "/api/digital-keys/imports")?
             .query(input)

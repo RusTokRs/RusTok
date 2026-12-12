@@ -16,7 +16,10 @@ export type Unit = {
     channel: string | null;
     store_id: string;
     order_id: string;
+    receipt_id: string;
+    invoice_id: string;
     invoice_number: string;
+    line_id: string;
     paid_at: number | null;
     approved_by: string;
     delivery_started_at: number | null;
@@ -54,7 +57,7 @@ export class InventoryError extends Error {
 async function request<T>(
   scope: DashboardSessionScope,
   params: URLSearchParams,
-  options: { body?: Blob; signal?: AbortSignal } = {}
+  options: { body?: Blob; signal?: AbortSignal; method?: 'POST' } = {}
 ): Promise<T> {
   const headers = new Headers({
     [RUSTOK_EXPECTED_SESSION_ID_HEADER]: scope.sessionId,
@@ -63,7 +66,7 @@ async function request<T>(
   });
   if (options.body) headers.set('content-type', 'application/octet-stream');
   const response = await fetch('/api/rustok/digital-keys?' + params, {
-    method: options.body ? 'POST' : 'GET',
+    method: options.method ?? (options.body ? 'POST' : 'GET'),
     headers,
     body: options.body,
     signal: options.signal,
@@ -71,6 +74,21 @@ async function request<T>(
   });
   if (!response.ok) throw new InventoryError(response.status);
   return response.json();
+}
+
+export async function postMovement(
+  scope: DashboardSessionScope,
+  operation: 'receive' | 'issue',
+  id: string
+) {
+  const receipt = await request<{ id: string }>(
+    scope,
+    new URLSearchParams({ view: 'accounting', operation, id }),
+    { method: 'POST' }
+  );
+  if (typeof receipt?.id !== 'string' || !receipt.id)
+    throw new InventoryError(503);
+  return receipt.id;
 }
 
 export function listUnits(

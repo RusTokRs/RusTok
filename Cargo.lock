@@ -15980,6 +15980,7 @@ dependencies = [
  "rustok-grid-leptos",
  "rustok-ui-core",
  "rustok-ui-i18n",
+ "rustok-ui-leptos",
  "serde",
  "serde_json",
  "uuid",

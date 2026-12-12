@@ -43,17 +43,21 @@ function execute<T>(
 export async function listJournal(
   opts: GqlOpts,
   before: string | null,
-  number: string
+  filter: { number: string; documentId: string }
 ) {
   const data = await execute<{ accountingJournal: JournalPage }>(
     opts,
     `
-    query DigitalKeyJournal($before:UUID,$number:String) {
-      accountingJournal(documentType:"digital_key", beforeId:$before, transactionNumber:$number, limit:25) {
+    query DigitalKeyJournal($before:UUID,$number:String,$documentId:UUID) {
+      accountingJournal(documentType:"digital_key", documentId:$documentId, beforeId:$before, transactionNumber:$number, limit:25) {
         entries { id transactionNumber documentId postedAt isStorno } nextBeforeId
       }
     }`,
-    { before, number: number.trim() || null }
+    {
+      before,
+      number: filter.number.trim() || null,
+      documentId: filter.documentId.trim() || null
+    }
   );
   return data.accountingJournal;
 }

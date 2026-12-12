@@ -279,6 +279,9 @@ async fn excel_preserves_text_and_rejects_numbers_and_formulas() {
     let sale = inventory.units[0].sale.as_ref().unwrap();
     assert_eq!(sale.channel, None);
     assert_eq!(sale.order_id, "OB");
+    assert_eq!(sale.receipt_id, receipt);
+    assert_eq!(sale.invoice_id, "B");
+    assert_eq!(sale.line_id, "1");
     assert_eq!(
         vault.disclose(tenant, actor, receipt).await.unwrap()[0].product_key,
         "007300"
