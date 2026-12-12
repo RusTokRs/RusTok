@@ -2,6 +2,8 @@
 //! two databases. Exercise fenced publication of canonical Price rows and
 //! links, then check the bounded owner witness before Index page/count.
 //! This is a comparison, not serving admission or a distributed snapshot.
+#[path = "federated_contextual_prices.rs"]
+mod contextual_prices;
 #[cfg(feature = "mod-marketplace_listing")]
 #[path = "federated_marketplace.rs"]
 mod marketplace;
@@ -342,6 +344,7 @@ async fn exercise(
     )).await?;
     let quantities = stock().await?;
     assert_eq!(quantities[&EXTRA_VARIANT_ID], 4);
+    contextual_prices::exercise(owner, &pricing, &context).await?;
     compare_pages(
         &port,
         &query,

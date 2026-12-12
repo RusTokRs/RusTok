@@ -318,10 +318,15 @@ impl PricingService {
             )?;
             prices.push((variant_id, resolved));
         }
+        let valid_before = selected_list
+            .as_ref()
+            .and_then(|list| list.ends_at)
+            .map(|end| end.with_timezone(&chrono::Utc));
         txn.commit().await?;
         Ok(PriceResolutionBatch {
             context,
             resolved_at,
+            valid_before,
             prices,
         })
     }

@@ -27,6 +27,12 @@ pub use background::{
     BASE_PRICE_SWEEP_WORKER, BasePriceSweepContexts, register_base_price_sweep_worker,
 };
 
+mod contextual;
+pub use contextual::{
+    ContextualPriceComparison, ContextualPriceComparisonError, ContextualPriceSelection,
+    prepare_contextual_price_comparison,
+};
+
 mod link_plan;
 pub use link_plan::{
     BasePriceIndexLinkFenceError, BasePriceIndexLinkObservation, BasePriceIndexLinkPlan,

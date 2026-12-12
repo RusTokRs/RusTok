@@ -609,8 +609,13 @@ needed for Direct.
       base-price evidence, not a serving gate: Direct has no price-sort
       contract, and the comparison roots are not a deployed relation.
       Keep inventory and other commerce inputs separate.
-      Contextual price-list, regional, quantity and time-window rules are not
-      admitted.
+      Contextual price-list, regional and quantity rules are not admitted to
+      the base-price Index schema. A bounded, non-serving comparison instead
+      resolves the entire already Product-admitted batch through native
+      Pricing, then applies the effective-price ceiling and minimum only to
+      eligible SKUs. It refuses the frozen order at the exact exclusive
+      price-list expiry, without needing a write. This does not authorize
+      serving or publish contextual prices; a new request must re-resolve.
 - [ ] **Qualify SQL join for a shared database.** Use a concrete Product/Channel
       selection as the first comparison if owner contracts expose all needed predicates.
       Distribution binds owner-published projections and parameter values. Prove a

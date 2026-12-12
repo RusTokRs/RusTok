@@ -154,7 +154,7 @@ impl PricingReadPort for crate::PricingService {
                 ),
             );
         }
-        result
+        result.map(|batch| batch.snapshot)
     }
 
     async fn list_storefront_product_pricing(
@@ -370,11 +370,45 @@ impl PricingReadPort for crate::PricingService {
     }
 }
 
+/// Native Pricing observation for a bounded shadow comparison. List expiry
+/// is the exclusive clock boundary, not a freshness token for owner writes.
+pub struct PricingComparisonSnapshot {
+    snapshot: ResolvedProductPricesSnapshot,
+    valid_before: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+impl PricingComparisonSnapshot {
+    pub fn snapshot(&self) -> &ResolvedProductPricesSnapshot {
+        &self.snapshot
+    }
+
+    pub fn valid_before(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        self.valid_before
+    }
+}
+
+impl crate::PricingService {
+    /// Use the same native resolver and boundaries as the public quote port
+    /// without changing its transport DTOs or turning a quote into a reservation.
+    pub async fn prepare_price_comparison(
+        &self,
+        context: PortContext,
+        request: ResolveProductPricesRequest,
+    ) -> Result<PricingComparisonSnapshot, PortError> {
+        context.require_policy(PortCallPolicy::read())?;
+        read_with_deadline(
+            &context,
+            resolve_product_prices_in_context(self, &context, request),
+        )
+        .await
+    }
+}
+
 pub(crate) async fn resolve_product_prices_in_context(
     service: &crate::PricingService,
     context: &PortContext,
     request: ResolveProductPricesRequest,
-) -> Result<ResolvedProductPricesSnapshot, PortError> {
+) -> Result<PricingComparisonSnapshot, PortError> {
     let operation = "resolve_product_prices";
     let tenant_id = parse_port_tenant_id(context, operation)?;
     if request.variant_ids.is_empty() || request.variant_ids.len() > MAX_PRICE_RESOLUTION_VARIANTS {
@@ -465,10 +499,13 @@ pub(crate) async fn resolve_product_prices_in_context(
             price,
         });
     }
-    Ok(ResolvedProductPricesSnapshot {
-        context: batch.context,
-        resolved_at: batch.resolved_at,
-        items,
+    Ok(PricingComparisonSnapshot {
+        snapshot: ResolvedProductPricesSnapshot {
+            context: batch.context,
+            resolved_at: batch.resolved_at,
+            items,
+        },
+        valid_before: batch.valid_before,
     })
 }
 
