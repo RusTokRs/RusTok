@@ -2687,3 +2687,18 @@ reserved-key terminal transition must be designed across the allocation
 owner and all consumers, and recheck the inventory under the destructive
 claim. No objects or holds are changed by this preflight. Source regression
 covers pending effects and inconsistent source metadata; runtime unverified.
+
+### Terminal reserved physical identities
+
+Migration 000310 extends the permanent allocation ledger with abandoned_at,
+which is distinct from published-key retirement. The reservation remains
+reserved forever and cannot be promoted, reopened, replaced or deleted.
+The existing physical-key reader treats abandonment as terminal unavailability;
+copy and PUT admission reject abandoned identities, and generic GC continues
+to retain reserved keys. The SQL transition requires the exact closed restore
+hold, an uncommitted intent, no unresolved journaled PUT and no competing
+known physical references. These are minimum database conditions, not a
+complete external quiescence proof or a cleanup claim. No owner command
+performs the transition yet; no deletion, publication or hold release is
+introduced. Historical unjournaled writes require separate proof. Drain old
+writers before migration. Source regressions are unrun.

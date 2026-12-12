@@ -1172,7 +1172,7 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
     execute(&db, "INSERT INTO module_artifact_data_physical_keys
         (storage_key,tenant_id,data_owner_id,namespace_instance_id,state)
         VALUES (?1,?2,?3,?4,'reserved')",
-        vec![key.into(),tenant_id.to_string().into(),owner_id.to_string().into(),
+        vec![key.clone().into(),tenant_id.to_string().into(),owner_id.to_string().into(),
              draining.target.namespace_instance_id.to_string().into()]).await;
     let effect_sql = "INSERT INTO module_artifact_data_snapshot_put_effects
         (effect_id,tenant_id,intent_id,started_at) VALUES (?1,?2,?3,?4)";
@@ -1185,6 +1185,10 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
     let receipt = service.begin_restore_cancellation(request.clone()).await.expect("start drain");
     assert_eq!(service.preflight_restore_cleanup(request.clone()).await,
         Err(ArtifactDataError::RestorePrecondition));
+    let abandon_sql = "UPDATE module_artifact_data_physical_keys SET abandoned_at=?1 WHERE storage_key=?2";
+    let abandon_values = || vec![now.into(),key.clone().into()];
+    assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+        abandon_sql,abandon_values())).await.is_err());
     assert_eq!(service.begin_restore_cancellation(request.clone()).await, Ok(receipt));
     let mut wrong = request.clone();
     wrong.context.idempotency_key = Uuid::new_v4();
@@ -1202,6 +1206,20 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
     // after settlement it is not an authorized cleanup target.
     assert_eq!(service.preflight_restore_cleanup(request.clone()).await,
         Err(ArtifactDataError::SnapshotIntegrity));
+    // Exercise the SQL-side terminal transition only. The synthetic
+    // manifest remains invalid, and the service exposes no cleanup command.
+    execute(&db, abandon_sql, abandon_values()).await;
+    assert_eq!(scalar_with(&db, "SELECT count(*) AS value FROM module_artifact_data_physical_keys
+        WHERE storage_key=?1 AND state='reserved' AND abandoned_at IS NOT NULL AND retired_at IS NULL",
+        vec![key.clone().into()]).await, 1);
+    for sql in [
+        "UPDATE module_artifact_data_physical_keys SET state='published' WHERE storage_key=?1",
+        "UPDATE module_artifact_data_physical_keys SET abandoned_at=NULL WHERE storage_key=?1",
+        "DELETE FROM module_artifact_data_physical_keys WHERE storage_key=?1",
+    ] {
+        assert!(db.execute_raw(Statement::from_sql_and_values(DbBackend::Sqlite,
+            sql,vec![key.clone().into()])).await.is_err());
+    }
     assert!(service.cancel_restore_before_copy(request).await.is_err());
     assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
         WHERE holder_kind='restore' AND released_at IS NULL AND drain_cancel_id IS NOT NULL").await, 1);
