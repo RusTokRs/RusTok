@@ -388,9 +388,10 @@ pub(crate) fn validate_context(context: &PortContext) -> Result<(), PortError> {
             "tenant_id cannot be empty",
         ));
     }
-    if let Ok(tenant_uuid) = Uuid::parse_str(tenant_id)
-        && tenant_uuid.is_nil()
-    {
+    let tenant_uuid = Uuid::parse_str(tenant_id).map_err(|_| PortError::validation(
+        "media.invalid_tenant_id", "tenant_id must be a UUID",
+    ))?;
+    if tenant_uuid.is_nil() {
         return Err(PortError::forbidden(
             "media.unauthenticated",
             "tenant_id cannot be nil UUID",
@@ -507,6 +508,8 @@ mod tests {
 
         let empty_ctx = PortContext::new("", PortActor::service("test"), "en", "corr-1");
         assert!(validate_context(&empty_ctx).is_err());
+        let slug_ctx = PortContext::new("tenant-slug", PortActor::service("test"), "en", "corr-1");
+        assert!(validate_context(&slug_ctx).is_err());
 
         let nil_tenant_ctx = PortContext::new(
             Uuid::nil().to_string(),

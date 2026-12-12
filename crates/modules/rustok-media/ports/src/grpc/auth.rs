@@ -252,7 +252,9 @@ impl MediaGrpcBearerAuthenticator {
             .get(TENANT_ID_METADATA)
             .and_then(|value| value.to_str().ok())
             .ok_or_else(authentication_failed)?;
-        if tenant_id != tenant_id.trim() || Uuid::parse_str(tenant_id).is_err() {
+        if tenant_id != tenant_id.trim()
+            || !Uuid::parse_str(tenant_id).is_ok_and(|id| !id.is_nil())
+        {
             return Err(authentication_failed());
         }
 

@@ -236,7 +236,7 @@ fn media_error(error: MediaError) -> HttpError {
             StatusCode::CONFLICT,
             "media_rendition_in_progress",
             format!("Rendition is already being processed: {id}"),
-        ),
+        ).with_retryable(true),
         MediaError::UploadSessionExpired(id) => HttpError::new(
             StatusCode::CONFLICT,
             "media_upload_session_expired",
@@ -246,7 +246,7 @@ fn media_error(error: MediaError) -> HttpError {
             StatusCode::SERVICE_UNAVAILABLE,
             "media_presigned_upload_unavailable",
             "Presigned upload is unavailable for the configured storage backend",
-        ),
+        ).with_retryable(true),
         error @ MediaError::ImageProcessing(_) => {
             let error = crate::ports::media_error_to_port_error(error);
             let status = match error.kind {
@@ -310,6 +310,10 @@ pub struct ListParams {
     pub limit: u64,
     #[serde(default)]
     pub offset: u64,
+    #[serde(default, alias = "publicImagesOnly")]
+    pub public_images_only: bool,
+    #[serde(alias = "filenameSearch")]
+    pub filename_search: Option<String>,
 }
 
 fn default_limit() -> u64 {
@@ -412,7 +416,10 @@ pub async fn list(
     let service = MediaService::new(runtime.db_clone(), runtime.storage());
     let limit = params.limit.clamp(1, 100);
     let (items, total) = service
-        .list(tenant.id, limit, params.offset)
+        .list_with_filters(
+            tenant.id, limit, params.offset, params.public_images_only,
+            params.filename_search.as_deref(),
+        )
         .await
         .map_err(media_error)?;
 
@@ -560,6 +567,23 @@ mod tests {
     use super::{PUBLIC_IMAGE_VARY, media_error, require_media_permission};
     use rustok_api::{Action, AuthContext, Permission, Resource, TenantContext};
     use uuid::Uuid;
+
+    #[test]
+    fn rest_list_filters_default_and_accept_both_transport_spellings() {
+        let defaults: super::ListParams = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(defaults.limit, 20);
+        assert_eq!(defaults.offset, 0);
+        assert!(!defaults.public_images_only);
+        assert!(defaults.filename_search.is_none());
+        for input in [
+            serde_json::json!({"public_images_only": true, "filename_search": "a%b"}),
+            serde_json::json!({"publicImagesOnly": true, "filenameSearch": "a%b"}),
+        ] {
+            let params: super::ListParams = serde_json::from_value(input).unwrap();
+            assert!(params.public_images_only);
+            assert_eq!(params.filename_search.as_deref(), Some("a%b"));
+        }
+    }
 
     #[test]
     fn http_media_database_error_does_not_expose_diagnostics() {

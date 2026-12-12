@@ -8,7 +8,7 @@ pub use types::*;
 
 pub(crate) const MODULE_SLUG: &str = "media";
 
-use async_graphql::{Context, FieldError};
+use async_graphql::{Context, ErrorExtensions, FieldError};
 use rustok_api::{Action, AuthContext, Permission, PortErrorKind, Resource, TenantContext, graphql::GraphQLError, has_effective_permission};
 use uuid::Uuid;
 
@@ -45,7 +45,7 @@ fn authorize_media_tenant(
 
 fn media_graphql_error(error: MediaError) -> FieldError {
     let error = media_error_to_port_error(error);
-    match error.kind {
+    let field_error = match error.kind {
         PortErrorKind::Validation => <FieldError as GraphQLError>::bad_user_input(&error.message),
         PortErrorKind::NotFound => <FieldError as GraphQLError>::not_found(&error.message),
         PortErrorKind::Forbidden => <FieldError as GraphQLError>::permission_denied(&error.message),
@@ -53,7 +53,10 @@ fn media_graphql_error(error: MediaError) -> FieldError {
         PortErrorKind::Unavailable | PortErrorKind::Timeout | PortErrorKind::InvariantViolation => {
             <FieldError as GraphQLError>::internal_error("Media is temporarily unavailable")
         }
-    }
+    };
+    field_error.extend_with(|_, extensions| {
+        extensions.set("retryable", error.retryable);
+    })
 }
 
 #[cfg(test)]
@@ -70,6 +73,19 @@ mod error_tests {
             let declaration = sdl.lines().find(|line| line.trim_start().starts_with(&format!("{field}("))).unwrap();
             assert!(declaration.contains("tenantId: UUID"), "{declaration}");
             assert!(!declaration.contains("tenantId: UUID!"), "{declaration}");
+        }
+    }
+
+    #[test]
+    fn graphql_media_errors_preserve_retryability_without_changing_codes() {
+        for (source, retryable) in [
+            (MediaError::RenditionInProgress(Uuid::new_v4()), true),
+            (MediaError::UploadSessionExpired(Uuid::new_v4()), false),
+            (MediaError::ImageProcessing(crate::image::ImageProcessingError::Timeout), true),
+            (MediaError::InvalidFilenameSearch, false),
+        ] {
+            let error = media_graphql_error(source);
+            assert_eq!(error.extensions.as_ref().and_then(|e| e.get("retryable")), Some(&Value::from(retryable)));
         }
     }
 
