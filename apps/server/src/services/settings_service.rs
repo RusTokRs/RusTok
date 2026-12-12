@@ -1063,12 +1063,9 @@ fn redact_secrets(cat: &str, mut settings: Value) -> Value {
                 if object.contains_key("redisPassword") {
                     object.insert("redisPassword".to_string(), Value::String(String::new()));
                 }
-                if let Some(redis_url) = object.get("redis_url").and_then(Value::as_str)
-                    && rustok_cache::redis_url_has_password(redis_url)
-                {
-                    // The crate owns both the decision and the stripping: a URL that still carries
-                    // the password is rewritten, and a failed rewrite yields an empty URL rather
-                    // than the original secret.
+                if let Some(redis_url) = object.get("redis_url").and_then(Value::as_str) {
+                    // A parse failure is not evidence that a URL has no
+                    // password. Always apply the owner's fail-closed redaction.
                     let redacted = rustok_cache::redis_url_without_password(redis_url);
                     object.insert("redis_url".to_string(), Value::String(redacted));
                 }
@@ -1838,6 +1835,21 @@ mod tests {
             }),
         );
         assert_eq!(value["redis_url"], "redis://127.0.0.1:6379/0");
+    }
+
+    #[tokio::test]
+    async fn malformed_runtime_cache_target_is_redacted_without_claiming_memory_mode() {
+        let ctx = cache_context(Some(
+            "redis://app:malformed-secret@cache.internal:invalid-port/0",
+        )).await;
+        let projected = project_settings_document(&ctx, category::CACHE, Value::Null);
+        assert_eq!(projected["mode"], "redis");
+        assert_eq!(projected["redis_url"], "");
+        assert_eq!(projected["redis_password"], "");
+        assert!(!projected.to_string().contains("malformed-secret"));
+        let cache = crate::services::cache_runtime::ensure_cache_service(&ctx);
+        assert!(cache.redis_configuration_present());
+        assert!(!cache.redis_client_initialized());
     }
 
     async fn cache_context(deployment_url: Option<&str>) -> ServerRuntimeContext {
