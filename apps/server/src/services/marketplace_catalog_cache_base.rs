@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
 use futures_util::StreamExt;
-use moka::future::Cache;
+use rustok_cache::LocalCache;
 use reqwest::{Client, Response};
 use rustok_core::ModuleRegistry;
 use rustok_modules::normalize_module_registry_id;
@@ -71,7 +71,7 @@ pub struct HardenedRegistryMarketplaceProvider {
     registry_id: String,
     registry_url: Option<String>,
     client: Client,
-    catalog_cache: Cache<String, Arc<CachedRegistryCatalog>>,
+    catalog_cache: LocalCache<String, Arc<CachedRegistryCatalog>>,
     max_response_bytes: usize,
     fetch_permits: Arc<Semaphore>,
     saturated_fetches: Arc<AtomicU64>,
@@ -166,11 +166,11 @@ impl HardenedRegistryMarketplaceProvider {
         max_response_bytes: usize,
         max_concurrent_fetches: usize,
     ) -> Self {
-        let catalog_cache = Cache::<String, Arc<CachedRegistryCatalog>>::builder()
-            .weigher(|key, value| cached_registry_catalog_weight(key, value))
-            .max_capacity(cache_max_weight_bytes.max(1))
-            .time_to_live(cache_ttl.max(Duration::from_millis(1)))
-            .build();
+        let catalog_cache = LocalCache::weighted(
+            cache_ttl,
+            cache_max_weight_bytes,
+            |key: &String, value| cached_registry_catalog_weight(key, value),
+        );
         Self {
             registry_id,
             health: Arc::new(AtomicU64::new(if registry_url.is_some() {
