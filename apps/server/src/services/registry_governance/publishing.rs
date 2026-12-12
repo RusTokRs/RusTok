@@ -147,17 +147,9 @@ impl RegistryGovernanceService {
         };
         let slot = self
             .publication_service()
-            .prepare_publish_artifact_upload(&command)
-            .await?;
-        if !slot.artifact_already_attached {
-            self.store_registry_artifact(
-                &slot.artifact_storage_key,
-                &artifact,
-                &command.checksum_sha256,
-            )
+            .stage_publish_artifact_bytes(&command, self.require_storage()?, artifact.bytes)
             .await
-            .context("failed to persist registry artifact")?;
-        }
+            .map_err(anyhow::Error::new)?;
         let result = self
             .publication_service()
             .attach_publish_artifact(command)

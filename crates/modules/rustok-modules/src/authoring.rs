@@ -10,7 +10,6 @@
 use std::{path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
-use object_store::{ObjectStoreExt, PutMode, path::Path};
 use rustok_api::is_valid_module_slug;
 use rustok_build_source::{
     ArchiveLimits, CasArchiveError, CasArchivePublishReceipt, CasArchivePublisher,
@@ -290,47 +289,6 @@ impl SeaOrmModuleAuthoringPublishService {
     ) -> Result<ModulePublishValidationContract, ModuleAuthoringPublishError> {
         command.validation_contract()
     }
-
-    async fn store_bundle(
-        &self,
-        storage_key: &str,
-        bundle: &[u8],
-        checksum_sha256: &str,
-    ) -> Result<(), ModuleAuthoringPublishError> {
-        let path = Path::from(storage_key);
-        let mut options = self.storage.put_options(MODULE_PUBLISH_BUNDLE_CONTENT_TYPE);
-        options.mode = PutMode::Create;
-        let created = match self
-            .storage
-            .objects
-            .put_opts(&path, bytes::Bytes::copy_from_slice(bundle).into(), options)
-            .await
-        {
-            Ok(_) => true,
-            Err(
-                object_store::Error::AlreadyExists { .. }
-                | object_store::Error::Precondition { .. },
-            ) => false,
-            Err(error) => return Err(ModuleAuthoringPublishError::Storage(error.to_string())),
-        };
-        if !created {
-            let existing = self
-                .storage
-                .objects
-                .get(&path)
-                .await
-                .map_err(|error| ModuleAuthoringPublishError::Storage(error.to_string()))?
-                .bytes()
-                .await
-                .map_err(|error| ModuleAuthoringPublishError::Storage(error.to_string()))?;
-            if existing.len() != bundle.len()
-                || hex::encode(Sha256::digest(existing.as_ref())) != checksum_sha256
-            {
-                return Err(ModuleAuthoringPublishError::BundleCollision);
-            }
-        }
-        Ok(())
-    }
 }
 
 #[derive(Clone)]
@@ -505,6 +463,7 @@ impl ModuleAuthoringPublishControl for SeaOrmModuleAuthoringPublishService {
             return Err(ModuleAuthoringPublishError::InvalidBundle(validation));
         }
         let bundle_checksum_sha256 = hex::encode(Sha256::digest(&bundle));
+        let bundle_bytes = bundle.len() as u64;
         let request_id = self
             .governance
             .create_publish_request(Self::create_command(&command)?)
@@ -523,16 +482,21 @@ impl ModuleAuthoringPublishControl for SeaOrmModuleAuthoringPublishService {
         };
         let upload_slot = self
             .governance
-            .prepare_publish_artifact_upload(&artifact_command)
-            .await?;
-        if !upload_slot.artifact_already_attached {
-            self.store_bundle(
-                &upload_slot.artifact_storage_key,
-                &bundle,
-                &bundle_checksum_sha256,
+            .stage_publish_artifact_bytes(
+                &artifact_command,
+                &self.storage,
+                bytes::Bytes::from(bundle),
             )
-            .await?;
-        }
+            .await
+            .map_err(|error| match error {
+                crate::ModuleGovernanceError::PublishRequestArtifactReplayConflict => {
+                    ModuleAuthoringPublishError::BundleCollision
+                }
+                crate::ModuleGovernanceError::Store(message) => {
+                    ModuleAuthoringPublishError::Storage(message)
+                }
+                other => ModuleAuthoringPublishError::Governance(other),
+            })?;
         let attached = self
             .governance
             .attach_publish_artifact(artifact_command)
@@ -570,7 +534,7 @@ impl ModuleAuthoringPublishControl for SeaOrmModuleAuthoringPublishService {
             validation_queued: validation_job.queued,
             bundle_storage_key: attached.artifact_storage_key,
             bundle_checksum_sha256,
-            bundle_bytes: bundle.len() as u64,
+            bundle_bytes,
         })
     }
 }

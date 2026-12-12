@@ -1,5 +1,4 @@
 use anyhow::{Context, anyhow};
-use object_store::{ObjectStoreExt, PutMode, path::Path};
 use rustok_modules::{
     ModuleControlPlane, ModuleGovernancePublishRequestStatusSnapshot,
     ModuleGovernanceValidationStageSnapshot, SeaOrmModuleGovernanceService,
@@ -212,64 +211,6 @@ impl RegistryGovernanceService {
         self.storage
             .as_ref()
             .ok_or_else(|| anyhow!("StorageRuntime is required for registry artifact operations"))
-    }
-
-    async fn store_registry_artifact(
-        &self,
-        artifact_storage_key: &str,
-        artifact: &RegistryArtifactUpload,
-        checksum_sha256: &str,
-    ) -> anyhow::Result<()> {
-        let storage = self.require_storage()?;
-        let mut options = storage.put_options(&artifact.content_type);
-        options.mode = PutMode::Create;
-        let created = match storage
-            .objects
-            .put_opts(
-                &Path::from(artifact_storage_key),
-                artifact.bytes.clone().into(),
-                options,
-            )
-            .await
-        {
-            Ok(_) => true,
-            Err(
-                object_store::Error::AlreadyExists { .. }
-                | object_store::Error::Precondition { .. },
-            ) => false,
-            Err(error) => {
-                return Err(anyhow!(error).context(format!(
-                    "failed to store registry artifact at '{artifact_storage_key}'"
-                )));
-            }
-        };
-        if created {
-            return Ok(());
-        }
-
-        let existing = storage
-            .objects
-            .get(&Path::from(artifact_storage_key))
-            .await
-            .with_context(|| {
-                format!("failed to read existing registry artifact at '{artifact_storage_key}'")
-            })?
-            .bytes()
-            .await
-            .with_context(|| {
-                format!(
-                    "failed to read existing registry artifact body at '{artifact_storage_key}'"
-                )
-            })?;
-        if existing.len() != artifact.bytes.len()
-            || hex::encode(Sha256::digest(existing.as_ref())) != checksum_sha256
-        {
-            return Err(conflict_error(format!(
-                "immutable registry artifact slot '{artifact_storage_key}' contains different bytes"
-            )));
-        }
-
-        Ok(())
     }
 }
 

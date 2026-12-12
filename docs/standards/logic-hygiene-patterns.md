@@ -4900,3 +4900,19 @@ PostgreSQL concurrency and SQLite exact transition regression sources authored, 
 - **Observed defect:** Media previously reconciled only known metadata; historical orphan objects and unresolved PUTs without visible objects had no bounded operator inventory. A missing metadata match or a single HEAD NotFound can be a concurrent or delayed-write observation, not proof that cleanup is safe.
 - **Remediation:** Keep the inventory owner-local and read-only, require a tenant prefix, reconstruct canonical keys, check exact keys and identities across owner tables, and report both visible objects and unresolved journal samples. Bound sample memory independently of traversal; fail on list/DB errors. Require external quiescence and exact revalidation for deletion. Source regressions unrun.
 - **Detect:** `rg -n 'inventory_storage|canonical_id|UnconfirmedPutObservation' crates/modules/rustok-media/src`.
+
+### P-STORAGE-ATTACHED-REPLAY-VERIFICATION — Metadata replay is not physical byte evidence
+
+- **Category / dimensions:** storage integrity, retry completeness, bounded reads.
+- **Failure:** Registry HTTP upload and platform authoring skipped storage on
+  an attached replay; a successful database receipt could conceal missing or
+  corrupt bytes. Collision reads also buffered an unbounded second body.
+- **Canonical correction:** authorize the canonical slot, conditionally create
+  only an unattached object and verify its actual complete bytes against the
+  bounded upload on every attempt. An attached replay must never recreate or
+  overwrite missing/corrupt bytes.
+- **Detection:** `rg -n 'artifact_already_attached|stage_publish_artifact_bytes' crates/modules/rustok-modules apps/server/src`.
+- **Evidence:** [owner staging](../../crates/modules/rustok-modules/src/governance/upload.rs),
+  [HTTP adapter](../../apps/server/src/services/registry_governance/publishing.rs),
+  [platform authoring](../../crates/modules/rustok-modules/src/authoring.rs).
+  Source regression authored, not executed.

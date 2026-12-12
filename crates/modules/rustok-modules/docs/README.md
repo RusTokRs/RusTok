@@ -1699,12 +1699,16 @@ Creation and artifact-upload responses use the same exact owner status
 projection after their mutation. Creation carries only authenticated
 principal/privilege facts; the owner checks its current binding before writing
 or replaying the request. Artifact upload first asks the owner to
-authorize and issue a digest-derived immutable slot; the host conditionally
-creates or rehashes the object at that slot and then asks the owner to attach
-the same metadata. The host cannot choose a storage key or delete a prior
-artifact inline. Exact retries reuse the attached content-addressed object;
-retention-aware owner policy, not an upload adapter, governs historical-object
-cleanup. The platform-authoring producer follows this identical slot contract.
+authorize and issue a digest-derived immutable slot. The shared owner
+`stage_publish_artifact_bytes` path checks the upload metadata, conditionally
+creates an unattached slot and verifies the complete stored bytes before
+attachment, including on exact retries. An attached slot is read-only:
+missing or corrupt bytes fail rather than silently succeeding or being
+recreated. Verification streams and compares against the bounded upload.
+The host cannot choose a storage key or delete a prior artifact inline.
+Retention-aware owner policy governs historical-object cleanup.
+HTTP upload and platform authoring both use this same path. Source
+regressions are authored; execution against storage providers remains pending.
 Release yanking is also an owner command: the owner locks the addressed
 release, derives permission from the authenticated `modules.manage` fact,
 durable owner binding, or release publisher, and returns only the request ID

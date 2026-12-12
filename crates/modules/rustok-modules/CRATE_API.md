@@ -197,6 +197,9 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   failure resolution are committed together.
 - `ModuleMarketplaceCatalog` and `ModuleGovernanceLifecycleSnapshot` expose
   transport-neutral marketplace and governance reads.
+  `SeaOrmModuleGovernanceService::stage_publish_artifact_bytes` is the shared
+  upload staging entrypoint: owner-issued key, create-only unattached slot,
+  bounded byte verification on every attempt, read-only attached replay.
 - `ModuleBuildResultReader`, `ModuleAuthoringBuildCommand`, and
   `ModuleAuthoringPublishCommand` bind authoring and publication to immutable
   build evidence.
