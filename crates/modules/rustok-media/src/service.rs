@@ -224,6 +224,7 @@ const OBJECT_WRITE_CLEANUP_PENDING: &str = "cleanup_pending";
 const OBJECT_WRITE_PUBLICATION_GRACE_MINUTES: i64 = 15;
 const UPLOAD_FINALIZATION_LEASE_SECONDS: i64 = 60;
 const STAGING_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const UPLOAD_SIGNING_MAX_BUDGET_SECONDS: u64 = 5;
 static STAGING_FINALIZATION_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
 
 // Use the existing retryable storage-error contract for temporary staging
@@ -251,6 +252,34 @@ async fn read_staging_before<T>(
         std::io::ErrorKind::TimedOut, "staging object read timed out",
     ))?
 }
+// Reserve time for asynchronous signing within the persisted session deadline.
+// S3 uses whole seconds; advertise the earliest expiry a signature created
+// during this call could have, and never expose a URL whose lifetime can
+// extend beyond the owner's cleanup fence.
+fn upload_signing_window(
+    id: Uuid,
+    now: chrono::DateTime<Utc>,
+    expires_at: chrono::DateTime<Utc>,
+) -> Result<(std::time::Duration, std::time::Duration, chrono::DateTime<Utc>)> {
+    let remaining = (expires_at - now)
+        .to_std()
+        .map_err(|_| MediaError::UploadSessionExpired(id))?;
+    if remaining.as_secs() == 0 {
+        return Err(MediaError::UploadSessionExpired(id));
+    }
+    let seconds = remaining.as_secs().saturating_sub(UPLOAD_SIGNING_MAX_BUDGET_SECONDS).max(1);
+    let lifetime = std::time::Duration::from_secs(seconds);
+    let budget = remaining - lifetime;
+    if budget.is_zero() {
+        return Err(MediaError::UploadSessionExpired(id));
+    }
+    let advertised_expiry = chrono::DateTime::<Utc>::from_timestamp(
+        now.timestamp().checked_add(seconds as i64).ok_or(MediaError::UploadSessionExpired(id))?,
+        0,
+    ).ok_or(MediaError::UploadSessionExpired(id))?;
+    Ok((lifetime, budget, advertised_expiry))
+}
+
 const RENDITION_PROCESSING_LEASE_MINUTES: i64 = 5;
 
 // Syntax observation is distinct from owner-row authorization. Historical
@@ -1089,10 +1118,12 @@ impl MediaService {
         if !self.supports_presigned_upload() {
             return Err(MediaError::PresignedUploadUnavailable);
         }
-        if input.expires_in.is_zero() || input.expires_in > std::time::Duration::from_secs(900) {
+        if input.expires_in < std::time::Duration::from_secs(2)
+            || input.expires_in > std::time::Duration::from_secs(900)
+        {
             return Err(MediaError::InvalidMediaContent {
                 declared: input.content_type,
-                reason: "upload session expiry must be between 1 second and 15 minutes".to_string(),
+                reason: "upload session expiry must be between 2 seconds and 15 minutes".to_string(),
             });
         }
         if input.content_length == Some(0)
@@ -1132,12 +1163,6 @@ impl MediaService {
                     reason: "only pending upload sessions can be signed".to_string(),
                 });
             }
-            let expires_in = (existing.expires_at - now).to_std().map_err(|error| {
-                MediaError::InvalidMediaContent {
-                    declared: existing.expected_mime_type.clone(),
-                    reason: error.to_string(),
-                }
-            })?;
             let path = owned_staging_path(&existing)?;
             if existing.owner_module.as_deref().unwrap_or("general") != owner_module.as_str() {
                 return Err(MediaError::InvalidMediaContent {
@@ -1146,7 +1171,7 @@ impl MediaService {
                 });
             }
             return self
-                .sign_upload_session(id, &path, existing.expires_at, expires_in)
+                .sign_upload_session(id, &path, existing.expires_at)
                 .await;
         }
 
@@ -1191,13 +1216,8 @@ impl MediaService {
         .insert(&self.db)
         .await?;
 
-        self.sign_upload_session(
-            id,
-            key.as_path(),
-            expires_at.fixed_offset(),
-            input.expires_in,
-        )
-        .await
+        self.sign_upload_session(id, key.as_path(), expires_at.fixed_offset())
+            .await
     }
 
     async fn sign_upload_session(
@@ -1205,19 +1225,42 @@ impl MediaService {
         id: Uuid,
         staging_key: &Path,
         expires_at: chrono::DateTime<chrono::FixedOffset>,
-        expires_in: std::time::Duration,
     ) -> Result<PreparedUploadSession> {
-        match self
-            .storage
-            .signed_upload_url(staging_key, expires_in)
-            .await
-        {
+        let expires_at = expires_at.with_timezone(&Utc);
+        let (lifetime, budget, advertised_expiry) =
+            upload_signing_window(id, Utc::now(), expires_at)?;
+        let signed = tokio::time::timeout(
+            budget,
+            self.storage.signed_upload_url(staging_key, lifetime),
+        )
+        .await;
+        let signed = match signed {
+            Ok(result) => result,
+            Err(_) => {
+                rustok_telemetry::metrics::record_media_upload_session("prepare_failed");
+                return Err(staging_unavailable(
+                    std::io::ErrorKind::TimedOut, "upload URL signing timed out",
+                ));
+            }
+        };
+        match signed {
             Ok(Some(endpoint)) => {
+                let now = Utc::now();
+                // Timeout is monotonic; recheck the absolute wall-clock fence
+                // before exposing the capability (including scheduler delay).
+                if now >= advertised_expiry
+                    || now + chrono::Duration::seconds(lifetime.as_secs() as i64) > expires_at
+                {
+                    rustok_telemetry::metrics::record_media_upload_session("prepare_failed");
+                    return Err(staging_unavailable(
+                        std::io::ErrorKind::TimedOut, "upload URL signing exceeded session window",
+                    ));
+                }
                 rustok_telemetry::metrics::record_media_upload_session("prepared");
                 Ok(PreparedUploadSession {
                     id,
                     endpoint,
-                    expires_at: expires_at.with_timezone(&Utc),
+                    expires_at: advertised_expiry,
                 })
             }
             Ok(None) => {
@@ -3421,6 +3464,30 @@ mod tests {
             MediaError::FileTooLarge { size, max }
                 if size == DEFAULT_MAX_SIZE + 1 && max == DEFAULT_MAX_SIZE
         ));
+    }
+
+    #[test]
+    fn upload_signing_reserves_time_within_the_persisted_expiry() {
+        use std::time::Duration;
+        let id = Uuid::new_v4();
+        let now = chrono::DateTime::<Utc>::from_timestamp(1_800_000_000, 500_000_000).unwrap();
+        let expires_at = now + chrono::Duration::milliseconds(120_400);
+        let (lifetime, budget, advertised) =
+            super::upload_signing_window(id, now, expires_at).unwrap();
+        assert_eq!(lifetime, Duration::from_secs(115));
+        assert_eq!(budget, Duration::from_millis(5_400));
+        assert_eq!(advertised, now + chrono::Duration::milliseconds(114_500));
+        assert!(advertised < expires_at);
+        assert!(matches!(
+            super::upload_signing_window(id, now, now + chrono::Duration::milliseconds(999)),
+            Err(MediaError::UploadSessionExpired(expired)) if expired == id
+        ));
+        assert!(super::upload_signing_window(id, now, now).is_err());
+        let (lifetime, budget, _) = super::upload_signing_window(
+            id, now, now + chrono::Duration::milliseconds(1_500),
+        ).unwrap();
+        assert_eq!(lifetime, Duration::from_secs(1));
+        assert_eq!(budget, Duration::from_millis(500));
     }
 
     #[test]

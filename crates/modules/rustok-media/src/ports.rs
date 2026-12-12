@@ -25,6 +25,7 @@ pub use rustok_media_ports::{
 
 const MAX_MEDIA_LIST_LIMIT: u64 = 100;
 const MAX_MEDIA_RECONCILIATION_LIMIT: u64 = 1_000;
+const PORT_UPLOAD_SESSION_TTL: std::time::Duration = std::time::Duration::from_secs(600);
 
 #[async_trait]
 impl MediaAdminPort for MediaService {
@@ -264,9 +265,8 @@ impl MediaAssetWritePort for MediaService {
         };
 
         let result = if self.supports_presigned_upload() {
-            let expiry = std::time::Duration::from_millis(
-                context.deadline_ms.unwrap_or(600_000).clamp(1_000, 900_000),
-            );
+            // The RPC deadline governs this control call, not the subsequent
+            // binary upload. Media owns a bounded session lifetime.
             let prepared = self
                 .prepare_upload_session_with_id(
                     lease.operation_id,
@@ -277,7 +277,7 @@ impl MediaAssetWritePort for MediaService {
                         original_name: request.original_name,
                         content_type: request.content_type,
                         content_length: request.content_length,
-                        expires_in: expiry,
+                        expires_in: PORT_UPLOAD_SESSION_TTL,
                     },
                 )
                 .await
