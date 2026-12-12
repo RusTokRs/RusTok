@@ -55,7 +55,7 @@ The same owner, DDL, journal entries and dependencies are used in both modes.
   deleted/unavailable translation cursor evidence so aggregate freshness
   cannot remain falsely current.
 - Generate immutable source and rendition keys through the canonical tenant/date/shard policy.
-- Own validated image edit recipes and bounded pure-Rust processing. Inspection, upload decoding and rendition frame probes/decoding pass the owner dimension and allocation limits to supported codecs; explicit pixel and raster checks remain mandatory. Codec limits are not a hard process-memory guarantee.
+- Own validated image edit recipes and bounded pure-Rust processing. Inspection, upload decoding and rendition frame probes/decoding pass the owner dimension and allocation limits to supported codecs; explicit pixel and raster checks remain mandatory. Inspection and newly uploaded image metadata use EXIF-oriented display dimensions; originals remain byte-for-byte unchanged. Codec limits are not a hard process-memory guarantee.
 - Publish the module-local `rustok-media-cli` adapter with `media reconcile`, keeping CLI/runtime assembly outside the domain crate.
 - Expose `MediaImageDescriptor` as the typed cross-module image contract (`url/alt/size/mime` + derived helpers, delivery profile, and public URL policy) for SEO and other read-side consumers.
 - Publish `MediaAssetReadPort` / `media.asset_read.v1` source-locked FBA evidence, including deadline/context guards, typed `PortError` retryability mapping, and `MediaAssetSummary` kind/usage metadata for consumers.

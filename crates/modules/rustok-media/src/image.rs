@@ -3,7 +3,7 @@ use std::{io::Cursor, sync::{Arc, OnceLock}, time::Duration};
 use fast_image_resize::{IntoImageView, Resizer, images::Image};
 use image::{
     AnimationDecoder, DynamicImage, ExtendedColorType, GenericImageView, ImageDecoder,
-    ImageEncoder, ImageFormat, ImageReader, RgbaImage,
+    ImageEncoder, ImageFormat, ImageReader, RgbaImage, metadata::Orientation,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -186,6 +186,16 @@ fn bounded_reader(
     reader
 }
 
+// Display geometry follows the same EXIF orientation as rendition processing.
+// Do not rotate the original raster just to obtain its metadata dimensions.
+fn oriented_dimensions(width: u32, height: u32, orientation: Orientation) -> (u32, u32) {
+    match orientation {
+        Orientation::Rotate90 | Orientation::Rotate270
+        | Orientation::Rotate90FlipH | Orientation::Rotate270FlipH => (height, width),
+        _ => (width, height),
+    }
+}
+
 pub fn inspect_image(
     input: &[u8],
     limits: ImageProcessingLimits,
@@ -197,11 +207,13 @@ pub fn inspect_image(
         });
     }
     let format = image::guess_format(input)?;
-    let decoder = bounded_reader(input, format, limits).into_decoder()?;
+    let mut decoder = bounded_reader(input, format, limits).into_decoder()?;
     let (width, height) = decoder.dimensions();
     validate_dimensions(width, height, limits)?;
     validate_decoded_bytes(decoder.total_bytes(), limits)?;
-    Ok((width, height))
+    let dimensions = oriented_dimensions(width, height, decoder.orientation()?);
+    validate_dimensions(dimensions.0, dimensions.1, limits)?;
+    Ok(dimensions)
 }
 
 // Upload admission decodes the primary raster, not merely its header.
@@ -216,12 +228,18 @@ fn validate_upload_image(
             max: limits.max_input_bytes,
         });
     }
-    let decoder = bounded_reader(input, image::guess_format(input)?, limits).into_decoder()?;
+    let mut decoder = bounded_reader(input, image::guess_format(input)?, limits).into_decoder()?;
     let (width, height) = decoder.dimensions();
     validate_dimensions(width, height, limits)?;
     validate_decoded_bytes(decoder.total_bytes(), limits)?;
+    let orientation = decoder.orientation()?;
+    let dimensions = oriented_dimensions(width, height, orientation);
+    validate_dimensions(dimensions.0, dimensions.1, limits)?;
+    // Admission still decodes the primary raster in full. The original bytes
+    // and metadata remain unchanged; only the stored geometry is normalized.
     let decoded = DynamicImage::from_decoder(decoder)?;
-    Ok(decoded.dimensions())
+    let (width, height) = decoded.dimensions();
+    Ok(oriented_dimensions(width, height, orientation))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -260,6 +278,8 @@ pub fn process_image(
     validate_dimensions(source_width, source_height, limits)?;
     validate_decoded_bytes(decoder.total_bytes(), limits)?;
     let orientation = decoder.orientation()?;
+    let (width, height) = oriented_dimensions(source_width, source_height, orientation);
+    validate_dimensions(width, height, limits)?;
     let mut image = DynamicImage::from_decoder(decoder)?;
     image.apply_orientation(orientation);
 
@@ -972,9 +992,27 @@ mod tests {
         oriented.extend_from_slice(&jpeg[2..]);
         let mut output_recipe = recipe();
         output_recipe.resize = None;
-        let output =
-            process_image(&oriented, &output_recipe, ImageProcessingLimits::default()).unwrap();
-        assert_eq!((output.width, output.height), (1, 2));
+        let limits = ImageProcessingLimits::default();
+        // The EXIF value is the first byte of the SHORT at offset 28
+        // within the APP1 fixture (after the two-byte JPEG SOI).
+        for value in 1..=8 {
+            oriented[2 + 28] = value;
+            let expected = if value >= 5 { (1, 2) } else { (2, 1) };
+            assert_eq!(inspect_image(&oriented, limits).unwrap(), expected);
+            assert_eq!(validate_upload_image(&oriented, limits).unwrap(), expected);
+            let output = process_image(&oriented, &output_recipe, limits).unwrap();
+            assert_eq!((output.width, output.height), expected);
+        }
+
+        oriented[2 + 28] = 6;
+        let asymmetric = ImageProcessingLimits { max_width: 2, max_height: 1, ..limits };
+        for result in [
+            inspect_image(&oriented, asymmetric).map(|_| ()),
+            validate_upload_image(&oriented, asymmetric).map(|_| ()),
+            process_image(&oriented, &output_recipe, asymmetric).map(|_| ()),
+        ] {
+            assert!(matches!(result, Err(ImageProcessingError::DimensionLimit { .. })));
+        }
     }
 
     #[test]
