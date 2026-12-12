@@ -282,9 +282,12 @@ account/region/trail/location over the same reviewed delivery interval,
 with a separately pinned regional key collection and aggregate resource
 limits. STS analysis runs once over the exact authenticated union. Missing
 streams, shortened intervals and conflicting archive identities fail closed.
-Starting/restarted chains and backfill remain unsupported. Discovery of all
-historical stream configurations, original S3 provenance, backfill and
-event-time coverage, reconciliation with the current IAM registry,
+Starting digests are supported at the selected lower boundary only.
+Selected supplemental backfills use the same verification path with their
+original signature and generation-time regional key. Ordinary gaps remain
+hard failures; selected supplemental digests do not prove complete backfill
+coverage. Discovery of all historical stream configurations, original S3
+provenance, backfill and event-time coverage, reconciliation with the current IAM registry,
 historical completeness, effective authorization and session revocation
 remain independent review requirements. The report never authorizes
 admission or proves provider quiescence. Source regressions authored, unrun.

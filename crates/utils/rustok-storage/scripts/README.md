@@ -582,10 +582,12 @@ from original S3 object metadata; previous signatures come from the
 authenticated successor. No JSON reserialization is used for AWS hashes.
 
 This is a deliberately narrow offline verifier: one commercial account,
-region, trail, home region and bucket, ordinary (not backfill) digests,
-newest to oldest, with an exact delivery interval and a predecessor link
-even at the lower boundary. Starting or restarted chains, moved objects,
-backfill filenames, unsupported paths and missing references are rejected.
+region, trail, home region and bucket, ordinary digests newest to oldest,
+with an exact delivery interval. A starting digest (all five predecessor
+fields null) is accepted only at the lower boundary, using the AWS CLI
+literal `null` signing convention. A restart inside the selected interval,
+moved objects, unsupported paths and missing references are rejected.
+Optional individually signed supplemental backfills are described below.
 Empty signed hourly digests are accepted. A delivery interval is not an
 event-time completeness assertion. In particular, the reviewer must
 separately establish backfill coverage, original S3 provenance, historical
@@ -674,7 +676,29 @@ bounded by the single-chain limits. The output commits each component
 report, coverage manifest and regional key collection. Missing streams,
 shortened intervals and broken predecessors fail closed. This does not
 discover actual AWS trails or establish that every historical stream was
-declared. Disconnected/restarted chains, backfill, historical changes to
-the stream set, event-time coverage and comparison with the current IAM
-registry remain separate work. No admission authority or historical
+declared. Disconnected intervals, discovery of all backfills, historical
+changes to the stream set, event-time coverage and comparison with the
+current IAM registry remain independent review work. No admission authority or historical
 completeness is asserted. Source regressions authored, not executed.
+
+### Selected supplemental backfills
+
+The existing chain manifest may include a `backfills` array. Each entry has
+exactly `name`, `object` (original `_backfill.json.gz` S3 key), `sha256`,
+`signature` (original S3 signature metadata) and `generated_at` (original
+`x-amz-meta-backfill-generation-timestamp`, ISO timestamp with timezone).
+Acquire and preserve this metadata independently along with the archives.
+Pin regional keys for both the ordinary delivery interval and each backfill
+generation time; these may be months apart. The verifier checks each
+selected supplemental digest and its logs using the existing RSA and hash
+verification path. Add the referenced logs to the same `logs` array and
+optional STS selection. Repeated log references in supplemental digests
+must have the same signed uncompressed hash. Missing, changed or unreferenced
+logs fail closed. The ordinary chain must still cover the entire interval;
+a backfill cannot repair an ordinary chain gap. The aggregate digest bound
+includes supplemental digests. The report records each verified backfill
+separately and never asserts that all backfills were discovered or that
+their predecessor chain is complete. For discontinuous history, review
+each continuous interval independently and retain the uncovered periods.
+See the AWS digest structure and [AWS CLI signing implementation](https://github.com/aws/aws-cli/blob/develop/awscli/customizations/cloudtrail/validation.py).
+Source regressions authored, not executed.

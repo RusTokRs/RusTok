@@ -244,6 +244,64 @@ class ChainTests(unittest.TestCase):
         with self.assertRaises(OBS.ObservationError):
             OBS.analyze(self.root, selection, OBS.digest(selection))
 
+    def test_starting_digest_is_valid_only_at_lower_boundary(self):
+        for field in ("previousDigestS3Bucket", "previousDigestS3Object",
+                      "previousDigestHashValue", "previousDigestHashAlgorithm",
+                      "previousDigestSignature"):
+            self.old[field] = None
+        old_raw = OBS.canonical(self.old)
+        self.new["previousDigestHashValue"] = hashlib.sha256(old_raw).hexdigest()
+        self.value["digests"] = [
+            self.write("new.json.gz", self.new["digestS3Object"], OBS.canonical(self.new)),
+            self.write("old.json.gz", self.old["digestS3Object"], old_raw)]
+        report = self.validate()
+        self.assertTrue(report["digests"][-1]["starts_chain"])
+        self.assertTrue(self.calls[-1][0].endswith(b"\nnull"))
+        self.value["delivery_start"] = "2025-12-31T23:00:00Z"
+        with self.assertRaises(CHAIN.Error):
+            self.validate()
+
+    def test_backfill_uses_generation_key_and_includes_supplemental_log(self):
+        raw = b'{"Records":[]}'
+        object_key = self.value["logs"][0]["object"].replace("_example", "_late")
+        self.value["logs"].append(self.write("late.json.gz", object_key, raw))
+        backfill = self.document(START, MID, "0" * 64, SIG0, [{
+            "s3Bucket": self.value["bucket"], "s3Object": object_key,
+            "hashAlgorithm": "SHA-256", "hashValue": hashlib.sha256(raw).hexdigest()}])
+        backfill["digestS3Object"] = CHAIN.digest_path(self.value, OBS.timestamp(MID), backfill=True)
+        for field in ("previousDigestS3Bucket", "previousDigestS3Object",
+                      "previousDigestHashValue", "previousDigestHashAlgorithm",
+                      "previousDigestSignature"):
+            backfill[field] = None
+        generated = "2026-02-01T00:00:00.000Z"
+        fingerprint = "b" * 32
+        backfill["digestPublicKeyFingerprint"] = fingerprint
+        self.keys["keys"].append(dict(self.keys["keys"][0], fingerprint=fingerprint,
+                                      valid_from="2026-01-31T00:00:00Z",
+                                      valid_until="2026-02-02T00:00:00Z"))
+        item = self.write("backfill.json.gz", backfill["digestS3Object"], OBS.canonical(backfill))
+        item.update(signature=SIG0, generated_at=generated)
+        self.value["backfills"] = [item]
+        report = self.validate()
+        self.assertEqual(len(report["verified_log_files"]), 2)
+        self.assertEqual(report["backfills"][0]["fingerprint"], fingerprint)
+        self.assertTrue(self.calls[-1][0].endswith(b"\nnull"))
+        self.assertIs(report["backfill_coverage_proven"], False)
+        item["generated_at"] = MID
+        with self.assertRaises(CHAIN.Error):
+            self.validate()
+        item["generated_at"] = generated
+        self.value["logs"].pop()
+        with self.assertRaises(CHAIN.Error):
+            self.validate()
+
+    def test_partial_null_predecessor_fails(self):
+        self.new["previousDigestSignature"] = None
+        self.value["digests"][0] = self.write("new.json.gz", self.new["digestS3Object"],
+                                             OBS.canonical(self.new))
+        with self.assertRaises(CHAIN.Error):
+            self.validate()
+
     def test_real_rsa_transport_rejects_changed_message(self):
         path = shutil.which("openssl")
         if not path:

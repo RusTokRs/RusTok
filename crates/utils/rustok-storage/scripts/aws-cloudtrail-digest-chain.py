@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify a bounded ordinary CloudTrail digest chain against pinned AWS keys.
+"""Verify bounded CloudTrail digest selections against pinned AWS keys.
 
 Offline only. A successful result authenticates the selected digest/log bytes
 relative to independently obtained keys. It cannot establish S3 provenance,
@@ -141,9 +141,10 @@ class OpenSslVerifier:
 
 
 def scope(value):
-    require(shape(value, ("schema", "deployment_id", "account", "region", "trail",
-                          "home_region", "bucket", "prefix", "delivery_start", "delivery_end",
-                          "head_signature", "digests", "logs"))
+    required = {"schema", "deployment_id", "account", "region", "trail",
+                "home_region", "bucket", "prefix", "delivery_start", "delivery_end",
+                "head_signature", "digests", "logs"}
+    require(isinstance(value, dict) and set(value) in (required, required | {"backfills"})
             and value["schema"] == SCHEMA and obs.valid_uuid(value["deployment_id"])
             and obs.match(obs.ACCOUNT, value["account"])
             and obs.match(REGION, value["region"]) and obs.match(REGION, value["home_region"])
@@ -158,23 +159,33 @@ def scope(value):
     require(isinstance(value["digests"], list) and 1 <= len(value["digests"]) <= MAX_DIGESTS
             and isinstance(value["logs"], list) and len(value["logs"]) <= obs.MAX_FILES,
             "archive selection exceeds bounds")
+    backfills = value.get("backfills", [])
+    require(isinstance(backfills, list) and len(value["digests"]) + len(backfills) <= MAX_DIGESTS,
+            "backfill selection exceeds bounds")
     seen_names, seen_objects = set(), set()
-    for item in value["digests"] + value["logs"]:
-        require(shape(item, ("name", "object", "sha256")) and obs.match(obs.FILENAME, item["name"])
+    for item, is_backfill in ([(x, False) for x in value["digests"] + value["logs"]]
+                              + [(x, True) for x in backfills]):
+        fields = ("name", "object", "sha256", "signature", "generated_at") if is_backfill else (
+            "name", "object", "sha256")
+        require(shape(item, fields) and obs.match(obs.FILENAME, item["name"])
                 and obs.match(obs.DIGEST, item["sha256"])
                 and isinstance(item["object"], str) and 1 <= len(item["object"]) <= 1024
                 and item["name"] not in seen_names and item["object"] not in seen_objects,
                 "duplicate or invalid archive location")
+        if is_backfill:
+            require(obs.match(SIGNATURE, item["signature"])
+                    and obs.timestamp(item["generated_at"]) is not None,
+                    "invalid backfill signature metadata")
         seen_names.add(item["name"])
         seen_objects.add(item["object"])
     return start, end
 
 
-def digest_path(value, end):
+def digest_path(value, end, *, backfill=False):
     region, account, trail, home = (value[k] for k in ("region", "account", "trail", "home_region"))
     return (value["prefix"] + f"CloudTrail-Digest/{region}/" + end.strftime("%Y/%m/%d/")
             + f"{account}_CloudTrail-Digest_{region}_{trail}_{home}_"
-            + end.strftime("%Y%m%dT%H%M%SZ") + ".json.gz")
+            + end.strftime("%Y%m%dT%H%M%SZ") + ("_backfill" if backfill else "") + ".json.gz")
 
 
 def log_path(value, name):
@@ -192,8 +203,8 @@ def previous_fields(document):
               "previousDigestHashAlgorithm", "previousDigestSignature")
     require(all(field in document for field in fields), "incomplete previous digest link")
     bucket, key, hashed, algorithm, signature = (document[field] for field in fields)
-    # Starting/restarted chains have null fields. Do not guess the signing
-    # convention or silently span a disabled-validation interval.
+    if all(document[field] is None for field in fields):
+        return None, None, None, None
     require(isinstance(bucket, str) and isinstance(key, str)
             and obs.match(HEX64, hashed) and algorithm == "SHA-256"
             and obs.match(SIGNATURE, signature), "starting, broken or unsupported digest link")
@@ -207,6 +218,8 @@ def validate(directory, manifest_raw, expected, keys_raw, keys_expected, verify,
     logs = {item["object"]: item for item in value["logs"]}
     selected_logs = {}
     authenticated = []
+    authenticated_backfills = []
+    signed_log_hashes = {}
     current_end, signature = end, value["head_signature"]
     expected_previous_hash = None
     if budget is None:
@@ -219,62 +232,105 @@ def validate(directory, manifest_raw, expected, keys_raw, keys_expected, verify,
         budget[0] -= len(decoded)
         return decoded
 
+    def read_digest(item, *, backfill=False):
+        raw = read_item(item, MAX_DIGEST_BYTES)
+        hashed = hashlib.sha256(raw).hexdigest()
+        doc = obs.parse(raw)
+        require(isinstance(doc, dict)
+                and doc.get("awsAccountId") == value["account"]
+                and doc.get("digestS3Bucket") == value["bucket"]
+                and doc.get("digestS3Object") == item["object"]
+                and doc.get("digestSignatureAlgorithm") == "SHA256withRSA",
+                "digest identity or signature algorithm mismatch")
+        digest_start = checked_time(doc.get("digestStartTime"))
+        digest_end = checked_time(doc.get("digestEndTime"))
+        require(digest_start < digest_end and item["object"] == digest_path(value, digest_end, backfill=backfill),
+                "digest location or interval mismatch")
+        return doc, hashed, digest_start, digest_end
+
+    def authenticate(item, doc, hashed, digest_start, digest_end, signature, signing_time,
+                     prev_signature, *, backfill=False):
+        fingerprint = doc.get("digestPublicKeyFingerprint")
+        require(obs.match(FINGERPRINT, fingerprint) and fingerprint in keys,
+                "unknown regional signing key")
+        valid_from, valid_until, der = keys[fingerprint]
+        require(valid_from <= signing_time <= valid_until, "signing key outside validity interval")
+        # AWS CLI uses the literal string 'null' for a starting digest.
+        message = "\n".join((doc["digestEndTime"], value["bucket"] + "/" + item["object"],
+                             hashed, prev_signature if prev_signature is not None else "null")).encode("ascii")
+        verify(der, message, signature)
+        entries = doc.get("logFiles")
+        require(isinstance(entries, list) and len(entries) <= obs.MAX_FILES,
+                "invalid digest log inventory")
+        seen = set()
+        for entry in entries:
+            require(isinstance(entry, dict) and entry.get("s3Bucket") == value["bucket"]
+                    and entry.get("hashAlgorithm") == "SHA-256"
+                    and obs.match(HEX64, entry.get("hashValue"))
+                    and isinstance(entry.get("s3Object"), str)
+                    and log_path(value, entry["s3Object"]),
+                    "invalid signed log reference")
+            key = entry["s3Object"]
+            require(key in logs and key not in seen, "missing or duplicate signed log object")
+            seen.add(key)
+            if key in selected_logs:
+                # A supplemental digest may repeat an already authenticated log,
+                # but may never change its signed uncompressed hash.
+                require(backfill and signed_log_hashes[key] == entry["hashValue"],
+                        "conflicting or duplicate signed log object")
+                continue
+            local = logs[key]
+            log = read_item(local, obs.MAX_UNCOMPRESSED)
+            require(hashlib.sha256(log).hexdigest() == entry["hashValue"],
+                    "signed uncompressed log hash mismatch")
+            selected_logs[key] = {"name": local["name"], "sha256": local["sha256"]}
+            signed_log_hashes[key] = entry["hashValue"]
+        return {"object": item["object"], "sha256": item["sha256"],
+                "uncompressed_sha256": "sha256:" + hashed,
+                "start": obs.stamp(digest_start), "end": obs.stamp(digest_end),
+                "fingerprint": fingerprint, "log_count": len(entries)}
+
     fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         # Exact ordered newest-to-oldest selection, no omitted middle digest.
-        for item in value["digests"]:
-            require(item["object"] == digest_path(value, current_end),
-                    "digest object does not match original trail location or interval")
-            raw = read_item(item, MAX_DIGEST_BYTES)
-            hashed = hashlib.sha256(raw).hexdigest()
+        for index, item in enumerate(value["digests"]):
+            doc, hashed, digest_start, digest_end = read_digest(item)
             require(expected_previous_hash is None or hashed == expected_previous_hash,
                     "previous digest hash mismatch")
-            doc = obs.parse(raw)
-            require(isinstance(doc, dict)
-                    and doc.get("awsAccountId") == value["account"]
-                    and doc.get("digestS3Bucket") == value["bucket"]
-                    and doc.get("digestS3Object") == item["object"]
-                    and doc.get("digestSignatureAlgorithm") == "SHA256withRSA",
-                    "digest identity or signature algorithm mismatch")
-            digest_start, digest_end = checked_time(doc.get("digestStartTime")), checked_time(doc.get("digestEndTime"))
-            require(digest_end == current_end and digest_start < digest_end
-                    and digest_start >= start, "digest delivery interval gap or overlap")
+            require(digest_end == current_end and digest_start >= start,
+                    "digest delivery interval gap or overlap")
             prev_bucket, prev_object, prev_hash, prev_signature = previous_fields(doc)
-            require(prev_bucket == value["bucket"] and prev_object == digest_path(value, digest_start),
-                    "previous digest is outside the selected ordinary chain")
-            fingerprint = doc.get("digestPublicKeyFingerprint")
-            require(obs.match(FINGERPRINT, fingerprint) and fingerprint in keys,
-                    "unknown regional signing key")
-            valid_from, valid_until, der = keys[fingerprint]
-            require(valid_from <= digest_end <= valid_until, "signing key outside validity interval")
-            # AWS signs the hash of the exact uncompressed digest bytes and
-            # the original S3 location; no JSON reserialization or s3:// prefix.
-            message = "\n".join((doc["digestEndTime"], value["bucket"] + "/" + item["object"],
-                                 hashed, prev_signature)).encode("ascii")
-            verify(der, message, signature)
-            entries = doc.get("logFiles")
-            require(isinstance(entries, list) and len(entries) <= obs.MAX_FILES,
-                    "invalid digest log inventory")
-            for entry in entries:
-                require(isinstance(entry, dict) and entry.get("s3Bucket") == value["bucket"]
-                        and entry.get("hashAlgorithm") == "SHA-256"
-                        and obs.match(HEX64, entry.get("hashValue"))
-                        and isinstance(entry.get("s3Object"), str)
-                        and log_path(value, entry["s3Object"]),
-                        "invalid signed log reference")
-                key = entry["s3Object"]
-                require(key in logs and key not in selected_logs,
-                        "missing or duplicate signed log object")
-                local = logs[key]
-                log = read_item(local, obs.MAX_UNCOMPRESSED)
-                require(hashlib.sha256(log).hexdigest() == entry["hashValue"],
-                        "signed uncompressed log hash mismatch")
-                selected_logs[key] = {"name": local["name"], "sha256": local["sha256"]}
-            authenticated.append({"object": item["object"], "sha256": item["sha256"],
-                                  "uncompressed_sha256": "sha256:" + hashed,
-                                  "start": obs.stamp(digest_start), "end": obs.stamp(digest_end),
-                                  "fingerprint": fingerprint, "log_count": len(entries)})
+            if prev_signature is None:
+                require(index == len(value["digests"]) - 1 and digest_start == start,
+                        "starting digest inside selected delivery interval")
+            else:
+                require(prev_bucket == value["bucket"] and prev_object == digest_path(value, digest_start),
+                        "previous digest is outside the selected ordinary chain")
+            row = authenticate(item, doc, hashed, digest_start, digest_end, signature,
+                               digest_end, prev_signature)
+            row["starts_chain"] = prev_signature is None
+            authenticated.append(row)
             current_end, signature, expected_previous_hash = digest_start, prev_signature, prev_hash
+
+        # Supplemental backfills are individually authenticated with their
+        # original S3 signature and generation metadata. They are not used
+        # to bridge a gap in the ordinary chain or assert backfill completeness.
+        for item in sorted(value.get("backfills", []), key=lambda x: x["object"]):
+            doc, hashed, digest_start, digest_end = read_digest(item, backfill=True)
+            require(start <= digest_start < digest_end <= end,
+                    "backfill outside selected delivery interval")
+            generated = obs.timestamp(item["generated_at"])
+            require(generated >= digest_end, "backfill generation precedes delivery interval")
+            prev_bucket, prev_object, _, prev_signature = previous_fields(doc)
+            # A predecessor in the backfill series can be non-adjacent. The
+            # signature authenticates its reference, not the omitted object.
+            if prev_signature is not None:
+                require(isinstance(prev_object, str) and prev_object != item["object"],
+                        "invalid backfill predecessor")
+            row = authenticate(item, doc, hashed, digest_start, digest_end, item["signature"],
+                               generated, prev_signature, backfill=True)
+            row["generated_at"] = obs.stamp(generated)
+            authenticated_backfills.append(row)
     finally:
         os.close(fd)
     require(current_end == start and set(selected_logs) == set(logs),
@@ -284,6 +340,7 @@ def validate(directory, manifest_raw, expected, keys_raw, keys_expected, verify,
               "home_region": value["home_region"], "delivery_start": value["delivery_start"],
               "delivery_end": value["delivery_end"], "manifest_digest": expected,
               "trusted_keys_digest": keys_expected, "digests": authenticated,
+              "backfills": authenticated_backfills,
               "verified_log_files": sorted(selected_logs.values(), key=lambda x: x["name"]),
               "selected_signatures_and_log_hashes_verified": True,
               "selected_delivery_chain_contiguous": True,
@@ -359,7 +416,7 @@ def analyze_coverage(directory, manifest_raw, expected, keys_raw, keys_expected,
                 and (chain_start, chain_end) == (start, end),
                 "unexpected, duplicate or incomplete ordinary stream")
         by_stream[identity] = chain
-        digest_count += len(chain["digests"])
+        digest_count += len(chain["digests"]) + len(chain.get("backfills", []))
         log_count += len(chain["logs"])
     require(set(by_stream) == expected_ids and digest_count <= MAX_DIGESTS
             and log_count <= obs.MAX_FILES, "coverage matrix or aggregate archive bound violated")
