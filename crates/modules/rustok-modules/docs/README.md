@@ -2195,8 +2195,12 @@ transition watchdog reading candidates across tenants. Its own query excludes
 known settled, intervention-required, and point-of-no-return states before
 loading checkpoint rows. Invalid candidate data is reported per row without
 blocking other candidates or being repaired. Operator and fence reads still
-use their existing unresolved-checkpoint contract. The watchdog query does
-not paginate eligible rows.
+use their existing unresolved-checkpoint contract. Each worker tick processes
+at most 100 candidates and reads one extra row to determine whether the cycle
+continues. The process-local cursor advances by the last scanned storage key,
+even for no-op rows and per-row errors. Page-load failures leave the cursor
+unchanged; the end of the cycle or a worker restart returns to the beginning.
+This bounds rows loaded per tick, not database scan time or fleet-wide work.
 
 ## Verification
 

@@ -26,7 +26,8 @@ use crate::{
     MAX_EXPIRED_RETENTION_HOLDS_PER_REAP, MigrationPreflightInput, MigrationPreflightReceipt,
     ModuleBindingIdempotency, ModuleCommandContext, ModuleInstallationScope,
     ModuleRuntimeBindingKind, ModuleTransitionCheckpoint, ModuleTransitionCoordinator,
-    ModuleTransitionFinalizeCommand, ModuleTransitionState, OwnerPlacementPolicy,
+    ModuleTransitionFinalizeCommand, ModuleTransitionState, ModuleTransitionWatchdogCursor,
+    OwnerPlacementPolicy,
     ReleaseReadinessTarget, RetentionHoldReapReport, RetentionHoldStore,
     SeaOrmArtifactInstallationStore, SeaOrmSecurityEpochStore, StartTransitionInput,
     TransitionCheckpointStore, TransitionCoordinatorError, TransitionStoreError, UpdateMode,
@@ -206,6 +207,16 @@ pub enum ModuleTransitionServiceError {
     Store(String),
     #[error("transition outbox append failed: {0}")]
     Outbox(String),
+}
+
+/// Result of a loaded page. Individual row failures do not erase progress;
+/// an error loading the page instead leaves the caller's position unchanged.
+#[derive(Debug)]
+pub struct ModuleTransitionWatchdogPage {
+    pub scanned: usize,
+    pub updated: Vec<ModuleTransitionCheckpoint>,
+    pub next_cursor: Option<ModuleTransitionWatchdogCursor>,
+    pub first_failure: Option<ModuleTransitionServiceError>,
 }
 
 #[derive(Clone)]
@@ -883,10 +894,12 @@ impl SeaOrmModuleTransitionService {
     /// After the point of no return, preserve the forward-only checkpoint:
     /// generic intervention would incorrectly permit predecessor recovery.
     /// A failed checkpoint transaction does not stop processing other
-    /// checkpoints in the sweep. The first failure is reported after the sweep.
+    /// checkpoints in the loaded page. The result keeps both their progress
+    /// and the first failure. A missing next cursor ends the cycle.
     pub async fn evaluate_watchdog(
         &self,
-    ) -> Result<Vec<ModuleTransitionCheckpoint>, ModuleTransitionServiceError> {
+        after: Option<ModuleTransitionWatchdogCursor>,
+    ) -> Result<ModuleTransitionWatchdogPage, ModuleTransitionServiceError> {
         // The epoch is durable and shared across processes; a snapshot taken
         // at sweep start is sufficient because a racing advancement is then
         // picked up by the next sweep, and `finalize` re-reads the epoch
@@ -894,12 +907,13 @@ impl SeaOrmModuleTransitionService {
         let security_registry = SeaOrmSecurityEpochStore::load_registry(&self.db)
             .await
             .map_err(database_error)?;
-        let candidates = TransitionCheckpointStore::watchdog_candidates(&self.db)
+        let candidates = TransitionCheckpointStore::watchdog_candidates(&self.db, after)
             .await
             .map_err(store_error)?;
+        let scanned = candidates.rows.len();
         let mut updated = Vec::new();
         let mut first_failure = None;
-        for candidate in candidates {
+        for candidate in candidates.rows {
             let observed = match candidate {
                 Ok(checkpoint) => checkpoint,
                 Err(error) => {
@@ -951,10 +965,12 @@ impl SeaOrmModuleTransitionService {
                 }
             }
         }
-        match first_failure {
-            Some(error) => Err(error),
-            None => Ok(updated),
-        }
+        Ok(ModuleTransitionWatchdogPage {
+            scanned,
+            updated,
+            next_cursor: candidates.next_cursor,
+            first_failure,
+        })
     }
 
     async fn require_watchdog_intervention(
@@ -1016,12 +1032,13 @@ impl SeaOrmModuleTransitionService {
 
 pub async fn evaluate_transition_watchdog(
     db: &DatabaseConnection,
-) -> Result<Vec<ModuleTransitionCheckpoint>, ModuleTransitionServiceError> {
+    after: Option<ModuleTransitionWatchdogCursor>,
+) -> Result<ModuleTransitionWatchdogPage, ModuleTransitionServiceError> {
     SeaOrmModuleTransitionService::with_infrastructure(
         db.clone(),
         ControlPlaneInfrastructure::for_database(db.clone()),
     )
-    .evaluate_watchdog()
+    .evaluate_watchdog(after)
     .await
 }
 

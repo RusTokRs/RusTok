@@ -253,10 +253,13 @@ pub use transition_receipts::{
 pub use transition_service::{
     GovernedArtifactTransitionCommand, GovernedArtifactTransitionError,
     GovernedArtifactTransitionReceipt, ModuleTransitionFinalizeReceipt,
-    ModuleTransitionServiceError, SeaOrmModuleTransitionService, evaluate_transition_watchdog,
-    reap_expired_retention_holds,
+    ModuleTransitionServiceError, ModuleTransitionWatchdogPage, SeaOrmModuleTransitionService,
+    evaluate_transition_watchdog, reap_expired_retention_holds,
 };
-pub use transition_store::{RetentionHoldStore, TransitionCheckpointStore, TransitionStoreError};
+pub use transition_store::{
+    MODULE_TRANSITION_WATCHDOG_PAGE_SIZE, ModuleTransitionWatchdogCursor, RetentionHoldStore,
+    TransitionCheckpointStore, TransitionStoreError,
+};
 #[cfg(any(test, feature = "test-support"))]
 pub use wave_rollout::{
     WaveAssignmentPhase, WaveCohort, WaveNodeAssignment, WaveRollbackReceipt,

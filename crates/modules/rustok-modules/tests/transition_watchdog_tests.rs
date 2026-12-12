@@ -3,7 +3,8 @@ use rustok_core::{MigrationSource, events::TransactionalEventWriter};
 use rustok_events::EventEnvelope;
 use rustok_events_module::DatabaseEventWriter;
 use rustok_modules::{
-    ConflictFenceSet, ControlPlaneInfrastructure, ModuleControlPlane, ModuleTransitionCheckpoint,
+    ConflictFenceSet, ControlPlaneInfrastructure, MODULE_TRANSITION_WATCHDOG_PAGE_SIZE,
+    ModuleControlPlane, ModuleTransitionCheckpoint,
     ModuleTransitionServiceError, ModuleTransitionState, RetentionHoldKind, RetentionHoldRecord,
     RetentionHoldStore, RetentionTarget, SeaOrmSecurityEpochStore, TransitionCheckpointStore,
     evaluate_transition_watchdog, reap_expired_retention_holds,
@@ -115,9 +116,11 @@ async fn test_watchdog_expired_window_requires_intervention_and_expires_rollout_
     // 4. Run transition watchdog evaluator. An elapsed window is not health
     // evidence, so automatic action must stop for operator intervention
     // instead of converging.
-    let updated = evaluate_transition_watchdog(&db)
+    let page = evaluate_transition_watchdog(&db, None)
         .await
-        .expect("evaluate watchdog");
+        .expect("load watchdog page");
+    assert!(page.first_failure.is_none());
+    let updated = page.updated;
 
     assert_eq!(updated.len(), 1);
     assert_eq!(updated[0].operation_id, operation_id);
@@ -203,9 +206,11 @@ async fn test_watchdog_active_window_not_prematurely_converged() {
         .await
         .expect("save checkpoint");
 
-    let updated = evaluate_transition_watchdog(&db)
+    let page = evaluate_transition_watchdog(&db, None)
         .await
-        .expect("evaluate watchdog");
+        .expect("load watchdog page");
+    assert!(page.first_failure.is_none());
+    let updated = page.updated;
 
     // Nothing should have changed
     assert!(updated.is_empty());
@@ -282,9 +287,11 @@ async fn test_watchdog_epoch_preemption_requires_intervention_without_claiming_r
         .expect("read irreversible checkpoint before sweep")
         .expect("irreversible checkpoint exists");
 
-    let updated = evaluate_transition_watchdog(&db)
+    let page = evaluate_transition_watchdog(&db, None)
         .await
-        .expect("evaluate watchdog");
+        .expect("load watchdog page");
+    assert!(page.first_failure.is_none());
+    let updated = page.updated;
 
     assert_eq!(updated.len(), 1);
     assert_eq!(updated[0].operation_id, operation_id);
@@ -370,10 +377,13 @@ async fn watchdog_reports_one_failed_append_and_still_commits_the_other_checkpoi
         ControlPlaneInfrastructure::default().with_transactional_event_writer(writer.clone()),
     )
     .transitions();
+    let page = service.evaluate_watchdog(None).await.unwrap();
     assert!(matches!(
-        service.evaluate_watchdog().await,
-        Err(ModuleTransitionServiceError::Outbox(error)) if error.contains("injected outbox failure")
+        page.first_failure,
+        Some(ModuleTransitionServiceError::Outbox(error)) if error.contains("injected outbox failure")
     ));
+    assert_eq!(page.updated.len(), 1);
+    assert!(page.next_cursor.is_none());
     assert_eq!(writer.attempts.load(Ordering::SeqCst), 2);
 
     let mut retained = 0;
@@ -401,7 +411,9 @@ async fn watchdog_reports_one_failed_append_and_still_commits_the_other_checkpoi
     assert_eq!(events.try_get::<i64>("", "count").unwrap(), 1);
 
     // The failed checkpoint is still eligible on the next sweep.
-    assert_eq!(service.evaluate_watchdog().await.unwrap().len(), 1);
+    let page = service.evaluate_watchdog(None).await.unwrap();
+    assert!(page.first_failure.is_none());
+    assert_eq!(page.updated.len(), 1);
 }
 
 #[tokio::test]
@@ -469,7 +481,9 @@ async fn watchdog_skips_history_and_isolates_invalid_live_checkpoint_data() {
         assert_eq!(changed.rows_affected(), 1);
     }
 
-    assert!(evaluate_transition_watchdog(&db).await.is_err());
+    let page = evaluate_transition_watchdog(&db, None).await.unwrap();
+    assert!(page.first_failure.is_some());
+    assert_eq!(page.updated.len(), 1);
     let healthy = TransitionCheckpointStore::load_checkpoint(&db, ids[2])
         .await
         .unwrap()
@@ -490,6 +504,73 @@ async fn watchdog_skips_history_and_isolates_invalid_live_checkpoint_data() {
     ))
     .await
     .unwrap();
-    assert!(evaluate_transition_watchdog(&db).await.unwrap().is_empty());
+    let page = evaluate_transition_watchdog(&db, None).await.unwrap();
+    assert!(page.first_failure.is_none());
+    assert_eq!(page.scanned, 0);
     assert!(TransitionCheckpointStore::load_checkpoint(&db, ids[0]).await.is_err());
+}
+
+#[tokio::test]
+async fn watchdog_pages_past_unchanged_and_invalid_checkpoints() {
+    let db = setup_test_db().await;
+    let epoch = SeaOrmSecurityEpochStore::current(&db).await.unwrap();
+    let now = Utc::now();
+    let expired = Uuid::new_v4();
+    let malformed = Uuid::new_v4();
+    for index in 0..=MODULE_TRANSITION_WATCHDOG_PAGE_SIZE {
+        let is_last = index == MODULE_TRANSITION_WATCHDOG_PAGE_SIZE;
+        let checkpoint = ModuleTransitionCheckpoint {
+            operation_id: if is_last {
+                expired
+            } else if index + 1 == MODULE_TRANSITION_WATCHDOG_PAGE_SIZE {
+                malformed
+            } else {
+                Uuid::new_v4()
+            },
+            revision: 1,
+            module_slug: "checkout".to_string(),
+            tenant_id: None,
+            predecessor_digest: None,
+            candidate_digest: "sha256:candidate".to_string(),
+            state: ModuleTransitionState::Observing {
+                timeout_at: if is_last {
+                    now - Duration::minutes(1)
+                } else {
+                    now + Duration::minutes(30)
+                },
+            },
+            security_epoch: epoch,
+            fences: ConflictFenceSet::new(vec![]),
+            recovery_attempt_count: 0,
+            created_at: now - Duration::minutes(2),
+            updated_at: now,
+        };
+        TransitionCheckpointStore::save_checkpoint_for_test(&db, &checkpoint)
+            .await
+            .unwrap();
+    }
+    // The last row on page one is readable as a rowid, but not as a UUID.
+    let changed = db
+        .execute_raw(Statement::from_sql_and_values(
+            DbBackend::Sqlite,
+            "UPDATE module_transition_checkpoints SET operation_id = X'00' WHERE operation_id = ?1",
+            [malformed.into()],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(changed.rows_affected(), 1);
+
+    let first = evaluate_transition_watchdog(&db, None).await.unwrap();
+    assert_eq!(first.scanned, MODULE_TRANSITION_WATCHDOG_PAGE_SIZE);
+    assert!(first.first_failure.is_some());
+    assert!(first.updated.is_empty());
+    assert!(first.next_cursor.is_some());
+
+    let second = evaluate_transition_watchdog(&db, first.next_cursor).await.unwrap();
+    assert_eq!(second.scanned, 1);
+    assert!(second.first_failure.is_none());
+    assert!(second.next_cursor.is_none());
+    assert_eq!(second.updated.len(), 1);
+    assert_eq!(second.updated[0].operation_id, expired);
+    assert_eq!(second.updated[0].revision, 2);
 }

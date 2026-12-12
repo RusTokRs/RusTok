@@ -64,6 +64,7 @@ pub fn spawn_module_transition_watchdog_handle(
         // Keep the last committed page across ticks, including no-op pages.
         // A restart begins a new cycle; failed pages are retried in place.
         let mut reaper_cursor = None;
+        let mut checkpoint_cursor = None;
 
         loop {
             if !may_admit_next_worker_operation(&stop_rx) {
@@ -157,13 +158,16 @@ pub fn spawn_module_transition_watchdog_handle(
                     }
 
                     // Finish the current reap, but do not start an additional
-                    // checkpoint transition after host shutdown was requested.
+                    // checkpoint page after host shutdown was requested.
                     if !may_admit_next_worker_operation(&stop_rx) {
                         break;
                     }
-                    match evaluate_transition_watchdog(&db).await {
-                        Ok(updated) if !updated.is_empty() => {
-                            for checkpoint in updated {
+                    match evaluate_transition_watchdog(&db, checkpoint_cursor).await {
+                        Ok(page) => {
+                            // Save scan progress even if none of these rows
+                            // changed, or one failed to decode or reconcile.
+                            checkpoint_cursor = page.next_cursor;
+                            for checkpoint in page.updated {
                                 info!(
                                     worker = "module_transition_watchdog",
                                     instance_id,
@@ -173,8 +177,16 @@ pub fn spawn_module_transition_watchdog_handle(
                                     "Transition watchdog advanced checkpoint state"
                                 );
                             }
+                            if page.first_failure.is_some() {
+                                error!(
+                                    worker = "module_transition_watchdog",
+                                    instance_id,
+                                    scanned = page.scanned,
+                                    error_code = "module_transition_watchdog_page_partial_failure",
+                                    "Transition watchdog processed a page with checkpoint errors"
+                                );
+                            }
                         }
-                        Ok(_) => {}
                         Err(_err) => {
                             error!(
                                 worker = "module_transition_watchdog",

@@ -4913,8 +4913,9 @@ transaction fails, preserve its prior state, process the other loaded
 checkpoints, and still report the failure. Treat an update lost to a newer
 revision as stale work, not as a new checkpoint outcome. Exclude known
 non-actionable states before loading rows; report row decode errors without
-blocking other candidates. Do not reuse the reduced query for operator
-inventory or write fences. See [transition service](../../crates/modules/rustok-modules/src/transition_service.rs).
+blocking other candidates. Bound each tick with keyset paging, advancing by
+the last scanned storage key rather than the last successful mutation. Do not
+reuse the reduced query for operator inventory or write fences. See [transition service](../../crates/modules/rustok-modules/src/transition_service.rs).
 Regression source authored, unrun.
 
 ### P-POISON-CHOICE-ATOMICITY — cross-store terminal choice before external send

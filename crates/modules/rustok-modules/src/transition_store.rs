@@ -101,6 +101,24 @@ pub mod retention_hold_entity {
 // Transition Checkpoint Store
 // ============================================================================
 
+/// Maximum number of candidates admitted to a single watchdog page.
+pub const MODULE_TRANSITION_WATCHDOG_PAGE_SIZE: usize = 100;
+
+/// Process-local position for the current watchdog cycle, not a receipt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ModuleTransitionWatchdogCursor(WatchdogPosition);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WatchdogPosition {
+    Postgres(Uuid),
+    Sqlite(i64),
+}
+
+pub(crate) struct WatchdogCandidates {
+    pub(crate) rows: Vec<Result<ModuleTransitionCheckpoint, TransitionStoreError>>,
+    pub(crate) next_cursor: Option<ModuleTransitionWatchdogCursor>,
+}
+
 pub struct TransitionCheckpointStore;
 
 impl TransitionCheckpointStore {
@@ -277,32 +295,75 @@ impl TransitionCheckpointStore {
     /// without preventing the watchdog from seeing other rows.
     pub(crate) async fn watchdog_candidates<C: ConnectionTrait>(
         db: &C,
-    ) -> Result<Vec<Result<ModuleTransitionCheckpoint, TransitionStoreError>>, TransitionStoreError>
-    {
+        after: Option<ModuleTransitionWatchdogCursor>,
+    ) -> Result<WatchdogCandidates, TransitionStoreError> {
         let backend =
             SupportedBackend::new(db.get_database_backend()).map_err(sea_orm::DbErr::from)?;
-        // These tags are the durable serde variant names, not the UI labels
-        // returned by ModuleTransitionState::name().
-        let state_tag = match backend {
-            SupportedBackend::Postgres => "state ->> 'state'",
-            SupportedBackend::Sqlite => {
-                "CASE WHEN json_valid(state) THEN json_extract(state, '$.state') END"
-            }
+        // Prefer the PostgreSQL primary key and SQLite's integer rowid. The
+        // latter permits paging past a malformed SQLite checkpoint identity.
+        // These state tags are the durable serde names, not UI labels.
+        let (key, state_tag) = match backend {
+            SupportedBackend::Postgres => ("operation_id", "state ->> 'state'"),
+            SupportedBackend::Sqlite => (
+                "rowid",
+                "CASE WHEN json_valid(state) THEN json_extract(state, '$.state') END",
+            ),
         };
-        let rows = db
-            .query_all_raw(Statement::from_string(
+        let mut values = Vec::<sea_orm::Value>::new();
+        let after_predicate = if let Some(ModuleTransitionWatchdogCursor(position)) = after {
+            let value = match (backend, position) {
+                (SupportedBackend::Postgres, WatchdogPosition::Postgres(id)) => id.into(),
+                (SupportedBackend::Sqlite, WatchdogPosition::Sqlite(row_id)) => row_id.into(),
+                _ => {
+                    return Err(sea_orm::DbErr::Custom(
+                        "watchdog cursor belongs to another database backend".into(),
+                    )
+                    .into());
+                }
+            };
+            values.push(value);
+            format!("{key} > {} AND ", backend.placeholder(1))
+        } else {
+            String::new()
+        };
+        let fetch_limit = MODULE_TRANSITION_WATCHDOG_PAGE_SIZE + 1;
+        let mut rows = db
+            .query_all_raw(Statement::from_sql_and_values(
                 backend.db_backend(),
                 format!(
-                    "SELECT operation_id, revision, module_slug, tenant_id, predecessor_digest, \
-                     candidate_digest, state, security_epoch, fences, recovery_attempt_count, \
-                     created_at, updated_at FROM module_transition_checkpoints \
-                     WHERE COALESCE({state_tag}, '') NOT IN (\
+                    "SELECT {key} AS watchdog_position, operation_id, revision, module_slug, \
+                     tenant_id, predecessor_digest, candidate_digest, state, security_epoch, \
+                     fences, recovery_attempt_count, created_at, updated_at \
+                     FROM module_transition_checkpoints \
+                     WHERE {after_predicate}COALESCE({state_tag}, '') NOT IN (\
                         'Converged', 'RecoveredToPredecessor', 'InterventionRequired', 'PointOfNoReturn'\
-                     )"
+                     ) ORDER BY {key} LIMIT {fetch_limit}"
                 ),
+                values,
             ))
             .await?;
-        Ok(rows
+        let has_more = rows.len() > MODULE_TRANSITION_WATCHDOG_PAGE_SIZE;
+        rows.truncate(MODULE_TRANSITION_WATCHDOG_PAGE_SIZE);
+        // The position comes from the raw row, not a successful decode or
+        // write, so a no-op or bad checkpoint cannot stall the cycle.
+        let next_cursor = if has_more {
+            rows.last()
+                .map(|row| {
+                    let position = match backend {
+                        SupportedBackend::Postgres => {
+                            WatchdogPosition::Postgres(row.try_get("", "watchdog_position")?)
+                        }
+                        SupportedBackend::Sqlite => {
+                            WatchdogPosition::Sqlite(row.try_get("", "watchdog_position")?)
+                        }
+                    };
+                    Ok::<_, sea_orm::DbErr>(ModuleTransitionWatchdogCursor(position))
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        let rows = rows
             .into_iter()
             .map(|row| {
                 let checkpoint = transition_checkpoint_entity::Model::from_query_result(&row, "")
@@ -317,7 +378,8 @@ impl TransitionCheckpointStore {
                 }
                 checkpoint
             })
-            .collect())
+            .collect();
+        Ok(WatchdogCandidates { rows, next_cursor })
     }
 
     /// Lists unresolved checkpoints for a slug in every scope. Platform
