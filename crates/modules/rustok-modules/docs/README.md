@@ -2658,3 +2658,18 @@ itself. Dispatches have no worker identity, so external proof must cover the
 relevant fleet instead of presuming one worker stopped. Drain old writers
 before migration. Post-copy cancellation and automatic recovery remain open.
 Regression sources are unrun.
+
+### Standalone restore cancellation drain
+
+Migration 000309 and begin_restore_cancellation persist an irreversible
+admission closure on the existing exact restore hold. Authorized replay
+returns the original drain timestamp; conflicting commands fail closed.
+The owner serializes target namespace, source snapshot and hold; copy and PUT
+insert guards reject closed holds, and restore commit rechecks admission.
+The drain keeps all source and destination bytes, and cannot release or delete
+its hold. It is not a terminal cancellation. A separately implemented cleanup
+phase must verify all external effects, exact reserved keys and reference
+absence, retire keys, confirm physical absence, and atomically record final
+cancellation before allowing release. Post-purge recovery targets remain
+excluded. Old writers must be stopped before rollout. Regressions are authored,
+not executed.

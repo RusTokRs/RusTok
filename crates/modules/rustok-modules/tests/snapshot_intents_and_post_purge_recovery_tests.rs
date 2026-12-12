@@ -1143,7 +1143,30 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
         vec![Uuid::new_v4().to_string().into(), tenant_id.to_string().into(), owner_id.to_string().into(),
              restore.target.namespace_instance_id.to_string().into(),
              snapshot.scope.namespace_instance_id.to_string().into(), snapshot.snapshot_id.to_string().into(),
-             restore.context.idempotency_key.to_string().into(), digest.into(), now.into()],
+             restore.context.idempotency_key.to_string().into(), digest.clone().into(), now.into()],
     )).await;
     assert!(insert.expect_err("late copy intent must fail").to_string().contains("active exact hold"));
+
+    // A distinct restore can enter the durable drain while retaining its hold.
+    let mut draining = restore.clone();
+    draining.context = context();
+    execute(&db, hold_sql, hold(draining.context.idempotency_key, "restore")).await;
+    let request = ArtifactDataRestoreCancelRequest {
+        restore: draining.clone(), context: context(), reason: "Close restore copy admission".into(),
+    };
+    let receipt = service.begin_restore_cancellation(request.clone()).await.expect("start drain");
+    assert_eq!(service.begin_restore_cancellation(request.clone()).await, Ok(receipt));
+    let mut wrong = request.clone();
+    wrong.context.idempotency_key = Uuid::new_v4();
+    assert_eq!(service.begin_restore_cancellation(wrong).await, Err(ArtifactDataError::IdempotencyConflict));
+    assert_eq!(service.restore(draining.clone()).await, Err(ArtifactDataError::RestorePrecondition));
+    assert!(service.cancel_restore_before_copy(request).await.is_err());
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
+        WHERE holder_kind='restore' AND released_at IS NULL AND drain_cancel_id IS NOT NULL").await, 1);
+    assert!(db.execute_raw(Statement::from_string(DbBackend::Sqlite,
+        "UPDATE module_artifact_data_snapshot_holds SET drain_cancel_id=NULL WHERE drain_cancel_id IS NOT NULL"
+    )).await.is_err());
+    assert!(db.execute_raw(Statement::from_string(DbBackend::Sqlite,
+        "DELETE FROM module_artifact_data_snapshot_holds WHERE drain_cancel_id IS NOT NULL"
+    )).await.is_err());
 }
