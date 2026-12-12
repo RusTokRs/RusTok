@@ -867,6 +867,7 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         closed?;
         assert_eq!(position(&db, &slot).await?, initial);
         transport.verify_initial_subscription_inventory(&broker, &required).await?;
+        assert!(PostgresJournalTransport::verify_installation_admission(&db).await.is_err());
 
         let mut wrong_database = replication.clone();
         wrong_database.database = "template1".into();
@@ -890,6 +891,7 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         let publisher = transport
             .open_publisher(replication.clone(), broker.clone())
             .await?;
+        PostgresJournalTransport::verify_installation_admission(&db).await?;
         let duplicate_reader = transport
             .open_publisher(replication.clone(), broker.clone())
             .await;
@@ -1058,6 +1060,7 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         in_flight.commit().await?;
 
         let first_drain = transport.begin_drain(&publication).await?;
+        assert!(PostgresJournalTransport::verify_installation_admission(&db).await.is_err());
         assert_eq!(transport.begin_drain(&publication).await?, first_drain);
         let repeated = journal_command("begin-drain").output().await?;
         assert!(repeated.status.success(), "{}", String::from_utf8_lossy(&repeated.stderr));
@@ -1070,6 +1073,7 @@ async fn check_journal_delivery(mut config: IggyConfig) -> TestResult<()> {
         let canceled = journal_command("cancel-drain").arg(first_drain.to_string()).output().await?;
         assert!(canceled.status.success(), "{}", String::from_utf8_lossy(&canceled.stderr));
         assert!(transport.drain_status(&publication).await?.is_none());
+        PostgresJournalTransport::verify_installation_admission(&db).await?;
 
         let drain = transport.begin_drain(&publication).await?;
         assert!(drain > first_drain);

@@ -11,6 +11,14 @@ preflight and seed semantics to `rustok-installer`.
 Every `install plan`, `install preflight`, and `install apply` invocation
 requires an explicit `--root <path>`. Relative paths resolve against the
 invocation directory; all local runtime paths are derived from that root.
+Use `--event-delivery outbox` (default) or `--event-delivery iggy` to select
+installation intent. Iggy requires PostgreSQL and an existing pre-admitted
+journal target; `--create-database` is incompatible. Build the CLI with
+`--features iggy-schema` to opt in to that migration plan. Host preflight
+reports the unsupported schema if that capability is absent. Dry-run validates the
+choice but cannot prove database admission. Apply checks the actual migration
+inventory and writer, and does not automatically provision Iggy. The
+distribution rollout availability gate remains in force.
 
 - `rustok-cli install plan` renders a validated, redacted plan without DB access.
 - `rustok-cli install preflight` evaluates installer policy without mutation.

@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use async_trait::async_trait;
 use rustok_core::{
     ModuleEventListenerContext,
@@ -14,15 +16,66 @@ use rustok_index::{
 };
 use rustok_inventory::source_history::InventorySourceEvent;
 use sea_orm::DatabaseConnection;
+use uuid::Uuid;
 
 use super::{
     INVENTORY_STOCK_INDEX_SOURCE,
+    channel_projection::{ChannelStockRefreshError, refresh_channels},
     schema::{schema_ref, stock_schema},
     source::InventoryStockSource,
 };
 
+/// Explicit tenant, Index destination and exact channel scopes for changed
+/// Inventory facts. Nothing is enrolled unless the composition inserts this extension.
+#[derive(Clone, Default)]
+pub struct ChannelStockEventScopes(BTreeMap<Uuid, TenantChannelStockScopes>);
+
+#[derive(Clone)]
+struct TenantChannelStockScopes {
+    index_storage_id: Uuid,
+    channels: Vec<(Uuid, String)>,
+}
+
+impl ChannelStockEventScopes {
+    /// Bound the per-event fan-out and reject duplicate or ambiguous selectors.
+    pub fn register(
+        &mut self,
+        tenant_id: Uuid,
+        index_storage_id: Uuid,
+        mut channels: Vec<(Uuid, String)>,
+    ) -> Result<(), ChannelStockRefreshError> {
+        let mut ids = BTreeSet::new();
+        let mut slugs = BTreeSet::new();
+        if tenant_id.is_nil()
+            || index_storage_id.is_nil()
+            || !(1..=16).contains(&channels.len())
+            || channels.iter().any(|(id, slug)| {
+                id.is_nil()
+                    || slug.trim() != slug
+                    || slug.is_empty()
+                    || slug.len() > 100
+                    || !ids.insert(*id)
+                    || !slugs.insert(slug)
+            })
+            || self.0.contains_key(&tenant_id)
+        {
+            return Err(ChannelStockRefreshError::Invalid);
+        }
+        channels.sort_unstable_by_key(|(id, _)| *id);
+        self.0.insert(
+            tenant_id,
+            TenantChannelStockScopes {
+                index_storage_id,
+                channels,
+            },
+        );
+        Ok(())
+    }
+}
+
 pub(super) struct InventoryStockEventHandler {
     db: DatabaseConnection,
+    channel_scopes: Option<ChannelStockEventScopes>,
     source: InventoryStockSource,
     schemas: Option<SharedIndexSchemaRegistry>,
     sources: Option<SharedIndexSourceRegistry>,
@@ -33,6 +86,7 @@ impl InventoryStockEventHandler {
     pub(super) fn new(context: &ModuleEventListenerContext<'_>) -> Self {
         Self {
             db: context.db.clone(),
+            channel_scopes: context.extensions.get::<ChannelStockEventScopes>().cloned(),
             source: InventoryStockSource::new(
                 context.db.clone(),
                 context
@@ -110,7 +164,8 @@ impl EventHandler for InventoryStockEventHandler {
             }
         };
         // No envelope actor, creator, receipt or saved job claim participates in this authority.
-        self.source
+        let owner_context = self
+            .source
             .verify_fact(
                 envelope.tenant_id(),
                 envelope.correlation_id(),
@@ -159,6 +214,38 @@ impl EventHandler for InventoryStockEventHandler {
                 )
                 .await
                 .map_err(|_| refusal("inventory.index_changed_persistence_unavailable"))?;
+                if let Some(scope) = self
+                    .channel_scopes
+                    .as_ref()
+                    .and_then(|scopes| scopes.0.get(&envelope.tenant_id()))
+                {
+                    let channels: Vec<_> = scope
+                        .channels
+                        .iter()
+                        .map(|(id, slug)| (*id, slug.as_str()))
+                        .collect();
+                    refresh_channels(
+                        &self.db,
+                        &owner_context,
+                        baseline_id,
+                        &[variant_id],
+                        scope.index_storage_id,
+                        &channels,
+                        true,
+                    )
+                    .await
+                    .map_err(|error| match error {
+                        ChannelStockRefreshError::ChannelNotCurrent => {
+                            refusal("inventory.index_channel_scope_not_current")
+                        }
+                        ChannelStockRefreshError::Deadline => {
+                            refusal("inventory.index_channel_refresh_timeout")
+                        }
+                        _ => refusal("inventory.index_channel_refresh_unavailable"),
+                    })?;
+                }
+                // Global persistence can complete first; a scoped failure
+                // withholds ACK and redelivery is idempotent in both stores.
                 // The canonical module-delivery gate treats the handler's returned success as ACK.
                 // There is no dummy acknowledger; the awaited generic store has already committed.
                 Ok(())

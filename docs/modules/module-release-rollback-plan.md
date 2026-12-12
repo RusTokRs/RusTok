@@ -2289,10 +2289,16 @@ backend preflight.
   scenarios. The server currently fails closed without this composition.
 - [ ] Complete standalone restore cleanup: locked inventory authorization and
   irreversible reserved-key abandonment, resumable provider deletion and
-  immutable logical absence observation are implemented in source. Production
-  quiescence verification, exact storage-deployment binding, physical
-  reclamation guarantees and final hold release remain open. Do not infer
-  physical erasure from a logical absence receipt. Runtime evidence is pending.
+  immutable logical absence observation, terminal cancellation and guarded
+  exact hold release are implemented in source. Production quiescence and
+  completion verifiers, independently authenticated deployment identity and
+  physical reclamation guarantees remain open. Actual runtime is passed to
+  every cleanup verification; Unix Local exact-path preflight and explicit
+  directory sync are implemented. Read-only AWS exact-key version/current-object/
+  multipart inspection is implemented; it is not an external writer fence.
+  The default-deny completion port
+  requires independent evidence; do not infer physical erasure from a
+  logical absence receipt. Runtime evidence is pending.
 - [x] Reserve durable per-copy snapshot/restore keys before publication, verify
   actual bytes, and commit the staging intent against exact parent metadata in
   the same transaction. Exact retry reuses the reserved key; stale reconciliation

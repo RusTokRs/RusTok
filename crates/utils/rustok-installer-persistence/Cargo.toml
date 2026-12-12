@@ -15,6 +15,10 @@ rustdoc-args = ["--cfg", "docsrs"]
 [lints]
 workspace = true
 
+[features]
+# Explicit opt-in; the standard installer schema remains the default.
+iggy-schema = ["rustok-migrations/iggy-schema"]
+
 [dependencies]
 chrono.workspace = true
 async-trait.workspace = true

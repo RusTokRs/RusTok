@@ -162,9 +162,13 @@ supported owner composition. Initial preparation of an unbound checkpoint
 is now mandatory before the first publisher binds its route. It must not
 join groups, advance offsets or admit publication. The first binding retains
 the real replication-slot ownership check and exact initial WAL floor.
-The shared typed installer still needs to orchestrate broker provisioning
-and this preparation, and already bound unregistered deployments still
-need mandatory startup enforcement after controlled adoption.
+The shared typed installer now carries explicit delivery intent and checks
+it against the selected migration schema and admitted database writer.
+It may use an already prepared Iggy target with open writer admission and
+durable subscription evidence, but cannot yet orchestrate broker
+provisioning or preparation. No installer path may silently fall back to
+another writer. Already bound unregistered deployments still need mandatory
+startup enforcement after controlled adoption.
 Historical adoption must settle the existing route and persist the
 observed acknowledged tails as recovery floors, not infer an unrecorded
 original physical identity or establish a successor.

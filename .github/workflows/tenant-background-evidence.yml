@@ -6,6 +6,9 @@ on:
     branches: [main]
     paths:
       - .github/workflows/tenant-background-evidence.yml
+      - crates/modules/rustok-tenant/tests/integration.rs
+      - crates/modules/rustok-tenant/tests/locale_policy_concurrency_postgres.rs
+      - crates/modules/rustok-tenant/tests/tenant_ensure_concurrency_postgres.rs
 
 permissions:
   contents: read
@@ -61,15 +64,25 @@ jobs:
       - name: Install pinned Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update
 
-      - name: Run Tenant persistence tests
+      - name: Run Tenant SQLite and unit tests
+        id: sqlite
         if: ${{ matrix.suite == 'persistence' }}
+        run: cargo test --locked -p rustok-tenant --lib --test integration
+
+      # A SQLite assertion failure must not hide independent PostgreSQL results.
+      - name: Run Tenant PostgreSQL concurrency and migration tests
+        if: ${{ !cancelled() && matrix.suite == 'persistence' && (steps.sqlite.outcome == 'success' || steps.sqlite.outcome == 'failure') }}
         env:
           RUSTOK_TENANT_TEST_DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
         run: |
           set -euo pipefail
           psql "$RUSTOK_TENANT_TEST_DATABASE_URL" -XAt -v ON_ERROR_STOP=1 -c 'SELECT 1'
-          cargo test --locked -p rustok-tenant --lib --test integration \
+          cargo test --locked -p rustok-tenant \
             --test tenant_ensure_concurrency_postgres --test locale_policy_concurrency_postgres
+          cargo test --locked -p rustok-tenant --lib \
+            postgres_tenant_uuid_witness_rejects_rebirth_and_truncate -- --ignored \
+            | tee "$RUNNER_TEMP/tenant-postgres-uuid.log"
+          grep -Eq '^test result: ok\. 1 passed;' "$RUNNER_TEMP/tenant-postgres-uuid.log"
 
       - name: Run the two-company worker OAuth test
         if: ${{ matrix.suite == 'worker-auth' }}

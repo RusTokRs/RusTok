@@ -1893,6 +1893,12 @@ tests for long chains and context-sensitive cycles are present but unrun.
   and readiness bit cannot be updated by interleaved older recovery results.
   Cloned listener task owners reuse the same gate; this is process-local and
   does not replace durable namespace generation checks.
+  Locale cache hits and coalesced owner-policy loads recheck the original
+  process-local tenant generation after awaited reads. Invalidated results
+  are discarded and retried at most three times; sustained generation churn
+  returns an error instead of admitting obsolete locale policy. Exhausted
+  local version counters retain the uncached owner-read path. This fences
+  observed local invalidations, not yet-undelivered cross-instance changes.
 - The global Event DLQ physical duplicate-alert scanner and identifier-free
   telemetry companion share a shutdown-aware registration lock. Their
   `shared_contains` / `shared_insert` race could spawn duplicate tasks,

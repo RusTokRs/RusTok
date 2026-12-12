@@ -192,9 +192,33 @@ pub trait InstallDatabasePort: Send + Sync {
 
 #[async_trait::async_trait]
 pub trait InstallSchemaPort<R>: Send + Sync {
+    /// Compile-time support for this installation intent. The actual
+    /// target schema and writer must still be validated by the adapter.
+    fn supports_event_delivery(&self, profile: crate::InstallEventDelivery) -> bool {
+        profile == crate::InstallEventDelivery::Outbox
+    }
+
     /// Applies only the installer and release-owner schema required to create
     /// the durable operation and import a signed base distribution.
     async fn apply_owner_schema(&self, runtime: &R) -> Result<(), InstallExecutionError>;
+
+    /// Select the owner schema for this explicit installation request.
+    /// Adapters without a prepared Iggy installation path must refuse it.
+    async fn apply_owner_schema_for_plan(
+        &self,
+        runtime: &R,
+        plan: &InstallPlan,
+    ) -> Result<(), InstallExecutionError>
+    where
+        R: Sync,
+    {
+        if plan.topology.event_delivery != crate::InstallEventDelivery::Outbox {
+            return Err(InstallExecutionError::new(
+                "installer adapter does not support the selected event delivery profile",
+            ));
+        }
+        self.apply_owner_schema(runtime).await
+    }
 
     /// Applies the remaining canonical schema after the base distribution is
     /// durably owned by `rustok-modules`.
@@ -304,9 +328,10 @@ where
         )));
     }
 
-    let report = crate::evaluate_preflight_with_deployment(
+    let report = crate::evaluate_preflight_with_host_capabilities(
         &plan,
         crate::InstallDeploymentPort::supports_distribution_deployment(ports),
+        ports.supports_event_delivery(plan.topology.event_delivery),
     );
     if !report.passed() {
         return Err(InstallExecutionError::new("installer preflight failed"));
@@ -352,7 +377,7 @@ where
         .await
         .map_err(InstallExecutionError::mark_recovery_required)?;
     ports
-        .apply_owner_schema(&database.runtime)
+        .apply_owner_schema_for_plan(&database.runtime, &plan)
         .await
         .map_err(InstallExecutionError::mark_recovery_required)?;
     let snapshot = crate::redact_install_plan(&plan);

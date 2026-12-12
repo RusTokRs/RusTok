@@ -80,7 +80,24 @@ returns NotFound. Retry incomplete execution by rechecking the bounded
 inventory. This is logical object absence, not erasure of historical
 versions or power-loss-durable media reclamation; reappearance after an
 observation fails closed. Production external writer and storage-deployment
-evidence remain mandatory before final hold release.
+evidence remain mandatory before final hold release. The terminal
+cancellation must authenticate independent completion evidence against the
+actual storage runtime, recheck absence and atomically release only its
+drained hold. Preserve drain identity and audit history in immutable
+authorization/cancellation ledgers before clearing the active drain fields;
+terminal cancellation fences admission permanently and remains replayable
+after source collection. The host verifier must receive the actual runtime
+at every cleanup authorization, including before external deletion, and
+authenticate the deployment commitment in the retained evidence. Nonempty
+Unix Local cleanup inspects the native handle/root and exact paths before
+deletion and syncs surviving directory ancestors before final release.
+These observations do not establish external writer or mount exclusion,
+S3 version erasure, or globally unique placement. The production verifier
+is not yet composed. Read-only AWS exact-key inventory distinguishes live
+objects, historical versions, delete markers and multipart uploads with
+bounded complete scans. A reviewed selection and repeated observations are
+not authenticated deployment identity, external quiescence or reclamation
+proof, and must never independently authorize terminal release.
 
 ## Consequences
 

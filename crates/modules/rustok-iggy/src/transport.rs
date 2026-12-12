@@ -70,7 +70,9 @@ impl IggyCutoverBoundary {
 }
 
 /// Offline observer of an already-running broker. It owns only a client,
-/// never a bundled process, and exposes no publish, join or offset mutation.
+/// never a bundled process. Its public API is read-only; the journal's
+/// crate-private initial provisioning path can create pristine groups
+/// under the PostgreSQL installation fence, never join or write offsets.
 pub struct IggyDrainObserver {
     config: IggyConfig,
     connector: ExternalConnector,
@@ -171,10 +173,67 @@ impl IggyDrainObserver {
         Ok(boundaries)
     }
 
+    #[cfg(feature = "iggy")]
+    pub(crate) async fn provision_initial_groups(
+        &self,
+        required: &BTreeMap<String, Vec<String>>,
+    ) -> Result<()> {
+        let stream = &self.config.topology.stream_name;
+        let mut inventories = BTreeMap::new();
+        // Validate all topics before the first broker mutation.
+        for (topic, groups) in required {
+            verify_route_identity(&self.config, &self.connector, &self.route).await?;
+            let observed = self.connector.inspect_pristine_group_inventory(stream, topic)
+                .await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
+            require_pristine_provisioning_subset(&observed, groups)?;
+            inventories.insert(topic, observed);
+        }
+        for (topic, mut observed) in inventories {
+            for group in &required[topic] {
+                if observed.contains_key(group) {
+                    continue;
+                }
+                verify_route_identity(&self.config, &self.connector, &self.route).await?;
+                let id = self.connector.create_pristine_consumer_group(stream, topic, group, &observed)
+                    .await.map_err(|error| rustok_core::Error::External(error.to_string()))?;
+                observed.insert(group.clone(), id);
+            }
+            if self.connector.inspect_pristine_group_inventory(stream, topic).await
+                .map_err(|error| rustok_core::Error::External(error.to_string()))? != observed
+            {
+                return Err(rustok_core::Error::Validation("Iggy installation group inventory changed".into()));
+            }
+        }
+        verify_route_identity(&self.config, &self.connector, &self.route).await
+    }
+
     pub async fn shutdown(&self) -> Result<()> {
         self.connector.shutdown().await
             .map_err(|error| rustok_core::Error::External(error.to_string()))
     }
+}
+
+#[cfg(feature = "iggy")]
+fn require_pristine_provisioning_subset(inventory: &BTreeMap<String, u32>, required: &[String]) -> Result<()> {
+    let names: std::collections::BTreeSet<_> = required.iter().collect();
+    if names.is_empty() || names.len() != required.len()
+        || names.iter().any(|name| name.trim().is_empty())
+        || inventory.keys().any(|group| !names.contains(group))
+    {
+        return Err(rustok_core::Error::Validation("Iggy installation has undeclared or invalid consumer groups".into()));
+    }
+    Ok(())
+}
+
+#[cfg(all(test, feature = "iggy"))]
+#[test]
+fn pristine_group_provisioning_allows_only_declared_subsets() {
+    let required = vec!["host".to_owned(), "owner".to_owned()];
+    assert!(require_pristine_provisioning_subset(&BTreeMap::new(), &required).is_ok());
+    assert!(require_pristine_provisioning_subset(&BTreeMap::from([("host".into(), 1)]), &required).is_ok());
+    assert!(require_pristine_provisioning_subset(&BTreeMap::from([("other".into(), 2)]), &required).is_err());
+    assert!(require_pristine_provisioning_subset(&BTreeMap::new(), &["host".into(), "host".into()]).is_err());
+    assert!(require_pristine_provisioning_subset(&BTreeMap::new(), &[]).is_err());
 }
 
 fn require_group_inventory(inventory: &BTreeMap<String, u32>, required: &[&str]) -> Result<()> {

@@ -127,6 +127,25 @@ pub async fn database_transport(db: &DatabaseConnection) -> Result<Arc<dyn Event
     }
 }
 
+/// Check the installer request against the existing database writer without
+/// constructing a broker, starting workers or mutating the delivery profile.
+pub async fn verify_installation_publisher_profile(
+    db: &DatabaseConnection,
+    requested: EventDeliveryProfile,
+) -> Result<()> {
+    let transport = database_transport(db).await?;
+    match (requested, transport.reliability_level()) {
+        (EventDeliveryProfile::Outbox, ReliabilityLevel::Outbox) => Ok(()),
+        #[cfg(feature = "iggy-publisher")]
+        (EventDeliveryProfile::Iggy, ReliabilityLevel::Streaming) => {
+            PostgresJournalTransport::verify_installation_admission(db).await
+        }
+        _ => Err(Error::Validation(
+            "Installer event delivery does not match the admitted database writer".into(),
+        )),
+    }
+}
+
 /// A registry-only host starts no delivery workers. An admitted Iggy journal
 /// is authoritative even when this host has an older Outbox default, but an
 /// explicit Iggy selection cannot use an Outbox publisher as a fallback.
@@ -223,6 +242,15 @@ mod tests {
                 .reliability_level(),
             ReliabilityLevel::Outbox,
         );
+    }
+
+    #[cfg(feature = "outbox-publisher")]
+    #[tokio::test]
+    async fn installer_profile_does_not_fall_back_on_sqlite() {
+        let db = Database::connect("sqlite::memory:").await.unwrap();
+        verify_installation_publisher_profile(&db, EventDeliveryProfile::Outbox).await.unwrap();
+        assert!(verify_installation_publisher_profile(&db, EventDeliveryProfile::Iggy).await.is_err());
+        assert!(verify_installation_publisher_profile(&db, EventDeliveryProfile::OutboxIggy).await.is_err());
     }
 
     #[tokio::test]

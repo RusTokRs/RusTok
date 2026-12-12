@@ -135,7 +135,7 @@ mod publisher;
 #[cfg(any(feature = "outbox-publisher", feature = "iggy-publisher"))]
 pub use publisher::{
     DatabaseEventWriter, database_publisher, database_transport, registry_database_transport,
-    runtime_publisher,
+    runtime_publisher, verify_installation_publisher_profile,
 };
 
 #[cfg(feature = "outbox-publisher")]

@@ -136,6 +136,7 @@ impl SnapshotPutReconciliationAuthorizer for FixturePutVerifier {
 
 struct FixtureCleanupVerifier {
     allowed: bool,
+    storage: StorageRuntime,
 }
 
 #[async_trait]
@@ -144,16 +145,30 @@ impl ArtifactDataRestoreCleanupAuthorizer for FixtureCleanupVerifier {
         &self,
         _: &sea_orm::DatabaseTransaction,
         _: &ArtifactDataRestoreCancelRequest,
+        storage: &StorageRuntime,
         preflight: &ArtifactDataRestoreCleanupPreflight,
         keys: &[String],
         evidence: &ArtifactDataRestoreCleanupEvidence,
     ) -> Result<(), ArtifactDataError> {
-        if !self.allowed || preflight.inventory_digest != evidence.inventory_digest
+        if !self.allowed || !std::sync::Arc::ptr_eq(&self.storage.objects, &storage.objects)
+            || preflight.inventory_digest != evidence.inventory_digest
             || keys.len() as u64 != preflight.reserved_objects
         {
             return Err(ArtifactDataError::PolicyDenied);
         }
         Ok(())
+    }
+
+    async fn authorize_finalization_on(
+        &self,
+        _: &sea_orm::DatabaseTransaction,
+        _: &ArtifactDataRestoreCancelRequest,
+        _: &StorageRuntime,
+        _: &rustok_modules::ArtifactDataRestoreCleanupAbsence,
+        _: &[String],
+        _: &str,
+    ) -> Result<(), ArtifactDataError> {
+        if self.allowed { Ok(()) } else { Err(ArtifactDataError::PolicyDenied) }
     }
 }
 
@@ -1102,8 +1117,9 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
         actor_id, tenant_id: Some(tenant_id), trace_id: "test:restore-cancel".into(),
         correlation_id: Uuid::new_v4(), idempotency_key: Uuid::new_v4(),
     };
+    let storage = StorageRuntime::in_memory();
     let service = SeaOrmArtifactDataSnapshotService::new(
-        db.clone(), StorageRuntime::in_memory(), FixturePolicy {
+        db.clone(), storage.clone(), FixturePolicy {
             db: db.clone(), tenant_id, actor_id, owner_id,
         },
     );
@@ -1206,8 +1222,8 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
         evidence_id: Uuid::new_v4(),
         evidence_digest: digest.clone(),
     };
-    let denied = FixtureCleanupVerifier { allowed: false };
-    let allowed = FixtureCleanupVerifier { allowed: true };
+    let denied = FixtureCleanupVerifier { allowed: false, storage: storage.clone() };
+    let allowed = FixtureCleanupVerifier { allowed: true, storage: storage.clone() };
     assert_eq!(service.authorize_restore_cleanup(empty_cancel.clone(), evidence.clone(), &denied).await,
         Err(ArtifactDataError::PolicyDenied));
     let mut stale = evidence.clone();
@@ -1319,6 +1335,7 @@ async fn pre_copy_cancellation_is_terminal_and_releases_only_exact_hold() {
     )).await.is_err());
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() {
     let db = Database::connect("sqlite::memory:").await.expect("sqlite");
@@ -1519,8 +1536,8 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
         inventory_digest: preflight.inventory_digest.clone(), evidence_id: Uuid::new_v4(),
         evidence_digest: format!("sha256:{}", "a".repeat(64)),
     };
-    let allowed = FixtureCleanupVerifier { allowed: true };
-    let denied = FixtureCleanupVerifier { allowed: false };
+    let allowed = FixtureCleanupVerifier { allowed: true, storage: storage.clone() };
+    let denied = FixtureCleanupVerifier { allowed: false, storage: storage.clone() };
     assert_eq!(service.authorize_restore_cleanup(request.clone(), evidence.clone(), &denied).await,
         Err(ArtifactDataError::PolicyDenied));
     assert_eq!(service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed).await,
@@ -1557,6 +1574,20 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
         Err(ArtifactDataError::IdempotencyConflict));
     assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
 
+    let completion = format!("sha256:{}", "b".repeat(64));
+    assert_eq!(service.finalize_restore_cleanup(request.clone(), evidence.clone(), completion.clone(), &allowed).await,
+        Err(ArtifactDataError::RestorePrecondition));
+    // A different runtime, even with the same logical keys, must not get
+    // deletion or absence authority from the original evidence.
+    let wrong_storage = StorageRuntime::in_memory();
+    wrong_storage.objects.put(&Path::from(key.as_str()), bytes.clone().into()).await.expect("other deployment");
+    let wrong_service = SeaOrmArtifactDataSnapshotService::new(db.clone(), wrong_storage.clone(),
+        FixturePolicy { db: db.clone(), tenant_id, actor_id, owner_id });
+    assert_eq!(wrong_service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed).await,
+        Err(ArtifactDataError::PolicyDenied));
+    assert!(wrong_storage.objects.head(&Path::from(key.as_str())).await.is_ok());
+    assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
+
     // Simulate a crash after provider deletion, before durable observation.
     db.execute_unprepared("CREATE TRIGGER fixture_cleanup_absence_failure BEFORE INSERT ON
         module_artifact_data_restore_cleanup_absences BEGIN SELECT RAISE(ABORT,'fixture failure'); END")
@@ -1584,11 +1615,43 @@ async fn drained_restore_cleanup_authorization_abandons_exact_keys_atomically() 
     // Recovery or a broken writer fence can reintroduce bytes. A previous
     // observation must never be presented as a fresh successful cleanup.
     storage.objects.put(&Path::from(key.as_str()), bytes.clone().into()).await.expect("simulate reappearance");
-    assert!(service.execute_restore_cleanup(request, evidence, &allowed).await.is_err());
+    assert!(service.execute_restore_cleanup(request.clone(), evidence.clone(), &allowed).await.is_err());
+    assert!(service.finalize_restore_cleanup(request.clone(), evidence.clone(), completion.clone(), &allowed).await.is_err());
     assert!(storage.objects.head(&Path::from(key.as_str())).await.is_ok());
     assert!(storage.objects.head(&Path::from(snapshot_key.as_str())).await.is_ok());
     assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
         WHERE holder_kind='restore' AND released_at IS NULL").await, 1);
     assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cancellations").await, 0);
+    assert_eq!(service.restore(restore.clone()).await, Err(ArtifactDataError::RestorePrecondition));
+
+    // Restore the fixture's external fence and remove the reintroduced
+    // bytes out of band. Finalization is a separate operation, never DELETE.
+    storage.objects.delete(&Path::from(key.as_str())).await.expect("fixture external repair");
+    assert_eq!(service.finalize_restore_cleanup(request.clone(), evidence.clone(), completion.clone(), &denied).await,
+        Err(ArtifactDataError::PolicyDenied));
+    db.execute_unprepared("CREATE TRIGGER fixture_release_failure BEFORE UPDATE ON
+        module_artifact_data_snapshot_holds WHEN NEW.released_at IS NOT NULL
+        BEGIN SELECT RAISE(ABORT,'fixture release failure'); END").await.expect("inject release failure");
+    assert!(service.finalize_restore_cleanup(request.clone(), evidence.clone(), completion.clone(), &allowed).await.is_err());
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cancellations").await, 0);
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
+        WHERE holder_kind='restore' AND released_at IS NULL").await, 1);
+    db.execute_unprepared("DROP TRIGGER fixture_release_failure").await.expect("remove release failure");
+    let terminal = service.finalize_restore_cleanup(request.clone(), evidence.clone(), completion.clone(), &allowed)
+        .await.expect("atomic terminal cancellation");
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_restore_cancellations
+        WHERE cleanup_completion_digest IS NOT NULL").await, 1);
+    assert_eq!(scalar(&db, "SELECT count(*) AS value FROM module_artifact_data_snapshot_holds
+        WHERE holder_kind='restore' AND released_at IS NOT NULL AND drain_cancel_id IS NULL").await, 1);
+    assert!(db.execute_unprepared("UPDATE module_artifact_data_snapshot_holds SET released_at=NULL
+        WHERE holder_kind='restore'").await.is_err());
+    assert!(db.execute_unprepared("INSERT OR REPLACE INTO module_artifact_data_restore_cancellations
+        SELECT * FROM module_artifact_data_restore_cancellations").await.is_err());
+    assert_eq!(service.finalize_restore_cleanup(request.clone(), evidence.clone(), completion.clone(), &allowed).await, Ok(terminal.clone()));
+    assert_eq!(service.finalize_restore_cleanup(request.clone(), evidence.clone(), format!("sha256:{}", "c".repeat(64)), &allowed).await,
+        Err(ArtifactDataError::IdempotencyConflict));
     assert_eq!(service.restore(restore).await, Err(ArtifactDataError::RestorePrecondition));
+    // Replay must not consult the source snapshot, even after collection.
+    db.execute_unprepared("DELETE FROM module_artifact_data_snapshots").await.expect("fixture remove source metadata");
+    assert_eq!(service.finalize_restore_cleanup(request, evidence, completion, &allowed).await, Ok(terminal));
 }

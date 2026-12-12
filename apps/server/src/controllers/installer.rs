@@ -11,12 +11,12 @@ use rustok_installer::{
     DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE, InstallApplyOptions, InstallApplyOutput,
     InstallComposition, InstallDistributionBinding, InstallExecutor, InstallPlan,
     MAX_INSTALL_LOCK_TTL_SECS, bind_instance_placement, build_install_lock_owner,
-    evaluate_preflight_with_deployment, is_valid_install_lock_ttl_secs,
+    evaluate_preflight_with_host_capabilities, is_valid_install_lock_ttl_secs,
     load_base_distribution_receipt, redact_install_plan,
 };
 use rustok_installer_persistence::{
     HTTP_INSTALL_JOB_RECOVERY_REQUIRED_MESSAGE, InstallHttpJobModel, InstallStepReceiptItem,
-    InstallerPersistenceService,
+    InstallerPersistenceService, SeaOrmInstallerPorts,
 };
 use rustok_web::HttpError;
 use serde::{Deserialize, Serialize};
@@ -277,7 +277,11 @@ async fn preflight(
     require_setup_token(&headers)?;
     ensure_setup_not_completed(&ctx).await?;
     let plan = bind_host_install_plan(&ctx, plan).await?;
-    let report = evaluate_preflight_with_deployment(&plan, distribution_deployment_available());
+    let report = evaluate_preflight_with_host_capabilities(
+        &plan,
+        distribution_deployment_available(),
+        SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
+    );
     Ok(Json(InstallPreflightResponse {
         passed: report.passed(),
         report,
@@ -752,6 +756,9 @@ async fn apply(
     // Do not persist a job or bind a target release when the owner-controlled
     // rollout cannot run. The executor also enforces this as defense in depth.
     require_installer_deployment(distribution_deployment_available())?;
+    if !SeaOrmInstallerPorts::event_delivery_available(request.plan.topology.event_delivery) {
+        return Err(bad_request_error(rustok_installer::EVENT_DELIVERY_UNAVAILABLE_MESSAGE));
+    }
 
     let persistence = InstallerPersistenceService::new(ctx.db_clone());
     reconcile_stale_installer_jobs(&persistence).await?;

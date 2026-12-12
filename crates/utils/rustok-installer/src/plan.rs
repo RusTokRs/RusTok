@@ -250,11 +250,35 @@ impl InstallDistributionBinding {
     }
 }
 
+/// Requested Events delivery for an installation, not the authoritative
+/// persisted runtime profile. Iggy currently requires a pre-admitted target.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InstallEventDelivery {
+    #[default]
+    Outbox,
+    Iggy,
+}
+
+impl InstallEventDelivery {
+    pub fn parse_cli_value(value: &str) -> Result<Self, String> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "outbox" => Ok(Self::Outbox),
+            "iggy" => Ok(Self::Iggy),
+            _ => Err(format!("unknown installer event delivery profile `{value}`")),
+        }
+    }
+}
+
 /// Deployment topology selected for one installation plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InstallTopology {
     pub schema_version: u8,
     pub mode: InstallTopologyMode,
+    /// An omitted choice is the standard Outbox installation, never Iggy
+    /// inferred from a database or deployment environment.
+    #[serde(default)]
+    pub event_delivery: InstallEventDelivery,
     /// A wizard may submit an unbound topology shape. CLI and HTTP hosts bind
     /// this field from their selected distribution before preflight or apply.
     pub composition: Option<InstallComposition>,
@@ -410,11 +434,17 @@ impl InstallTopology {
         Self {
             schema_version: 1,
             mode,
+            event_delivery: InstallEventDelivery::Outbox,
             composition: None,
             distribution: None,
             surfaces,
             roles,
         }
+    }
+
+    pub fn with_event_delivery(mut self, profile: InstallEventDelivery) -> Self {
+        self.event_delivery = profile;
+        self
     }
 
     pub fn bind_composition(mut self, revision: String, hash: String) -> Self {

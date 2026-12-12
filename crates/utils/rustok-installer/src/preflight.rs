@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::plan::{DatabaseEngine, InstallEnvironment, InstallPlan, SeedProfile};
+use crate::plan::{DatabaseEngine, InstallEnvironment, InstallEventDelivery, InstallPlan, SeedProfile};
 use crate::secrets::SecretMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,8 +34,26 @@ impl PreflightReport {
 pub const DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE: &str = "distribution_deployment_unavailable";
 pub const DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE: &str = "Installation requires the owner-controlled distribution rollout adapter for the exact role bundle.";
 
+pub const EVENT_DELIVERY_UNAVAILABLE_CODE: &str = "event_delivery_unavailable";
+pub const EVENT_DELIVERY_UNAVAILABLE_MESSAGE: &str =
+    "The selected event delivery installation schema is not available in this build.";
+
 pub fn evaluate_preflight(plan: &InstallPlan) -> PreflightReport {
     evaluate_preflight_with_deployment(plan, true)
+}
+
+/// Evaluate host capability as well as plan policy. The delivery capability
+/// is for the requested profile, not a claim that its database is prepared.
+pub fn evaluate_preflight_with_host_capabilities(
+    plan: &InstallPlan,
+    distribution_deployment_available: bool,
+    event_delivery_available: bool,
+) -> PreflightReport {
+    let mut report = evaluate_preflight_with_deployment(plan, distribution_deployment_available);
+    if !event_delivery_available {
+        report.issues.push(error(EVENT_DELIVERY_UNAVAILABLE_CODE, EVENT_DELIVERY_UNAVAILABLE_MESSAGE));
+    }
+    report
 }
 
 /// Evaluates installer policy with the deployment capability selected by a host.
@@ -66,6 +84,22 @@ pub fn evaluate_preflight_with_deployment(
         issues.push(error(
             "sqlite_production",
             "SQLite is allowed only for local, demo, and test installer runs.",
+        ));
+    }
+
+    if plan.topology.event_delivery == InstallEventDelivery::Iggy {
+        if plan.database.engine != DatabaseEngine::Postgres {
+            issues.push(error("iggy_requires_postgres", "Standalone Iggy installation requires PostgreSQL."));
+        }
+        if plan.database.create_if_missing {
+            issues.push(error(
+                "iggy_requires_prepared_database",
+                "Iggy installation requires an existing database with an admitted journal and subscription inventory; automatic provisioning is not available.",
+            ));
+        }
+        issues.push(warning(
+            "iggy_prepared_delivery_required",
+            "Apply verifies the prepared Iggy schema and writer before installer mutations. Plan/preflight cannot verify live database admission.",
         ));
     }
 
@@ -221,6 +255,31 @@ mod tests {
         InstallTopology::for_mode(InstallTopologyMode::Monolith)
             .bind_composition("test".to_string(), "a".repeat(64))
             .bind_distribution(distribution())
+    }
+
+    #[test]
+    fn iggy_install_requires_prepared_postgres_and_is_recorded_in_snapshot() {
+        let mut plan = production_plan(
+            DatabaseEngine::Sqlite,
+            SecretValue::Reference {
+                reference: SecretRef { backend: "vault".into(), key: "admin".into() },
+            },
+        );
+        plan.topology = plan.topology.with_event_delivery(InstallEventDelivery::Iggy);
+        plan.database.create_if_missing = true;
+        let report = evaluate_preflight(&plan);
+        assert!(report.issues.iter().any(|i| i.code == "iggy_requires_postgres"));
+        assert!(report.issues.iter().any(|i| i.code == "iggy_requires_prepared_database"));
+        plan.database.engine = DatabaseEngine::Postgres;
+        plan.database.create_if_missing = false;
+        let report = evaluate_preflight(&plan);
+        assert!(!report.issues.iter().any(|i| i.code == "iggy_requires_postgres" || i.code == "iggy_requires_prepared_database"));
+        assert!(report.issues.iter().any(|i| i.code == "iggy_prepared_delivery_required"));
+        assert_eq!(crate::redact_install_plan(&plan)["event_delivery"], "iggy");
+        assert!(InstallEventDelivery::parse_cli_value("outbox_iggy").is_err());
+        let unavailable = evaluate_preflight_with_host_capabilities(&plan, true, false);
+        assert!(!unavailable.passed());
+        assert!(unavailable.issues.iter().any(|i| i.code == EVENT_DELIVERY_UNAVAILABLE_CODE));
     }
 
     #[test]

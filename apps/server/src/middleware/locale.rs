@@ -28,6 +28,7 @@ use crate::services::server_runtime_context::ServerRuntimeContext;
 const TENANT_LOCALE_CACHE_TTL: Duration = Duration::from_secs(60);
 const TENANT_LOCALE_CACHE_MAX_WEIGHT_BYTES: u64 = 8 * 1024 * 1024;
 const TENANT_LOCALE_PORT_TIMEOUT: Duration = Duration::from_secs(2);
+const TENANT_LOCALE_CACHE_READ_ATTEMPTS: usize = 3;
 const TENANT_LOCALE_CACHE_MAX_TENANT_VERSIONS: usize = 16 * 1024;
 
 #[derive(Debug, Clone)]
@@ -186,6 +187,9 @@ impl TenantLocaleCache {
             return None;
         };
         let cached = self.cache.get(&self.cache_key(tenant_id, version)).await;
+        // An invalidation may have advanced the token while the cache lookup
+        // was pending. A hit is only admissible under its original token.
+        let cached = cached.filter(|_| self.tenant_version(tenant_id) == Some(version));
         if cached.is_some() {
             self.hits.fetch_add(1, Ordering::Relaxed);
         } else {
@@ -199,25 +203,51 @@ impl TenantLocaleCache {
         ctx: &ServerRuntimeContext,
         tenant_id: Uuid,
     ) -> Result<Arc<TenantLocaleSnapshot>, sea_orm::DbErr> {
-        if let Some(locales) = self.get(tenant_id).await {
-            return Ok(locales);
+        self.get_or_load_with(tenant_id, || load_tenant_locales(ctx, tenant_id))
+            .await
+    }
+
+    async fn get_or_load_with<F, Fut>(
+        &self,
+        tenant_id: Uuid,
+        mut load: F,
+    ) -> Result<Arc<TenantLocaleSnapshot>, sea_orm::DbErr>
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = Result<TenantLocaleSnapshot, sea_orm::DbErr>>,
+    {
+        for _ in 0..TENANT_LOCALE_CACHE_READ_ATTEMPTS {
+            if let Some(locales) = self.get(tenant_id).await {
+                return Ok(locales);
+            }
+
+            let Some(version) = self.tenant_version(tenant_id) else {
+                // Generation exhaustion permanently disables caching.
+                self.record_db_query();
+                return load().await.map(Arc::new);
+            };
+
+            let result = self
+                .cache
+                .try_get_with(self.cache_key(tenant_id, version), async {
+                    self.record_db_query();
+                    load().await.map(Arc::new)
+                })
+                .await;
+
+            // Coalesced waiters and the loader must both verify the generation
+            // after I/O. An obsolete result must not escape through this request.
+            if self.tenant_version(tenant_id) != Some(version) {
+                continue;
+            }
+            return result.map_err(|error| {
+                sea_orm::DbErr::Custom(format!("tenant locale cache load failed: {error}"))
+            });
         }
 
-        let Some(version) = self.tenant_version(tenant_id) else {
-            self.record_db_query();
-            return load_tenant_locales(ctx, tenant_id).await.map(Arc::new);
-        };
-
-        let cache = self.clone();
-        self.cache
-            .try_get_with(self.cache_key(tenant_id, version), async move {
-                cache.record_db_query();
-                load_tenant_locales(ctx, tenant_id).await.map(Arc::new)
-            })
-            .await
-            .map_err(|error| {
-                sea_orm::DbErr::Custom(format!("tenant locale cache load failed: {error}"))
-            })
+        Err(sea_orm::DbErr::Custom(
+            "tenant locale policy changed during repeated cache reads".to_string(),
+        ))
     }
 
     async fn invalidate(&self, tenant_id: Uuid) {
@@ -708,6 +738,57 @@ mod tests {
         cache.invalidate(first).await;
         assert!(cache.tenant_version(first).is_none());
         assert_eq!(cache.tracked_tenant_versions(), 0);
+    }
+
+    #[tokio::test]
+    async fn tenant_locale_cache_retries_a_load_invalidated_before_completion() {
+        let cache = TenantLocaleCache::new();
+        let tenant_id = Uuid::new_v4();
+        let calls = std::sync::atomic::AtomicUsize::new(0);
+        let policy = cache
+            .get_or_load_with(tenant_id, || async {
+                let call = calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let default_locale = if call == 0 {
+                    cache.invalidate_all().await;
+                    "en"
+                } else {
+                    "fr"
+                };
+                Ok(TenantLocaleSnapshot {
+                    default_locale: default_locale.into(),
+                    locales: vec![],
+                })
+            })
+            .await
+            .expect("retry loads the current locale policy");
+
+        assert_eq!(policy.default_locale, "fr");
+        assert_eq!(cache.stats().db_queries, 2);
+        assert_eq!(
+            cache.get(tenant_id).await.expect("current cache hit").default_locale,
+            "fr"
+        );
+    }
+
+    #[tokio::test]
+    async fn tenant_locale_cache_rejects_continuous_generation_churn() {
+        let cache = TenantLocaleCache::new();
+        let tenant_id = Uuid::new_v4();
+        let result = cache
+            .get_or_load_with(tenant_id, || async {
+                cache.invalidate_all().await;
+                Ok(TenantLocaleSnapshot {
+                    default_locale: "en".into(),
+                    locales: vec![],
+                })
+            })
+            .await;
+
+        assert!(result.is_err());
+        assert_eq!(
+            cache.stats().db_queries,
+            super::TENANT_LOCALE_CACHE_READ_ATTEMPTS as u64
+        );
     }
 
     #[test]

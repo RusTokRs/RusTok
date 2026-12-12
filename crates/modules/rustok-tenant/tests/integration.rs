@@ -478,9 +478,12 @@ async fn sqlite_locale_policy_follows_the_exact_text_backed_tenant_identity() {
         .read_locale_policy(locale_port_context(tenant_id, None))
         .await
         .unwrap_err();
+    // The port rejects the read but redacts the underlying database diagnostic.
     assert_eq!(ambiguous.kind, PortErrorKind::Unavailable);
+    assert_eq!(ambiguous.code, "tenant.read_failed");
+    assert!(ambiguous.retryable);
     assert!(
-        ambiguous
+        !ambiguous
             .message
             .contains("ambiguous persisted tenant UUID")
     );

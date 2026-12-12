@@ -367,8 +367,15 @@ async fn exercise(fixture: &Fixture) -> TestResult<()> {
     assert_stock(&port, &[(VARIANT, row.available)]).await?;
     assert_product_pages(&port, &product_query, &[(PRODUCT_A, row.available)]).await?;
     assert_eq!(fixture.inbox_count().await, initial_inbox_count + 4);
-    channel_projection_lifecycle::exercise(db, &history, &owner, &events, location, row.available)
-        .await?;
+    channel_projection_lifecycle::exercise(
+        fixture,
+        &history,
+        &owner,
+        &events,
+        location,
+        row.available,
+    )
+    .await?;
     Ok(())
 }
 

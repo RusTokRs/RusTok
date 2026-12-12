@@ -285,12 +285,19 @@ joining them; the publisher checks the complete physical inventory before
 and after acquiring the slot and binds at the exact initial WAL floor.
 New first bindings cannot bypass this preparation.
 
-Next: wire explicit broker topology/group provisioning and the preparation
-boundary into the shared installer plan and adapters (which currently have
-no Iggy delivery-profile selection). Then enforce the durable binding for
-already bound generation-1 startup after supported adoption. Generation-2
-release evidence remains its own authority. Known live fixtures are updated
-but compile, migration, restart and live multi-owner evidence remain open.
+The installer now explicitly selects Outbox or Iggy in its typed plan. The
+shared persistence adapter verifies the requested migration inventory and
+Events database writer before schema/session mutation and again before
+seed. Iggy requires a pre-admitted journal with open writer admission and
+generation-appropriate durable subscription evidence. This is a database
+admission gate, not a broker readiness check or automatic provisioning.
+
+Next: wire explicit broker topology/group provisioning, checkpoint
+preparation and publisher admission into the existing installer executor
+and host adapters. Then enforce the durable binding for already bound
+generation-1 startup after supported adoption. Generation-2 release
+evidence remains its own authority. Compile, migration, restart and live
+multi-owner evidence remain open.
 
 ## Host-global authority boundary
 

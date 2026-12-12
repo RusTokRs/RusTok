@@ -52,7 +52,11 @@ and makes injected clock/ID/event-writer infrastructure request-dependent.
   release. `execute_restore_cleanup` resumes only that authorized inventory,
   confirms logical ObjectStore absence and returns an immutable
   `ArtifactDataRestoreCleanupAbsence`. Replays recheck absence. No production
-  verifier, automatic worker or hold release is provided.
+  verifier or automatic worker is provided. `finalize_restore_cleanup`
+  requires an independently authenticated completion digest (default-deny
+  host port), fresh logical absence and the exact immutable decision.
+  It atomically records the terminal cancellation and releases only its hold;
+  exact terminal replay survives source snapshot collection.
 
 - `module_preset_catalog` exposes the first-party functional root selections and independent optional defaults through `ModulePresetCatalog`. Its `validate_against` checks the complete trusted catalog's slug/required facts. `ModulePresetSelection`, `initial_selection`, `select_roots`, `ModulePresetReason` and `validate_resolved_selection` implement explicit, deterministic selection intent, root provenance and exclusion/advanced opt-in policy before and after the existing manifest resolver. The `validate_additive_selection` policy distinguishes retained and new membership, rejects installed exclusions and checks advanced opt-in only for additions. The selection also carries optional exact version pins; `validate_version_pins` compares them against resolved semantic versions without adding roots or relabeling packages. These operations do not resolve versions, authorize installation, report runtime availability or change state.
 
@@ -458,3 +462,11 @@ size and checksum for delivery verification, not through public status DTOs.
   exact operation. It returns an immutable cancellation receipt, requires
   the explicit transaction-local `authorize_cancel_restore_on` port (default
   deny), and never deletes bytes or cancels a post-purge recovery.
+
+Restore cleanup authorization and execution now pass the actual
+`StorageRuntime` to the host-only `authorize_cleanup_on` port. Its evidence
+must bind the independently verified original deployment before DELETE, not
+only before finalization. Nonempty native Local cleanup performs exact-path
+preflight; terminal finalization explicitly syncs surviving directories before
+committing. The production host still owns independent writer/mount/provider
+verification.

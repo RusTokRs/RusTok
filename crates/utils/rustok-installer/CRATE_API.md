@@ -35,7 +35,8 @@
   - Methods: `supports_surface(surface) -> bool`, `as_str() -> &'static str`.
 - `InstallSurface`: `Api`, `Admin`, `Storefront`, `Worker`, `Registry`.
 - `InstallRoleAssignment`: `role: InstallRole`, `surfaces: Vec<InstallSurface>`.
-- `InstallTopology`: `schema_version`, `mode`, `composition`, `distribution`, `surfaces`, `roles`.
+- `InstallEventDelivery`: `Outbox` (default), `Iggy` (prepared target only).
+- `InstallTopology`: `schema_version`, `mode`, `event_delivery`, `composition`, `distribution`, `surfaces`, `roles`.
   - Methods: `for_mode(mode) -> Self`, `bind_composition(rev, hash) -> Self`, `bind_distribution(dist) -> Self`, `validate() -> Result<(), String>`.
 - `InstallPlan`: Aggregate configuration for an installation run.
   - Methods: `production_minimal(...) -> Self`.
@@ -75,7 +76,7 @@
   `MAX_INSTALL_LOCK_TTL_SECS` expose the shared lease-duration contract.
 - Required Port Traits:
   - `InstallDatabasePort`: Prepares target DB connection and runtime handle.
-  - `InstallSchemaPort<R>`: Applies bootstrap owner schema, then canonical remaining schema.
+  - `InstallSchemaPort<R>`: Reports compile-time delivery capability; applies the plan-selected bootstrap owner schema, then canonical remaining schema. Unsupported delivery fails before layout or database mutation.
   - `InstallBootstrapPort<R>`: Imports base distribution receipt.
   - `InstallPersistencePort<R>`: Manages durable sessions, locks, receipts, and state transitions.
   - `InstallSeedPort<R>`: Applies initial seed profile.

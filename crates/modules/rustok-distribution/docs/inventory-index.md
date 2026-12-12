@@ -72,8 +72,7 @@ identity and retained deletions write tombstones. The opt-in query rule
 withholds an old scope when its Inventory revision changes or its Channel
 is disabled, even if the saved row still exists. A freshly observed zero
 remains a row. This is a non-serving materialization primitive, not an
-automatically discovered/backfilled source, public sellability promise, or
-durable cross-database channel refresh worker.
+public sellability promise or durable cross-database worker.
 
 ## Ownership and selection
 
@@ -159,6 +158,22 @@ version, preserved current owner mutation UUID and durable inbox/upsert/tombston
 the listener return success to the canonical module delivery gate. There is no dummy acknowledger.
 An older redelivery loading a newer owner revision must not rebind that payload to its old envelope
 UUID; the immutable inbox hash remains stable per owner change.
+
+An embedded composition can insert `ChannelStockEventScopes` into
+`ModuleRuntimeExtensions` before listener construction. Each entry binds one
+tenant to an exact Index storage UUID and at most 16 distinct Channel UUID/slug
+pairs. By default no tenant is enrolled; the standard server does not expose
+a configuration switch for this extension. For an enrolled tenant the same
+`inventory.source.changed` listener loads the current owner revision and
+commits all active scoped rows in one PostgreSQL snapshot before returning
+success. An exact inactive Channel is skipped; a missing or renamed
+configured scope fails closed. If one scoped write fails, none of that
+event's scoped rows or receipts commit. The global write can already be
+durable, but the listener returns failure; retrying the original envelope
+does not create duplicates or replace the current owner mutation identity.
+`BaselineActivated` still enqueues the global replay only. Use the explicit
+bounded refresh for initial or re-enabled scopes: neither automatic scope
+discovery nor scoped baseline backfill is implied by this listener.
 
 BaselineActivated additionally requires envelope UUID equal to the original baseline UUID. It
 verifies the current owner baseline and commits a pending rebuild under that same original job

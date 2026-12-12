@@ -21,6 +21,9 @@
   - `local_async(config: &LocalStorageConfig) -> object_store::Result<Self>` (asynchronous for server startup)
   - `in_memory() -> Self` (ephemeral store for tests and fallback contexts)
   - `with_signer(mut self, signer: Arc<dyn Signer>) -> Self`
+  - `verify_original_backend()` rejects changes to the original object handle or kind; does not authenticate remote deployment.
+  - Unix `local_storage_placement()`: verifies the original native handle and current root device/inode; host-local evidence only.
+  - `inspect_local_cleanup_paths(&self, paths: &[Path])` and `sync_local_cleanup_absence(&self, paths: &[Path])`: native Unix maintenance checks and bottom-up directory sync for already-authorized exact ASCII keys; no CRUD or external fence.
   - `public_url(&self, path: &Path) -> Option<String>`
   - `put_options(&self, content_type: impl Into<String>) -> PutOptions`
   - `signed_download_url(&self, path: &Path, expires_in: Duration) -> object_store::Result<Option<String>>`
@@ -89,3 +92,7 @@ is a separate maintenance procedure, not a runtime API or owner lifecycle author
 
 The [AWS multipart maintenance operator tool](scripts/README.md#aws-s3-multipart-maintenance-commercial-aws-general-purpose-buckets)
 is a scoped deployment procedure, not a serving API or proof of reclamation.
+
+The [AWS exact restore cleanup inspection](scripts/README.md#aws-s3-exact-restore-cleanup-inspection-read-only)
+is an offline read-only observation procedure, not an owner authorization
+or serving API.

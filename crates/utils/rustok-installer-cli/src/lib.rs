@@ -11,7 +11,7 @@ use rustok_events_module::runtime_publisher;
 use rustok_installer::{
     AdminBootstrap, DEFAULT_INSTALL_LOCK_TTL_SECS, DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_CODE,
     DISTRIBUTION_DEPLOYMENT_UNAVAILABLE_MESSAGE, DatabaseConfig, DatabaseEngine,
-    InstallApplyOptions, InstallEnvironment, InstallPlan, InstallProfile, InstallTopology,
+    InstallApplyOptions, InstallEnvironment, InstallEventDelivery, InstallPlan, InstallProfile, InstallTopology,
     InstallTopologyMode, MAX_INSTALL_LOCK_TTL_SECS, ModuleSelection, SecretMode, SecretRef,
     SecretValue, SeedExecutionRequest, SeedProfile, SeedTenantRequest, SeedUserRequest,
     TenantBootstrap, bind_instance_placement, build_install_lock_owner, execute_install_apply,
@@ -19,7 +19,7 @@ use rustok_installer::{
     redact_install_plan,
 };
 use rustok_installer_persistence::{
-    InstallerPersistenceService, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts,
+    InstallerPersistenceService, SeaOrmInstallerApplyPorts, SeaOrmInstallerBootstrapPorts, SeaOrmInstallerPorts,
 };
 use rustok_runtime::{RuntimeComposition, db_clone};
 use uuid::Uuid;
@@ -260,8 +260,11 @@ impl InstallerCommandProvider {
             )));
         }
         let plan = parse_install_plan(args)?;
-        let report =
-            rustok_installer::evaluate_preflight_with_deployment(&plan, deployment_available);
+        let report = rustok_installer::evaluate_preflight_with_host_capabilities(
+            &plan,
+            deployment_available,
+            SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
+        );
         if dry_run {
             return Ok(
                 CommandOutcome::success("Installer apply dry run completed").with_data(
@@ -405,9 +408,10 @@ fn install_plan_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcom
 
 fn install_preflight_command(args: &serde_json::Value) -> CliCoreResult<CommandOutcome> {
     let plan = parse_install_plan(args)?;
-    let report = rustok_installer::evaluate_preflight_with_deployment(
+    let report = rustok_installer::evaluate_preflight_with_host_capabilities(
         &plan,
         SeaOrmInstallerApplyPorts::distribution_deployment_available(),
+        SeaOrmInstallerPorts::event_delivery_available(plan.topology.event_delivery),
     );
     let message = if report.passed() {
         "Installer preflight passed"
@@ -473,7 +477,14 @@ fn parse_install_plan(args: &serde_json::Value) -> Result<InstallPlan, CliCoreEr
         invocation_dir,
     )
     .map_err(|error| input(error.to_string()))?;
+    let event_delivery = option(options, "event_delivery")
+        .as_deref()
+        .map(InstallEventDelivery::parse_cli_value)
+        .transpose()
+        .map_err(input)?
+        .unwrap_or_default();
     let mut topology = InstallTopology::for_mode(topology_mode)
+        .with_event_delivery(event_delivery)
         .bind_composition(composition.revision.clone(), composition.hash.clone());
     let receipt_path = option(options, "base_distribution_receipt")
         .or_else(|| environment("RUSTOK_INSTALL_BASE_DISTRIBUTION_RECEIPT"));

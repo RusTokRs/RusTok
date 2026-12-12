@@ -116,6 +116,97 @@ mod sdk {
             Ok(inventory)
         }
 
+        /// Installation-only observation: the dedicated topic must have
+        /// never advanced and every existing group must be pristine and idle.
+        /// In particular an empty group list is not evidence of an empty topic.
+        pub async fn inspect_pristine_group_inventory(
+            &self,
+            stream: &str,
+            topic: &str,
+        ) -> Result<BTreeMap<String, u32>, ConnectorError> {
+            self.verify_pristine_topic(stream, topic).await?;
+            let inventory = self.list_admitted_groups(stream, topic).await?;
+            for (group, &id) in &inventory {
+                let boundary = self.verify_paused_drain_boundary(stream, topic, group).await?;
+                if boundary.group_id != id || boundary.offsets.is_empty()
+                    || boundary.offsets.values().any(Option::is_some)
+                {
+                    return Err(ConnectorError::Topology("Iggy installation group is not pristine".into()));
+                }
+            }
+            self.verify_pristine_topic(stream, topic).await?;
+            if self.list_admitted_groups(stream, topic).await? != inventory {
+                return Err(ConnectorError::Topology("Iggy installation group inventory changed".into()));
+            }
+            Ok(inventory)
+        }
+
+        async fn verify_pristine_topic(
+            &self,
+            stream: &str,
+            topic: &str,
+        ) -> Result<(), ConnectorError> {
+            let client = self.client.read().await;
+            let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
+            let expected = self.admitted_topics.read().await
+                .get(&(stream.to_owned(), topic.to_owned())).cloned()
+                .ok_or_else(|| ConnectorError::Topology("Iggy installation topic not admitted".into()))?;
+            let partitions = *self.partitions.read().await;
+            let (observed, details) = Self::observe_topic_details(client, stream, topic, partitions).await?;
+            if observed != expected || details.partitions.is_empty()
+                || details.partitions.iter().any(|p| p.messages_count != 0 || p.current_offset != 0)
+            {
+                return Err(ConnectorError::Topology("Iggy installation requires an unchanged empty topic".into()));
+            }
+            Ok(())
+        }
+
+        /// Create one missing pristine group on an already admitted empty
+        /// topic. This is a provisioning operation, never runtime recovery.
+        /// Caller must retain exclusive offline installation authority and
+        /// forbid broker administration. No join, polling or offset writes.
+        pub async fn create_pristine_consumer_group(
+            &self,
+            stream: &str,
+            topic: &str,
+            group: &str,
+            before: &BTreeMap<String, u32>,
+        ) -> Result<u32, ConnectorError> {
+            if group.trim().is_empty() || before.contains_key(group)
+                || self.inspect_pristine_group_inventory(stream, topic).await? != *before
+            {
+                return Err(ConnectorError::Topology("Iggy installation group creation precondition changed".into()));
+            }
+            let id = {
+                let client = self.client.read().await;
+                let client = client.as_ref().ok_or(ConnectorError::NotConnected)?;
+                let expected = self.admitted_topics.read().await
+                    .get(&(stream.to_owned(), topic.to_owned())).cloned()
+                    .ok_or_else(|| ConnectorError::Topology("Iggy installation topic not admitted".into()))?;
+                let partitions = *self.partitions.read().await;
+                if Self::observe_topic(client, stream, topic, partitions).await? != expected {
+                    return Err(ConnectorError::Topology("Iggy installation topic changed".into()));
+                }
+                let created = client.create_consumer_group(
+                    &identifier(stream)?,
+                    &Identifier::numeric(expected.id).map_err(|error| ConnectorError::Config(error.to_string()))?,
+                    group,
+                ).await.map_err(|error| ConnectorError::Subscribe(error.to_string()))?;
+                if created.name != group || created.partitions_count != partitions
+                    || created.members_count != 0 || !created.members.is_empty()
+                {
+                    return Err(ConnectorError::Topology("Iggy installation group creation returned unexpected identity".into()));
+                }
+                created.id
+            };
+            let mut expected = before.clone();
+            expected.insert(group.to_owned(), id);
+            if self.inspect_pristine_group_inventory(stream, topic).await? != expected {
+                return Err(ConnectorError::Topology("Iggy installation group creation readback mismatch".into()));
+            }
+            Ok(id)
+        }
+
         pub(crate) async fn capture_boundary(
             &self,
             stream: &str,

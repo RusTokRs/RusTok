@@ -9,6 +9,26 @@ pub struct StorageRuntime {
     pub signer: Option<Arc<dyn Signer>>,
     pub kind: StorageKind,
     public_base_url: Option<String>,
+    original_objects: Arc<dyn ObjectStore>,
+    original_kind: StorageKind,
+    #[cfg(unix)]
+    local_placement: Option<LocalPlacement>,
+}
+
+/// Host-local placement evidence, not a globally unique storage identity.
+/// Bind it to independently verified host/mount identity and writer exclusion.
+#[cfg(unix)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LocalStoragePlacement {
+    pub canonical_root: PathBuf,
+    pub device: u64,
+    pub inode: u64,
+}
+
+#[cfg(unix)]
+#[derive(Clone)]
+struct LocalPlacement {
+    identity: LocalStoragePlacement,
 }
 
 impl StorageRuntime {
@@ -44,24 +64,43 @@ impl StorageRuntime {
         public_base_url: Option<String>,
     ) -> object_store::Result<Self> {
         let base_dir = prepare_local_root(&base_dir, fsync)?;
+        #[cfg(unix)]
+        let identity = read_local_placement(&base_dir)?;
         let store = LocalFileSystem::new_with_prefix(&base_dir)?
             .with_automatic_cleanup(true)
             .with_fsync(fsync);
+        let objects: Arc<dyn ObjectStore> = Arc::new(store);
+        #[cfg(unix)]
+        let local_placement = {
+            if read_local_placement(&base_dir)? != identity {
+                return Err(config_error("native local storage root changed during construction"));
+            }
+            Some(LocalPlacement { identity })
+        };
         Ok(Self {
-            objects: Arc::new(store),
+            original_objects: objects.clone(),
+            original_kind: StorageKind::Local,
+            objects,
             signer: None,
             kind: StorageKind::Local,
             public_base_url,
+            #[cfg(unix)]
+            local_placement,
         })
     }
 
     /// Creates an in-memory storage runtime suitable for fallbacks, tests, and temporary stores.
     pub fn in_memory() -> Self {
+        let objects: Arc<dyn ObjectStore> = Arc::new(object_store::memory::InMemory::new());
         Self {
-            objects: Arc::new(object_store::memory::InMemory::new()),
+            original_objects: objects.clone(),
+            original_kind: StorageKind::Local,
+            objects,
             signer: None,
             kind: StorageKind::Local,
             public_base_url: None,
+            #[cfg(unix)]
+            local_placement: None,
         }
     }
 
@@ -96,12 +135,104 @@ impl StorageRuntime {
             builder = builder.with_token(token);
         }
         let store = builder.build()?;
+        let objects: Arc<dyn ObjectStore> = Arc::new(store.clone());
         Ok(Self {
-            objects: Arc::new(store.clone()),
+            original_objects: objects.clone(),
+            original_kind: StorageKind::S3,
+            objects,
             signer: Some(Arc::new(store)),
             kind: StorageKind::S3,
             public_base_url,
+            #[cfg(unix)]
+            local_placement: None,
         })
+    }
+
+    /// Verify that the public handle and kind still match construction.
+    /// This does not authenticate the external deployment or credentials.
+    pub fn verify_original_backend(&self) -> object_store::Result<StorageKind> {
+        if self.kind != self.original_kind || !Arc::ptr_eq(&self.original_objects, &self.objects) {
+            return Err(config_error("storage runtime backend was replaced"));
+        }
+        Ok(self.original_kind)
+    }
+
+    /// Verify the actual native Local handle and current canonical root.
+    /// This is host-local evidence; it is not a fleet/mount fence.
+    #[cfg(unix)]
+    pub fn local_storage_placement(&self) -> object_store::Result<LocalStoragePlacement> {
+        self.verify_original_backend()?;
+        let placement = self.local_placement.as_ref()
+            .filter(|_| self.kind == StorageKind::Local)
+            .ok_or_else(|| config_error("native local storage placement is unavailable"))?;
+        if read_local_placement(&placement.identity.canonical_root)? != placement.identity {
+            return Err(config_error("native local storage root identity changed"));
+        }
+        Ok(placement.identity.clone())
+    }
+
+    /// Inspect exact owner-authorized ASCII paths before destructive I/O.
+    /// Reject links, cross-device descendants and replaced runtime handles.
+    /// Caller must already establish exclusive writer and mount control.
+    pub async fn inspect_local_cleanup_paths(
+        &self,
+        paths: &[object_store::path::Path],
+    ) -> object_store::Result<()> {
+        self.check_local_cleanup_paths(paths, false).await
+    }
+
+    /// Confirm absence and sync surviving containing directories after unlink
+    /// (including ancestors of directories removed by automatic cleanup).
+    /// This is not proof of physical erasure, mount durability or quiescence.
+    pub async fn sync_local_cleanup_absence(
+        &self,
+        paths: &[object_store::path::Path],
+    ) -> object_store::Result<()> {
+        self.check_local_cleanup_paths(paths, true).await
+    }
+
+    async fn check_local_cleanup_paths(
+        &self,
+        paths: &[object_store::path::Path],
+        require_absence: bool,
+    ) -> object_store::Result<()> {
+        #[cfg(unix)]
+        {
+            let runtime = self.clone();
+            let paths = paths.to_vec();
+            tokio::task::spawn_blocking(move || {
+                let placement = runtime.local_storage_placement()?;
+                for path in &paths {
+                    let directories = inspect_local_cleanup_path(&placement, path, require_absence)?;
+                    if require_absence {
+                        // Sync bottom-up even if automatic cleanup removed
+                        // the immediate parent (or multiple parents).
+                        for (directory, device, inode) in directories.iter().rev() {
+                            use std::os::unix::fs::MetadataExt;
+                            let handle = std::fs::File::open(directory).map_err(local_cleanup_error)?;
+                            let meta = handle.metadata().map_err(local_cleanup_error)?;
+                            if !meta.is_dir() || meta.dev() != *device || meta.ino() != *inode {
+                                return Err(config_error("local cleanup directory identity changed"));
+                            }
+                            handle.sync_all().map_err(local_cleanup_error)?;
+                        }
+                        if inspect_local_cleanup_path(&placement, path, true)? != directories {
+                            return Err(config_error("local cleanup directory chain changed"));
+                        }
+                    }
+                }
+                runtime.local_storage_placement()?;
+                Ok(())
+            }).await.map_err(|source| object_store::Error::Generic {
+                store: "LocalFileSystem",
+                source: Box::new(source),
+            })?
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (paths, require_absence);
+            Err(config_error("native local cleanup durability requires Unix"))
+        }
     }
 
     /// Formats a direct URL for an owner-approved object, if a delivery
@@ -171,6 +302,67 @@ impl StorageRuntime {
             .await
             .map(|url| Some(url.to_string()))
     }
+}
+
+#[cfg(unix)]
+fn local_cleanup_error(source: std::io::Error) -> object_store::Error {
+    object_store::Error::Generic { store: "LocalFileSystem", source: Box::new(source) }
+}
+
+#[cfg(unix)]
+fn read_local_placement(root: &std::path::Path) -> object_store::Result<LocalStoragePlacement> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::symlink_metadata(root).map_err(local_cleanup_error)?;
+    validate_local_root_metadata(&meta)?;
+    if std::fs::canonicalize(root).map_err(local_cleanup_error)? != root {
+        return Err(config_error("native local storage root is no longer canonical"));
+    }
+    Ok(LocalStoragePlacement {
+        canonical_root: root.to_path_buf(),
+        device: meta.dev(),
+        inode: meta.ino(),
+    })
+}
+
+#[cfg(unix)]
+fn inspect_local_cleanup_path(
+    placement: &LocalStoragePlacement,
+    path: &object_store::path::Path,
+    require_absence: bool,
+) -> object_store::Result<Vec<(PathBuf, u64, u64)>> {
+    use std::{fs, os::unix::fs::MetadataExt};
+    let segments: Vec<_> = path.as_ref().split('/').collect();
+    // Native path mapping is only asserted for this canonical ASCII subset.
+    if segments.is_empty() || !segments.iter().all(|segment| safe_url_segment(segment)) {
+        return Err(config_error("local cleanup requires canonical ASCII path segments"));
+    }
+    if read_local_placement(&placement.canonical_root)? != *placement {
+        return Err(config_error("native local storage root identity changed"));
+    }
+    let mut current = placement.canonical_root.clone();
+    let mut directories = vec![(current.clone(), placement.device, placement.inode)];
+    for (index, segment) in segments.iter().enumerate() {
+        current.push(segment);
+        let metadata = match fs::symlink_metadata(&current) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(directories),
+            Err(error) => return Err(local_cleanup_error(error)),
+        };
+        if metadata.dev() != placement.device || metadata.file_type().is_symlink() {
+            return Err(config_error("local cleanup path crosses a device or link"));
+        }
+        if index + 1 == segments.len() {
+            if require_absence || !metadata.is_file() || metadata.nlink() != 1 {
+                return Err(config_error("local cleanup path is not an absent or single-link regular object"));
+            }
+        } else {
+            if !metadata.is_dir() {
+                return Err(config_error("local cleanup ancestor is not a directory"));
+            }
+            directories.push((current.clone(), metadata.dev(), metadata.ino()));
+        }
+    }
+    Ok(directories)
 }
 
 fn validate_signing_request(
@@ -554,6 +746,57 @@ mod tests {
         }).unwrap();
         assert!(retry.starts_with(&first));
         assert!(retry.contains(&temporary.path().canonicalize().unwrap()));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cleanup_checks_native_placement_and_syncs_surviving_directories() {
+        use object_store::{ObjectStoreExt, path::Path};
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("storage");
+        let mut runtime = super::StorageRuntime::local(&super::LocalStorageConfig {
+            base_dir: root.display().to_string(),
+            ..Default::default()
+        }).unwrap();
+        let key = Path::from("module/objects/tenant/key.restore");
+        let paths = [key.clone()];
+        runtime.objects.put(&key, bytes::Bytes::from_static(b"bytes").into()).await.unwrap();
+        runtime.inspect_local_cleanup_paths(&paths).await.unwrap();
+        assert!(runtime.sync_local_cleanup_absence(&paths).await.is_err());
+        runtime.objects.delete(&key).await.unwrap();
+        runtime.sync_local_cleanup_absence(&paths).await.unwrap();
+        // The clone is valid; replacing the public object handle is not.
+        runtime.clone().sync_local_cleanup_absence(&paths).await.unwrap();
+        let original = runtime.objects.clone();
+        runtime.objects = super::StorageRuntime::in_memory().objects;
+        assert!(runtime.sync_local_cleanup_absence(&paths).await.is_err());
+        runtime.objects = original;
+        runtime.kind = super::StorageKind::S3;
+        assert!(runtime.verify_original_backend().is_err());
+        runtime.kind = super::StorageKind::Local;
+        std::fs::rename(&root, temp.path().join("old")).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        assert!(runtime.inspect_local_cleanup_paths(&paths).await.is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cleanup_rejects_descendant_symlinks_and_hardlinks_before_io() {
+        use object_store::path::Path;
+        use std::os::unix::fs::symlink;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("storage");
+        let runtime = super::StorageRuntime::local(&super::LocalStorageConfig {
+            base_dir: root.display().to_string(), ..Default::default()
+        }).unwrap();
+        let outside = temp.path().join("outside");
+        std::fs::create_dir(&outside).unwrap();
+        std::fs::write(outside.join("key"), b"do not touch").unwrap();
+        symlink(&outside, root.join("alias")).unwrap();
+        assert!(runtime.inspect_local_cleanup_paths(&[Path::from("alias/key")]).await.is_err());
+        std::fs::hard_link(outside.join("key"), root.join("hardlink")).unwrap();
+        assert!(runtime.inspect_local_cleanup_paths(&[Path::from("hardlink")]).await.is_err());
+        assert_eq!(std::fs::read(outside.join("key")).unwrap(), b"do not touch");
     }
 
     #[test]

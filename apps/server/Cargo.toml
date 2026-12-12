@@ -19,6 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 workspace = true
 
 [features]
+iggy-schema = ["rustok-installer-persistence/iggy-schema"]
 default = [
     "redis-cache",
     "embed-admin",

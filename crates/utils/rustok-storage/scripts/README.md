@@ -213,7 +213,9 @@ other uploads of the same key, delete completed objects/versions, or change
 bucket configuration. No CLI automatic retries. An uncertain or partial
 outcome requires inspect before any further action; never recreate a plan to
 blindly repeat an abort. Inspect checks both multipart listing and ListParts;
-NoSuchUpload is accepted only from the exact ListParts operation. AWS warns
+Only an exact ListParts NoSuchUpload together with absence from the upload
+listing establishes the tool's absence observation; successful ListParts
+with zero parts does not. AWS warns
 that concurrent part requests may finish after abort; observation of absence
 is not physical reclamation or external quiescence proof. Stop and fence all
 writers/credentials and in-flight requests, coordinate scheduled lifecycle
@@ -231,3 +233,59 @@ Provider references: [AbortMultipartUpload](https://docs.aws.amazon.com/AmazonS3
 [Lifecycle examples](https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-configuration-examples.html).
 
 Offline regression source (unrun): `python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_aws_s3_multipart_maintenance.py`.
+
+## AWS S3 exact restore cleanup inspection (read-only)
+
+`aws-s3-restore-cleanup-inspect.py` consumes a reviewed owner export of
+the immutable restore cleanup authorization. It is a commercial AWS
+general-purpose bucket tool; no S3-compatible backend claim. Prepare a
+private JSON selection with exactly these fields:
+
+- `schema`: `rustok-aws-s3-restore-cleanup-selection-v1`;
+- `target`: bucket, owner (12-digit expected AWS account), region;
+- `tenant_id`, `data_owner_id`, `namespace_instance_id`, `snapshot_id`,
+  `restore_id`, `cancel_id`, `evidence_id`: canonical non-nil UUIDs;
+- `inventory_digest`, `evidence_digest`, `deployment_digest`: canonical
+  sha256 commitments from the owner decision and independently reviewed
+  deployment record;
+- `target_keys`: the exact ordered authorization list (at most 64), not
+  keys reconstructed from a bucket listing.
+
+The operator must export the authorization under tenant scope and verify
+every field/key against the immutable owner ledger. There is no automatic
+export or authenticated host composition. The selection file hash checks
+reviewed bytes, not the truth or provenance of those bytes.
+
+```sh
+umask 077
+python3 aws-s3-restore-cleanup-inspect.py --profile maintenance \
+  --selection "$PRIVATE_DIR/selection.json" \
+  --confirm-selection-sha256 "$REVIEWED_SELECTION_DIGEST" > "$PRIVATE_DIR/observation.json"
+```
+
+Read-only requests use the shared AWS CLI adapter, fixed HTTPS endpoint,
+expected bucket owner, service markers and bounded responses. It performs
+two complete scans of each exact key: current object listing, all object
+versions (including null versions and delete markers), and multipart
+upload IDs. Prefix neighbors count against the scan budget but are never
+reported as selected objects. Both scans and Lifecycle/versioning
+observations must agree. Global limits: 512 pages, 10,000 rows, 4 MiB report.
+Any malformed, incomplete, denied or changed observation fails closed.
+Exit 0 means empty listings, 2 means complete nonempty listings (report
+still emitted), 1 means inspection failure. The report and its SHA-256
+digest must be retained privately. No version deletion, marker removal,
+multipart abort or policy change is performed.
+
+Two consistent scans are not an atomic provider snapshot. Even empty
+listings cannot establish revoked credentials, prevented reissuance,
+absence of outstanding provider requests, actual deployment identity,
+or physical reclamation. Delete markers and versions are distinct, and
+removing a marker can expose historical data. Do not use this report alone
+as a finalization digest or hold-release authority. Independently fence
+all writers, privileged operators, lifecycle/replication and restoration
+paths, verify backend identity and retention requirements, and revalidate
+the owner evidence at completion. AWS provider references:
+[ListObjectVersions](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListObjectVersions.html),
+[ListMultipartUploads](https://docs.aws.amazon.com/AmazonS3/latest/API/API_ListMultipartUploads.html).
+Offline regression source (unrun):
+`python3 -m unittest discover -s crates/utils/rustok-storage/scripts -p test_aws_s3_restore_cleanup_inspect.py`.
